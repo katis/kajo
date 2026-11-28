@@ -253,6 +253,24 @@ private func onThread(_ name: String, _ body: @escaping @Sendable () -> Void) ->
         #expect(a.closeCount == 1)
     }
 
+    /// The product's descriptors are all closed by their owners: a session
+    /// over TCP and one over a Unix socket opened and closed, then no label
+    /// the product uses counts a descriptor dropped without `close()`
+    /// (counted process-wide, so a leak by any test of the process fails it).
+    @Test func noProductDescriptorIsDroppedWithoutAClose() throws {
+        let t = try TCPTarget()
+        do {
+            let c = try t.client()
+            try c.open(token: t.target.server.token, client: "developer", timeout: 60, margin: #function)
+            #expect(try c.eval("3 + 4")["value"] == .string("7"))
+            c.close()
+        }
+        t.close()
+        for label in ["server.listen", "server.connection", "client", "client-host.connection"] {
+            #expect(Descriptor.leaked(label) == 0, "\(label): \(Descriptor.leaked(label)) dropped without close (\(Descriptor.leakedByLabel))")
+        }
+    }
+
     /// Position 5: server A's accept loop, held by the test switch between
     /// taking its listening socket and its `accept`; A stops; server B is
     /// made; the hold is released; a raw client connects to B; then B starts.

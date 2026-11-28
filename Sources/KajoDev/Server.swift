@@ -381,7 +381,10 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
             if !conn.wasOpened {
                 let now = clock()
                 let deadline = conn.accepted &+ limits.unpairedNs
-                if now >= deadline || !conn.readable(withinNs: deadline &- now) {
+                // nil: the connection was closed meanwhile (its end, not the
+                // limit's, as a read of a shut socket answered before).
+                guard let readable = now >= deadline ? false : conn.readable(withinNs: deadline &- now) else { break }
+                if !readable {
                     stats.add(\.unpairedClosed)
                     break
                 }
@@ -680,9 +683,10 @@ final class Connection: @unchecked Sendable {
         return open
     }
 
-    /// Whether bytes (or the end) arrive within `ns`; false once closed.
-    func readable(withinNs ns: UInt64) -> Bool {
-        descriptor.waitReadable(ms: Int32(min(ns / 1_000_000 + 1, UInt64(Int32.max)))) ?? false
+    /// Whether bytes (or the end) arrive within `ns`; nil once the
+    /// descriptor's close was asked.
+    func readable(withinNs ns: UInt64) -> Bool? {
+        descriptor.waitReadable(ms: Int32(min(ns / 1_000_000 + 1, UInt64(Int32.max))))
     }
 
     var isOpen: Bool {
