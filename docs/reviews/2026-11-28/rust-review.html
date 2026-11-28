@@ -1,0 +1,469 @@
+<title>Kajo Rust Review</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout: one reading column (about 70 characters) for prose; tables and code
+   may be wider and scroll inside their own box. Each question gets the same
+   three parts: what was found, the evidence, the verdict. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #1b2330;
+  --muted: #586273;
+  --rule: #d8dde5;
+  --accent: #0f6b6b;
+  --code-bg: #eceff3;
+  --rust: #8f4a17;
+  --rust-bg: #f8eadc;
+  --swift: #3848a8;
+  --swift-bg: #e7eafa;
+  --even: #4d5766;
+  --even-bg: #e6e9ee;
+  --font-text: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161c;
+    --surface: #1a2028;
+    --fg: #e4e8ee;
+    --muted: #9aa5b5;
+    --rule: #2e3742;
+    --accent: #5cc4c0;
+    --code-bg: #222a34;
+    --rust: #eeb078;
+    --rust-bg: #3a2a1b;
+    --swift: #a9b6ff;
+    --swift-bg: #252c52;
+    --even: #b3bcc9;
+    --even-bg: #2a323d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161c;
+  --surface: #1a2028;
+  --fg: #e4e8ee;
+  --muted: #9aa5b5;
+  --rule: #2e3742;
+  --accent: #5cc4c0;
+  --code-bg: #222a34;
+  --rust: #eeb078;
+  --rust-bg: #3a2a1b;
+  --swift: #a9b6ff;
+  --swift-bg: #252c52;
+  --even: #b3bcc9;
+  --even-bg: #2a323d;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-text);
+  font-size: 16px;
+  line-height: 1.6;
+}
+.page {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding-block: 2.5rem 4rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+h1, h2, h3 { text-wrap: balance; line-height: 1.25; font-weight: 600; }
+h1 { font-size: 2rem; letter-spacing: -0.01em; margin: 0 0 0.4rem; }
+h2 { font-size: 1.4rem; margin: 3rem 0 0.6rem; padding-top: 1.4rem; border-top: 1px solid var(--rule); }
+h3 { font-size: 1.05rem; margin: 1.8rem 0 0.3rem; }
+p { margin: 0.7rem 0; }
+ul, ol { margin: 0.6rem 0; padding-left: 1.3rem; }
+li { margin: 0.35rem 0; }
+a { color: var(--accent); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.meta { color: var(--muted); font-size: 0.9rem; margin: 0; }
+.eyebrow { font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.2rem; }
+code { font-family: var(--font-mono); font-size: 0.86em; background: var(--code-bg); padding: 0.08em 0.3em; border-radius: 3px; }
+pre { font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.5; background: var(--code-bg); padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; margin: 0.6rem 0; }
+pre code { background: none; padding: 0; font-size: inherit; }
+.answer {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 1rem 1.2rem;
+  margin: 1.5rem 0;
+}
+.answer p:first-child { margin-top: 0; }
+.answer p:last-child { margin-bottom: 0; }
+.verdict { border-left: 3px solid var(--accent); padding: 0.1rem 0 0.1rem 1rem; margin: 1.2rem 0; }
+.verdict strong { color: var(--accent); }
+.scroll { overflow-x: auto; margin: 1rem 0; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.7rem 0.5rem 0; border-bottom: 1px solid var(--rule); }
+th { font-weight: 600; font-size: 0.78rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.total td { font-weight: 600; }
+.chip { display: inline-block; font-size: 0.78rem; font-weight: 500; padding: 0.1em 0.55em; border-radius: 999px; white-space: nowrap; }
+.chip.rust { color: var(--rust); background: var(--rust-bg); }
+.chip.swift { color: var(--swift); background: var(--swift-bg); }
+.chip.even { color: var(--even); background: var(--even-bg); }
+.layers { display: flex; flex-direction: column; gap: 6px; margin: 1.2rem 0; }
+.layer { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; padding: 0.6rem 0.9rem; display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; justify-content: space-between; align-items: baseline; }
+.layer .what { font-weight: 600; min-width: 0; }
+.layer .size { color: var(--muted); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.layer .note { flex-basis: 100%; color: var(--muted); font-size: 0.88rem; }
+.layer.core { border-color: var(--accent); border-width: 2px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; margin: 0.8rem 0; }
+.pair > div { min-width: 0; }
+.pair .label { font-size: 0.78rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+@media (max-width: 640px) { .pair { grid-template-columns: 1fr; } h1 { font-size: 1.6rem; } }
+.toc { font-size: 0.92rem; columns: 2; column-gap: 2rem; padding-left: 1.2rem; margin: 1rem 0 0; }
+@media (max-width: 520px) { .toc { columns: 1; } }
+details { margin: 0.8rem 0; }
+summary { cursor: pointer; color: var(--accent); }
+dl { margin: 0.6rem 0; }
+dt { font-weight: 600; margin-top: 0.7rem; }
+dd { margin: 0.1rem 0 0; color: var(--fg); }
+.small { font-size: 0.88rem; color: var(--muted); }
+</style>
+
+<div class="page">
+
+<p class="eyebrow">Review · docs/reviews/2026-11-28</p>
+<h1>Would Kajo be better off in Rust?</h1>
+<p class="meta">The runtime and its checks at commit 6bcde97, read on 28 November 2026. Nothing was built or run for this review.</p>
+
+<div class="answer">
+  <p><strong>Short answer: no, a rewrite would not pay for itself.</strong></p>
+  <p>Rust would give Kajo better testing tools and an easier road to Windows, Android and Linux. It would not make the VM core noticeably safer. The core has to switch off the compiler's safety checks in either language, and nearly all the bugs Kajo has had so far are of a kind that no compiler checks.</p>
+  <p>Several of Rust's advantages can be had in Swift for a small part of the cost. They are listed in <a href="#actions">What to do in Swift</a>.</p>
+</div>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Question</th><th>Finding</th><th>Ahead</th></tr></thead>
+  <tbody>
+    <tr><td><a href="#safer">Safer?</a></td><td>Slightly, and mostly in the code around the VM core. The core is equal.</td><td><span class="chip rust">Rust, a little</span></td></tr>
+    <tr><td><a href="#easier">Easier to implement?</a></td><td>About the same for new code. A rewrite throws away work that took 58 modules to harden.</td><td><span class="chip swift">Swift</span></td></tr>
+    <tr><td><a href="#port">Easier to port?</a></td><td>Yes for Windows, Android and Linux. No difference on Apple platforms.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td><a href="#tools">Better tools for the checks?</a></td><td>Yes. This is Rust's strongest point.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td><a href="#libs">Better libraries?</a></td><td>A larger, well kept ecosystem. Little of it would replace what Kajo wrote.</td><td><span class="chip rust">Rust, a little</span></td></tr>
+    <tr><td><a href="#apple">Apple integration, Apple Events</a></td><td>Rust can do it. Swift is the native language there and does it with less code.</td><td><span class="chip swift">Swift</span></td></tr>
+  </tbody>
+</table>
+</div>
+
+<ol class="toc">
+  <li><a href="#scope">What was reviewed</a></li>
+  <li><a href="#background">Background in three ideas</a></li>
+  <li><a href="#safer">Would it be safer?</a></li>
+  <li><a href="#easier">Easier to implement?</a></li>
+  <li><a href="#port">Easier to port?</a></li>
+  <li><a href="#apple">Apple Events</a></li>
+  <li><a href="#tools">Better tools for the checks?</a></li>
+  <li><a href="#libs">Better libraries?</a></li>
+  <li><a href="#options">The three options</a></li>
+  <li><a href="#actions">What to do in Swift</a></li>
+  <li><a href="#limits">Limits of this review</a></li>
+  <li><a href="#glossary">Glossary and sources</a></li>
+</ol>
+
+<h2 id="scope">1. What was reviewed</h2>
+
+<p>I read the language decision (ADR 0001 and the experiment behind it), the verification plan, the second review's 42 findings, the 314 lessons recorded in <code>AGENTS.md</code>, and parts of the core: the object memory's accessors, the dispatch loop, the virtual memory code, the safepoint code, the host surface and the native engine's layout table. I counted the code with <code>grep</code> and <code>wc</code>. I looked up the current state of the Rust and Swift tools on the web, because several of them changed during 2026.</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Part</th><th>Language</th><th class="num">Lines</th><th>In a Rust rewrite</th></tr></thead>
+  <tbody>
+    <tr><td>VM core (<code>Sources/KajoVM</code>)</td><td>Swift</td><td class="num">35,402</td><td>Rewritten</td></tr>
+    <tr><td>Compiler, protocol, shells, generator, CLI</td><td>Swift</td><td class="num">15,062</td><td>Mostly rewritten</td></tr>
+    <tr><td>Tests (698 test functions)</td><td>Swift</td><td class="num">30,502</td><td>Rewritten</td></tr>
+    <tr><td>Protocol models (<code>models/</code>)</td><td>Swift</td><td class="num">10,162</td><td>Kept or replaced by tools</td></tr>
+    <tr><td>Kernel, tools, type checker (about 380 tests)</td><td>Smalltalk</td><td class="num">30,423</td><td>Kept as it is</td></tr>
+    <tr><td>Gate and device scripts</td><td>Shell, Python</td><td class="num">4,982</td><td>Partly kept</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Two facts from the count matter for everything below. The package has no third-party dependencies at all. And the VM core contains about 6,400 uses of the word <code>unsafe</code>, roughly one for every five or six lines, while the 15,000 lines of Swift around it contain 166.</p>
+
+<h2 id="background">2. Background in three ideas</h2>
+
+<h3>Safe code and unsafe code</h3>
+<p>Swift and Rust both stop many memory mistakes before the program runs. They do it by tracking who owns each piece of data and for how long. Both languages also let you switch that tracking off for a piece of code. That code is then marked <code>unsafe</code>. Inside it the compiler trusts you, as a C compiler would.</p>
+
+<h3>Why a VM core is unsafe in any language</h3>
+<p>A Smalltalk object in Kajo is a few numbers in one large block of memory. Many threads read and write that block at once, and the garbage collector moves objects while programs are running. The compiler's ownership tracking cannot describe this. It was designed for data with one clear owner. So the object memory, the collectors and the interpreter are written with raw memory addresses in both languages. The experiment that chose Swift said the same: "the VM core is raw pointer code in any language; the compiler verifies nothing about the shared heap."</p>
+
+<h3>Where the compiler does help</h3>
+<p>Everything around the core is ordinary code: the compiler from Smalltalk source to bytecode, the development protocol, the app hosts, the command line tool. Here the language's safety checks work normally, and here the two languages can differ.</p>
+
+<div class="layers" role="img" aria-label="Kajo's layers from top to bottom: Smalltalk code, safe Swift around the core, the unsafe VM core">
+  <div class="layer"><span class="what">Smalltalk: kernel, developer tools, type checker</span><span class="size">30,400 lines</span><span class="note">The same in either case. The implementation language of the VM does not touch it.</span></div>
+  <div class="layer"><span class="what">Swift around the core: compiler, protocol, hosts, CLI</span><span class="size">15,100 lines · 166 unsafe</span><span class="note">Ordinary code. The compiler's checks apply. Rust's stricter rules would help a little here.</span></div>
+  <div class="layer core"><span class="what">VM core: object memory, collectors, interpreter</span><span class="size">35,400 lines · about 6,400 unsafe</span><span class="note">Raw memory in either language. Safety comes from design, verifiers, tests and tools.</span></div>
+</div>
+
+<h2 id="safer">3. Would it be safer?</h2>
+
+<h3>What kind of bugs has Kajo had?</h3>
+<p>The best evidence is the project's own record. The second review (10 November) found 42 problems in code that every gate had passed. I sorted them by one question: would the Rust compiler have refused this code?</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Kind of finding</th><th class="num">Count</th><th>Would Rust's compiler have stopped it?</th></tr></thead>
+  <tbody>
+    <tr><td>In Smalltalk code or in gate scripts</td><td class="num">22</td><td>No. Not written in the VM's language.</td></tr>
+    <tr><td>Wrong logic inside the VM core. Examples: a loop that kept an object's length across a pause, a primitive that removed write protection from verified code, a wait that returned without its signal.</td><td class="num">11</td><td>No. The code is unsafe in both languages and the mistake is in the rules of the VM.</td></tr>
+    <tr><td>Wrong logic in the protocol and host code. Examples: a listener that gives up after one error, a session that is never closed, the image choosing where files are written.</td><td class="num">4</td><td>No. Design mistakes.</td></tr>
+    <tr><td>A resource used after it was given back: two cases of a network connection's number reused by another connection, one of a Process handle used after release.</td><td class="num">3</td><td>Yes for the two connection cases. Likely for the third.</td></tr>
+    <tr><td>A slow path in the hand-written JSON reader</td><td class="num">1</td><td>No, but a standard library would not have had it.</td></tr>
+    <tr><td>A crash converting a very large decimal number to an integer</td><td class="num">1</td><td>Rust would not crash here. It would quietly use the largest integer instead.</td></tr>
+    <tr class="total"><td>Total</td><td class="num">42</td><td>3 of 42, none of them in the collectors or the interpreter</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>The 314 lessons in <code>AGENTS.md</code> give the same picture over a longer period. By my reading, about 28 of them are about quirks of Swift or of Apple's build tools, about 5 describe lifetime mistakes of the kind Rust catches, and about 20 are about tests that pass or fail depending on thread timing. The remaining 260 or so are about collector protocols, measurement on devices, test design and process. Those would be the same lessons in any language.</p>
+
+<details>
+  <summary>Which lessons I counted as Swift or Apple toolchain quirks</summary>
+  <p class="small">Numbered in the order they appear in <code>AGENTS.md</code>. Hidden reference counting in hot paths (4, 115). Switch statements and inlining that compiled differently than expected (3, 9, 61). Overflow traps to opt out of (5). Swift's exclusive access rule reported as a race (16, 59). Main actor code trapping at run time (17). Atomics that cannot be copied (27). Unsafe warnings hidden by incremental builds (67). Gates that depend on which toolchain runs them (103, 109, 116, 218, 225). Xcode building packages without optimisation and linking unused modules (149, 150). An <code>unowned</code> reference that outlived its object (151). The package manager refusing a path (178). A <code>where</code> clause applying to one pattern only (203). The test framework's shared thread pool and late output (223, 277, 301). Timers and reports delayed on the shared dispatch queue (168, 187, 220, 270).</p>
+</details>
+
+<h3>Where Rust would be safer</h3>
+
+<p><strong>Atomic access to heap words.</strong> An atomic operation is a read or write that other threads see either entirely or not at all. The collectors need this on ordinary words inside the heap. Rust has a documented function for exactly this, with its conditions written down. Swift's standard library has none, so Kajo tells the compiler to treat the address as if an atomic had always lived there:</p>
+
+<div class="pair">
+  <div><div class="label">Kajo today (Swift)</div>
+<pre><code>(table + offset)
+  .assumingMemoryBound(
+     to: Atomic&lt;UInt64&gt;.self)
+  .pointee.load(ordering: .relaxed)</code></pre></div>
+  <div><div class="label">The same in Rust</div>
+<pre><code>AtomicU64::from_ptr(
+    table.add(offset).cast())
+  .load(Ordering::Relaxed)</code></pre></div>
+</div>
+
+<p>The Swift version works. It produces the right machine instructions and passes ThreadSanitizer. But it appears in 18 places, the same memory is also read and written as plain integers elsewhere, and no Swift document says this mix is allowed. The original experiment called the approach "murky". This is the one place in the core where Rust is clearly on firmer ground.</p>
+
+<p><strong>Locks that own their data.</strong> In Rust a lock contains the data it protects, and the compiler will not let code reach the data without holding the lock. Kajo's core has 16 locks and 9 condition variables from the operating system, with the protected data stored beside them. The rule "hold the lock first" is a comment and a habit. Swift's own <code>Mutex</code> type gives the same guarantee as Rust's, but it has no matching condition variable, which is why the core uses the operating system's.</p>
+
+<p><strong>Resources with one owner.</strong> A network connection, a timer or a handle in safe Rust is closed exactly once, when its last owner lets go. Three of the 42 findings and the lessons about a connection number closed twice and a timer that outlived its VM are this kind of mistake. All of them were in the code around the core.</p>
+
+<p><strong>Nothing hidden in the hot path.</strong> Swift counts references to objects automatically and can insert that counting where you did not ask for it. Kajo has a gate (<code>just arc-check</code>) that reads the compiled machine code to prove the interpreter is free of it. Rust never inserts such work, so that half of the gate would not be needed.</p>
+
+<h3>Where Rust would be no safer, or less safe</h3>
+
+<p><strong>The core stays unsafe.</strong> About 6,400 unsafe markers would become about as many unsafe operations in Rust. The lost objects, missed barriers and broken stop protocols that fill the record would have compiled without complaint.</p>
+
+<p><strong>Unsafe Rust has more rules to break than unsafe Swift.</strong> Rust lets the compiler assume that two references never point at the same data when one of them can write. A garbage collector that moves objects under running threads breaks that assumption constantly. So a Rust VM core must avoid ordinary references into the heap and use raw addresses everywhere. Getting this wrong produces a program that works today and breaks with a compiler update. Rust has a tool that checks these rules (Miri, see section 7), which is the reason people accept them.</p>
+
+<p><strong>Integer overflow.</strong> When arithmetic overflows, an optimised Swift program stops. An optimised Rust program carries on with a wrong number unless a build setting is turned on. One recorded bug (<code>stop - start + 1</code> on extreme integers) was found because Swift stopped. In Rust the setting would have to be part of the build from the first day.</p>
+
+<p><strong>The boundary to the user interface.</strong> Swift checks at compile time that only the main thread touches a view. ADR 0001 named this as a reason for Swift and it has worked as intended. Rust's bindings to Apple's frameworks have a weaker form of the same check.</p>
+
+<div class="verdict"><p><strong>Verdict.</strong> Slightly safer, and the gain is in the 15,000 lines around the core, which are already almost free of unsafe code. Inside the core the two languages are equal, with one exception in Rust's favour (atomics on heap words) and one in Swift's (fewer hidden rules in unsafe code).</p></div>
+
+<h2 id="easier">4. Would it be easier to implement?</h2>
+
+<p>The experiment of 1 November built the same small VM in both languages. The two came out the same size (1,334 lines of Rust, 1,163 of Swift) and within 1 to 8 percent in speed once the layout of the machine code was controlled. Nothing I read in the production code changes that result.</p>
+
+<h3>What Rust makes easier</h3>
+<ul>
+  <li><strong>One toolchain.</strong> A Rust project pins its compiler version in one file and every machine uses it. Kajo has two Swift toolchains in play (Xcode's and swift.org's), and five recorded lessons are about gates that behaved differently under each.</li>
+  <li><strong>Atomics and locks</strong>, as described above.</li>
+  <li><strong>Macros.</strong> Rust can generate families of similar code, such as the 17 fused opcodes, from one description.</li>
+  <li><strong>Build time.</strong> Clean builds were about twice as fast in the experiment.</li>
+  <li><strong>No reference counting to design around.</strong> Kajo avoids it by keeping classes and protocol types out of the core. This works, but it is a rule every change has to keep.</li>
+</ul>
+
+<h3>What Swift makes easier</h3>
+<ul>
+  <li><strong>The app side.</strong> The AppKit and UIKit hosts, the generated Xcode project, signing, the prebuilt frameworks and the device scripts are all in the platform's own language and tools.</li>
+  <li><strong>One language end to end.</strong> The VM, the hosts and the tests share one debugger and one package, with no boundary to translate values across.</li>
+  <li><strong>Raw memory code reads more simply.</strong> Swift's pointer syntax is closer to array indexing, and it has fewer hidden rules.</li>
+</ul>
+
+<h3>What a rewrite would cost</h3>
+<p>About 50,000 lines of Swift and 30,000 lines of Swift tests would be written again. The 30,000 lines of Smalltalk, the image format, the test kernels and the designs would carry over. A port goes faster than the first build because the design is settled.</p>
+<p>The larger cost is trust. The current core did not become reliable by being written. It became reliable through 58 recorded modules of load runs, sanitizer runs, random programs and device rows, each of which found faults. A translated core starts that process again. It will contain new translation mistakes, and the checks that would find them take about an hour per run on the Mac mini and longer on the devices.</p>
+
+<div class="verdict"><p><strong>Verdict.</strong> For a project starting today the two are close, with Rust a little more convenient inside the core and Swift clearly more convenient for the apps. For Kajo as it stands, a rewrite is the expensive way to get advantages that are mostly available without it.</p></div>
+
+<h2 id="port">5. Would it be easier to port?</h2>
+
+<p>Portability depends on three layers, and the language matters differently in each.</p>
+
+<h3>The core's ties to the operating system</h3>
+<p>Today 68 source files in the core import Apple's system module directly and none of them has an alternative for another system. The core compiles for macOS and iOS only.</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>What the core asks of the system</th><th class="num">Call sites</th><th>In Rust</th><th>In Swift on another system</th></tr></thead>
+  <tbody>
+    <tr><td>Threads, locks, condition variables</td><td class="num">349</td><td>In the standard library for every platform</td><td>A small layer to write. Windows has different calls.</td></tr>
+    <tr><td>Clocks and per-thread CPU time</td><td class="num">64</td><td>Mostly in the standard library</td><td>A small layer to write</td></tr>
+    <tr><td>Reserving memory, and mapping the heap twice</td><td class="num">62</td><td>Per system by hand</td><td>Per system by hand</td></tr>
+    <tr><td>Thread priority classes (QoS) for the collector threads</td><td class="num">35</td><td>Per system by hand</td><td>Per system by hand</td></tr>
+    <tr><td>Energy and thermal readings</td><td class="num">15</td><td>Apple only</td><td>Apple only</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>Rust's standard library would cover the largest row at no cost. The two hard rows are hard in any language. They also carry tuning that was measured on Apple hardware: which threads run on performance cores, what the main thread can afford in a 120 Hz frame. That tuning would have to be measured again on each new platform.</p>
+
+<h3>The state of each language outside Apple</h3>
+<p>Rust supports Windows, Linux, Android and others as first-class targets, and cross-compiling is routine. Swift has moved in 2026: version 6.3 in March shipped the first official Android kit, and Linux and Windows have been supported for some years. Swift outside Apple is still used far less, so problems are found later and help is thinner.</p>
+
+<h3>The user interface</h3>
+<p>Kajo renders native views. Each new platform needs a new host of roughly the size of the current ones (2,300 lines for AppKit and UIKit together), whatever the core is written in. Rust's bindings to the Windows and Android interfaces are widely used. Swift's exist and are newer.</p>
+
+<div class="verdict"><p><strong>Verdict.</strong> If Windows, Android or Linux become real goals, Rust is the better base. For macOS and iOS there is no difference. A first step is available in Swift at low cost: put the system calls behind one layer and build the headless VM on Linux. That step is useful for a later Rust port too, should one ever happen.</p></div>
+
+<h2 id="apple">6. Apple Events</h2>
+
+<p>Your guess is right: Rust can handle them. The <code>objc2</code> family of libraries exposes Apple's frameworks to Rust, including the classes that receive and build Apple Events, and the older C interface is callable too.</p>
+
+<p>In Kajo's design the question hardly depends on the VM's language. An Apple Event arrives in the app's host on the main thread. The host turns it into a plain value and posts it to the image through the existing event path, the same way a button press travels today. The host is Swift, where registering for an Apple Event is a few lines.</p>
+
+<p>If the goal grows to full scripting support, where other apps can address Kajo objects by name through a scripting dictionary, Apple's machinery expects Objective-C style classes in the host. That is easy in Swift and laborious through Rust bindings. So Apple Events are a small argument for keeping the Apple hosts in Swift, including in a design where the core is Rust.</p>
+
+<h2 id="tools">7. Better tools for the checks?</h2>
+
+<p>This is where Rust offers the most. Kajo built much of its checking by hand, and some of what it built exists as a maintained tool for Rust.</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>Check</th><th>Kajo today</th><th>With Rust</th><th>Ahead</th></tr></thead>
+  <tbody>
+    <tr><td>Two threads touching the same memory without coordination</td><td>ThreadSanitizer as a gate. Part of the standard Swift toolchain.</td><td>ThreadSanitizer works, but only with the experimental compiler and a rebuilt standard library. Making it stable is a 2026 project goal that was not finished at the time of writing.</td><td><span class="chip swift">Swift</span></td></tr>
+    <tr><td>Breaking the language's rules inside unsafe code</td><td>No tool exists.</td><td>Miri runs tests in an interpreter that checks every memory access. Slow, and it cannot run the real heap setup, so it suits small tests of the object memory.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td>Concurrent protocols: every order in which threads can interleave</td><td>Four hand-written models, 10,000 lines, kept in step with the code by discipline. They found real faults.</td><td><code>loom</code> runs the real code under every interleaving for small cases. Miri's GenMC mode also covers processor reordering, but is experimental and Linux only.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td>Failures that depend on thread timing</td><td>Twelve busy loops, stress switches, repeated runs. About twenty lessons are about such tests.</td><td><code>shuttle</code> runs threaded tests under a scheduler driven by a seed. A failure can be replayed from its seed.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td>Random input to the loaders (fuzzing)</td><td>libFuzzer through the swift.org toolchain only. One run once fell back silently to a weaker mode.</td><td>The same engine with standard tooling (<code>cargo-fuzz</code>), plus a library that builds structured inputs.</td><td><span class="chip rust">Rust, a little</span></td></tr>
+    <tr><td>Running the tests</td><td>Swift Testing shares one thread pool per process. Kajo wrote its own sharding, margin tables and leftover-process detection.</td><td><code>cargo-nextest</code> runs each test in its own process with timeouts, retries, sharding and leak detection built in.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td>Machine code of the hot path</td><td><code>arc-check</code> reads the disassembly for reference counting and for a single jump table.</td><td>The reference counting half is unnecessary. The jump table check is still needed.</td><td><span class="chip rust">Rust, a little</span></td></tr>
+    <tr><td>Proving small functions for all inputs</td><td>None.</td><td>Kani can prove properties of bit-level code such as headers and tags, within bounds.</td><td><span class="chip rust">Rust</span></td></tr>
+    <tr><td>Verifiers at every stop, the stop-the-world collector as a reference, random programs, counters</td><td>Built into the VM.</td><td>The same work in any language.</td><td><span class="chip even">Even</span></td></tr>
+    <tr><td>Device runs, energy, frames</td><td>Scripts over Apple's device tools.</td><td>The same.</td><td><span class="chip even">Even</span></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>How much this would have mattered</h3>
+<p>The verification plan itself names the gap: "Swift has no deterministic scheduler we can run the VM under; widening the windows on purpose is the substitute." A seeded scheduler is the tool Kajo misses most. Many hours in the record went into failures that appeared once in thirty loaded runs and had to be forced by hand before they could be fixed.</p>
+<p>Two cautions. First, the checks that found Kajo's worst bugs are the verifiers, the reference collector, the random programs, the models and the outside reviews. None of those depend on the language. Second, the Rust tools have limits that matter here. <code>loom</code> is exhaustive only for a few threads and a few steps, and it does not model every way a processor can reorder memory operations. One of the faults Kajo's own model found (a store overtaken by a later load) is of that kind. The hand-written models would still be worth having.</p>
+<p>Some useful tools come from running on Linux and have nothing to do with Rust. The record-and-replay debugger <code>rr</code> and Valgrind work on any compiled program, Swift included, but they need a Linux machine with an Intel or AMD processor.</p>
+
+<div class="verdict"><p><strong>Verdict.</strong> Yes, Rust's tools for checking are better, with one exception: ThreadSanitizer, the gate Kajo leans on most, is a standard part of Swift and still experimental in Rust. The single most valuable idea, a scheduler driven by a seed, can be built for Kajo in Swift on top of hooks the VM already has.</p></div>
+
+<h2 id="libs">8. Better libraries?</h2>
+
+<p>Kajo uses no third-party libraries. Everything outside Apple's system frameworks was written in the project. So the practical question is: which of the things Kajo wrote would a maintained, widely used Rust library have replaced?</p>
+
+<div class="scroll">
+<table>
+  <thead><tr><th>What Kajo wrote</th><th class="num">Size</th><th>Rust library</th><th>Swift alternative</th><th>Would it have helped?</th></tr></thead>
+  <tbody>
+    <tr><td>JSON reader and writer with size limits</td><td class="num">313 lines</td><td><code>serde_json</code>, the standard choice</td><td>Foundation has one. Kajo wrote its own to control limits.</td><td>A little. One review finding was in this reader.</td></tr>
+    <tr><td>Arbitrary-size integers</td><td class="num">part of 505</td><td><code>num-bigint</code>, widely used</td><td>Community packages only. Nothing in the standard library.</td><td>A little. Rust's option is better kept.</td></tr>
+    <tr><td>MCP server for AI agents</td><td class="num">144 lines</td><td>An official SDK</td><td>An official SDK</td><td>Even.</td></tr>
+    <tr><td>Sockets and the protocol transport</td><td class="num">about 1,250</td><td>Standard library, or <code>tokio</code></td><td>Network framework, or <code>swift-nio</code></td><td>Even as libraries. Rust's ownership of connections would have prevented two findings.</td></tr>
+    <tr><td>Finding devices on the network</td><td class="num">in the above</td><td><code>mdns-sd</code>, works on every platform</td><td>Apple's own service, the best choice on Apple devices</td><td>Only on other platforms.</td></tr>
+    <tr><td>Queues, padding, epoch counting inside the VM</td><td class="num">spread out</td><td><code>crossbeam</code>, <code>parking_lot</code></td><td><code>swift-atomics</code>, <code>swift-collections</code></td><td>Hardly. The VM's protocols are tied to the collector and have to be its own.</td></tr>
+    <tr><td>The garbage collectors</td><td class="num">about 15,900</td><td>MMTk, a research-backed collector framework used by other language runtimes</td><td>None</td><td>See below.</td></tr>
+    <tr><td>Machine code for the native engine</td><td class="num">986 + clang</td><td>Cranelift could replace generated C</td><td>None</td><td>Optional. Generating C is portable and works well.</td></tr>
+    <tr><td>Bindings to native interfaces</td><td class="num">none needed</td><td><code>objc2</code> for Apple, Microsoft's <code>windows</code>, <code>jni</code> for Android</td><td>Native on Apple</td><td>Swift on Apple, Rust elsewhere.</td></tr>
+    <tr><td>Bridging to Swift and Kotlin hosts</td><td class="num">none needed</td><td>UniFFI (Mozilla), <code>cbindgen</code></td><td>Not applicable</td><td>Needed only if the core were Rust.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>The one library that could change the size of the project</h3>
+<p>MMTk is a garbage collection framework written in Rust and maintained by a research group, with releases every six weeks. A language runtime plugs into it and gets a working parallel, generational collector. It could in principle replace the largest and most delicate third of Kajo's core.</p>
+<p>It does not fit the design Kajo arrived at. Kajo's collectors rest on an object table, so that an object can be moved by changing one table entry while programs run, and on young collection without stopping every thread, sized for a 120 Hz main thread on a phone. MMTk's collectors use direct pointers and are tuned mainly for throughput on servers. I found no sign that iOS is a platform it is tested on. Choosing MMTk would have meant choosing its design, and the device measurements in ADRs 0003, 0006 and 0008 would have had no say.</p>
+
+<h3>Dependencies are also a cost</h3>
+<p>Each library is code someone else can change, and a VM core is the part of a system that everything else trusts. Rust projects of this kind usually keep their core dependencies few and audit them. Kajo's position of none is defensible, and it is easier to hold in Swift where the system frameworks cover more.</p>
+
+<div class="verdict"><p><strong>Verdict.</strong> Rust's ecosystem for systems code is larger and better maintained than Swift's. For Kajo it would replace perhaps one to two thousand lines of the 50,000, mostly around the edges. The ecosystem advantage that matters is the checking tools of section 7.</p></div>
+
+<h2 id="options">9. The three options</h2>
+
+<div class="scroll">
+<table>
+  <thead><tr><th></th><th>A. Stay in Swift</th><th>B. Rust core, Swift hosts on Apple</th><th>C. Rust throughout</th></tr></thead>
+  <tbody>
+    <tr><td><strong>What changes</strong></td><td>Nothing is rewritten. Six improvements from the next section.</td><td>Core, compiler, protocol and CLI rewritten. The AppKit and UIKit hosts stay and talk to the core through a C interface.</td><td>As B, with the Apple hosts written in Rust through <code>objc2</code>.</td></tr>
+    <tr><td><strong>Safety</strong></td><td>As today, plus the improvements</td><td>A little better around the core</td><td>As B, minus Swift's main-thread check</td></tr>
+    <tr><td><strong>Checking tools</strong></td><td>As today, plus a seeded scheduler if built</td><td>Miri, loom, shuttle, nextest. ThreadSanitizer becomes experimental.</td><td>As B</td></tr>
+    <tr><td><strong>Other platforms</strong></td><td>Possible after a platform layer. Thinner support.</td><td>Good</td><td>Good</td></tr>
+    <tr><td><strong>Apple integration</strong></td><td>Native</td><td>Native hosts, with a boundary to maintain</td><td>Workable, more code, against the grain of Xcode</td></tr>
+    <tr><td><strong>Cost</strong></td><td>Small</td><td>Large: 50,000 lines and the hardening repeated</td><td>Largest</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p><strong>I recommend A.</strong> Option B becomes the right choice if a non-Apple platform turns into a committed goal. Kajo's host surface already passes only plain values across (no heap object crosses it), which is the shape a C interface needs, so that door stays open. I see no case for option C.</p>
+
+<h2 id="actions">10. What to do in Swift</h2>
+
+<p>Each item takes one of Rust's advantages and gets most of it without a rewrite. None of them is built or measured. They are proposals for briefs.</p>
+
+<ol>
+  <li><strong>A seeded scheduler for protocol tests.</strong> The VM already has hooks for injected delays at polls, in barrier slow paths and between the steps of the copy protocol. A test mode in which only one thread runs at a time, and a seeded choice at each hook decides which thread runs next, would make a timing failure repeatable from its seed. This is what <code>shuttle</code> does for Rust. It is the largest gain on this list and the largest piece of work.</li>
+  <li><strong>A platform layer.</strong> Move the roughly 500 system call sites (threads, locks, clocks, memory, priorities) behind one small module. The core then names no Apple function directly.</li>
+  <li><strong>Build the headless VM on Linux.</strong> With the layer in place, compile and test <code>kajo</code> on Linux. This proves portability with a gate and opens the Linux-only tools.</li>
+  <li><strong>One rule for atomics on heap words.</strong> Thirteen of the 18 sites are already in <code>ObjectMemory.swift</code>. Move the other five behind the same accessors, write down the assumption the code makes about Swift's <code>Atomic</code>, and have <code>arc-check</code> assert the instructions these accessors compile to. If a future compiler changes its behaviour, a gate fails instead of a collector.</li>
+  <li><strong>A connection type that closes once.</strong> Swift now has types that cannot be copied and that run code when they are dropped. A small descriptor type of that kind in <code>KajoDev</code> would turn the closed-twice and written-after-close mistakes into compile errors, as they would be in Rust.</li>
+  <li><strong>A lock type that hands out its data.</strong> Try, on one lock first, a wrapper that pairs a system lock and condition variable with the state they guard, so the state can only be reached inside a locked block. The record warns that a lock stored inside the struct it guards upsets ThreadSanitizer, so the wrapper has to keep them apart in memory. Measure before spreading it.</li>
+</ol>
+
+<h3>When to look at Rust again</h3>
+<ul>
+  <li>A Windows, Android or Linux version becomes a committed goal.</li>
+  <li>Rust's ThreadSanitizer support becomes stable and Miri's GenMC mode leaves the experimental stage. Together they would make Rust's checking clearly stronger than Swift's for this kind of code.</li>
+  <li>Reviews keep finding lifetime mistakes in the host code after item 5 is done.</li>
+</ul>
+
+<h2 id="limits">11. Limits of this review</h2>
+<ul>
+  <li>Nothing was built, run or measured. The numbers are line counts and searches over the source.</li>
+  <li>The only Rust code compared directly is the 1,300-line experiment from 1 November. No one has written Kajo's concurrent collectors in Rust, so claims about how they would look there are judgement.</li>
+  <li>The sorting of the 42 findings and the 314 lessons is my reading of their text. Another reader could move a few items between rows. The totals would not change much.</li>
+  <li>Tool status comes from web pages found on 28 November 2026. Some were undated. Where a page did not confirm a fact, the text says so.</li>
+  <li>Whether Swift's atomics over raw memory could ever be miscompiled was not tested. I report only that no document promises they cannot.</li>
+</ul>
+
+<h2 id="glossary">12. Glossary and sources</h2>
+
+<dl>
+  <dt>Unsafe code</dt><dd>Code in which the compiler's memory checks are switched off and the programmer is responsible for correctness.</dd>
+  <dt>Garbage collector</dt><dd>The part of the VM that finds objects no program can reach any more and reuses their memory. Kajo's also moves live objects to keep memory compact.</dd>
+  <dt>Atomic operation</dt><dd>A read or write of a memory word that other threads can never see half done.</dd>
+  <dt>Data race</dt><dd>Two threads using the same memory at once, at least one writing, with nothing coordinating them.</dd>
+  <dt>ThreadSanitizer</dt><dd>A build mode that watches a running program and reports data races.</dd>
+  <dt>Model checker</dt><dd>A tool that tries every order in which the steps of several threads can interleave and reports any order that breaks a stated rule.</dd>
+  <dt>Fuzzing</dt><dd>Feeding a program huge numbers of random or mutated inputs to find ones that crash it.</dd>
+  <dt>Reference counting (ARC)</dt><dd>Swift's automatic bookkeeping of how many places use an object. Cheap in most code, too costly inside an interpreter loop.</dd>
+  <dt>QoS</dt><dd>Apple's thread priority classes. They decide whether a thread runs on fast or efficient processor cores.</dd>
+  <dt>C interface</dt><dd>The common, simple calling convention that lets code in different languages call each other.</dd>
+</dl>
+
+<h3>Sources in the repository</h3>
+<p class="small"><code>docs/adr/0001-swift-for-the-vm-core.md</code> · <code>experiments/vm-language-bench/RESULTS.md</code> · <code>docs/VERIFICATION.md</code> · <code>docs/reviews/2026-11-10/</code> · <code>AGENTS.md</code> · <code>Sources/KajoVM/ObjectMemory/ObjectMemory.swift</code> · <code>Sources/KajoVM/ObjectMemory/VirtualMemory.swift</code> · <code>Sources/KajoVM/Workers/Safepoint.swift</code> · <code>Sources/KajoVM/Interpreter/Dispatch.swift</code> · <code>Sources/KajoVM/Shell/Shell.swift</code> · <code>Sources/KajoVM/Native/NativeLayout.swift</code> · <code>Package.swift</code></p>
+
+<h3>Sources on the web</h3>
+<ul class="small">
+  <li><a href="https://rust.googlesource.com/miri/+/HEAD/doc/genmc.md">Miri's GenMC mode, work-in-progress documentation</a> and <a href="https://www.ralfj.de/blog/2025/12/22/miri.html">Ralf Jung on Miri, December 2025</a></li>
+  <li><a href="https://rust-lang.github.io/rust-project-goals/2026/stabilization-of-sanitizer-support.html">Rust 2026 project goal: stabilise MemorySanitizer and ThreadSanitizer</a></li>
+  <li><a href="https://trifectatech.org/blog/tail-calls-project-goal/">Explicit tail calls in Rust, status and 2026 goal</a></li>
+  <li><a href="https://swift.org/blog/swift-6.3-released/">Swift 6.3 release notes</a> and <a href="https://www.swift.org/blog/exploring-the-swift-sdk-for-android/">the Swift SDK for Android</a></li>
+  <li><a href="https://docs.rs/objc2/">objc2</a> and <a href="https://docs.rs/objc2-app-kit/">objc2-app-kit</a>, Rust bindings to Apple's frameworks</li>
+  <li><a href="https://github.com/mmtk/mmtk-core">MMTk core</a></li>
+  <li>Tools named from general knowledge, not checked for this review: <a href="https://github.com/tokio-rs/loom">loom</a>, <a href="https://github.com/awslabs/shuttle">shuttle</a>, <a href="https://nexte.st">cargo-nextest</a>, <a href="https://github.com/model-checking/kani">Kani</a>, <a href="https://github.com/mozilla/uniffi-rs">UniFFI</a>, <a href="https://doc.rust-lang.org/std/sync/atomic/struct.AtomicU64.html#method.from_ptr"><code>AtomicU64::from_ptr</code></a></li>
+</ul>
+
+</div>
