@@ -272,3 +272,26 @@ Build the recommended option; bring the decisions back.
    counted as a leak the tests assert is 0. Recommended: closed and
    counted, the count asserted 0 where a test owns every descriptor it
    made.
+
+## As built
+
+Built by a build agent on 2026-11-28 from the brief's commit 2024f93, on
+swiftly's swift.org toolchain 6.4.2 (`swift` and `clang` both
+`~/.swiftly/bin`, `~/kajo-scratch/descriptor/env.txt`). Work files are in
+`~/kajo-scratch/descriptor/`.
+
+### Part 1: the rule for "forced", written before any count
+
+Copied from `~/kajo-scratch/descriptor/part1/rule-forced.txt` (20:15:39,
+before the forcing copy was built):
+
+> The forcing test: server A starts; its accept loop is held by the test
+> switch `beforeAccept` between reading the listening number and the
+> `accept` call; A stops; server B is made (not started); the hold is
+> released; a raw client connects to B; then B starts. A round shows the
+> fault when the client's connection ends within 30 s with no byte
+> received and B accepted nothing. 10 rounds in one test process, 3
+> processes (30 rounds) on 2024f93 plus the switch only, and 30 after the
+> fix. Forced: at least 27 of 30 on the starting commit and 0 of 30 after.
+> Refuted: 0 of 30 on the starting commit with B's number equal to A's in
+> at least 27 rounds. Anything else: neither, and the counts are said.
