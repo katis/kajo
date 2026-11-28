@@ -131,3 +131,10 @@ Whether Swift's atomics over raw memory can be miscompiled was not tested.
 3. The two answers above are in this record and not in the report. Add
    them to the report as sections? Recommended: yes, at the next change of
    the report.
+
+## The owner's answers
+
+2026-11-28, question 1 (may the main session pull the official Swift image
+for the Docker on the mini): "Yes, pull it". Pulled by the main session
+after the descriptor module's hand-back: `swift:6.4.2` for linux/arm64, 4.21 GB, digest `sha256:0384f00cf80f` (`swift --version` in it: 6.4.2, target `aarch64-unknown-linux-gnu`; `~/kajo-scratch/linux/pull.txt`). Questions 2 and 3 are
+open.
