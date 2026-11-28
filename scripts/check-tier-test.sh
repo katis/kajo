@@ -66,7 +66,8 @@ expect core - Sources/KajoVM/Interpreter/Interpreter.swift
 expect core - Sources/KajoVM/Native/NativeInterface.swift
 expect core - Sources/KajoAOT/Generator.swift docs/modules/aot.md
 expect core - Sources/KajoVM/Loader/Image.swift Sources/KajoDev/Client.swift kernel/Object.class.st
-for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Relocation YoungCollection ObjectModel; do
+expect core - Sources/KajoVM/Platform/Locks.swift
+for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Relocation YoungCollection ObjectModel Native Platform; do
   expect core - Sources/KajoVM/$d/X.swift
 done
 # The tier's gates, as the doc lists them.

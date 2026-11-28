@@ -683,3 +683,193 @@ Checks (`part6/`): the disassembly against the start's: only `markerPoll`
 of the checked functions differs; `just arc-check` passes, `just
 ios-check` 0 warnings; the suite passes, 488 (the two new tests), 3, 2, 178
 and 39 tests (`part6/tests.out`).
+
+### Part 7: the source tests, the tiers, the counts
+
+`Tests/KajoVMTests/PlatformRuleTests.swift` reads every file of
+`Sources/KajoVM`:
+- `noOperatingSystemCallOutsideThePlatformModule`: outside `Platform/`, no
+  `import Darwin`, `MachO`, `CommonCrypto`, `Glibc`, `Musl`, `WinSDK` or
+  `ucrt`; no `Darwin.`; no `@_silgen_name`; no name of `platformOnlyNames`
+  (the inventory's 134 names less the ones the core declares itself, such
+  as `read`, `close`, `free`, `signal`, `index`, plus the counting build's
+  five) used other than after a `.`; and Foundation or Dispatch only in
+  the files of `foundationFiles`, each with what it uses. Comments and
+  string literals are removed first. "platform-rule files=121 platform=11
+  findings=0 foundation=8".
+- `oneFileBindsHeapWordsToAtomic`: `assumingMemoryBound(to: Atomic<` in
+  `ObjectMemory/HeapAtomics.swift` only. (`bindMemory(to: Atomic<...>)`,
+  five sites binding freshly allocated side tables, is not the rule's
+  case: that memory is never used as plain integers.)
+- `anAtomicIsLaidOutAsItsInteger`: the `MemoryLayout` facts.
+- `thePlantedViolationsAreFound`: the scan over planted lines.
+It is a text rule: a file that imports Foundation could still call a
+Darwin function by a name the list lacks. The files without Foundation
+are kept clean by the compiler, which shows them no Darwin at all.
+
+The test found what the inventory had not: `Interpreter/OpcodeCounts.swift`,
+compiled only into the opcode-counting build (`-DKAJO_COUNT_OPCODES`, no
+product), calls `mmap`, `atexit`, `getenv`, `fopen`, `fputs` and `fclose`;
+part 4 had removed its `import Darwin`, so the counting build did not
+compile from part 4's commit until this part. They go through
+`Platform/Environment.swift` (`Environment.value`, `atExit`, `append`) and
+`VirtualMemory.reserve`; the counting build typechecks again
+(`scripts/tc-count.py`: 0 errors, 0 warnings). The inventory's typecheck
+reads the default build only; `#if` branches of the core are three
+(`KAJO_COUNT_OPCODES`, `KAJO_NO_POST_STORE`, `DEBUG && !KajoAppBuild`), and
+only the first calls the system.
+
+Its broken variant, run from a copy (`broken/platform-rule-planted.txt`):
+`import Darwin` planted in `Workers/Poll.swift`, `usleep(1)` in
+`Shell/Shell.swift` (a Foundation file, so it compiles) and a second
+`assumingMemoryBound(to: Atomic<` in `Poll.swift`: "Workers/Poll.swift:
+import Darwin: an operating-system name outside Sources/KajoVM/Platform/",
+"Shell/Shell.swift: usleep: func plantedSleep() { usleep(1) }: ...",
+"files that bind raw memory to Atomic: [\"ObjectMemory/HeapAtomics.swift\",
+\"Workers/Poll.swift\"]", 2 of 4 tests failed.
+
+`scripts/check-tier.sh` names `Platform` among the core directories (its
+header and `classify`); `scripts/check-tier-test.sh` expects the core tier
+for `Sources/KajoVM/Platform/Locks.swift` and for an `X.swift` in every core
+directory, `Native` and `Platform` added to its loop. The script alone on
+`Sources/KajoVM/Platform/Locks.swift`: "tier: core"
+(`part7/check-tier-platform-dryrun.txt`); its test: "check-tier-test: 139
+checks, ok" (`part7/check-tier-test.txt`).
+
+The changed and new test files under ThreadSanitizer with twelve busy
+loops (`scripts/tsan-loaded.sh`, `part7/tsan-loaded.txt`): every test of
+`SafepointTests.swift` and `YoungCollectionTests.swift`, `LockedStateTests`
+and `PlatformRuleTests`, 39 tests passed, 0 sanitizer reports
+("locked-state count=800000 expected=800000", "locked-state wait seen=41
+count=42"). The twelve loops were started and killed by pid.
+
+**The inventory after** (`part7/inventory-after/`): 0 uses of a Darwin,
+MachO or CommonCrypto name outside `Platform/` (647 at the start); 32 uses
+of Foundation's types in 8 files (33 in 9; `FinalMarkRecord.swift` no
+longer imports Foundation). Imports: Darwin in 10 files, all in `Platform/`;
+MachO 1 and CommonCrypto 1, in `Platform/`; Foundation in 7 files outside
+`Platform/` and in `Platform/Telemetry.swift`; Dispatch in 1.
+
+What each Foundation file uses (open question 4: no decision now; the test
+keeps the list honest): `Headless.swift` `String(format:)`, `FileManager`,
+`Data` (the run line and its files); `Loader/FuzzEntry.swift`
+`FileManager`, `Data`, `Date`, `ObjCBool` (the fuzz driver's corpus);
+`ObjectMemory/Snapshot.swift` and `Processes/SavedProcesses.swift` `Data`
+and `URL` (an image file read and written whole); `Shell/CloseWait.swift`
+`FileHandle`, `Data` (the close trace); `Shell/Shell.swift` `NSLock`,
+`FileManager`, `FileHandle`, `Data`, `ProcessInfo`; `Shell/TranscriptLine.swift`
+`JSONSerialization`, `Data`; `Processes/External.swift` Dispatch's
+`DispatchQueue` and `DispatchTime` (the Delay timers);
+`Platform/Telemetry.swift` `ProcessInfo.thermalState`. All of these exist
+in swift-corelibs-foundation; `thermalState` and `String(format:)` with
+`%f` are the ones to check first on another system.
+
+**The disassembly at the end** (clean builds, `part7/disasm-path/`,
+`part7/disasm-xcode/`): against each toolchain's start, one checked
+function differs, `markerPoll`, the same two-branch form on both
+toolchains (part 3); 86 other functions changed, 175 added, 13 removed
+(the old `VMState.init` and `errorsLock` accessors, `CoreTime.now` moved,
+`Worker.make` at an object's offset 0). A third form of the QoS choice
+(`ThreadPriority(rawValue: want ? ... : ...)`, built in a copy) gave the
+same branches; it stays as it is.
+
+**The `unsafe` count** (`part7/unsafe-after.txt`, against
+`part1/unsafe-start.txt`; both clean release builds 0 warnings on both
+toolchains): 6 379 `unsafe` expressions (6 333) and 42 `@unsafe`
+declarations (36). The six new declarations are `PlatformMutex`,
+`PlatformCondition`, `PoolLock`, `PlatformThread`,
+`ThreadPriorityOverride` and `LockedState`, each over a raw pointer whose
+lifetime is kept by hand. Of the expressions, `Platform/` holds 111 (each
+wrapper has its own, and `Memory.swift` brought `VirtualMemory`'s with it);
+the rest of the core lost 65: the call sites keep their `unsafe` because
+the types are `@unsafe`, and lose it where several lines became one call
+(the thread creations, the five `thread_info` blocks, `CC_SHA256`, the
+error log's lock pairs).
+
+### What a second system would have to implement
+
+The platform module's interface, internal to `KajoVM`, with the Darwin
+facility behind each entry and whether a plain POSIX one exists:
+
+| entry (file) | Darwin | POSIX or portable |
+|---|---|---|
+| `PlatformMutex` lock, unlock, tryLock; `makeMutex`, `freeMutex` (Locks) | `pthread_mutex_*` | yes |
+| `PlatformCondition` wait, signal, broadcast; `makeCond`, `freeCond` | `pthread_cond_*` | yes |
+| `PlatformCondition.wait(_:relativeNs:)` | `pthread_cond_timedwait_relative_np` | no: `pthread_cond_timedwait` with an absolute deadline (a monotonic clock through `pthread_condattr_setclock`) |
+| `PoolLock` | `os_unfair_lock` | no: a `pthread_mutex` (or a spin lock) |
+| `LockedState` | (built on `PlatformMutex`) | nothing per system |
+| `PlatformThread.create(priority:arg:entry:)`, `join` (Threads) | `pthread_create`, `pthread_attr_set_qos_class_np`, `pthread_join` | the thread yes; the priority no (Linux: `sched_setattr`, nice, or nothing) |
+| `PlatformThread.port`, `fromPort`, `ThisThread.port()` | Mach thread port (`pthread_mach_thread_np`, `pthread_from_mach_thread_np`) | no: a thread id (`gettid`) and a table from id to thread |
+| `ThisThread.isMain`, `ThisThread.id()` | `pthread_main_np`, `pthread_threadid_np` | no: Linux `gettid() == getpid()`, `gettid` |
+| `ThreadPriority.current`, `currentRaw`, `setCurrent` (Priority) | `qos_class_self`, `pthread_set_qos_class_self_np` | no |
+| `ThreadPriorityOverride.start`, `end` | `pthread_override_qos_class_*_np` | no |
+| `ticks()`, `timebase`, `ticksToNs`, `nsToTicks` (Clock) | `mach_absolute_time`, `mach_timebase_info` | `clock_gettime(CLOCK_MONOTONIC)` with a 1/1 timebase |
+| `nanoseconds()`, `Clock.uptimeNs` | `clock_gettime_nsec_np(CLOCK_UPTIME_RAW)` | `clock_gettime(CLOCK_MONOTONIC)` (stops in suspend on Linux, as UPTIME_RAW) |
+| `Clock.threadCPUNs`, `Clock.wallNs` | `CLOCK_THREAD_CPUTIME_ID`, `CLOCK_REALTIME` | yes |
+| `Sleep.microseconds`, `Sleep.yield` (Sleep) | `usleep`, `sched_yield` | yes (`nanosleep` for `usleep`) |
+| `ThreadTelemetry.sample(port:)`, `threadID(port:)` (Telemetry) | `thread_info` | no: `/proc/self/task/<tid>/stat`, `pthread_getcpuclockid` |
+| `ThreadTelemetry.counts`, `CoreTime.now` | `proc_pidinfo(PROC_PIDTHREADCOUNTS)`, private | no: `perf_event_open` on Linux, nothing per core type |
+| `thermalStateNow` | Foundation `ProcessInfo.thermalState` | no |
+| `VirtualMemory.reserve`, `release` (Memory) | `mmap`, `munmap` | yes |
+| `VirtualMemory.reserveTwice`, `releaseTwice` (the alias of ADR 0007) | `mach_make_memory_entry_64`, `vm_map`, `mach_port_deallocate` | no: `memfd_create` or `shm_open`, then `mmap(MAP_FIXED)` twice |
+| `VirtualMemory.adviseFree` | `madvise(MADV_FREE)` | Linux has `MADV_FREE`; POSIX's `posix_madvise` has none |
+| `Bytes.set`, `copy`, `move`, `compare`; `CHeap.reallocate`, `free` | C library | yes (C standard) |
+| `NativeLoading.open` (NativeLoading) | `dlopen`, `dlsym`, `dlerror` | yes |
+| `NativeLoading.mainImageSection` | `_dyld_get_image_header`, `getsectiondata` | no: an ELF section through `dl_iterate_phdr`, or a linker symbol |
+| `PlatformFiles` (Files) | `lstat`, `open` with `O_NOFOLLOW`/`O_DIRECTORY`/`O_EXCL`, `mkdirat`, `realpath`, `rename`, `unlink`, `read`, `write`, `close`, `errno` | yes |
+| `PlatformFiles.randomWord` | `arc4random_buf` | glibc 2.36 and later; else `getrandom` |
+| `Digest.sha256` (Digest) | CommonCrypto `CC_SHA256` | no: any SHA-256 (the same bytes) |
+| `Environment.value`, `atExit`, `append` (Environment) | `getenv`, `atexit`, `fopen`/`fputs`/`fclose` | yes (C standard) |
+
+A second implementation chosen at a VM's start (the seeded scheduler's
+need, brief "Not in this module") would replace `PlatformMutex`,
+`PlatformCondition` and `PlatformThread`; the types are structs of one
+pointer each today, so that module decides whether they become a protocol,
+a function table or a build-time choice.
+
+### Starting positions, answered
+
+1. Right, with one listed difference: `interpret` and every function
+   `just arc-check` names are identical instruction for instruction but
+   `markerPoll` (part 3, on both toolchains). On the way, three things
+   that would have moved the checked code and were kept from doing so: an
+   enum priority (moved `VMConfig`'s fields), trap line numbers (the
+   removed import lines), and the line counts of the edited functions.
+2. Right as a list, with two changes: no thread is made with a stack size
+   (none of the core's is), and an eleventh part, **Environment**, for the
+   counting build's `getenv`, `atexit` and file append. Memory moved whole
+   as `Platform/Memory.swift`.
+3. Right: `import Darwin`, `MachO` and `CommonCrypto` appear only under
+   `Platform/`, and `PlatformRuleTests` keeps it so. Foundation stays in
+   7 files and Dispatch in 1, with the use of each listed.
+4. Right, with one deviation: `ThreadPriority` is a four-byte struct, not
+   an enum, for the layout. A thread is `PlatformThread`, a time a
+   `UInt64`, a memory entry `MemoryObject` (`UInt32`); the Darwin types are
+   stored only inside `Platform/` (as internal fields, which the module's
+   other files could read but cannot use without importing Darwin).
+5. Right: `check-tier.sh` and its test name `Platform`; the sentence for
+   `AGENTS.md` is below.
+6. Right on the layout, the instructions and the absence of calls; the
+   iOS target compiles every read-modify-write to a load-exclusive loop
+   (no LSE), which the brief did not say. Wrong on the shape of the
+   change: every site calls `atomicWord` or `atomicByte` in place of new
+   accessors for the five.
+7. Right as the alternative: C11 atomics compile to the same instructions
+   on both targets and would cost a C target and the frameworks' module
+   maps. Not taken (open question 1 as recommended).
+8. Right: two pointers, state first, `withLock`, a wait that hands the
+   state back in (as a predicate), clean under the sanitizer, no retain or
+   release, the closure inline (S1).
+9. Right: no protocol, lock scope, order, wait or bound changed. Two
+   orders inside thread creation moved (the attribute object's setup and
+   destroy, part 2), and the error log's mutex is freed before the other
+   five at the VM's destroy; neither is read by another thread. The timed
+   wait stays a relative wait behind `wait(_:relativeNs:)`.
+
+### The sentence for AGENTS.md's Verification
+
+"Since the core's foundations (2026-11-29, `docs/modules/foundations.md`)
+`Sources/KajoVM/Platform/` is a core directory (`check-tier.sh`,
+`check-tier-test.sh`), and `just arc-check` also asserts the instructions
+of the heap words' atomics (the probes in `ObjectMemory/HeapAtomics.swift`)
+on the toolchain it runs on."

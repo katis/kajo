@@ -29,7 +29,7 @@
 
     init() {
         let bytes = 256 * 256 * 256 * 8
-        let p = unsafe mmap(nil, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)!
+        let p = unsafe try! VirtualMemory.reserve(bytes)
         unsafe triples = p.bindMemory(to: UInt64.self, capacity: 256 * 256 * 256)
     }
 }
@@ -37,7 +37,7 @@
 nonisolated(unsafe) var opcodeCountTables: UnsafeMutablePointer<OpcodeCountTables> = {
     let p = UnsafeMutablePointer<OpcodeCountTables>.allocate(capacity: 1)
     unsafe p.initialize(to: OpcodeCountTables())
-    atexit { dumpOpcodeCounts() }
+    Environment.atExit { dumpOpcodeCounts() }
     return unsafe p
 }()
 
@@ -83,7 +83,7 @@ func countStaticOpcodes(_ bytes: [UInt8]) {
 }
 
 func dumpOpcodeCounts() {
-    guard let path = unsafe getenv("KAJO_OPCODE_COUNTS").map({ unsafe String(cString: $0) }) else { return }
+    guard let path = Environment.value("KAJO_OPCODE_COUNTS") else { return }
     let t = unsafe opcodeCountTables
     func name(_ i: Int) -> String { Opcode.decode(UInt8(i))?.mnemonic ?? "byte\(i)" }
     var out = ""
@@ -102,8 +102,6 @@ func dumpOpcodeCounts() {
         out += "st2 \(name(i >> 8)) \(name(i & 255)) - \(unsafe t.pointee.staticPairs[i])\n"
     }
     for (k, v) in unsafe t.pointee.staticTriples { out += "st3 \(name(k >> 16)) \(name((k >> 8) & 255)) \(name(k & 255)) \(v)\n" }
-    guard let f = unsafe fopen(path, "a") else { return }
-    unsafe fputs(out, f)
-    unsafe fclose(f)
+    Environment.append(out, to: path)
 }
 #endif

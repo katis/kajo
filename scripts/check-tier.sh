@@ -18,7 +18,8 @@
 # The tiers, highest first; a diff owes the highest tier any of its files
 # asks for:
 #   core       Sources/KajoVM/{ObjectMemory,Interpreter,Loader,Workers,Processes,
-#              Nursery,Marking,Relocation,YoungCollection,ObjectModel,Native}/,
+#              Nursery,Marking,Relocation,YoungCollection,ObjectModel,Native,
+#              Platform}/ (Platform since foundations: the core's OS calls),
 #              Sources/KajoAOT/ (AOT 1: the native engine and its generator);
 #              every gate but plain swift-test (gate speed: the owner's
 #              decision of 2026-11-13, the Swift tier and the weekly keep it)
@@ -57,7 +58,7 @@ done
 # classify <path>: the tier one file asks for.
 classify() {
   case $1 in
-    Sources/KajoVM/(ObjectMemory|Interpreter|Loader|Workers|Processes|Nursery|Marking|Relocation|YoungCollection|ObjectModel|Native)/*) print core ;;
+    Sources/KajoVM/(ObjectMemory|Interpreter|Loader|Workers|Processes|Nursery|Marking|Relocation|YoungCollection|ObjectModel|Native|Platform)/*) print core ;;
     Sources/KajoAOT/*) print core ;;
     kernel/*|tools/*|types/*|apps/Shared/smalltalk/*) print smalltalk ;;
     # Tests' Markdown files are fixtures read byte for byte (the perf
