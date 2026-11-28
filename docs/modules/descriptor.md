@@ -364,3 +364,165 @@ thermal state 0 on each:
 The starting commit's own spread: mean 200.3 to 203.9 µs (1.8 percent of
 the lowest), p50 197.7 to 201.4 µs (1.9 percent). `lateWrites=0` in every
 run.
+
+### What was built
+
+`Sources/KajoDev/Descriptor.swift`: a final class that owns one number
+(`private let number`; never passed out of the file but to a system call;
+`numberForTests` reads it for the tests' comparisons only). State under
+one `NSLock`: operations in flight, close asked, closed, the count of
+close(2) calls, the count of system calls made, the test switch.
+
+- Operations: `read(into:)` (`.bytes`, `.end(errno:)`, `.refused`),
+  `write(_:)` (whole, `.written`, `.failed(written:errno:)`, `.refused`),
+  `waitReadable(ms:)`, `waitWritable(ms:)`, `accept(label:)` (`.accepted`
+  of a new `Descriptor`, `.failed(errno:)`, `.refused`), `shutdown()`,
+  `setOption`, `withNumber(_:_:)` for `bind`, `listen`, `connect`,
+  `fcntl`, `getsockopt`, and `whileHeld`, one operation spanning a
+  reader's whole loop. Each enters under the lock (refused once close was
+  asked, with no system call), runs with the lock let go, leaves under the
+  lock. EINTR is retried inside.
+- `close()`: idempotent (answers whether it was the first). The first marks
+  close asked, enters as an operation of its own, wakes every blocked
+  operation (`shutdown(SHUT_RDWR)`, or for a listening socket one byte on
+  its pipe), and leaves; whichever of it and the last operation leaves
+  second makes the one close(2) (of the number and the pipe's two ends).
+- `Descriptor.socket`, `Descriptor.pair` (tests) and
+  `Descriptor.listeningSocket`, which makes the wake pipe and sets the
+  socket non-blocking: its `accept` polls the number beside the pipe,
+  untimed, and accepts without blocking; the accepted socket's inherited
+  `O_NONBLOCK` is cleared.
+- A descriptor dropped without `close()` is closed by its `deinit` (no
+  operation can be in flight: each holds `self`) and counted by label,
+  `Descriptor.leaked(label)` and `leakedByLabel`.
+- Test switches: `inWindow` (called inside every operation after it
+  entered, before its system call, with the operation's name),
+  `systemCalls`, `closeCount`; on `ProtocolServer`, `beforeAccept` (sets
+  the listener's window for its next `accept`), `listeningNumberForTests`
+  and `acceptLoopEnded`.
+
+Over it (each its own commit but the two clients, which `openStream`'s new
+type moves together):
+
+- `Connection` (0c0aebe): holds a `Descriptor`; lost `shut` and
+  `finished`. It keeps `closed` under its lock, which orders the writes
+  against the close (a write is enqueued under the lock that reads it;
+  `close()` sets it and enqueues the descriptor's close under it), and
+  `lateWrites`, now a write block the descriptor refused. `finish()` only
+  drains the queue. The reader holds the descriptor for its loop
+  (`whileHeld`), so the number is closed after both the close block and
+  the reader's end, as before. `readable(withinNs:)` answers nil once the
+  close was asked, and the reader then ends without counting
+  `unpairedClosed` (42782fe: a refused poll had been read as the limit).
+- `ProtocolClient` (52fe4ce): lost `fdClosed`, `readerEnded`,
+  `descriptorClosed`, `closesOfDescriptor` and `closeDescriptor()`; the
+  reader holds the descriptor, `close()` is the descriptor's,
+  `descriptorCloses` is its `closeCount`. It keeps `closing` (`isClosed`)
+  and its lock around a write (one line at a time).
+- `ClientConnection` (52fe4ce): lost the `-1` sentinel and
+  `descriptorClosed`; holds a `Descriptor?`, nil until connected and never
+  reset. It keeps `closed` (no write after `close` or `release`), the held
+  lines and `ready` (the session's request is the first line), and
+  `lateWrites`, now a write block the descriptor refused. `release()`
+  shuts down, drains the queue, closes.
+- `openStream` and `connectTCP` (52fe4ce) make and answer a `Descriptor`
+  (`label:`); every failed attempt closes its descriptor. No test called
+  either, so no test caller changed. `configureStream` takes a
+  `Descriptor`.
+- The listening sockets (fb0a998): `ProtocolServer.listener`, made by
+  `listeningSocket`; `bind`, `chmod`, `listen` and `getsockname` run in
+  `withNumber`. `acceptLoop` calls `listener.accept`; `.refused` ends it.
+  `stop()` closes the listener (the old `shutdown` of the listening number
+  was a no-op, ENOTCONN). `listenFD` and its `-1` went.
+
+The source-reading test (e6add87, `DescriptorRuleTests` in
+`DescriptorTests.swift`): in `Sources/KajoDev` and
+`Sources/KajoAppDevelopment`, outside `Descriptor.swift`, a bare or
+`Darwin.` call of `close`, `shutdown`, `read`, `write`, `poll`, `accept`,
+`recv` or `send` with that system call's argument count and no labels
+(a declaration and a method call through a value do not count), or a
+`let`/`var` of a name holding `fd` typed `Int32`, fails unless its line is
+an exemption; an exemption no longer found fails too. It read 14 files and
+found the four exempt lines (`descriptor-rule files=14 findings=4
+exempt=4`):
+
+| Line | Why exempt |
+|---|---|
+| `KajoDev/Server.swift: defer { close(fd) }` | `ProtocolServer.answers`: a probe's socket, opened, connected and closed in one function |
+| `KajoDev/Transport.swift: let n = unsafe poll(&p, 1, left)` | `BonjourResolver`: dns_sd's own socket, closed by `DNSServiceRefDeallocate` |
+| `KajoAppDevelopment/Serving.swift: ... unsafe write(fd, ...)` | `PairingTokenStore`: the token's temporary file, opened, written and closed in one function |
+| `KajoAppDevelopment/Serving.swift: let closed = close(fd) == 0` | the same file's close, beside its open |
+
+The scan is a text rule, not a type check: a number passed to a system
+call not on its list, or under another name than `fd` in an `Int32`,
+passes it. `thePlantedViolationsAreFound` holds the scan to four planted
+lines and seven that must not count; by hand, a planted
+`_ = Darwin.shutdown(planted, SHUT_RDWR)` in `Client.swift` failed the
+real test (`broken/rule.txt`).
+
+### Tests and broken variants
+
+`Tests/KajoCompilerTests/DescriptorTests.swift`, suite `DescriptorTests`:
+close twice from two threads (200 rounds, close(2) once, one first);
+close while blocked in a read (the read answers the end, then one close);
+close under an operation held in its window by `inWindow`, for a read and
+for a listening socket's accept (64 sockets opened in the window, none got
+the number; close(2) 0 in the window and 1 after); every operation after
+close refused with `systemCalls` unchanged; a dropped descriptor closed
+and counted; a hold closes when it ends; `noProductDescriptorIsDroppedWithoutAClose`
+(a TCP session opened and closed, then the product's four labels count 0
+leaks process-wide); position 5's test. Every wait prints through
+`printLargestMargin` (`descriptor.<name>`, no per-run text).
+
+Runs (`~/kajo-scratch/descriptor/work/`): alone `suite-alone.txt` (40
+tests, the F3, F8, `descriptorCloses` and `lateWrites` tests among them,
+passed); under twelve busy loops `suite-loaded.txt` (passed); under
+ThreadSanitizer with the twelve loops `suite-tsan-loaded.txt` (41 tests
+passed, 0 `WARNING: ThreadSanitizer`, `rc=0 loops_left=0`).
+
+Broken variants (each a copy of `Descriptor.swift` in
+`~/kajo-scratch/descriptor/broken/`, made by `variants.py`, built in
+`broken/base` from 29663c7, never committed), each failing its test:
+
+| Variant | Output | Failed with |
+|---|---|---|
+| `nowait`: close(2) at once, operations in flight or not | `broken/nowait.txt` | in flight, read: "closes in the window 1 (want 0), the number reused by a socket opened in the window true (want false)"; accept: the same, and the accept did not return in 120 s (it waited on the reused number) |
+| `notidempotent`: a second close closes again | `broken/notidempotent.txt` | "round 0: close(2) ran 2 times", all 200 rounds |
+| `nocheck`: an operation does not check close asked | `broken/nocheck.txt` | "system calls after close: 8 (want 0)", each operation not refused |
+
+Position 5's test (`aStoppedServersAcceptLoopNeverTakesANewServersConnection`):
+30 of 30 rounds with the fault on 2024f93 plus the switch (part 1), 0 of
+30 on fb0a998 (`work/force-fix-1.txt` to `-3.txt`: `sameNumber=0
+clientEnded=0 bAccepted=1 oldLoopEnded=1` in every round: A's number stays
+open while its accept holds it, so B gets another, and the accept is woken
+and refused).
+
+### The round trip again
+
+The same harness on a release build of 42782fe (`work/rtt-head`) and of
+2024f93 (`work/rtt-start`), ten interleaved pairs, start first in pairs 1
+to 5 and head first in 6 to 10 (`~/kajo-scratch/descriptor/part5/`),
+thermal state 0 on every line, `lateWrites=0` on every line:
+
+| pair | start mean µs | head mean µs | start p50 | head p50 |
+|---|---|---|---|---|
+| 1 | 200.0 | 201.3 | 197.9 | 197.9 |
+| 2 | 198.4 | 206.2 | 195.9 | 203.8 |
+| 3 | 202.4 | 204.8 | 200.5 | 202.9 |
+| 4 | 199.7 | 201.0 | 198.0 | 200.1 |
+| 5 | 202.0 | 206.4 | 200.1 | 201.2 |
+| 6 | 205.8 | 208.9 | 201.6 | 205.1 |
+| 7 | 195.7 | 195.7 | 194.9 | 195.1 |
+| 8 | 195.7 | 195.8 | 195.0 | 195.5 |
+| 9 | 194.2 | 197.2 | 193.5 | 195.6 |
+| 10 | 197.9 | 197.7 | 197.4 | 196.1 |
+
+Start: mean 194.2 to 205.8 µs (median 199.1), p50 193.5 to 201.6
+(median 197.7). Head: mean 195.7 to 208.9 (median 201.2), p50 195.1 to
+205.1 (median 199.0). The head's median is 2.1 µs (1.1 percent) above the
+start's, inside the start's own spread (11.6 µs over these ten, 3.6 µs
+over part 1's five). The pairs lean one way: the head was slower in 8 of
+10 pairs, by a median of 1.9 µs. The lock pairs added per round trip
+(about eight, enter and leave of four operations) do not account for 2 µs;
+no disassembly or placement check was made, so whether the lean is the
+code or the link is not known.
