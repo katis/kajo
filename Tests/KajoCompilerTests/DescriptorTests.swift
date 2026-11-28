@@ -299,3 +299,132 @@ private func onThread(_ name: String, _ body: @escaping @Sendable () -> Void) ->
         print("descriptor-force faults=\(faults) of 10")
     }
 }
+
+// MARK: - the rule, read from the sources
+
+/// The system calls that take a descriptor first, with their argument
+/// counts (a method of the same name with another count, or with labels, is
+/// not one of them).
+let descriptorSystemCalls: [String: Int] = [
+    "close": 1, "shutdown": 2, "read": 3, "write": 3, "poll": 3, "accept": 3, "recv": 4, "send": 4,
+]
+
+/// Lines (file and the line's text, trimmed) that may call one of them on a
+/// raw number outside `Descriptor.swift`, each with why: a number that
+/// lives in one function with its close beside its open, or dns_sd's.
+let descriptorExemptions: [String: String] = [
+    "KajoDev/Server.swift: defer { close(fd) }":
+        "ProtocolServer.answers: a probe's socket, opened, connected and closed in one function",
+    "KajoDev/Transport.swift: let n = unsafe poll(&p, 1, left)":
+        "BonjourResolver: dns_sd's own socket (DNSServiceRefSockFD), closed by DNSServiceRefDeallocate",
+    "KajoAppDevelopment/Serving.swift: let n = bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress! + off, bytes.count - off) }":
+        "PairingTokenStore: the token's temporary file, opened, written and closed in one function",
+    "KajoAppDevelopment/Serving.swift: let closed = close(fd) == 0":
+        "PairingTokenStore: the same file's close, beside its open",
+]
+
+/// The top-level arguments of the call whose `(` ends just before `from`.
+private func callArguments(_ line: [Character], from: Int) -> [String] {
+    var depth = 1, i = from, current = "", parts: [String] = []
+    while i < line.count && depth > 0 {
+        let c = line[i]
+        if "([{".contains(c) { depth += 1 } else if ")]}".contains(c) { depth -= 1 }
+        if depth == 1 && c == "," {
+            parts.append(current)
+            current = ""
+        } else if depth > 0 {
+            current.append(c)
+        }
+        i += 1
+    }
+    parts.append(current)
+    let trimmed = parts.map { $0.trimmingCharacters(in: .whitespaces) }
+    return trimmed == [""] ? [] : trimmed
+}
+
+/// What the rule finds in one file's text: a call of a descriptor system
+/// call on a raw number (a bare call, or `Darwin.`, with the system call's
+/// argument count and no labels; a declaration `func close(` is not one),
+/// and a stored or local number (`let`/`var` of a name with fd in it typed
+/// `Int32`). Each finding is the line's text, trimmed. Comments are cut at
+/// `//`.
+func descriptorRuleFindings(_ text: String) -> [String] {
+    let call = /(?:Darwin\.)?(close|shutdown|read|write|poll|accept|recv|send)\(/
+    let stored = /\b(?:let|var)\s+[A-Za-z_]*(?:fd|FD|Fd)[A-Za-z0-9_]*\s*:\s*Int32\b/
+    var out: [String] = []
+    for raw in text.components(separatedBy: "\n") {
+        let code = raw.components(separatedBy: "//")[0]
+        var found = code.firstMatch(of: stored) != nil
+        for m in code.matches(of: call) where !found {
+            let before = code[code.startIndex..<m.range.lowerBound]
+            // A method call (`x.close(`) or a longer name (`fclose(`).
+            if let c = before.last, c.isLetter || c.isNumber || c == "_" || c == "." { continue }
+            if before.firstMatch(of: /func\s+$/) != nil { continue }
+            let chars = Array(code)
+            let end = code.distance(from: code.startIndex, to: m.range.upperBound)
+            let args = callArguments(chars, from: end)
+            let labelled = args.contains { $0.firstMatch(of: /^[A-Za-z_][A-Za-z0-9_]*\s*:/) != nil }
+            if args.count == descriptorSystemCalls[String(m.output.1)] && !labelled { found = true }
+        }
+        if found { out.append(raw.trimmingCharacters(in: .whitespaces)) }
+    }
+    return out
+}
+
+private let descriptorSourcesRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("Sources").path
+
+@Suite struct DescriptorRuleTests {
+    /// In `Sources/KajoDev` and `Sources/KajoAppDevelopment`, no call of
+    /// `close`, `shutdown`, `read`, `write`, `poll`, `accept`, `recv` or
+    /// `send` on a raw number and no number kept in an `Int32` outside
+    /// `Descriptor.swift`, but the exempt lines, each with its reason; an
+    /// exemption that no longer occurs fails too.
+    @Test func noSystemCallOnARawNumberOutsideTheType() throws {
+        var found: [String] = []
+        var files = 0
+        for dir in ["KajoDev", "KajoAppDevelopment"] {
+            let names = try FileManager.default.contentsOfDirectory(atPath: descriptorSourcesRoot + "/" + dir).filter { $0.hasSuffix(".swift") }.sorted()
+            for name in names where name != "Descriptor.swift" {
+                files += 1
+                let text = try String(contentsOfFile: descriptorSourcesRoot + "/\(dir)/\(name)", encoding: .utf8)
+                found += descriptorRuleFindings(text).map { "\(dir)/\(name): \($0)" }
+            }
+        }
+        #expect(files > 10, "the scan read \(files) files")
+        for f in found where descriptorExemptions[f] == nil {
+            Issue.record("\(f): a system call on a raw number, or a number in an Int32, outside Descriptor.swift: make it a Descriptor or list it in descriptorExemptions with why")
+        }
+        for e in descriptorExemptions.keys.sorted() where !found.contains(e) {
+            Issue.record("\(e): listed in descriptorExemptions but not found")
+        }
+        print("descriptor-rule files=\(files) findings=\(found.count) exempt=\(descriptorExemptions.count)")
+    }
+
+    /// The scan itself: a planted read on a raw number and a stored number
+    /// are found; a method of the same name, a declaration and a call
+    /// through the type are not.
+    @Test func thePlantedViolationsAreFound() {
+        let planted = """
+            private var fd: Int32 = -1  // under lock
+                let n = unsafe read(fd, &chunk, chunk.count)
+                shutdown(f, SHUT_RDWR)
+                if f >= 0 { Darwin.close(f) }
+                func close() {
+                func write(_ f: Int32, _ line: [UInt8]) {
+                conn.send(line, tag: tag)
+                try write(DevRequest(id: .int(1), kind: "x", arguments: []).line)
+                descriptor.close()
+                guard case .bytes(let n) = d.read(into: &chunk) else { break }
+                send(errorReply(id: .null, "x"))
+                // close(fd) in a comment
+            """
+        let found = descriptorRuleFindings(planted)
+        #expect(found == [
+            "private var fd: Int32 = -1  // under lock",
+            "let n = unsafe read(fd, &chunk, chunk.count)",
+            "shutdown(f, SHUT_RDWR)",
+            "if f >= 0 { Darwin.close(f) }",
+        ], "\(found)")
+    }
+}
