@@ -382,7 +382,7 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
 
     @inline(__always)
     func headerAtomic(_ v: UInt64) -> UnsafeMutablePointer<Atomic<UInt64>> {
-        unsafe (om.table + Int(truncatingIfNeeded: v &+ 8)).assumingMemoryBound(to: Atomic<UInt64>.self)
+        unsafe atomicWord(om.table + Int(truncatingIfNeeded: v &+ 8))
     }
 
     /// Scan one word: copy the young object it names if this participant

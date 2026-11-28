@@ -113,8 +113,8 @@ func primSlowPeek(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     let i = Int(c.arg0.smallIntegerValue) - 1
     guard i >= 0, UInt64(i) < m.om.count(of: c.receiver) else { return .none }
     let om = m.om
-    let addr = unsafe (om.heapBase + Int(truncatingIfNeeded: om.stateWord(c.receiver.raw) &+ 8) + i &* 8)
-        .assumingMemoryBound(to: Atomic<UInt64>.self)
+    let addr = unsafe atomicWord(om.heapBase + Int(truncatingIfNeeded: om.stateWord(c.receiver.raw) &+ 8)
+                                 + i &* 8)
     guard let y = unsafe vm.pointee.young else {
         let v = Oop(raw: unsafe addr.pointee.load(ordering: .relaxed))
         unsafe keepAliveRead(m.state, c.receiver, i, v)

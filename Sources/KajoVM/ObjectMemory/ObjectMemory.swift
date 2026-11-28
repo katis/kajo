@@ -119,7 +119,7 @@ import Synchronization
     /// switch, the post-store check's reloads).
     @inline(__always)
     func stateWordAtomic(_ raw: UInt64) -> UnsafeMutablePointer<Atomic<UInt64>> {
-        unsafe (table + Int(truncatingIfNeeded: raw)).assumingMemoryBound(to: Atomic<UInt64>.self)
+        unsafe atomicWord(table + Int(truncatingIfNeeded: raw))
     }
 
     @inline(__always)
@@ -138,7 +138,7 @@ import Synchronization
     /// The header word as an atomic (module 7's claim).
     @inline(__always)
     func headerAtomic(_ raw: UInt64) -> UnsafeMutablePointer<Atomic<UInt64>> {
-        unsafe (table + Int(truncatingIfNeeded: raw &+ 8)).assumingMemoryBound(to: Atomic<UInt64>.self)
+        unsafe atomicWord(table + Int(truncatingIfNeeded: raw &+ 8))
     }
 
     @inline(__always)
@@ -205,7 +205,7 @@ import Synchronization
     func load(_ o: Oop, _ i: Int) -> Oop {
         assert(isUsedReference(o) && !header(o).isBytes && UInt64(i) < header(o).count)
         let off = Int(truncatingIfNeeded: stateWord(o.raw)) &+ 8 &+ i &<< 3
-        return Oop(raw: unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.load(ordering: .relaxed))
+        return Oop(raw: unsafe atomicWord(heapBase + off).pointee.load(ordering: .relaxed))
     }
 
     /// The raw store: no post-store check. A relaxed atomic store (a plain
@@ -220,7 +220,7 @@ import Synchronization
         assert(isUsedReference(o) && !header(o).isBytes && UInt64(i) < header(o).count)
         assert(v.isValidImmediate || isUsedReference(v))
         let off = Int(truncatingIfNeeded: stateWord(o.raw)) &+ 8 &+ i &<< 3
-        unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.store(v.raw, ordering: .relaxed)
+        unsafe atomicWord(heapBase + off).pointee.store(v.raw, ordering: .relaxed)
     }
 
     /// Module 6's post-store check (ADR 0007; docs/models/relocation.md,
@@ -246,7 +246,7 @@ import Synchronization
         let sw = unsafe stateWordAtomic(o.raw)
         let e1 = unsafe sw.pointee.load(ordering: .relaxed)
         let off = Int(truncatingIfNeeded: e1) &+ 8 &+ i &<< 3
-        unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.store(v.raw, ordering: .sequentiallyConsistent)
+        unsafe atomicWord(heapBase + off).pointee.store(v.raw, ordering: .sequentiallyConsistent)
         let e2 = unsafe sw.pointee.load(ordering: .sequentiallyConsistent)
         return e2 == e1 && e1 & EntryState.relocatingBit == 0
         #endif
@@ -259,7 +259,7 @@ import Synchronization
         let sw = unsafe stateWordAtomic(o.raw)
         let e1 = unsafe sw.pointee.load(ordering: .relaxed)
         let off = Int(truncatingIfNeeded: e1) &+ 8 &+ i
-        unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt8>.self).pointee.store(v, ordering: .sequentiallyConsistent)
+        unsafe atomicByte(heapBase + off).pointee.store(v, ordering: .sequentiallyConsistent)
         let e2 = unsafe sw.pointee.load(ordering: .sequentiallyConsistent)
         return e2 == e1 && e1 & EntryState.relocatingBit == 0
     }
@@ -271,39 +271,39 @@ import Synchronization
     @inline(__always)
     func storeSlot(atState e: UInt64, _ i: Int, _ v: UInt64) {
         let off = Int(truncatingIfNeeded: e) &+ 8 &+ i &<< 3
-        unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.store(v, ordering: .sequentiallyConsistent)
+        unsafe atomicWord(heapBase + off).pointee.store(v, ordering: .sequentiallyConsistent)
     }
 
     @inline(__always)
     func storeByte(atState e: UInt64, _ i: Int, _ v: UInt8) {
         let off = Int(truncatingIfNeeded: e) &+ 8 &+ i
-        unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt8>.self).pointee.store(v, ordering: .sequentiallyConsistent)
+        unsafe atomicByte(heapBase + off).pointee.store(v, ordering: .sequentiallyConsistent)
     }
 
     /// A heap word as module 6's relocator reads and writes it (back
     /// references and body words): relaxed atomics.
     @inline(__always)
     func wordAtomic(atOffset off: UInt64) -> UInt64 {
-        unsafe (heapBase + Int(truncatingIfNeeded: off)).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.load(ordering: .relaxed)
+        unsafe atomicWord(heapBase + Int(truncatingIfNeeded: off)).pointee.load(ordering: .relaxed)
     }
 
     @inline(__always)
     func setWordAtomic(atOffset off: UInt64, _ v: UInt64) {
-        unsafe (heapBase + Int(truncatingIfNeeded: off)).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.store(v, ordering: .relaxed)
+        unsafe atomicWord(heapBase + Int(truncatingIfNeeded: off)).pointee.store(v, ordering: .relaxed)
     }
 
     /// A slot as the concurrent marker reads it: a relaxed atomic load.
     @inline(__always)
     func loadAtomic(bodyOffset s: UInt64, _ i: Int) -> UInt64 {
         let off = Int(truncatingIfNeeded: s) &+ 8 &+ i &<< 3
-        return unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt64>.self).pointee.load(ordering: .relaxed)
+        return unsafe atomicWord(heapBase + off).pointee.load(ordering: .relaxed)
     }
 
     @inline(__always)
     func loadByte(_ o: Oop, _ i: Int) -> UInt8 {
         assert(isUsedReference(o) && header(o).isBytes && UInt64(i) < count(of: o))
         let off = Int(truncatingIfNeeded: stateWord(o.raw)) &+ 8 &+ i
-        return unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt8>.self).pointee.load(ordering: .relaxed)
+        return unsafe atomicByte(heapBase + off).pointee.load(ordering: .relaxed)
     }
 
     /// The raw byte store (no post-store check): fresh objects and the
@@ -312,7 +312,7 @@ import Synchronization
     func storeByte(_ o: Oop, _ i: Int, _ v: UInt8) {
         assert(isUsedReference(o) && header(o).isBytes && UInt64(i) < count(of: o))
         let off = Int(truncatingIfNeeded: stateWord(o.raw)) &+ 8 &+ i
-        unsafe (heapBase + off).assumingMemoryBound(to: Atomic<UInt8>.self).pointee.store(v, ordering: .relaxed)
+        unsafe atomicByte(heapBase + off).pointee.store(v, ordering: .relaxed)
     }
 
     // MARK: - body bases (the interpreter's two cached pointers)

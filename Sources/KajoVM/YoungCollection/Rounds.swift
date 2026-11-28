@@ -17,7 +17,7 @@ func roundsOpen(_ vm: VMPointer) -> Bool { unsafe vm.pointee.flag.pointee.load(o
 @inline(__always)
 func scanWords(_ vm: VMPointer, _ y: YoungPointer, _ k: Int, _ p: UnsafeMutablePointer<UInt64>, _ n: Int,
                _ out: inout RawArray<UInt64>) {
-    let words = unsafe UnsafeMutableRawPointer(p).assumingMemoryBound(to: Atomic<UInt64>.self)
+    let words = unsafe atomicWord(UnsafeMutableRawPointer(p))
     var i = 0
     while i < n {
         let v = unsafe words[i].load(ordering: .relaxed)

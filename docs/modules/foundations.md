@@ -575,3 +575,49 @@ line that moves a Darwin call, so `apps` ran here and not only in the
 tier), the suite passes, 486, 3, 2, 178 and 39 tests (`part4/tests.out`,
 built before the two comment lines, which change only those line
 numbers).
+
+### Part 5: the heap words' atomics
+
+`ObjectMemory/HeapAtomics.swift` is the one file that binds raw memory to
+`Atomic`: `atomicWord(_:)` and `atomicByte(_:)`, `@_transparent`, and the
+rule (the file's header): what Swift promises (the layout) and what it
+does not (no document allows the mix of plain and atomic access, so the
+gate checks the instructions instead), the ordering of each accessor and
+why, and every place a plain access to the same memory is allowed (the
+world stopped; memory not yet published; byte bodies, which no collector
+reads), with the rule that a new plain access names its case there in the
+same commit. All 18 sites go through the two functions: the 13 in
+`ObjectMemory.swift` by a regular expression (9 words, 4 bytes), the five
+others by hand (`primSlowPeek`, `scanWords`, `initializeObject`,
+`markAtomic`, `Scavenger.headerAtomic`), each keeping its line count so no
+trap's line number moves. Starting position 6 was right on the layout and
+the instructions and wrong in one detail: the five sites did not get
+accessors of their own beside the 13; every site, the 13 included, calls
+the two binding functions, which is the smaller change and leaves one file
+naming `assumingMemoryBound(to: Atomic<`.
+
+Fifteen probe functions in the same file, one per operation the core makes
+on a heap word (loads relaxed, acquiring, seq_cst; stores relaxed,
+releasing, seq_cst; byte load and stores; compare-exchange relaxed,
+acquiring-and-releasing, seq_cst; bitwise or and and; the post-store
+check's seq_cst store then load). `scripts/check-hot-path-arc.sh` has a
+fourth check: it disassembles each probe from its `-enable-testing` object
+and compares its mnemonics with the shape the rule names (`ldr ret`,
+`ldapr ret`, `ldar ret`, `str ret`, `stlr ret`, `ldrb ret`, `strb ret`,
+`stlrb ret`, `mov cas cmp cset ret`, `mov casal cmp cset ret`, `ldset ret`,
+`mvn ldclr ret`, `stlr ldar ret`); a different shape or a missing probe
+fails the script. The probes are internal and called by nothing, so a
+plain release build strips them.
+
+Checks (`part5/`): the disassembly against the start's: only `markerPoll`
+of the checked functions differs (part 3); 77 other functions changed (as
+part 4) and 156 added (the probes and their thunks among them).
+`just arc-check` passes with the 15 shapes on the PATH toolchain
+(`arc-check-path.txt`) and on Xcode's (`arc-check-xcode.txt`, run with
+`/usr/bin` first on PATH, `swiftlang-6.4.2.1.9`). The broken variant, a
+copy of the script expecting `ldar ret` for the relaxed load
+(`broken/arc-check-wrong-shape.sh`), fails: "atomicProbeLoadRelaxed(_:)
+ldr ret (expected ldar ret)", "FAIL: atomicProbeLoadRelaxed(_:) is not the
+shape the heap words' rule names", exit status 1
+(`broken/arc-check-wrong-shape.txt`). `just ios-check` 0 warnings; the
+suite passes, 486, 3, 2, 178 and 39 tests (`part5/tests.out`).

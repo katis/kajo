@@ -140,7 +140,7 @@ extension ObjectMemory {
         // collectors read a fresh object through a published slot with
         // relaxed atomic loads (concurrent-young amendment 13).
         let words = bytes &>> 3
-        let body = unsafe (heapBase + Int(truncatingIfNeeded: off)).assumingMemoryBound(to: Atomic<UInt64>.self)
+        let body = unsafe atomicWord(heapBase + Int(truncatingIfNeeded: off))
         unsafe body.pointee.store(BackRef.make(entryIndex: e &>> 4, words: words), ordering: .relaxed)
         var i = 1
         let n = Int(truncatingIfNeeded: words)

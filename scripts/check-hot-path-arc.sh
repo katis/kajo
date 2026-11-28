@@ -27,6 +27,9 @@
 #  3. module 6's post-store check is inline in `interpret`'s store_ivar:
 #     an `stlr` of the slot directly followed by an `ldar` of the state
 #     word, then the compare and the branches (printed).
+#  4. foundations, part 5: the heap words' atomics (ObjectMemory/
+#     HeapAtomics.swift's probes) compile to the instructions the rule there
+#     names, with no call (below).
 # Internal functions are dead-stripped from a plain release build, so this
 # builds -O with -enable-testing, which keeps every internal function as an
 # optimized symbol, and disassembles each one with relocations shown, so
@@ -108,7 +111,48 @@ for obj in ${(k)wanted}; do
     fi
   done
 done
+# 4. foundations, part 5: the heap words' atomics compile to the instructions
+#    their rule names (Sources/KajoVM/ObjectMemory/HeapAtomics.swift): each
+#    probe's mnemonics, in order, and no call. The same on swift.org's and
+#    Xcode's toolchain (macOS has LSE: `cas`, `ldset`; the iOS target's
+#    loops are not checked here). A toolchain that compiles one differently
+#    fails here.
+typeset -A shapes
+shapes=(
+  'atomicProbeLoadRelaxed(_:)' 'ldr ret'
+  'atomicProbeLoadAcquiring(_:)' 'ldapr ret'
+  'atomicProbeLoadSeqCst(_:)' 'ldar ret'
+  'atomicProbeStoreRelaxed(_:_:)' 'str ret'
+  'atomicProbeStoreReleasing(_:_:)' 'stlr ret'
+  'atomicProbeStoreSeqCst(_:_:)' 'stlr ret'
+  'atomicProbeByteLoadRelaxed(_:)' 'ldrb ret'
+  'atomicProbeByteStoreRelaxed(_:_:)' 'strb ret'
+  'atomicProbeByteStoreSeqCst(_:_:)' 'stlrb ret'
+  'atomicProbeCASRelaxed(_:_:_:)' 'mov cas cmp cset ret'
+  'atomicProbeCASAcqRel(_:_:_:)' 'mov casal cmp cset ret'
+  'atomicProbeCASSeqCst(_:_:_:)' 'mov casal cmp cset ret'
+  'atomicProbeOrRelaxed(_:_:)' 'ldset ret'
+  'atomicProbeAndRelaxed(_:_:)' 'mvn ldclr ret'
+  'atomicProbePostStore(_:_:_:)' 'stlr ldar ret'
+)
+o=$objs/HeapAtomics.o
+psyms=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
+pnames=("${(@f)$(print -l -- $psyms | xcrun swift-demangle --simplified --compact)}")
+pfound=0
+for i in {1..${#psyms}}; do
+  want=${shapes[${pnames[$i]}]-}
+  [[ -n $want ]] || continue
+  pfound=$((pfound + 1))
+  got=$(xcrun objdump -d --no-show-raw-insn --disassemble-symbols="${psyms[$i]}" $o | grep -E '^ +[0-9a-f]+:' | awk '{print $2}' | tr '\n' ' ' | sed 's/ $//')
+  if [[ $got == $want ]]; then
+    printf '%-46s %s\n' "  ${pnames[$i]}" "$got"
+  else
+    printf '%-46s %s (expected %s)\n' "  ${pnames[$i]}" "$got" "$want"
+    print "FAIL: ${pnames[$i]} is not the shape the heap words' rule names"; fail=1
+  fi
+done
+(( pfound == ${#shapes} )) || { print "FAIL: found $pfound of ${#shapes} atomics probes"; fail=1 }
 # a function may be emitted twice (a specialization beside the original): count names
 if (( found < total )); then echo "found $found of $total functions"; exit 2; fi
-(( fail == 0 )) && echo "OK: no retain or release on the checked paths; the dispatch loop is one jump table"
+(( fail == 0 )) && echo "OK: no retain or release on the checked paths; the dispatch loop is one jump table; the heap words' atomics have their shapes"
 exit $fail
