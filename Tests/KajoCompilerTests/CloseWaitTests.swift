@@ -85,11 +85,17 @@ private func closeWithin(_ vm: ShellVM, _ what: String) -> ShellCloseReport? {
     /// Starting position 2's first half: Processes waiting on Semaphores no
     /// one will signal, one of them inside a Mutex's critical block. The
     /// host's termination ends a waiting Process at once, without unwinding.
+    /// The second Process is forked only after the first signalled from
+    /// inside the Mutex: forked one after the other with nothing between,
+    /// the second could take the Mutex first, run its empty block and end,
+    /// and the count stayed 2 for ever (the descriptor module's gate run,
+    /// "live 2"; forced 3 of 3 with the first one delayed, decision 60).
     @Test func aCloseWithProcessesWaitingForeverReturns() throws {
         let vm = try openShell(TestShell())
-        let source = "| m | m := Mutex new. [m critical: [Semaphore new wait]] forkAt: 1. [m critical: [nil]] forkAt: 1. Semaphore new wait"
+        let source = "| m inside | m := Mutex new. inside := Semaphore new. [m critical: [inside signal. Semaphore new wait]] forkAt: 1. inside wait. [m critical: [nil]] forkAt: 1. Semaphore new wait"
         _ = try evaluate(vm, source)
-        #expect(drive(vm) { vm.liveProcessCount == 3 }, "live \(vm.liveProcessCount)")
+        #expect(drive(vm) { vm.liveProcessCount == 3 },
+                "live \(vm.liveProcessCount): \(vm.vm.liveProcesses().map(\.description).joined(separator: "; "))")
         turns(vm, ms: 100)
         let r = closeWithin(vm, "waiting")
         #expect(r?.destroyed == true)
