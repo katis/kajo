@@ -18,14 +18,14 @@ func enterVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 
     var waited: UInt64 = 0
     if unsafe sp.pointee.requested {
         let t0 = nanoseconds()
-        while unsafe sp.pointee.requested { unsafe pthread_cond_wait(vm.pointee.safepointCond, vm.pointee.safepointLock) }
+        while unsafe sp.pointee.requested { unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock) }
         waited = nanoseconds() &- t0
     }
     unsafe sp.pointee.active += 1
     // Module 7: inside, owing no round already open.
     unsafe youngEnterLocked(vm, w)
     let epoch = unsafe sp.pointee.epoch
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     // Module 6: 0, then the relocation epoch, before any heap access.
     unsafe epochEnter(vm, w)
     unsafe noteEpoch(w, epoch)
@@ -46,8 +46,8 @@ func leaveVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 
     // Module 7: the rounds it owes are done by proxy, then it is outside.
     unsafe youngLeaveLocked(vm, w)
     unsafe vm.pointee.safepoint.pointee.active -= 1
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointCond.broadcast()
+    unsafe vm.pointee.safepointLock.unlock()
     let waited = nanoseconds() &- t0
     unsafe w.pointee.leaveWaitNs &+= waited
     unsafe vm.count(.leaveWaitNs, waited)
@@ -63,7 +63,7 @@ func park(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) {
     unsafe perturb(vm, w)
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
     unsafe parkLocked(vm, w)
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 }
 
 /// Mutex held: wait out the current stop, if any. `via`: where the parker
@@ -77,7 +77,7 @@ func parkLocked(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, via: Pa
     unsafe sp.pointee.lastParker = w.pointee.index
     unsafe sp.pointee.lastParkerVia = via
     if via == .wait { unsafe sp.pointee.parkedFromWaits += 1 }
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+    unsafe vm.pointee.safepointCond.broadcast()
     var seen = unsafe sp.pointee.phaseSeq
     while unsafe sp.pointee.epoch == epoch {
         // Module 4: join the stop's parallel phase (a scavenge) while it is
@@ -87,16 +87,16 @@ func parkLocked(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, via: Pa
             seen = unsafe sp.pointee.phaseSeq
             unsafe sp.pointee.parts[sp.pointee.joined] = w.pointee.index
             unsafe sp.pointee.joined += 1
-            unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+            unsafe vm.pointee.safepointLock.unlock()
             let g0 = nanoseconds()
             unsafe participateInScavenge(vm, w)
             unsafe w.pointee.collectorNs &+= nanoseconds() &- g0
-            unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+            unsafe vm.pointee.safepointLock.lock()
             unsafe sp.pointee.done += 1
-            unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+            unsafe vm.pointee.safepointCond.broadcast()
             continue
         }
-        unsafe pthread_cond_wait(vm.pointee.safepointCond, vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock)
     }
     // Not `parked -= 1`: the stopper zeroed the count when it released
     // the world. Decrementing here, whenever this thread gets to run, let a
@@ -164,7 +164,7 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
         while unsafe sp.pointee.requested {
             unsafe parkLocked(vm, w, via: .stopper)
             if !retry {
-                unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.unlock()
                 return false
             }
         }
@@ -182,16 +182,16 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     // Module 7: participants blocked in a wait inside the VM (`waitServicing`:
     // an opener waiting for `stwWanted`, a collector, an eden wait) must wake
     // to park, or the stop waits for them forever.
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+    unsafe vm.pointee.safepointCond.broadcast()
     while unsafe sp.pointee.parked + 1 < sp.pointee.active {
-        unsafe pthread_cond_wait(vm.pointee.safepointCond, vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock)
     }
     let t1 = nanoseconds()
     let wakeups = unsafe sp.pointee.wakeups
     let slowest = unsafe sp.pointee.lastParker
     let slowestVia = unsafe sp.pointee.lastParkerVia
     let fromWaits = unsafe sp.pointee.parkedFromWaits
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 
     // The world is stopped. Module 6: pending blocks are freed first, the
     // relocation verifier runs after the work.
@@ -239,8 +239,8 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     unsafe sp.pointee.stopCount = i &+ 1
     let epoch = unsafe sp.pointee.epoch
     unsafe sp.pointee.progress &+= 1
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointCond.broadcast()
+    unsafe vm.pointee.safepointLock.unlock()
     unsafe noteEpoch(w, epoch)
     // The stopper's own time includes its wait before the request; the
     // counters are the world's (from the request).
@@ -262,45 +262,45 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
 /// worker that joined. Answers the participants, the stopper first.
 func runParallelPhase(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> [Int] {
     let sp = unsafe vm.pointee.safepoint
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe sp.pointee.phaseSeq &+= 1
     unsafe sp.pointee.phaseOpen = true
     unsafe sp.pointee.parts[0] = w.pointee.index
     unsafe sp.pointee.joined = 1
     unsafe sp.pointee.done = 0
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointCond.broadcast()
+    unsafe vm.pointee.safepointLock.unlock()
     unsafe participateInScavenge(vm, w)
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe sp.pointee.phaseOpen = false
     while unsafe sp.pointee.done < sp.pointee.joined - 1 {
-        unsafe pthread_cond_wait(vm.pointee.safepointCond, vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock)
     }
     let parts = unsafe (0..<sp.pointee.joined).map { unsafe sp.pointee.parts[$0] }
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     return parts
 }
 
 /// Record what the current stop does (stopper, world stopped).
 func markStop(_ vm: UnsafeMutablePointer<VMState>, _ kind: StopKind) {
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe vm.pointee.safepoint.pointee.kind = kind
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 }
 
 /// The `pointersTo:` follow-up: the slots the current stop's walk compared,
 /// for its record (stopper, world stopped).
 func noteStopWork(_ vm: UnsafeMutablePointer<VMState>, words: UInt64) {
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe vm.pointee.safepoint.pointee.words &+= words
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 }
 
 /// World stopped. See `StopContext.roots`.
 func gatherRoots(_ vm: UnsafeMutablePointer<VMState>, _ keeping: [Oop]) -> [Oop] {
     var roots = keeping
     let om = unsafe vm.pointee.om
-    unsafe pthread_mutex_lock(vm.pointee.schedLock)
+    unsafe vm.pointee.schedLock.lock()
     for q in 0..<(2 * Priority.count * Affinity.count) {
         let v = unsafe Oop(raw: vm.pointee.queues[q])
         if v != .none { roots.append(v) }
@@ -327,7 +327,7 @@ func gatherRoots(_ vm: UnsafeMutablePointer<VMState>, _ keeping: [Oop]) -> [Oop]
         }
         for k in 0...top { unsafe roots.append(Oop(raw: base[k])) }
     }
-    unsafe pthread_mutex_unlock(vm.pointee.schedLock)
+    unsafe vm.pointee.schedLock.unlock()
     // The result register, live between a bottom return and the
     // termination that consumes it (and never at a stop, unless the rule
     // that clears it is broken).
@@ -335,12 +335,12 @@ func gatherRoots(_ vm: UnsafeMutablePointer<VMState>, _ keeping: [Oop]) -> [Oop]
         let v = unsafe vm.worker(k).pointee.interp.regs.result
         if v != .none { roots.append(v) }
     }
-    unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.lock()
     for i in unsafe 0..<vm.pointee.pending.pointee.highWater {
         let v = unsafe Oop(raw: vm.pointee.pendingSlots[i])
         if v != .none { roots.append(v) }
     }
-    unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.unlock()
     return roots
 }
 
@@ -368,7 +368,7 @@ func verifyBarrierWordLocked(_ vm: UnsafeMutablePointer<VMState>) {
 /// `runningOn` name each other. World stopped.
 func verifySchedule(_ vm: UnsafeMutablePointer<VMState>) {
     var problems: [String] = []
-    unsafe pthread_mutex_lock(vm.pointee.schedLock)
+    unsafe vm.pointee.schedLock.lock()
     for k in unsafe 0..<vm.pointee.workerCount {
         let w = unsafe vm.worker(k)
         let cur = unsafe w.pointee.current
@@ -386,7 +386,7 @@ func verifySchedule(_ vm: UnsafeMutablePointer<VMState>) {
             problems.append("record \(i) names worker \(on), which runs another Process")
         }
     }
-    unsafe pthread_mutex_unlock(vm.pointee.schedLock)
+    unsafe vm.pointee.schedLock.unlock()
     for p in problems { unsafe verifierFailed(vm, .scheduleVerifierFailures, p) }
 }
 

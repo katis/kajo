@@ -19,8 +19,8 @@ import Synchronization
     // Safepoints: the flag every poll reads, the state, its mutex and cond.
     let flag: UnsafeMutablePointer<Atomic<UInt32>>
     let safepoint: UnsafeMutablePointer<SafepointState>
-    let safepointLock: UnsafeMutablePointer<pthread_mutex_t>
-    let safepointCond: UnsafeMutablePointer<pthread_cond_t>
+    let safepointLock: PlatformMutex
+    let safepointCond: PlatformCondition
 
     // The scheduler: queues, records, Semaphore lists and Process states
     // are guarded by `schedLock`. Idle background workers wait on
@@ -28,9 +28,9 @@ import Synchronization
     let sched: UnsafeMutablePointer<SchedulerState>
     let queues: UnsafeMutablePointer<UInt64>
     let records: UnsafeMutablePointer<ProcessRecord>
-    let schedLock: UnsafeMutablePointer<pthread_mutex_t>
-    let schedCond: UnsafeMutablePointer<pthread_cond_t>
-    let doneCond: UnsafeMutablePointer<pthread_cond_t>
+    let schedLock: PlatformMutex
+    let schedCond: PlatformCondition
+    let doneCond: PlatformCondition
 
     // External signals: the MPSC stack head (own cache line), the pending
     // roots and their mutex.
@@ -43,10 +43,10 @@ import Synchronization
     /// a String being filled), which the instance walks skip. Under
     /// `pendingLock`, beside `pendingSlots`.
     let pendingBuilding: UnsafeMutablePointer<UInt8>
-    let pendingLock: UnsafeMutablePointer<pthread_mutex_t>
+    let pendingLock: PlatformMutex
 
     /// Host calls use the host worker one at a time.
-    let hostLock: UnsafeMutablePointer<pthread_mutex_t>
+    let hostLock: PlatformMutex
     /// Per-worker words other threads read: terminate requests (the
     /// record index + 1 to terminate), the QoS a thread got, its Mach
     /// thread port. One 128-byte line per worker, then one for module 5's
@@ -54,7 +54,7 @@ import Synchronization
     let workerShared: UnsafeMutableRawPointer
     /// Errors that terminated Processes, by Process id (own mutex).
     let errors: UnsafeMutablePointer<ErrorLog>
-    let errorsLock: UnsafeMutablePointer<pthread_mutex_t>
+    let errorsLock: PlatformMutex
 
     let counters: UnsafeMutablePointer<Atomic<UInt64>>
     /// The finalization Semaphore (ADR 0009 section 1), rooted in the
@@ -95,7 +95,7 @@ import Synchronization
     /// table from a running VM takes it, for a critical section with no
     /// allocation, poll, stall or park in it.
     let intern: UnsafeMutablePointer<InternState>
-    let internLock: UnsafeMutablePointer<pthread_mutex_t>
+    let internLock: PlatformMutex
     /// A Delay does not outlive its VM (docs/modules/delay-outlives-vm.md):
     /// the cell every Delay's timer and every `VMRef` holds, a separate
     /// reference-counted object with its own lock that outlives this
@@ -459,36 +459,14 @@ extension UnsafeMutablePointer where Pointee == VMState {
 /// their wait (docs/modules/workers.md: nothing is optimised until a
 /// counter says so).
 @inline(__always)
-func lockCounted(_ m: UnsafeMutablePointer<pthread_mutex_t>, _ vm: UnsafeMutablePointer<VMState>,
+func lockCounted(_ m: PlatformMutex, _ vm: UnsafeMutablePointer<VMState>,
                  contended: Counter, waitNs: Counter? = nil) {
-    if unsafe pthread_mutex_trylock(m) != 0 {
+    if unsafe !m.tryLock() {
         let t0 = nanoseconds()
-        unsafe pthread_mutex_lock(m)
+        unsafe m.lock()
         unsafe vm.count(contended)
         if let waitNs { unsafe vm.count(waitNs, nanoseconds() &- t0) }
     }
-}
-
-func makeMutex() -> UnsafeMutablePointer<pthread_mutex_t> {
-    let m = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
-    unsafe pthread_mutex_init(m, nil)
-    return unsafe m
-}
-
-func makeCond() -> UnsafeMutablePointer<pthread_cond_t> {
-    let c = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
-    unsafe pthread_cond_init(c, nil)
-    return unsafe c
-}
-
-func freeMutex(_ m: UnsafeMutablePointer<pthread_mutex_t>) {
-    unsafe pthread_mutex_destroy(m)
-    unsafe m.deallocate()
-}
-
-func freeCond(_ c: UnsafeMutablePointer<pthread_cond_t>) {
-    unsafe pthread_cond_destroy(c)
-    unsafe c.deallocate()
 }
 
 /// One value in its own 128-byte aligned allocation, a whole number of

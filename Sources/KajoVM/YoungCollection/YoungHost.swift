@@ -181,8 +181,8 @@ extension VM {
 
     var youngCounters: YoungCounters {
         guard let y = unsafe state.pointee.young else { return YoungCounters() }
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         let l = unsafe y.pointee.log.pointee
         return unsafe YoungCounters(
             mode: y.pointee.mode, collectionsLocal: l.collectionsLocal, collectionsOffloaded: l.collectionsOffloaded,
@@ -199,15 +199,15 @@ extension VM {
     /// oldest first.
     var youngLog: [YoungRecord] {
         guard let y = unsafe state.pointee.young else { return [] }
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         return unsafe y.pointee.log.pointee.records.records
     }
 
     var roundLog: [RoundRecord] {
         guard let y = unsafe state.pointee.young else { return [] }
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         return unsafe y.pointee.log.pointee.rounds.records
     }
 
@@ -215,8 +215,8 @@ extension VM {
     /// the logs dropped.
     var youngTotals: YoungTotals {
         guard let y = unsafe state.pointee.young else { return YoungTotals() }
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         return unsafe y.pointee.log.pointee.totals
     }
 
@@ -254,9 +254,9 @@ extension VM {
         unsafe enterVM(state, w)
         unsafe collectOwnNursery(state, y, w, held: .none)
         if unsafe y.isOffloaded(i) {
-            unsafe pthread_mutex_lock(state.pointee.safepointLock)
+            unsafe state.pointee.safepointLock.lock()
             unsafe waitServicing(state, w) { unsafe !y.pointee.done[i].load(ordering: .acquiring) }
-            unsafe pthread_mutex_unlock(state.pointee.safepointLock)
+            unsafe state.pointee.safepointLock.unlock()
         }
         unsafe leaveVM(state, w)
     }
@@ -290,22 +290,22 @@ extension VM {
 
     /// Test: stop requesters waiting for every young collection to end.
     var stopsWanted: Int {
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         return unsafe state.pointee.safepoint.pointee.stwWanted
     }
 
     /// Test: young collections open now.
     var collectionsOpen: Int {
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         return unsafe state.pointee.safepoint.pointee.ycActive
     }
 
     /// Test: is worker `i` inside the VM?
     func isInside(worker i: Int) -> Bool {
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         return unsafe state.pointee.safepoint.pointee.inside[i]
     }
 

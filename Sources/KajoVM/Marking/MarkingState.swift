@@ -710,8 +710,8 @@ struct MarkingLog {
     let snapshot: EntryBitmap
     let satb: UnsafeMutablePointer<UnsafeMutablePointer<SATBBuffer>>
     let queue: UnsafeMutablePointer<MarkQueue>
-    let lock: UnsafeMutablePointer<pthread_mutex_t>
-    let cond: UnsafeMutablePointer<pthread_cond_t>
+    let lock: PlatformMutex
+    let cond: PlatformCondition
     let marker: UnsafeMutablePointer<MarkerState>
     /// The marker participant: a worker outside the worker table (no
     /// nursery, never a scavenge participant, never runs a Process).
@@ -727,7 +727,7 @@ struct MarkingLog {
     /// under its own lock beside it (the large-bytes follow-up's bounded
     /// waits, which it replaces, kept their tally under the same lock).
     let stalls: UnsafeMutablePointer<StallLog>
-    let waitsLock: UnsafeMutablePointer<pthread_mutex_t>
+    let waitsLock: PlatformMutex
     /// Large bytes: the marker thread's QoS as it last set it, for readers
     /// on other threads (the fallback record); the marker's own `qos` is
     /// written outside stops.
@@ -758,7 +758,7 @@ struct MarkingLog {
 
 /// Host side: written by `start` and `shutdown` only.
 @unsafe struct MarkerThread {
-    var thread: pthread_t? = nil
+    var thread: PlatformThread? = nil
 }
 
 typealias MarkingPointer = UnsafeMutablePointer<MarkingShared>

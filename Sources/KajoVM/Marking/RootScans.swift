@@ -164,9 +164,9 @@ private func finishRootScan(_ vm: VMPointer, _ mk: MarkingPointer, _ k: Int, _ w
         m = now
     }
     if broadcast {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
-        unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
+        unsafe vm.pointee.safepointCond.broadcast()
+        unsafe vm.pointee.safepointLock.unlock()
     }
 }
 
@@ -210,11 +210,11 @@ func markerScansYoungRoots(_ vm: VMPointer, _ mk: MarkingPointer, cycle: UInt64)
 /// claim. False when the cycle ended meanwhile.
 func markerWaitsForRootScans(_ vm: VMPointer, _ mk: MarkingPointer, cycle: UInt64) -> Bool {
     let mw = unsafe mk.pointee.markerWorker
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe waitServicing(vm, mw) {
         unsafe rootScansClaimed(mk) && mk.cycleNow == cycle && !mk.pointee.stopping.pointee.load(ordering: .relaxed)
     }
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     return unsafe mk.cycleNow == cycle && mk.phaseNow == .marking
 }
 
@@ -246,9 +246,9 @@ func collectorFinishesRootScan(_ vm: VMPointer, _ c: WorkerPointer, _ k: Int, se
     }
     // The marker has it: wait for its release (it broadcasts under the mutex).
     let t0 = nanoseconds()
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe waitServicing(vm, c) { unsafe slot.pointee.load(ordering: .acquiring) == RootScanState.claimed }
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     unsafe mk.rootScanStat(RootScanStat.waits).pointee.wrappingAdd(1, ordering: .relaxed)
     unsafe mk.rootScanStat(RootScanStat.waitNs).pointee.wrappingAdd(nanoseconds() &- t0, ordering: .relaxed)
 }
@@ -298,16 +298,16 @@ func finishRootScansInStop(_ vm: VMPointer, _ mk: MarkingPointer) -> UInt64 {
     /// this is the last, take an empty buffer, under the marking lock; wake
     /// the marker if it waits.
     mutating func flush(takeNew: Bool) {
-        unsafe pthread_mutex_lock(mk.pointee.lock)
+        unsafe mk.pointee.lock.lock()
         let q = unsafe mk.pointee.queue
         if let w = unsafe words, unsafe count > 0 {
             unsafe q.pointee.items.append(MarkItem(words: w, count: count, grey: false))
             unsafe words = nil
-            if unsafe q.pointee.waiting > 0 { unsafe pthread_cond_signal(mk.pointee.cond) }
+            if unsafe q.pointee.waiting > 0 { unsafe mk.pointee.cond.signal() }
         }
         if let w = unsafe words { unsafe q.pointee.free.append(w) }
         unsafe words = takeNew ? takeBufferLocked(q) : nil
         unsafe count = 0
-        unsafe pthread_mutex_unlock(mk.pointee.lock)
+        unsafe mk.pointee.lock.unlock()
     }
 }

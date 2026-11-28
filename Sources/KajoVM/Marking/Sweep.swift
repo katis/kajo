@@ -171,10 +171,10 @@ func abortCycle(_ vm: VMPointer, _ mk: MarkingPointer) {
     }
     unsafe log.pointee.current = -1
     unsafe log.pointee.counters.aborts &+= 1
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     unsafe mk.pointee.cycle.pointee.store(mk.cycleNow &+ 1, ordering: .releasing)
     unsafe mk.setPhase(.idle)
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.lock.unlock()
 }
 
 /// Module 1 is about to collect, compact, become, forward or reshape
@@ -298,9 +298,9 @@ private func sweepStopRecord(_ vm: VMPointer, _ mk: MarkingPointer, cause: FullC
     var r = SweepStopRecord()
     r.cause = cause
     r.phase = phase
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     r.requester = unsafe vm.pointee.safepoint.pointee.stopper
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     r.cursorWords = unsafe m.pointee.sweepCursor
     r.totalWords = unsafe m.pointee.sweepWords
     r.entriesVisited = unsafe m.pointee.entriesVisited
@@ -419,7 +419,7 @@ func noteFullCollection(_ vm: VMPointer, _ cause: FullCause, requester: Fallback
         // lands here as unjustified).
         let last = unsafe log.pointee.lastAppliedCycle
         r.justifyingCycle = last
-        unsafe pthread_mutex_lock(mk.pointee.waitsLock)
+        unsafe mk.pointee.waitsLock.lock()
         if unsafe worker >= 0 && worker < mk.pointee.stalls.pointee.lastNs.count {
             r.stalledNs = unsafe mk.pointee.stalls.pointee.lastNs[worker]
             let began = unsafe mk.pointee.stalls.pointee.beganAt[worker]
@@ -427,7 +427,7 @@ func noteFullCollection(_ vm: VMPointer, _ cause: FullCause, requester: Fallback
             if began != .max && !(last > began) { requester = .background }
             if began == .max { r.justifyingCycle = 0 }
         }
-        unsafe pthread_mutex_unlock(mk.pointee.waitsLock)
+        unsafe mk.pointee.waitsLock.unlock()
         if r.justifyingCycle > 0, let c = unsafe log.pointee.records.records.last(where: { $0.number == r.justifyingCycle }) {
             r.justifyingMarkedBytes = c.markedBytes
         }

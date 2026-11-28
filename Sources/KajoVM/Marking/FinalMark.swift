@@ -260,8 +260,8 @@ func runFinalMark(_ vm: VMPointer, _ mk: MarkingPointer, _ stop: StopContext, cy
         if context.core.ok { r.finalStopperCore = CoreTime.now().since(context.core) }
         unsafe log.pointee.currentRecord = r
     }
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     unsafe mk.setPhase(.sweeping)
-    unsafe pthread_cond_broadcast(mk.pointee.cond)
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.cond.broadcast()
+    unsafe mk.pointee.lock.unlock()
 }

@@ -17,7 +17,7 @@ func schedLock(_ vm: VMPointer) {
 }
 
 @inline(__always)
-func schedUnlock(_ vm: VMPointer) { unsafe pthread_mutex_unlock(vm.pointee.schedLock) }
+func schedUnlock(_ vm: VMPointer) { unsafe vm.pointee.schedLock.unlock() }
 
 // MARK: - slots
 
@@ -58,7 +58,7 @@ func makeReadyLocked(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, fromBlocked:
     }
     unsafe vm.pointee.queues[queueCount + q] = p.raw
     if main { return true }
-    if unsafe vm.pointee.sched.pointee.idleWorkers > 0 { unsafe pthread_cond_signal(vm.pointee.schedCond) }
+    if unsafe vm.pointee.sched.pointee.idleWorkers > 0 { unsafe vm.pointee.schedCond.signal() }
     return false
 }
 
@@ -217,7 +217,7 @@ private func finishLocked(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, _ resul
     let watched = unsafe vm.pointee.sched.pointee.watchedId >= 0
         && om.load(p, ProcessLayout.id) == Oop(smallInteger: vm.pointee.sched.pointee.watchedId)
     if watched { unsafe vm.pointee.sched.pointee.watchedDone = true }
-    if unsafe vm.pointee.sched.pointee.liveProcesses == 0 || watched { unsafe pthread_cond_broadcast(vm.pointee.doneCond) }
+    if unsafe vm.pointee.sched.pointee.liveProcesses == 0 || watched { unsafe vm.pointee.doneCond.broadcast() }
     let sem = om.load(p, ProcessLayout.exitSemaphore)
     let needMain = unsafe sem != nilObject ? signalLocked(vm, w, sem) : false
     return unsafe (base, needMain)

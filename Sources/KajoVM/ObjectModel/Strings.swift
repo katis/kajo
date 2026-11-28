@@ -315,7 +315,7 @@ extension Machine {
         unsafe s.pointee.holds &+= 1
         unsafe s.pointee.holdNs &+= dt
         if unsafe dt > s.pointee.longestHoldNs { unsafe s.pointee.longestHoldNs = dt }
-        unsafe pthread_mutex_unlock(vm.pointee.internLock)
+        unsafe vm.pointee.internLock.unlock()
     }
 
     /// A Symbol made for nothing, which no other thread has seen and no

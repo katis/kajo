@@ -460,9 +460,9 @@ func relocationAtPauseEnd(_ vm: VMPointer) {
     let st = unsafe r.pointee.state
     guard unsafe st.pointee.verifyDue else { return }
     if unsafe st.pointee.hasCurrent {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         let kind = unsafe vm.pointee.safepoint.pointee.kind
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         if kind == .other { return }
     }
     unsafe st.pointee.verifyDue = false

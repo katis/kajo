@@ -419,3 +419,61 @@ any number (`part1/lock-rule.txt`, 22:44, with its hash).
 strings removed): 6 333 `unsafe` expressions and 36 `@unsafe` declarations
 in `Sources/KajoVM` (`part1/unsafe-start.txt`); 0 warnings in both clean
 release builds.
+
+### Part 2: locks, conditions, threads
+
+`Platform/Locks.swift`: `PlatformMutex` and `PlatformCondition`, each one
+pointer to a separately allocated pthread object (the word the structs
+held before), with `lock`, `unlock`, `tryLock`, `wait`, `signal`,
+`broadcast` as `@_transparent` calls of the one pthread function each
+replaced, and the timed wait (`wait(_:relativeNs:)`, Darwin's relative
+form, behind the interface); `makeMutex`, `makeCond`, `freeMutex`,
+`freeCond` moved here; `PoolLock` for the object memory's
+`os_unfair_lock` (used in part 4). `Platform/Threads.swift`:
+`PlatformThread` (one `pthread_t`, so `PlatformThread?` is one word as
+`pthread_t?` was) with `create(priority:arg:entry:)`, `join`, `port`,
+`fromPort`; `ThisThread` with `port()`, `isMain`, `id()`.
+`Platform/Priority.swift`: `ThreadPriority` and `ThreadPriorityOverride`.
+The 254 mutex calls, 35 condition calls, the three thread creations and
+joins, the four thread fields and the timed wait now use them
+(`scripts/convert.py locks`, then three edits by hand). `lockCounted`
+stays in `Workers/VMState.swift`: it counts with the VM's counters and is
+not the platform's.
+
+Starting position 2 was wrong in one detail: `ThreadPriority` is a struct
+of one `UInt32`, not an enum. The first build used an enum, and the
+disassembly diff showed 48 of the checked functions changed, every one by
+a field offset 8 lower (`ldrb w8, [x0, #0x1ba]` became `#0x1b2` in
+`pollAndSend`): `YoungConfig.collectorQoS` held a four-byte `qos_class_t`
+and the enum took one byte, which moved every later field of `VMConfig`
+and so of `VMState`. As a four-byte struct with the six classes as static
+members, nothing moves. A thread made by `create` is no longer given a
+stack size: no thread of the core sets one.
+
+Order of operations: `PlatformThread.create` initializes and destroys the
+attribute object around `pthread_create` inside itself, so the attribute's
+destroy now comes before the creator stores the handle (it came after),
+and the young collector's attribute is made after its `started` flag is
+set under the safepoint lock (it was made before). Neither the attribute
+nor the handle is read by another thread at that point; no protocol order
+changed.
+
+Checks (`part2/`): the disassembly against the start's (`fndiff-path.txt`):
+**0 of the checked functions differ**; of the rest, 31 changed, 71 added,
+1 removed: the thread creations and joins now inlined from
+`PlatformThread.create` into `VM.start`, `startMarkerThread` and
+`startYoungCollector`; the close wait's timed wait; `makeMutex` and the
+other helpers, `lockCounted` and the thread fields' accessors under new
+mangled names (their types changed); host functions of `MarkingHost` and
+`RelocationHost` with two blocks swapped (`finalMark`, `stepCopy`: the
+same instructions, the `nil` test of the thread field compiled the other
+way round). `fndiff.py` ignores three things that are not code: the symbol
+objdump prints after an unrelocated `adrp` page (whatever symbol sits at
+that offset of the object), local label numbers (`lCPI424_0`), and a
+function's own name in its branches. `just arc-check` passes
+(`arc-check-path.txt`); `just ios-check` 0 warnings, 0 errors; the whole
+suite through `scripts/test-bundles.sh` passes, 486, 3, 2, 178 and 39 tests
+(`tests.out`). The part 2 commit was rebuilt from a replay of its edits on
+part 1's commit and its disassembly compared with the tested build's:
+identical, 0 changed functions (`fndiff-replay-vs-tested.txt`), because the
+working tree had part 3's edits by then.

@@ -176,32 +176,32 @@ enum SymbolTable {
 /// begin while anyone holds it; a stop that finds it held is the bug
 /// (part 2's rule 4). Every stop when `verifyStops` is on (one trylock).
 func verifyInternLockFreeAtStop(_ vm: UnsafeMutablePointer<VMState>) {
-    if unsafe pthread_mutex_trylock(vm.pointee.internLock) != 0 {
+    if unsafe !vm.pointee.internLock.tryLock() {
         unsafe vm.count(.symbolVerifierFailures)
         unsafe vm.pointee.om.record("intern lock at a stop", ["a stop found the intern lock held"])
         return
     }
-    unsafe pthread_mutex_unlock(vm.pointee.internLock)
+    unsafe vm.pointee.internLock.unlock()
 }
 
 /// World stopped: the symbol table's verifier, when Symbols were inserted
 /// since it last ran (`VMConfig.verifySymbols`).
 func verifySymbolTableAfterInserts(_ vm: UnsafeMutablePointer<VMState>) {
     let s = unsafe vm.pointee.intern
-    unsafe pthread_mutex_lock(vm.pointee.internLock)
+    unsafe vm.pointee.internLock.lock()
     let inserted = unsafe s.pointee.inserted
     let due = unsafe inserted != s.pointee.verifiedAt
-    unsafe pthread_mutex_unlock(vm.pointee.internLock)
+    unsafe vm.pointee.internLock.unlock()
     guard due else { return }
     let t0 = nanoseconds()
     let image = unsafe vm.pointee.image
     let problems = unsafe vm.pointee.om.verifySymbolTable(image.symbolTable, pins: image.pinsForGood)
     let dt = nanoseconds() &- t0
-    unsafe pthread_mutex_lock(vm.pointee.internLock)
+    unsafe vm.pointee.internLock.lock()
     unsafe s.pointee.verifiedAt = inserted
     unsafe s.pointee.verifies &+= 1
     unsafe s.pointee.verifyNs &+= dt
-    unsafe pthread_mutex_unlock(vm.pointee.internLock)
+    unsafe vm.pointee.internLock.unlock()
     if problems.isEmpty { return }
     unsafe vm.count(.symbolVerifierFailures, UInt64(problems.count))
     unsafe vm.pointee.om.record("symbol table at a stop", problems)

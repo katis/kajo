@@ -33,8 +33,8 @@ private func relocationBlocksFreed(_ vm: VMPointer) -> UInt64 {
 
 /// Stalls so far (under the waits lock).
 private func waitsSoFar(_ mk: MarkingPointer) -> UInt64 {
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
-    defer { unsafe pthread_mutex_unlock(mk.pointee.waitsLock) }
+    unsafe mk.pointee.waitsLock.lock()
+    defer { unsafe mk.pointee.waitsLock.unlock() }
     return unsafe mk.pointee.stalls.pointee.all.count
 }
 
@@ -111,14 +111,14 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
     let log = unsafe mk.pointee.log
     let sw = unsafe mk.pointee.config.testSwitches
     let t0 = nanoseconds()
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     let c0 = unsafe mk.cycleNow
     let applies0 = unsafe log.pointee.counters.applies
     let fulls0 = unsafe vm.pointee.om.gc.pointee.counters.collections
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
+    unsafe vm.pointee.safepointLock.unlock()
+    unsafe mk.pointee.waitsLock.lock()
     unsafe mk.pointee.stalls.pointee.stalledNow += 1
-    unsafe pthread_mutex_unlock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.unlock()
     unsafe mk.pointee.wantUserInitiated.pointee.store(true, ordering: .relaxed)
     let override = unsafe overrideMarkerQoS(mk)
     var outcome = StallOutcome.available
@@ -127,7 +127,7 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
     var sweepStopCycle = UInt64.max
     var why = StallJustification.none
     while true {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         let g = unsafe sp.pointee.progress
         // The broken variant `stallJustifiedByRunningCycle`: the cycle
         // that was already running when the stall began counts.
@@ -140,7 +140,7 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
         // still missing the heap is full, and module 4's out-of-memory
         // rule follows (justified, naming no cycle).
         let fulled = unsafe vm.pointee.om.gc.pointee.counters.collections != fulls0
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         if available() { break }
         if justified || fulled {
             outcome = .justified
@@ -182,15 +182,15 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
             unsafe startCycleForStall(vm, w, mk, held: held)
             continue
         }
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         unsafe waitServicing(vm, w) { unsafe sp.pointee.progress == g && mk.phaseNow != .idle }
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
     }
     if let o = unsafe override { unsafe pthread_override_qos_class_end_np(o) }
     let dt = nanoseconds() &- t0
     // Stall time is not the slice's: the deadline moves by it.
     if unsafe w.pointee.deadline != .max { unsafe w.pointee.deadline &+= nsToTicks(dt) }
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.lock()
     let st = unsafe mk.pointee.stalls
     unsafe st.pointee.stalledNow -= 1
     unsafe st.pointee.note(StallRecord(worker: w.pointee.index, resource: resource, outcome: outcome, ns: dt,
@@ -201,7 +201,7 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
         unsafe st.pointee.beganAt[w.pointee.index] = why == .cycle ? c0 : .max
         unsafe st.pointee.justifiedBy[w.pointee.index] = why
     }
-    unsafe pthread_mutex_unlock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.unlock()
     return outcome
 }
 
@@ -209,9 +209,9 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
 /// unnecessary): later fallbacks of this worker need a stall of their own.
 func stallFallbackDone(_ vm: VMPointer, _ w: WorkerPointer) {
     guard let mk = unsafe vm.pointee.marking, unsafe w.pointee.index < vm.pointee.workerCount else { return }
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.lock()
     unsafe mk.pointee.stalls.pointee.justified[w.pointee.index] = false
-    unsafe pthread_mutex_unlock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.unlock()
 }
 
 /// Raise the marker thread to user-initiated from the stalling thread for
@@ -227,9 +227,9 @@ private func overrideMarkerQoS(_ mk: MarkingPointer) -> pthread_override_t? {
     guard unsafe mk.pointee.machThread.pointee.load(ordering: .relaxed) != 0,
           let t = unsafe pthread_from_mach_thread_np(mk.pointee.machThread.pointee.load(ordering: .relaxed)) else { return nil }
     let o = unsafe pthread_override_qos_class_start_np(t, QOS_CLASS_USER_INITIATED, 0)
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.lock()
     unsafe mk.pointee.stalls.pointee.markerOverrides &+= 1
-    unsafe pthread_mutex_unlock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.unlock()
     return unsafe o
 }
 
@@ -256,21 +256,21 @@ private func startCycleForStall(_ vm: VMPointer, _ w: WorkerPointer, _ mk: Marki
 }
 
 private func setStallJustified(_ vm: VMPointer, _ mk: MarkingPointer, _ w: WorkerPointer, _ on: Bool) {
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.lock()
     unsafe mk.pointee.stalls.pointee.justified[w.pointee.index] = on
     if on {
         unsafe mk.pointee.stalls.pointee.beganAt[w.pointee.index] = .max
         unsafe mk.pointee.stalls.pointee.justifiedBy[w.pointee.index] = .cycleStart
     }
-    unsafe pthread_mutex_unlock(mk.pointee.waitsLock)
+    unsafe mk.pointee.waitsLock.unlock()
 }
 
 /// Allocation stalls, part 4: a stalled worker waits on the current cycle:
 /// one stalls now, or a stall began since its initial mark (world stopped).
 func cycleWaitedOn(_ vm: VMPointer, _ mk: MarkingPointer) -> Bool {
     let since = unsafe mk.pointee.log.pointee.currentRecord?.waitsAtStart ?? 0
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
-    defer { unsafe pthread_mutex_unlock(mk.pointee.waitsLock) }
+    unsafe mk.pointee.waitsLock.lock()
+    defer { unsafe mk.pointee.waitsLock.unlock() }
     let s = unsafe mk.pointee.stalls.pointee
     return s.stalledNow > 0 || s.all.count > since
 }
@@ -302,7 +302,7 @@ func fallbackRequester(_ vm: VMPointer, _ w: WorkerPointer?) -> FallbackRequeste
     guard let w = unsafe w, unsafe w.pointee.index < vm.pointee.workerCount - 1 else { return .inStop }
     if unsafe w.pointee.index == 0 { return .main }
     guard unsafe stallsEnabled(vm), let mk = unsafe vm.pointee.marking else { return .noMarker }
-    unsafe pthread_mutex_lock(mk.pointee.waitsLock)
-    defer { unsafe pthread_mutex_unlock(mk.pointee.waitsLock) }
+    unsafe mk.pointee.waitsLock.lock()
+    defer { unsafe mk.pointee.waitsLock.unlock() }
     return unsafe mk.pointee.stalls.pointee.justified[w.pointee.index] ? .stall : .background
 }

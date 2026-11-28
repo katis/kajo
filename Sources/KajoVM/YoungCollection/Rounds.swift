@@ -154,7 +154,7 @@ private func acknowledgedLocked(_ vm: VMPointer, _ y: YoungPointer, _ k: Int, _ 
     if unsafe h.pointee.need == 0 {
         unsafe h.pointee.lastAcker = i
         unsafe vm.pointee.flag.pointee.wrappingSubtract(2, ordering: .releasing)
-        unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+        unsafe vm.pointee.safepointCond.broadcast()
     }
 }
 
@@ -177,14 +177,14 @@ func serviceRounds(_ vm: VMPointer, _ w: WorkerPointer) {
     // collection is open at a time). Raw arrays: no ARC on this path.
     var owed = unsafe RawArray<OwedRound>()
     while true {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         for k in unsafe 0..<y.pointee.count {
             let h = unsafe y.handshake(k)
             if unsafe h.pointee.active && h.pointee.need > 0 && h.pointee.acked[i] != h.pointee.round {
                 unsafe owed.append(OwedRound(k: k, round: h.pointee.round, kind: h.pointee.kind))
             }
         }
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         if unsafe owed.isEmpty { break }
         any = true
         unsafe perturb(vm, w)
@@ -194,13 +194,13 @@ func serviceRounds(_ vm: VMPointer, _ w: WorkerPointer) {
             unsafe roundWork(vm, y, i, o.k, o.kind, scan: true, &o.roots, &o.pubs)
             unsafe owed[j] = o
         }
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         for j in unsafe 0..<owed.count {
             var o = unsafe owed[j]
             unsafe acknowledgedLocked(vm, y, o.k, i, o.round, &o.roots, &o.pubs)
             unsafe owed[j] = o
         }
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         for j in unsafe 0..<owed.count {
             unsafe owed[j].roots.free()
             unsafe owed[j].pubs.free()
@@ -245,9 +245,9 @@ func waitServicing(_ vm: VMPointer, _ w: WorkerPointer, _ cond: () -> Bool) {
     let participant = unsafe isRoundParticipant(vm, w)
     while cond() {
         if participant, let y = unsafe y, unsafe owedLocked(y, i) != nil {
-            unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+            unsafe vm.pointee.safepointLock.unlock()
             unsafe serviceRounds(vm, w)
-            unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+            unsafe vm.pointee.safepointLock.lock()
             continue
         }
         if let y = unsafe y, unsafe i == y.pointee.collectorIndex && !y.work(i).pointee.busy && y.pointee.queue.pointee.count > 0 {
@@ -259,7 +259,7 @@ func waitServicing(_ vm: VMPointer, _ w: WorkerPointer, _ cond: () -> Bool) {
             continue
         }
         unsafe epochQuiesce(vm, w)
-        unsafe pthread_cond_wait(vm.pointee.safepointCond, vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock)
         unsafe epochWake(vm, w, zero: y?.pointee.config.testSwitches.quiescentWakeZero ?? true)
     }
 }
@@ -275,7 +275,7 @@ func runRound(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: Int, 
     let h = unsafe y.handshake(k)
     var roots = RawArray<UInt64>()
     var pubs = unsafe RawArray<PublishedBuffer>()
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     let t0 = nanoseconds()
     unsafe h.pointee.round &+= 1
     let round = unsafe h.pointee.round
@@ -300,12 +300,12 @@ func runRound(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: Int, 
     if need > 0 {
         unsafe y.pointee.roundSerial.pointee.wrappingAdd(1, ordering: .releasing)
         unsafe vm.pointee.flag.pointee.wrappingAdd(2, ordering: .releasing)
-        unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+        unsafe vm.pointee.safepointCond.broadcast()
         unsafe waitServicing(vm, c) { unsafe h.pointee.need > 0 }
     }
     let dt = nanoseconds() &- t0
     unsafe logRound(y, RoundRecord(nursery: k, kind: kind, latencyNs: dt, slowest: h.pointee.lastAcker))
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     roots.free()
     unsafe pubs.free()
 }
@@ -349,14 +349,14 @@ func youngLeaveLocked(_ vm: VMPointer, _ w: WorkerPointer) {
 /// pointer).
 func blockingBegin(_ vm: VMPointer, _ w: WorkerPointer) {
     guard let y = unsafe vm.pointee.young, unsafe isRoundParticipant(vm, w) else { return }
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     while unsafe owedLocked(y, w.pointee.index) != nil {
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         unsafe serviceRounds(vm, w)
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
     }
     unsafe vm.pointee.safepoint.pointee.blocking[w.pointee.index] = true
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     unsafe y.counters(w.pointee.index).pointee.blockingRegions &+= 1
 }
 
@@ -364,9 +364,9 @@ func blockingBegin(_ vm: VMPointer, _ w: WorkerPointer) {
 /// by proxy (the model's finding 5: nothing to service here).
 func blockingEnd(_ vm: VMPointer, _ w: WorkerPointer) {
     guard unsafe vm.pointee.young != nil, unsafe isRoundParticipant(vm, w) else { return }
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe vm.pointee.safepoint.pointee.blocking[w.pointee.index] = false
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 }
 
 /// `stopWorld`, mutex held, before it requests the stop: no stop
@@ -383,7 +383,7 @@ func waitForCollectionsLocked(_ vm: VMPointer, _ w: WorkerPointer) -> Bool {
     unsafe sp.pointee.stwWanted -= 1
     // Openers wait while a stop is wanted: wake them (they wait again if
     // another requester still wants one, or park in this stop).
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+    unsafe vm.pointee.safepointCond.broadcast()
     if unsafe isRoundParticipant(vm, w) {
         let waited = nanoseconds() &- t0
         let c = unsafe y.counters(w.pointee.index)

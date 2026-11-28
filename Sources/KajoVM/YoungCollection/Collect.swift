@@ -35,7 +35,7 @@ func openYoungCollection(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer,
     let a = unsafe n.alloc(k)
     let v = unsafe n.survivors(k)
     let h = unsafe y.handshake(k)
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     let tw = nanoseconds()
     let mainMayPass = unsafe w.pointee.isMain && !y.pointee.config.testSwitches.mainWaitsForWantedStops
     unsafe waitServicing(vm, w) {
@@ -54,7 +54,7 @@ func openYoungCollection(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer,
     let blocks = unsafe promotionNeedBlocks(n, k)
     if unsafe !n.pointee.om.reservePromotion(blocks: blocks, belowSoftLimit: belowSoftLimit) {
         if !belowSoftLimit { unsafe y.pointee.log.pointee.fallbacks[YoungFallback.reserve.rawValue] &+= 1 }
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         return false
     }
     // This eden's allocations so far (module 4's counters).
@@ -96,10 +96,10 @@ func openYoungCollection(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer,
     if unsafe offload && y.pointee.thread.pointee.started {
         unsafe h.pointee.queued = true
         unsafe y.pointee.queue.pointee.append(k)
-        unsafe pthread_cond_signal(y.pointee.collectorCond)
-        unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
+        unsafe y.pointee.collectorCond.signal()
+        unsafe vm.pointee.safepointCond.broadcast()
     }
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     return true
 }
 
@@ -195,7 +195,7 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
     st.traceNs = t4 &- t2
 
     // Finish: the barrier off for this nursery.
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.collecting[k].store(false, ordering: .releasing)
     unsafe y.pointee.afterH1[k].store(false, ordering: .relaxed)
     unsafe y.pointee.afterT1[k].store(false, ordering: .relaxed)
@@ -204,7 +204,7 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
     for i in unsafe 0..<h.pointee.pubs.count { unsafe h.pointee.pubs[i].list.free() }
     unsafe h.pointee.pubs.removeAll()
     unsafe h.pointee.roots.removeAll()
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 
     // Carried set (amendment 9), entry sweep, survivor flip.
     unsafe col.foldCarried()
@@ -252,9 +252,9 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
         unsafe y.pointee.weakOnlyCopies.pointee.wrappingAdd(col.st.weakOnlyCopies, ordering: .relaxed)
     }
     unsafe work.pointee.busy = false
-    let onMainThread = pthread_main_np() != 0
+    let onMainThread = ThisThread.isMain
 
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.log.pointee.onMain.note(nursery: k, collector: c.pointee.index, hostIndex: vm.pointee.workerCount &- 1,
                                              onMainThread: onMainThread, ns: st.totalNs)
     // The main worker always offloads (docs/modules/main-offload.md): a
@@ -269,8 +269,8 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
     if unsafe h.pointee.offloaded { unsafe y.pointee.log.pointee.collectionsOffloaded &+= 1 }
     else { unsafe y.pointee.log.pointee.collectionsLocal &+= 1 }
     unsafe logCollection(y, st)
-    unsafe pthread_cond_broadcast(vm.pointee.safepointCond)
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointCond.broadcast()
+    unsafe vm.pointee.safepointLock.unlock()
     if mainCollected {
         unsafe verifierFailed(vm, .youngOnMainFailures,
                               "young: the main worker collected nursery \(k) on its own thread while the collector thread runs")
@@ -595,12 +595,12 @@ struct CollectionTally {
     /// Everything handed to the collection so far: stack roots, published
     /// remembered buffers (holders) and deletion buffers (records).
     mutating func processHanded() {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         let h = unsafe y.handshake(k)
         for i in unsafe 0..<h.pointee.roots.count { unsafe work.pointee.roots.append(h.pointee.roots[i]) }
         unsafe h.pointee.roots.removeAll()
         unsafe swap(&work.pointee.pubs, &h.pointee.pubs)
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         unsafe visitRoots()
         for i in unsafe 0..<work.pointee.pubs.count {
             unsafe servicePoint()
@@ -668,9 +668,9 @@ struct CollectionTally {
     /// worker's H1 work): the pending roots (Delays' Semaphores) and the
     /// finalization queue. The class table and the image's objects are old.
     mutating func globalRoots() {
-        unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+        unsafe vm.pointee.pendingLock.lock()
         unsafe scanWords(vm, y, k, vm.pointee.pendingSlots, vm.pointee.pending.pointee.highWater, &work.pointee.roots)
-        unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+        unsafe vm.pointee.pendingLock.unlock()
         let om = unsafe self.om
         let yy = unsafe y, kk = unsafe k
         var extra = RawArray<UInt64>()
@@ -683,11 +683,11 @@ struct CollectionTally {
     /// its H1 acknowledgement, its slots as roots (amendment 7a; the model's
     /// finding 2: the snoop of 7b is not needed).
     mutating func scanNewHalf(_ rec: inout YoungRecord) {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         let h = unsafe y.handshake(k)
         var a = unsafe h.pointee.newHalfLo
         let hi = unsafe h.pointee.newHalfHi
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         while a < hi {
             let br = unsafe om.wordAtomic(atOffset: a)
             let words = BackRef.words(br)

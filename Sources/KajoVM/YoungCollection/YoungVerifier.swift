@@ -54,8 +54,8 @@ func verifyYoungInStop(_ vm: VMPointer, _ y: YoungPointer, _ stop: StopContext) 
         for i in 0..<Int(h.count) { visit(om.loadAtomic(bodyOffset: s, i)) }
     }
     let rem = unsafe verifyRememberedAtPause(n)
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.log.pointee.verifierRuns &+= 1
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     om.record("young verifier", out.list + rem.map { "young verifier: \($0)" })
 }

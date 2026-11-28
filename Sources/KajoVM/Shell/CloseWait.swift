@@ -124,14 +124,13 @@ extension VM {
         let t0 = nanoseconds()
         var lastChange = t0
         while true {
-            unsafe pthread_mutex_lock(state.pointee.schedLock)
+            unsafe state.pointee.schedLock.lock()
             if unsafe state.pointee.sched.pointee.liveProcesses == 0 {
-                unsafe pthread_mutex_unlock(state.pointee.schedLock)
+                unsafe state.pointee.schedLock.unlock()
                 return ([], late, nanoseconds() &- t0)
             }
-            var ts = timespec(tv_sec: 0, tv_nsec: 20_000_000)
-            _ = unsafe pthread_cond_timedwait_relative_np(state.pointee.doneCond, state.pointee.schedLock, &ts)
-            unsafe pthread_mutex_unlock(state.pointee.schedLock)
+            unsafe state.pointee.doneCond.wait(state.pointee.schedLock, relativeNs: 20_000_000)
+            unsafe state.pointee.schedLock.unlock()
             if liveProcessCount == 0 { return ([], late, nanoseconds() &- t0) }
             late += terminateLive(seen: &seen)
             let n = nanoseconds(), t = terminationCount, live = liveProcessCount

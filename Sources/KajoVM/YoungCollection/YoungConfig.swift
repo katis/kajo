@@ -49,7 +49,7 @@ struct YoungConfig: Sendable {
     var collectorThread = true
     /// The collector thread's QoS (ADR 0008's device policy: user-initiated;
     /// the marker at utility, module 5).
-    var collectorQoS = QOS_CLASS_USER_INITIATED
+    var collectorQoS = ThreadPriority.userInitiated
     /// The young verifier at a stop after every `verifyEvery`-th collection.
     /// Off by default even in checked builds: a heap walk at a stop after
     /// every collection starves long kernels (the lesson module 6 recorded

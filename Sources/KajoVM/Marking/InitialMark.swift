@@ -307,11 +307,11 @@ func initialMark(_ vm: VMPointer, _ mk: MarkingPointer, roots: [Oop], trigger: C
     // orders it); then the marker is woken. Bit 0 only: bits 1 and up are
     // module 7's count (collectors review, finding 4).
     unsafe markingBarrierOn(mk)
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     unsafe mk.pointee.cycle.pointee.store(cycle, ordering: .releasing)
     unsafe mk.setPhase(.marking)
-    unsafe pthread_cond_broadcast(mk.pointee.cond)
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.cond.broadcast()
+    unsafe mk.pointee.lock.unlock()
 }
 
 private func greyRoots(_ mk: MarkingPointer, _ roots: [Oop]) {
@@ -324,7 +324,7 @@ private func greyRoots(_ mk: MarkingPointer, _ roots: [Oop]) {
 private func queueGreyStack(_ mk: MarkingPointer) {
     let m = unsafe mk.pointee.marker
     let q = unsafe mk.pointee.queue
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     while unsafe m.pointee.stack.count > 0 {
         let p = unsafe takeBufferLocked(q)
         var n = 0
@@ -334,7 +334,7 @@ private func queueGreyStack(_ mk: MarkingPointer) {
         }
         unsafe q.pointee.items.append(MarkItem(words: p, count: n, grey: true))
     }
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.lock.unlock()
 }
 
 /// Every worker's SATB buffer emptied and every queued item discarded
@@ -343,9 +343,9 @@ private func queueGreyStack(_ mk: MarkingPointer) {
 func resetBuffersAndQueue(_ mk: MarkingPointer) {
     for k in unsafe 0..<mk.pointee.workerCount { unsafe mk.buffer(k).pointee.count = 0 }
     let q = unsafe mk.pointee.queue
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     while let it = unsafe q.pointee.items.popLast() { unsafe q.pointee.free.append(it.words) }
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.lock.unlock()
 }
 
 /// The textbook rule (test mode): objects promoted by this scavenge join

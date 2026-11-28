@@ -81,9 +81,9 @@ func saveImageWithProcesses(_ vm: VMPointer, _ w: WorkerPointer, _ form: SaverFo
     while !finished {
         // Until no other worker that runs Processes is inside the VM: each
         // leaves once its Process left at a poll and nothing is dequeued.
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         unsafe waitServicing(vm, w) { unsafe otherRunnersInside(vm, w) }
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         unsafe stopWorld(vm, w, retry: true) { stop in
             // Entering workers hold no Process (nothing is dequeued), so this
             // holds once they are out; checked here, in the stop, all the same.
@@ -104,7 +104,7 @@ func saveImageWithProcesses(_ vm: VMPointer, _ w: WorkerPointer, _ form: SaverFo
     // Idle workers wait untimed for ready Processes: the release is a
     // transition they wait on, signalled under the scheduler lock.
     unsafe schedLock(vm)
-    unsafe pthread_cond_broadcast(vm.pointee.schedCond)
+    unsafe vm.pointee.schedCond.broadcast()
     let main = unsafe anyReadyLocked(vm, main: true)
     unsafe schedUnlock(vm)
     unsafe wake(vm, w, main)
@@ -207,9 +207,9 @@ private func saveInStop(_ vm: VMPointer, _ w: WorkerPointer, _ stop: StopContext
     }
     let nextId = unsafe vm.pointee.sched.pointee.nextId
     unsafe schedUnlock(vm)
-    unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.lock()
     let finalization = unsafe vm.pointee.finalization.pointee.semaphore
-    unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.unlock()
 
     // The scheduler state, hung from special object 8 at once (a root), so
     // a collection an allocation below runs keeps everything built so far.
@@ -436,9 +436,9 @@ func installSavedProcesses(_ vm: VMPointer, _ w: WorkerPointer) -> (processes: [
     if fin != nilObj {
         let h = unsafe registerPending(vm, fin)
         precondition(h >= 0, "installSavedProcesses: the pending-root table is full")
-        unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+        unsafe vm.pointee.pendingLock.lock()
         unsafe vm.pointee.finalization.pointee = FinalizationState(semaphore: fin, handle: h)
-        unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+        unsafe vm.pointee.pendingLock.unlock()
         // Ephemerons queued before the save: their signal was not saved.
         if om.finalizationQueueCount > 0 { unsafe pushExternal(vm, fin, handle: nil) }  // inside VM.init
     }

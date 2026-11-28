@@ -154,8 +154,8 @@ extension VM {
     /// Allocation stalls: every stall so far (a copy, under the waits lock).
     var stallLog: StallLog? {
         guard let mk = unsafe state.pointee.marking else { return nil }
-        unsafe pthread_mutex_lock(mk.pointee.waitsLock)
-        defer { unsafe pthread_mutex_unlock(mk.pointee.waitsLock) }
+        unsafe mk.pointee.waitsLock.lock()
+        defer { unsafe mk.pointee.waitsLock.unlock() }
         return unsafe mk.pointee.stalls.pointee
     }
 
@@ -184,8 +184,8 @@ extension VM {
     /// overrides (under the waits lock, no stop).
     var stallsNow: (stalledNow: Int, count: UInt64, overrides: UInt64, cyclesStarted: UInt64)? {
         guard let mk = unsafe state.pointee.marking else { return nil }
-        unsafe pthread_mutex_lock(mk.pointee.waitsLock)
-        defer { unsafe pthread_mutex_unlock(mk.pointee.waitsLock) }
+        unsafe mk.pointee.waitsLock.lock()
+        defer { unsafe mk.pointee.waitsLock.unlock() }
         let s = unsafe mk.pointee.stalls.pointee
         return (s.stalledNow, s.all.count, s.markerOverrides, s.cyclesStarted)
     }

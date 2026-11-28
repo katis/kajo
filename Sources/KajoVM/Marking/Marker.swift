@@ -145,8 +145,8 @@ func drainStack(_ mk: MarkingPointer, _ om: ObjectMemory, _ m: UnsafeMutablePoin
 
 /// The marker's queue holds an item (marking lock).
 func queueHasItems(_ mk: MarkingPointer) -> Bool {
-    unsafe pthread_mutex_lock(mk.pointee.lock)
-    defer { unsafe pthread_mutex_unlock(mk.pointee.lock) }
+    unsafe mk.pointee.lock.lock()
+    defer { unsafe mk.pointee.lock.unlock() }
     return unsafe mk.pointee.queue.pointee.items.count > 0
 }
 
@@ -163,15 +163,15 @@ func takeItem(_ mk: MarkingPointer, _ om: ObjectMemory, _ m: UnsafeMutablePointe
 
 /// Pop one queue item (marking lock), or nil.
 func popItem(_ mk: MarkingPointer) -> MarkItem? {
-    unsafe pthread_mutex_lock(mk.pointee.lock)
-    defer { unsafe pthread_mutex_unlock(mk.pointee.lock) }
+    unsafe mk.pointee.lock.lock()
+    defer { unsafe mk.pointee.lock.unlock() }
     return unsafe mk.pointee.queue.pointee.items.popLast()
 }
 
 func returnBuffer(_ mk: MarkingPointer, _ words: UnsafeMutablePointer<UInt64>) {
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     unsafe mk.pointee.queue.pointee.free.append(words)
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.lock.unlock()
 }
 
 enum MarkOutcome {
@@ -341,10 +341,10 @@ func applyWantedQoS(_ mk: MarkingPointer) {
 func markerLoop(_ vm: VMPointer, _ mk: MarkingPointer) {
     let m = unsafe mk.pointee.marker
     let mw = unsafe mk.pointee.markerWorker
-    unsafe mk.pointee.machThread.pointee.store(pthread_mach_thread_np(pthread_self()), ordering: .relaxed)
+    unsafe mk.pointee.machThread.pointee.store(ThisThread.port(), ordering: .relaxed)
     unsafe m.pointee.qos = qos_class_self().rawValue
     unsafe mk.pointee.qosNow.pointee.store(m.pointee.qos, ordering: .relaxed)
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     while true {
         let q = unsafe mk.pointee.queue
         if unsafe q.pointee.shutdown { break }
@@ -353,12 +353,12 @@ func markerLoop(_ vm: VMPointer, _ mk: MarkingPointer) {
         let sweep = unsafe phase == .sweeping && m.pointee.sweptCycle != cycle
         if !mark && !sweep {
             unsafe q.pointee.waiting += 1
-            unsafe pthread_cond_wait(mk.pointee.cond, mk.pointee.lock)
+            unsafe mk.pointee.cond.wait(mk.pointee.lock)
             unsafe q.pointee.waiting -= 1
             unsafe mk.pointee.markerWaits.pointee.wrappingAdd(1, ordering: .relaxed)
             continue
         }
-        unsafe pthread_mutex_unlock(mk.pointee.lock)
+        unsafe mk.pointee.lock.unlock()
         unsafe enterVM(vm, mw)
         unsafe applyWantedQoS(mk)
         if mark { unsafe markCycle(vm, mk) }
@@ -384,29 +384,24 @@ func markerLoop(_ vm: VMPointer, _ mk: MarkingPointer) {
         }
         unsafe applyWantedQoS(mk)
         unsafe leaveVM(vm, mw)
-        unsafe pthread_mutex_lock(mk.pointee.lock)
+        unsafe mk.pointee.lock.lock()
     }
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    unsafe mk.pointee.lock.unlock()
 }
 
 /// Start the marker thread at utility QoS (VM.start).
 func startMarkerThread(_ vm: VMPointer) {
     guard let mk = unsafe vm.pointee.marking, unsafe mk.pointee.config.markerThread else { return }
-    var attr = pthread_attr_t()
-    unsafe pthread_attr_init(&attr)
-    unsafe pthread_attr_set_qos_class_np(&attr, QOS_CLASS_UTILITY, 0)
-    var t: pthread_t? = nil
-    let rc = unsafe pthread_create(&t, &attr, { arg in
+    let (t, rc) = unsafe PlatformThread.create(priority: .utility, arg: UnsafeMutableRawPointer(vm)) { arg in
         let vm = unsafe arg.assumingMemoryBound(to: VMState.self)
         unsafe markerLoop(vm, vm.pointee.marking.unsafelyUnwrapped)
         return nil
-    }, UnsafeMutableRawPointer(vm))
+    }
     precondition(rc == 0, "pthread_create failed: \(rc)")
     unsafe mk.pointee.thread.pointee.thread = t
     // Allocation stalls: the port is the marker's own store too; storing
     // it here makes it visible before `VM.start` starts any worker.
-    if let t = unsafe t { unsafe mk.pointee.machThread.pointee.store(pthread_mach_thread_np(t), ordering: .relaxed) }
-    unsafe pthread_attr_destroy(&attr)
+    if let t = unsafe t { unsafe mk.pointee.machThread.pointee.store(t.port, ordering: .relaxed) }
 }
 
 /// Stop and join the marker thread (VM.shutdown, after the workers). A
@@ -414,10 +409,10 @@ func startMarkerThread(_ vm: VMPointer) {
 func stopMarkerThread(_ vm: VMPointer) {
     guard let mk = unsafe vm.pointee.marking, let t = unsafe mk.pointee.thread.pointee.thread else { return }
     unsafe mk.pointee.stopping.pointee.store(true, ordering: .relaxed)
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     unsafe mk.pointee.queue.pointee.shutdown = true
-    unsafe pthread_cond_broadcast(mk.pointee.cond)
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
-    unsafe pthread_join(t, nil)
+    unsafe mk.pointee.cond.broadcast()
+    unsafe mk.pointee.lock.unlock()
+    unsafe t.join()
     unsafe mk.pointee.thread.pointee.thread = nil
 }

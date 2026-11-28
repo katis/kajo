@@ -66,7 +66,7 @@ enum LeaveReason: UInt8, Sendable {
     var youngHeld: UInt64 = 0
     /// Perturbation generator state (xorshift).
     var rng: UInt64
-    var thread: pthread_t? = nil
+    var thread: PlatformThread? = nil
     /// AOT 1: the native engine's state (Native/NativeState.swift), last so
     /// no offset the interpreter reads moves.
     var native = unsafe NativeWorkerState()

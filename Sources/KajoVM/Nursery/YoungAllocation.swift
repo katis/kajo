@@ -439,10 +439,10 @@ func endYoungGeneration(_ vm: VMPointer, _ w: WorkerPointer) -> VMEndReport {
 /// (the operation's, or the stop's when it was given none).
 private func promoteAllForOldSpace(_ vm: VMPointer, _ extra: [Oop]?) -> [Oop] {
     let sp = unsafe vm.pointee.safepoint
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     let requested = unsafe sp.pointee.requested
     let stopper = unsafe sp.pointee.stopper
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
     precondition(requested && stopper >= 0, "kajo: an old-space operation outside a stop")
     // Module 5: a marking cycle is abandoned, a sweep finished and applied.
     unsafe markingBeforeOldSpaceOperation(vm)

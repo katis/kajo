@@ -584,9 +584,9 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
         let pool = unsafe n.pointee.packets
         let words = unsafe Swift.min(w.stack.count / 2, PacketPool.words)
         if words == 0 { return }
-        unsafe pthread_mutex_lock(n.pointee.packetLock)
+        unsafe n.pointee.packetLock.lock()
         guard let slot = unsafe pool.pointee.free.popLast() else {
-            unsafe pthread_mutex_unlock(n.pointee.packetLock)
+            unsafe n.pointee.packetLock.unlock()
             return
         }
         let st = unsafe w.stack.baseAddress.unsafelyUnwrapped
@@ -597,7 +597,7 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
         unsafe pool.pointee.length[Int(slot)] = words
         unsafe pool.pointee.full.append(slot)
         unsafe n.pointee.poolCount.pointee.wrappingAdd(1, ordering: .sequentiallyConsistent)
-        unsafe pthread_mutex_unlock(n.pointee.packetLock)
+        unsafe n.pointee.packetLock.unlock()
         unsafe w.stats.packetsExported &+= 1
     }
 
@@ -606,9 +606,9 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
     mutating func takePacket() -> Bool {
         if unsafe n.pointee.poolCount.pointee.load(ordering: .sequentiallyConsistent) == 0 { return false }
         let pool = unsafe n.pointee.packets
-        unsafe pthread_mutex_lock(n.pointee.packetLock)
+        unsafe n.pointee.packetLock.lock()
         guard let slot = unsafe pool.pointee.full.popLast() else {
-            unsafe pthread_mutex_unlock(n.pointee.packetLock)
+            unsafe n.pointee.packetLock.unlock()
             return false
         }
         let len = unsafe pool.pointee.length[Int(slot)]
@@ -616,7 +616,7 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
         for i in 0..<len { unsafe w.stack.append(src[i]) }
         unsafe pool.pointee.free.append(slot)
         unsafe n.pointee.poolCount.pointee.wrappingSubtract(1, ordering: .sequentiallyConsistent)
-        unsafe pthread_mutex_unlock(n.pointee.packetLock)
+        unsafe n.pointee.packetLock.unlock()
         return true
     }
 

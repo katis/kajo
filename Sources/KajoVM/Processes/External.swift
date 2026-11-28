@@ -157,10 +157,10 @@ func pushExternal(_ vm: VMPointer, _ sem: Oop, handle: Int?) {
         if done { break }
         old = cur
     }
-    unsafe pthread_mutex_lock(vm.pointee.schedLock)
+    unsafe vm.pointee.schedLock.lock()
     let idle = unsafe vm.pointee.sched.pointee.idleWorkers > 0
-    if idle { unsafe pthread_cond_signal(vm.pointee.schedCond) }
-    unsafe pthread_mutex_unlock(vm.pointee.schedLock)
+    if idle { unsafe vm.pointee.schedCond.signal() }
+    unsafe vm.pointee.schedLock.unlock()
     // With no background worker to drain it, the main worker must.
     if unsafe !idle && vm.pointee.config.backgroundWorkers == 0, let h = unsafe vm.pointee.hooks.wakeMain {
         unsafe h(vm.pointee.hooks.context)
@@ -181,7 +181,7 @@ struct ExternalNode {
 /// of primitives 167 to 170 skip (the review fixes, item 2).
 func registerPending(_ vm: VMPointer, _ sem: Oop, building: Bool = false) -> Int {
     unsafe lockCounted(vm.pointee.pendingLock, vm, contended: .pendingContended)
-    defer { unsafe pthread_mutex_unlock(vm.pointee.pendingLock) }
+    defer { unsafe vm.pointee.pendingLock.unlock() }
     let st = unsafe vm.pointee.pending
     var h = unsafe st.pointee.free
     if h >= 0 {
@@ -206,18 +206,18 @@ func unregisterPending(_ vm: VMPointer, _ h: Int) {
     unsafe vm.pointee.pendingNext[h] = vm.pointee.pending.pointee.free
     unsafe vm.pointee.pending.pointee.free = h
     unsafe vm.pointee.pending.pointee.count -= 1
-    unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.unlock()
 }
 
 /// The pending roots that polled primitives are still building (world
 /// stopped, or any time: under `pendingLock`).
 func pendingBuildingObjects(_ vm: VMPointer) -> Set<UInt64> {
     var out = Set<UInt64>()
-    unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.lock()
     for i in unsafe 0..<vm.pointee.pending.pointee.highWater where unsafe vm.pointee.pendingBuilding[i] != 0 {
         unsafe out.insert(vm.pointee.pendingSlots[i])
     }
-    unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.unlock()
     return out
 }
 

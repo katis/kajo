@@ -330,7 +330,7 @@ struct YoungSampler {
 
 /// The young collector thread's host-side state.
 @unsafe struct YoungThread {
-    var thread: pthread_t? = nil
+    var thread: PlatformThread? = nil
     var started = false
 }
 
@@ -372,7 +372,7 @@ struct YoungSampler {
     /// The collector thread's queue of nurseries (the safepoint mutex), its
     /// condition (waited on with the safepoint mutex), the thread.
     let queue: UnsafeMutablePointer<RawArray<Int>>
-    let collectorCond: UnsafeMutablePointer<pthread_cond_t>
+    let collectorCond: PlatformCondition
     let thread: UnsafeMutablePointer<YoungThread>
     let collectorWorker: WorkerPointer
     let shutdown: UnsafeMutablePointer<Atomic<Bool>>
@@ -389,7 +389,7 @@ struct YoungSampler {
     /// traced (`weakOnlyCopies` on the run line). Relaxed.
     let weakOnlyCopies: UnsafeMutablePointer<Atomic<UInt64>>
     let sampler: UnsafeMutablePointer<YoungSampler>
-    let samplerLock: UnsafeMutablePointer<pthread_mutex_t>
+    let samplerLock: PlatformMutex
     /// Test primitive 39 (`slowPeek:`): while the gate is nonzero the
     /// primitive waits inside its blocking region; it sets `peekHeld` once
     /// it holds its body pointer.

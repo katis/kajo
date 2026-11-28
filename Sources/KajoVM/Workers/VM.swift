@@ -155,18 +155,13 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe startMarkerThread(state)
         for i in 1...max(1, config.backgroundWorkers) where i <= config.backgroundWorkers {
             let w = unsafe state.worker(i)
-            var attr = pthread_attr_t()
-            unsafe pthread_attr_init(&attr)
-            unsafe pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INITIATED, 0)
-            var t: pthread_t? = nil
-            let rc = unsafe pthread_create(&t, &attr, { arg in
+            let (t, rc) = unsafe PlatformThread.create(priority: .userInitiated, arg: UnsafeMutableRawPointer(w)) { arg in
                 let w = unsafe arg.assumingMemoryBound(to: Worker.self)
                 unsafe backgroundLoop(w.pointee.vm.unsafelyUnwrapped, w)
                 return nil
-            }, UnsafeMutableRawPointer(w))
+            }
             precondition(rc == 0, "pthread_create failed: \(rc)")
             unsafe w.pointee.thread = t
-            unsafe pthread_attr_destroy(&attr)
         }
         unsafe startYoungCollector(state)
     }
@@ -174,13 +169,13 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// Stop and join the background workers (each finishes its slice).
     /// Processes stay as they are.
     func shutdown() {
-        unsafe pthread_mutex_lock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.lock()
         unsafe state.pointee.sched.pointee.shutdown = true
-        unsafe pthread_cond_broadcast(state.pointee.schedCond)
-        unsafe pthread_mutex_unlock(state.pointee.schedLock)
+        unsafe state.pointee.schedCond.broadcast()
+        unsafe state.pointee.schedLock.unlock()
         for i in unsafe 0..<state.pointee.workerCount {
             if let t = unsafe state.worker(i).pointee.thread {
-                unsafe pthread_join(t, nil)
+                unsafe t.join()
                 unsafe state.worker(i).pointee.thread = nil
             }
         }
@@ -268,12 +263,12 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// Run `body` on the host worker, inside the VM, one host thread at a
     /// time.
     func host<T>(_ body: (WorkerPointer) -> T) -> T {
-        unsafe pthread_mutex_lock(state.pointee.hostLock)
+        unsafe state.pointee.hostLock.lock()
         let w = unsafe state.hostWorker
         unsafe enterVM(state, w)
         let r = unsafe body(w)
         unsafe leaveVM(state, w)
-        unsafe pthread_mutex_unlock(state.pointee.hostLock)
+        unsafe state.pointee.hostLock.unlock()
         return r
     }
 
@@ -342,8 +337,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// The VMError that terminated `p`, if one did.
     func error(of p: Oop) -> VMError? {
         let id = unsafe host { _ in image.om.load(p, ProcessLayout.id).smallIntegerValue }
-        unsafe pthread_mutex_lock(state.pointee.errorsLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.errorsLock) }
+        unsafe state.pointee.errorsLock.lock()
+        defer { unsafe state.pointee.errorsLock.unlock() }
         return unsafe state.pointee.errors.pointee.byProcess[id]
     }
 
@@ -364,10 +359,10 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// resumed image ends there).
     var isQuiescent: Bool {
         if unsafe externalPending(state) { return false }
-        unsafe pthread_mutex_lock(state.pointee.pendingLock)
+        unsafe state.pointee.pendingLock.lock()
         let pending = unsafe state.pointee.pending.pointee.count
         let fin = unsafe state.pointee.finalization.pointee.handle >= 0 ? 1 : 0
-        unsafe pthread_mutex_unlock(state.pointee.pendingLock)
+        unsafe state.pointee.pendingLock.unlock()
         if pending > fin { return false }
         return schedRead { s in
             if s.saveHold { return false }
@@ -381,45 +376,45 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     var hopLatencies: [UInt64] { schedRead { $0.hopLatencies.records } }
 
     private func schedRead<T>(_ body: (SchedulerState) -> T) -> T {
-        unsafe pthread_mutex_lock(state.pointee.schedLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.schedLock) }
+        unsafe state.pointee.schedLock.lock()
+        defer { unsafe state.pointee.schedLock.unlock() }
         return unsafe body(state.pointee.sched.pointee)
     }
 
     var pendingRootCount: Int {
-        unsafe pthread_mutex_lock(state.pointee.pendingLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.pendingLock) }
+        unsafe state.pointee.pendingLock.lock()
+        defer { unsafe state.pointee.pendingLock.unlock() }
         return unsafe state.pointee.pending.pointee.count
     }
 
     /// Block until no Process is alive (an untimed wait on a condition the
     /// last termination broadcasts).
     func waitUntilAllTerminated() {
-        unsafe pthread_mutex_lock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.lock()
         while unsafe state.pointee.sched.pointee.liveProcesses > 0 {
-            unsafe pthread_cond_wait(state.pointee.doneCond, state.pointee.schedLock)
+            unsafe state.pointee.doneCond.wait(state.pointee.schedLock)
         }
-        unsafe pthread_mutex_unlock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.unlock()
     }
 
     /// Block until Process `p` has terminated (an untimed wait on the
     /// condition its termination broadcasts). One watcher at a time.
     func waitUntilTerminated(_ p: Oop) {
         let id = unsafe host { _ in image.om.load(p, ProcessLayout.id).smallIntegerValue }
-        unsafe pthread_mutex_lock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.lock()
         unsafe state.pointee.sched.pointee.watchedId = id
         unsafe state.pointee.sched.pointee.watchedDone = false
-        unsafe pthread_mutex_unlock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.unlock()
         if self.state(of: p) != .terminated {
-            unsafe pthread_mutex_lock(state.pointee.schedLock)
+            unsafe state.pointee.schedLock.lock()
             while unsafe !state.pointee.sched.pointee.watchedDone {
-                unsafe pthread_cond_wait(state.pointee.doneCond, state.pointee.schedLock)
+                unsafe state.pointee.doneCond.wait(state.pointee.schedLock)
             }
-            unsafe pthread_mutex_unlock(state.pointee.schedLock)
+            unsafe state.pointee.schedLock.unlock()
         }
-        unsafe pthread_mutex_lock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.lock()
         unsafe state.pointee.sched.pointee.watchedId = -1
-        unsafe pthread_mutex_unlock(state.pointee.schedLock)
+        unsafe state.pointee.schedLock.unlock()
     }
 
     /// An Array of new Strings, rooted for the host (arguments for an entry
@@ -623,8 +618,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// Every stop so far (the last 65 536): time to safepoint, pause, the
     /// slowest participant.
     var stops: [StopRecord] {
-        unsafe pthread_mutex_lock(state.pointee.safepointLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.safepointLock) }
+        unsafe state.pointee.safepointLock.lock()
+        defer { unsafe state.pointee.safepointLock.unlock() }
         let n = unsafe min(state.pointee.safepoint.pointee.stopCount, SafepointState.stopLog)
         return (0..<n).map { unsafe state.pointee.safepoint.pointee.stops[$0] }
     }
@@ -654,8 +649,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// Symbol interning without a stop: the intern lock's counters, read
     /// under it.
     var internCounters: InternState {
-        unsafe pthread_mutex_lock(state.pointee.internLock)
-        defer { unsafe pthread_mutex_unlock(state.pointee.internLock) }
+        unsafe state.pointee.internLock.lock()
+        defer { unsafe state.pointee.internLock.unlock() }
         return unsafe state.pointee.intern.pointee
     }
 

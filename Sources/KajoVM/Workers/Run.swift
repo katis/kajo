@@ -94,9 +94,9 @@ private func recordError(_ vm: VMPointer, _ w: WorkerPointer) {
                         receiverClass: e.receiverClass == 0 ? nil : image.className(e.receiverClass),
                         method: r.method == .none ? nil : image.methodName(r.method), pc: r.pc, primitive: e.primitive)
     let id = unsafe vm.pointee.om.load(w.pointee.current, ProcessLayout.id).smallIntegerValue
-    unsafe pthread_mutex_lock(vm.pointee.errorsLock)
+    unsafe vm.pointee.errorsLock.lock()
     unsafe vm.pointee.errors.pointee.byProcess[id] = error
-    unsafe pthread_mutex_unlock(vm.pointee.errorsLock)
+    unsafe vm.pointee.errorsLock.unlock()
     unsafe vm.count(.processErrors)
     if e.kind == .stackOverflow { unsafe vm.count(.stackOverflows) }
 }
@@ -111,7 +111,7 @@ private func recordError(_ vm: VMPointer, _ w: WorkerPointer) {
 func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
     let line = unsafe vm.shared(w.pointee.index)
     unsafe line.pointee.qos.store(qos_class_self().rawValue, ordering: .relaxed)
-    unsafe line.pointee.machThread.store(pthread_mach_thread_np(pthread_self()), ordering: .relaxed)
+    unsafe line.pointee.machThread.store(ThisThread.port(), ordering: .relaxed)
     unsafe line.pointee.started.store(true, ordering: .releasing)
     unsafe enterVM(vm, w)
     while true {
@@ -139,7 +139,7 @@ func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
         while unsafe !vm.pointee.sched.pointee.shutdown
             && (vm.pointee.sched.pointee.saveHold || !anyReadyLocked(vm, main: false)) && !externalPending(vm) {
             unsafe vm.count(.idleWaits)
-            unsafe pthread_cond_wait(vm.pointee.schedCond, vm.pointee.schedLock)
+            unsafe vm.pointee.schedCond.wait(vm.pointee.schedLock)
             unsafe vm.count(.idleWakeups)
         }
         unsafe vm.pointee.sched.pointee.idleWorkers -= 1

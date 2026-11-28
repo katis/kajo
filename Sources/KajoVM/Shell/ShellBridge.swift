@@ -65,11 +65,11 @@ import Synchronization
     /// before (the drain's check still refuses an entry that is no
     /// Semaphore).
     func post(_ event: ShellEvent) {
-        unsafe pthread_mutex_lock(lock)
+        unsafe lock.lock()
         queue.append(event)
         let sem = semaphore
         let h = sem.flatMap { s in ref.map { $0.rootPending(s) } } ?? -1
-        unsafe pthread_mutex_unlock(lock)
+        unsafe lock.unlock()
         if let sem, let ref { ref.signalFromOutside(sem, handle: h >= 0 ? h : nil) }
     }
 
@@ -78,7 +78,7 @@ import Synchronization
     /// event queued before it is signalled once. Answers the earlier root's
     /// handle to free and the number of signals owed.
     func register(_ sem: Oop, handle: Int) -> (oldHandle: Int, owed: Int) {
-        unsafe pthread_mutex_lock(lock)
+        unsafe lock.lock()
         let old = pendingHandle
         // Signals pushed for an earlier Semaphore were for events still in
         // the queue only if that Semaphore's loop did not take them; the new
@@ -86,14 +86,14 @@ import Synchronization
         let owed = queue.count - head
         semaphore = sem
         pendingHandle = handle
-        unsafe pthread_mutex_unlock(lock)
+        unsafe lock.unlock()
         return (old, owed)
     }
 
     /// Primitive 154: the oldest queued event, if any.
     func take() -> ShellEvent? {
-        unsafe pthread_mutex_lock(lock)
-        defer { unsafe pthread_mutex_unlock(lock) }
+        unsafe lock.lock()
+        defer { unsafe lock.unlock() }
         guard head < queue.count else { return nil }
         let e = queue[head]
         head += 1
@@ -109,7 +109,7 @@ import Synchronization
     /// queue's head and the Semaphore is signalled again for it (its signal
     /// was taken by the wait that came for it), so nothing is lost.
     func putBack(_ e: ShellEvent) {
-        unsafe pthread_mutex_lock(lock)
+        unsafe lock.lock()
         if head > 0 {
             head -= 1
             queue[head] = e
@@ -118,13 +118,13 @@ import Synchronization
         }
         let sem = semaphore
         let h = sem.flatMap { s in ref.map { $0.rootPending(s) } } ?? -1  // as post (item 16)
-        unsafe pthread_mutex_unlock(lock)
+        unsafe lock.unlock()
         if let sem, let ref { ref.signalFromOutside(sem, handle: h >= 0 ? h : nil) }
     }
 
     var queued: Int {
-        unsafe pthread_mutex_lock(lock)
-        defer { unsafe pthread_mutex_unlock(lock) }
+        unsafe lock.lock()
+        defer { unsafe lock.unlock() }
         return queue.count - head
     }
 
@@ -143,32 +143,32 @@ import Synchronization
 
     /// The host opened a transport: primitive 159 may register.
     func openProtocol() {
-        unsafe pthread_mutex_lock(protocolLock)
+        unsafe protocolLock.lock()
         protocolOpen = true
-        unsafe pthread_mutex_unlock(protocolLock)
+        unsafe protocolLock.unlock()
     }
 
     var isProtocolOpen: Bool {
-        unsafe pthread_mutex_lock(protocolLock)
-        defer { unsafe pthread_mutex_unlock(protocolLock) }
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
         return protocolOpen
     }
 
     /// Any thread: queue a request and signal the protocol Process.
     func postRequest(connection: Int, json: [UInt8]) {
-        unsafe pthread_mutex_lock(protocolLock)
+        unsafe protocolLock.lock()
         requests.append((connection, json))
         let sem = requestSemaphore
         let h = sem.flatMap { s in ref.map { $0.rootPending(s) } } ?? -1  // as post (item 16)
-        unsafe pthread_mutex_unlock(protocolLock)
+        unsafe protocolLock.unlock()
         if let sem, let ref { ref.signalFromOutside(sem, handle: h >= 0 ? h : nil) }
     }
 
     /// Primitive 159: as `register`, for the protocol's Semaphore. nil when
     /// no transport is open.
     func registerProtocol(_ sem: Oop, handle: Int) -> (oldHandle: Int, owed: Int)? {
-        unsafe pthread_mutex_lock(protocolLock)
-        defer { unsafe pthread_mutex_unlock(protocolLock) }
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
         guard protocolOpen else { return nil }
         let old = requestHandle
         requestSemaphore = sem
@@ -178,8 +178,8 @@ import Synchronization
 
     /// Primitive 160: the oldest request.
     func takeRequest() -> (Int, [UInt8])? {
-        unsafe pthread_mutex_lock(protocolLock)
-        defer { unsafe pthread_mutex_unlock(protocolLock) }
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
         guard requestHead < requests.count else { return nil }
         let r = requests[requestHead]
         requestHead += 1
@@ -192,7 +192,7 @@ import Synchronization
 
     /// As `putBack`, for a request primitive 160 could not allocate.
     func putBackRequest(_ r: (Int, [UInt8])) {
-        unsafe pthread_mutex_lock(protocolLock)
+        unsafe protocolLock.lock()
         if requestHead > 0 {
             requestHead -= 1
             requests[requestHead] = r
@@ -201,20 +201,20 @@ import Synchronization
         }
         let sem = requestSemaphore
         let h = sem.flatMap { s in ref.map { $0.rootPending(s) } } ?? -1  // as post (item 16)
-        unsafe pthread_mutex_unlock(protocolLock)
+        unsafe protocolLock.unlock()
         if let sem, let ref { ref.signalFromOutside(sem, handle: h >= 0 ? h : nil) }
     }
 
     var queuedRequests: Int {
-        unsafe pthread_mutex_lock(protocolLock)
-        defer { unsafe pthread_mutex_unlock(protocolLock) }
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
         return requests.count - requestHead
     }
 
     /// The protocol Semaphore's pending-root slot (-1: none), cleared.
     func unregisterProtocol() -> Int {
-        unsafe pthread_mutex_lock(protocolLock)
-        defer { unsafe pthread_mutex_unlock(protocolLock) }
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
         let h = requestHandle
         requestHandle = -1
         requestSemaphore = nil
@@ -223,8 +223,8 @@ import Synchronization
 
     /// The pending-root slot of the registered Semaphore (-1: none), cleared.
     func unregister() -> Int {
-        unsafe pthread_mutex_lock(lock)
-        defer { unsafe pthread_mutex_unlock(lock) }
+        unsafe lock.lock()
+        defer { unsafe lock.unlock() }
         let h = pendingHandle
         pendingHandle = -1
         semaphore = nil

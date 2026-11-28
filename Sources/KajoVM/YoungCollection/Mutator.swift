@@ -68,10 +68,10 @@ func youngResumeCheck(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, _ 
                     let sp = Int(truncatingIfNeeded: om.load(unsafe r.pointee.process, ProcessLayout.sp).smallIntegerValue)
                     unsafe scanWords(vm, y, k, base, sp &+ 1, &roots)
                 }
-                unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.lock()
                 let h = unsafe y.handshake(k)
                 for i in 0..<roots.count { unsafe h.pointee.roots.append(roots[i]) }
-                unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.unlock()
                 roots.free()
                 unsafe word.pointee.store(s, ordering: .releasing)
                 unsafe y.counters(w.pointee.index).pointee.resumeScans &+= 1

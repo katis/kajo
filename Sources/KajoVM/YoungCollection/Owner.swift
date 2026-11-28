@@ -36,9 +36,9 @@ func collectOwnNursery(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, h
             // the half the owner is about to reuse, after its epoch.
             if unsafe !y.pointee.done[k].load(ordering: .acquiring) {
                 let tw = nanoseconds()
-                unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.lock()
                 unsafe waitServicing(vm, w) { unsafe !y.pointee.done[k].load(ordering: .acquiring) }
-                unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.unlock()
                 let dt = nanoseconds() &- tw
                 unsafe c.pointee.collectorWaits &+= 1
                 unsafe c.pointee.collectorWaitNs &+= dt
@@ -59,9 +59,9 @@ func collectOwnNursery(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, h
                 // owner runs the offloaded collection itself, its new half
                 // already active.
                 unsafe collectYoung(vm, y, w, k)
-                unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.lock()
                 unsafe y.pointee.log.pointee.offloadedInline &+= 1
-                unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+                unsafe vm.pointee.safepointLock.unlock()
                 unsafe afterYoungCollection(vm, y, w)
             }
             return
@@ -129,9 +129,9 @@ private func scavengeForReserve(_ vm: VMPointer, _ w: WorkerPointer, held: Oop) 
 /// and only this thread runs them: amendment 11).
 func drainQueueLocked(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer) {
     while let k = unsafe takeQueuedLocked(y) {
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         unsafe collectYoung(vm, y, c, k)
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
     }
 }
 
@@ -150,30 +150,30 @@ private func takeQueuedLocked(_ y: YoungPointer) -> Int? {
 /// (outside it is acknowledged by proxy and quiescent).
 func youngCollectorLoop(_ vm: VMPointer, _ y: YoungPointer) {
     let c = unsafe y.pointee.collectorWorker
-    unsafe y.pointee.collectorMachThread.pointee.store(pthread_mach_thread_np(pthread_self()), ordering: .relaxed)
+    unsafe y.pointee.collectorMachThread.pointee.store(ThisThread.port(), ordering: .relaxed)
     unsafe vm.shared(c.pointee.index).pointee.qos.store(qos_class_self().rawValue, ordering: .relaxed)
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.log.pointee.collectorQoS = qos_class_self().rawValue
     while true {
         if unsafe y.pointee.queue.pointee.count == 0 {
             if unsafe y.pointee.shutdown.pointee.load(ordering: .relaxed) { break }
-            unsafe pthread_cond_wait(y.pointee.collectorCond, vm.pointee.safepointLock)
+            unsafe y.pointee.collectorCond.wait(vm.pointee.safepointLock)
             unsafe y.pointee.collectorWaits.pointee.wrappingAdd(1, ordering: .relaxed)
             continue
         }
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         unsafe enterVM(vm, c)
         let cpu0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         unsafe drainQueueLocked(vm, y, c)
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         unsafe afterYoungCollection(vm, y, c)
         let dt = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpu0
         unsafe leaveVM(vm, c)
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         unsafe y.pointee.log.pointee.collectorCpuNs &+= dt
     }
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 }
 
 /// Start the young collector thread at its QoS (`VM.start`): whenever young
@@ -182,36 +182,31 @@ func youngCollectorLoop(_ vm: VMPointer, _ y: YoungPointer) {
 /// off.
 func startYoungCollector(_ vm: VMPointer) {
     guard let y = unsafe vm.pointee.young, unsafe y.pointee.mode == .offload && y.pointee.config.collectorThread else { return }
-    var attr = pthread_attr_t()
-    unsafe pthread_attr_init(&attr)
-    unsafe pthread_attr_set_qos_class_np(&attr, y.pointee.config.collectorQoS, 0)
-    var t: pthread_t? = nil
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.thread.pointee.started = true
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
-    let rc = unsafe pthread_create(&t, &attr, { arg in
+    unsafe vm.pointee.safepointLock.unlock()
+    let (t, rc) = unsafe PlatformThread.create(priority: y.pointee.config.collectorQoS, arg: UnsafeMutableRawPointer(vm)) { arg in
         let vm = unsafe arg.assumingMemoryBound(to: VMState.self)
         unsafe youngCollectorLoop(vm, vm.pointee.young.unsafelyUnwrapped)
         return nil
-    }, UnsafeMutableRawPointer(vm))
+    }
     precondition(rc == 0, "pthread_create failed: \(rc)")
     unsafe y.pointee.thread.pointee.thread = t
-    unsafe pthread_attr_destroy(&attr)
 }
 
 /// Stop and join the young collector thread (`VM.shutdown`, after the
 /// workers): it runs what is queued first.
 func stopYoungCollector(_ vm: VMPointer) {
     guard let y = unsafe vm.pointee.young, let t = unsafe y.pointee.thread.pointee.thread else { return }
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.shutdown.pointee.store(true, ordering: .relaxed)
-    unsafe pthread_cond_broadcast(y.pointee.collectorCond)
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
-    unsafe pthread_join(t, nil)
-    unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+    unsafe y.pointee.collectorCond.broadcast()
+    unsafe vm.pointee.safepointLock.unlock()
+    unsafe t.join()
+    unsafe vm.pointee.safepointLock.lock()
     unsafe y.pointee.thread.pointee.thread = nil
     unsafe y.pointee.thread.pointee.started = false
-    unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+    unsafe vm.pointee.safepointLock.unlock()
 }
 
 // MARK: - after a collection (SPEC step 7)
@@ -236,9 +231,9 @@ func afterYoungCollection(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer
     }
     if unsafe !stallsEnabled(vm), om.isOverSoftLimit, unsafe !n.pointee.fullRequested.pointee.exchange(true, ordering: .relaxed) {
         unsafe vm.pointee.flag.pointee.bitwiseOr(1, ordering: .releasing)
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         unsafe y.pointee.log.pointee.fallbacks[YoungFallback.softLimit.rawValue] &+= 1
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
     }
     if let mk = unsafe vm.pointee.marking {
         unsafe sampleForTrigger(vm, y, mk)
@@ -261,10 +256,10 @@ func afterYoungCollection(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer
     }
     let config = unsafe y.pointee.config
     if config.verify {
-        unsafe pthread_mutex_lock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.lock()
         let total = unsafe y.pointee.log.pointee.collectionsLocal &+ y.pointee.log.pointee.collectionsOffloaded
         let due = unsafe total > y.pointee.log.pointee.verifierRuns &* UInt64(Swift.max(1, config.verifyEvery))
-        unsafe pthread_mutex_unlock(vm.pointee.safepointLock)
+        unsafe vm.pointee.safepointLock.unlock()
         if due { unsafe stopWorld(vm, c, retry: true) { stop in unsafe verifyYoungInStop(vm, y, stop) } }
     }
 }
@@ -282,21 +277,21 @@ private func sampleForTrigger(_ vm: VMPointer, _ y: YoungPointer, _ mk: MarkingP
     let objects = unsafe y.pointee.promotedObjects.pointee.load(ordering: .relaxed)
         &+ (unsafe vm.pointee.nursery?.pointee.state.pointee.counters.promotedObjects ?? 0)
     let now = nanoseconds()
-    unsafe pthread_mutex_lock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.lock()
     let s = unsafe y.pointee.sampler
     unsafe s.pointee.samples.append((now, promoted))
     if unsafe s.pointee.samples.count > MarkingConfig.rateWindow { unsafe s.pointee.samples.removeFirst() }
     unsafe s.pointee.entrySamples.append((now, objects))
     if unsafe s.pointee.entrySamples.count > MarkingConfig.rateWindow { unsafe s.pointee.entrySamples.removeFirst() }
-    unsafe pthread_mutex_unlock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.unlock()
 }
 
 /// The sweep stop, part 3: entries promotion took per second over this
 /// module's last samples (0 with fewer than two).
 func youngEntryRate(_ y: YoungPointer) -> Double {
-    unsafe pthread_mutex_lock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.lock()
     let s = unsafe y.pointee.sampler.pointee.entrySamples
-    unsafe pthread_mutex_unlock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.unlock()
     return sampleRate(s.map { ($0.ns, $0.entries) })
 }
 
@@ -304,9 +299,9 @@ func youngEntryRate(_ y: YoungPointer) -> Double {
 /// predictor, forced).
 private func youngTrigger(_ vm: VMPointer, _ y: YoungPointer, _ mk: MarkingPointer) -> CycleTrigger? {
     let entries = unsafe youngOldEntries(vm, y, mk)
-    unsafe pthread_mutex_lock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.lock()
     let samples = unsafe y.pointee.sampler.pointee.samples
-    unsafe pthread_mutex_unlock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.unlock()
     var rate = 0.0
     if samples.count >= 2, let a = samples.first, let b = samples.last, b.ns > a.ns {
         rate = Double(b.promoted &- a.promoted) / (Double(b.ns &- a.ns) / 1e9)
@@ -323,7 +318,7 @@ private func youngTrigger(_ vm: VMPointer, _ y: YoungPointer, _ mk: MarkingPoint
 func youngOldEntries(_ vm: VMPointer, _ y: YoungPointer, _ mk: MarkingPointer) -> UInt64 {
     let logged = unsafe mk.pointee.log.pointee.oldEntries
     let promoted = unsafe y.pointee.promotedObjects.pointee.load(ordering: .relaxed)
-    unsafe pthread_mutex_lock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.lock()
     let sp = unsafe y.pointee.sampler
     if unsafe sp.pointee.oldEntries != logged || sp.pointee.lastCollections == .max {
         unsafe sp.pointee.oldEntries = logged
@@ -331,7 +326,7 @@ func youngOldEntries(_ vm: VMPointer, _ y: YoungPointer, _ mk: MarkingPointer) -
         unsafe sp.pointee.lastCollections = 0
     }
     let entries = unsafe logged &+ (promoted &- sp.pointee.lastPromotedObjects)
-    unsafe pthread_mutex_unlock(y.pointee.samplerLock)
+    unsafe y.pointee.samplerLock.unlock()
     return entries
 }
 

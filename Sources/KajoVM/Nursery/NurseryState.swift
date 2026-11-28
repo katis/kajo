@@ -339,7 +339,7 @@ struct ScavengeTotals: Sendable {
     let idle: UnsafeMutablePointer<Atomic<Int>>
     let copyEnd: UnsafeMutablePointer<Atomic<UInt64>>
     let packets: UnsafeMutablePointer<PacketPool>
-    let packetLock: UnsafeMutablePointer<pthread_mutex_t>
+    let packetLock: PlatformMutex
     let poolCount: UnsafeMutablePointer<Atomic<Int>>
     /// The stopper's: counters and the log.
     let state: UnsafeMutablePointer<NurseryLog>

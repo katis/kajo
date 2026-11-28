@@ -9,9 +9,9 @@ import Darwin
 
 /// After a stop whose collection fired ephemerons.
 func signalFinalization(_ vm: VMPointer) {
-    unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.lock()
     let sem = unsafe vm.pointee.finalization.pointee.semaphore
-    unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+    unsafe vm.pointee.pendingLock.unlock()
     if sem != .none { unsafe pushExternal(vm, sem, handle: nil) }  // a VM thread: the VM lives
 }
 
@@ -47,10 +47,10 @@ func nurseryPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard c.argc == 1, c.arg0.isObject, m.om.classIndex(of: c.arg0) == WellKnown.semaphore else { return .none }
         let h = unsafe registerPending(vm, c.arg0)
         if h < 0 { return .none }
-        unsafe pthread_mutex_lock(vm.pointee.pendingLock)
+        unsafe vm.pointee.pendingLock.lock()
         let old = unsafe vm.pointee.finalization.pointee.handle
         unsafe vm.pointee.finalization.pointee = FinalizationState(semaphore: c.arg0, handle: h)
-        unsafe pthread_mutex_unlock(vm.pointee.pendingLock)
+        unsafe vm.pointee.pendingLock.unlock()
         if old >= 0 { unsafe unregisterPending(vm, old) }
         return c.receiver
     case 37:

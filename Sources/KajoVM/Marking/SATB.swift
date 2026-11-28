@@ -75,14 +75,14 @@ func satbPushIfCandidate(_ mk: MarkingPointer, _ om: ObjectMemory, _ w: WorkerPo
 @inline(never)
 func handOver(_ mk: MarkingPointer, _ w: WorkerPointer, _ b: UnsafeMutablePointer<SATBBuffer>) {
     if let vm = unsafe w.pointee.vm { unsafe perturb(vm, w) }
-    unsafe pthread_mutex_lock(mk.pointee.lock)
+    unsafe mk.pointee.lock.lock()
     let q = unsafe mk.pointee.queue
     unsafe q.pointee.items.append(MarkItem(words: b.pointee.words, count: b.pointee.count, grey: false))
     unsafe b.pointee.words = takeBufferLocked(q)
     unsafe b.pointee.count = 0
     unsafe b.pointee.handed &+= 1
-    if unsafe q.pointee.waiting > 0 { unsafe pthread_cond_signal(mk.pointee.cond) }
-    unsafe pthread_mutex_unlock(mk.pointee.lock)
+    if unsafe q.pointee.waiting > 0 { unsafe mk.pointee.cond.signal() }
+    unsafe mk.pointee.lock.unlock()
 }
 
 /// An empty 512-oop buffer. The marking lock is held.
