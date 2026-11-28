@@ -295,3 +295,72 @@ before the forcing copy was built):
 > fix. Forced: at least 27 of 30 on the starting commit and 0 of 30 after.
 > Refuted: 0 of 30 on the starting commit with B's number equal to A's in
 > at least 27 rounds. Anything else: neither, and the counts are said.
+
+### Part 1: every number, read on 2024f93
+
+Every site that stores, passes or closes a descriptor in `Sources/KajoDev`,
+`Sources/KajoAppDevelopment`, `Sources/KajoShellCore` and `Sources/kajo`.
+
+| Site | Owner | Threads that use it | Who closes | What stops a use after the close |
+|---|---|---|---|---|
+| `ProtocolServer.listenFD` (`Server.swift` 49, made in both inits) | the server | the init's (bind, listen), the accept thread (`accept`), `stop()`'s caller (`shutdown`, `close`) | `stop()` | `listenFD = -1` under the lock; but the accept loop copies the number under the lock and calls `accept` after unlocking: **nothing** (position 5) |
+| the inits' failure paths (`Server.swift` 148, 203) | the init | one | beside the open | one function |
+| `ProtocolServer.answers` (`Server.swift` 224) | the probe | one | `defer` beside the open | one function |
+| the accepted number `c` (`acceptLoop`) | the loop, then its `Connection` | the accept thread, then as `Connection.fd` | the loop on the stopped and refusing paths, else the connection | one function until handed over |
+| `Connection.fd` (`Server.swift` 601) | the connection | its reading thread (`poll`, `read`), its write queue (`write`, `shutdown`), any closer (`deliver`'s backlog rule, `replaceToken`, `dropConnections`, `stop`, the unpaired eviction) through `close()` | the reader's `finish()`, after `queue.sync {}` | `closed` under the lock (no write enqueued after the shutdown block), `shut` (queue's own) counting `lateWrites`, `finished` (reader's own) |
+| `ProtocolClient.fd` (`Client.swift` 17) | the client | its reader (`read`), any writer (`write` under the client's lock), any closer (`shutdown`), `deinit` | `closeDescriptor()`: whichever of the reader and `close()` ends second | `fdClosed`, `readerEnded`, `descriptorClosed`, `closesOfDescriptor` under the lock |
+| `ClientConnection.fd` (`ClientHost.swift` 594) | the connection | its own thread (`connect`, `read`, `release`), its write queue (`write`), any VM worker (`send`, `drop`, `close`: `shutdown` under the lock) | `release()` on its own thread, after `queue.sync {}` | the `-1` sentinel, `closed` and `descriptorClosed` under the lock |
+| `openStream`, `connectTCP` (`Transport.swift` 132, 161) | answer a raw `Int32` | the caller's | the caller (`ProtocolClient`, `ClientConnection.connect`, which closes it when closed meanwhile) | nothing in the type |
+| `BonjourResolver`'s `DNSServiceRefSockFD` (`Transport.swift` 285) | dns_sd | one (`poll`) | `DNSServiceRefDeallocate` | dns_sd's own |
+| the token file (`Serving.swift` 115) | `PairingTokenStore` | one (`open`, `write`, `close`) | beside the open | one function |
+| `FileHandle(forWritingAtPath:)` (`KajoShellCore/Modes.swift` 174, `Output.swift` 38) | Foundation | one | `close()` beside the open | Foundation's, one function |
+| `Sources/kajo` | none | | | |
+
+Two Darwin facts the design rests on, measured with two probes
+(`part1/probe.c`, `probe2.c`; output `probe.txt`, `probe2.txt`):
+
+- `shutdown` of a **listening** socket fails with ENOTCONN and does not
+  wake a thread blocked in `accept`; `close` does (ECONNABORTED), and the
+  next `socket()` got the closed number at once (3 again).
+- `shutdown(SHUT_RDWR)` of a connected socket wakes a thread blocked in
+  `read` (answers 0), `poll` (revents 17) and a `write` on a full buffer
+  (EPIPE).
+
+So a type whose `close()` "shuts the socket down so that blocked operations
+return" cannot wake an `accept`: the listening descriptor polls its number
+beside a pipe that `close()` writes to.
+
+### Part 1: position 5, forced
+
+On 2024f93 plus the switch only (`beforeAccept`, a hook called once by the
+accept loop between reading the listening number under the lock and the
+`accept`; the copy is `work/start`, the test `scripts/ForceTest.swift`),
+30 of 30 rounds in three processes showed the fault: the stopped server
+A's loop accepted the client meant for server B on B's listening number,
+which was A's old number in all 30 (`sameNumber=1`), found `stopped` and
+closed it; B accepted nothing (`part1/force-start-1.txt` to `-3.txt`,
+`descriptor-force faults=10 of 10` in each). Under the rule: forced. In
+the product the window is the few instructions between the unlock and
+the `accept`, and the tests start servers one after another in one
+process (each target's `stop()` is followed by the next test's server).
+
+### Part 1: the round trip on 2024f93
+
+`scripts/RTTMeasure.swift`, copied into a release build with
+`-enable-testing` of the starting commit (`work/rtt-start`, not committed):
+a headless target over loopback TCP (`TCPTarget`), one `ProtocolClient`,
+500 warm-up requests, then 5000 `class.definition` of `Object` timed one by
+one. Five runs one after another (`part1/rtt-start-1.txt` to `-5.txt`),
+thermal state 0 on each:
+
+| run | mean µs | p50 µs | p90 µs | p99 µs | max µs |
+|---|---|---|---|---|---|
+| 1 | 200.8 | 199.0 | 216.8 | 252.8 | 694.4 |
+| 2 | 200.3 | 198.7 | 216.8 | 251.0 | 584.5 |
+| 3 | 200.5 | 198.2 | 217.9 | 262.3 | 759.0 |
+| 4 | 203.9 | 201.4 | 223.9 | 273.0 | 674.2 |
+| 5 | 200.5 | 197.7 | 216.5 | 281.0 | 650.8 |
+
+The starting commit's own spread: mean 200.3 to 203.9 µs (1.8 percent of
+the lowest), p50 197.7 to 201.4 µs (1.9 percent). `lateWrites=0` in every
+run.
