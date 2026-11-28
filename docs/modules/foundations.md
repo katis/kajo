@@ -311,3 +311,111 @@ governs.
    module can decide.
 5. Is the lock type spread to the other locks? Recommended: decided by the
    rule written in part 1; the owner sees the numbers first.
+
+## As built
+
+Built 2026-11-28 and 29 by the build agent from f16e09c. Work files are
+under `~/kajo-scratch/foundations/` (named below relative to it). The PATH
+toolchain is swiftly's swift.org 6.4.2 (`/Users/jonikatajamaki/.swiftly/bin`,
+with its `clang`); Xcode's is 6.4.2 (swiftlang-6.4.2.1.9) from
+`/Applications/Xcode.app` (`part1/env.txt`).
+
+### Part 1: measured, nothing of the core changed
+
+**The inventory** (`scripts/inventory.py`, kept; `part1/inventory-before/`).
+A grep of names cannot tell a Darwin call from a method of the same name
+(`read`, `close`, `signal`, `free`, `send` are all both in the core), so the
+script asks the compiler: it copies `Sources/KajoVM`, removes the OS imports
+from every file outside `Platform/`, adds a shim that names the OS types,
+and typechecks every file as the primary file in turn. Each "cannot find"
+is one use of an OS name in that file; uses of the shimmed types are
+counted from the text. At f16e09c: 680 uses in 59 files, 647 of them
+Darwin's, MachO's or CommonCrypto's and 33 Foundation's types; 134 names.
+By name: `pthread_mutex_unlock` 134, `pthread_mutex_lock` 120,
+`clock_gettime_nsec_np` 32, `pthread_cond_broadcast` 20,
+`CLOCK_THREAD_CPUTIME_ID` 17, `pthread_mutex_t` 14, `CLOCK_UPTIME_RAW` 12,
+`usleep` 11, `pthread_cond_wait` 10, `qos_class_self` 9, `sched_yield` 8,
+`thread_info` 6, `memset` 5, `memcpy` 5, `munmap` 5, `memmove` 4, `errno` 4
+(`part1/inventory-before/by-name.txt`). Imports: Darwin 68 files,
+Foundation 8, MachO 1, CommonCrypto 1, Dispatch 1
+(`imports.txt`). The brief's counts by `grep` were right for the lock and
+condition calls and the clock; its file-call counts (`close` 6, `read` 4,
+`write` 6) counted the core's own methods of those names: the compiler
+finds `open` 3, `close` 3, `read` 1, `write` 1. Not in the brief's list:
+`memset`, `memcpy`, `memmove`, `memcmp`, `realloc`, `free`, `getpid`,
+`errno`, `arc4random_buf`, `mkdirat`, `pthread_main_np`,
+`pthread_threadid_np`, `mach_absolute_time`, `mach_timebase_info`,
+`mach_port_deallocate`; and `proc_pidinfo` is reached twice through
+`@_silgen_name` declarations, which no import rule sees.
+
+**The disassembly baseline** (`scripts/disasm.sh`, `part1/disasm-start-path/`
+and `part1/disasm-start-xcode/`): every function of `KajoVM` in the release
+`-enable-testing` build `just arc-check` uses, one normalized file per
+function (addresses removed, branch targets as symbol and offset), 14 863
+functions on the PATH toolchain and 14 911 on Xcode's. `scripts/fndiff.py`
+compares two such directories by demangled name, the functions
+`just arc-check` names first. The two toolchains differ from each other in
+47 of the checked functions and 1 369 others
+(`part1/disasm-path-vs-xcode.txt`), so each part is compared with its own
+toolchain's baseline. Both clean builds: 0 warnings.
+
+**The aligned A/B of the start against itself** (`part1/ab-base/table.md`,
+RUNS=5, 22:46 to 22:50 with Spotlight indexing on the machine): at 1 worker
+every ratio 0.996 to 1.004, instructions ratio 1.000; at 8 workers 0.982 to
+1.042, instructions 0.999 to 1.003, one side's range up to 28 percent
+(storeheavy 270 to 351 ms). The speed clause was written from it at 22:51
+(`part1/rule.txt`, copied with its time and hash in `part1/rules-times.txt`):
+at 1 worker within 1 +/- 0.010, at 8 within 1 +/- 0.050, every
+instructions ratio within 1 +/- 0.005, checksums equal; a row outside the
+time clauses with identical disassembly is placement and is said.
+
+**The atomics** (`part1/atomics/`). The 18 sites at f16e09c, by what they
+do: the state word (`stateWordAtomic`, and `stateWord`'s load), the header
+word (`headerAtomic` in the object memory and in the scavenger), body slots
+(`load`, `store`, `storeChecked`, `storeByteChecked`, `storeSlot`,
+`storeByte(atState:)`, `wordAtomic`, `setWordAtomic`, `loadAtomic`,
+`loadByte`, `storeByte`), a new object's words (`initializeObject`), the
+young collector's scan (`scanWords`), the slow peek (`primSlowPeek`) and the
+mark bytes (`markAtomic`). The operations made through them: loads relaxed,
+acquiring and seq_cst; stores relaxed, releasing and seq_cst; compare-
+exchanges (acquiring-and-releasing, seq_cst, releasing with a relaxed
+failure); bitwise or and and (the read-only bit). Probe functions with each
+operation (`probes.swift`), compiled `-O` with each toolchain for
+`arm64-apple-macosx15.0` and `arm64-apple-ios18.0`:
+
+| operation | macOS, both toolchains | iOS, both toolchains |
+|---|---|---|
+| load relaxed / acquiring / seq_cst | `ldr` / `ldapr` / `ldar` | `ldr` / `ldar` / `ldar` |
+| store relaxed / releasing / seq_cst | `str` / `stlr` / `stlr` | the same |
+| byte load, byte store | `ldrb`, `ldaprb`, `ldarb`; `strb`, `stlrb` | `ldrb`, `ldarb`; `strb`, `stlrb` |
+| compare-exchange relaxed / acq-rel / seq_cst / release | `cas` / `casal` / `casal` / `casl` | `ldxr`/`stxr`, `ldaxr`/`stlxr` loops |
+| bitwise or, and | `ldset`, `ldclr` (and `al` forms) | `ldxr`/`stxr` or `ldaxr`/`stlxr` loops |
+| post-store check (seq_cst store, seq_cst load) | `stlr` then `ldar` | the same |
+
+No probe is a call on either toolchain or target, and the two toolchains
+give the same instructions (`diff` of `path-*.txt` against `xcode-*.txt`).
+`MemoryLayout<Atomic<UInt64>>` is size 8, stride 8, alignment 8, as
+`UInt64`; `Atomic<UInt8>` 1, 1, 1 (`layout-path.txt`, `layout-xcode.txt`).
+The iOS target has no LSE atomics: the compilers take the triple's base CPU
+and every read-modify-write is a load-exclusive loop on the phone, though
+iOS 18 runs only on cores that have LSE (found, not this module's).
+
+The C candidate (starting position 7, `probes.c`): C11 `_Atomic(uint64_t)`
+over the same addresses compiles with Xcode's clang to the same
+instructions on both targets (`c-macosx.txt`, `c-iphoneos.txt`). It would
+cost a C target in the package and a module map in the four prebuilt
+frameworks (`DEFINES_MODULE: NO`), and buys no instruction. Part 1 found no
+call and no different instruction, so open question 1 goes to Swift's
+`Atomic` with the rule and the gate (recommended).
+
+**The lock for part 6**: `errorsLock` (open question 2 as recommended). Its
+sites at f16e09c: the field (`Workers/VMState.swift:57`), its allocation
+and free (`Workers/VM.swift:67`, `:259`), and two lock pairs: the reader
+`VM.error(of:)` (`Workers/VM.swift:345`) and the writer in
+`Workers/Run.swift:97`. The rule for spreading the type was written before
+any number (`part1/lock-rule.txt`, 22:44, with its hash).
+
+**The `unsafe` count** (`scripts/unsafe-count.py`, code only, comments and
+strings removed): 6 333 `unsafe` expressions and 36 `@unsafe` declarations
+in `Sources/KajoVM` (`part1/unsafe-start.txt`); 0 warnings in both clean
+release builds.
