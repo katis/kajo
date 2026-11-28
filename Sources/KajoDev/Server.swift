@@ -46,7 +46,11 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
     }
     private let post: @Sendable (Int, [UInt8]) -> Void
     private let lock = NSLock()
-    private var listenFD: Int32 = -1  // under lock
+    /// The listening socket (the descriptor module: the accept loop's
+    /// `accept` is an operation of it, so `stop()`'s close wakes it and the
+    /// number is closed only after it left: a stopped server's loop can no
+    /// longer accept on a number a newer server was given).
+    private let listener: Descriptor
     private var connections: [Int: Connection] = [:]  // under lock
     private var nextConnection = 1  // under lock
     private var stopped = false  // under lock
@@ -135,20 +139,24 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
             if ProtocolServer.answers(path) { throw Failure(description: "\(path) is in use") }
             unsafe unlink(path)
         }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure(description: "socket: \(errnoText())") }
+        guard let d = Descriptor.listeningSocket(AF_UNIX, SOCK_STREAM, label: "server.listen") else {
+            throw Failure(description: "socket: \(errnoText())")
+        }
         var addr = ProtocolServer.address(path)
-        let bound = withUnsafePointer(to: &addr) {
-            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        let e = d.withNumber("bind") { fd -> Int32 in
+            let bound = withUnsafePointer(to: &addr) {
+                unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            // The socket file is the user's only (before anyone may connect:
+            // `listen` comes after; the process-wide umask is not touched).
+            guard bound == 0, unsafe chmod(path, 0o600) == 0, listen(fd, 16) == 0 else { return errno }
+            return 0
+        } ?? EBADF
+        guard e == 0 else {
+            d.close()
+            throw Failure(description: "bind \(path): \(unsafe String(cString: strerror(e)))")
         }
-        // The socket file is the user's only (before anyone may connect:
-        // `listen` comes after; the process-wide umask is not touched).
-        guard bound == 0, unsafe chmod(path, 0o600) == 0, listen(fd, 16) == 0 else {
-            let e = errnoText()
-            close(fd)
-            throw Failure(description: "bind \(path): \(e)")
-        }
-        listenFD = fd
+        listener = d
     }
 
     /// Module 9d: listen on TCP `port` (0: the system picks; `port` then
@@ -161,12 +169,12 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
         // Every interface: one IPv6 socket that takes IPv4 too. Loopback
         // only: IPv4's 127.0.0.1 (a client resolving localhost tries ::1,
         // then this).
-        let fd = socket(loopbackOnly ? AF_INET : AF_INET6, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure(description: "socket: \(errnoText())") }
-        var zero: Int32 = 0, one: Int32 = 1
-        let size = socklen_t(MemoryLayout<Int32>.size)
-        if !loopbackOnly { unsafe setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, size) }
-        unsafe setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, size)
+        guard let d = Descriptor.listeningSocket(loopbackOnly ? AF_INET : AF_INET6, SOCK_STREAM, label: "server.listen") else {
+            throw Failure(description: "socket: \(errnoText())")
+        }
+        if !loopbackOnly { d.setOption(IPPROTO_IPV6, IPV6_V6ONLY, 0) }
+        d.setOption(SOL_SOCKET, SO_REUSEADDR, 1)
+        let (e, chosen) = d.withNumber("bind") { fd -> (Int32, Int) in
         var bound: Int32 = -1
         var chosen = 0
         if loopbackOnly {
@@ -198,15 +206,17 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
             }
             chosen = Int(UInt16(bigEndian: addr.sin6_port))
         }
-        guard bound == 0, listen(fd, 16) == 0 else {
-            let e = errnoText()
-            close(fd)
-            throw Failure(description: "listen on TCP port \(tcpPort): \(e)")
+        guard bound == 0, listen(fd, 16) == 0 else { return (errno, 0) }
+        return (0, chosen)
+        } ?? (EBADF, 0)
+        guard e == 0 else {
+            d.close()
+            throw Failure(description: "listen on TCP port \(tcpPort): \(unsafe String(cString: strerror(e)))")
         }
         let p = chosen
         port = p
         path = "tcp://127.0.0.1:\(p)"
-        listenFD = fd
+        listener = d
     }
 
     static func address(_ path: String) -> sockaddr_un {
@@ -246,30 +256,67 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
     /// process out of descriptors no longer ends the service for good.
     static let acceptBackoffNs: (first: UInt64, max: UInt64) = (10_000_000, 100_000_000)
 
+    /// Tests (the descriptor module, position 5): called once inside the
+    /// accept loop's next `accept`, after it took the listening socket and
+    /// before its system call (the listening descriptor's window). Part 1
+    /// forced the fault with the same switch on 2024f93, where it sat
+    /// between reading `listenFD` and `accept`.
+    private var beforeAcceptHook: (@Sendable () -> Void)?  // under lock
+    var beforeAccept: (@Sendable () -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return beforeAcceptHook }
+        set {
+            lock.lock()
+            beforeAcceptHook = newValue
+            lock.unlock()
+            guard newValue != nil else {
+                listener.inWindow = nil
+                return
+            }
+            let hook: @Sendable (String) -> Void = { [weak self] op in
+                guard op == "accept", let self else { return }
+                self.lock.lock()
+                let h = self.beforeAcceptHook
+                self.beforeAcceptHook = nil
+                self.lock.unlock()
+                h?()
+            }
+            listener.inWindow = hook
+        }
+    }
+    /// Tests: the listening number, to compare with another server's.
+    var listeningNumberForTests: Int32 { listener.numberForTests }
+    private let loopEnded = Atomic<Bool>(false)
+    /// Tests: the accept loop returned.
+    var acceptLoopEnded: Bool { loopEnded.load(ordering: .acquiring) }
+
     private func acceptLoop() {
+        defer { loopEnded.store(true, ordering: .releasing) }
         var backoff = ProtocolServer.acceptBackoffNs.first
         while true {
             lock.lock()
-            let fd = listenFD
             let injected = injectedAcceptFailures > 0
             if injected { injectedAcceptFailures -= 1 }
+            let gone = stopped
             lock.unlock()
-            if fd < 0 { return }
-            let c = injected ? -1 : accept(fd, nil, nil)
-            if c < 0 {
-                let e = injected ? EMFILE : errno
-                if e == EINTR { continue }
+            if gone { return }
+            let accepted: Descriptor
+            switch injected ? .failed(errno: EMFILE) : listener.accept(label: "server.connection") {
+            case .refused:
+                // `stop()` closed the listener.
+                return
+            case .failed:
                 lock.lock()
-                let gone = stopped || listenFD < 0
+                let gone = stopped
                 lock.unlock()
                 if gone { return }
                 stats.add(\.acceptFailures)
                 usleep(UInt32(backoff / 1000))
                 backoff = min(backoff * 2, ProtocolServer.acceptBackoffNs.max)
                 continue
+            case .accepted(let d):
+                accepted = d
             }
             backoff = ProtocolServer.acceptBackoffNs.first
-            let accepted = Descriptor(adopting: c, label: "server.connection")
             configureStream(accepted, tcp: port != nil)
             lock.lock()
             if stopped {
@@ -576,15 +623,13 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
             return
         }
         stopped = true
-        let fd = listenFD
-        listenFD = -1
         let all = Array(connections.values)
         connections = [:]
         lock.unlock()
-        if fd >= 0 {
-            shutdown(fd, SHUT_RDWR)
-            close(fd)
-        }
+        // Wakes the accept loop's `accept` (a `shutdown` of a listening
+        // socket does not, on Darwin: part 1's probe); the number is closed
+        // once that `accept` has left.
+        listener.close()
         for c in all { c.close() }
         if port == nil { unsafe unlink(path) }
     }

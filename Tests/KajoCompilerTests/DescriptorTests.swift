@@ -252,4 +252,50 @@ private func onThread(_ name: String, _ body: @escaping @Sendable () -> Void) ->
         #expect(r?.1 == .refused)
         #expect(a.closeCount == 1)
     }
+
+    /// Position 5: server A's accept loop, held by the test switch between
+    /// taking its listening socket and its `accept`; A stops; server B is
+    /// made; the hold is released; a raw client connects to B; then B starts.
+    /// On the starting commit with the switch the stopped loop accepted on
+    /// B's number (it had A's) and closed the client's connection: 30 of 30
+    /// rounds (~/kajo-scratch/descriptor/part1/force-start-*.txt).
+    @Test func aStoppedServersAcceptLoopNeverTakesANewServersConnection() throws {
+        var faults = 0
+        for round in 0..<10 {
+            let a = try ProtocolServer(tcpPort: 0, loopbackOnly: true, post: { _, _ in })
+            let entered = DispatchSemaphore(value: 0)
+            let release = DispatchSemaphore(value: 0)
+            a.beforeAccept = {
+                entered.signal()
+                release.wait()
+            }
+            let aNumber = a.listeningNumberForTests
+            a.start()
+            #expect(entered.wait(timeout: .now() + 120) == .success, "round \(round): the accept loop never reached the switch")
+            a.stop()
+            let b = try ProtocolServer(tcpPort: 0, loopbackOnly: true, post: { _, _ in })
+            let bNumber = b.listeningNumberForTests
+            release.signal()
+            let client = rawConnect(try #require(b.port))
+            // The old loop ended once it had taken a connection (or found
+            // its number gone); this one at once.
+            let loopEnded = until("aStoppedServersAcceptLoop.oldLoopEnds", seconds: 120) { a.acceptLoopEnded }
+            b.start()
+            var accepted = 0
+            var ended = false
+            _ = until("aStoppedServersAcceptLoop.clientSettles", seconds: 120) {
+                accepted = b.acceptedCount
+                ended = endedByPeer(client)
+                return accepted > 0 || ended
+            }
+            let fault = ended && accepted == 0
+            if fault { faults += 1 }
+            print("descriptor-force round=\(round) fault=\(fault ? 1 : 0) sameNumber=\(aNumber == bNumber ? 1 : 0) clientEnded=\(ended ? 1 : 0) bAccepted=\(accepted) oldLoopEnded=\(loopEnded ? 1 : 0)")
+            #expect(!fault, "round \(round): the stopped server's accept loop took and closed the new server's connection (client ended \(ended), B accepted \(accepted), same number \(aNumber == bNumber), old loop ended \(loopEnded))")
+            #expect(loopEnded && accepted == 1, "round \(round): old loop ended \(loopEnded) (want true), B accepted \(accepted) (want 1), client ended \(ended)")
+            close(client)
+            b.stop()
+        }
+        print("descriptor-force faults=\(faults) of 10")
+    }
 }
