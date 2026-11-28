@@ -110,7 +110,7 @@ private func closedByServer(_ fd: Int32, within seconds: Double) -> Bool {
             var one: Int32 = 1
             setsockopt(pair[0], SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
             let stats = ServerStats()
-            let conn = Connection(id: round, fd: pair[0], stats: stats)
+            let conn = Connection(id: round, descriptor: Descriptor(adopting: pair[0], label: "test.connection.\(round)"), stats: stats)
             let group = DispatchGroup()
             for _ in 0..<8 {
                 DispatchQueue.global().async(group: group) {

@@ -112,6 +112,16 @@ public enum TargetAddress: Equatable, Sendable, CustomStringConvertible {
 /// (requests and replies are small lines that want to leave at once) and
 /// keepalive probes, so a link that died without a word (a phone that left
 /// the network) is noticed in about 25 s of silence.
+func configureStream(_ d: Descriptor, tcp: Bool) {
+    d.setOption(SOL_SOCKET, SO_NOSIGPIPE, 1)
+    guard tcp else { return }
+    d.setOption(IPPROTO_TCP, TCP_NODELAY, 1)
+    d.setOption(SOL_SOCKET, SO_KEEPALIVE, 1)
+    d.setOption(IPPROTO_TCP, TCP_KEEPALIVE, 10)
+    d.setOption(IPPROTO_TCP, TCP_KEEPINTVL, 5)
+    d.setOption(IPPROTO_TCP, TCP_KEEPCNT, 3)
+}
+
 func configureStream(_ fd: Int32, tcp: Bool) {
     var one: Int32 = 1
     let size = socklen_t(MemoryLayout<Int32>.size)

@@ -269,23 +269,24 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
                 continue
             }
             backoff = ProtocolServer.acceptBackoffNs.first
-            configureStream(c, tcp: port != nil)
+            let accepted = Descriptor(adopting: c, label: "server.connection")
+            configureStream(accepted, tcp: port != nil)
             lock.lock()
             if stopped {
                 lock.unlock()
-                close(c)
+                accepted.close()
                 return
             }
             var pauseEnded: (@Sendable (Bool, Int) -> Void)?
             if refusing(&pauseEnded) {
                 lock.unlock()
                 stats.add(\.refusedConnections)
-                close(c)
+                accepted.close()
                 continue
             }
             let id = nextConnection
             nextConnection += 1
-            let conn = Connection(id: id, fd: c, stats: stats, accepted: currentClock())
+            let conn = Connection(id: id, descriptor: accepted, stats: stats, accepted: currentClock())
             // At most `unpairedConnections` without a session: the oldest
             // unpaired one makes room.
             let unpaired = connections.values.filter { !$0.wasOpened }.sorted { $0.id < $1.id }
@@ -303,7 +304,26 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
         }
     }
 
+    /// The connection's reading thread. It holds the descriptor for its
+    /// whole loop, so the number is closed (by the descriptor, once) only
+    /// after the loop ends and `close()` was asked.
     private func readLoop(_ conn: Connection) {
+        _ = conn.descriptor.whileHeld { readLines(conn) }
+        lock.lock()
+        connections[conn.id] = nil
+        lock.unlock()
+        // The review fixes (item 6, primitives.F4): the image hears the end
+        // of every session it was told of, whoever ended the connection (the
+        // client, a new token, a dropped link, the backlog rule, `stop`):
+        // only this reader posts it, once, after its loop ends.
+        if conn.wasOpened {
+            post(conn.id, DevRequest(id: .null, kind: "session.close", arguments: []).canonical)
+        }
+        conn.close()
+        conn.finish()
+    }
+
+    private func readLines(_ conn: Connection) {
         var buffer: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 65536)
         var discarding = false
@@ -319,9 +339,7 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
                     break
                 }
             }
-            let n = unsafe read(conn.fd, &chunk, chunk.count)
-            if n < 0 && errno == EINTR { continue }
-            if n <= 0 { break }
+            guard case .bytes(let n) = conn.descriptor.read(into: &chunk) else { break }
             // When the bytes arrived (a request's service time starts here).
             let readNs = ShellVM.now()
             let unpairedLimit = conn.wasOpened ? Int.max : limits.unpairedBytes
@@ -359,18 +377,6 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
                 buffer.removeAll()
             }
         }
-        lock.lock()
-        connections[conn.id] = nil
-        lock.unlock()
-        // The review fixes (item 6, primitives.F4): the image hears the end
-        // of every session it was told of, whoever ended the connection (the
-        // client, a new token, a dropped link, the backlog rule, `stop`):
-        // only this reader posts it, once, after its loop ends.
-        if conn.wasOpened {
-            post(conn.id, DevRequest(id: .null, kind: "session.close", arguments: []).canonical)
-        }
-        conn.close()
-        conn.finish()
     }
 
     /// One line from a connection. False ends the connection.
@@ -590,15 +596,16 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
 ///
 /// The review fixes (item 5, primitives.F3): a write is enqueued under the
 /// same lock that reads `closed`, and `close` sets `closed` and enqueues the
-/// shutdown under it too, so no write can be queued behind the shutdown.
-/// The descriptor itself is closed once, by the reading thread after its
-/// loop ends (`finish`), once the queue has drained: never under a write
-/// and never under the reader's own `read`, so its number is never reused
-/// under either. A write block that finds the descriptor shut down counts
-/// a late write (`lateWrites`, which must stay 0) and writes nothing.
+/// descriptor's close under it too, so no write can be queued behind the
+/// close: the queued writes go out first. The descriptor module: the number
+/// is the `Descriptor`'s, closed once by it when both the close block has
+/// run and the reader's hold has ended, so never under a write or the
+/// reader's own `read`. A write block the descriptor refuses (it ran after
+/// the close) counts a late write (`lateWrites`, which must stay 0) and
+/// writes nothing.
 final class Connection: @unchecked Sendable {
     let id: Int
-    let fd: Int32
+    let descriptor: Descriptor
     let stats: ServerStats
     /// When it was accepted (the server's clock).
     let accepted: UInt64
@@ -606,18 +613,16 @@ final class Connection: @unchecked Sendable {
     private let lock = NSLock()
     private var open = false  // under lock: the session was opened
     private var pending = 0  // under lock: bytes queued
-    private var closed = false  // under lock
-    private var shut = false  // the queue's own: the shutdown block ran
-    private var finished = false  // the reader's own
+    private var closed = false  // under lock: close() was called (no write is queued after it)
     /// Failed session.open requests (the reading thread's own).
     var failedOpens = 0
     /// Tests: a sleep between the `closed` check and the enqueue of a
     /// write (the window the old code had, now inside the lock).
     static let sendWindowUs = Atomic<UInt32>(0)
 
-    init(id: Int, fd: Int32, stats: ServerStats, accepted: UInt64 = 0) {
+    init(id: Int, descriptor: Descriptor, stats: ServerStats, accepted: UInt64 = 0) {
         self.id = id
-        self.fd = fd
+        self.descriptor = descriptor
         self.stats = stats
         self.accepted = accepted
         queue = DispatchQueue(label: "kajo-protocol-write-\(id)")
@@ -630,15 +635,9 @@ final class Connection: @unchecked Sendable {
         return open
     }
 
-    /// Whether bytes (or the end) arrive within `ns`.
+    /// Whether bytes (or the end) arrive within `ns`; false once closed.
     func readable(withinNs ns: UInt64) -> Bool {
-        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        let ms = Int32(min(ns / 1_000_000 + 1, UInt64(Int32.max)))
-        while true {
-            let r = unsafe poll(&p, 1, ms)
-            if r < 0 && errno == EINTR { continue }
-            return r > 0
-        }
+        descriptor.waitReadable(ms: Int32(min(ns / 1_000_000 + 1, UInt64(Int32.max)))) ?? false
     }
 
     var isOpen: Bool {
@@ -668,20 +667,16 @@ final class Connection: @unchecked Sendable {
         let now = pending
         let window = Connection.sendWindowUs.load(ordering: .relaxed)
         if window > 0 { usleep(window) }
-        let fd = self.fd
         queue.async { [self] in
-            if shut {
-                stats.add(\.lateWrites)
-                return
-            }
             var bytes = line
             bytes.append(10)
-            var off = 0
-            while off < bytes.count {
-                let n = bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress! + off, bytes.count - off) }
-                if n < 0 && errno == EINTR { continue }
-                if n <= 0 { break }
-                off += n
+            let off: Int
+            switch descriptor.write(bytes) {
+            case .refused:
+                stats.add(\.lateWrites)
+                return
+            case .written(let n): off = n
+            case .failed(let n, _): off = n
             }
             stats.noteWritten(off)
             if let tag { stats.noteReplyWritten(tag.0, tag.1, ShellVM.now()) }
@@ -701,21 +696,14 @@ final class Connection: @unchecked Sendable {
         }
         closed = true
         // After the queued writes (a refusal's reply goes out first); the
-        // shutdown ends the reader's `read`, and the reader closes the fd.
-        queue.async { [self] in
-            shut = true
-            shutdown(fd, SHUT_RDWR)
-        }
+        // descriptor's close ends the reader's `read` with its shutdown.
+        queue.async { [self] in descriptor.close() }
         lock.unlock()
     }
 
-    /// The reading thread's last step: once every queued block has run,
-    /// close the descriptor (once).
+    /// The reading thread's last step: every queued block has run.
     func finish() {
         queue.sync {}
-        if finished { return }
-        finished = true
-        Darwin.close(fd)
     }
 }
 
