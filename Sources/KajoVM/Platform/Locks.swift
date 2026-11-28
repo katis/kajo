@@ -78,3 +78,51 @@ func freeCond(_ c: PlatformCondition) {
     @_transparent func lock() { unsafe os_unfair_lock_lock(raw) }
     @_transparent func unlock() { unsafe os_unfair_lock_unlock(raw) }
 }
+
+/// A lock that hands out its state (docs/modules/foundations.md, part 6):
+/// a mutex and the state it guards, each separately allocated (never the
+/// lock inside the struct it guards, AGENTS.md), and the state reached only
+/// through `withLock`, with the lock held. Two words, laid out as the
+/// pointer and the mutex the code held before (state first), so a struct
+/// that held them keeps its layout.
+///
+/// Unsafe: it is freed by hand (`free`), and `withLock` does not stop a
+/// body from letting the state escape, or from taking the lock again (a
+/// deadlock). Inside the body nothing may wait for another thread that
+/// needs the lock.
+@unsafe struct LockedState<State> {
+    private let state: UnsafeMutablePointer<State>
+    private let mutex: PlatformMutex
+
+    /// The state in its own lines (`lined`) and a new mutex.
+    static func make(_ initial: State) -> LockedState {
+        unsafe LockedState(state: lined(initial), mutex: makeMutex())
+    }
+
+    /// Free the state and the mutex (no other thread uses either).
+    func free() {
+        unsafe unlined(state)
+        unsafe freeMutex(mutex)
+    }
+
+    /// Run `body` with the lock held and the state handed to it.
+    @inline(__always)
+    func withLock<R>(_ body: (inout State) throws -> R) rethrows -> R {
+        unsafe mutex.lock()
+        defer { unsafe mutex.unlock() }
+        return try unsafe body(&state.pointee)
+    }
+
+    /// With the lock held, wait on `condition` until `ready` answers true
+    /// for the state (handed in again after every wake), then run `body`.
+    /// Whoever makes `ready` true does so inside `withLock`, then signals
+    /// or broadcasts `condition`.
+    @inline(__always)
+    func withLock<R>(waitingOn condition: PlatformCondition, until ready: (inout State) -> Bool,
+                     _ body: (inout State) throws -> R) rethrows -> R {
+        unsafe mutex.lock()
+        defer { unsafe mutex.unlock() }
+        while unsafe !ready(&state.pointee) { unsafe condition.wait(mutex) }
+        return try unsafe body(&state.pointee)
+    }
+}

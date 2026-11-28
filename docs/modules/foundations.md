@@ -621,3 +621,65 @@ ldr ret (expected ldar ret)", "FAIL: atomicProbeLoadRelaxed(_:) is not the
 shape the heap words' rule names", exit status 1
 (`broken/arc-check-wrong-shape.txt`). `just ios-check` 0 warnings; the
 suite passes, 486, 3, 2, 178 and 39 tests (`part5/tests.out`).
+
+### Part 6: the lock type on one lock
+
+`LockedState<State>` (`Platform/Locks.swift`): the state in lines of its
+own (`lined`) and a `PlatformMutex`, two words, state first;
+`withLock { (inout State) in ... }`, and `withLock(waitingOn:until:_:)`,
+which waits on a condition with the lock held until a predicate over the
+state holds, handing the state in again after every wake, then runs the
+body. It is `@unsafe`: it is freed by hand, and a body can still let the
+state escape or take the lock again. Starting position 8 was right; the
+wait takes a predicate rather than handing out a waiter, so no second
+access to the state can overlap the body's.
+
+On `errorsLock` (open question 2 as recommended): `VMState.errors` is a
+`LockedState<ErrorLog>` in the place the pointer and the mutex were (the
+same two words at the same offsets, 0x298 and 0x2a0: the disassembly of
+every other function that reads `VMState` is unchanged); the writer in
+`recordError` and the reader `VM.error(of:)` take it through `withLock`
+(each keeping its line count, so no trap's line number in `Run.swift`
+moves), and the VM's destroy frees it (its mutex before the other five
+now, at the same point of the destroy, with no thread left).
+
+The rule of part 1 (`part1/lock-rule.txt`), item by item:
+- S1, the closure inlines: both converted functions call exactly what they
+  called before (`pthread_mutex_lock`, `pthread_mutex_unlock`, the
+  dictionary's lookup, `enter`/`leave`; no closure thunk, no added retain,
+  release or allocation), in 81 and 106 instructions against 78 and 105:
+  the two words are loaded up front as one value
+  (`part6/S1-sites.txt`, against part 5's build). Holds.
+- S2, the tests (`Tests/KajoVMTests/Workers/LockedStateTests.swift`):
+  eight threads released at a gate, a hundred thousand `withLock`
+  increments each, "locked-state count=800000 expected=800000"; a waiter on
+  the condition sees the state it waited for, "locked-state wait seen=41
+  count=42" (`part6/tests/plain.vm.txt`). Under ThreadSanitizer with twelve
+  busy loops: part 7. Holds in the plain build.
+- S3, the uncontended cost (`part6/bench/`, `Locks.swift` itself compiled
+  `-O -wmo` with a benchmark of 10 000 000 lock-add-unlock rounds, five
+  interleaved runs a side): raw pthread pair median 5.655 ns a round
+  (5.599 to 6.287), `withLock` 5.606 ns (5.587 to 5.835); the medians differ
+  by 0.048 ns against the larger range, 0.689 ns. The two loops are the
+  same instructions (`bl pthread_mutex_lock; ldr; add; str; bl
+  pthread_mutex_unlock`). The load average read 17.9 at the start, from the
+  suite that had just ended. Holds.
+- S4, the broken variant: below.
+- S5: each converted site reads with one `unsafe` where it had three, and
+  no lock is held across anything it was not held across before. Holds.
+
+The broken variant (S4), run by hand from a copy of the tree with the lock
+left out of `withLock` (`broken/Locks-no-lock.swift`, `KAJO_BROKEN_LOCKED_STATE`
+in its comment, never committed): the count fails, "locked-state
+count=125150 expected=800000", "Expectation failed: count == threads *
+rounds" (`broken/locked-state-no-lock.txt`); the wait test, whose overload
+keeps its lock, passes. A failing check, not only a sanitizer report.
+
+The rule's verdict: S1 to S5 hold (S2's sanitizer run is part 7's), so the
+recommendation is to spread the type to the other locks, a later module
+(open question 5); the owner decides.
+
+Checks (`part6/`): the disassembly against the start's: only `markerPoll`
+of the checked functions differs; `just arc-check` passes, `just
+ios-check` 0 warnings; the suite passes, 488 (the two new tests), 3, 2, 178
+and 39 tests (`part6/tests.out`).

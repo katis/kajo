@@ -51,9 +51,9 @@ import Synchronization
     /// thread port. One 128-byte line per worker, then one for module 5's
     /// marker worker and one for module 7's young collector.
     let workerShared: UnsafeMutableRawPointer
-    /// Errors that terminated Processes, by Process id (own mutex).
-    let errors: UnsafeMutablePointer<ErrorLog>
-    let errorsLock: PlatformMutex
+    /// Errors that terminated Processes, by Process id, under their own
+    /// lock (foundations, part 6: the lock type's trial).
+    let errors: LockedState<ErrorLog>
 
     let counters: UnsafeMutablePointer<Atomic<UInt64>>
     /// The finalization Semaphore (ADR 0009 section 1), rooted in the

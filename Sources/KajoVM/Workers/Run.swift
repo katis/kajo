@@ -92,9 +92,9 @@ private func recordError(_ vm: VMPointer, _ w: WorkerPointer) {
                         receiverClass: e.receiverClass == 0 ? nil : image.className(e.receiverClass),
                         method: r.method == .none ? nil : image.methodName(r.method), pc: r.pc, primitive: e.primitive)
     let id = unsafe vm.pointee.om.load(w.pointee.current, ProcessLayout.id).smallIntegerValue
-    unsafe vm.pointee.errorsLock.lock()
-    unsafe vm.pointee.errors.pointee.byProcess[id] = error
-    unsafe vm.pointee.errorsLock.unlock()
+    unsafe vm.pointee.errors.withLock { log in
+        log.byProcess[id] = error
+    }
     unsafe vm.count(.processErrors)
     if e.kind == .stackOverflow { unsafe vm.count(.stackOverflows) }
 }

@@ -63,7 +63,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             sched: lined(SchedulerState(hopLatencies: RecordRing(capacity: config.logCapacity))), queues: queues, records: records, schedLock: makeMutex(), schedCond: makeCond(),
             doneCond: makeCond(), externalHead: lined(Atomic<UInt>(0)), pending: lined(PendingState()),
             pendingSlots: pendingSlots, pendingNext: pendingNext, pendingBuilding: pendingBuilding, pendingLock: makeMutex(), hostLock: makeMutex(),
-            workerShared: shared, errors: lined(ErrorLog()), errorsLock: makeMutex(), counters: counters,
+            workerShared: shared, errors: LockedState.make(ErrorLog()), counters: counters,
             finalization: lined(FinalizationState()), epoch: lined(Atomic<UInt64>(1)), hazardsHeld: lined(Atomic<Int>(0)),
             enterWindow: lined(EnterWindowHook()), saveHold: lined(Atomic<Bool>(false)), slowPolls: lined(Atomic<Int>(0)),
             savedImages: SavedImages(), intern: lined(InternState()), internLock: makeMutex(), life: life))
@@ -240,7 +240,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe unlined(s.sched)
         unsafe unlined(s.externalHead)
         unsafe unlined(s.pending)
-        unsafe unlined(s.errors)
+        unsafe s.errors.free()
         unsafe unlined(s.finalization)
         unsafe unlined(s.intern)
         unsafe s.queues.deallocate()
@@ -250,7 +250,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe s.pendingBuilding.deallocate()
         unsafe s.counters.deinitialize(count: Counter.allCases.count)
         unsafe s.counters.deallocate()
-        for unsafe m in unsafe [s.safepointLock, s.schedLock, s.pendingLock, s.hostLock, s.errorsLock, s.internLock] { unsafe freeMutex(m) }
+        for unsafe m in unsafe [s.safepointLock, s.schedLock, s.pendingLock, s.hostLock, s.internLock] { unsafe freeMutex(m) }
         for unsafe c in unsafe [s.safepointCond, s.schedCond, s.doneCond] { unsafe freeCond(c) }
         unsafe state.deinitialize(count: 1)
         unsafe UnsafeMutableRawPointer(state).deallocate()
@@ -336,9 +336,9 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// The VMError that terminated `p`, if one did.
     func error(of p: Oop) -> VMError? {
         let id = unsafe host { _ in image.om.load(p, ProcessLayout.id).smallIntegerValue }
-        unsafe state.pointee.errorsLock.lock()
-        defer { unsafe state.pointee.errorsLock.unlock() }
-        return unsafe state.pointee.errors.pointee.byProcess[id]
+        return unsafe state.pointee.errors.withLock { log in
+            log.byProcess[id]
+        }
     }
 
     var liveProcessCount: Int { schedRead { $0.liveProcesses } }
