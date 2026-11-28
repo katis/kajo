@@ -526,3 +526,157 @@ over part 1's five). The pairs lean one way: the head was slower in 8 of
 (about eight, enter and leave of four operations) do not account for 2 µs;
 no disassembly or placement check was made, so whether the lean is the
 code or the link is not known.
+
+### Starting positions, right or wrong
+
+1. Right. `Descriptor` in `Sources/KajoDev/Descriptor.swift` owns one
+   private number, and every system call on it is a method or runs in
+   `withNumber`. One addition: an internal `numberForTests`, read only by
+   tests that compare numbers, never passed to a system call.
+2. Right in shape (a final class, one lock, in flight, close asked,
+   closed; the close(2) by whichever leaves second), wrong on one point:
+   "shuts the socket down so that blocked operations return" does not hold
+   for a listening socket on Darwin (part 1's probe: ENOTCONN, `accept`
+   stays blocked). A listening descriptor polls its number beside a pipe
+   that `close()` writes to. `close()` also enters as an operation of its
+   own while it wakes the others, so a concurrent last operation cannot
+   close the number under its `shutdown`.
+3. Right. The counted class was built: the number is shared by a reading
+   thread, a write queue and any closer, and a close in `deinit` alone would
+   have tied the close's time to whichever block held the last reference.
+   `deinit` closes only what nobody closed, and counts it.
+4. Right, with three details. `Connection` lost `shut` as well as
+   `finished`, and keeps `closed`, which orders its writes against its
+   close; `ClientConnection` holds a `Descriptor?` (nil until connected,
+   never reset), which is not the `-1` sentinel's "closed"; the readers
+   hold the descriptor for their whole loop (`whileHeld`), which is what
+   keeps F8's test (`seenInCallback == 0`) passing unchanged.
+5. Right: forced, 30 of 30 on 2024f93 with the switch, 0 of 30 after the
+   fix (fb0a998).
+6. Right. `openStream` and `connectTCP` answer a `Descriptor`. The brief's
+   "changes its callers in the tests" was wrong: no test called either.
+7. Right, as a text rule: the arity of each system call tells a system call
+   from a method of the same name (`write(line)`, `close()`), plus a rule for
+   a number kept in an `Int32` named with `fd`. Four exemptions.
+8. Wrong on the count, right on the outcome: an operation is two lock
+   pairs (enter and leave), not one, and a reader's loop one more hold;
+   the round trip stayed inside the start's own spread (the head's median
+   1.1 percent above it, leaning slower in 8 of 10 pairs).
+9. Right: the F3 and F8 tests pass on the start (the baseline's gates) and
+   on the head unchanged; the type's tests have no counterpart on the
+   start; their evidence is the three broken variants and position 5's
+   test, which failed 30 of 30 there.
+
+### Gates
+
+`scripts/check-tier.sh --dry-run origin/master` on 42782fe named the Swift
+tier with the protocol fuzzer (`~/kajo-scratch/descriptor/check-dry-run.txt`).
+`KAJO_CHECK_OUT=~/kajo-scratch/descriptor/check just check origin/master`
+on 42782fe, the final code commit; the run's directory was moved aside as
+`~/kajo-scratch/descriptor/check-run1-failed/` because one gate failed. Its
+`gates.log` ends `check-tier done swift failed=1 3765s`. Gate times against
+the gate-reliability baseline (9dd2536, `~/kajo-scratch/gate-reliability/check/gates.log`):
+
+| Gate | rc | here | baseline |
+|---|---|---|---|
+| clean-build | 0 | 21 s | 20 s |
+| swift-test | **1** | 339 s | 305 s |
+| tsan-load | 0 | 2691 s | 2612 s |
+| kernel-test | 0 | 129 s | 127 s |
+| apps | 0 | 133 s | 128 s |
+| new-check | 0 | 278 s | 272 s |
+| fuzz (protocol, 120 s) | 0 | 174 s, `runs=368967 build=ok`, "libFuzzer build: ok" | not in that tier |
+| check-tier-test | not run (no gate script changed) | | 30 s |
+
+`leftover=0` on every gate line. `tsan-load`: 0 `WARNING: ThreadSanitizer`
+in its five shard outputs; 486, 3, 2, 178 and 39 tests passed.
+
+`swift-test` failed on one test the module did not write and that uses no
+descriptor: `CloseWaitTests.aCloseWithProcessesWaitingForeverReturns`
+(`CloseWaitTests.swift:92`, `drive(vm) { vm.liveProcessCount == 3 }`,
+"live 2", after 62.5 s; `check-run1-failed/bundles/swift-test.compiler.txt`).
+It passed in the same run's `tsan-load`. Counted under a rule written
+first (`~/kajo-scratch/descriptor/thin/rule.txt`, 20:52:52):
+`scripts/test-bundles.sh` from an archive of each commit, alternating, 3
+runs each: head 42782fe 0 of 3, start 2024f93 0 of 3
+(`thin/counts.txt`; start's first run failed another test,
+`aClassDefinedIntoATagFromTheBrowserMovesWithItsTag`, in the tools shard).
+Under the rule neither "the module caused it" nor "it was thin before" is
+shown: 1 of 4 on the head counting the gate, 0 of 3 on the start. The
+tier was not run again.
+
+### The bar
+
+Not met:
+
+7. The Swift tier did not pass: `failed=1` (swift-test, the CloseWait test
+   above, not reproduced in 3 more runs on either commit). Every other
+   item of the item holds: "libFuzzer build: ok", 0 sanitizer reports,
+   `leftover=0` on every line.
+
+Met:
+
+1. Every number stored in a property or crossing a thread in
+   `Sources/KajoDev` and `Sources/KajoAppDevelopment` is a `Descriptor`;
+   `noSystemCallOnARawNumberOutsideTheType` passes with four exemptions,
+   each with its reason (a text rule; see above for what it cannot see).
+2. The three classes hold no closed-once state for the number; what went
+   is listed under "What was built".
+3. The type's tests pass alone, under twelve busy loops and under
+   ThreadSanitizer with the loops; each of the three broken variants fails
+   its test (`broken/`).
+4. Position 5 forced (30 of 30) and fixed (0 of 30).
+5. The round trip on 42782fe is inside 2024f93's own spread (median 1.1
+   percent above; the head slower in 8 of 10 pairs). Both tables are above
+   with their files.
+6. `lateWrites` reads 0 in every test that reads it
+   (`noWriteRunsAfterItsConnectionsClose`,
+   `noClientWriteRunsAfterItsConnectionIsReleased`, in every run above) and
+   on every round-trip line.
+8. Each starting position is answered above.
+
+### Deviations
+
+- `openStream`'s new type moves `ProtocolClient` and `ClientConnection`
+  in one commit (52fe4ce), not one each.
+- The forcing test on the starting commit ran from
+  `scripts/ForceTest.swift` (the same steps and print as the committed
+  test, under another name and with its own helpers) in a copy with the
+  switch; the committed test is in the fix's commit.
+- The round trip was measured with a harness kept in the scratch directory
+  (`scripts/RTTMeasure.swift`), not committed.
+- A fix beyond the brief: `Connection.readable` answering nil after a close
+  (42782fe), because the refused poll had been read as the unpaired limit.
+
+### Not done
+
+- The tier did not pass on the final code commit and was not run again.
+- No disassembly or placement check of the round trip's lean.
+- `just ios-check` typechecks `KajoVM` only; `KajoDev` was checked for iOS
+  by `just apps` (0 warnings, 0 errors), not by `ios-check`.
+
+### Found and not this module's
+
+- `CloseWaitTests.aCloseWithProcessesWaitingForeverReturns` failed once in
+  a plain gate (1 of 4 on the head, 0 of 3 on the start).
+- `aClassDefinedIntoATagFromTheBrowserMovesWithItsTag` failed once on the
+  start in the counting runs.
+- The core's file primitives (`ObjectModel/LiveClasses.swift` 901, 957,
+  980) open and close their numbers in one function, by a grep only; the
+  stored or cross-thread shape was not seen there.
+- `just ios-check` does not typecheck `KajoDev` or `KajoAppDevelopment`.
+
+### Open questions, with what was built
+
+1. The counted class or a close in `deinit` alone: the counted class was
+   built.
+2. The listening sockets to the type when position 5 is refuted: position
+   5 was forced, so they moved as its fix.
+3. `openStream` answers a `Descriptor`: built; no test called it.
+4. A descriptor dropped without `close()`: closed in `deinit` and counted
+   by label; the type's tests assert their labels at 0 and
+   `noProductDescriptorIsDroppedWithoutAClose` asserts the product's four
+   labels at 0.
+5. New: should the tier run again on 42782fe for bar 7, or the
+   `swift-test` gate alone through `gates-lib.sh`? Recommended: the gate
+   alone, since nothing changed after the run and every other gate passed.
