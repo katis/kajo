@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The young verifier (docs/modules/young-collection.md "Verifiers";

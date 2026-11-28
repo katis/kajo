@@ -1,5 +1,3 @@
-import Darwin
-
 // Ready queues, Process creation and termination, suspension and
 // Semaphores (docs/modules/workers.md "Scheduler"). Everything that links a
 // Process into a list, or reads or writes a Process's state, record or a

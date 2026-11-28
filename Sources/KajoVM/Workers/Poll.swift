@@ -1,5 +1,3 @@
-import Darwin
-
 /// The poll slow path (docs/modules/workers.md "Budget and preemption"),
 /// reached when the countdown runs out or the safepoint flag is set. The
 /// registers are saved. Parks for a requested stop; every `pollEvery`

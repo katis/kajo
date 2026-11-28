@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Young collection's state (docs/modules/young-collection.md "Layouts").

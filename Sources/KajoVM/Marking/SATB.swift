@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The snapshot-at-the-beginning barrier (docs/modules/concurrent-marking.md

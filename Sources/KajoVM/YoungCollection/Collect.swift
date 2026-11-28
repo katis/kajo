@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // One collection of one nursery without stopping the world

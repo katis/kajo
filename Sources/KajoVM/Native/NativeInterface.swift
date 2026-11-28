@@ -1,5 +1,3 @@
-import Darwin
-
 // AOT 1 (docs/modules/aot.md): the interface native code calls the VM
 // through, and the driver above both engines.
 //

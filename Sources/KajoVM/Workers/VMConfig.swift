@@ -1,5 +1,3 @@
-import Darwin
-
 /// What "checked" means (the third review's small fixes, part 2, item 6;
 /// verification.A1): one level, one default per build, and one function
 /// (`apply`) that sets every configuration's verifier switch from it.

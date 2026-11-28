@@ -1,5 +1,3 @@
-import Darwin
-
 /// The stop-the-world collector: mark from the roots into the side mark
 /// map, then sweep the entry table and the blocks eagerly. Kept as the
 /// oracle for every later collector (docs/VERIFICATION.md, layer 2).
@@ -96,7 +94,7 @@ extension ObjectMemory {
     /// one collection (ADR 0009 section 1).
     func mark(extraRoots: [Oop]) {
         let hw = highWater
-        unsafe memset(shared.pointee.marks, 0, Int(hw))
+        unsafe Bytes.set(shared.pointee.marks, 0, Int(hw))
         var stack = unsafe gc.pointee.markStack
         var weak = unsafe gc.pointee.weakObjects
         var ephs = unsafe gc.pointee.ephemerons

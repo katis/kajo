@@ -1,5 +1,3 @@
-import Darwin
-
 /// One body to move: the entry's oop and the old and new body offsets.
 struct CompactionMove {
     let entry: UInt64
@@ -163,8 +161,8 @@ extension ObjectMemory {
         for i in 0..<plan.moves.count {
             let m = plan.moves[i]
             let words = BackRef.words(heap.word(atOffset: m.from))
-            unsafe memmove(heapBase + Int(truncatingIfNeeded: m.to), heapBase + Int(truncatingIfNeeded: m.from),
-                           Int(truncatingIfNeeded: words &<< 3))
+            unsafe Bytes.move(heapBase + Int(truncatingIfNeeded: m.to), heapBase + Int(truncatingIfNeeded: m.from),
+                              Int(truncatingIfNeeded: words &<< 3))
             setStateWord(m.entry, m.to)
         }
         let h = heap

@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Concurrent relocation of old space (docs/modules/relocation.md; ADR 0007;

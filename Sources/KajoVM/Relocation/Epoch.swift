@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Freeing evacuated blocks by epoch (docs/modules/relocation.md "Epochs";

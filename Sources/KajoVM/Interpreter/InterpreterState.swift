@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// What the interpreter counts. Read by tests, benchmarks and `kajo run`.
@@ -418,7 +417,7 @@ struct CacheEntry {
     }
 
     func flushCache() {
-        unsafe memset(state.pointee.cache, 0, InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride)
+        unsafe Bytes.set(state.pointee.cache, 0, InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride)
         unsafe state.pointee.counters.cacheFlushes &+= 1
     }
 

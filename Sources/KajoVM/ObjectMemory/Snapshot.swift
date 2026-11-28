@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 /// Snapshot format, version 5 (module 4 added the class formats, the
@@ -218,11 +217,10 @@ extension ObjectMemory {
         out.withUnsafeMutableBytes { dst in
             for b in 0..<blockCount {
                 let n = Int(h.usedBytes(b))
-                unsafe memcpy(dst.baseAddress.unsafelyUnwrapped + at,
-                              heapBase + Int(BlockHeap.start(ofBlock: b)), n)
+                unsafe Bytes.copy(dst.baseAddress.unsafelyUnwrapped + at, heapBase + Int(BlockHeap.start(ofBlock: b)), n)
                 at += n
             }
-            unsafe memcpy(dst.baseAddress.unsafelyUnwrapped + at, table, Int(hw) * 16)
+            unsafe Bytes.copy(dst.baseAddress.unsafelyUnwrapped + at, table, Int(hw) * 16)
         }
         let tableAt = at
         var e: UInt64 = 1
@@ -318,13 +316,13 @@ extension ObjectMemory {
             for i in 0..<L.blockCount where L.used[i] > 0 || L.kinds[i] != BlockKind.ordinary {
                 // A head's bytes are its whole run (the layout checked that
                 // the run's blocks follow it inside the snapshot's blocks).
-                unsafe memcpy(heapBase + Int(BlockHeap.start(ofBlock: i)), src.baseAddress.unsafelyUnwrapped + L.blockAt[i],
-                              Int(L.used[i]))
+                unsafe Bytes.copy(heapBase + Int(BlockHeap.start(ofBlock: i)), src.baseAddress.unsafelyUnwrapped + L.blockAt[i],
+                                  Int(L.used[i]))
                 h.setUsed(i, L.used[i])
                 h.setInUse(i, true)
                 h.setKind(i, L.kinds[i])
             }
-            unsafe memcpy(table, src.baseAddress.unsafelyUnwrapped + L.tableAt, Int(L.highWater) * 16)
+            unsafe Bytes.copy(table, src.baseAddress.unsafelyUnwrapped + L.tableAt, Int(L.highWater) * 16)
         }
         guard stateWord(0) == 0, headerWord(0) == 0 else { throw .malformed("entry 0 is not empty") }
         var issues = Issues()

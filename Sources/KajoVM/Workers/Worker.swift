@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// Why a Process left a worker (the worker's `leave`).

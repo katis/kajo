@@ -1,5 +1,3 @@
-import Darwin
-
 // Module 9b: what the debugger and `Process>>terminate` need from the VM
 // (docs/modules/development-protocol.md, ADR 0011 and ADR 0012).
 //

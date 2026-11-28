@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The mutator's side of concurrent relocation (docs/modules/relocation.md

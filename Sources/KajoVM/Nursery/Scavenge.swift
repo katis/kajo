@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The stop-the-world scavenge (docs/modules/nursery.md "The scavenge";
@@ -452,8 +451,8 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
                 i &+= 1
             }
         } else {
-            unsafe memcpy(om.heapBase + Int(truncatingIfNeeded: dst), om.heapBase + Int(truncatingIfNeeded: src),
-                          Int(truncatingIfNeeded: size))
+            unsafe Bytes.copy(om.heapBase + Int(truncatingIfNeeded: dst), om.heapBase + Int(truncatingIfNeeded: src),
+                              Int(truncatingIfNeeded: size))
         }
         unsafe om.setStateWord(v, dst)
         if decision == .survive {
@@ -744,8 +743,8 @@ private func placeKept(_ n: NurseryPointer, parts: [Int]) {
     // survivor-from's free tail.
     func move(_ e: UInt64, from src: UInt64, to dst: UInt64, bytes: UInt64) {
         if src != dst {
-            unsafe memmove(om.heapBase + Int(truncatingIfNeeded: dst), om.heapBase + Int(truncatingIfNeeded: src),
-                           Int(truncatingIfNeeded: bytes))
+            unsafe Bytes.move(om.heapBase + Int(truncatingIfNeeded: dst), om.heapBase + Int(truncatingIfNeeded: src),
+                              Int(truncatingIfNeeded: bytes))
             om.setStateWord(e, dst)
         }
     }

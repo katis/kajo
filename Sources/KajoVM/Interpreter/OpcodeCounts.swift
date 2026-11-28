@@ -15,7 +15,6 @@
 // worker for exact numbers (more workers lose a few increments).
 
 #if KAJO_COUNT_OPCODES
-import Darwin
 
 @unsafe struct OpcodeCountTables {
     var singles = [UInt64](repeating: 0, count: 256)

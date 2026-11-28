@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Allocation stalls (docs/modules/allocation-stalls.md): old space paced by

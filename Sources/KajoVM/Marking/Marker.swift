@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The marker (docs/modules/concurrent-marking.md "The cycle"): one thread,

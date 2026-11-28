@@ -1,5 +1,3 @@
-import Darwin
-
 /// Strings and Symbols as the VM sees them (ADR 0009 section 8): byte
 /// objects of UTF-8. A Symbol is an interned String: one object per byte
 /// sequence, found through the symbol table, a pointer object (an Array)

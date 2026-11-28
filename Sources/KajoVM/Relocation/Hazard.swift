@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Hazard slots (docs/modules/relocation.md "Hazard slots"; docs/models/

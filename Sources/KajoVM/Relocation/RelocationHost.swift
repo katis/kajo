@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The host's view of relocation (tests, `kajo run`). Reads enter the VM

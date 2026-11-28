@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The lazy sweep, the apply and the ways a cycle ends early (docs/modules/

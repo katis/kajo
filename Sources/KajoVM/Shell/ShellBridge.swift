@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Module 9a: what the shell's primitives (150 to 154) reach through

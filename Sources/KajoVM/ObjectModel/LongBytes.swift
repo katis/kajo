@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Large bytes (docs/modules/large-bytes.md, part 1): work over a byte
@@ -188,7 +187,7 @@ extension ObjectMemory {
         let h = header(o)
         guard h.isBytes, h.isLarge, to <= Int(truncatingIfNeeded: bodyWords(entry: o.raw) &- 1) &<< 3 else { return false }
         let off = Int(truncatingIfNeeded: stateWord(o.raw)) &+ 8 &+ from
-        _ = unsafe memset(heapBase + off, 0, to &- from)
+        unsafe Bytes.set(heapBase + off, 0, to &- from)
         return true
     }
 
@@ -199,7 +198,7 @@ extension ObjectMemory {
         assert(header(src).isLarge && header(dst).isLarge && i + n <= Int(count(of: src)) && j + n <= Int(count(of: dst)))
         let so = Int(truncatingIfNeeded: stateWord(src.raw)) &+ 8 &+ i
         let d = Int(truncatingIfNeeded: stateWord(dst.raw)) &+ 8 &+ j
-        _ = unsafe memmove(heapBase + d, heapBase + so, n)
+        unsafe Bytes.move(heapBase + d, heapBase + so, n)
     }
 }
 
@@ -373,7 +372,7 @@ extension ObjectMemory {
         if header(a).isLarge && header(b).isLarge {
             let pa = Int(truncatingIfNeeded: stateWord(a.raw)) &+ 8 &+ i
             let pb = Int(truncatingIfNeeded: stateWord(b.raw)) &+ 8 &+ j
-            return Int(unsafe memcmp(heapBase + pa, heapBase + pb, n))
+            return Int(unsafe Bytes.compare(heapBase + pa, heapBase + pb, n))
         }
         var k = 0
         while k < n {

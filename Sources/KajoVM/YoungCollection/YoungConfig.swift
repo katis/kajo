@@ -1,5 +1,3 @@
-import Darwin
-
 /// How nurseries are collected (docs/modules/young-collection.md, ADR 0008).
 /// The main worker always offloads (docs/modules/main-offload.md): no mode
 /// lets the main thread collect a nursery.

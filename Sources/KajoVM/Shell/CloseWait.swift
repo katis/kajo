@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 // Gate reliability (docs/modules/gate-reliability.md): the close's wait for

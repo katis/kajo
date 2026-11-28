@@ -1,4 +1,3 @@
-
 // The final mark on the devices (docs/modules/final-mark.md): what each
 // final mark's record carries beside its phases, read by the stopper
 // outside the stop (the thermal state, and its own CPU by core type before

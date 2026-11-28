@@ -1,5 +1,3 @@
-import Darwin
-
 // Module 8b's primitives, the ones the kernel needed that 8a did not have:
 //
 //   75   Float printString: the shortest digits that read back as the same

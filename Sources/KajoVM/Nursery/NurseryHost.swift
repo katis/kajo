@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// Where a body lies (tests and reports).

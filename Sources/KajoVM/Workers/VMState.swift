@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// The VM: one struct reached through a pointer, holding pointers to the

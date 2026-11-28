@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Installing concurrent marking in a VM, and the host's view of it (tests,

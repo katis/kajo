@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The final mark (docs/modules/concurrent-marking.md "Final mark"): a stop

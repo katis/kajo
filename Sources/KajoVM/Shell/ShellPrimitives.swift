@@ -1,5 +1,3 @@
-import Darwin
-
 // Module 9a's primitives, the shell's (docs/modules/shells.md, ADR 0010):
 //
 //   150  View class primCall: op handle: h with: args. A hop primitive: on

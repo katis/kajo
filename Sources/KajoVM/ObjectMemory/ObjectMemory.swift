@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// The object memory: oops, entries, the block heap, allocation, and the
@@ -56,8 +55,7 @@ import Synchronization
             throw error
         }
         let table = unsafe reservedTable.unsafelyUnwrapped, marks = unsafe reservedMarks.unsafelyUnwrapped
-        let poolLock = os_unfair_lock_t.allocate(capacity: 1)
-        unsafe poolLock.initialize(to: os_unfair_lock())
+        let poolLock = unsafe PoolLock.make()
         let pools = UnsafeMutablePointer<Pools>.allocate(capacity: 1)
         unsafe pools.initialize(to: Pools(blockCount: heap.blockCount, softLimit: config.heapBytes / BlockHeap.blockBytes,
                                           hardLimit: (config.heapBytes + config.reserveBytes) / BlockHeap.blockBytes))
@@ -84,7 +82,7 @@ import Synchronization
         unsafe s.pools.pointee.free()
         unsafe s.pools.deinitialize(count: 1)
         unsafe s.pools.deallocate()
-        unsafe s.poolLock.deallocate()
+        unsafe s.poolLock.free()
         unsafe s.gc.pointee.free()
         unsafe s.gc.deinitialize(count: 1)
         unsafe s.gc.deallocate()
@@ -384,8 +382,8 @@ import Synchronization
     /// The lock is outside `Pools`: reading it through `pools.pointee` would
     /// be an access to the whole struct, racing with writes made under the
     /// lock (a Swift exclusivity race to ThreadSanitizer, AGENTS.md).
-    func lockPools() { unsafe os_unfair_lock_lock(shared.pointee.poolLock) }
-    func unlockPools() { unsafe os_unfair_lock_unlock(shared.pointee.poolLock) }
+    func lockPools() { unsafe shared.pointee.poolLock.lock() }
+    func unlockPools() { unsafe shared.pointee.poolLock.unlock() }
 }
 
 /// Copies are handed to other threads by design: allocation through
@@ -408,7 +406,7 @@ extension ObjectMemory: @unchecked Sendable {}
     let marks: UnsafeMutablePointer<UInt8>
     /// One bit per entry: set while it holds an old object (OldMap.swift).
     let oldMap: EntryBitmap
-    let poolLock: os_unfair_lock_t
+    let poolLock: PoolLock
     /// Guarded by `poolLock`.
     let pools: UnsafeMutablePointer<Pools>
     /// Written with the world stopped only.

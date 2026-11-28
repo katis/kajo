@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // When a cycle starts and how its snapshot is taken (docs/modules/

@@ -1,5 +1,3 @@
-import CommonCrypto
-
 // AOT 1 (docs/modules/aot.md): what the generator and the binding share.
 //
 // - The layout constants the generated C is compiled against: offsets of
@@ -106,12 +104,7 @@ package enum NativeLayout {
 
 /// SHA-256 of `bytes`, its first 128 bits as two words.
 package func nativeDigest(_ bytes: [UInt8]) -> (UInt64, UInt64) {
-    var out = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-    bytes.withUnsafeBufferPointer { b in
-        out.withUnsafeMutableBufferPointer { o in
-            _ = unsafe CC_SHA256(b.baseAddress, CC_LONG(b.count), o.baseAddress)
-        }
-    }
+    let out = Digest.sha256(bytes)
     func word(_ at: Int) -> UInt64 { (0..<8).reduce(UInt64(0)) { $0 | UInt64(out[at + $1]) << (8 * UInt64($1)) } }
     return (word(0), word(8))
 }

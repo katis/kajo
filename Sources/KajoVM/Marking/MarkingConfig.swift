@@ -1,5 +1,3 @@
-import Darwin
-
 /// Concurrent marking's configuration (docs/modules/concurrent-marking.md).
 /// Part of `VMConfig`; fixed once the VM exists. Needs a nursery: the
 /// snapshot is taken at the end of a scavenge. Off, old space is collected

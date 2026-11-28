@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The safepoint protocol (docs/modules/workers.md "Safepoint protocol").

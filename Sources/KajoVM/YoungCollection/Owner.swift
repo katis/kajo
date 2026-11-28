@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Who collects a nursery, and what follows a collection (docs/modules/

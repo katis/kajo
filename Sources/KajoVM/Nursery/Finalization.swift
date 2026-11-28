@@ -1,5 +1,3 @@
-import Darwin
-
 // The finalization queue's VM side (ADR 0009 section 1 as v0 does it):
 // module 1's full collection fires ephemerons into its queue; after the
 // stop, the finalization Semaphore is signalled through module 3's

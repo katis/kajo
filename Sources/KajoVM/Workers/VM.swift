@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// False flags for `n` participants.

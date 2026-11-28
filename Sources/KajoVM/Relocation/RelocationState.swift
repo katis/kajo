@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Concurrent relocation's state (docs/modules/relocation.md "Layouts").

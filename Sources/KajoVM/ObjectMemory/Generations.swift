@@ -1,4 +1,4 @@
-import Darwin
+// Page advice and the C heap are the platform module's (Platform/Memory.swift).
 
 /// What the object memory offers the nursery (module 4) and the
 /// collectors after it: the soft limit and promotion reserve, entry
@@ -23,7 +23,7 @@ import Darwin
     mutating func reserve(_ n: Int) {
         if unsafe n <= capacity { return }
         let c = unsafe Swift.max(n, capacity &* 2, 1024)
-        guard let raw = unsafe realloc(UnsafeMutableRawPointer(base), c &* 4) else { fatalError("out of memory") }
+        guard let raw = unsafe CHeap.reallocate(UnsafeMutableRawPointer(base), c &* 4) else { fatalError("out of memory") }
         unsafe base = raw.bindMemory(to: UInt32.self, capacity: c)
         unsafe capacity = c
     }
@@ -46,7 +46,7 @@ import Darwin
     }
 
     mutating func free() {
-        unsafe Darwin.free(UnsafeMutableRawPointer(base))
+        unsafe CHeap.free(UnsafeMutableRawPointer(base))
         unsafe base = nil
         unsafe next = 0
         unsafe count = 0
@@ -402,7 +402,7 @@ extension ObjectMemory {
     func releaseNurseryRegion() {
         let start = unsafe gc.pointee.nurseryStart
         let end = unsafe gc.pointee.nurseryEnd
-        if end > start { unsafe _ = madvise(heapBase + Int(start), Int(end &- start), MADV_FREE) }
+        if end > start { unsafe VirtualMemory.adviseFree(heapBase + Int(start), Int(end &- start)) }
         unsafe gc.pointee.nurseryStart = 0
         unsafe gc.pointee.nurseryEnd = 0
         unsafe gc.pointee.nurseryAliased = false

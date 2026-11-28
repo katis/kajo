@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Concurrent marking's state (docs/modules/concurrent-marking.md

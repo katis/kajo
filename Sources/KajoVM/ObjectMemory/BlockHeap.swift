@@ -1,5 +1,3 @@
-import Darwin
-
 /// The block heap: one reservation, mapped twice (see `VirtualMemory`), cut
 /// into 32 KiB blocks. An ordinary body never spans blocks; a large object's
 /// body (module 10) is a run of contiguous blocks it owns alone.
@@ -23,7 +21,7 @@ import Darwin
     /// them, so the alias must cover them too). 0: none.
     let extraBytes: Int
     let blockCount: Int
-    let memoryEntry: mach_port_t
+    let memoryEntry: MemoryObject
     let used: UnsafeMutablePointer<UInt32>
     let inUse: UnsafeMutablePointer<Bool>
     /// Module 10: `BlockKind` per block. Written under the pools lock or

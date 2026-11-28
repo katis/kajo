@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The mutator's side of young collection without stopping the world

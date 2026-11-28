@@ -1,5 +1,3 @@
-import Darwin
-
 // Module 8e: classes from Smalltalk.
 //
 //   145  Smalltalk primDefineClass: anArray: a new class and its metaclass
@@ -881,34 +879,19 @@ func sourcesPath(_ m: Machine, _ relative: String, creatingDirectory: Bool = fal
             guard let realGrand = realPath(grand), inside(realGrand), makeDirectory(last, in: realGrand) else { return nil }
             resolvedParent = realPath(parent)
         } else {
-            var lst = stat()
-            guard unsafe lstat(parent, &lst) == 0, (lst.st_mode & S_IFMT) != S_IFLNK else { return nil }
+            guard PlatformFiles.isLink(parent) == false else { return nil }
         }
     }
     guard let realParent = resolvedParent, inside(realParent) else { return nil }
     let path = realParent + "/" + String(parts.last!)
-    var st = stat()
-    guard unsafe lstat(path, &st) == 0 else { return (path, nil) }
+    guard PlatformFiles.isLink(path) != nil else { return (path, nil) }
     guard let whole = realPath(path), inside(whole), whole != realRoot else { return nil }
     return (path, whole)
 }
 
-/// Create the directory `name` in the directory `parent` (resolved, inside
-/// the opened one): `mkdirat` on a descriptor opened without following a
-/// link, failing when anything (a dangling link among them) is in its
-/// place.
-private func makeDirectory(_ name: String, in parent: String) -> Bool {
-    let fd = unsafe open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
-    guard fd >= 0 else { return false }
-    defer { close(fd) }
-    return unsafe mkdirat(fd, name, 0o755) == 0
-}
+private func makeDirectory(_ name: String, in parent: String) -> Bool { PlatformFiles.makeDirectory(name, in: parent) }
 
-private func realPath(_ p: String) -> String? {
-    guard let r = unsafe realpath(p, nil) else { return nil }
-    defer { unsafe free(r) }
-    return unsafe String(cString: r)
-}
+private func realPath(_ p: String) -> String? { PlatformFiles.realPath(p) }
 
 private func filePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     guard let rel = m.symbolText(c.arg0), m.classIndex(of: c.arg0) == WellKnown.string else { return .none }
@@ -929,8 +912,8 @@ private func filePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         // made; the one rename replaces the file whole, so the file holds one
         // writer's whole text, never a mix.
         guard let tmp = writeTemporary(beside: path, bytes) else { return .none }
-        guard unsafe rename(tmp, path) == 0 else {
-            _ = unsafe unlink(tmp)
+        guard PlatformFiles.rename(tmp, path) else {
+            PlatformFiles.remove(tmp)
             return .none
         }
         unsafe m.state.pointee.counters.filesWritten &+= 1
@@ -950,25 +933,25 @@ private func filePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
 /// eight at most). nil when none could be written (it is removed then).
 func writeTemporary(beside path: String, _ bytes: [UInt8]) -> String? {
     for _ in 0..<8 {
-        var r: UInt64 = 0
-        unsafe arc4random_buf(&r, 8)
+        let r = PlatformFiles.randomWord()
         let hex = String(r, radix: 16)
         let tmp = path + ".kajo-tmp-" + String(repeating: "0", count: 16 - hex.count) + hex
-        let fd = unsafe open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
-        if fd < 0 {
-            if errno == EEXIST { continue }
-            return nil
+        let fd: Int32
+        switch PlatformFiles.createExclusive(tmp) {
+        case .opened(let d): fd = d
+        case .exists: continue
+        case .failed: return nil
         }
         var off = 0, ok = true
         while off < bytes.count {
-            let k = bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress! + off, bytes.count - off) }
-            if k < 0 && errno == EINTR { continue }
+            let (k, interrupted) = bytes.withUnsafeBytes { unsafe PlatformFiles.write(fd, $0.baseAddress! + off, bytes.count - off) }
+            if interrupted { continue }
             if k <= 0 { ok = false; break }
             off += k
         }
-        close(fd)
+        PlatformFiles.close(fd)
         if !ok {
-            _ = unsafe unlink(tmp)
+            PlatformFiles.remove(tmp)
             return nil
         }
         return tmp
@@ -977,13 +960,13 @@ func writeTemporary(beside path: String, _ bytes: [UInt8]) -> String? {
 }
 
 private func readFile(_ path: String) -> [UInt8]? {
-    let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW)
+    let fd = PlatformFiles.openForReading(path)
     guard fd >= 0 else { return nil }
-    defer { close(fd) }
+    defer { PlatformFiles.close(fd) }
     var out: [UInt8] = []
     var buf = [UInt8](repeating: 0, count: 65536)
     while true {
-        let k = buf.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress!, 65536) }
+        let k = buf.withUnsafeMutableBytes { unsafe PlatformFiles.read(fd, $0.baseAddress!, 65536) }
         if k < 0 { return nil }
         if k == 0 { break }
         out += buf[0..<k]

@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Installing young collection in a VM, and the host's view of it (tests,

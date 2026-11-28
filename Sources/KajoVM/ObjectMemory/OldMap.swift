@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // What the object memory keeps for module 5's concurrent marking
@@ -152,7 +151,7 @@ extension ObjectMemory {
 
     /// Clear the mark bytes of every entry below the high water mark (an
     /// abandoned cycle). World stopped.
-    func clearMarks() { unsafe memset(shared.pointee.marks, 0, Int(highWater)) }
+    func clearMarks() { unsafe Bytes.set(shared.pointee.marks, 0, Int(highWater)) }
 
     /// Free every in-use block with no live body (`live[b] == 0`) that no
     /// allocator took after the snapshot stamped `stamp`. Contexts retired;

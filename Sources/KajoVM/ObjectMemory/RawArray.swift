@@ -1,4 +1,4 @@
-import Darwin
+// The C heap (realloc, free) is the platform module's: CHeap, Platform/Memory.swift.
 
 /// A growable array of plain values in malloc'ed memory: no ARC, usable
 /// inside collector loops and inside structs that live in raw memory.
@@ -19,7 +19,7 @@ import Darwin
     mutating func reserve(_ n: Int) {
         if n <= capacity { return }
         let bytes = n * MemoryLayout<Element>.stride
-        guard let raw = unsafe realloc(UnsafeMutableRawPointer(base), bytes) else { fatalError("out of memory") }
+        guard let raw = unsafe CHeap.reallocate(UnsafeMutableRawPointer(base), bytes) else { fatalError("out of memory") }
         unsafe base = raw.bindMemory(to: Element.self, capacity: n)
         capacity = n
     }
@@ -73,7 +73,7 @@ import Darwin
     var baseAddress: UnsafeMutablePointer<Element>? { unsafe base }
 
     mutating func free() {
-        unsafe Darwin.free(UnsafeMutableRawPointer(base))
+        unsafe CHeap.free(UnsafeMutableRawPointer(base))
         unsafe base = nil
         count = 0
         capacity = 0

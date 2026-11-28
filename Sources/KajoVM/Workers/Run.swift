@@ -1,5 +1,3 @@
-import Darwin
-
 /// Run `p`, just dequeued for `w` (its record names `w`), until it leaves:
 /// resume from its saved registers (re-deriving the cached bases from the
 /// method, module 2's `restore`), or activate its bottom frame on its first

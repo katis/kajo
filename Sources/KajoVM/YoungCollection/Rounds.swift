@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The handshake (docs/modules/young-collection.md "Rounds";

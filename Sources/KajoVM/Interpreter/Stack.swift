@@ -1,5 +1,3 @@
-import Darwin
-
 /// A stack of tagged words that frames live on. Grows up; word 0 holds nil
 /// and every word in [0, sp] is a valid oop, so the collector scans it
 /// uniformly. Module 2 runs one; module 3 gives one to each Process, so the

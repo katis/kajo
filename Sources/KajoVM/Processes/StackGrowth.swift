@@ -1,5 +1,3 @@
-import Darwin
-
 // Stack growth by copying (module 8; kernel.md question 4). A Process's
 // stack is one malloc'ed segment. When the next frame does not fit, a
 // segment twice the size is allocated, the words [0, sp] copied, the old

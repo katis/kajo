@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // The nursery's state (docs/modules/nursery.md "Layouts"). One allocation

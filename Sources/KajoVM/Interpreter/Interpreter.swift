@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 /// The interpreter as the host sees it: runs a send on a stack and answers

@@ -1,4 +1,3 @@
-import Darwin
 import Synchronization
 
 // Young allocation (docs/modules/nursery.md "Allocation"): bump in the

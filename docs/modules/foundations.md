@@ -526,3 +526,52 @@ not this module's and is known thin,
 ("tagProbeRemoved never held ... ClassDefinitionError: the Process 37
 holds ToolsTagProbe on its stack (DevSession>>[])"); it passed in the run
 above.
+
+### Part 4: memory, native loading, files, digest
+
+`Platform/Memory.swift` is `ObjectMemory/VirtualMemory.swift` moved whole
+(plain `mv`; `ReservationProbe`, `reserve`, `reserveTwice` with the double
+mapping, the releases), with the memory entry handed out as
+`MemoryObject` (a `UInt32`, which `mach_port_t` is) instead of a Mach type
+(`BlockHeap.memoryEntry`), and three additions: `VirtualMemory.adviseFree`
+(`madvise(MADV_FREE)`, the nursery region's release), `Bytes.set`, `copy`,
+`move`, `compare` (`memset`, `memcpy`, `memmove`, `memcmp`, 14 sites, each
+`@_transparent`) and `CHeap.reallocate` and `free` (the two raw arrays that
+grow with `realloc`). `PoolLock` (part 2's file) replaces the object
+memory's `os_unfair_lock_t`. `Platform/NativeLoading.swift`: `dlopen` and
+`dlsym` with the loader's message, and the main executable's section
+(`_dyld_get_image_header`, `getsectiondata`); `NativeModule.load` and
+`linkedInMainImage` call them and their messages are unchanged.
+`Platform/Files.swift`: what the file primitives need, as operations on
+paths and plain `Int32` descriptors opened and closed inside one function
+of the caller (`isLink`, `makeDirectory(_:in:)`, `realPath`, `rename`,
+`remove`, `randomWord`, `createExclusive`, `openForReading`, `write`
+answering whether a failure was an interruption, `read`, `close`); each
+keeps the exact system call, flags and `errno` reading of the code it
+replaced (open question 3 as recommended: the file calls belong to the
+platform module, so the import rule has no exemption).
+`Platform/Digest.swift`: `Digest.sha256` (CommonCrypto), used by
+`nativeDigest`. Then `import Darwin`, `import MachO` and `import
+CommonCrypto` were removed from every file outside `Platform/`; the files
+compile without them because nothing outside `Platform/` names Darwin any
+more (the compiler sees no Darwin in a file that does not import it,
+`part1` probe `work/leak/`); the eight Foundation files still could, and
+part 7's test reads them.
+
+The disassembly (`part4/fndiff-path.txt`): only `markerPoll` (part 3)
+differs of the checked functions. A first build differed in 20 more
+(`part4/fndiff-path-before-lines.txt`), each in one instruction:
+`mov w8, #22` became `#20` before a trap. It was the line number of the
+`fatalError("out of memory")` in `RawArray.reserve` and in the entry
+stash's `reserve` (Generations.swift), inlined into the scavenger, the
+marker and the collectors: removing `import Darwin` and its blank line
+moved every line of the two files up by two. Each file's first line is now
+a comment that names where its C heap calls went, and the code is the same
+as the start's. Of the rest, 77 changed (the same line-number immediates
+in functions the check does not name, the native loading and file
+primitives through their new calls), 140 added, 4 removed. `just
+arc-check` passes, `just ios-check` and `just apps` 0 warnings (a
+line that moves a Darwin call, so `apps` ran here and not only in the
+tier), the suite passes, 486, 3, 2, 178 and 39 tests (`part4/tests.out`,
+built before the two comment lines, which change only those line
+numbers).
