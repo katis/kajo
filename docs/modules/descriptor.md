@@ -1,0 +1,274 @@
+# A descriptor that closes once
+
+## Status
+
+Briefed by the main session on 2026-11-28. The owner, the same day, after
+the Rust review (`docs/reviews/2026-11-28/rust-review.html`,
+`docs/decisions/59-rust-review.md`): "Ok, let's stick with Swift. I think
+you had good ideas in the report on how to improve the current checks and
+implementation. You can implement those." This is the report's item 5.
+Starting commit: the commit of this brief (the last code commit before it
+is 9dd2536).
+
+## What it is
+
+A file descriptor is a small number the system hands out and takes back.
+Once a number is closed, the next `socket` or `open` in the process may get
+the same number. A read, a write or a second close on a number that was
+already closed then lands on someone else's socket or file.
+
+The protocol code outside the core holds such numbers in three classes and
+two listening sockets. Each keeps "closed exactly once, and never under an
+operation in flight" with flags and comments of its own. This module makes
+one type own a number, so that the rule is kept in one place and a use
+after close is a refusal the caller sees, and it looks for the same fault
+in the places that were not fixed yet.
+
+It is Swift outside the core (`Sources/KajoDev`, `Sources/KajoAppDevelopment`
+and their tests). It changes no file under the core directories and no
+behaviour of the protocol.
+
+## What is known
+
+Read on 9dd2536 by the main session. Check each before building on it.
+
+- The fault has happened three times. Module 9d: `ProtocolClient.close`
+  ran again from `deinit` and closed a Bonjour resolver's socket (the
+  lesson "A descriptor closed twice closes someone else's"). The second
+  review: `primitives.F3`, a write queued after `close` landed on a
+  number that could already be another connection's, on the server and on
+  the image's client; `primitives.F8`, `ProtocolClient.close` closed the
+  number after 1 s whether or not the reader had ended. All three are
+  fixed (review fixes, parts 1 and 2), each in its own class.
+- `Connection` (`Sources/KajoDev/Server.swift`, from line 599): `let fd:
+  Int32`; `closed` under its lock, `shut` owned by its write queue,
+  `finished` owned by the reader. `close()` queues a `shutdown` after the
+  queued writes; the reading thread's `finish()` drains the queue and
+  calls `Darwin.close(fd)`. A write block that finds `shut` counts
+  `lateWrites`, which must stay 0.
+- `ProtocolClient` (`Sources/KajoDev/Client.swift`): `private let fd`;
+  `fdClosed`, `readerEnded`, `descriptorClosed` and `closesOfDescriptor`
+  under its lock. `close()` shuts down; the number is closed by whichever
+  of the reader and `close()` ends second (`closeDescriptor`). `deinit`
+  calls `close()`. A test reads `descriptorCloses`
+  (`ReviewFixesPart2Tests.swift`, about line 315).
+- `ClientConnection` (`Sources/KajoDev/ClientHost.swift`, from line 589):
+  `private var fd: Int32 = -1` under its lock; `drop()` and `close()` shut
+  down under the lock; the connection thread's `release()` sets `fd = -1`,
+  drains the write queue and closes; `lateWrites` must stay 0.
+- The listening sockets (`ProtocolServer`, `Server.swift`): `listenFD`
+  under the server's lock. `acceptLoop` reads the number under the lock,
+  unlocks and calls `accept(fd)`. `stop()` sets `listenFD = -1`, unlocks,
+  then `shutdown(fd)` and `close(fd)`.
+- `openStream` and `connectTCP` (`Sources/KajoDev/Transport.swift`) answer
+  a raw `Int32` to their callers.
+- Other numbers in these directories live inside one function with the
+  close beside the open (`Server.swift` about line 224, a probe with
+  `defer`; `Serving.swift` about line 115, the token file), or belong to
+  dns_sd (`DNSServiceRefSockFD`, `Transport.swift` about line 285), which
+  closes them itself.
+
+## Starting positions
+
+Each is the main session's belief, to be read or measured in part 1 and
+answered as right or wrong.
+
+1. One type, `Descriptor`, in `Sources/KajoDev/Descriptor.swift`, owns one
+   number. The number is private to the file. Everything that passes it to
+   a system call (`read`, `write`, `poll`, `accept`, `shutdown`,
+   `setsockopt`, `close`) is a method of the type or a closure the type
+   runs (`withNumber`), so no code outside the file can hold the number
+   past a close.
+2. It is a final class with its state under one lock: the number, a count
+   of operations in flight, "close was asked", "closed". An operation
+   enters under the lock (refused with a value when close was asked),
+   runs its system call with the lock released, and leaves under the
+   lock. `close()` is idempotent: it marks, shuts the socket down so that
+   blocked operations return, and the one `close(2)` is made by whichever
+   of `close()` and the last operation leaves second. So `close(2)` runs
+   exactly once and never while an operation holds the number.
+3. A non-copyable struct (`~Copyable` with a `deinit`) is the wrong shape
+   here: the number is shared by a reading thread, a write queue and
+   whoever closes, and escaping closures cannot capture a non-copyable
+   value. Closing in a class's `deinit` alone (the shape of Rust's
+   `Arc<OwnedFd>`) is the other candidate; it makes the time of the close
+   depend on which queue block still holds a reference, and every method
+   would have to keep `self` alive across its system call
+   (`withExtendedLifetime`), which nothing checks. Say which was built and
+   why.
+4. The three classes are rewritten over the type and lose their own
+   closed-once state for the number: `Connection.finished`,
+   `ProtocolClient.fdClosed`, `readerEnded`, `descriptorClosed` and
+   `closesOfDescriptor`, `ClientConnection.descriptorClosed` and the `-1`
+   sentinel. What they keep is what is about more than the number: queued
+   writes go out before the shutdown, `lateWrites` stays a counter that
+   must read 0, the session's request is the first line.
+   `descriptorCloses` stays readable by the test that reads it, now from
+   the type.
+5. A candidate fault, not verified: `ProtocolServer.stop()` closes the
+   listening number while `acceptLoop` may be inside `accept(fd)`, or may
+   hold a number it read under the lock and not yet used. A new server's
+   listening socket can take that number (the tests start servers one
+   after another in one process). The old loop then accepts a connection
+   meant for the new server, finds `stopped` and closes it: a client of
+   the new server sees its connection end with no reply. Part 1 forces it
+   with a test switch (a wait between reading the number and the
+   `accept`, a `stop()` and a new server in the wait) or says why it
+   cannot happen.
+6. `openStream` and `connectTCP` answer a `Descriptor`. A number that
+   lives in one function with its close beside its open stays a number;
+   dns_sd's sockets stay dns_sd's. The rule is: a number that is stored in
+   a property, or handed to another thread or queue, is a `Descriptor`.
+7. The rule is kept by a test that reads the source, as `ShellVM`'s table
+   test does: in `Sources/KajoDev` and `Sources/KajoAppDevelopment`, a
+   call of `close(`, `Darwin.close(`, `shutdown(`, `read(`, `write(`,
+   `poll(`, `accept(`, `recv(` or `send(` on a raw number outside
+   `Descriptor.swift` fails the test unless its line is in a table of
+   exemptions, each with its reason.
+8. The cost is one uncontended lock pair per read and per write. A
+   request's round trip does not get slower beyond the spread of the
+   starting commit against itself.
+9. The tests the review fixes wrote for F3 and F8 pass on the starting
+   commit (the faults are fixed there). The new type's tests cannot fail
+   on the starting commit, which has no such type; their evidence is the
+   broken variants below, and position 5's forcing test, which can.
+
+## Parts
+
+1. **Measure and force, build nothing else.** Read every site that
+   stores, passes or closes a number in `Sources/KajoDev`,
+   `Sources/KajoAppDevelopment`, `Sources/KajoShellCore` and
+   `Sources/kajo`, and write the table: site, who owns the number, which
+   threads use it, who closes it, what stops a use after the close. Force
+   position 5 or refute it; write the rule for "forced" (how many of how
+   many runs) in a file before the first count. Measure the round trip
+   that position 8 compares: the same requests against a headless target
+   on the starting commit, five interleaved runs, the spread said. Commit
+   the table and the numbers in the doc ("As built", part 1) before any
+   product code.
+2. **The type**, with its tests and broken variants, in a commit of its
+   own.
+3. **The three classes, `openStream` and the listening sockets** over the
+   type, each class in a commit of its own where that is possible, the
+   fix for position 5 (if it is a fault) with its test in its own commit.
+4. **The source-reading test** and its table of exemptions.
+5. **The round trip again**, the gates, the doc.
+
+## Tests
+
+Before the code where possible. No wait is lengthened and no assertion of
+an existing test is weakened.
+
+- Close twice, from two threads at once: `close(2)` ran once (a counter in
+  the type, read by the test).
+- Close while a thread is blocked in a read: the read returns, then the
+  number is closed, once.
+- Close while an operation is in flight (a test switch holds the
+  operation inside its system call window): the `close(2)` is made after
+  the operation left. The test opens sockets during the window and shows
+  that none of them got the number.
+- An operation after `close()` answers the refusal and makes no system
+  call.
+- A descriptor that nobody closes is closed when the last reference goes
+  (or the type refuses that, with a message; say which).
+- The existing tests of F3, F8, `descriptorCloses` and `lateWrites` pass
+  with their assertions unchanged.
+- Position 5's forcing test: fails on the starting commit at the rate the
+  rule names, passes after.
+- The source-reading test, with one planted violation shown to fail it.
+- The new suite runs once under ThreadSanitizer with the twelve busy
+  loops before the tier.
+
+Broken variants, each run by hand from a copy in the scratch directory
+(never committed), its failing output kept:
+
+- `close()` that does not wait for operations in flight: the in-flight
+  test fails.
+- `close()` that is not idempotent: the close count reads 2.
+- An operation that does not check "close was asked": the after-close test
+  fails.
+
+A failure message prints every clause of the condition it waited for.
+
+## The bar
+
+1. Every number in `Sources/KajoDev` and `Sources/KajoAppDevelopment` that
+   is stored or crosses a thread is a `Descriptor`; the source-reading
+   test passes and its exemptions each have a reason.
+2. The three classes hold no closed-once state of their own for the
+   number; the doc lists what went.
+3. `close(2)` exactly once and never under an operation: the tests pass
+   alone, under twelve busy loops, and under ThreadSanitizer with the
+   loops; each broken variant fails its test.
+4. Position 5 is forced and fixed, or refuted with the reason in the doc.
+5. The round trip on the final commit is within the starting commit's own
+   spread; both tables are in the doc with their files.
+6. `lateWrites` reads 0 on both sides in every test that reads it.
+7. The Swift tier passes on the final code commit through `just check`,
+   with the protocol fuzzer's "libFuzzer build: ok" line; 0 sanitizer
+   reports; no leftover (`leftover=0` on every gate line).
+8. The doc's "As built" says each starting position right or wrong.
+
+## Rules of the house that bind here
+
+From `AGENTS.md`'s lessons (read each in full there):
+
+- "A descriptor closed twice closes someone else's."
+- "Closing one escape, look beside it for the same shape."
+- "A rule every member of a type must keep is kept by a test that reads
+  the source."
+- "Cancelling a timer does not stop a handler that has begun, so a
+  lifetime is decided under a lock in a cell that outlives the object."
+- "A report made under a lock is called by the caller after its unlock,
+  never sent to a global queue."
+- "An `unowned` reference is a lifetime claim every asynchronous path must
+  keep."
+- "A test of a use after free makes the freed memory hostile": here, the
+  test makes the freed number hostile by opening sockets in the window.
+- "A new test's own faults are found by the gates": `SO_NOSIGPIPE` on raw
+  test sockets, an autorelease pool in a loop of Foundation reads, the
+  listen backlog.
+- "A rare path gets a switch that forces it before it gets a fix."
+- "A broken variant's test reads a value the variant defines."
+- "A failure message prints every clause of the condition it waited for."
+- "A wait for something that must come is long everywhere", and "a wait
+  is quiet-bounded": new waits print through `printMargin`.
+- "An operation that can fail quietly answers what it did."
+
+## Not in this module
+
+- Anything under the core directories. The file primitives and the native
+  module's loading are the core's; if part 1's reading finds the same
+  shape there, it is written down and handed back.
+- dns_sd's and Network framework's own sockets.
+- The protocol's behaviour, its limits and its messages.
+- Other systems than Apple's. The type uses Darwin's calls directly; the
+  platform module that follows this one moves them.
+- The Smalltalk side (`DevClient`).
+
+## Deliverables
+
+- `Sources/KajoDev/Descriptor.swift` and the three classes, `openStream`
+  and the listening sockets over it.
+- `Tests/KajoCompilerTests/DescriptorTests.swift`: the type's tests,
+  position 5's test, the source-reading test.
+- This file's "As built": part 1's table and numbers, what was built,
+  each starting position right or wrong, the broken variants with their
+  files, the gates with their `gates.log`, deviations, not done, found and
+  not this module's, the open questions with what was built.
+- Work files in `~/kajo-scratch/descriptor/`.
+
+## Open questions
+
+Build the recommended option; bring the decisions back.
+
+1. The counted class of position 2, or a close in `deinit` alone.
+   Recommended: the counted class.
+2. Do the listening sockets move to the type when position 5 is refuted.
+   Recommended: yes, the rule of position 6 covers them.
+3. Does `openStream` answer a `Descriptor`, which changes its callers in
+   the tests. Recommended: yes.
+4. A descriptor dropped without `close()`: closed silently in `deinit`, or
+   counted as a leak the tests assert is 0. Recommended: closed and
+   counted, the count asserted 0 where a test owns every descriptor it
+   made.
