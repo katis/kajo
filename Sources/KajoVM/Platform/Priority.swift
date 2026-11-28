@@ -14,14 +14,17 @@ import Darwin
 /// moved every later field of `VMConfig` and `VMState` by 8).
 struct ThreadPriority: RawRepresentable, Hashable, Sendable, Comparable {
     let rawValue: UInt32
-    init(rawValue: UInt32) { self.rawValue = rawValue }
+    @_transparent init(rawValue: UInt32) { self.rawValue = rawValue }
 
-    static let unspecified = ThreadPriority(rawValue: 0x00)
-    static let background = ThreadPriority(rawValue: 0x09)
-    static let utility = ThreadPriority(rawValue: 0x11)
-    static let `default` = ThreadPriority(rawValue: 0x15)
-    static let userInitiated = ThreadPriority(rawValue: 0x19)
-    static let userInteractive = ThreadPriority(rawValue: 0x21)
+    // Computed, as Darwin's constants are imported: stored `static let`s
+    // made the marker's poll (`applyWantedQoS`, inlined into `markerPoll`)
+    // branch where the constants had given a select.
+    @_transparent static var unspecified: ThreadPriority { ThreadPriority(rawValue: 0x00) }
+    @_transparent static var background: ThreadPriority { ThreadPriority(rawValue: 0x09) }
+    @_transparent static var utility: ThreadPriority { ThreadPriority(rawValue: 0x11) }
+    @_transparent static var `default`: ThreadPriority { ThreadPriority(rawValue: 0x15) }
+    @_transparent static var userInitiated: ThreadPriority { ThreadPriority(rawValue: 0x19) }
+    @_transparent static var userInteractive: ThreadPriority { ThreadPriority(rawValue: 0x21) }
 
     static func < (a: ThreadPriority, b: ThreadPriority) -> Bool { a.rawValue < b.rawValue }
 

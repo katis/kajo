@@ -186,7 +186,7 @@ func stallForCollector(_ vm: VMPointer, _ w: WorkerPointer, _ resource: StallRes
         unsafe waitServicing(vm, w) { unsafe sp.pointee.progress == g && mk.phaseNow != .idle }
         unsafe vm.pointee.safepointLock.unlock()
     }
-    if let o = unsafe override { unsafe pthread_override_qos_class_end_np(o) }
+    if let o = unsafe override { unsafe o.end() }
     let dt = nanoseconds() &- t0
     // Stall time is not the slice's: the deadline moves by it.
     if unsafe w.pointee.deadline != .max { unsafe w.pointee.deadline &+= nsToTicks(dt) }
@@ -217,7 +217,7 @@ func stallFallbackDone(_ vm: VMPointer, _ w: WorkerPointer) {
 /// Raise the marker thread to user-initiated from the stalling thread for
 /// as long as it waits (a QoS override; the marker's own policy still
 /// applies when it ends). nil without a marker thread.
-private func overrideMarkerQoS(_ mk: MarkingPointer) -> pthread_override_t? {
+private func overrideMarkerQoS(_ mk: MarkingPointer) -> ThreadPriorityOverride? {
     // The marker thread from its Mach port (an atomic it stores itself as
     // it starts; the pthread_t is the host's, written without a lock).
     // The toolchains differ on whether `pthread_from_mach_thread_np` is an
@@ -225,8 +225,8 @@ private func overrideMarkerQoS(_ mk: MarkingPointer) -> pthread_override_t? {
     // macOS overlay no): the port's load in the same expression makes the
     // `unsafe` necessary in both.
     guard unsafe mk.pointee.machThread.pointee.load(ordering: .relaxed) != 0,
-          let t = unsafe pthread_from_mach_thread_np(mk.pointee.machThread.pointee.load(ordering: .relaxed)) else { return nil }
-    let o = unsafe pthread_override_qos_class_start_np(t, QOS_CLASS_USER_INITIATED, 0)
+          let t = unsafe PlatformThread.fromPort(mk.pointee.machThread.pointee.load(ordering: .relaxed)) else { return nil }
+    let o = unsafe ThreadPriorityOverride.start(t, .userInitiated)
     unsafe mk.pointee.waitsLock.lock()
     unsafe mk.pointee.stalls.pointee.markerOverrides &+= 1
     unsafe mk.pointee.waitsLock.unlock()

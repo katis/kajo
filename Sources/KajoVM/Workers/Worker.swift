@@ -138,24 +138,3 @@ extension Worker {
         unsafe UnsafeMutableRawPointer(w).deallocate()
     }
 }
-
-// MARK: - time
-
-/// Mach ticks: deadlines are kept in ticks so the budget check never
-/// converts (experiments/ui-thread-scheduling RESULTS "Clock").
-@_transparent
-func ticks() -> UInt64 { mach_absolute_time() }
-
-func nanoseconds() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-
-let timebase: (numer: UInt64, denom: UInt64) = {
-    var info = mach_timebase_info_data_t()
-    unsafe mach_timebase_info(&info)
-    return (UInt64(info.numer), UInt64(info.denom))
-}()
-
-func ticksToNs(_ t: UInt64) -> UInt64 { t.multipliedFullWidth(by: timebase.numer).low / timebase.denom }
-func nsToTicks(_ ns: UInt64) -> UInt64 {
-    let (hi, lo) = ns.multipliedFullWidth(by: timebase.denom)
-    return hi >= timebase.numer ? .max : timebase.numer.dividingFullWidth((hi, lo)).quotient
-}

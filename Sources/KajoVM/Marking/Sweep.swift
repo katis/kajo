@@ -24,10 +24,10 @@ func sweepCycle(_ vm: VMPointer, _ mk: MarkingPointer, inPause: Bool, maxWords: 
     let cycle = unsafe mk.cycleNow
     let words = unsafe m.pointee.sweepWords
     let chunk = UInt64(om.config.entryChunk)
-    let t0 = nanoseconds(), c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let t0 = nanoseconds(), c0 = Clock.threadCPUNs()
     defer {
         unsafe m.pointee.sweepNs &+= nanoseconds() &- t0
-        unsafe m.pointee.sweepCpuNs &+= clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- c0
+        unsafe m.pointee.sweepCpuNs &+= Clock.threadCPUNs() &- c0
     }
     var budget = maxWords
     while unsafe m.pointee.sweepCursor < words {

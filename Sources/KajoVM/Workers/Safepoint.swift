@@ -157,7 +157,7 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     // stop at user-initiated at least, so the world never waits for a
     // starved stopper; its own QoS comes back after the release.
     let raised = unsafe raiseStopperQoS(vm, w)
-    defer { if let q = raised { pthread_set_qos_class_self_np(q, 0) } }
+    defer { if let q = raised { ThreadPriority.setCurrent(q) } }
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
     let collectionsOpen = unsafe sp.pointee.ycActive
     while true {
@@ -408,11 +408,11 @@ extension Int64 {
 
 /// A stopper outside the worker table below user-initiated is raised to it
 /// for its stop (counted). Answers the QoS to restore, or nil.
-private func raiseStopperQoS(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> qos_class_t? {
+private func raiseStopperQoS(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> ThreadPriority? {
     guard unsafe w.pointee.index >= vm.pointee.workerCount else { return nil }
-    let cur = qos_class_self()
-    guard cur.rawValue < QOS_CLASS_USER_INITIATED.rawValue else { return nil }
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0)
+    let cur = ThreadPriority.current()
+    guard cur < .userInitiated else { return nil }
+    ThreadPriority.setCurrent(.userInitiated)
     unsafe vm.count(.stopperQoSRaises)
     return cur
 }

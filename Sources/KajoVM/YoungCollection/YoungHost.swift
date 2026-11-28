@@ -239,9 +239,9 @@ extension VM {
         return threadCPU(unsafe y.pointee.collectorMachThread.pointee.load(ordering: .relaxed))
     }
 
-    var youngCollectorQoS: qos_class_t {
-        guard let y = unsafe state.pointee.young else { return QOS_CLASS_UNSPECIFIED }
-        return qos_class_t(rawValue: unsafe state.shared(y.pointee.collectorIndex).pointee.qos.load(ordering: .relaxed))
+    var youngCollectorQoS: ThreadPriority {
+        guard let y = unsafe state.pointee.young else { return .unspecified }
+        return ThreadPriority(rawValue: unsafe state.shared(y.pointee.collectorIndex).pointee.qos.load(ordering: .relaxed))
     }
 
     /// Test: the calling thread acts as worker `i` (no thread of its own,
@@ -277,7 +277,7 @@ extension VM {
         let end = nanoseconds() + UInt64(seconds * 1e9)
         while unsafe !y.pointee.done[k].load(ordering: .acquiring) {
             if nanoseconds() > end { return false }
-            usleep(200)
+            Sleep.microseconds(200)
         }
         return true
     }
@@ -351,16 +351,7 @@ extension VM {
 
 /// A Mach thread's CPU time (0 for none).
 func threadCPU(_ port: UInt32) -> UInt64 {
-    if port == 0 { return 0 }
-    var info = thread_extended_info()
-    var count = mach_msg_type_number_t(MemoryLayout<thread_extended_info>.size / MemoryLayout<integer_t>.size)
-    let kr = withUnsafeMutablePointer(to: &info) {
-        unsafe $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-            unsafe thread_info(port, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
-        }
-    }
-    if kr != KERN_SUCCESS { return 0 }
-    return info.pth_user_time &+ info.pth_system_time
+    ThreadTelemetry.sample(port: port)?.cpuNs ?? 0
 }
 
 /// Worker `i`'s young-collection time so far (acknowledgements, flips and

@@ -168,16 +168,8 @@ extension VM {
         guard let mk = unsafe state.pointee.marking else { return nil }
         let port = unsafe mk.pointee.machThread.pointee.load(ordering: .relaxed)
         if port == 0 { return nil }
-        var info = thread_extended_info()
-        var count = mach_msg_type_number_t(MemoryLayout<thread_extended_info>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &info) {
-            unsafe $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                unsafe thread_info(port, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
-            }
-        }
-        if kr != KERN_SUCCESS { return nil }
-        return (info.pth_user_time &+ info.pth_system_time, info.pth_curpri, info.pth_priority, info.pth_run_state,
-                unsafe mk.pointee.qosNow.pointee.load(ordering: .relaxed))
+        guard let t = ThreadTelemetry.sample(port: port) else { return nil }
+        return (t.cpuNs, t.curpri, t.basepri, t.runState, unsafe mk.pointee.qosNow.pointee.load(ordering: .relaxed))
     }
 
     /// Stall diagnostics: the stalls in progress and the marker's QoS
@@ -355,14 +347,6 @@ extension VM {
         guard let mk = unsafe state.pointee.marking else { return 0 }
         let port = unsafe mk.pointee.machThread.pointee.load(ordering: .relaxed)
         if port == 0 { return 0 }
-        var info = thread_extended_info()
-        var count = mach_msg_type_number_t(MemoryLayout<thread_extended_info>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &info) {
-            unsafe $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                unsafe thread_info(port, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
-            }
-        }
-        if kr != KERN_SUCCESS { return 0 }
-        return info.pth_user_time &+ info.pth_system_time
+        return ThreadTelemetry.sample(port: port)?.cpuNs ?? 0
     }
 }

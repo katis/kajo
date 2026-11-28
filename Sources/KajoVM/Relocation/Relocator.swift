@@ -230,7 +230,7 @@ func relocatePass(_ vm: VMPointer, _ mk: MarkingPointer, cycle: UInt64) -> Bool 
     // still stay: moving the running method's bytecodes lets the worker
     // execute a freed block's next contents (ThreadSanitizer showed it).
     let pins = unsafe r.pointee.config.testSwitches.pinRule ? Header.pinnedForGoodBit | Header.framePinBit : Header.pinnedForGoodBit
-    let w0 = nanoseconds(), c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let w0 = nanoseconds(), c0 = Clock.threadCPUNs()
     var aborted = false, noSpace = false
     var moved: UInt64 = 0, movedBytes: UInt64 = 0, pinned: UInt64 = 0, hazards: UInt64 = 0, cas: UInt64 = 0
     var evacuated: UInt64 = 0
@@ -308,7 +308,7 @@ func relocatePass(_ vm: VMPointer, _ mk: MarkingPointer, cycle: UInt64) -> Bool 
         unsafe st.pointee.relocatedCycle = cycle
         unsafe tryFreePending(vm, r, atPause: false)
     }
-    let wall = nanoseconds() &- w0, cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- c0
+    let wall = nanoseconds() &- w0, cpu = Clock.threadCPUNs() &- c0
     unsafe st.pointee.counters.objectsMoved &+= moved
     unsafe st.pointee.counters.bytesMoved &+= movedBytes
     unsafe st.pointee.counters.skippedPinned &+= pinned

@@ -32,7 +32,7 @@ func hazardAcquire(_ vm: VMPointer, _ w: WorkerPointer, _ k: Int, _ o: Oop) -> U
         var spins = 0
         while e & EntryState.relocatingBit != 0 {
             spins &+= 1
-            if spins & 63 == 0 { sched_yield() }
+            if spins & 63 == 0 { Sleep.yield() }
             e = unsafe sw.pointee.load(ordering: .sequentiallyConsistent)
         }
         unsafe noteSpin(w.pointer(to: \Worker.relocation)!, nanoseconds() &- t0)

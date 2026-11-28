@@ -516,7 +516,7 @@ public final class ShellVM: @unchecked Sendable {
         let fin = unsafe vm.state.pointee.finalization.pointee.handle >= 0 ? 1 : 0
         if let seconds = brokenOldWaitSeconds {
             let deadline = ShellVM.now() + UInt64(seconds * 1e9)
-            while vm.pendingRootCount > fin && ShellVM.now() < deadline { usleep(5_000) }
+            while vm.pendingRootCount > fin && ShellVM.now() < deadline { Sleep.microseconds(5_000) }
             if vm.pendingRootCount > fin { return ShellCloseReport(destroyed: false, pendingRoots: vm.pendingRootCount - fin) }
         }
         let pending = max(0, vm.pendingRootCount - fin)
@@ -835,14 +835,7 @@ extension VM {
         var out: [ShellThread] = []
         func add(_ role: String, _ port: UInt32, _ qos: UInt32) {
             guard port != 0 else { return }
-            var info = thread_identifier_info()
-            var count = mach_msg_type_number_t(MemoryLayout<thread_identifier_info>.size / MemoryLayout<integer_t>.size)
-            let kr = withUnsafeMutablePointer(to: &info) {
-                unsafe $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                    unsafe thread_info(port, thread_flavor_t(THREAD_IDENTIFIER_INFO), $0, &count)
-                }
-            }
-            if kr == KERN_SUCCESS { out.append(ShellThread(role: role, threadID: info.thread_id, qos: qos)) }
+            if let id = ThreadTelemetry.threadID(port: port) { out.append(ShellThread(role: role, threadID: id, qos: qos)) }
         }
         for i in 1...max(1, config.backgroundWorkers) where i <= config.backgroundWorkers {
             add("worker\(i)", unsafe state.shared(i).pointee.machThread.load(ordering: .relaxed), workerQoS(i).rawValue)

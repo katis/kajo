@@ -245,7 +245,7 @@ extension Machine {
     func buildingPause() {
         guard let vm = unsafe workerOf(state).pointee.vm else { return }
         let us = unsafe vm.pointee.config.testSwitches.buildingPauseUs
-        if us > 0 { _ = usleep(UInt32(us)) }
+        if us > 0 { Sleep.microseconds(UInt32(us)) }
     }
 
     /// Primitive 121 for long objects: nil when a stop changed a length.

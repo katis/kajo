@@ -46,7 +46,7 @@ func postStoreSlow(_ s: StatePointer, _ o: UInt64, _ i: Int, _ v: UInt64) {
         while e & EntryState.relocatingBit != 0 {
             if spins == 0 { t0 = nanoseconds() }
             spins &+= 1
-            if spins & 63 == 0 { sched_yield() }
+            if spins & 63 == 0 { Sleep.yield() }
             e = unsafe sw.pointee.load(ordering: .acquiring)
         }
         om.storeSlot(atState: e, i, v)
@@ -69,7 +69,7 @@ func postStoreSlowByte(_ s: StatePointer, _ o: UInt64, _ i: Int, _ v: UInt8) {
         while e & EntryState.relocatingBit != 0 {
             if spins == 0 { t0 = nanoseconds() }
             spins &+= 1
-            if spins & 63 == 0 { sched_yield() }
+            if spins & 63 == 0 { Sleep.yield() }
             e = unsafe sw.pointee.load(ordering: .acquiring)
         }
         om.storeByte(atState: e, i, v)

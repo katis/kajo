@@ -218,14 +218,14 @@ func markerPoll(_ vm: VMPointer, _ mk: MarkingPointer, cycle: UInt64, phase: Mar
 func markerSlowdownSpin(_ vm: VMPointer, _ mk: MarkingPointer) {
     let m = unsafe mk.pointee.marker
     let mw = unsafe mk.pointee.markerWorker
-    let now = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let now = Clock.threadCPUNs()
     let last = unsafe m.pointee.slowLastCpuNs
     let work = last == 0 || now < last ? 0 : now &- last
     let target = work &* UInt64(unsafe mk.pointee.slowdown.pointee.load(ordering: .relaxed) &- 1)
     if target > 0 {
         let end = now &+ target
         var x: UInt64 = now
-        while clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) < end {
+        while Clock.threadCPUNs() < end {
             for _ in 0..<256 { x = x &* 6364136223846793005 &+ 1442695040888963407 }
             if unsafe vm.pointee.flag.pointee.load(ordering: .relaxed) & 1 != 0 { unsafe park(vm, mw) }
         }
@@ -233,7 +233,7 @@ func markerSlowdownSpin(_ vm: VMPointer, _ mk: MarkingPointer) {
         unsafe m.pointee.slowSpinNs &+= target
         if x == 1 { unsafe m.pointee.slowSpins &+= 0 }
     }
-    unsafe m.pointee.slowLastCpuNs = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    unsafe m.pointee.slowLastCpuNs = Clock.threadCPUNs()
 }
 
 /// Trace up to `limit` objects of the current cycle, inside the VM as the
@@ -293,7 +293,7 @@ func markCycle(_ vm: VMPointer, _ mk: MarkingPointer) {
     let m = unsafe mk.pointee.marker
     let mw = unsafe mk.pointee.markerWorker
     let cycle = unsafe mk.cycleNow
-    let w0 = nanoseconds(), c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let w0 = nanoseconds(), c0 = Clock.threadCPUNs()
     var outcome = MarkOutcome.done
     while true {
         if unsafe !markerScansYoungRoots(vm, mk, cycle: cycle) { outcome = .abandoned; break }
@@ -302,11 +302,11 @@ func markCycle(_ vm: VMPointer, _ mk: MarkingPointer) {
         if unsafe outcome != .done || !pending || mk.pointee.config.testSwitches.markerSkipsRootScans { break }
         if unsafe !markerWaitsForRootScans(vm, mk, cycle: cycle) { outcome = .abandoned; break }
     }
-    unsafe m.pointee.markCpuNs &+= clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- c0
+    unsafe m.pointee.markCpuNs &+= Clock.threadCPUNs() &- c0
     unsafe m.pointee.markWallNs &+= nanoseconds() &- w0
     if outcome != .done { return }
     unsafe perturb(vm, mw)  // before the final-mark request
-    unsafe m.pointee.qos = qos_class_self().rawValue
+    unsafe m.pointee.qos = ThreadPriority.currentRaw()
     unsafe mk.pointee.qosNow.pointee.store(m.pointee.qos, ordering: .relaxed)
     let context = FinalMarkContext.take()
     unsafe stopWorld(vm, mw, retry: true) { stop in unsafe runFinalMark(vm, mk, stop, cycle: cycle, context: context) }
@@ -322,10 +322,10 @@ func applyWantedQoS(_ mk: MarkingPointer) {
     guard unsafe mk.pointee.config.markerThread else { return }
     let m = unsafe mk.pointee.marker
     let want = unsafe mk.pointee.wantUserInitiated.pointee.load(ordering: .relaxed)
-    let target = want ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY
+    let target: ThreadPriority = want ? .userInitiated : .utility
     if unsafe m.pointee.qos == target.rawValue { return }
-    pthread_set_qos_class_self_np(target, 0)
-    unsafe m.pointee.qos = qos_class_self().rawValue
+    ThreadPriority.setCurrent(target)
+    unsafe m.pointee.qos = ThreadPriority.currentRaw()
     unsafe mk.pointee.qosNow.pointee.store(m.pointee.qos, ordering: .relaxed)
     if want { unsafe m.pointee.escalations &+= 1 } else { unsafe m.pointee.lowerings &+= 1 }
 }
@@ -342,7 +342,7 @@ func markerLoop(_ vm: VMPointer, _ mk: MarkingPointer) {
     let m = unsafe mk.pointee.marker
     let mw = unsafe mk.pointee.markerWorker
     unsafe mk.pointee.machThread.pointee.store(ThisThread.port(), ordering: .relaxed)
-    unsafe m.pointee.qos = qos_class_self().rawValue
+    unsafe m.pointee.qos = ThreadPriority.currentRaw()
     unsafe mk.pointee.qosNow.pointee.store(m.pointee.qos, ordering: .relaxed)
     unsafe mk.pointee.lock.lock()
     while true {
@@ -366,12 +366,12 @@ func markerLoop(_ vm: VMPointer, _ mk: MarkingPointer) {
             // Module 6: relocate before sweeping (the sweep then sees the
             // new offsets, and evacuated blocks hold no live body).
             if let r = unsafe vm.pointee.relocation, unsafe !r.pointee.config.testSwitches.manualRelocation {
-                let t0 = nanoseconds(), c0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                let t0 = nanoseconds(), c0 = Clock.threadCPUNs()
                 unsafe m.pointee.inRelocation = true
                 _ = unsafe relocatePass(vm, mk, cycle: mk.cycleNow)
                 unsafe m.pointee.inRelocation = false
                 unsafe m.pointee.relocWallNs &+= nanoseconds() &- t0
-                unsafe m.pointee.relocCpuNs &+= clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- c0
+                unsafe m.pointee.relocCpuNs &+= Clock.threadCPUNs() &- c0
             }
         }
         if unsafe mk.phaseNow == .sweeping && m.pointee.sweptCycle != mk.cycleNow {

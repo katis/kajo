@@ -262,7 +262,7 @@ public enum Headless {
         // one snapshot and an untimed wait (docs/modules/gate-reliability.md).
         vm.endAllProcesses("kajo test")
         // gc events: the pauses, stamped with their start on the wall clock.
-        let offsetNs = Int64(clock_gettime_nsec_np(CLOCK_REALTIME)) - Int64(nanoseconds())
+        let offsetNs = Int64(Clock.wallNs()) - Int64(nanoseconds())
         var scavenges = 0, full = 0, other = 0
         for st in vm.stops where st.kind != .other {
             switch st.kind {
@@ -279,7 +279,7 @@ public enum Headless {
             events(Array(("{\"v\":1,\"kind\":\"native\"," + nr.map { "\"\($0.0)\":\"\($0.1)\"" }.joined(separator: ",") + "}").utf8))
         }
         let c = image.om.counters
-        let ts = clock_gettime_nsec_np(CLOCK_REALTIME) / 1000
+        let ts = Clock.wallNs() / 1000
         events(Array("{\"v\":1,\"kind\":\"gc\",\"ts\":\(ts),\"collection\":\"summary\",\"pauses\":\(scavenges + full + other),\"scavenges\":\(scavenges),\"full\":\(full),\"collections\":\(c.collections),\"allocations\":\(c.allocations),\"verify\":\"\(options.level.name)\",\"verifies\":\(c.verifierRuns),\"weakOnlyCopies\":\(vm.youngCounters.weakOnlyCopies),\"ycPromoted\":\(vm.youngCounters.promotedObjects),\(delayLatenessJSON(vm.delayLateness))}".utf8))
         if let error { return .failure(.vm(error)) }
         guard answer.isSmallInteger else { return .failure(.notAnInteger("\(answer)")) }
@@ -369,7 +369,7 @@ public enum Headless {
             vm.release(s)
         }
         let counts0 = vm.workerInstructionsAndCycles()
-        let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let start = Clock.uptimeNs()
         var processes: [Oop] = []
         for i in 0..<n {
             guard let p = vm.spawn(receiver: entry, selector: "run:of:",
@@ -386,13 +386,13 @@ public enum Headless {
         }
         if options.sampleMs > 0 {
             while vm.liveProcessCount > 0 {
-                usleep(UInt32(options.sampleMs * 1000))
-                let t = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6
+                Sleep.microseconds(UInt32(options.sampleMs * 1000))
+                let t = Double(Clock.uptimeNs() - start) / 1e6
                 samples.append((t, Double(vm.inspect { $0.blocksInUse } * BlockHeap.blockBytes) / 1e6))
             }
         }
         vm.waitUntilAllTerminated()
-        let ms = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6
+        let ms = Double(Clock.uptimeNs() - start) / 1e6
         let counts1 = vm.workerInstructionsAndCycles()
         vm.shutdown()
         if let path = options.snapshotTo {
@@ -523,15 +523,15 @@ extension Headless {
         }
         defer { withExtendedLifetime(sink) {} }
         defer { vm.destroy() }
-        let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let start = Clock.uptimeNs()
         vm.start()
         var calm = 0
         while calm < 2 {
             if vm.liveProcessCount == 0 { break }
-            if vm.runMain(budgetNs: 2_000_000).slices == 0 { usleep(10_000) }
+            if vm.runMain(budgetNs: 2_000_000).slices == 0 { Sleep.microseconds(10_000) }
             calm = vm.isQuiescent ? calm + 1 : 0
         }
-        let ms = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6
+        let ms = Double(Clock.uptimeNs() - start) / 1e6
         let waiting = vm.liveProcessCount
         vm.endAllProcesses("the resumed image's run")
         vm.shutdown()
@@ -679,7 +679,7 @@ func markingReport(_ vm: VM, stops: [StopRecord]) -> [(String, String)] {
         ("byStall", "\(c.cyclesByStall)"),
         ("markerSlowdown", "\(vm.markerSlowdown)"), ("markerSlowSpins", "\(c.markerSlowSpins)"),
         ("markerSlowSpinMs", ms(c.markerSlowSpinNs)),
-        ("qosRaisedCycles", "\(log.filter { $0.completed && $0.markerQoS == QOS_CLASS_USER_INITIATED.rawValue }.count)"),
+        ("qosRaisedCycles", "\(log.filter { $0.completed && $0.markerQoS == ThreadPriority.userInitiated.rawValue }.count)"),
     ] + stallReport(vm) + finalMarkReport(stops: stops, log: log, workerCount: vm.config.backgroundWorkers + 2) + [
         ("finalGiveUps", "\(c.finalGiveUps)"), ("finalOverruns", "\(c.finalOverruns)"),
         ("finalUnitsMax", log.map(\.finalWorkUnitsMax).max().map { "\($0)" } ?? "-"),
@@ -985,13 +985,13 @@ struct MainLoad {
 private func mainLoad(_ vm: VM, _ image: Image, _ options: Headless.Options, workers: [Oop]) -> MainLoad? {
     var m = MainLoad()
     let frameNs = UInt64(options.frameMs * 1e6)
-    let t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    let t0 = Clock.uptimeNs()
     // A negative duration: while the background Processes run.
     let end = options.mainMs > 0 ? t0 + UInt64(options.mainMs) * 1_000_000 : UInt64.max
     let y0 = vm.youngWorkerCounters(0)
     var next = t0
     var unfinished: [Oop] = []
-    while clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < end && (options.mainMs > 0 || workers.contains { vm.state(of: $0) != .terminated }) {
+    while Clock.uptimeNs() < end && (options.mainMs > 0 || workers.contains { vm.state(of: $0) != .terminated }) {
         guard let p = vm.spawn(receiver: image.nilObject, selector: "mainTick:work:",
                                arguments: [Oop(smallInteger: Int64(options.mainAlloc)), Oop(smallInteger: Int64(options.mainWork))],
                                main: true) else { return nil }
@@ -1010,10 +1010,10 @@ private func mainLoad(_ vm: VM, _ image: Image, _ options: Headless.Options, wor
         } while vm.state(of: p) != .terminated && spent < frameNs * 4
         if vm.state(of: p) == .terminated { vm.release(p) } else { unfinished.append(p) }
         next &+= frameNs
-        let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
-        if now > next { m.late += 1; next = now } else { usleep(UInt32((next - now) / 1000)) }
+        let now = Clock.uptimeNs()
+        if now > next { m.late += 1; next = now } else { Sleep.microseconds(UInt32((next - now) / 1000)) }
     }
-    m.ms = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0) / 1e6
+    m.ms = Double(Clock.uptimeNs() - t0) / 1e6
     // A tick still running after its four frames is main-affine: only these
     // turns run it, so it is finished here (the main worker always
     // offloads, docs/modules/main-offload.md: under load a tick outlived

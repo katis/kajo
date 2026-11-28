@@ -58,7 +58,7 @@ func youngResumeCheck(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, _ 
             if cur == s { break }
             if cur == s | scanningBit {
                 spins &+= 1
-                if spins & 63 == 0 { sched_yield() }
+                if spins & 63 == 0 { Sleep.yield() }
                 continue
             }
             if unsafe word.pointee.compareExchange(expected: cur, desired: s | scanningBit, ordering: .acquiringAndReleasing).exchanged {
@@ -123,7 +123,7 @@ func primSlowPeek(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     }
     unsafe blockingBegin(vm, w)
     unsafe y.pointee.peekHeld.pointee.store(1, ordering: .releasing)
-    while unsafe y.pointee.peekGate.pointee.load(ordering: .acquiring) != 0 { usleep(100) }
+    while unsafe y.pointee.peekGate.pointee.load(ordering: .acquiring) != 0 { Sleep.microseconds(100) }
     let v = unsafe addr.pointee.load(ordering: .relaxed)
     unsafe blockingEnd(vm, w)
     // No keep-alive here: the read is through an address held across a

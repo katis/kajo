@@ -171,7 +171,7 @@ extension NativeModule {
 /// starts, nothing young) or a standalone interpreter's. Answers the
 /// binding, or nil with the refusal in the report.
 func bindNative(_ image: Image, _ module: NativeModule) -> (NativeBinding?, NativeBindReport) {
-    let t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    let t0 = Clock.uptimeNs()
     var report = NativeBindReport()
     if let r = module.refusal(image: image) {
         report.refused = r
@@ -208,7 +208,7 @@ func bindNative(_ image: Image, _ module: NativeModule) -> (NativeBinding?, Nati
     }
     report.groupsUsed = used.count
     unsafe om.gc.pointee.nativeTable = table
-    report.bindNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) &- t0
+    report.bindNs = Clock.uptimeNs() &- t0
     let vt = unsafe makeNativeInterface()
     return (unsafe NativeBinding(module: module, table: table, tableBytes: bytes, vt: vt, report: report, roots: roots), report)
 }

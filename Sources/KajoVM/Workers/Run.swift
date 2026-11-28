@@ -110,7 +110,7 @@ private func recordError(_ vm: VMPointer, _ w: WorkerPointer) {
 /// external signal (`signalFromOutside`), shutdown.
 func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
     let line = unsafe vm.shared(w.pointee.index)
-    unsafe line.pointee.qos.store(qos_class_self().rawValue, ordering: .relaxed)
+    unsafe line.pointee.qos.store(ThreadPriority.currentRaw(), ordering: .relaxed)
     unsafe line.pointee.machThread.store(ThisThread.port(), ordering: .relaxed)
     unsafe line.pointee.started.store(true, ordering: .releasing)
     unsafe enterVM(vm, w)
@@ -186,13 +186,13 @@ struct TurnStats: Sendable {
 func runMainTurn(_ vm: VMPointer, budgetNs: UInt64, minPriority: Int) -> TurnStats {
     let w = unsafe vm.worker(0)
     var st = TurnStats()
-    let t0 = nanoseconds(), cpu0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let t0 = nanoseconds(), cpu0 = Clock.threadCPUNs()
     let park0 = unsafe w.pointee.parkNs, stop0 = unsafe w.pointee.stopNs, gc0 = unsafe w.pointee.collectorNs
     let young0 = unsafe youngTurnNs(vm, 0)
     st.enterWaitNs = unsafe enterVM(vm, w)
     // The main worker runs at whatever QoS the shell's thread has: logged
     // per turn, as the background workers log theirs at start.
-    unsafe vm.shared(0).pointee.qos.store(qos_class_self().rawValue, ordering: .relaxed)
+    unsafe vm.shared(0).pointee.qos.store(ThreadPriority.currentRaw(), ordering: .relaxed)
     if unsafe externalPending(vm) { unsafe drainExternal(vm, w) }
     unsafe w.pointee.deadline = ticks() &+ nsToTicks(budgetNs)
     while unsafe ticks() < w.pointee.deadline {
@@ -222,7 +222,7 @@ func runMainTurn(_ vm: VMPointer, budgetNs: UInt64, minPriority: Int) -> TurnSta
     st.acks = young1.acks &- young0.acks
     st.leaveWaitNs = unsafe leaveVM(vm, w)
     st.ns = nanoseconds() &- t0
-    st.cpuNs = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpu0
+    st.cpuNs = Clock.threadCPUNs() &- cpu0
     return st
 }
 

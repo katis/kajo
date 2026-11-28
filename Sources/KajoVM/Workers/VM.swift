@@ -561,8 +561,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     }
 
     /// The QoS class worker `i`'s thread got (0 before it started).
-    func workerQoS(_ i: Int) -> qos_class_t {
-        qos_class_t(rawValue: unsafe state.shared(i).pointee.qos.load(ordering: .relaxed))
+    func workerQoS(_ i: Int) -> ThreadPriority {
+        ThreadPriority(rawValue: unsafe state.shared(i).pointee.qos.load(ordering: .relaxed))
     }
 
     /// CPU time of each worker's thread so far (0 for a worker without one).
@@ -570,15 +570,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         (unsafe 0..<state.pointee.workerCount).map { i in
             let port = unsafe state.shared(i).pointee.machThread.load(ordering: .relaxed)
             if port == 0 { return 0 }
-            var info = thread_extended_info()
-            var count = mach_msg_type_number_t(MemoryLayout<thread_extended_info>.size / MemoryLayout<integer_t>.size)
-            let kr = withUnsafeMutablePointer(to: &info) {
-                unsafe $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                    unsafe thread_info(port, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
-                }
-            }
-            if kr != KERN_SUCCESS { return 0 }
-            return info.pth_user_time &+ info.pth_system_time
+            return ThreadTelemetry.sample(port: port)?.cpuNs ?? 0
         }
     }
 
@@ -595,16 +587,9 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         defer { unsafe buf.deallocate() }
         for i in 1...max(1, config.backgroundWorkers) where i <= config.backgroundWorkers {
             let port = unsafe state.shared(i).pointee.machThread.load(ordering: .relaxed)
-            var info = thread_identifier_info()
-            var count = mach_msg_type_number_t(MemoryLayout<thread_identifier_info>.size / MemoryLayout<integer_t>.size)
-            let kr = withUnsafeMutablePointer(to: &info) {
-                unsafe $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                    unsafe thread_info(port, thread_flavor_t(THREAD_IDENTIFIER_INFO), $0, &count)
-                }
-            }
-            guard port != 0, kr == KERN_SUCCESS else { ok = false; continue }
-            unsafe memset(buf, 0, bytes)
-            let r = unsafe threadCountsInfo(getpid(), 34, info.thread_id, buf, Int32(bytes))
+            let id = ThreadTelemetry.threadID(port: port)
+            guard port != 0, let id else { ok = false; continue }
+            let r = unsafe ThreadTelemetry.counts(threadID: id, into: buf, bytes: bytes)
             guard r > 8 else { ok = false; continue }
             for k in 0..<min(levels, (Int(r) - 8) / (recWords * 8)) {
                 let w = unsafe buf.advanced(by: 8 + k * recWords * 8).assumingMemoryBound(to: UInt64.self)
@@ -680,7 +665,3 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     }
 }
 
-/// `proc_pidinfo` by its symbol: libproc.h is not in the iOS SDK (the
-/// shells' telemetry declares it the same way).
-@_silgen_name("proc_pidinfo")
-private func threadCountsInfo(_ pid: Int32, _ flavor: Int32, _ arg: UInt64, _ buffer: UnsafeMutableRawPointer?, _ size: Int32) -> Int32

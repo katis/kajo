@@ -630,7 +630,7 @@ private func youngRootAtSnapshot(scan: Bool) throws -> UInt64 {
 @Test func aParkedVMDoesNotWakeItsYoungCollector() throws {
     let rt = try Runtime(youngSrc, background: 2, configure: { $0.young.mode = .offload })
     #expect(rt.vm.youngMode == .offload)
-    #expect(eventually { rt.vm.youngCollectorQoS != QOS_CLASS_UNSPECIFIED })
+    #expect(eventually { rt.vm.youngCollectorQoS != .unspecified })
     usleep(100_000)
     let cpu0 = rt.vm.youngCollectorCPUNanoseconds, w0 = rt.vm.youngCounters.collectorWakeups
     let m0 = rt.vm.markerCPUNanoseconds, mw0 = rt.marking.markerWaits
@@ -641,7 +641,7 @@ private func youngRootAtSnapshot(scan: Bool) throws -> UInt64 {
           + "collector QoS \(rt.vm.youngCollectorQoS.rawValue)")
     #expect(cpu == 0 && wakes == 0)
     #expect(mcpu < 1_000_000 && mwakes == 0)
-    #expect(rt.vm.youngCollectorQoS == QOS_CLASS_USER_INITIATED)
+    #expect(rt.vm.youngCollectorQoS == .userInitiated)
     rt.stop()
 }
 

@@ -151,9 +151,9 @@ private func takeQueuedLocked(_ y: YoungPointer) -> Int? {
 func youngCollectorLoop(_ vm: VMPointer, _ y: YoungPointer) {
     let c = unsafe y.pointee.collectorWorker
     unsafe y.pointee.collectorMachThread.pointee.store(ThisThread.port(), ordering: .relaxed)
-    unsafe vm.shared(c.pointee.index).pointee.qos.store(qos_class_self().rawValue, ordering: .relaxed)
+    unsafe vm.shared(c.pointee.index).pointee.qos.store(ThreadPriority.currentRaw(), ordering: .relaxed)
     unsafe vm.pointee.safepointLock.lock()
-    unsafe y.pointee.log.pointee.collectorQoS = qos_class_self().rawValue
+    unsafe y.pointee.log.pointee.collectorQoS = ThreadPriority.currentRaw()
     while true {
         if unsafe y.pointee.queue.pointee.count == 0 {
             if unsafe y.pointee.shutdown.pointee.load(ordering: .relaxed) { break }
@@ -163,12 +163,12 @@ func youngCollectorLoop(_ vm: VMPointer, _ y: YoungPointer) {
         }
         unsafe vm.pointee.safepointLock.unlock()
         unsafe enterVM(vm, c)
-        let cpu0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let cpu0 = Clock.threadCPUNs()
         unsafe vm.pointee.safepointLock.lock()
         unsafe drainQueueLocked(vm, y, c)
         unsafe vm.pointee.safepointLock.unlock()
         unsafe afterYoungCollection(vm, y, c)
-        let dt = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpu0
+        let dt = Clock.threadCPUNs() &- cpu0
         unsafe leaveVM(vm, c)
         unsafe vm.pointee.safepointLock.lock()
         unsafe y.pointee.log.pointee.collectorCpuNs &+= dt

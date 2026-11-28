@@ -267,6 +267,6 @@ func kernelsOnEightWorkersMatchTheirModels(_ name: String) throws {
 @Test func backgroundWorkersRunAtUserInitiatedQoS() throws {
     let rt = try Runtime("", background: 3)
     #expect(eventually { rt.vm.idleWorkerCount == 3 })
-    for i in 1...3 { #expect(rt.vm.workerQoS(i) == QOS_CLASS_USER_INITIATED) }
+    for i in 1...3 { #expect(rt.vm.workerQoS(i) == .userInitiated) }
     rt.stop()
 }

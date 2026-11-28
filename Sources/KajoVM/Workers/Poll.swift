@@ -132,9 +132,9 @@ private func perturbSlow(_ vm: VMPointer, _ w: WorkerPointer, _ p: Perturbation)
     if Double(x >> 11) / Double(1 << 53) >= p.probability { return }
     unsafe vm.count(.perturbations)
     if x & 1 == 0 || p.maxSleepUs == 0 {
-        sched_yield()
+        Sleep.yield()
     } else {
-        usleep(UInt32(truncatingIfNeeded: (x >> 1) % UInt64(p.maxSleepUs)) + 1)
+        Sleep.microseconds(UInt32(truncatingIfNeeded: (x >> 1) % UInt64(p.maxSleepUs)) + 1)
     }
 }
 
@@ -143,5 +143,5 @@ private func perturbSlow(_ vm: VMPointer, _ w: WorkerPointer, _ p: Perturbation)
 func perturbWindow(_ vm: VMPointer, _ w: WorkerPointer) {
     guard let p = unsafe vm.pointee.config.perturb else { return }
     let x = unsafe nextRandom(w)
-    usleep(UInt32(truncatingIfNeeded: x % UInt64(max(p.maxSleepUs, 1))) + 1)
+    Sleep.microseconds(UInt32(truncatingIfNeeded: x % UInt64(max(p.maxSleepUs, 1))) + 1)
 }

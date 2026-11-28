@@ -129,7 +129,7 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
     let v = unsafe n.survivors(k)
     let h = unsafe y.handshake(k)
     let work = unsafe y.work(c.pointee.index)
-    let cpu0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    let cpu0 = Clock.threadCPUNs()
     var st = unsafe y.pointee.inFlight[k]
     st.startNs = nanoseconds()
     st.collector = unsafe c.pointee.index
@@ -231,7 +231,7 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
     let t6 = nanoseconds()
     st.epochWaitNs = t6 &- t5
     st.totalNs = t6 &- st.startNs
-    st.cpuNs = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpu0
+    st.cpuNs = Clock.threadCPUNs() &- cpu0
     st.copiedObjects = unsafe col.st.copiedObjects
     st.survivedObjects = unsafe col.st.survivedObjects
     st.survivedBytes = unsafe col.st.survivedBytes
@@ -290,7 +290,7 @@ func waitEpoch(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ s: UInt
         if unsafe roundsOpen(vm) { unsafe serviceRounds(vm, c) }
         unsafe epochAdvance(vm, c)
         spins &+= 1
-        if spins & 63 == 0 { usleep(20) } else { sched_yield() }
+        if spins & 63 == 0 { Sleep.microseconds(20) } else { Sleep.yield() }
     }
 }
 
@@ -466,7 +466,7 @@ struct CollectionTally {
                 var spins = 0
                 while unsafe isHazarded(vm, o) {
                     spins &+= 1
-                    if spins & 63 == 0 { sched_yield() }
+                    if spins & 63 == 0 { Sleep.yield() }
                 }
                 unsafe work.pointee.inCopy = true
                 continue

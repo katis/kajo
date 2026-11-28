@@ -345,7 +345,7 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
             }
         }
         spins &+= 1
-        if spins & 63 == 0 { sched_yield() }
+        if spins & 63 == 0 { Sleep.yield() }
     }
     unsafe n.pointee.idle.pointee.wrappingSubtract(1, ordering: .sequentiallyConsistent)
     let ce = nanoseconds()

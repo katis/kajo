@@ -65,7 +65,7 @@ func kernelPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         let w = unsafe workerOf(m.state)
         var json = Array("{\"v\":1,\"kind\":".utf8)
         appendJSONString(&json, Array(kind.utf8))
-        json += Array(",\"ts\":\(clock_gettime_nsec_np(CLOCK_REALTIME) / 1000)".utf8)
+        json += Array(",\"ts\":\(Clock.wallNs() / 1000)".utf8)
         let current = unsafe w.pointee.current
         if current != .none, current.isObject, !om.isBytes(current), om.count(of: current) > UInt64(ProcessLayout.id) {
             let id = om.load(current, ProcessLayout.id)

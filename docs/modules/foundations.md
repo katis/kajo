@@ -477,3 +477,52 @@ suite through `scripts/test-bundles.sh` passes, 486, 3, 2, 178 and 39 tests
 part 1's commit and its disassembly compared with the tested build's:
 identical, 0 changed functions (`fndiff-replay-vs-tested.txt`), because the
 working tree had part 3's edits by then.
+
+### Part 3: clock, priority, sleep, telemetry
+
+`Platform/Clock.swift`: `ticks()`, `nanoseconds()`, the timebase and its
+conversions (moved whole from `Workers/Worker.swift`), and `Clock.uptimeNs`,
+`threadCPUNs`, `wallNs`, each `@_transparent` over
+`clock_gettime_nsec_np` with its clock. `Platform/Sleep.swift`:
+`Sleep.microseconds` and `Sleep.yield`. `Platform/Priority.swift` (part 2's
+file) is used now: the stopper's raise, the marker's own QoS, the
+allocation stall's override of the marker thread, the QoS the threads
+store for the logs. `Platform/Telemetry.swift`: `ThreadTelemetry.sample`
+(CPU time, priorities, run state by port), `threadID`, `counts` (the
+private `proc_pidinfo` flavor), and `CoreTime` and `thermalStateNow`
+moved whole from `Marking/FinalMarkRecord.swift`, which imports nothing
+now; the two `@_silgen_name("proc_pidinfo")` declarations are one, in
+this file. Thirty-one clock reads, eleven sleeps, eight yields, seven QoS
+reads by `scripts/convert.py clock`; the five `thread_info` blocks, the
+override and the QoS sites by hand. `VM.workerQoS(_:)` and
+`VM.youngCollectorQoS` answer a `ThreadPriority` (starting position 4):
+two tests changed only the constants they compare with
+(`QOS_CLASS_USER_INITIATED` to `.userInitiated`, `QOS_CLASS_UNSPECIFIED`
+to `.unspecified`; `SafepointTests.swift`, `YoungCollectionTests.swift`).
+
+The disassembly against the start's (`part3/fndiff-path.txt`): **one checked
+function differs, `markerPoll`**, through `applyWantedQoS` inlined into it.
+The start chose between the two QoS constants with two `csel`s (Darwin's
+constants reach the optimizer as opaque values); with `ThreadPriority`'s
+constants known, the optimizer threads the `want` test into two branches,
+each with its constant and counter offset (36 instructions either way, one
+fewer on the path taken). It is the marker thread's poll, not a mutator's
+path; nothing it reads or orders changed. Making the constants computed
+`@_transparent` properties, as Darwin's are imported, did not change it
+(`part3-staticlet/` is the first build, with stored constants). Of the
+rest, 42 changed (the part 2 list, `stallForCollector` with the override
+through the type, `markerLoop` with `applyWantedQoS`, `CoreTime.now` and
+the instructions counters in their new file), 91 added, 3 removed:
+`CoreTime.now` moved to `Telemetry.o`, `qos_class_t`'s metadata accessor
+is no longer needed, and `Worker.make` is not gone: with the clock moved
+out of `Worker.swift` it sits at offset 0 of its object, where objdump
+names the section's first label (`ltmp0`) instead of the function, so the
+script cannot pair it. `just
+arc-check` passes; `just ios-check` 0 warnings, 0 errors; the whole suite
+passes, 486, 3, 2, 178 and 39 tests (`part3/tests.out`). The first run, on
+the stored constants (`part3-staticlet/tests.out`), failed one test that is
+not this module's and is known thin,
+`ToolsTests.aClassDefinedIntoATagFromTheBrowserMovesWithItsTag`
+("tagProbeRemoved never held ... ClassDefinitionError: the Process 37
+holds ToolsTagProbe on its stack (DevSession>>[])"); it passed in the run
+above.
