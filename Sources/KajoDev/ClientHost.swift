@@ -585,19 +585,20 @@ func clientError(_ message: String) -> JSONValue {
 /// One client socket: connected on its own thread, written in order on a
 /// serial queue (lines sent before the session opened wait for it, so the
 /// session's request is always the first), read by the same thread until
-/// the end, which also closes the descriptor (after the queued writes).
+/// the end, which also closes the descriptor (after the queued writes). The
+/// descriptor module: the number is the `Descriptor`'s, closed once by it.
 final class ClientConnection: @unchecked Sendable {
     let id: Int
     let address: TargetAddress
     let project: String?
     private let lock = NSLock()
-    private var fd: Int32 = -1  // under lock
+    private var descriptor: Descriptor?  // under lock: set once, when connected
     private var ready = false  // under lock: session.open was queued
     private var held: [[UInt8]] = []  // under lock: lines sent before that
-    private var closed = false  // under lock
-    private var descriptorClosed = false  // under lock
-    /// Write blocks that ran after the descriptor was closed (must stay 0;
-    /// the review fixes, part 2, item 18: the client side of item 5).
+    private var closed = false  // under lock: close() or release() was called (no write is queued after it)
+    /// Write blocks the descriptor refused because they ran after its close
+    /// (must stay 0; the review fixes, part 2, item 18: the client side of
+    /// item 5).
     private(set) var lateWrites = 0  // under lock
     private let queue: DispatchQueue
 
@@ -616,15 +617,15 @@ final class ClientConnection: @unchecked Sendable {
 
     /// nil, or why not (resolving a name and connecting: `openStream`).
     func connect() -> String? {
-        let s: Int32
-        do { s = try openStream(address) } catch { return "\(error)" }
+        let s: Descriptor
+        do { s = try openStream(address, label: "client-host.connection") } catch { return "\(error)" }
         lock.lock()
         if closed {
             lock.unlock()
-            Darwin.close(s)
+            s.close()
             return "closed before it connected"
         }
-        fd = s
+        descriptor = s
         lock.unlock()
         return nil
     }
@@ -639,8 +640,8 @@ final class ClientConnection: @unchecked Sendable {
         // The review fixes (item 5, primitives.F3): enqueued under the lock
         // `release` takes to retire the descriptor, so no write is queued
         // behind its close.
-        if closed || fd < 0 { return }
-        for l in [sessionLine] + waiting { write(fd, l) }
+        guard !closed, let d = descriptor else { return }
+        for l in [sessionLine] + waiting { write(d, l) }
     }
 
     /// Queue one line (a newline is added). False when closed.
@@ -657,26 +658,19 @@ final class ClientConnection: @unchecked Sendable {
         }
         // Enqueued under the lock (item 5): `release` retires the
         // descriptor under it and drains the queue before closing.
-        if fd >= 0 { write(fd, line) }
+        if let d = descriptor { write(d, line) }
         lock.unlock()
         return true
     }
 
-    private func write(_ f: Int32, _ line: [UInt8]) {
+    private func write(_ d: Descriptor, _ line: [UInt8]) {
         queue.async { [self] in
-            lock.lock()
-            let late = descriptorClosed
-            if late { lateWrites += 1 }
-            lock.unlock()
-            if late { return }
             var bytes = line
             bytes.append(10)
-            var off = 0
-            while off < bytes.count {
-                let n = bytes.withUnsafeBytes { unsafe Darwin.write(f, $0.baseAddress! + off, bytes.count - off) }
-                if n < 0 && errno == EINTR { continue }
-                if n <= 0 { break }
-                off += n
+            if case .refused = d.write(bytes) {
+                lock.lock()
+                lateWrites += 1
+                lock.unlock()
             }
         }
     }
@@ -685,16 +679,18 @@ final class ClientConnection: @unchecked Sendable {
     /// past `limit` (whose bytes are dropped).
     func readLines(limit: Int, _ each: ([UInt8], Bool) -> Void) {
         lock.lock()
-        let f = fd
+        let d = descriptor
         lock.unlock()
-        guard f >= 0 else { return }
+        guard let d else { return }
+        _ = d.whileHeld { readLines(d, limit: limit, each) }
+    }
+
+    private func readLines(_ d: Descriptor, limit: Int, _ each: ([UInt8], Bool) -> Void) {
         var buffer: [UInt8] = []
         var chunk = [UInt8](repeating: 0, count: 65536)
         var discarding = false
         while true {
-            let n = unsafe read(f, &chunk, chunk.count)
-            if n < 0 && errno == EINTR { continue }
-            if n <= 0 { break }
+            guard case .bytes(let n) = d.read(into: &chunk) else { break }
             var start = 0
             for i in 0..<n where chunk[i] == 10 {
                 buffer += chunk[start..<i]
@@ -719,17 +715,19 @@ final class ClientConnection: @unchecked Sendable {
     /// died would (writes fail, the reader sees the end).
     func drop() {
         lock.lock()
-        defer { lock.unlock() }
-        // Under the lock: `release` cannot close the number meanwhile.
-        if fd >= 0 { shutdown(fd, SHUT_RDWR) }
+        let d = descriptor
+        lock.unlock()
+        // A shutdown after `release` closed it is the descriptor's refusal.
+        d?.shutdown()
     }
 
     /// Any thread: end the connection (the reader sees the end).
     func close() {
         lock.lock()
-        defer { lock.unlock() }
         closed = true
-        if fd >= 0 { shutdown(fd, SHUT_RDWR) }
+        let d = descriptor
+        lock.unlock()
+        d?.shutdown()
     }
 
     /// The connection's own thread, after reading ended: the descriptor is
@@ -738,16 +736,12 @@ final class ClientConnection: @unchecked Sendable {
     func release() {
         lock.lock()
         closed = true
-        let f = fd
-        if f >= 0 { shutdown(f, SHUT_RDWR) }
-        fd = -1
+        let d = descriptor
         lock.unlock()
-        // Every write was enqueued under the lock while `fd` was set, so
-        // all of them are ahead of this; none can follow it.
+        d?.shutdown()
+        // Every write was enqueued under the lock while `closed` was false,
+        // so all of them are ahead of this; none can follow it.
         queue.sync {}
-        if f >= 0 { Darwin.close(f) }
-        lock.lock()
-        descriptorClosed = true
-        lock.unlock()
+        d?.close()
     }
 }

@@ -14,7 +14,9 @@ public struct ProtocolError: Error, CustomStringConvertible, Sendable {
 }
 
 public final class ProtocolClient: @unchecked Sendable {
-    private let fd: Int32
+    /// The connection (the descriptor module: closed once by the
+    /// `Descriptor`, when `close()` was asked and the reader's hold ended).
+    private let descriptor: Descriptor
     private let lock = NSLock()
     private let changed = NSCondition()
     private var replies: [String: JSONValue] = [:]  // under changed
@@ -29,17 +31,10 @@ public final class ProtocolClient: @unchecked Sendable {
     private var closed = false  // under changed
     private var closing = false  // under changed: close() was called
     private var nextId = 1  // under lock
-    private var fdClosed = false  // under lock: close() was asked
-    private var readerEnded = false  // under lock
-    private var descriptorClosed = false  // under lock
     /// How many times the descriptor was closed (always 0 or 1; the
-    /// review fixes, part 2, item 13: a test reads it).
-    var descriptorCloses: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return closesOfDescriptor
-    }
-    private var closesOfDescriptor = 0  // under lock
+    /// review fixes, part 2, item 13: a test reads it; since the
+    /// descriptor module the type's own count).
+    var descriptorCloses: Int { descriptor.closeCount }
     /// Replies received and not yet taken by a waiting request (the third
     /// review's small fixes, item 7: a test reads it).
     var pendingReplyCount: Int {
@@ -83,7 +78,7 @@ public final class ProtocolClient: @unchecked Sendable {
 
     public init(address: TargetAddress, timeout: Double = 10, lineLimit: Int = 64 << 20) throws {
         self.lineLimit = lineLimit
-        fd = try openStream(address, timeout: timeout)
+        descriptor = try openStream(address, timeout: timeout, label: "client")
         let t = Thread { [self] in readLoop() }
         t.name = "kajo-client"
         reader = t
@@ -95,10 +90,19 @@ public final class ProtocolClient: @unchecked Sendable {
     /// The reader: lines bounded by `lineLimit` (a longer one is discarded
     /// to its end and counted, and the requests waiting are answered with
     /// an error rather than left to their timeout: the review fixes, part
-    /// 2, item 13). It owns the descriptor's end: whichever of it and
-    /// `close` comes second closes it, once, so the descriptor is never
-    /// closed under a `read` and never read after it is closed.
+    /// 2, item 13). It holds the descriptor for its whole loop: whichever
+    /// of it and `close` comes second closes it (the `Descriptor`, once),
+    /// so the descriptor is never closed under a `read` and never read
+    /// after it is closed.
     private func readLoop() {
+        _ = descriptor.whileHeld { readLines() }
+        changed.lock()
+        closed = true
+        changed.broadcast()
+        changed.unlock()
+    }
+
+    private func readLines() {
         var buffer: [UInt8] = []
         var discarding = false
         var chunk = [UInt8](repeating: 0, count: 65536)
@@ -110,9 +114,7 @@ public final class ProtocolClient: @unchecked Sendable {
             changed.unlock()
         }
         while true {
-            let n = unsafe read(fd, &chunk, chunk.count)
-            if n < 0 && errno == EINTR { continue }
-            if n <= 0 { break }
+            guard case .bytes(let n) = descriptor.read(into: &chunk) else { break }
             var start = 0
             for i in 0..<n where chunk[i] == 10 {
                 if discarding {
@@ -136,24 +138,6 @@ public final class ProtocolClient: @unchecked Sendable {
                 }
             }
         }
-        changed.lock()
-        closed = true
-        changed.broadcast()
-        changed.unlock()
-        lock.lock()
-        readerEnded = true
-        let closeNow = fdClosed
-        lock.unlock()
-        if closeNow { closeDescriptor() }
-    }
-
-    private func closeDescriptor() {
-        lock.lock()
-        defer { lock.unlock() }
-        if descriptorClosed { return }
-        descriptorClosed = true
-        closesOfDescriptor += 1
-        if fd >= 0 { Darwin.close(fd) }
     }
 
     private func receive(_ v: JSONValue) {
@@ -236,16 +220,10 @@ public final class ProtocolClient: @unchecked Sendable {
     public func write(_ line: [UInt8]) throws {
         var bytes = line
         bytes.append(10)
+        // Under the lock: one line at a time, never interleaved.
         lock.lock()
         defer { lock.unlock() }
-        if fdClosed { throw ProtocolError("write: the connection is closed") }
-        var off = 0
-        while off < bytes.count {
-            let n = bytes.withUnsafeBytes { unsafe Darwin.write(fd, $0.baseAddress! + off, bytes.count - off) }
-            if n < 0 && errno == EINTR { continue }
-            if n <= 0 { throw ProtocolError("write: the connection is closed") }
-            off += n
-        }
+        guard case .written = descriptor.write(bytes) else { throw ProtocolError("write: the connection is closed") }
     }
 
     /// How many events arrived so far (a mark for `events(since:)`).
@@ -285,28 +263,18 @@ public final class ProtocolClient: @unchecked Sendable {
     }
 
     public func close() {
-        // Once: `deinit` calls this again, and a descriptor shut down or
-        // closed twice may by then be someone else's (module 9d found a
-        // Bonjour resolver's socket closed under it by a client's deinit).
-        lock.lock()
-        if fdClosed {
-            lock.unlock()
-            return
-        }
-        fdClosed = true
-        lock.unlock()
         changed.lock()
         closing = true
         changed.unlock()
-        // The shutdown makes the reader's `read` return; the descriptor is
-        // closed by whichever of the reader and this ends second (the
-        // review fixes, part 2, item 13: it was closed after a 1 s wait
-        // whether or not the reader had ended, so a reader still in a long
-        // parse or an event callback read a closed, possibly reused one).
-        shutdown(fd, SHUT_RDWR)
-        lock.lock()
-        let ended = readerEnded
-        lock.unlock()
-        if ended { closeDescriptor() }
+        // Once: `deinit` calls this again, and a descriptor shut down or
+        // closed twice may by then be someone else's (module 9d found a
+        // Bonjour resolver's socket closed under it by a client's deinit);
+        // the `Descriptor`'s close is idempotent. Its shutdown makes the
+        // reader's `read` return; the number is closed by whichever of the
+        // reader's hold and this ends second (the review fixes, part 2,
+        // item 13: it was closed after a 1 s wait whether or not the reader
+        // had ended, so a reader still in a long parse or an event callback
+        // read a closed, possibly reused one).
+        descriptor.close()
     }
 }

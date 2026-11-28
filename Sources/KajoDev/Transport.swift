@@ -122,53 +122,44 @@ func configureStream(_ d: Descriptor, tcp: Bool) {
     d.setOption(IPPROTO_TCP, TCP_KEEPCNT, 3)
 }
 
-func configureStream(_ fd: Int32, tcp: Bool) {
-    var one: Int32 = 1
-    let size = socklen_t(MemoryLayout<Int32>.size)
-    unsafe setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, size)
-    guard tcp else { return }
-    unsafe setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, size)
-    unsafe setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, size)
-    var idle: Int32 = 10, interval: Int32 = 5, count: Int32 = 3
-    unsafe setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, size)
-    unsafe setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, size)
-    unsafe setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, size)
-}
 
 /// A connected stream to `address`, on the calling thread: a Bonjour name
 /// is resolved first (its TXT record must name protocol 1), a host name
 /// through the resolver, each of its addresses tried with `timeout`
-/// seconds to connect. Throws why not.
-public func openStream(_ address: TargetAddress, timeout: Double = 10) throws -> Int32 {
+/// seconds to connect. Throws why not. The stream is a `Descriptor`
+/// labelled `label` (the descriptor module: its number is never the
+/// caller's).
+public func openStream(_ address: TargetAddress, timeout: Double = 10, label: String = "client") throws -> Descriptor {
     switch address {
     case .unix(let path):
-        let s = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard s >= 0 else { throw ProtocolError("socket: \(errnoText())") }
+        guard let s = Descriptor.socket(AF_UNIX, SOCK_STREAM, label: label) else { throw ProtocolError("socket: \(errnoText())") }
         configureStream(s, tcp: false)
         var addr = ProtocolServer.address(path)
-        let r = withUnsafePointer(to: &addr) {
-            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe Darwin.connect(s, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
+        let (r, e) = s.withNumber("connect") { n in
+            let r = withUnsafePointer(to: &addr) {
+                unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe Darwin.connect(n, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            return (r, r == 0 ? 0 : errno)
+        } ?? (Int32(-1), EBADF)
         if r != 0 {
-            let e = errnoText()
-            Darwin.close(s)
-            throw ProtocolError("connect \(path): \(e)")
+            s.close()
+            throw ProtocolError("connect \(path): \(unsafe String(cString: strerror(e)))")
         }
         return s
     case .tcp(let host, let port):
-        return try connectTCP(host: host, port: port, timeout: timeout)
+        return try connectTCP(host: host, port: port, timeout: timeout, label: label)
     case .bonjour(let name):
         let r = try BonjourResolver.resolve(name, timeout: timeout)
         if let v = r.txt.first(where: { $0.0 == "protocol" })?.1, v != "1" {
             throw ProtocolError("\(name) speaks protocol \(v), not 1")
         }
-        return try connectTCP(host: r.host, port: r.port, timeout: timeout)
+        return try connectTCP(host: r.host, port: r.port, timeout: timeout, label: label)
     }
 }
 
 /// Every address the resolver gives for `host`, in its order, until one
 /// connects within `timeout` (non-blocking connect and a poll).
-func connectTCP(host: String, port: Int, timeout: Double) throws -> Int32 {
+func connectTCP(host: String, port: Int, timeout: Double, label: String = "client") throws -> Descriptor {
     var hints = unsafe addrinfo()
     unsafe hints.ai_socktype = SOCK_STREAM
     unsafe hints.ai_family = AF_UNSPEC
@@ -184,31 +175,38 @@ func connectTCP(host: String, port: Int, timeout: Double) throws -> Int32 {
     let ms = Int32(max(0.1, min(timeout, 60)) * 1000)
     while let ai = unsafe next {
         unsafe next = unsafe ai.pointee.ai_next
-        let s = unsafe socket(ai.pointee.ai_family, ai.pointee.ai_socktype, ai.pointee.ai_protocol)
-        if s < 0 { why = "socket: \(errnoText())"; continue }
-        let flags = fcntl(s, F_GETFL)
-        _ = fcntl(s, F_SETFL, flags | O_NONBLOCK)
-        var r = unsafe Darwin.connect(s, ai.pointee.ai_addr, ai.pointee.ai_addrlen)
-        if r != 0 && errno == EINPROGRESS {
-            var p = pollfd(fd: s, events: Int16(POLLOUT), revents: 0)
-            if unsafe poll(&p, 1, ms) == 1 {
-                var err: Int32 = 0
-                var len = socklen_t(MemoryLayout<Int32>.size)
-                unsafe getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len)
+        guard let s = unsafe Descriptor.socket(ai.pointee.ai_family, ai.pointee.ai_socktype, ai.pointee.ai_protocol, label: label) else {
+            why = "socket: \(errnoText())"
+            continue
+        }
+        let flags = s.withNumber("fcntl") { fcntl($0, F_GETFL) } ?? 0
+        _ = s.withNumber("fcntl") { fcntl($0, F_SETFL, flags | O_NONBLOCK) }
+        var (r, e) = s.withNumber("connect") { n in
+            let r = unsafe Darwin.connect(n, ai.pointee.ai_addr, ai.pointee.ai_addrlen)
+            return (r, r == 0 ? 0 : errno)
+        } ?? (Int32(-1), EBADF)
+        if r != 0 && e == EINPROGRESS {
+            if s.waitWritable(ms: ms) == true {
+                let err = s.withNumber("getsockopt") { n -> Int32 in
+                    var err: Int32 = 0
+                    var len = socklen_t(MemoryLayout<Int32>.size)
+                    unsafe getsockopt(n, SOL_SOCKET, SO_ERROR, &err, &len)
+                    return err
+                } ?? EBADF
                 r = err == 0 ? 0 : -1
                 if err != 0 { why = "connect \(host):\(port): \(unsafe String(cString: strerror(err)))" }
             } else {
                 why = "connect \(host):\(port): no answer within \(ms) ms"
             }
         } else if r != 0 {
-            why = "connect \(host):\(port): \(errnoText())"
+            why = "connect \(host):\(port): \(unsafe String(cString: strerror(e)))"
         }
         if r == 0 {
-            _ = fcntl(s, F_SETFL, flags)
+            _ = s.withNumber("fcntl") { fcntl($0, F_SETFL, flags) }
             configureStream(s, tcp: true)
             return s
         }
-        Darwin.close(s)
+        s.close()
     }
     throw ProtocolError(why)
 }
