@@ -1,0 +1,313 @@
+# The core's foundations in one place
+
+## Status
+
+Briefed 2026-11-28 by the main session. Not built. The owner, 2026-11-28,
+after the Rust review (`docs/decisions/59-rust-review.md`): "You can
+implement those." This module is the report's items 2, 4 and 6, taken
+together because each changes files under the core directories and one
+core-tier run can carry the three.
+
+Tier: core. The core tier takes about 3.2 hours and uses the devices; it
+does not start on a Sunday after 21:00.
+
+## What it is
+
+Three changes to what the core stands on. None changes what the core does.
+
+A. **A platform module.** Every call the core makes to the operating
+   system goes through `Sources/KajoVM/Platform/`. No other file of the
+   core imports Darwin. There is one implementation, for Darwin. The
+   module's interface is what a second system would have to implement; no
+   code for another system is written here, because nothing on this
+   machine could compile or run it yet (the Linux build is a later
+   module).
+
+B. **One rule for atomics on heap words.** The core reads and writes heap
+   words atomically through `Atomic<UInt64>` bound onto raw memory, at 18
+   sites in six files. The same words are also written as plain integers
+   when the world is stopped. No Swift document says the mix is allowed,
+   and nothing in the gates would notice if a toolchain compiled it
+   differently. This part puts every such access in one file, writes the
+   rule down there, and adds a gate on the instructions the accessors
+   compile to.
+
+C. **A lock that hands out its state.** A lock type that owns a pointer to
+   the state it guards and gives the state only to a closure that runs
+   with the lock held. It is tried on one cold lock and measured.
+   Spreading it to the other locks is not this module; the rule for
+   "spread it or not" is written before the numbers.
+
+## What is known
+
+Counted by the main session on 2024f93 with `grep`; check each count
+before building on it.
+
+Calls in `Sources/KajoVM`, by name: `pthread_mutex_unlock` 134,
+`pthread_mutex_lock` 120, `pthread_mutex_trylock` 2;
+`clock_gettime_nsec_np` 32; `pthread_cond_broadcast` 20,
+`pthread_cond_wait` 10, `pthread_cond_signal` 5,
+`pthread_cond_timedwait_relative_np` 1; `usleep` 11; `sched_yield` 8;
+`qos_class_self` 9, `pthread_set_qos_class_self_np` 3,
+`pthread_attr_set_qos_class_np` 3, `pthread_override_qos_class_start_np`
+and `_end_np` 1 each; `pthread_create` and `pthread_join` 3 each;
+`thread_info` 6; `proc_pidinfo` 2; `mmap` 3, `munmap` 5, `madvise` 1,
+`vm_map` 1, `mach_make_memory_entry_64` 1; `os_unfair_lock_lock` and
+`_unlock` 1 each (the pool lock, wrapped as `lockPools`); `dlopen`,
+`dlsym`, `getsectiondata`, `_dyld_get_image_header` 1 each; `CC_SHA256` 1;
+file calls (`open` 3, `close` 6, `read` 4, `write` 6, `stat` 2, `lstat` 2,
+`rename`, `unlink` 2, `realpath`).
+
+68 files import Darwin; MachO, CommonCrypto and Dispatch one file each;
+Foundation 8.
+
+Files with the most calls: `YoungCollection/Owner.swift` 45,
+`Workers/VM.swift` 42, `Workers/Safepoint.swift` 36, `Marking/Marker.swift`
+35, `Shell/ShellBridge.swift` 28, `ObjectMemory/VirtualMemory.swift` 28,
+`Marking/Pacing.swift` 28.
+
+Wrappers that exist: `nanoseconds()` (`Workers/Worker.swift:149`),
+`lockCounted`, `makeMutex`, `makeCond`, `freeMutex`
+(`Workers/VMState.swift:462` to 486), `lockPools`.
+
+Locks: 10 pthread mutexes and 6 conditions, held as pointers in `VMState`,
+`YoungState`, `NurseryState` and `MarkingShared`. Sites by name:
+`errorsLock` 7 in 3 files, `hostLock` 7 in 2, `packetLock` 10 in 2,
+`samplerLock` 11 in 3, `internLock` 17 in 4, `waitsLock` 25 in 4,
+`pendingLock` 28 in 7.
+
+Atomics on raw memory: `assumingMemoryBound(to: Atomic<` at 18 sites, 13
+in `ObjectMemory/ObjectMemory.swift`; the other five are
+`YoungCollection/Mutator.swift:118`, `YoungCollection/Rounds.swift:21`,
+`ObjectMemory/Allocation.swift:143`, `ObjectMemory/OldMap.swift:108` (a
+`UInt8`) and `Nursery/Scavenge.swift:386`. The same memory is written
+without atomics by `storeBytes` (`setStateWord`, `setHeaderWord`), "with
+the world stopped only".
+
+`scripts/check-hot-path-arc.sh` (`just arc-check`) already asserts one
+jump table in `interpret` and an `stlr` directly followed by an `ldar`
+(the post-store check).
+
+`scripts/check-tier.sh` names the core directories on its lines 20 and 60;
+`Sources/KajoVM/Platform` is not among them.
+
+A module that touched the dispatch loop's neighbours has cost speed before
+through register allocation alone (`docs/decisions/20-interpreter-speed.md`,
+`42-fused-sends.md`, `52-review-3-small-fixes-part-2.md`).
+
+## Starting positions
+
+Each is a candidate. Say where one was wrong.
+
+1. The wrappers are `@_transparent` or `@inline(__always)` functions and
+   small structs over the same pointers the code holds today. `interpret`
+   and every function `just arc-check` covers stay identical instruction
+   for instruction. Where one does not, the difference is listed and
+   explained before the next part starts.
+2. The platform module's parts: **Locks** (mutex, condition, the counted
+   lock, the pool lock); **Threads** (create with a priority and a stack
+   size, join, self, ids); **Clock** (uptime in nanoseconds, a thread's
+   CPU time, cycles and instructions); **Priority** (the QoS classes as an
+   enum with a name for the logs; self, set, override start and end);
+   **Memory** (`VirtualMemory.swift` moves here whole: reserve, commit,
+   the double mapping, advise); **Telemetry** (energy, thermal state, the
+   per-thread counters); **NativeLoading** (`dlopen`, `dlsym`, the
+   linked-in section); **Files** (what the file primitives and the
+   snapshot call); **Digest** (SHA-256); **Sleep** (`usleep`,
+   `sched_yield`).
+3. After the module, `import Darwin`, `import MachO` and `import
+   CommonCrypto` appear only under `Sources/KajoVM/Platform/`. A test that
+   reads the sources keeps it so, in the shape of
+   `ClosedShellCallsTests`' table test and the descriptor module's
+   `DescriptorRuleTests`. Foundation (8 files) and Dispatch (1 file) stay;
+   the doc lists what each file uses of them, because both exist on other
+   systems but not whole.
+4. A type the platform module hands out carries no Darwin type in its
+   public shape where a plain one does (a priority is the enum, a thread
+   is the module's own handle, a time is a `UInt64`). Where a Darwin type
+   must show (a `pthread_mutex_t` pointer inside the lock struct), it is
+   private to the module.
+5. `Sources/KajoVM/Platform` is a core directory for the tiers:
+   `check-tier.sh`, its test and the "Verification" section of `AGENTS.md`
+   say so. The agent changes the script and its test and hands the
+   sentence for `AGENTS.md` back; the main session edits `AGENTS.md`.
+6. Atomics. `Atomic<UInt64>` has `UInt64`'s size, stride and alignment (a
+   test asserts it). Its load, store and compare-exchange on an address
+   compile to `ldr`, `str`, `ldar`, `stlr`, and a `cas` or an
+   `ldaxr`/`stlxr` loop, with no call. The five outside sites go through
+   accessors beside the 13, so one file is the only one that says
+   `assumingMemoryBound(to: Atomic<`; a source test keeps it. The rule is
+   written at the accessors: which orderings each accessor uses and why,
+   and that a plain access to the same word happens only when no other
+   thread can reach it (name each such place: the stops, a block not yet
+   published). `just arc-check` asserts the instruction shapes of small
+   probe functions, on the PATH toolchain and on Xcode's.
+7. The other candidate for 6 is a C header with `static inline` functions
+   over `_Atomic(uint64_t)`, which C does define on memory used as plain
+   integers elsewhere (ADR 0001's escape hatch). Part 1 says what it would
+   compile to and what it would cost the build (a C target in the package;
+   the prebuilt frameworks have `DEFINES_MODULE: NO`). Recommended: stay
+   with Swift's `Atomic`, with the rule written and the gate added, unless
+   part 1 finds a call or a different instruction.
+8. The lock type: a small struct of two pointers, the platform mutex and
+   the separately allocated state (never the lock inside the struct it
+   guards), with `withLock { (inout State) in ... }` and a wait on a
+   condition that hands the state back in. Tried on `errorsLock` (7 sites
+   in 3 files) or `hostLock` (7 in 2). It is clean under ThreadSanitizer,
+   adds no retain or release, and its closure inlines (read the
+   disassembly of one site).
+9. Nothing in this module changes a protocol, a lock's scope, the order of
+   two operations, a wait or a bound. A wrapper that would have to (a
+   timed wait whose Darwin form has no plain equivalent) is listed and
+   left as it is behind the module's interface.
+
+## Parts
+
+1. **Measure only.** Nothing of the core changes in this part.
+   - The inventory as a table per file and per call, made by a script that
+     is kept, so that the same script counts again at the end.
+   - The disassembly of `interpret` and of every function `just arc-check`
+     names, saved as the baseline (the `-enable-testing` release build the
+     check uses), on the PATH toolchain and on Xcode's.
+   - The aligned A/B of the starting commit against itself
+     (`scripts/ab.sh`), for the spread of every kernel at 1 and 8 workers.
+     The bar's speed clause is written from this spread, in a file, before
+     any change (`rule.txt`, copied with its time).
+   - The atomics: the instructions each of the 18 sites compiles to today,
+     on both toolchains; the `MemoryLayout` facts; whether any site is a
+     call.
+   - The lock for C chosen, with its sites listed, and the rule for
+     "spread it later or not" written before any number.
+   - The `unsafe` count from a clean build.
+2. **Platform: locks, conditions, threads.** The largest part by sites.
+3. **Platform: clock, priority, sleep, telemetry.**
+4. **Platform: memory, native loading, files, digest.**
+   After each of 2 to 4: a commit, the disassembly diff against the
+   baseline, `just arc-check`, `just ios-check`, the VM tests once.
+5. **Atomics**: the accessors, the rule, the probe functions and the gate.
+6. **The lock type** on the one lock, with its test.
+7. **The source tests**, `check-tier.sh`'s list and its test, the counts
+   again, the gates.
+
+If the clock runs short, parts 5 and 6 are whole modules of their own and
+may be left out; say so and hand back parts 1 to 4 and 7 complete. A part
+is never left half done.
+
+## Tests
+
+- The import rule: a test reads every file under `Sources/KajoVM` and
+  fails on an `import Darwin`, `import MachO` or `import CommonCrypto`
+  outside `Platform/`, and on a Darwin call by name from the inventory's
+  list outside it. Its broken variant plants one.
+- The atomics rule: a test fails on `assumingMemoryBound(to: Atomic<`
+  outside the one file. A test asserts the `MemoryLayout` facts. The
+  probe functions' instruction shapes are asserted by `just arc-check`;
+  its broken variant is a probe whose expected shape is wrong, which must
+  fail the script.
+- The lock type: mutual exclusion under contention from several threads
+  (a count that must come out exact), a wait and a signal, and the same
+  under ThreadSanitizer with the twelve busy loops. Its broken variant
+  leaves the lock out of `withLock` and must fail the count or be a
+  sanitizer report (say which; a sanitizer-only variant is run by hand).
+- No existing test changes except for a renamed call. A test that must
+  change for another reason is listed with why.
+
+## The bar
+
+1. `interpret` and the functions `just arc-check` covers are identical
+   instruction for instruction to the baseline, or each difference is
+   listed with its cause. `just arc-check` passes on both toolchains.
+2. The aligned A/B against the starting commit is inside the
+   base-against-base spread of part 1 on every kernel at 1 and 8 workers,
+   under the rule written in part 1.
+3. No `import Darwin`, `import MachO` or `import CommonCrypto` outside
+   `Platform/`; the test fails on a planted one.
+4. One file names `assumingMemoryBound(to: Atomic<`; the rule is written
+   there; the gate fails on a wrong shape.
+5. `just ios-check` and `just apps` pass with 0 warnings.
+6. The `unsafe` count before and after, from clean builds, with the
+   difference explained.
+7. ThreadSanitizer: 0 reports, the lock type's test included.
+8. The core tier passes on the final code commit. The matrices' bar
+   columns (`shell-report.py --bar`) are read beside the last weekly
+   run's, every column.
+9. Each starting position is answered, right or wrong.
+
+## Rules of the house
+
+Lessons of `AGENTS.md` this module leans on. Read each before the part it
+governs.
+
+- "A slow path called from the interpreter loop must be one out-of-line
+  call with nothing of the current instruction live across it."
+- "A lock inside the struct it guards is a Swift exclusivity race to
+  ThreadSanitizer"; "that struct must hold pointers to separately
+  allocated sub-states, one per lock."
+- "Incremental builds hid 82 unmarked unsafe constructs": count from a
+  clean build.
+- "`just arc-check` depends on the toolchain": run the gates on the
+  toolchain first on PATH and say which.
+- "Placement decides single A/Bs even with the alignment flags": before
+  attributing a slowdown to code, diff the disassembly.
+- "For an A/B of two binaries, build both with the alignment flags."
+- "A rule's clause is no tighter than the measurement's own spread."
+- "Twenty-four instructions in the dispatch loop are enough to move its
+  registers."
+- "The tier's A/B table is read when every gate passed."
+- "The toolchains differ on which Darwin calls are unsafe": a line that
+  adds or moves a Darwin call is typechecked with `just ios-check` and
+  `just apps` before the long run.
+- "A check runs in the mode the product builds in."
+- "The compiler does not merge atomic loads."
+- "Inlining moves ARC": anything that allocates Swift objects stays out of
+  line from the paths the check covers.
+- "ThreadSanitizer does not intercept `vm_allocate`": reserve with `mmap`.
+- "`mach_vm.h` is unsupported in the iOS SDK."
+- "A QoS override is worth what the process's ceiling lets it be."
+- "A changed gate script is run once on its own before the gate run."
+- "A rule every member of a type must keep is kept by a test that reads
+  the source."
+- "A file's time is proof of order only until the file is edited."
+
+## Not in this module
+
+- Code for another system, or `#if os(...)` branches for one.
+- The seeded scheduler (the next module; it will build on the platform
+  module's thread and lock types, so their interface should leave room
+  for a second implementation chosen at a VM's start).
+- Any change of a protocol, a lock's scope, a wait or a bound.
+- Spreading the lock type beyond the one lock.
+- `KajoDev`'s, `KajoApp`'s and the shells' Darwin calls.
+- The models under `models/`.
+
+## Deliverables
+
+- `Sources/KajoVM/Platform/`, one file per part of starting position 2.
+- The atomics' accessors and rule in one file, the probes, the changed
+  `scripts/check-hot-path-arc.sh`.
+- The lock type and its use on one lock.
+- The source tests; `scripts/check-tier.sh` and `check-tier-test.sh` with
+  the new core directory.
+- `docs/modules/foundations.md`, a section "As built" at its end: the
+  inventory before and after, the disassembly diffs, the A/B tables, the
+  atomics' instruction table per toolchain, the lock type's numbers, what
+  a second system would have to implement (the platform module's
+  interface as a list, with the Darwin facility behind each entry and
+  whether a plain POSIX one exists), the sentence for `AGENTS.md`.
+- Work files in `~/kajo-scratch/foundations/`.
+
+## Open questions
+
+1. Swift's `Atomic` with a written rule and a gate, or a C header
+   (positions 6 and 7)? Recommended: Swift's `Atomic`, unless part 1 finds
+   a call or a wrong instruction.
+2. Which lock carries the lock type's trial? Recommended: `errorsLock`,
+   the coldest with the fewest sites.
+3. Do the file calls belong to the platform module or stay with the file
+   primitives? Recommended: the platform module, so the import rule has
+   no exemption.
+4. Is Foundation in the core something to remove before a port?
+   Recommended: no decision now; the doc counts what is used so the Linux
+   module can decide.
+5. Is the lock type spread to the other locks? Recommended: decided by the
+   rule written in part 1; the owner sees the numbers first.
