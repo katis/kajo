@@ -653,6 +653,7 @@ it can pass, each the owner's to decide (open question 8, below):
 | test | what Linux shows | counts |
 |---|---|---|
 | `DelayQueueTests.aDelayFiresWhileTheGlobalQueueIsFull` | a Delay's timer (`startDelay`, `DispatchQueue.global().asyncAfter`) never fires while every thread of Linux's global queue is busy: `fired=0` in 20 s, the queue's 12 threads all spinning | fails 3 of 3 alone, and in both whole-suite runs |
+| `NativeCacheTests.twoThreadsCompilingOneSourceBothGetAModule` (added in part 6) | beside twelve busy loops one of two caches over one directory compiled a source twice (misses 3, hits 5) and three modules were left for two sources; cause not established | fails 1 of 2 loaded runs (`part7/vm-tests-load.vm.log`), passes 5 of 5 quiet ones |
 | `MainThreadTests.aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond` | in the suite a main turn's CPU past its 1 ms budget is 0.51 to 0.55 ms against the 0.2 ms bound, one slice, no stop; alone 0.04 to 0.06 ms. Cause not established (reading: host preemption of OrbStack's virtual processors counts as the guest thread's CPU) | fails 3 of 3 in the suite (two single-process runs, one sharded), passes 3 of 3 alone |
 
 `LinuxRowsTests` fails on an id with no row and on a row no source names,
@@ -713,3 +714,73 @@ slower than the Mac's sanitizer gates (the Mac's `tsan-load` takes 2694 s
 for the whole suite, `~/kajo-scratch/seeded-scheduler/check/gates.log`).
 None is a report. These are findings, handed back; no wait was
 lengthened.
+
+**Run 3, loaded** (`part5/tsan-load-1.txt`, `part5/tsan-load-1-logs/`,
+twelve busy loops inside the same container): 6344 s. 2 reports, both in
+test code under `Synchronization.Mutex` (`Native/NativeSupport.swift:47`
+and `Native/NativeCache.swift:95`), none in the Linux code or in
+`Sources/`. The random programs (713 s) and the resumed ones (356 s)
+passed. The VM shard ended in the same sanitizer CHECK failures
+(`tsan_rtl.cpp:261` and `:1086`) after 6 tests had failed on their
+bounds (eight workers' kernels, concurrent marking against
+stop-the-world, the relocator's parks, `liveSymbolsPastTheTablesRoomStillFail`,
+`aDelayPendingWhenTheVMEndsDoesNotTouchIt`, and the marker's QoS test,
+whose cycle did not finish within its 30 s deadline, 40.8 s).
+
+**Every report, read**: 215 + 1 + 2 = 218 over the three runs. 213 in
+`LinuxThreads.swift` (this module's code, fixed: the `Synchronization.Mutex`
+the sanitizer does not see on Linux), 5 in test code under the same kind
+of lock (`NativeCache.swift:95` twice, `:121` once, `NativeSupport.swift:47`
+twice), handed back. No report names code in `Sources/` but the module's
+own Linux file. The aliasing of the double mapping did not show: as on
+Darwin, the sanitizer intercepts each `mmap` and shadows the two ranges
+apart (said where the mapping is made, `LinuxMemory.swift`).
+### Part 6: the gate
+
+`scripts/linux.sh` (`just linux [pieces]`) is a zsh script on the Mac that
+drives the `swift:6.4.2` image; what runs inside is
+`scripts/linux-inside.sh` (bash, no python). Each piece is one container,
+`kajo-linux-gate-<pid>-<piece>`, run `--rm --network none`, the repository
+read-only at `/src` and `.build/linux` at `/build`, under `gtimeout -k 30`
+with the piece's bound; each is removed again by name when its piece
+ends and on exit, and a container of the gate still listed at the end
+fails the gate. First the script asks Docker for its version (30 s) and
+for the image (it never pulls): either failing is a failed gate with that
+line. Each piece prints one line `linux-piece <name> rc= s= ...` and the
+gate's end line is `linux: ok|FAILED <piece>=<s>s:<rc> ...`.
+
+The pieces: `build` (the release `kajo` and the debug tests, the
+warnings counted), `golden` (the pairs read from `scripts/golden.sh`),
+`kernel-test` (the image built and its SUnit tests at `verify=all`, the
+count compared with the Mac's own `kajo test --list`, 0 failures,
+`verifies` above 0), `vm-tests` and `vm-tests-load` (the Mac's three
+shards side by side; `-load` beside twelve `timeout`-bounded `yes` loops
+inside the same container), `tsan` and `tsan-load` (the same under
+`--sanitize=thread`, its own build directory). A VM piece reads every
+shard's `Test run with N tests ... passed`, counts the tests skipped as
+rows and as findings, the failed tests and the sanitizer's reports, and
+fails on any report.
+
+**Times and the size rule** (part 1's rule, warm = `.build/linux` kept;
+`part4/gate-empty-1.txt`, `part4/gate-warm-1.txt`, `part5/tsan-2.txt`):
+
+| piece | from empty, s | warm, s | warm sum, s | where |
+|---|--:|--:|--:|---|
+| build | 57 | 56 | 56 | core and Swift tiers, weekly |
+| golden | 30 | 30 | 86 | core and Swift tiers, weekly |
+| kernel-test | 19 | 18 | 104 | core and Swift tiers, weekly |
+| vm-tests | 834 (native modules compiled into an empty cache) | 294 | 398 | core tier, weekly |
+| vm-tests-load | | 614 | 1012 | core tier, weekly |
+| tsan | | 6784, the VM shard did not end | past 1200 | weekly only |
+| tsan-load | | 6344, the VM shard did not end | past 1200 | by hand only (not one of the rule's six pieces) |
+
+So the core tier runs `build golden kernel-test vm-tests vm-tests-load`
+(1012 s warm, within 1200), the Swift tier `build golden kernel-test`
+(104 s, under 300: open question 4 as recommended), and the weekly run
+every one of the rule's six pieces (`GL_LINUX_PIECES` unset). `linux` sits
+after `kernel-test` in both tier lists and in `scripts/weekly.sh`.
+`scripts/check-tier-test.sh` knows the gate: the two tiers' lists with
+`linux`, each tier's pieces, `linux.sh` and `linux-inside.sh` owing
+`check-tier-test`, the weekly holding it, and the gate with a stand-in
+`docker` that fails answering `linux: FAILED docker not reachable` with
+rc 1.

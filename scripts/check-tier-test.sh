@@ -84,20 +84,20 @@ check_gates "build-image dev-image kernel-test tools-test compiler-tests golden 
 # plain swift-test is out of the core tier (change 7).
 # Check time (docs/modules/check-time.md): one sanitizer gate a tier, the
 # loaded one. Before: the Swift tier's was tsan, the core tier ran both.
-check_gates "check-tier-test clean-build swift-test tsan-load kernel-test apps new-check" scripts/gates-lib.sh
-check_gates "clean-build swift-test tsan-load kernel-test apps new-check" Package.swift
-check_gates "clean-build swift-test tsan-load kernel-test apps new-check fuzz" Sources/KajoDev/Client.swift
-check_gates "check-tier-test clean-build swift-test tsan-load kernel-test apps new-check fuzz" scripts/fuzz.sh
-check_gates "clean-build swift-test tsan-load kernel-test apps new-check model-check" models/Package.swift
-check_gates "clean-build swift-test tsan-load kernel-test apps new-check" Tests/KajoCompilerTests/TestSize.swift
-core="clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak fuzz apps kernel-test new-check ab matrix-mac matrix-iphone"
+check_gates "check-tier-test clean-build swift-test tsan-load kernel-test linux apps new-check" scripts/gates-lib.sh
+check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check" Package.swift
+check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check fuzz" Sources/KajoDev/Client.swift
+check_gates "check-tier-test clean-build swift-test tsan-load kernel-test linux apps new-check fuzz" scripts/fuzz.sh
+check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check model-check" models/Package.swift
+check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check" Tests/KajoCompilerTests/TestSize.swift
+core="clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak fuzz apps kernel-test linux new-check ab matrix-mac matrix-iphone"
 for l in "$(gates Package.swift)" "$(gates Sources/KajoVM/Marking/X.swift)"; do
   n=$((n + 1)); [[ " $l " != *" tsan "* && $(print -r -- " $l " | grep -o ' tsan-load ' | wc -l | tr -d ' ') == 1 ]] \
     || { print "FAIL: a tier does not run exactly one sanitizer gate, the loaded one: $l"; fail=1 }
 done
 check_gates "$core" Sources/KajoVM/Marking/Marker.swift
 check_gates "check-tier-test $core" Sources/KajoVM/Marking/Marker.swift scripts/weekly.sh
-for f in check-tier.sh check-tier-test.sh gates-lib.sh weekly.sh fuzz.sh fuzz-gate.sh shell-matrix.sh shell-report.py margins.py broken-variants.sh test-bundles.sh seeded.sh; do
+for f in check-tier.sh check-tier-test.sh gates-lib.sh weekly.sh fuzz.sh fuzz-gate.sh shell-matrix.sh shell-report.py margins.py broken-variants.sh test-bundles.sh seeded.sh linux.sh linux-inside.sh; do
   n=$((n + 1)); [[ $(gates scripts/$f) == check-tier-test* ]] || { print "FAIL: scripts/$f does not owe check-tier-test"; fail=1 }
 done
 n=$((n + 1)); [[ $(gates scripts/device.sh) != *check-tier-test* ]] || { print "FAIL: scripts/device.sh owes check-tier-test"; fail=1 }
@@ -166,6 +166,20 @@ n=$((n + 1)); grep -q "weekly refused: Kajo is running:.* swift-package($fp)" $f
   || { print "FAIL: the weekly started beside a swift-package: $(cat $fake/w/weekly.log 2>/dev/null)"; fail=1 }
 kill -TERM $fp 2>/dev/null; wait $fp 2>/dev/null
 rm -rf $fake
+# The headless VM on Linux (docs/modules/linux.md, part 6): each tier's
+# pieces of the linux gate, by part 1's size rule, and the gate's answer
+# when Docker is not reachable (a stand-in `docker` first on PATH that
+# fails): a failed gate with that line, never a skip.
+n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test vm-tests vm-tests-load "* ]] \
+  || { print "FAIL: the core tier's linux gate does not run its pieces"; fail=1 }
+n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test "* ]] \
+  || { print "FAIL: the Swift tier's linux gate does not run its pieces"; fail=1 }
+nd=$(mktemp -d ${TMPDIR:-/tmp}/kajo-nodocker-XXXXXX)
+print '#!/bin/sh\necho "Cannot connect to the Docker daemon (stand-in)" >&2\nexit 1' > $nd/docker; chmod +x $nd/docker
+ndout=$(PATH=$nd:$PATH KAJO_LINUX_OUT=$nd/out gtimeout 60 $root/scripts/linux.sh build 2>&1); ndrc=$?
+n=$((n + 1)); [[ $ndrc == 1 && $ndout == *"linux: FAILED docker not reachable"* ]] \
+  || { print "FAIL: the linux gate without Docker answered rc=$ndrc: $ndout"; fail=1 }
+rm -rf $nd
 # Change 2: the fuzz gate with stand-ins for scripts/fuzz.sh. Each target's
 # behaviour is STANDIN_<target>: ok, fail (the run exits 1), fallback (no
 # "libFuzzer build: ok" line), sleep (runs until killed, its pid in a file).

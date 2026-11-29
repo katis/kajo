@@ -116,7 +116,7 @@ for f in $files; do [[ $f == models/* ]] && models=1; done
 # test is owed by a diff that touches a gate script.
 tiertest=0
 for f in $files; do
-  [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|margins.py|broken-variants.sh|test-bundles.sh|seeded.sh) ]] && tiertest=1
+  [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|margins.py|broken-variants.sh|test-bundles.sh|seeded.sh|linux.sh|linux-inside.sh) ]] && tiertest=1
 done
 
 print "check-tier: ${#files} files from $source_desc"
@@ -146,7 +146,7 @@ case $tier in
     # Check time (docs/modules/check-time.md, decided under the owner's
     # delegation): a tier runs one sanitizer gate, the loaded one, at the
     # tiers' sizes; the weekly run keeps tsan and every full size.
-    gates=(clean-build swift-test tsan-load kernel-test apps new-check)
+    gates=(clean-build swift-test tsan-load kernel-test linux apps new-check)
     (( ${#fuzzers} )) && gates+=(fuzz)
     (( models )) && gates+=(model-check) ;;
   core)
@@ -155,7 +155,7 @@ case $tier in
     # fuzzers are one gate, and test-release leaves the random programs to
     # soak, which must follow it (scripts/check-tier-test.sh checks that).
     gates=(clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak
-           fuzz apps kernel-test new-check ab matrix-mac matrix-iphone) ;;
+           fuzz apps kernel-test linux new-check ab matrix-mac matrix-iphone) ;;
 esac
 [[ $tier == (swift|core) ]] && (( tiertest )) && gates=(check-tier-test $gates)
 [[ $tier == swift ]] && print "fuzzers: ${fuzzers:-none}"
@@ -164,6 +164,11 @@ GL_ROOT=$root
 GL_OUT=${KAJO_CHECK_OUT:-$root/.build/check/$(date +%F)}
 source $root/scripts/gates-lib.sh
 [[ $tier == swift ]] && { GL_FUZZ_SECS=${KAJO_CHECK_FUZZ_SECS:-120}; GL_FUZZ_TARGETS="$fuzzers" }
+# The linux gate's pieces by tier (docs/modules/linux.md, part 1's size
+# rule and part 6's table of warm seconds): the core tier the pieces whose
+# warm sum stays within 1200 s, the Swift tier the first three (under 300 s).
+[[ $tier == swift ]] && GL_LINUX_PIECES="build golden kernel-test"
+[[ $tier == core ]] && GL_LINUX_PIECES="build golden kernel-test vm-tests vm-tests-load"
 if [[ $tier == core ]]; then
   GL_FUZZ_SECS=${KAJO_CHECK_FUZZ_SECS:-600}
   GL_AB_BASE=$(git merge-base ${base:-origin/master} HEAD 2>/dev/null | cut -c1-7)

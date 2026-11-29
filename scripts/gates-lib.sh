@@ -13,7 +13,8 @@
 # The caller sets GL_ROOT (the repository) and GL_OUT (the output
 # directory), calls gl_init, then gl_gate <name> for each gate, and
 # installs gl_cleanup in its traps. GL_FUZZ_SECS (600), GL_FUZZ_TARGETS
-# (the fuzz gate's targets, all four), GL_RUNS (the matrix's RUNS, 3) and
+# (the fuzz gate's targets, all four), GL_LINUX_PIECES (the linux gate's
+# pieces; unset, the six of part 1's size rule), GL_RUNS (the matrix's RUNS, 3) and
 # GL_AB_BASE (the A/B's base commit) parameterize the gates that take them;
 # GL_UDID[<label>] names a device for matrix-<label>.
 
@@ -22,6 +23,7 @@ GL_FUZZ_SECS=${GL_FUZZ_SECS:-600}
 GL_FUZZ_TARGETS=${GL_FUZZ_TARGETS:-kasm snapshot syntax protocol}
 GL_RUNS=${GL_RUNS:-3}
 GL_AB_BASE=${GL_AB_BASE:-}
+GL_LINUX_PIECES=${GL_LINUX_PIECES:-}
 GL_FAILED=()
 GL_CHILD=
 GL_LOAD=
@@ -59,6 +61,12 @@ gl_spec() {
     # seeded build, its suites, and no scheduler symbol in the default kajo.
     seeded)          spec_cmd="just seeded"; spec_timeout=2400 ;;
     golden)          spec_cmd="just golden" ;;
+    # The headless VM on Linux (docs/modules/linux.md, part 6): kajo and the
+    # VM tests in the swift:6.4.2 container. GL_LINUX_PIECES names the
+    # pieces a tier runs (part 1's size rule, the doc's table); the weekly
+    # run leaves it unset and runs every piece.
+    linux)           spec_cmd="scripts/linux.sh ${GL_LINUX_PIECES:-build golden kernel-test vm-tests vm-tests-load tsan}"
+                     spec_timeout=$(( ${#GL_LINUX_PIECES} ? 3600 : 28800 )) ;;
     native-golden)   spec_cmd="just native-golden" ;;
     native-kernel-test) spec_cmd="just native-kernel-test" ;;
     native-cc)       spec_cmd="just native-cc" ;;

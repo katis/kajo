@@ -10,7 +10,7 @@
 #
 #   scripts/linux.sh [piece ...]      default: the pieces of KAJO_LINUX_PIECES
 #                                     or build golden kernel-test vm-tests
-# Pieces: build, golden, kernel-test, vm-tests, vm-tests-load, tsan.
+# Pieces: build, golden, kernel-test, vm-tests, vm-tests-load, tsan, tsan-load.
 # The end line: `linux: ok|FAILED <piece>=<s>s:<rc> ...`.
 set -uo pipefail
 root=${0:A:h:h}
@@ -48,7 +48,7 @@ macTests() {
   $k test --list 2>&1 | sed -n 's/^kajo test: \([0-9]*\) tests listed$/\1/p'
 }
 
-typeset -A bound=(build 3600 golden 1200 kernel-test 1200 vm-tests 3600 vm-tests-load 5400 tsan 10800)
+typeset -A bound=(build 3600 golden 1200 kernel-test 1200 vm-tests 3600 vm-tests-load 5400 tsan 10800 tsan-load 10800)
 ends=() fail=0
 for p in $pieces; do
   (( ${+bound[$p]} )) || { print "linux: FAILED unknown piece $p"; exit 1 }

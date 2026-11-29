@@ -3,7 +3,7 @@
 # (docs/modules/linux.md): bash, no python, no zsh. The repository is at
 # /src (read-only), the build directory at /build. Each piece prints one
 # line `linux-piece <name> rc=<n> s=<seconds> <what it found>`.
-#   linux-inside.sh build|golden|kernel-test <count>|vm-tests|vm-tests-load|tsan
+#   linux-inside.sh build|golden|kernel-test <count>|vm-tests|vm-tests-load|tsan|tsan-load
 set -u
 cd /src
 B=/build
@@ -67,20 +67,20 @@ kernel-test)
   fi
   end 1 "FAILED rc=$rc '$sum' '$ver' want=$want image=$img"
   ;;
-vm-tests|vm-tests-load|tsan)
+vm-tests|vm-tests-load|tsan|tsan-load)
   # KajoVMTests at the tiers' size (KAJO_TEST_SIZE as the caller left it).
   # Native test modules are cached under /build (the repository is
   # read-only here). The rows of Tests/KajoVMTests/LinuxRows.swift are
   # skipped with "not on Linux"; their count is printed.
   export KAJO_NATIVE_CACHE=$B/native-test-cache
   scratch=$B/debug san=""
-  if [ $piece = tsan ]; then
+  if [ $piece = tsan ] || [ $piece = tsan-load ]; then
     scratch=$B/tsan san=--sanitize=thread
     swift build --build-tests $san --scratch-path $scratch > $B/build-tsan.log 2>&1 || end 1 "sanitizer build failed ($B/build-tsan.log)"
   fi
   loops=""
-  if [ $piece = vm-tests-load ]; then
-    for i in $(seq 1 12); do timeout 7200 yes > /dev/null & loops="$loops $!"; done
+  if [ $piece = vm-tests-load ] || [ $piece = tsan-load ]; then
+    for i in $(seq 1 12); do timeout 10800 yes > /dev/null & loops="$loops $!"; done
   fi
   # The Mac's shards (scripts/test-bundles.sh): the VM tests but the random
   # programs, the random programs but the resumed ones, the resumed ones;

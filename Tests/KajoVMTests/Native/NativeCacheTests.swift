@@ -55,7 +55,8 @@ private let flags = ["-O1", "-shared", "-fPIC", "-w"]
     #expect(((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0) > 1000)
 }
 
-@Test func twoThreadsCompilingOneSourceBothGetAModule() throws {
+@Test(.linuxFinding("NativeCacheTests.twoThreadsCompilingOneSourceBothGetAModule"))
+func twoThreadsCompilingOneSourceBothGetAModule() throws {
     let cc = try #require(NativeTest.clang, "no clang on PATH")
     // Two caches over one directory stand for two processes (each has its
     // own in-process locks, so they can compile one source at the same
