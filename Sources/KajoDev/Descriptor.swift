@@ -1,7 +1,7 @@
+#if canImport(Darwin)
 import Darwin
-import Foundation
-import Synchronization
-
+#endif
+import Foundation; import Synchronization
 // A descriptor that closes once (docs/modules/descriptor.md). A file
 // descriptor is a number the system hands out and takes back: once it is
 // closed, the next `socket` or `open` in the process may get the same

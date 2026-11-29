@@ -547,3 +547,74 @@ file's Darwin imports sit inside `canImport(Darwin)` or the Darwin-only
 `thePlantedLinuxViolationsAreFound` with a planted violation of each kind.
 The existing planted test is unchanged. On the Mac the three suites pass,
 14 tests (`part2/mac-tests.txt`).
+
+### Part 3: `kajo` on Linux
+
+`kajo` builds in the container (`swift build -c release --product kajo`),
+with `KajoDev` ported under part 1's rule: it compiled in the container at
+06:17, before the rule's 11:00, and the edits to existing files are
+import directives and Transport's Bonjour region only (rule items a and b
+are checked by the Mac's byte comparison below).
+
+**`KajoDev`.** Each of the six files that imported Darwin has a line
+count equal to before: `#if canImport(Darwin)` / `import Darwin` /
+`#endif` took the blank line, and the other imports share one line with
+`;` (Client's header comment is one line shorter instead). Transport's
+Bonjour code (the resolver, the advertiser, the browser) sits between a
+`#if canImport(Darwin)` and an `#endif` written on the two blank lines
+around it. Everything Linux names differently is in the new
+`Sources/KajoDev/LinuxSockets.swift`: an enum `Darwin` whose static
+functions forward the qualified system calls (`Darwin.close`, `read`,
+`write`, `poll`, `accept`, `shutdown`, `setsockopt`, `connect`, `socket`)
+to Glibc, its `write` sending with `MSG_NOSIGNAL` (a plain `write` for
+what is not a socket, the wake pipe); `SO_NOSIGPIPE` as an option number no
+socket has (the one `setOption` with it fails and changes nothing; the
+`MSG_NOSIGNAL` is Linux's form of the rule); `TCP_KEEPALIVE` as Linux's
+`TCP_KEEPIDLE`; `SOCK_STREAM`, `SHUT_RDWR`, `IPPROTO_TCP`, `IPPROTO_IPV6`,
+`IFF_UP` and `IFF_LOOPBACK` as `Int32`s; `sin_len` and `sin6_len` as
+properties that set nothing; and the three Bonjour types, whose resolver
+and advertiser throw "Bonjour is not on this platform" and whose browser
+sees no service. **`KajoGenerator`**: `LinuxGenerator.swift` gives
+`generateXcodeProject` on Linux, answering false (no Xcode project; `kajo
+new` says how to make it later). **`kajo`**: `Sources/kajo/Linux.swift`
+names `stdout` nil on Linux, so main.swift's one `fflush(stdout)` is
+Glibc's `fflush(nil)`, which flushes every stream (Swift 6 refuses to read
+Glibc's mutable `stdout`).
+
+**The probe of the protocol** (`part3/devprobe.txt`): in the container a
+target on a Unix socket and one on TCP loopback each answer `kajo eval '3
++ 4'` with 7, refuse a wrong token (rc 2), and a Bonjour address answers
+"Bonjour is not on this platform" (rc 2). The token is read from the
+target's output into the environment and never printed or written.
+**Found, not fixed** (`part3/finding-sigterm.txt`): on Linux the target
+stays alive 20 s after SIGTERM and 20 s after SIGINT and ends only on
+SIGKILL; on the Mac the same command ends after SIGTERM. The code is
+main.swift's (`signal(..., SIG_IGN)` and two `DispatchSource` signal
+sources), which the Mac runs too, so it is handed back.
+
+**Golden kernels on Linux** (`part3/golden-linux.txt`, `scripts/linux-inside.sh
+golden`, which reads the pairs from `scripts/golden.sh`): all 12 checksums
+equal to the published ones (nine kasm kernels, three Smalltalk ones).
+
+**The kernel image on Linux** (`part3/kernel-test-linux.txt`):
+`kajo build-image` builds it (7 142 304 bytes, the Mac's size) and `kajo
+test` at `--verify-level all` runs 271 tests, 271 passed, `verifies=2152`,
+the Mac's counts exactly (`part1/mac-kernel-test.err`).
+
+**The image compared with the Mac's.** Not equal: 5 bytes differ, in four
+words at file offset 0x23fa70 to 0x23fa8f. Two Linux builds differ from
+each other at the same words (`part3/`, `scripts/whichobj.py`); two Mac
+builds were equal. The words lie in block 92, 200 bytes into the block
+after the start of entry 22703's 129-byte body, in bytes no entry's body
+covers: the stale contents of a dead object left in a used block, which
+the snapshot writes with the block's used bytes and the loader never
+reads. Their values (small integers) depend on the run on Linux; on the
+Mac two runs happened to leave the same ones. What object left them is
+not established. Every other byte is equal, the entry table and every
+live body included.
+
+**The native engine, the probe** (`part3/aot-probe.txt`): `kajo aot
+--full` writes the C for fib, the image's clang 21 compiles every file at
+`-O2 -fPIC` with no message and links a shared object, and `kajo run
+--native` binds it: `nativeBound=34` of `nativeMethods=34`,
+`nativeDeclined=0`, checksum 24682992. Not pursued further (brief).

@@ -1,7 +1,7 @@
+#if canImport(Darwin)
 import Darwin
-import Foundation
-import KajoVM
-import Synchronization
+#endif
+import Foundation; import KajoVM; import Synchronization
 
 // Module 9b: the target's half of the transport (docs/modules/development-protocol.md,
 // "Transport"): a Unix-domain socket the host opens (`kajo run --protocol`,

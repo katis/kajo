@@ -1,7 +1,7 @@
+#if canImport(Darwin)
 import Darwin
-import Foundation
-import KajoVM
-
+#endif
+import Foundation; import KajoVM
 // Module 9b: a headless development target (`kajo run <image> --protocol
 // <socket>`): the image in a `ShellVM` with no views, its protocol Process
 // started (`DevProtocol start`), the transport on the socket, and the main

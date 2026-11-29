@@ -1,7 +1,7 @@
+#if canImport(Darwin)
 import Darwin
-import Foundation
-import KajoVM
-
+#endif
+import Foundation; import KajoVM
 // Module 9c: the protocol client's transport, the host's side of primitive
 // 164 (docs/modules/developer-ui.md, "The protocol client in the image").
 // The developer UI is Smalltalk and speaks the development protocol from

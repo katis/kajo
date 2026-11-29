@@ -1,7 +1,7 @@
-import Darwin
+#if canImport(Darwin)
+import Darwin; import Network; import dnssd
+#endif
 import Foundation
-import Network
-import dnssd
 
 // Module 9d: the transports behind one line protocol
 // (docs/modules/phone-transport.md). A target is reached at an address:
@@ -254,7 +254,7 @@ public enum TXTRecord {
         return (String(decoding: key, as: UTF8.self), v)
     }
 }
-
+#if canImport(Darwin) // Bonjour: dns_sd and Network.framework (LinuxSockets.swift on Linux)
 // MARK: - Bonjour
 
 /// A Bonjour name resolved to a host and port (dns_sd's resolve, on the
@@ -407,7 +407,7 @@ public final class BonjourBrowser: @unchecked Sendable {
 
     public func stop() { browser.cancel() }
 }
-
+#endif // canImport(Darwin)
 // MARK: - this machine
 
 /// This machine's addresses a phone's owner would type: IPv4 and global

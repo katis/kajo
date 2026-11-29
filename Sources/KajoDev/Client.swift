@@ -1,9 +1,9 @@
+#if canImport(Darwin)
 import Darwin
+#endif
 import Foundation
-
-// Module 9b: the client's half: connect to a target's socket, open a
-// session with the token, send requests and wait (bounded) for their
-// replies, keep the events. The `kajo` CLI, the MCP server and the tests
+// Module 9b: the client's half: connect, open a session with the token, send
+// requests, wait (bounded) for replies, keep the events. The CLI, MCP and tests
 // speak through it; the developer UI (9c) will speak the same protocol from
 // Smalltalk. Module 9d: over any transport (`openStream`: a Unix socket,
 // TCP, a Bonjour name), the same code the image's `ClientHost` uses.
