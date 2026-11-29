@@ -784,3 +784,83 @@ after `kernel-test` in both tier lists and in `scripts/weekly.sh`.
 `check-tier-test`, the weekly holding it, and the gate with a stand-in
 `docker` that fails answering `linux: FAILED docker not reachable` with
 rc 1.
+
+### Part 7: the doc and the tier
+
+The gates and the broken variants' outputs are below; the doc's last commit after the tier records them.
+
+### Starting positions, answered
+
+1. **Right**, with one addition: `import Glibc` appears only under
+   `Sources/KajoVM/Platform/` in the core (the rule test reads both
+   branches: `eachSystemsImportsSitInItsOwnBranch`). Outside the core,
+   `KajoDev`, `kajo` and the tests have Linux files of their own
+   (`LinuxSockets.swift`, `Sources/kajo/Linux.swift`, `LinuxTestShims.swift`).
+2. **Right.** The release `kajo`'s code section is byte-equal to the
+   start's on both toolchains after every part; the `-enable-testing`
+   build's functions are identical but for `SHA256`'s, added.
+3. **Right** for the timed wait; the pool lock is a `pthread_mutex`.
+4. **Right**: a label in a thread-specific slot; the override does nothing.
+   Wrong in one detail: no test needed to ask the platform whether
+   priority has an effect; the suite's priority tests read the label only.
+5. **Partly wrong.** The port is a small number from the platform module's
+   table, as positioned, but `gettid` is reachable (`@_silgen_name`, as
+   `proc_pidinfo` is on the Mac) and is used for `isMain`. Another
+   thread's CPU time does come from `pthread_getcpuclockid`, taken by the
+   creator while the thread is joinable. And the table must not be under
+   `Synchronization.Mutex`: ThreadSanitizer does not see that lock on
+   Linux (part 5).
+6. **Right**, with the readers already in place: `workerCountersOk=0`,
+   `CoreTime.ok` false ("-"), thermal 9, sample fields -1. The run line's
+   `workerCycles=0` and `workerInstructions=0` are zeros beside the flag
+   that names them unread, as on a Mac where the private flavor fails.
+7. **Right.** `shm_open`, `shm_unlink`, `ftruncate`, two `mmap(MAP_FIXED)`.
+   Found beside it: `MADV_FREE` is refused on the shared heap, so
+   `adviseFree` falls back to `MADV_REMOVE` there.
+8. **Right**: nothing reads or assumes the page size; four roundings are
+   page multiples on both systems, one (`Generations.swift:386`) is right
+   by the block size, not by either page.
+9. **Right.**
+10. **Right.**
+11. **Right**, done within the rule; Unix socket and TCP work in the
+    container, Bonjour refuses with a message.
+12. **Right**: the Mac's `swift package describe --type json` is
+    byte-equal before and after; on Linux the three Apple targets,
+    `KajoCompilerTests` and the four fuzzers are left out (the fuzzers
+    were not in the position; they are not in this module).
+13. **Right.**
+14. **Right**, and there are no rows: the table is empty, and the two
+    tests that fail on Linux in shared code are findings in a table of
+    their own.
+15. **Right**, with one container per piece rather than one per gate.
+16. **Right** (broken variant 1).
+
+### Running one test in the container by hand
+
+After `just linux build` (or any gate run) has built `.build/linux`:
+
+```
+gtimeout 3600 docker run --rm --network none --name kajo-linux-one \
+  -v "$PWD":/src:ro -v "$PWD/.build/linux":/build -w /src swift:6.4.2 \
+  bash -c 'KAJO_NATIVE_CACHE=/build/native-test-cache swift test --skip-build --scratch-path /build/debug --filter theDoubleMappingAliases'
+```
+
+from the repository root (`--sanitize=thread --scratch-path /build/tsan`
+for the sanitizer's build, after `just linux tsan` has built it).
+
+### The Docker command forms used
+
+Every container of this module: `docker run --rm --network none --name
+kajo-linux-<what>` under `gtimeout` (`-k 10` or `-k 30`), the image
+`swift:6.4.2`, the repository read-only at `/src` and one build directory
+at `/build` (`~/kajo-scratch/linux/work/lx` or `work/inv` for the work,
+`.build/linux` for the gate; part 1's inventory also mounted
+`~/kajo-scratch/linux/scripts` read-only at `/scripts`), `-w /src`, and
+`bash -c '...'` or `bash scripts/linux-inside.sh <piece>`. Read-only
+looks: `docker version`, `docker images swift`, `docker image inspect
+swift:6.4.2`, `docker ps [-a] --filter name=kajo-linux`. `docker stop` and
+`docker rm -f` only on containers named `kajo-linux-*` (the protocol probe
+that would not end on SIGTERM, the first sanitizer run, a broken
+variant's stray). No `--security-opt`, `--privileged`, `--cap-add`,
+`--pid`, `--ipc`, named volume or other network; nothing pulled, built,
+committed, pushed or installed.

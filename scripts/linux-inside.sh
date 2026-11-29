@@ -30,24 +30,24 @@ golden)
   kasm=$(sed -n 's/^for pair in \(arith:.*\); do$/\1/p' scripts/golden.sh)
   st=$(sed -n 's/^for pair in \(sends:[^;]*\); do$/\1/p' scripts/golden.sh | tail -1)
   [ -n "$kasm" ] && [ -n "$st" ] || end 1 "cannot read the pairs from scripts/golden.sh"
-  fail=0 n=0
+  fail=0 n=0 failed=""
   for pair in $kasm; do
     name=${pair%%:*} want=${pair#*:}; n=$((n + 1))
     line=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 1)
     got=$(echo "$line" | tr ' ' '\n' | sed -n 's/^checksum=//p'); ms=$(echo "$line" | tr ' ' '\n' | sed -n 's/^ms=//p')
     if [ "$got" = "$want" ]; then printf '%-9s ok   %s  %8s ms\n' $name $got $ms
-    else printf '%-9s FAIL got %s want %s\n' $name "$got" $want; fail=1; fi
+    else printf '%-9s FAIL got %s want %s\n' $name "$got" $want; fail=1; failed="$failed $name"; fi
   done
   mkdir -p $B/golden-img
   for pair in $st; do
     name=${pair%%:*} want=${pair#*:}; n=$((n + 1))
-    $kajo build-image -o $B/golden-img/$name.img kernel Tests/KajoVMTests/Fixtures/smalltalk/$name > /dev/null || { printf 'st-%-6s FAIL build\n' $name; fail=1; continue; }
+    $kajo build-image -o $B/golden-img/$name.img kernel Tests/KajoVMTests/Fixtures/smalltalk/$name > /dev/null || { printf 'st-%-6s FAIL build\n' $name; fail=1; failed="$failed st-$name"; continue; }
     line=$($kajo run $B/golden-img/$name.img --workers 1)
     got=$(echo "$line" | tr ' ' '\n' | sed -n 's/^checksum=//p'); ms=$(echo "$line" | tr ' ' '\n' | sed -n 's/^ms=//p')
     if [ "$got" = "$want" ]; then printf 'st-%-6s ok   %s  %8s ms\n' $name $got $ms
-    else printf 'st-%-6s FAIL got %s want %s\n' $name "$got" $want; fail=1; fi
+    else printf 'st-%-6s FAIL got %s want %s\n' $name "$got" $want; fail=1; failed="$failed st-$name"; fi
   done
-  end $fail "kernels=$n"
+  end $fail "kernels=$n${failed:+ FAILED:$failed}"
   ;;
 kernel-test)
   # The kernel image and its SUnit tests at verify=all; the count must
