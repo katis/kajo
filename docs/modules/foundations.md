@@ -873,3 +873,126 @@ a function table or a build-time choice.
 `check-tier-test.sh`), and `just arc-check` also asserts the instructions
 of the heap words' atomics (the probes in `ObjectMemory/HeapAtomics.swift`)
 on the toolchain it runs on."
+
+### The aligned A/B against the start
+
+`scripts/ab.sh f16e09c` on 833fe3f, RUNS=5, 00:14 to 00:18 on 2026-11-29,
+nothing else running (`part7/ab-final/table.md`, raw lines in `bench.txt`):
+
+| kernel | 1 worker | 8 workers | instructions (1, 8) |
+|---|--:|--:|--:|
+| alloc | 1.001 | 0.983 | 1.000, 1.001 |
+| arith | 1.000 | **0.947** | 1.000, 0.998 |
+| fib | 0.997 | 0.994 | 1.000, 1.000 |
+| ivars | 1.002 | 0.985 | 1.000, 0.999 |
+| sends | 0.997 | 1.026 | 1.000, 1.000 |
+| st-closures | 0.999 | 1.040 | 1.000, 1.001 |
+| st-ivars | 0.999 | 1.020 | 1.000, 1.001 |
+| st-sends | 0.999 | 0.973 | 1.000, 0.999 |
+| storeheavy | 1.000 | 0.969 | 1.000, 1.000 |
+
+Under the rule written before it (`part1/rule.txt`): C1 met (1 worker 0.997
+to 1.002, within 1 +/- 0.010); C3 met (instructions 0.998 to 1.001, within
+1 +/- 0.005); C4 met (checksums the same on every row). **C2 not met on one
+row: arith at 8 workers, 0.947, outside 1 +/- 0.050 on the fast side.** The
+rule reads such a row against the disassembly: `interpret` and every
+checked function but `markerPoll` (the marker thread's poll) are identical
+instruction for instruction, the instructions ratio is 0.998, and the
+sides' minimums are equal (246 ms each); the base side's median, 264.3 ms
+in a range of 246 to 268, is where the difference is. The row is placement
+and noise, not code, and the clause is recorded as not met for it. The A/B
+was run once, as the rule says.
+
+The tier's own A/B gate (`check/ab/table.md`, the same base, run 01:42)
+read every row inside the rule: 1 worker 0.997 to 1.001, 8 workers 0.967
+to 1.038, instructions 0.999 to 1.001; arith at 8 workers 0.976.
+
+### The gates
+
+`KAJO_CHECK_OUT=~/kajo-scratch/foundations/check just check origin/master`
+on 833fe3f, the core tier (`--dry-run`: "tier: core", 20 gates with
+`check-tier-test`, `part7/check-dryrun.txt`). `check/gates.log`, every line
+on 833fe3f, last line `check-tier done core failed=0 6938s` (the last core
+tier, known-faults on 46f7510: 6628 s). Times against that run:
+check-tier-test 31 s (new in this tier: a gate script changed),
+clean-build 20 (20), swift-test-load 369 (361), tsan-load 2559 (2462),
+ios-check 18 (17), arc-check 60 (45, the probes), golden 78 (73),
+native-golden 162 (163), native-kernel-test 92 (91), native-cc 41 (40),
+test-release 203 (142: its release build took 97.5 s against 39.6, the
+tests 94.2 s against 92.2), model-check 36 (35), soak 64 (62), fuzz 670
+(645; kasm 2 058 093 runs, snapshot 3 257 034, syntax 762 676, protocol
+1 835 642, each "libFuzzer build: ok"), apps 144 (130), kernel-test 132
+(129), new-check 273 (271), ab 334 (331), matrix-mac 797 (771),
+matrix-iphone 854 (840). `leftover=0` on every gate. The test gates: 492,
+3, 2, 178 and 39 tests in the shards, all passed, in both the loaded plain
+and the loaded sanitizer gate; 0 sanitizer reports. `margins.md`: no wait
+THIN or PAST.
+
+The matrices' bar columns (`shell-report.py --bar`, `check/bar.txt`),
+beside the weekly run of 2026-11-23 (`~/kajo-weekly/2026-11-23/summary.md`):
+Mac, 153 rows: launches failed 0 (0), checksums not ok 0 (0), rows
+missing frames 6 (13), frames missed 3 595 (3 649; 3 579 of them the hog
+rows with the budget off, 3 575 in the weekly), rows with no frames 0,
+fallbacks 0, unjustified 0, stalls 705 longest 24.60 ms (731, 24.06),
+sweep stops 0, young on the main thread 0, host's nursery 0, main flips
+714 (726), main waits 0, longest stop 12.14 ms scavenge (15.78), longest
+wait for a safepoint 0.73 ms finalMark w2/poll (0.43 scavenge w2/poll).
+iPhone, 153 rows: launches failed 0, checksums 0, rows missing frames 5
+(7), frames missed 3 584 (3 585; hog 3 577 against 3 576), fallbacks 0,
+unjustified 0, stalls 0, sweep stops 0, young on the main thread 0, host's
+nursery 0, main flips 366 (366), main waits 0, longest stop 15.27 ms
+scavenge (15.77), longest wait for a safepoint 4.82 ms scavenge
+marker/poll (4.75). The iPad's matrix is the weekly's only.
+
+### The bar
+
+Not met, first: **2**, on one row of the module's A/B (arith at 8 workers,
+0.947, faster; placement under the rule; the tier's A/B had it at 0.976).
+**1** is met with one difference listed (`markerPoll`, its cause given).
+Met: 3 (the test, and its planted variant fails), 4 (one file, the rule
+there, the wrong-shape variant fails arc-check), 5 (`ios-check` and
+`apps` 0 warnings in every part and in the tier), 6 (6 333 to 6 379
+expressions, 36 to 42 declarations, explained; clean builds 0 warnings),
+7 (0 reports: the tier's loaded sanitizer gate and part 7's run with the
+lock type's tests), 8 (the tier passed; the bar columns above), 9 (each
+position answered above).
+
+### Deviations
+
+- Parts 3 and 4 were edited in the working tree before part 2 was
+  committed; part 2's commit was rebuilt from a replay of its edits and
+  checked against the tested build's disassembly (identical), and part 4
+  was prepared in a copy under the scratch directory.
+- `ThreadPriority` is a struct; the five heap-word sites call the binding
+  functions rather than getting accessors of their own; `Environment` is
+  an eleventh part; the trial's wait takes a predicate (each above).
+- Part 4's commit left the opcode-counting build (`-DKAJO_COUNT_OPCODES`)
+  unable to compile until part 7's commit; no product or gate builds it.
+- The broken variants were run from copies of the tree in the scratch
+  directory and are not committed; the copies are removed, the failing
+  outputs kept in `broken/`.
+
+### Not done, and found
+
+- Not verified: the iPad (not in the tier); a counting build was
+  typechecked, not built and run; the opcode-counting and
+  `KAJO_NO_POST_STORE` builds' disassembly; the iOS target's atomics are
+  read from probes compiled for it, not from the app's binary.
+- Found, not this module's: the iOS target compiles every atomic
+  read-modify-write to a load-exclusive loop (no LSE: the triple's base
+  CPU), though iOS 18 runs only on cores with LSE; whether a CPU flag
+  would be worth it is not measured.
+  `ToolsTests.aClassDefinedIntoATagFromTheBrowserMovesWithItsTag` (known
+  thin) failed once in a part check (`part3-staticlet/tests.out`) and
+  passed in the five other full runs and the tier's two.
+
+### Open questions, with what was built
+
+1. Swift's `Atomic` with the rule and the gate, or a C header? Built:
+   Swift's `Atomic` (part 1 found no call and no different instruction).
+2. Which lock carries the trial? Built: `errorsLock`.
+3. The file calls in the platform module? Built: yes, `Platform/Files.swift`.
+4. Foundation in the core before a port? Not decided; the use of each of
+   the eight files is listed above and kept by the test.
+5. Spread the lock type? The rule recommends it (S1 to S5 hold); the owner
+   decides, and it is a later module.
