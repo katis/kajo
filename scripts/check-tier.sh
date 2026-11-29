@@ -116,7 +116,7 @@ for f in $files; do [[ $f == models/* ]] && models=1; done
 # test is owed by a diff that touches a gate script.
 tiertest=0
 for f in $files; do
-  [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|margins.py|broken-variants.sh|test-bundles.sh) ]] && tiertest=1
+  [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|margins.py|broken-variants.sh|test-bundles.sh|seeded.sh) ]] && tiertest=1
 done
 
 print "check-tier: ${#files} files from $source_desc"
@@ -154,7 +154,7 @@ case $tier in
     # 2026-11-13; the Swift tier and the weekly run keep it), the four
     # fuzzers are one gate, and test-release leaves the random programs to
     # soak, which must follow it (scripts/check-tier-test.sh checks that).
-    gates=(clean-build swift-test-load tsan-load ios-check arc-check golden native-golden native-kernel-test native-cc test-release model-check soak
+    gates=(clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak
            fuzz apps kernel-test new-check ab matrix-mac matrix-iphone) ;;
 esac
 [[ $tier == (swift|core) ]] && (( tiertest )) && gates=(check-tier-test $gates)

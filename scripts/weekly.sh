@@ -48,7 +48,7 @@
 # scripts/broken-variants.sh) and lists them in a section of their own.
 set -uo pipefail
 root=${0:A:h:h}
-gates=(check-tier-test clean-build swift-test swift-test-load tsan tsan-load ios-check arc-check golden native-golden native-kernel-test native-cc
+gates=(check-tier-test clean-build swift-test swift-test-load tsan tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc
        test-release model-check soak fuzz apps kernel-test new-check ab broken-variants)
 if [[ ${1:-} == --gates ]]; then print -r -- "$gates matrix-mac devices"; exit 0; fi
 WROOT=${KAJO_WEEKLY_ROOT:-$HOME/kajo-weekly}

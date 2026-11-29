@@ -794,3 +794,225 @@ nanosecond a read `slowedMarker` took 115 s for four runs
 (`part6/random-slowed-2x2.txt`). The toys', the smallest VM's and the
 variants' steps and hashes are unchanged by it
 (`part6/all-after-cpu-change.txt`).
+
+### Part 7: the gate and the rule tests
+
+`just seeded` (`scripts/seeded.sh`): the seeded build (`-c release
+-Xswiftc -enable-testing -Xswiftc -DKAJO_SEEDED`, scratch path
+`.build/seeded`), the seeded suites (`SeededToyTests`, `SeededVMTests`,
+`SeededVariantTests`) under `script` so the output is not held in blocks,
+then the default release `kajo` (`.build/seeded-default-check`) and its
+symbols: none of the scheduler's may appear. It fails when a build fails,
+a test fails, no test ran, or the default binary names the scheduler. It
+is a gate of the core tier (`scripts/gates-lib.sh`, bound 2400 s, after
+`arc-check` in `scripts/check-tier.sh`) and of the weekly run
+(`scripts/weekly.sh`); a change to `scripts/seeded.sh` owes
+`check-tier-test`, and `scripts/check-tier-test.sh` checks the core list
+with it (open question 5 as recommended: not in the Swift tier).
+
+Its time at its real size (`part7/just-seeded-1.txt`, from an empty
+scratch path, nothing else running): 220 s, the seeded build 111 s, the
+suites 53 s (14 tests in 3 suites; the random programs at 20 programs
+times 10 schedules, `stopEveryPoll` the longest at 51.3 s), the default
+`kajo` and its symbols 56 s: 47 096 symbols, 0 of the scheduler. The
+check's positive control: the seeded build's `kajo` has 1256 of them
+(`part7/symbol-positive-control.txt`). The seeded clean build has 0
+warnings in `KajoVM` (4 in the test targets, all older than this module).
+Its bound is 2400 s.
+
+`Tests/KajoVMTests/SeededRuleTests.swift` (the default build) reads every
+file of `Sources/KajoVM` and `Tests/KajoVMTests/Seeded/`: no line the
+default build compiles names the scheduler (`Seeded...`, `seeded...`;
+comments and strings removed, `#if KAJO_SEEDED`, its `#else` and `#if
+!KAJO_SEEDED` followed), "seeded-rule files=138 findings=0"; a planted
+source is checked line by line (`aPlantedNameIsFound`). The scanner's
+first version ended its pattern with `\b`, and Swift's default word
+boundaries (UAX 29) join `Seeded.isScheduled` into one word, so it matched
+nothing of that form; the planted test found it.
+
+`Tests/KajoVMTests/Seeded/SeededReplayTests.swift`: replaying a seed by
+hand (below).
+
+Checks (`part7/`): the default build's disassembly against part 1's, both
+toolchains: 0 checked functions differ, 0 of every other function changed,
+added or removed (PATH: 12 438 in both, `fndiff-path.txt`; Xcode's: 12 454,
+`fndiff-xcode.txt`); the six names of `just arc-check` that the diff could
+not pair are listed in part 1. `just arc-check` passes on both toolchains
+(`arc-check.txt`, `arc-check-xcode.txt` with `/usr/bin` first on PATH);
+`just ios-check` and `just apps` pass with 0 warnings (`ios-check.txt`,
+`apps.txt`); `scripts/check-tier-test.sh` 141 checks, ok
+(`check-tier-test.txt`); `SeededRuleTests` under ThreadSanitizer with
+twelve `yes` loops: 2 tests passed, 0 reports (`tsan-rule-tests.txt`); the
+new files of `Tests/KajoVMTests/Seeded/` compile to nothing in the default
+build. `unsafe` (`part7/unsafe-start.txt`, `unsafe-head.txt`,
+`scripts/unsafe-count-builds.py`, counting each build's lines apart): the
+default build 6379 expressions and 42 `@unsafe` declarations at the start
+and at the head; the seeded build 6490 and 44. Clean builds: the tier's
+`clean-build` (default) and `just seeded`'s first build (seeded), 0
+warnings in `KajoVM` each.
+
+The symbol check covers the default `kajo`. No generated app's binary was
+inspected: every function of the default build being identical, the
+frameworks an app links (built from the same sources by `dist.sh`) hold
+nothing of the scheduler either; that is an inference, not a check.
+
+### The scheduling points
+
+In the seeded build, for a thread in a schedule (kind as the trace prints
+it):
+- `lock`, `unlock`, `tryLock`: every operation of `PlatformMutex` and
+  `PoolLock` (so of `LockedState.withLock` and `lockCounted` too); a lock
+  held by another thread blocks (`lock` again at each retry);
+- `wait`, `timedWait`, `relock`, `signal`, `broadcast`: every operation of
+  `PlatformCondition`; a wait releases its mutex and blocks, `relock` is
+  the retake after it; a signal wakes one waiter, drawn by the seed when
+  several wait;
+- `create`, `join`, `end`: `PlatformThread.create` (the new thread is in
+  the schedule before its entry runs), `join` (blocks until the thread
+  ended), a thread's end;
+- `sleep`: `Sleep.microseconds` (a timed block on the virtual clock);
+- `yield`: `Sleep.yield`, and so every perturbation hook (`perturb` begins
+  with `Sleep.yield()` in the seeded build; `perturbWindow` sleeps), the
+  spinners' yield every 64 spins;
+- `atomic`: every non-relaxed operation and every compare-exchange on a
+  heap word through `atomicWord` and `atomicByte` (the post-store check's
+  store and reload, the relocator's CAS and switch, the young collector's
+  claim, the hazard acquire, the mark map's seq_cst operations).
+
+Not points: relaxed loads and stores of heap words; every `Atomic` that is
+not a heap word (the attention and safepoint words, the epoch words, the
+young rounds' words, the counters); the `Synchronization.Mutex`es and
+`NSLock`s; clock reads (they advance the virtual clock); instructions,
+sends and polls between hooks.
+
+### The limits
+
+- One thread at a time gives sequentially consistent interleavings at the
+  grain of the points only. A fault that needs the processor to reorder
+  two memory operations (the young-collection model's relaxed store
+  overtaken by a later seq_cst load) cannot appear; neither can a
+  preemption between two instructions with no point between them
+  (`enterZero`'s window, part 5). The models stay the instrument for both.
+- The schedule is a random walk over runnable threads at points; it
+  explores, it does not enumerate. A fault that needs a long run of one
+  thread's steps without another's is found with a probability that falls
+  geometrically with the length (`hazardRule` took 70 seeds).
+- No spurious wakeup is injected, and a condition's signal wakes one
+  waiter of the seed's choice where the system may wake any.
+- The `Synchronization.Mutex`es (`VMLife`, the saved images' table,
+  `Platform/Memory.swift`) and the Swift runtime's own locks stay real; one
+  held across a point by one scheduled thread and wanted by another hangs
+  the run until the watchdog reports it (no test reaches this).
+- The watchdog is real time (120 s by default): a loop with no point is
+  reported, not hung, but only after that long.
+- After a report the run's threads stay parked and its memory is kept
+  until the process ends.
+- The seeded runs use the interpreter only (`native: false`); the native
+  engine, `Sources/KajoDev/`, the shells and the apps are not under it.
+- A seeded run is not a ThreadSanitizer run: the token's hand-over orders
+  every access, so a data race shows only through what it breaks.
+
+### What a seeded VM refuses
+
+- A Delay (`startDelay` on a scheduled thread): "Fatal error: seeded: a
+  seeded VM refuses a Delay (N ms): its timer would fire on a GCD queue
+  outside the schedule" (open question 3 as recommended; no chosen variant
+  needed one).
+- A thread outside the schedule on a run's mutex or condition: "Fatal
+  error: seeded: a thread outside the schedule used mutex #1 of seed 1's
+  run at ..." (`part2/unregistered-trap.txt`); a scheduled thread on
+  another run's object or on one made outside any schedule traps the same
+  way.
+- A report, not a trap: a thread that locks a mutex it holds, unlocks one
+  it does not hold, or joins a thread outside its run.
+
+### Replaying a seed
+
+After `just seeded` (which leaves the build in `.build/seeded`):
+
+    KAJO_SEEDED_REPLAY="variant=hazardRule seed=70 broken=1" swift test -c release \
+      -Xswiftc -enable-testing -Xswiftc -DKAJO_SEEDED --scratch-path .build/seeded \
+      --skip-build --filter SeededReplayTests
+
+prints the run's line (`seed=70 steps=33637 hash=3fa419581413c5fb`), its
+verdict and numbers, and its report or its last 64 steps. The other forms:
+`KAJO_SEEDED_REPLAY="program=3 config=oneWorker schedule=5"` (a random
+program) and `KAJO_SEEDED_REPLAY="toy=lostWakeup seed=5 broken=1"`. A
+failing gate line prints `seed=`, `steps=` and `hash=` for this.
+
+### Terms for docs/CONTEXT.md (handed back, not edited)
+
+- **Seeded scheduler**: the test instrument that runs the threads of one
+  VM one at a time and lets a seed choose which runs next at each
+  scheduling point (not the Process scheduler, which chooses Processes for
+  workers).
+- **Seeded build**: the package compiled with `-DKAJO_SEEDED`
+  (`just seeded`); the product never is.
+- **Seeded run**: one run of a program under the seeded scheduler, decided
+  by its seed; it ends with a step count and a trace hash.
+- **Scheduling point**: a place where a scheduled thread may give up the
+  run token: a platform lock, condition, thread or sleep operation, a
+  perturbation hook, a non-relaxed atomic on a heap word.
+- **Run token**: what the one running thread of a seeded run holds.
+- **Virtual clock**: a seeded run's time, advanced by the scheduler.
+- **The same run**: the same step count and the same trace hash.
+
+### The sentence for AGENTS.md's Verification
+
+Since the seeded scheduler (2026-11-29, `docs/modules/seeded-scheduler.md`)
+the core tier has 21 gates: `seeded` (`just seeded`, after `arc-check`)
+builds the package with `-DKAJO_SEEDED`, runs the seeded suites (the toys,
+the smallest VM, the random programs under seeds, the five variants it
+finds) and checks that the default `kajo` holds no symbol of the
+scheduler; the weekly run has it too, the Swift tier does not, and a
+change to `scripts/seeded.sh` owes `check-tier-test`.
+
+### Starting positions, answered
+
+1. A build of its own: right. Built with `-DKAJO_SEEDED` on the command
+   line, `Package.swift` unchanged; every function of the default build is
+   identical (below), no scheduler symbol in the default `kajo`. The other
+   way costs (part 1): 43 changed hot-path functions and about 1 percent of
+   instructions on the allocating and sending kernels.
+2. One token per scheduler: right, with one change: the test's own thread
+   (a Swift Testing thread) does not register; the body runs on a new
+   thread as thread 0 and the test's thread waits outside the schedule as
+   the watchdog. A Swift Testing thread parked for good after a report
+   would hold a thread of the cooperative pool, and expectations stay on
+   the test's thread.
+3. Scheduling points: right for (a) and (b) ((b) by making `perturb` begin
+   with a yield in the seeded build); (c) as described, plus every
+   compare-exchange whatever its ordering. The inline post-store check
+   carries its point through the accessor it calls; `interpret` did not
+   change. (c) costs 21 to 72 percent of steps and at most 2 ms a run.
+4. Waits that are loops: wrong in its premise. Every loop that waits for
+   another thread already yields every 64 spins or sleeps, and that is a
+   point in the seeded build; none needed a new point, in any part. The
+   watchdog exists and is tested.
+5. Time is the scheduler's: right, with a microsecond per read of a
+   thread's CPU time (part 6) and a nanosecond per read of the clock.
+6. Threads outside the schedule: right; Delays are refused (no chosen
+   variant needed one); the unregistered trap is run by hand.
+7. The choice: the random walk, keep 0.5, fixed on the toys (sum 7 against
+   60 and 376); not tuned afterwards.
+8. The trace: right (step, thread, kind; a running 64-bit hash; a ring of
+   64 steps with the call site; `seed=`, `steps=`, `hash=`).
+9. Determinism's enemies: listed in part 1; the determinism tests pass
+   across processes and under load without `SWIFT_DETERMINISTIC_HASHING`.
+10. A deadlock is a report: right (with each thread's wait and who holds
+    the mutex).
+11. It finds only what its points allow: right; `enterZero` is the case.
+
+### Deviations
+
+- The body of a seeded run is thread 0 on a new thread; the test's thread
+  stays outside (position 2).
+- `countReleasedAsParked` was chosen though the house rule excludes
+  variants that are data races by construction (part 1, part 5).
+- The two VM edits (`perturb`, `startDelay`) landed in part 2's commit
+  with the platform types' seeded forms, not in part 3's.
+- Part 6 changed the seeded thread CPU clock after part 5's search; the
+  variants' steps and hashes did not move (part 6).
+- In the seeded build every heap-word atomic runs seq_cst (part 4).
+- The variant scenarios use helper threads as workers where the existing
+  tests do (part 5).

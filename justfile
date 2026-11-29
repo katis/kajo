@@ -42,6 +42,10 @@ ios-check:
 arc-check:
     scripts/check-hot-path-arc.sh
 
+# The seeded scheduler (docs/modules/seeded-scheduler.md): the -DKAJO_SEEDED build, its tests, the default binary's symbols
+seeded:
+    scripts/seeded.sh
+
 # Fuzz a reader (kasm, snapshot, syntax or protocol) for SECONDS: libFuzzer if the toolchain has it, else replay and mutate
 fuzz TARGET SECONDS="60":
     scripts/fuzz.sh {{TARGET}} {{SECONDS}}

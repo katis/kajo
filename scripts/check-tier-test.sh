@@ -90,14 +90,14 @@ check_gates "clean-build swift-test tsan-load kernel-test apps new-check fuzz" S
 check_gates "check-tier-test clean-build swift-test tsan-load kernel-test apps new-check fuzz" scripts/fuzz.sh
 check_gates "clean-build swift-test tsan-load kernel-test apps new-check model-check" models/Package.swift
 check_gates "clean-build swift-test tsan-load kernel-test apps new-check" Tests/KajoCompilerTests/TestSize.swift
-core="clean-build swift-test-load tsan-load ios-check arc-check golden native-golden native-kernel-test native-cc test-release model-check soak fuzz apps kernel-test new-check ab matrix-mac matrix-iphone"
+core="clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak fuzz apps kernel-test new-check ab matrix-mac matrix-iphone"
 for l in "$(gates Package.swift)" "$(gates Sources/KajoVM/Marking/X.swift)"; do
   n=$((n + 1)); [[ " $l " != *" tsan "* && $(print -r -- " $l " | grep -o ' tsan-load ' | wc -l | tr -d ' ') == 1 ]] \
     || { print "FAIL: a tier does not run exactly one sanitizer gate, the loaded one: $l"; fail=1 }
 done
 check_gates "$core" Sources/KajoVM/Marking/Marker.swift
 check_gates "check-tier-test $core" Sources/KajoVM/Marking/Marker.swift scripts/weekly.sh
-for f in check-tier.sh check-tier-test.sh gates-lib.sh weekly.sh fuzz.sh fuzz-gate.sh shell-matrix.sh shell-report.py margins.py broken-variants.sh test-bundles.sh; do
+for f in check-tier.sh check-tier-test.sh gates-lib.sh weekly.sh fuzz.sh fuzz-gate.sh shell-matrix.sh shell-report.py margins.py broken-variants.sh test-bundles.sh seeded.sh; do
   n=$((n + 1)); [[ $(gates scripts/$f) == check-tier-test* ]] || { print "FAIL: scripts/$f does not owe check-tier-test"; fail=1 }
 done
 n=$((n + 1)); [[ $(gates scripts/device.sh) != *check-tier-test* ]] || { print "FAIL: scripts/device.sh owes check-tier-test"; fail=1 }

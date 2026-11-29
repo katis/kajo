@@ -55,6 +55,9 @@ gl_spec() {
     tsan-load)       spec_cmd="scripts/test-bundles.sh $o/bundles/tsan-load --sanitize=thread --scratch-path .build/tsan-check"; spec_timeout=10800; spec_load=1 ;;
     ios-check)       spec_cmd="just ios-check"; spec_check=clean ;;
     arc-check)       spec_cmd="just arc-check" ;;
+    # The seeded scheduler (docs/modules/seeded-scheduler.md, part 7): the
+    # seeded build, its suites, and no scheduler symbol in the default kajo.
+    seeded)          spec_cmd="just seeded"; spec_timeout=2400 ;;
     golden)          spec_cmd="just golden" ;;
     native-golden)   spec_cmd="just native-golden" ;;
     native-kernel-test) spec_cmd="just native-kernel-test" ;;
