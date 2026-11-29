@@ -357,3 +357,96 @@ governs.
    question, with a measurement.
 7. Is Linux a check or a supported system? Recommended: a check, until
    the owner says otherwise.
+
+## As built
+
+Built 2026-11-29 by the build agent from 2ceb7a8. Work files are under
+`~/kajo-scratch/linux/` (named below relative to it). The Mac's PATH
+toolchain is swiftly's swift.org 6.4.2 (`/Users/jonikatajamaki/.swiftly/bin`,
+with its `clang`); Xcode's is 6.4.2 (swiftlang-6.4.2.1.9). The container
+is `swift:6.4.2`, id a8c602b8b0a5 (sha256:a8c602b8b0a5...), OrbStack's
+Docker server 29.8.2 (`part1/env.txt`).
+
+### Part 1: measured, nothing built
+
+**The baseline of the Mac's default build.** The release `kajo`'s code
+section (`__TEXT,__text`, extracted with `segedit`) on both toolchains,
+built from the repository's own path (`scripts/text.sh`):
+`part1/base-path.text` (1 852 260 bytes) and `part1/base-xcode.text`
+(1 865 660 bytes). Every later comparison builds from the same path, so
+the source path's length (four `mov w2` immediates in `KajoDev` at the
+seeded scheduler's A/B) cannot differ. The disassembly of every function
+of `KajoVM`'s release `-enable-testing` build on both toolchains is the
+seeded scheduler's part 7 (`part1/disasm-path`, `part1/disasm-xcode`,
+copied from `~/kajo-scratch/seeded-scheduler/part7/`): it was built from
+dfe7857 at the repository's path, and 2ceb7a8 differs from dfe7857 in
+documents only (`git diff --stat dfe7857 2ceb7a8`). `scripts/disasm.sh`
+and `scripts/fndiff.py` are copied from that module (fndiff pairs
+`ltmp0` per object and lists the checked names it could not pair).
+
+**The inventory** (`scripts/inventory-linux.sh`, `part1/inventory-*.txt`,
+`part1/inventory-run.txt`). Made with Linux's compiler, not with a grep:
+in the container, a copy of `Sources/` has `import Darwin`, `MachO` and
+`CommonCrypto` replaced by `import Glibc` and `import Network` and `dnssd`
+removed, and each target `kajo` links is emitted as a module in
+dependency order with `-experimental-allow-module-with-compiler-errors`,
+so a dependent module is typechecked against a `KajoVM` that has errors.
+Two configurations: the default one, and `-DKAJO_COUNT_OPCODES -DDEBUG
+-DKAJO_NO_POST_STORE` (the other branch of every `#if` in these targets
+but `KAJO_SEEDED`, which the brief leaves out). Both give the same 168
+diagnostics (each line one error; the per-target counts in
+`inventory-run.txt` count each error twice, its line and its marker):
+
+| file | errors | what Linux lacks |
+|---|--:|---|
+| `KajoVM/Platform/Memory.swift` | 29 | the Mach memory entry and `vm_map` (the double mapping), `mach_task_self_`, `Darwin.free` |
+| `KajoVM/Platform/Telemetry.swift` | 21 | `thread_info` and its flavors, `mach_timebase_info`, `ProcessInfo.thermalState` |
+| `KajoVM/Platform/Locks.swift` | 12 | `os_unfair_lock`, `pthread_cond_timedwait_relative_np` |
+| `KajoVM/Platform/Priority.swift` | 12 | QoS classes, `qos_class_self`, the QoS override |
+| `KajoVM/Platform/Clock.swift` | 11 | `mach_absolute_time`, `mach_timebase_info`, `clock_gettime_nsec_np`, `CLOCK_UPTIME_RAW` |
+| `KajoVM/Platform/Threads.swift` | 8 | `pthread_mach_thread_np`, `pthread_from_mach_thread_np`, `pthread_main_np`, `pthread_threadid_np`, `pthread_attr_set_qos_class_np`; `pthread_t` is not optional |
+| `KajoVM/Platform/Files.swift` | 6 | the `Darwin.` qualifier |
+| `KajoVM/Platform/NativeLoading.swift` | 4 | `_dyld_get_image_header`, `getsectiondata`, `mach_header_64` |
+| `KajoVM/Platform/Digest.swift` | 3 | CommonCrypto |
+| `KajoDev/Transport.swift` | 37 | Network (`NWBrowser`), dns_sd, `SO_NOSIGPIPE`, `TCP_KEEPALIVE`, `SOCK_STREAM` as `Int32`, `Darwin.` |
+| `KajoDev/Descriptor.swift` | 18 | the `Darwin.` qualifier (17), `SOCK_STREAM` as `Int32` |
+| `KajoDev/Server.swift` | 4 | `SOCK_STREAM` as `Int32` (3), `sockaddr_in.sin_len` |
+| `kajo/main.swift` | 3 | `AppProjectGenerator.generateXcodeProject` (it is `#if os(macOS)` in `KajoGenerator`), Glibc's `stdout` as a mutable global under Swift 6 |
+
+So no file of `KajoVM` outside `Platform/` fails on Linux, the eight
+Foundation files and the Dispatch file included, and `KajoAOT`,
+`KajoGenerator` and `KajoCompiler` typecheck as they are.
+
+**Page-size constants in `Sources/KajoVM`** (a grep for 16384, 4096,
+4095, 16383, page-size names; `part1/pagesize.txt`). Nothing reads the
+page size and nothing holds it as a named constant. Four places round to
+a power of two that is a page multiple on the Mac:
+`YoungCollection/YoungHost.swift:32`, `ObjectMemory/OldMap.swift:40` and
+`Nursery/NurseryState.swift:471` round a reservation's size up to 16 KiB
+(a multiple of Linux's 4 KiB pages too; `mmap` and `munmap` round the
+same length the same way); `ObjectMemory/Generations.swift:386` rounds an
+unaliased nursery region's start up to 4 KiB, which is a Linux page but
+not a Mac page, and the region's later `adviseFree` (`madvise`) needs a
+page-aligned start. On both systems the heap and extra bytes are block
+multiples (32 KiB, checked at `ObjectMemory.swift:22`), so the rounding
+never moves the start; it is right by the block size, not by either page
+size. The alias distance (2^32) and the block size (32 KiB) are multiples
+of both pages; no block size is tied to a page size.
+
+**Is `kajo build-image` deterministic on the Mac?** Yes: two builds of
+the kernel image are byte-equal (7 142 304 bytes, SHA-256
+ac559c18df82b077...; `part1/mac-kernel-1.img`, `-2.img`). The Mac's kernel
+tests on that image at `--verify-level all`: 271 tests, 271 passed,
+`verifies=2152` (`part1/mac-kernel-test.err`).
+
+**The three rules** are in `part1/rules/rules.txt`, copied with their
+time and hash (`rules-time.txt`: 2026-11-29 06:02:15 EET, SHA-256
+b734ab36...) before any count they govern: the KajoDev rule (port it
+while the Mac's `__text` stays equal, the edits to existing files are
+directives and comment reflow only, and it compiles in the container by
+11:00; else build without it), the gate's size rule (the core tier runs
+the pieces in order while their warm sum stays at or under 1200 s; the
+Swift tier runs pieces 1 to 3 if they take under 300 s; the weekly run
+runs all), and the skip rule (a row only for a Mach thread port or
+telemetry, an effect of priority, the thermal state, a Darwin-only call
+in the test, or the native engine; anything else is a finding).
