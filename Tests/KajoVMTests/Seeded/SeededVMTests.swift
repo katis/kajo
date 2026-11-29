@@ -113,7 +113,41 @@ func seededRandom(program: UInt64, _ config: RandomConfig, schedule: UInt64,
     }
 }
 
+/// Part 6: program seeds and schedule seeds per configuration
+/// (KAJO_SEEDED_PROGRAMS and KAJO_SEEDED_SCHEDULES override).
+let seededPrograms = UInt64(ProcessInfo.processInfo.environment["KAJO_SEEDED_PROGRAMS"] ?? "") ?? 20
+let seededSchedules = UInt64(ProcessInfo.processInfo.environment["KAJO_SEEDED_SCHEDULES"] ?? "") ?? 10
+
 @Suite struct SeededVMTests {
+    /// The random programs under seeds (part 6): every program of
+    /// `seededPrograms` under every schedule of `seededSchedules`, in every
+    /// configuration, agrees with its model and passes the VM's checks. A
+    /// disagreement prints its program, configuration, schedule seed, steps,
+    /// hash and the run's report or failures.
+    @Test(arguments: RandomConfig.allCases)
+    func randomProgramsAgreeUnderSeeds(_ config: RandomConfig) {
+        if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+        let t0 = Date()
+        var failed: [String] = []
+        var steps: UInt64 = 0
+        for program in UInt64(1)...seededPrograms {
+            for schedule in UInt64(1)...seededSchedules {
+                let o = seededRandom(program: program, config, schedule: schedule)
+                steps += o.steps
+                if let f = o.failure {
+                    failed.append("program=\(program) config=\(config) schedule=\(schedule) \(o.line)\n\(f)")
+                } else if let v = o.value, !v.ok {
+                    failed.append("program=\(program) config=\(config) schedule=\(schedule) \(o.line) \(v.failures)\n\(o.trace)")
+                }
+            }
+        }
+        let dt = Date().timeIntervalSince(t0)
+        print("seeded random config=\(config) programs=\(seededPrograms) schedules=\(seededSchedules) failing=\(failed.count)"
+              + " s=\(String(format: "%.2f", dt)) steps=\(steps) steps-per-s=\(Int(Double(steps) / max(dt, 1e-9)))")
+        for f in failed.prefix(3) { print("seeded random FAILURE \(f)") }
+        #expect(failed.isEmpty)
+    }
+
     /// Part 4's cost: one random program under each listed configuration,
     /// with and without the atomic points; steps and seconds a run.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_COST"] != nil))

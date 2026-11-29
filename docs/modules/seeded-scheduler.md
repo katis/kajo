@@ -769,3 +769,28 @@ the gate finds it at that seed every run.
 
 No source of the core changed in this part, so part 4's disassembly diff
 and `just arc-check` stand for it.
+
+### Part 6: the random programs under seeds
+
+`randomProgramsAgreeUnderSeeds` (`SeededVMTests.swift`), one test case per
+configuration of `RandomConfig` (all 23): programs 1 to 20 times schedule
+seeds 1 to 10 (`KAJO_SEEDED_PROGRAMS`, `KAJO_SEEDED_SCHEDULES` override),
+each run checked against its model and by the stop, schedule, marking and
+heap verifiers; a disagreement prints its program, configuration,
+schedule seed, steps, hash and the run's report or its trace. Once by
+hand, 100 programs times 10 schedules, 23 000 runs (`part6/random-100x10.txt`,
+205 s wall with the configurations side by side, `stopEveryPoll` the
+longest at 205 s and 65.8 million steps, 78 000 to 324 000 steps a second
+by configuration): every run agreed with its model and passed its checks.
+No disagreement in unbroken code was found. At the gate's size (20 times
+10) the configurations take about a fifth of that (part 7).
+
+One change came from it: the seeded `Clock.threadCPUNs()` advances a
+microsecond per read, not a nanosecond. The slowed marker
+(`markerSlowdownSpin`) spins until its own CPU time passes 15 times what
+its work took, reading the clock once per 256 multiply-adds; at a
+nanosecond a read `slowedMarker` took 115 s for four runs
+(`part6/random-2x2.txt`), at a microsecond 0.15 s
+(`part6/random-slowed-2x2.txt`). The toys', the smallest VM's and the
+variants' steps and hashes are unchanged by it
+(`part6/all-after-cpu-change.txt`).

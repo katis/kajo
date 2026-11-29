@@ -233,10 +233,14 @@ func nanoseconds() -> UInt64 { seededNow() ?? clock_gettime_nsec_np(CLOCK_UPTIME
 
 enum Clock {
     static func uptimeNs() -> UInt64 { seededNow() ?? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-    /// A scheduled thread's CPU time: the virtual time it held the token.
+    /// A scheduled thread's CPU time: the virtual time it held the token,
+    /// and a microsecond per read. A loop that spins until its own CPU time
+    /// has passed a bound (the marker's slowdown, `markerSlowdownSpin`)
+    /// reads it once per round: at a nanosecond a read the slowed marker
+    /// took 29 s a random program (part 6).
     static func threadCPUNs() -> UInt64 {
         guard let me = SeededThread.current() else { return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
-        me.cpuNs &+= 1
+        me.cpuNs &+= 1000
         return me.cpuNs
     }
     /// A fixed epoch plus the virtual clock.
