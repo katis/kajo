@@ -138,6 +138,15 @@ The machine and the owner's things:
   device`, `app-roundtrip.sh device`, `device-rows.sh`; `xcrun devicectl
   list devices` to look), and never while a gate or a measurement runs
   on the mini.
+- Docker on the mini (OrbStack) is the owner's. Kajo uses one image
+  there, `swift:6.4.2`, pulled once at the owner's word (2026-11-28).
+  Nothing else is pulled, built, committed, pushed or logged in to, and
+  OrbStack is never started, stopped or configured. A container of
+  Kajo's is named `kajo-linux-*` and runs `--rm --network none` under
+  `gtimeout`, the repository read-only and one build directory mounted
+  (`scripts/linux.sh` is the form); only such a container is ever
+  stopped. Before a hand-back `docker ps -a --filter name=kajo-linux` is
+  empty, and the weekly run's hours hold for containers too.
 - No paid CI. Nothing is uploaded or tagged but by the release script at
   the owner's word.
 

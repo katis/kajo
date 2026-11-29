@@ -780,7 +780,9 @@ fails on any report.
 So the core tier runs `build golden kernel-test vm-tests vm-tests-load`
 (1012 s warm, within 1200), the Swift tier `build golden kernel-test`
 (104 s, under 300: open question 4 as recommended), and the weekly run
-every one of the rule's six pieces (`GL_LINUX_PIECES` unset). `linux` sits
+every one of the rule's six pieces (`GL_LINUX_PIECES` unset; changed by the
+main session after the hand-back, ccca827: the weekly run runs the core
+tier's five pieces and the sanitizer pieces run by hand, see Deviations). `linux` sits
 after `kernel-test` in both tier lists and in `scripts/weekly.sh`.
 `scripts/check-tier-test.sh` knows the gate: the two tiers' lists with
 `linux`, each tier's pieces, `linux.sh` and `linux-inside.sh` owing
@@ -1079,6 +1081,12 @@ missed (3584), 0 fallbacks, 0 stalls, 366 flips (366).
 - The weekly run's `linux` gate runs the six pieces; its `tsan` piece
   fails today (the findings of part 5) and takes about two hours (open
   question 9).
+- Added by the main session, 2026-11-29 (ccca827, `docs/decisions/63-linux.md`
+  decision 9): open question 9 is decided as recommended above. Unset,
+  `GL_LINUX_PIECES` is `build golden kernel-test vm-tests vm-tests-load`;
+  `tsan` and `tsan-load` run by hand (`just linux tsan`), and
+  `check-tier-test` asserts the weekly run's pieces. The sentence handed
+  back for `AGENTS.md` below was changed to say so.
 
 ### Not done
 

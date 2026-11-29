@@ -635,3 +635,22 @@ as they are understood.
 - **Variant found by seed**: a broken variant whose existing check fails
   for at least one schedule seed of its budget, with nothing forcing the
   schedule but the seed.
+
+## The headless VM on Linux (2026-11-29)
+
+- **Linux gate** (`linux`, `just linux`): `kajo` and the VM's tests built
+  and run in the `swift:6.4.2` image in the mini's Docker. A check of the
+  core on a second system, not a product.
+- **Piece**: one part of the Linux gate, run in a container of its own
+  (`build`, `golden`, `kernel-test`, `vm-tests`, `vm-tests-load`, `tsan`,
+  `tsan-load`).
+- **Linux row**: a VM test skipped on Linux because it needs a facility
+  Linux does not give (`linuxRows`); there is none yet.
+- **Linux finding**: a VM test that fails on Linux in code the Mac also
+  runs, skipped there and counted until its cause is fixed or decided
+  (`linuxFindings`). Not a Linux row.
+- **Port table**: the Linux platform module's numbering of threads, in
+  place of Darwin's Mach thread port, with each thread's CPU-time clock.
+- **Each system's forms**: the two sets of definitions of the platform
+  module's entries, Darwin's and Linux's; the core outside the platform
+  module names neither system.
