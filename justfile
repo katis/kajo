@@ -46,6 +46,10 @@ arc-check:
 seeded:
     scripts/seeded.sh
 
+# The headless VM on Linux (docs/modules/linux.md): kajo and the VM tests in the swift:6.4.2 container; pieces: build golden kernel-test vm-tests vm-tests-load tsan
+linux *PIECES:
+    scripts/linux.sh {{PIECES}}
+
 # Fuzz a reader (kasm, snapshot, syntax or protocol) for SECONDS: libFuzzer if the toolchain has it, else replay and mutate
 fuzz TARGET SECONDS="60":
     scripts/fuzz.sh {{TARGET}} {{SECONDS}}

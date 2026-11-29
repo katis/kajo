@@ -2,7 +2,11 @@
 // suspected hole of the brief, the uniqueness, growth and re-interning
 // tests, the method-cache test and the broken variants.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

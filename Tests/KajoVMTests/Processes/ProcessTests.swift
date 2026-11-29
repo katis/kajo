@@ -2,7 +2,11 @@
 // (and its copy in concurrent-young), against module 3's VM. Run also under
 // ThreadSanitizer and under CPU load.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

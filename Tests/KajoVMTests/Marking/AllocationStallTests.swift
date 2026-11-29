@@ -456,6 +456,9 @@ func bodyTimer(_ name: String) -> () -> Void {
 
 /// Seconds since this process started (kinfo_proc's start time).
 func processAgeSeconds() -> Double {
+    #if !canImport(Darwin)
+    return -1  // Linux: kinfo_proc and sysctl are Darwin's (docs/modules/linux.md); -1 is unknown
+    #else
     var kp = kinfo_proc()
     var size = MemoryLayout<kinfo_proc>.size
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
@@ -464,6 +467,7 @@ func processAgeSeconds() -> Double {
     var tv = timeval()
     gettimeofday(&tv, nil)
     return Double(tv.tv_sec - st.tv_sec) + Double(tv.tv_usec - st.tv_usec) / 1e6
+    #endif
 }
 
 /// The process's threads and CPU so far (proc_pidinfo PROC_PIDTASKINFO).
@@ -473,6 +477,9 @@ func processAgeSeconds() -> Double {
 /// `~/kajo-scratch/review-3-small-fixes/part1/taskinfo-units.txt`), so the
 /// `procCpu=` of every `stall-diag` line read 41.67 times too little.
 private func processTask() -> (threads: Int32, cpuS: Double) {
+    #if !canImport(Darwin)
+    return (-1, -1)  // Linux: proc_pidinfo is Darwin's (docs/modules/linux.md); -1 is unknown
+    #else
     var ti = proc_taskinfo()
     let n = proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &ti, Int32(MemoryLayout<proc_taskinfo>.size))
     guard n == Int32(MemoryLayout<proc_taskinfo>.size) else { return (-1, -1) }
@@ -480,6 +487,7 @@ private func processTask() -> (threads: Int32, cpuS: Double) {
     mach_timebase_info(&tb)
     let ticks = Double(ti.pti_total_user + ti.pti_total_system)
     return (ti.pti_threadnum, ticks * Double(tb.numer) / Double(max(1, tb.denom)) / 1e9)
+    #endif
 }
 
 /// A stall test explaining itself: at each wait, a line every 5 s with the

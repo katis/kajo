@@ -3,7 +3,11 @@
 // again from the saved image in a fresh VM, and both must answer what an
 // uninterrupted run answers.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import KajoVM

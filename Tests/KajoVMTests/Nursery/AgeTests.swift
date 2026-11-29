@@ -5,7 +5,11 @@
 // holder of a young object is remembered, and each reachable young object
 // was copied exactly once.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

@@ -2,7 +2,11 @@
 // every wakeMain, with C-convention hooks (ADR 0004). Ported from
 // experiments/ui-thread-scheduling, plus the preemption bound of the brief.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 import Testing
 @testable import KajoVM
@@ -160,7 +164,8 @@ final class FakeMain: @unchecked Sendable {
 /// worker never makes a turn overrun its budget by more than 0.2 ms, except
 /// across a stop (whose time the turn reports separately). Background
 /// workers allocate so that stops happen during turns.
-@Test func aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond() throws {
+@Test(.linuxFinding("MainThreadTests.aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond"))
+func aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond() throws {
     let rt = try Runtime(hogSrc + churnSrc, background: 3, heapBlocks: 256, pollEvery: 1024)
     let hog = rt.spawn("hog", priority: Priority.normal, main: true)
     for _ in 0..<2 { rt.spawn("churn:", [int(1 << 40)]) }

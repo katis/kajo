@@ -3,7 +3,11 @@
 // keep-alive read barrier on weak slots, and the verifier's
 // non-snapshot-mark check. New tests: no experiment had them.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

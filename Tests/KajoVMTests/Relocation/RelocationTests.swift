@@ -5,7 +5,11 @@
 // `enterVM`. Manual runtimes drive marking and relocation from the test
 // thread; the threaded ones are in RelocationKernelTests.swift.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 import Testing
 @testable import KajoVM

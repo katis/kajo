@@ -8,7 +8,11 @@
 // sweep reached it must fail the verifier), the relocation cut-off, and
 // the entry-rate trigger (`noEntryRateRule`).
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

@@ -2,7 +2,11 @@
 // v0 implements it; docs/modules/nursery.md). New tests, no experiment had
 // them.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import KajoVM

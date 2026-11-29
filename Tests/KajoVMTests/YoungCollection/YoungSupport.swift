@@ -4,7 +4,11 @@
 // workers' slices from collector hooks or helper threads, and the young
 // verifier runs at a stop after every collection.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing

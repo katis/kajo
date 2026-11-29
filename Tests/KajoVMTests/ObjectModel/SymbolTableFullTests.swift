@@ -13,7 +13,11 @@
 // takes four million. Its broken variant (`symbolFullFailsAtOnce`) is the
 // starting commit's path: a full bucket fails the primitive at once.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

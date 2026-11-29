@@ -2,7 +2,11 @@
 // rule is switched off (concurrent-young SPEC amendment 8 and the
 // scheduling SPEC's "GC roots"; docs/modules/workers.md).
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

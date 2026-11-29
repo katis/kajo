@@ -6,7 +6,11 @@
 // and an empty table during a sweep finishes the sweep in the stop rather
 // than collecting the whole heap. Each test fails with its rule's switch.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

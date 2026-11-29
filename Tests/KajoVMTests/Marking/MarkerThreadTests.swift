@@ -3,7 +3,11 @@
 // signals it) and its QoS policy (utility by default, user-initiated while
 // old-space headroom is low; ADR 0006 "Energy on device").
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

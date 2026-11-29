@@ -13,7 +13,11 @@
 // (`buildingPauseUs`), and `become:`s the first long ByteArray it finds with
 // an 8-byte one.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

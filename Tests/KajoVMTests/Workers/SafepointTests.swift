@@ -3,7 +3,11 @@
 // operations while other workers run (module 2's waiting list), the
 // kernels on eight workers, idle cost, QoS.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

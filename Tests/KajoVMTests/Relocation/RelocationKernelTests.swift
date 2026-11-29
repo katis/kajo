@@ -6,7 +6,11 @@
 // fragment's array copies with the hazard check: a lost store would change
 // the checksum. Run also under ThreadSanitizer.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

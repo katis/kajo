@@ -4,7 +4,11 @@
 // every final mark, and module 4's scavenge verifier and module 1's heap
 // verifiers keep running across lazy sweeps.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

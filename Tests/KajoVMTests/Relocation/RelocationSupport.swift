@@ -3,7 +3,11 @@
 // `.record`): the relocation verifier runs at the end of every pause, the
 // mark verifier at every final mark, module 4's at every scavenge.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 import Testing
 @testable import KajoVM

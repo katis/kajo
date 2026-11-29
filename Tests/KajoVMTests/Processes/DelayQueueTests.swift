@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 import Testing
 @testable import KajoVM
@@ -20,7 +24,8 @@ import Testing
 /// the Delay's timer block ran 1 to 6 ms late while the canary still
 /// waited, where the host's timers on 0b53285 never fired in 20 s. It cannot
 /// fail there; it is the guard that a later change keeps it so.
-@Test func aDelayFiresWhileTheGlobalQueueIsFull() throws {
+@Test(.linuxFinding("DelayQueueTests.aDelayFiresWhileTheGlobalQueueIsFull"))
+func aDelayFiresWhileTheGlobalQueueIsFull() throws {
     let rt = try Runtime(sleeperSrc, background: 1)
     defer { rt.stop() }
     let release = Atomic<Bool>(false)

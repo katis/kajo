@@ -3,7 +3,11 @@
 // experiment promoted on first survival; where a test reasons about that it
 // runs with age 1, otherwise with the default age of 2.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

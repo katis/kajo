@@ -5,7 +5,11 @@
 // marker thread: the test thread is the marker (`markStep`, `finalMark`,
 // `sweep`), so the interleaving with Smalltalk on worker 1 is exact.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

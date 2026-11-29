@@ -5,7 +5,11 @@
 // in their nursery's eden or survivor-from, that nothing names a freed
 // entry and that weak slots were nil'ed exactly when their referent died.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Testing
 @testable import KajoVM
 

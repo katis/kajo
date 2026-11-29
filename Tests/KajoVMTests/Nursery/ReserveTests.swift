@@ -5,7 +5,11 @@
 // world for that scavenge otherwise; a full collection compacts when its
 // mark-sweep leaves old space past its soft limit. Every verifier runs.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import KajoVM

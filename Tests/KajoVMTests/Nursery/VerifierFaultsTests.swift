@@ -6,7 +6,11 @@
 // misses those holders. The rare path (its own nursery has no room) is
 // driven by the test switch `keptAcrossNurseries`; every verifier runs.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import KajoVM

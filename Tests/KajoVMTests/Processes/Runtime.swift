@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Synchronization
 import Testing
 @testable import KajoVM
@@ -109,7 +113,12 @@ final class Runtime {
 
 /// The suite runs under ThreadSanitizer as a gate; a few timing bounds and
 /// seed counts depend on it.
+#if canImport(Darwin)
 let underThreadSanitizer = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "__tsan_init") != nil
+#else
+// Linux's RTLD_DEFAULT is the null handle, not Darwin's -2 (docs/modules/linux.md).
+let underThreadSanitizer = dlsym(nil, "__tsan_init") != nil
+#endif
 
 func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 

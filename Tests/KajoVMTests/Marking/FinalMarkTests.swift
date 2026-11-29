@@ -1,7 +1,11 @@
 // The final mark on the devices (docs/modules/final-mark.md): the final
 // mark's record and the bound on what its stop waits for and does.
 
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing
