@@ -1,0 +1,106 @@
+#if KAJO_SEEDED
+// The VM under the seeded scheduler (docs/modules/seeded-scheduler.md,
+// parts 3 and 4): the smallest VM (two workers, the marker and the young
+// collector, the test's body as thread 0, the virtual clock) and its
+// determinism. Compiled only in the seeded build.
+
+import Foundation
+import Testing
+@testable import KajoVM
+
+/// What a seeded VM run found, gathered on the scheduled thread and read
+/// on the test's own (Swift Testing's expectations stay on the test's
+/// thread).
+struct SeededVMResult: Sendable {
+    var failures: [String] = []
+    var numbers: [String: UInt64] = [:]
+    var ok: Bool { failures.isEmpty }
+}
+
+/// A wait inside the schedule: each look is a sleep of a virtual
+/// millisecond, a point. False after `bound` looks.
+@discardableResult
+func seededWait(bound: Int = 1_000_000, _ cond: () -> Bool) -> Bool {
+    var n = 0
+    while !cond() {
+        if n >= bound { return false }
+        Sleep.microseconds(1000)
+        n += 1
+    }
+    return true
+}
+
+/// Shut down, verify and release a seeded VM, adding what fails to `r`.
+func seededStop(_ rt: Runtime, verifyHeap: Bool = true, _ r: inout SeededVMResult) {
+    rt.vm.shutdown()
+    let c = rt.vm.counters
+    r.numbers["stops"] = c.stops
+    r.numbers["stopVerifierFailures"] = c.stopVerifierFailures
+    r.numbers["scheduleVerifierFailures"] = c.scheduleVerifierFailures
+    if verifyHeap {
+        rt.image.om.retireAllContexts()
+        let reports = rt.image.om.verifyHeap() + rt.image.om.verifyFreeLists()
+        if !reports.isEmpty { r.failures.append("heap: \(reports.prefix(3))") }
+        if rt.image.om.counters.verifierFailures != 0 {
+            r.failures.append("verifier: \(rt.image.om.verifierReports.prefix(3))")
+        }
+    }
+    _ = rt.vm.destroy()
+    rt.image.destroy()
+}
+
+/// The smallest VM: two background workers, the marker and the young
+/// collector; three Processes allocate 20-slot Arrays while the body stops
+/// the world five times; every answer is checked.
+func smallestVM(seed: UInt64, options: SeededOptions = SeededOptions()) -> SeededOutcome<SeededVMResult> {
+    Seeded.run(seed: seed, options: options) { () -> SeededVMResult in
+        var r = SeededVMResult()
+        let rt: Runtime
+        do { rt = try Runtime(churnSrc, background: 2, heapBlocks: 256, native: false) } catch {
+            r.failures.append("runtime: \(error)")
+            return r
+        }
+        let ps = (0..<3).map { _ in rt.spawn("churn:", [int(20_000)]) }
+        for _ in 0..<5 { rt.vm.collect() }
+        if !seededWait({ rt.vm.liveProcessCount == 0 }) { r.failures.append("Processes still live") }
+        for p in ps where rt.vm.result(of: p) != int(20_000) { r.failures.append("answer \(rt.vm.result(of: p))") }
+        seededStop(rt, &r)
+        return r
+    }
+}
+
+@Suite struct SeededVMTests {
+    /// One seed, twenty runs, one hash; and the run's checks pass.
+    @Test func theSmallestVMRunsTheSameForOneSeed() {
+        var runs: [String: Int] = [:]
+        var failures: [String] = []
+        let t0 = Date()
+        var steps: UInt64 = 0
+        for _ in 0..<20 {
+            let o = smallestVM(seed: 1)
+            steps += o.steps
+            runs["\(o.steps) \(String(o.hash, radix: 16))", default: 0] += 1
+            if let f = o.failure { failures.append(f) } else if let v = o.value, !v.ok { failures.append("\(v.failures)") }
+        }
+        let dt = Date().timeIntervalSince(t0)
+        print("seeded vm=smallest seed=1 runs=20 distinct=\(runs.count) \(runs.keys.sorted().joined(separator: ", "))"
+              + " s-per-seed=\(String(format: "%.3f", dt / 20)) steps-per-s=\(Int(Double(steps) / dt))")
+        if let f = failures.first { print(f) }
+        #expect(failures.isEmpty)
+        #expect(runs.count == 1)
+    }
+
+    /// Twenty seeds of the smallest VM, each passing its checks.
+    @Test func theSmallestVMPassesTwentySeeds() {
+        var failed: [String] = []
+        for seed in UInt64(1)...20 {
+            let o = smallestVM(seed: seed)
+            if let f = o.failure { failed.append("seed \(seed): \(f)") }
+            else if let v = o.value, !v.ok { failed.append("seed \(seed): \(v.failures)") }
+            else { print("seeded vm=smallest seed=\(seed) \(o.line) threads=\(o.threads) stops=\(o.value?.numbers["stops"] ?? 0) virtualMs=\(o.virtualNs / 1_000_000)") }
+        }
+        if let f = failed.first { print(f) }
+        #expect(failed.isEmpty)
+    }
+}
+#endif

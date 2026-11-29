@@ -624,3 +624,34 @@ with signal 11; a run now reaps only the threads no join reaped.
 Checks (`part2/`): the default build's disassembly against part 1's
 (PATH toolchain): 0 checked functions differ, 0 others changed, added or
 removed (`fndiff-path.txt`); `just arc-check` passes (`arc-check.txt`).
+
+### Part 3: the smallest VM under it
+
+`Tests/KajoVMTests/Seeded/SeededVMTests.swift` (empty in the default build):
+`smallestVM(seed:)` runs, as thread 0 of a seeded run, the tests' own
+`Runtime` with two background workers (so five threads: the body, the
+marker, two workers, the young collector, each made through
+`PlatformThread.create` and therefore in the schedule), three Processes
+that each allocate 20 000 Arrays of 20 slots (`churnSrc`), five
+stop-the-world collections from the body, a wait for the Processes that
+sleeps a virtual millisecond per look (`seededWait`), every answer
+checked, then the shutdown, the heap verifiers and the destroy
+(`seededStop`; the expectations are read on the test's own thread, never
+on a scheduled one). The VM needed no change for it: the image, the
+loader, the workers, the marker and the young collector ran unchanged
+under the schedule the first time, and none of the wait loops of part 1
+needed a point (they yield every 64 spins).
+
+Determinism: seed 1, twenty runs, one run (3253 steps, hash
+29c2d6973e3a1f42), alone (`part3/vm-3.txt`, 0.013 s a seed, 252 847 steps a
+second) and in three further processes with twelve `yes` loops beside them
+(`part3/vm-loaded-{1,2,3}.txt`, `vm-loaded-runs.txt`: 0.039 to 0.053 s a
+seed); the twenty-seed test's lines (seeds 1 to 20, 2990 to 3253 steps,
+5 to 8 stops each, every check passing) are byte for byte the same in all
+four processes (one digest, 5c86dff8...). So the seed decides the run
+across processes and under load without `SWIFT_DETERMINISTIC_HASHING`:
+nothing this program does iterates a hashed collection in a way that
+reaches a point.
+
+No source of the core changed in this part (only the test file and the
+doc), so part 2's disassembly diff and `just arc-check` stand for it.
