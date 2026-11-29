@@ -762,8 +762,9 @@ The existing test's rate without its forcing, for one variant, under
 tree with its start gate off and one round
 (`broken/intern-noforce/forcing-removed.diff`), the default release
 build, twenty processes one after another beside twelve `yes` loops:
-the check held in 12 of 20 runs and failed ("no duplicate in 1 rounds")
-in 8 (`broken/intern-noforce/runs.txt`, `run-*.txt`; load average 10.5 at
+the check held in 11 of 20 runs and failed ("no duplicate in 1 rounds")
+in 9 (`broken/intern-noforce/runs.txt`, counted again by the main session;
+this sentence and the hand-back said 12 and 8; `run-*.txt`; load average 10.5 at
 the end). The seeded search found the same fault at its first seed, and
 the gate finds it at that seed every run.
 

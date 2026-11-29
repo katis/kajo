@@ -613,3 +613,25 @@ as they are understood.
   grows old space instead of trapping.
 - **Hard limit**: the blocks a promotion may hold, the soft limit plus
   the promotion reserve; past it lies the end growth.
+
+## The seeded scheduler (2026-11-29)
+
+- **Seeded scheduler**: the test instrument that runs the threads of one
+  VM one at a time and lets a seed choose which runs next at each
+  scheduling point. Not the Process scheduler, which chooses Processes
+  for workers.
+- **Seeded build**: the package compiled with `-DKAJO_SEEDED` (`just
+  seeded`); a product never is.
+- **Seeded run**: one run of a program under the seeded scheduler,
+  decided by its seed; it ends with a step count and a trace hash.
+- **Scheduling point**: a place where a scheduled thread may give up the
+  run token: a platform lock, condition, thread or sleep operation, a
+  perturbation hook, a non-relaxed atomic or a compare-exchange on a heap
+  word.
+- **Run token**: what the one running thread of a seeded run holds.
+- **Virtual clock**: a seeded run's time, advanced by the scheduler (10
+  microseconds a point, a nanosecond a read) and never by the machine.
+- **The same run**: the same step count and the same trace hash.
+- **Variant found by seed**: a broken variant whose existing check fails
+  for at least one schedule seed of its budget, with nothing forcing the
+  schedule but the seed.
