@@ -704,3 +704,68 @@ hash f62dfe817c1ddf60, twenty of twenty.
 Checks (`part4/`): the default build's disassembly against part 1's: 0
 checked functions differ, 0 others changed, added or removed
 (`fndiff-path.txt`); `just arc-check` passes (`arc-check.txt`).
+
+### Part 5: the variants
+
+`Tests/KajoVMTests/Seeded/SeededVariantTests.swift`: each chosen variant
+as the scenario of its existing test with the forcing taken out (no hook,
+no pause, no `perturbWindow`, no start gate, one round per seed), its
+existing check unchanged, the rest of the run checked too (answers, heap
+verifiers at the rule's value). The search (`KAJO_SEEDED_SEARCH=all`,
+`part5/search-all.txt`, 18.9 s for all six): seeds 1 to 200 broken until
+the first failure, ten replays of it, then seeds 1 to 200 at the rule's
+value. The budget and the strategy are those of part 1 and part 2,
+unchanged.
+
+| variant | protocol | what forces it today | found at seed | steps | hash | replays | rule's value, 200 seeds |
+|---|---|---|--:|--:|---|--:|---|
+| `enterZero` | relocation (enterVM) | a hook inside `enterVM`'s window that waits for the relocator | **not found** (200 searched) | | | | 200 pass |
+| `countReleasedAsParked` | stop protocol | 7 workers, up to 400 back-to-back stops | 47 | 1744 | ec9b7273f686ca0 | 10/10 | 200 pass |
+| `publishBeforeClearing` | Process scheduler | `perturbWindow` (0.01, 1000 us), up to 20 000 stops | 1 | 12462 | cd37e75e35634ea | 10/10 | 200 pass |
+| `internNoSecondLookup` | Symbol interning | a start gate, up to 40 rounds of 300 names | 1 | 4433 | 2ed7563bed68c753 | 10/10 | 200 pass |
+| `youngDeletionBarrier` | young rounds | a collector hook at H1 that runs worker 2 | 4 | 424 | f1ef7e58ffc20754 | 10/10 | 200 pass |
+| `hazardRule` | relocation (hazards) | one thread holds the hazard across the whole pass | 70 | 33637 | 3fa419581413c5fb | 10/10 | 200 pass |
+
+Five of six found, from five protocols (the bar asks three from three).
+`enterZero` is not found, as the rule expected: its fault needs the
+entering worker's load of a body offset to come between `enterVM`'s load
+of the epoch and its store of it, and that window holds no scheduling
+point (two plain atomics on the VM's epoch words, which are not heap
+words); the seeded scenario can only load the offset after `enterVM`
+returns, when the epoch is published. It needs a point there, or the
+processor's reordering (limit 11), and neither is built. The checks that
+failed: the stop verifier ("a parked worker left its park while the
+stop's work ran", 1), the schedule verifier (1), nine names answered by
+two Symbols, the young verifier, the lost store (`a`'s slot not 99
+after the relocation).
+
+`countReleasedAsParked` is a variant the house rule would have excluded
+("a data race by construction"): its own test skips it under the
+sanitizer. Under the seeded scheduler it is found through the stop
+verifier, the check that sees it in every other build; one thread at a
+time hides the race, not the protocol's fault.
+
+The scenarios needed helper threads (`toySpawn`) as workers where the
+existing tests have them (`youngDeletionBarrier`: one collects nursery 1,
+one runs worker 2's slice; `hazardRule` and `enterZero`: one holds or
+enters, one relocates); they are threads of the schedule like any other.
+
+The gate's form (`theSchedulerStillFindsTheVariant`, `part5/gate-1.txt`,
+1.9 s): each found variant searches three seeds that hold its failing one
+(`variantGateSeeds`), replays the failing seed as the same run, and passes
+seeds 1 to 20 at the rule's value; the same steps and hashes as the
+search, in another process.
+
+The existing test's rate without its forcing, for one variant, under
+`part1/rules/loaded-rate-rule.txt` (copied 03:11 before the runs):
+`withoutTheSecondLookupTwoSymbolsOfTheSameBytesAppear` from a copy of the
+tree with its start gate off and one round
+(`broken/intern-noforce/forcing-removed.diff`), the default release
+build, twenty processes one after another beside twelve `yes` loops:
+the check held in 12 of 20 runs and failed ("no duplicate in 1 rounds")
+in 8 (`broken/intern-noforce/runs.txt`, `run-*.txt`; load average 10.5 at
+the end). The seeded search found the same fault at its first seed, and
+the gate finds it at that seed every run.
+
+No source of the core changed in this part, so part 4's disassembly diff
+and `just arc-check` stand for it.

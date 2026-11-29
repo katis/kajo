@@ -1,0 +1,324 @@
+#if KAJO_SEEDED
+// The VM's broken variants under seeds (docs/modules/seeded-scheduler.md,
+// part 5, part1/rules/variants-rule.txt): each scenario of an existing
+// test without its hand-made forcing (no hook, no pause, no widened window,
+// no start gate, one round), the existing check unchanged; the seed alone
+// decides whether the broken protocol shows. Compiled only in the seeded
+// build.
+
+import Foundation
+import Testing
+@testable import KajoVM
+
+enum SeededVariant: String, CaseIterable, Sendable {
+    case stopReleasedAsParked, publishBeforeClearing, internNoSecondLookup, youngDeletionBarrier, hazardRule, enterZero
+
+    /// One run of the scenario with the switch broken or at its rule value.
+    /// `numbers["failed"]` is 1 when the existing check fails.
+    func run(seed: UInt64, broken: Bool) -> SeededOutcome<SeededVMResult> {
+        Seeded.run(seed: seed) { () -> SeededVMResult in
+            var r = SeededVMResult()
+            do { try self.body(broken: broken, &r) } catch { r.failures.append("runtime: \(error)") }
+            return r
+        }
+    }
+
+    private func body(broken: Bool, _ r: inout SeededVMResult) throws {
+        switch self {
+        case .stopReleasedAsParked:
+            // SafepointTests.backToBackStopsDoNotLetReleasedWorkersRun: seven
+            // workers churn while the host stops the world twice back to
+            // back, once (its test repeats up to 400 stops).
+            let rt = try Runtime(churnSrc, background: 7, heapBlocks: 512, configure: {
+                $0.testSwitches.countReleasedAsParked = broken
+            }, native: false)
+            for _ in 0..<7 { rt.spawn("churn:", [int(3_000)]) }
+            rt.vm.withWorldStopped {}
+            rt.vm.withWorldStopped {}
+            let failed = rt.vm.counters.stopVerifierFailures > 0
+            r.numbers["failed"] = failed ? 1 : 0
+            if broken { rt.vm.terminateAll() }
+            if !seededWait({ rt.vm.liveProcessCount == 0 }) { r.failures.append("Processes still live") }
+            seededStop(rt, verifyHeap: !broken, &r)
+        case .publishBeforeClearing:
+            // ProcessRootsTests.aSuspendedProcessIsPublishedAfterClearingCurrent:
+            // two Processes yield and allocate on three workers while the
+            // host collects; no perturbation (its test widens the window
+            // with perturbWindow and runs up to 20 000 stops).
+            let rt = try Runtime(yieldLoopSrc, background: 3, heapBlocks: 256, configure: {
+                $0.testSwitches.publishBeforeClearing = broken
+            }, native: false)
+            let n: Int64 = 200
+            let ps = (0..<2).map { _ in rt.spawn("yieldLoop:", [int(n)]) }
+            while rt.vm.liveProcessCount > 0 {
+                rt.vm.collect()
+                if broken && rt.vm.counters.scheduleVerifierFailures > 0 { break }
+            }
+            let failed = rt.vm.counters.scheduleVerifierFailures > 0
+            r.numbers["failed"] = failed ? 1 : 0
+            if !seededWait({ rt.vm.liveProcessCount == 0 }) { r.failures.append("Processes still live") }
+            if !broken {
+                for p in ps where rt.vm.result(of: p) != int((n - 1) * n / 2) { r.failures.append("answer \(rt.vm.result(of: p))") }
+            }
+            seededStop(rt, verifyHeap: !broken, &r)
+        case .internNoSecondLookup:
+            // SymbolInterningTests.withoutTheSecondLookupTwoSymbolsOfTheSameBytesAppear:
+            // eight Processes on seven workers intern the same names, one
+            // round, no start gate (its test starts them at a gate, up to
+            // 40 rounds of 300 names).
+            let rt = try Runtime(internAllSrc, background: 7, heapBlocks: 4096, configure: { c in
+                c.verifySymbols = true
+                c.marking.enabled = true
+                c.testSwitches.internNoSecondLookup = broken
+            }, native: false)
+            let names = (0..<40).map { "d\($0)" }
+            let ps = (0..<8).map { _ in rt.spawn("internAll:", [rt.vm.newStringArray(names)]) }
+            if !seededWait({ rt.vm.liveProcessCount == 0 }) { r.failures.append("Processes still live") }
+            let answers = ps.map { p -> [Oop] in
+                let a = rt.vm.result(of: p)
+                return rt.vm.inspect { om in (0..<names.count).map { om.load(a, $0) } }
+            }
+            let dup = (0..<names.count).filter { i in Set(answers.map { $0[i] }).count > 1 }.count
+            rt.vm.scavenge()
+            r.numbers["duplicates"] = UInt64(dup)
+            let failed = dup > 0 || rt.vm.counters[.symbolVerifierFailures] > 0
+            r.numbers["failed"] = failed ? 1 : 0
+            for p in ps { rt.vm.release(p) }
+            seededStop(rt, verifyHeap: !broken, &r)
+        case .youngDeletionBarrier:
+            // YoungCollectionTests.withoutTheYoungDeletionBarrierTheValueIsLost:
+            // P holds Y in nursery 1; a helper thread collects nursery 1
+            // while another runs the thief on worker 2 (its test runs the
+            // thief from a collector hook at H1).
+            let rt = try youngRuntime(.offload) { $0.young.testSwitches.youngDeletionBarrier = !broken }
+            let sem = rt.semaphore(global: 10)
+            rt.spawn("mkP")
+            _ = rt.vm.runOneSlice(worker: 1)
+            let thief = rt.spawn("steal")
+            let collector = toySpawn { rt.vm.collectYoung(worker: 1) }
+            let worker2 = toySpawn { _ = rt.vm.runOneSlice(worker: 2) }
+            collector.join()
+            worker2.join()
+            let f = rt.image.om.counters.verifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            if f == 0 {
+                rt.vm.signal(sem)
+                _ = rt.vm.runOneSlice(worker: 2)
+                if rt.vm.result(of: thief) != int(42) { r.failures.append("thief answered \(rt.vm.result(of: thief))") }
+            }
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .hazardRule:
+            // RelocationTests.withoutTheHazardCheckThePrimitivesStoreIsLost:
+            // worker 1 holds a's body under a hazard and stores through it
+            // on one thread while the relocator runs on another (its test
+            // runs the whole pass inside the hazard on one thread).
+            let rt = try relocRuntime { $0.testSwitches.hazardRule = !broken }
+            _ = rt.runInt("mkSparse:", 4000)
+            rt.scavenge()
+            rt.vm.setGlobal(7, rt.image.nilObject)
+            rt.vm.startCycle()
+            _ = rt.vm.markStep(10_000_000)
+            rt.vm.finalMark()
+            let a = rt.kept(0)
+            let holder = toySpawn {
+                rt.vm.enter(worker: 1)
+                let body = rt.vm.hazardAcquireForTest(worker: 1, slot: 0, a)
+                rt.image.om.storeSlot(atState: body, 0, Oop(smallInteger: 99).raw)
+                rt.vm.hazardReleaseForTest(worker: 1, slot: 0)
+                rt.vm.leave(worker: 1)
+            }
+            let relocator = toySpawn { rt.vm.relocate() }
+            holder.join()
+            relocator.join()
+            let seen = rt.image.om.load(a, 0) == Oop(smallInteger: 99)
+            r.numbers["failed"] = seen ? 0 : 1
+            seededStop(rt, verifyHeap: seen, &r)
+        case .enterZero:
+            // RelocationTests.withoutTheEpochZeroAtEnterTheBlockIsFreedUnderTheWorker:
+            // worker 1 enters, loads a's body offset and stays inside while
+            // the relocator runs on another thread (its test stops the
+            // entering worker inside enterVM's window with a hook).
+            let rt = try relocRuntime { $0.testSwitches.enterZero = !broken }
+            _ = rt.runInt("mkSparse:", 4000)
+            rt.scavenge()
+            rt.vm.setGlobal(7, rt.image.nilObject)
+            rt.vm.startCycle()
+            _ = rt.vm.markStep(10_000_000)
+            rt.vm.finalMark()
+            let a = rt.kept(0)
+            let state = EnterState()
+            let enterer = toySpawn {
+                rt.vm.enter(worker: 1)
+                state.block = BlockHeap.block(ofOffset: rt.vm.stateWord(of: a) & ~EntryState.relocatingBit)
+                state.loaded = true
+                Sleep.yield()
+                state.inside = false
+                rt.vm.leave(worker: 1)
+            }
+            let relocator = toySpawn {
+                rt.vm.relocate()
+                if state.loaded && state.inside && !rt.vm.isBlockInUseNow(state.block) { state.freedUnder = true }
+            }
+            enterer.join()
+            relocator.join()
+            r.numbers["failed"] = state.freedUnder ? 1 : 0
+            seededStop(rt, verifyHeap: !state.freedUnder, &r)
+        }
+    }
+}
+
+private final class EnterState: @unchecked Sendable {
+    var block = -1
+    var loaded = false
+    var inside = true
+    var freedUnder = false
+}
+
+/// ProcessRootsTests' yield loop: n yields, each with a 2-slot Array.
+let yieldLoopSrc = """
+; t0 = n, t1 = i, t2 = acc
+method UndefinedObject yieldLoop: temps=2
+  push_int 0
+  store_temp 1
+  push_int 0
+  store_temp 2
+loop:
+  push_temp 1
+  push_temp 0
+  lt
+  jump_if_false done
+  push_lit @Array
+  push_int 2
+  send new: 1
+  pop
+  push_nil
+  send yield 0
+  pop
+  push_temp 2
+  push_temp 1
+  add
+  store_temp 2
+  push_temp 1
+  push_int 1
+  add
+  store_temp 1
+  jump loop
+done:
+  push_temp 2
+  return_top
+end
+"""
+
+/// The variants' budget (part1/rules/variants-rule.txt).
+let variantBudget: UInt64 = 200
+
+/// A seed's verdict: the check failed, passed, or the run did not end in
+/// its check (a report, or a failure of the scenario itself).
+enum VariantVerdict: Equatable { case failed, passed, other(String) }
+
+func verdict(_ o: SeededOutcome<SeededVMResult>) -> VariantVerdict {
+    if let f = o.failure { return .other(String(f.prefix(300))) }
+    guard let v = o.value else { return .other("no value") }
+    if v.numbers["failed"] == 1 { return .failed }
+    if !v.failures.isEmpty { return .other(v.failures.joined(separator: "; ")) }
+    return .passed
+}
+
+/// Seeds known to hold a failing one for each found variant (from the
+/// full search, part5/search-*.txt): the gate searches these only.
+/// enterZero was not found in 1...200 and has no row.
+let variantGateSeeds: [SeededVariant: [UInt64]] = [
+    .stopReleasedAsParked: [45, 46, 47], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
+    .youngDeletionBarrier: [2, 3, 4], .hazardRule: [68, 69, 70],
+]
+
+@Suite struct SeededVariantTests {
+    /// A look at the scenarios before any search (KAJO_SEEDED_SMOKE=1):
+    /// seeds 1 to 3 at the rule's value.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_SMOKE"] != nil), arguments: SeededVariant.allCases)
+    func smoke(_ v: SeededVariant) {
+        for seed in UInt64(1)...3 {
+            let o = v.run(seed: seed, broken: false)
+            print("seeded smoke variant=\(v) seed=\(seed) \(o.line) verdict=\(verdict(o)) numbers=\(o.value?.numbers ?? [:])")
+        }
+    }
+
+    /// The gate: each found variant fails its check on one of its seeds
+    /// and replays that seed as the same run; at the rule's value seeds 1
+    /// to 20 pass.
+    @Test(arguments: SeededVariant.allCases)
+    func theSchedulerStillFindsTheVariant(_ v: SeededVariant) {
+        if let seeds = variantGateSeeds[v] {
+            var found: (UInt64, SeededOutcome<SeededVMResult>)? = nil
+            for seed in seeds {
+                let o = v.run(seed: seed, broken: true)
+                if verdict(o) == .failed { found = (seed, o); break }
+            }
+            if let (seed, o) = found {
+                let r = v.run(seed: seed, broken: true)
+                print("seeded gate variant=\(v) found seed=\(seed) steps=\(o.steps) hash=\(String(o.hash, radix: 16))"
+                      + " replay=\(r.steps == o.steps && r.hash == o.hash)")
+                #expect(verdict(r) == .failed && r.steps == o.steps && r.hash == o.hash)
+            } else {
+                Issue.record("\(v): no failing seed in \(seeds)")
+            }
+        }
+        var bad: [String] = []
+        for seed in UInt64(1)...20 {
+            let o = v.run(seed: seed, broken: false)
+            if verdict(o) != .passed { bad.append("seed \(seed): \(verdict(o))") }
+        }
+        print("seeded gate variant=\(v) unbroken seeds=20 failing=\(bad.count)")
+        #expect(bad.isEmpty, "\(bad.prefix(3))")
+    }
+
+    /// The full search (KAJO_SEEDED_SEARCH=<variant>|all): seeds 1 to 200
+    /// broken until the first failure, ten replays of it, then seeds 1 to
+    /// 200 at the rule's value.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_SEARCH"] != nil), arguments: SeededVariant.allCases)
+    func search(_ v: SeededVariant) {
+        let want = ProcessInfo.processInfo.environment["KAJO_SEEDED_SEARCH"] ?? ""
+        guard want == "all" || want == v.rawValue else { return }
+        let t0 = Date()
+        var first: (UInt64, SeededOutcome<SeededVMResult>)? = nil
+        var others: [String] = []
+        var searched: UInt64 = 0
+        for seed in 1...variantBudget {
+            searched = seed
+            let o = v.run(seed: seed, broken: true)
+            switch verdict(o) {
+            case .failed: first = (seed, o)
+            case .passed: break
+            case .other(let s): others.append("seed \(seed): \(s)")
+            }
+            if first != nil { break }
+        }
+        let dtFind = Date().timeIntervalSince(t0)
+        if let (seed, o) = first {
+            var same = 0
+            for _ in 0..<10 {
+                let r = v.run(seed: seed, broken: true)
+                if verdict(r) == .failed && r.steps == o.steps && r.hash == o.hash { same += 1 }
+            }
+            print("seeded variant=\(v) FOUND seed=\(seed) steps=\(o.steps) hash=\(String(o.hash, radix: 16)) searched=\(searched)"
+                  + " replays=\(same)/10 s=\(String(format: "%.1f", dtFind)) numbers=\(o.value?.numbers ?? [:])")
+        } else {
+            print("seeded variant=\(v) NOT FOUND searched=\(searched) s=\(String(format: "%.1f", dtFind))")
+        }
+        for s in others.prefix(5) { print("seeded variant=\(v) broken other \(s)") }
+        print("seeded variant=\(v) broken others=\(others.count)")
+        let t1 = Date()
+        var bad: [String] = []
+        var steps: UInt64 = 0
+        for seed in 1...variantBudget {
+            let o = v.run(seed: seed, broken: false)
+            steps += o.steps
+            if verdict(o) != .passed { bad.append("seed \(seed): \(verdict(o))") }
+        }
+        let dt = Date().timeIntervalSince(t1)
+        print("seeded variant=\(v) unbroken seeds=\(variantBudget) failing=\(bad.count) s=\(String(format: "%.1f", dt))"
+              + " s-per-seed=\(String(format: "%.3f", dt / Double(variantBudget))) steps-per-s=\(Int(Double(steps) / dt))")
+        for b in bad.prefix(5) { print("seeded variant=\(v) unbroken \(b)") }
+    }
+}
+#endif
