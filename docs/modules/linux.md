@@ -672,3 +672,44 @@ random programs but the resumed ones, the resumed ones, side by side as
 in `scripts/test-bundles.sh`): 508 tests, 2 skipped as findings after
 this commit's table (`part4/gate-empty-1.txt`: before it, 1 finding
 skipped and the turn test failed).
+
+### Part 5: ThreadSanitizer on Linux
+
+`swift test --sanitize=thread` runs in the container **without** the
+sandbox option: no `--security-opt` was used for any container of this
+module (open question 5 does not arise). The sanitizer's runtime ships in
+the image's toolchain.
+
+**Run 1** (`part5/tsan-1.txt`, `part5/tsan-1-logs/`, alone, the Mac's three
+shards side by side): 215 reports, 213 of them in this module's own Linux
+code, `LinuxThreads.swift`'s port table, which was under a
+`Synchronization.Mutex`. A probe (`part5/mutex-probe.txt`,
+`work/lx/mutexprobe/main.swift`) shows why: two threads adding under one
+`Synchronization.Mutex` are reported as a race on Linux (rc 66, 1 report,
+the sum right), the same under a `pthread_mutex` are not (0 reports). On
+Linux `Mutex` is a futex lock the sanitizer does not see; on Darwin it is
+`os_unfair_lock`, which it intercepts. The table moved under the platform
+module's own `LockedState` (a `pthread_mutex`); the run was stopped after
+the two smaller shards had passed (1073 s and 292 s) and the VM shard had
+run 83 minutes, most of it writing reports. The other two reports were in
+test code under `Synchronization.Mutex` (`Native/NativeCache.swift:95`,
+`Native/NativeSupport.swift:47`).
+
+**Run 2** (`part5/tsan-2.txt`, `part5/tsan-2-logs/`, alone, after the
+fix): 6784 s. 0 reports in the Linux code. 1 report, in test code
+(`Tests/KajoVMTests/Native/NativeCache.swift:121`, the `inFlight`
+`Synchronization.Mutex`), the same kind as the probe's: handed back, not
+fixed (test code the Mac also runs; on the Mac the sanitizer sees that
+lock). The random programs' shard (3 tests, 1295 s) and the resumed ones
+(2 tests, 551 s) passed. The VM shard did not end: after 15 tests had
+failed it died in the sanitizer's own runtime, `ThreadSanitizer: CHECK
+failed: tsan_rtl.cpp:1076 "((thr->ignore_reads_and_writes)) > ((0))"`
+(and `tsan_rtl.cpp:261`), at `liveSymbolsPastTheTablesRoomStillFail` after
+its 3000 s wait. The 15 failures are waits that ran out
+(`waitAllTerminated`'s 60 s, the stall tests' 600 s quiet bounds, eight
+workers' kernels, the native engine's tests, the Delay end test's
+undelivered signal): under the sanitizer this container runs the VM far
+slower than the Mac's sanitizer gates (the Mac's `tsan-load` takes 2694 s
+for the whole suite, `~/kajo-scratch/seeded-scheduler/check/gates.log`).
+None is a report. These are findings, handed back; no wait was
+lengthened.

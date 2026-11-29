@@ -1,6 +1,5 @@
 #if canImport(Glibc)
 import Glibc
-import Synchronization
 
 // Threads on Linux (docs/modules/linux.md). A thread's port, the number
 // other threads read its CPU time by (Darwin's Mach thread port), is a
@@ -30,7 +29,10 @@ enum ThreadTable {
         var byPort: [UInt32: Entry] = [:]
         var byThread: [pthread_t: UInt32] = [:]
     }
-    private static let state = Mutex(State())
+    /// Under a pthread mutex (`LockedState`), not `Synchronization.Mutex`:
+    /// on Linux that one is a futex ThreadSanitizer does not see, and every
+    /// access under it was reported as a race (part 5's first run).
+    nonisolated(unsafe) private static let state = unsafe LockedState.make(State())
 
     /// The CPU-time clock of `t` (nil when the system refuses it).
     private static func clock(of t: pthread_t) -> clockid_t? {
@@ -43,7 +45,7 @@ enum ThreadTable {
     /// ended thread had) is told apart by its clock and replaced.
     static func port(of t: pthread_t, verify: Bool) -> UInt32 {
         let c = clock(of: t) ?? -1
-        return state.withLock { s in
+        return unsafe state.withLock { s in
             if let p = s.byThread[t], !verify || s.byPort[p]?.clock == c { return p }
             let p = s.next
             s.next &+= 1
@@ -53,10 +55,10 @@ enum ThreadTable {
         }
     }
 
-    static func entry(_ port: UInt32) -> Entry? { state.withLock { $0.byPort[port] } }
+    static func entry(_ port: UInt32) -> Entry? { unsafe state.withLock { $0.byPort[port] } }
 
     /// `t` was joined: its `pthread_t` value may be given to a new thread.
-    static func joined(_ t: pthread_t) { state.withLock { s in _ = s.byThread.removeValue(forKey: t) } }
+    static func joined(_ t: pthread_t) { unsafe state.withLock { s in _ = s.byThread.removeValue(forKey: t) } }
 }
 
 @unsafe private struct ThreadStart {
