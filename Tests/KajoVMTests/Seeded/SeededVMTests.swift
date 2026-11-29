@@ -69,7 +69,71 @@ func smallestVM(seed: UInt64, options: SeededOptions = SeededOptions()) -> Seede
     }
 }
 
+/// One random program (Workers/RandomPrograms.swift) under one of its
+/// configurations, as a seeded run: the answer against the model, and the
+/// checks the VM keeps (the stop and schedule verifiers, the heap's).
+func seededRandom(program: UInt64, _ config: RandomConfig, schedule: UInt64,
+                  atomicPoints: Bool = true) -> SeededOutcome<SeededVMResult> {
+    var o = SeededOptions()
+    o.atomicPoints = atomicPoints
+    return Seeded.run(seed: schedule, options: o) { () -> SeededVMResult in
+        var r = SeededVMResult()
+        let p = randomProgram(program)
+        let rt: Runtime
+        do { rt = try config.runtime(p) } catch {
+            r.failures.append("runtime: \(error)")
+            return r
+        }
+        let root = rt.spawn("root")
+        if config == .offloadCollection {
+            // The shell's part: main turns until everything has terminated.
+            while rt.vm.liveProcessCount > 0 {
+                if rt.vm.runMain(budgetNs: 2_000_000).slices == 0 { Sleep.microseconds(200) }
+            }
+        }
+        if !seededWait({ rt.vm.liveProcessCount == 0 }) {
+            r.failures.append("program \(program) \(config): did not finish")
+            rt.vm.terminateAll()
+            seededWait { rt.vm.liveProcessCount == 0 }
+            seededStop(rt, verifyHeap: false, &r)
+            return r
+        }
+        let v = rt.vm.result(of: root)
+        if v != Oop(smallInteger: p.expected) { r.failures.append("program \(program) \(config): answered \(v), the model \(p.expected)") }
+        if let e = rt.vm.error(of: root) { r.failures.append("program \(program) \(config): \(e)") }
+        let c = rt.vm.counters
+        if c.forks != UInt64(p.tasks + 1) || c.processErrors != 0 { r.failures.append("forks \(c.forks) errors \(c.processErrors)") }
+        if c.stopVerifierFailures != 0 { r.failures.append("stop verifier \(c.stopVerifierFailures)") }
+        if c.scheduleVerifierFailures != 0 { r.failures.append("schedule verifier \(c.scheduleVerifierFailures)") }
+        if rt.vm.markingCounters.missed != 0 { r.failures.append("marking missed \(rt.vm.markingCounters.missed)") }
+        r.numbers["scavenges"] = rt.vm.nurseryCounters.scavenges
+        r.numbers["cycles"] = rt.vm.markingCounters.cycles
+        seededStop(rt, &r)
+        return r
+    }
+}
+
 @Suite struct SeededVMTests {
+    /// Part 4's cost: one random program under each listed configuration,
+    /// with and without the atomic points; steps and seconds a run.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_COST"] != nil))
+    func theCostOfARandomProgram() {
+        for config in [RandomConfig.oneWorker, .eightWorkers, .backgroundCollection, .markingAlwaysOn, .relocateEveryLiveBlock] {
+            for atomic in [false, true] {
+                let t0 = Date()
+                var steps: UInt64 = 0, failed = 0
+                for program in UInt64(1)...5 {
+                    let o = seededRandom(program: program, config, schedule: 1, atomicPoints: atomic)
+                    steps += o.steps
+                    if o.failure != nil || o.value?.ok != true { failed += 1; print(o.failure ?? "\(o.value?.failures ?? [])") }
+                }
+                let dt = Date().timeIntervalSince(t0)
+                print("seeded cost config=\(config) atomicPoints=\(atomic) programs=5 steps-per-run=\(steps / 5)"
+                      + " s-per-run=\(String(format: "%.3f", dt / 5)) steps-per-s=\(Int(Double(steps) / dt)) failed=\(failed)")
+            }
+        }
+    }
+
     /// One seed, twenty runs, one hash; and the run's checks pass.
     @Test func theSmallestVMRunsTheSameForOneSeed() {
         var runs: [String: Int] = [:]

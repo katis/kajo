@@ -655,3 +655,52 @@ reaches a point.
 
 No source of the core changed in this part (only the test file and the
 doc), so part 2's disassembly diff and `just arc-check` stand for it.
+
+### Part 4: the heap words' atomics as points, and the cost
+
+`ObjectMemory/HeapAtomics.swift`: in the default build `atomicWord` and
+`atomicByte` answer `HeapWordRef` and `HeapByteRef`, typealiases of the
+`UnsafeMutablePointer<Atomic<...>>` they answered before (the directive and
+the aliases on lines that were blank or doc comments; the file keeps every
+line number up to its end); `ObjectMemory.stateWordAtomic`, `headerAtomic`,
+`OldMap.markAtomic` and `Scavenger.headerAtomic` name the aliases on their
+own lines. In the seeded build (a block appended at the file's end) the
+same two bindings answer `SeededHeapWord` and `SeededHeapByte`, which
+offer the operations the core calls (`load`, `store`, `compareExchange`
+in both forms, `bitwiseOr`, `bitwiseAnd`, a subscript) and make each
+non-relaxed one, and every compare-exchange, a point (`Seeded.atomicPoint`,
+kind `atomic`) before the operation; every operation runs seq_cst there
+(one thread runs at a time, so a stronger ordering adds no behaviour).
+Relaxed loads and stores are not points. So the post-store check inline in
+`interpret` (`storeChecked`'s seq_cst store and reload), the relocator's
+CAS to RELOCATING and its switch, a young collector's claim, the hazard
+acquire and the mark map's seq_cst operations are points in the seeded
+build, at the call site of the accessor; nothing of `interpret` itself
+changed. `SeededOptions.atomicPoints` turns them off for a run.
+
+No further wait loop needed a point: every configuration below ran with
+no watchdog report (the young collector, marking always on, relocation of
+every live block).
+
+The cost (`part4/cost-1.txt`; `seededRandom(program:_:schedule:)` in
+`SeededVMTests.swift` runs a random program of `Workers/RandomPrograms.swift`
+under one of its configurations as a seeded run and checks its answer
+against the model and the stop, schedule, marking and heap verifiers;
+programs 1 to 5, schedule seed 1, `KAJO_SEEDED_COST=1`):
+
+| configuration | steps a run, without (c) | with (c) | seconds a run, without | with | steps a second, with |
+|---|--:|--:|--:|--:|--:|
+| oneWorker | 4104 | 5525 | 0.014 | 0.014 | 393 063 |
+| eightWorkers | 6718 | 8101 | 0.023 | 0.023 | 345 847 |
+| backgroundCollection | 6894 | 8392 | 0.020 | 0.022 | 379 155 |
+| markingAlwaysOn | 3268 | 5616 | 0.007 | 0.009 | 618 830 |
+| relocateEveryLiveBlock | 3454 | 5030 | 0.007 | 0.009 | 569 233 |
+
+The atomic points add 21 to 72 percent of steps and at most 0.002 s a
+run; every run's checks passed. Open question 2 is built as recommended
+(on in the seeded build). The smallest VM with them: seed 1, 3547 steps,
+hash f62dfe817c1ddf60, twenty of twenty.
+
+Checks (`part4/`): the default build's disassembly against part 1's: 0
+checked functions differ, 0 others changed, added or removed
+(`fndiff-path.txt`); `just arc-check` passes (`arc-check.txt`).

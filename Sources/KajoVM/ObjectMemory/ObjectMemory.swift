@@ -118,7 +118,7 @@ import Synchronization
     /// The state word as an atomic (module 6: the CAS to RELOCATING, the
     /// switch, the post-store check's reloads).
     @inline(__always)
-    func stateWordAtomic(_ raw: UInt64) -> UnsafeMutablePointer<Atomic<UInt64>> {
+    func stateWordAtomic(_ raw: UInt64) -> HeapWordRef {
         unsafe atomicWord(table + Int(truncatingIfNeeded: raw))
     }
 
@@ -137,7 +137,7 @@ import Synchronization
 
     /// The header word as an atomic (module 7's claim).
     @inline(__always)
-    func headerAtomic(_ raw: UInt64) -> UnsafeMutablePointer<Atomic<UInt64>> {
+    func headerAtomic(_ raw: UInt64) -> HeapWordRef {
         unsafe atomicWord(table + Int(truncatingIfNeeded: raw &+ 8))
     }
 

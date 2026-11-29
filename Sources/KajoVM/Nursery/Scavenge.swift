@@ -381,7 +381,7 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
     var w: ScavengeWorker
 
     @inline(__always)
-    func headerAtomic(_ v: UInt64) -> UnsafeMutablePointer<Atomic<UInt64>> {
+    func headerAtomic(_ v: UInt64) -> HeapWordRef {
         unsafe atomicWord(om.table + Int(truncatingIfNeeded: v &+ 8))
     }
 

@@ -102,7 +102,7 @@ extension ObjectMemory {
 
     /// A mark byte, as the concurrent marker and the barrier read it.
     @inline(__always)
-    func markAtomic(_ index: UInt64) -> UnsafeMutablePointer<Atomic<UInt8>> {
+    func markAtomic(_ index: UInt64) -> HeapByteRef {
         unsafe atomicByte(UnsafeMutableRawPointer(shared.pointee.marks)
                             .advanced(by: Int(truncatingIfNeeded: index)))
     }

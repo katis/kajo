@@ -71,20 +71,20 @@ import Synchronization
 //      contents, and large objects never move.
 //    A new plain access to a slot, a state word, a header word or a mark
 //    byte names its case here, in the same commit.
-
-/// The word at `p` (8-byte aligned, inside the heap, the entry table or a
-/// side table) as an atomic.
+#if !KAJO_SEEDED
+typealias HeapWordRef = UnsafeMutablePointer<Atomic<UInt64>>; typealias HeapByteRef = UnsafeMutablePointer<Atomic<UInt8>>
+/// The word at `p` (8-byte aligned, inside the heap, the entry table or a side table) as an atomic.
 @_transparent
-func atomicWord(_ p: UnsafeMutableRawPointer) -> UnsafeMutablePointer<Atomic<UInt64>> {
+func atomicWord(_ p: UnsafeMutableRawPointer) -> HeapWordRef {
     unsafe p.assumingMemoryBound(to: Atomic<UInt64>.self)
 }
 
 /// The byte at `p` as an atomic (byte bodies' checked stores, the mark map).
 @_transparent
-func atomicByte(_ p: UnsafeMutableRawPointer) -> UnsafeMutablePointer<Atomic<UInt8>> {
+func atomicByte(_ p: UnsafeMutableRawPointer) -> HeapByteRef {
     unsafe p.assumingMemoryBound(to: Atomic<UInt8>.self)
 }
-
+#endif
 // MARK: - probes
 
 // One function per operation the core makes on a heap word, each through
@@ -122,3 +122,81 @@ func atomicByte(_ p: UnsafeMutableRawPointer) -> UnsafeMutablePointer<Atomic<UIn
     unsafe atomicWord(slot).pointee.store(v, ordering: .sequentiallyConsistent)
     return unsafe atomicWord(state).pointee.load(ordering: .sequentiallyConsistent)
 }
+#if KAJO_SEEDED
+
+// The seeded build (docs/modules/seeded-scheduler.md, part 4): the same two
+// bindings answer a reference that makes every non-relaxed operation on a
+// heap word, and every compare-exchange, a scheduling point before the
+// operation itself (open question 2). Relaxed loads and stores are not
+// points. A thread outside any schedule (or a run with `atomicPoints`
+// off) does the operation alone. Every operation runs seq_cst here: one
+// thread runs at a time, and a stronger ordering adds no behaviour.
+
+typealias HeapWordRef = SeededHeapWord; typealias HeapByteRef = SeededHeapByte
+
+@_transparent
+func atomicWord(_ p: UnsafeMutableRawPointer) -> HeapWordRef {
+    unsafe SeededHeapWord(p: p.assumingMemoryBound(to: Atomic<UInt64>.self))
+}
+
+@_transparent
+func atomicByte(_ p: UnsafeMutableRawPointer) -> HeapByteRef {
+    unsafe SeededHeapByte(p: p.assumingMemoryBound(to: Atomic<UInt8>.self))
+}
+
+@unsafe struct SeededHeapWord {
+    let p: UnsafeMutablePointer<Atomic<UInt64>>
+    var pointee: SeededHeapWord { unsafe self }
+    subscript(_ i: Int) -> SeededHeapWord { unsafe SeededHeapWord(p: p + i) }
+    func load(ordering: AtomicLoadOrdering, _ file: StaticString = #fileID, _ line: UInt = #line) -> UInt64 {
+        if ordering != .relaxed { Seeded.atomicPoint(file, line) }
+        return unsafe p.pointee.load(ordering: .sequentiallyConsistent)
+    }
+    func store(_ v: UInt64, ordering: AtomicStoreOrdering, _ file: StaticString = #fileID, _ line: UInt = #line) {
+        if ordering != .relaxed { Seeded.atomicPoint(file, line) }
+        unsafe p.pointee.store(v, ordering: .sequentiallyConsistent)
+    }
+    func compareExchange(expected: UInt64, desired: UInt64, ordering: AtomicUpdateOrdering,
+                         _ file: StaticString = #fileID, _ line: UInt = #line) -> (exchanged: Bool, original: UInt64) {
+        Seeded.atomicPoint(file, line)
+        return unsafe p.pointee.compareExchange(expected: expected, desired: desired, ordering: .sequentiallyConsistent)
+    }
+    func compareExchange(expected: UInt64, desired: UInt64, successOrdering: AtomicUpdateOrdering,
+                         failureOrdering: AtomicLoadOrdering, _ file: StaticString = #fileID,
+                         _ line: UInt = #line) -> (exchanged: Bool, original: UInt64) {
+        Seeded.atomicPoint(file, line)
+        return unsafe p.pointee.compareExchange(expected: expected, desired: desired, successOrdering: .sequentiallyConsistent,
+                                                failureOrdering: .sequentiallyConsistent)
+    }
+    @discardableResult
+    func bitwiseOr(_ v: UInt64, ordering: AtomicUpdateOrdering, _ file: StaticString = #fileID,
+                   _ line: UInt = #line) -> (oldValue: UInt64, newValue: UInt64) {
+        if ordering != .relaxed { Seeded.atomicPoint(file, line) }
+        return unsafe p.pointee.bitwiseOr(v, ordering: .sequentiallyConsistent)
+    }
+    @discardableResult
+    func bitwiseAnd(_ v: UInt64, ordering: AtomicUpdateOrdering, _ file: StaticString = #fileID,
+                    _ line: UInt = #line) -> (oldValue: UInt64, newValue: UInt64) {
+        if ordering != .relaxed { Seeded.atomicPoint(file, line) }
+        return unsafe p.pointee.bitwiseAnd(v, ordering: .sequentiallyConsistent)
+    }
+}
+
+@unsafe struct SeededHeapByte {
+    let p: UnsafeMutablePointer<Atomic<UInt8>>
+    var pointee: SeededHeapByte { unsafe self }
+    func load(ordering: AtomicLoadOrdering, _ file: StaticString = #fileID, _ line: UInt = #line) -> UInt8 {
+        if ordering != .relaxed { Seeded.atomicPoint(file, line) }
+        return unsafe p.pointee.load(ordering: .sequentiallyConsistent)
+    }
+    func store(_ v: UInt8, ordering: AtomicStoreOrdering, _ file: StaticString = #fileID, _ line: UInt = #line) {
+        if ordering != .relaxed { Seeded.atomicPoint(file, line) }
+        unsafe p.pointee.store(v, ordering: .sequentiallyConsistent)
+    }
+    func compareExchange(expected: UInt8, desired: UInt8, ordering: AtomicUpdateOrdering,
+                         _ file: StaticString = #fileID, _ line: UInt = #line) -> (exchanged: Bool, original: UInt8) {
+        Seeded.atomicPoint(file, line)
+        return unsafe p.pointee.compareExchange(expected: expected, desired: desired, ordering: .sequentiallyConsistent)
+    }
+}
+#endif

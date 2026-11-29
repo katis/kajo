@@ -510,6 +510,18 @@ enum Seeded {
         return outcome
     }
 
+    /// A non-relaxed atomic on a heap word (HeapAtomics.swift): a point
+    /// when the run has `atomicPoints` on.
+    @inline(never)
+    static func atomicPoint(_ file: StaticString, _ line: UInt) {
+        guard let me = SeededThread.current() else { return }
+        let s = unsafe me.sched
+        guard s.options.atomicPoints else { return }
+        s.lock()
+        s.point(me, .atomic, file, line)
+        s.unlock()
+    }
+
     /// A scheduled thread's point at the call site (`yield` kind).
     @inline(never)
     static func point(_ kind: SeededPoint = .yield, _ file: StaticString = #fileID, _ line: UInt = #line) {
