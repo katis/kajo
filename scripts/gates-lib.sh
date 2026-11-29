@@ -14,7 +14,7 @@
 # directory), calls gl_init, then gl_gate <name> for each gate, and
 # installs gl_cleanup in its traps. GL_FUZZ_SECS (600), GL_FUZZ_TARGETS
 # (the fuzz gate's targets, all four), GL_LINUX_PIECES (the linux gate's
-# pieces; unset, the six of part 1's size rule), GL_RUNS (the matrix's RUNS, 3) and
+# pieces; unset, the weekly run's five, no sanitizer piece), GL_RUNS (the matrix's RUNS, 3) and
 # GL_AB_BASE (the A/B's base commit) parameterize the gates that take them;
 # GL_UDID[<label>] names a device for matrix-<label>.
 
@@ -64,8 +64,11 @@ gl_spec() {
     # The headless VM on Linux (docs/modules/linux.md, part 6): kajo and the
     # VM tests in the swift:6.4.2 container. GL_LINUX_PIECES names the
     # pieces a tier runs (part 1's size rule, the doc's table); the weekly
-    # run leaves it unset and runs every piece.
-    linux)           spec_cmd="scripts/linux.sh ${GL_LINUX_PIECES:-build golden kernel-test vm-tests vm-tests-load tsan}"
+    # run leaves it unset and runs the five below. The sanitizer pieces
+    # (tsan, tsan-load) run by hand, `just linux tsan`: the VM shard ends in
+    # the sanitizer runtime's own CHECK failure there and cannot pass
+    # (docs/decisions/63-linux.md, the main session's decision).
+    linux)           spec_cmd="scripts/linux.sh ${GL_LINUX_PIECES:-build golden kernel-test vm-tests vm-tests-load}"
                      spec_timeout=$(( ${#GL_LINUX_PIECES} ? 3600 : 28800 )) ;;
     native-golden)   spec_cmd="just native-golden" ;;
     native-kernel-test) spec_cmd="just native-kernel-test" ;;

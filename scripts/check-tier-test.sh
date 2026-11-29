@@ -174,6 +174,11 @@ n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-ti
   || { print "FAIL: the core tier's linux gate does not run its pieces"; fail=1 }
 n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test "* ]] \
   || { print "FAIL: the Swift tier's linux gate does not run its pieces"; fail=1 }
+# The weekly run's pieces (GL_LINUX_PIECES unset): the tests plain and
+# loaded, and no sanitizer piece (docs/decisions/63-linux.md).
+wl=$(GL_ROOT=$root GL_OUT=/nonexistent GL_LINUX_PIECES= zsh -c 'source $GL_ROOT/scripts/gates-lib.sh; gl_spec linux; print -r -- $spec_cmd')
+n=$((n + 1)); [[ $wl == "scripts/linux.sh build golden kernel-test vm-tests vm-tests-load" ]] \
+  || { print "FAIL: the weekly run's linux gate runs: $wl"; fail=1 }
 nd=$(mktemp -d ${TMPDIR:-/tmp}/kajo-nodocker-XXXXXX)
 print '#!/bin/sh\necho "Cannot connect to the Docker daemon (stand-in)" >&2\nexit 1' > $nd/docker; chmod +x $nd/docker
 ndout=$(PATH=$nd:$PATH KAJO_LINUX_OUT=$nd/out gtimeout 60 $root/scripts/linux.sh build 2>&1); ndrc=$?
