@@ -366,3 +366,159 @@ governs.
 6. Do new protocol changes owe a seeded test from now on, as they owe a
    model update? Recommended: decided by the owner after the table of
    variants is read.
+
+## As built
+
+Built by a build agent from 2026-11-29 02:25 on 54a702f (code as 833fe3f).
+Work files are in `~/kajo-scratch/seeded-scheduler/` (below: `part1/`,
+`work/`, `broken/`, `check/`, `scripts/`); every number names its file
+there. Toolchain: swiftly's swift.org 6.4.2 first on PATH (`clang` is
+swiftly's too), Xcode's `swiftlang-6.4.2.1.9` for the second disassembly
+(`env.txt`).
+
+### Part 1: measured, nothing of the product built
+
+**The baseline disassembly.** Every function of the start's release
+`-enable-testing` build of `KajoVM`, both toolchains
+(`part1/disasm-path`, 15 058 functions; `part1/disasm-xcode`, 15 106),
+made from `git archive 54a702f`. Against the foundations module's final
+disassembly of 833fe3f (same code): 0 of the checked functions differ and
+0 of every other function changed, added or removed, on both toolchains
+(`part1/fndiff-foundations-vs-start-{path,xcode}.txt`): the build is
+reproducible, so a later difference is the later code's. The diff script
+(`scripts/fndiff.py`, a copy of the foundations one) now pairs `ltmp`
+labels per object (objdump names the first function of an object `ltmp0`:
+`interpret` in `Dispatch.o`, and also `pollSlow` in `Poll.o`, `runSlice`,
+`tryAllocate`, `failAt`, `takeItem`, `tryFreePending`, `primSlowPeek`,
+`pushClosure`, `growStack`, `drive`, the 2-argument `signalLocked`), compares
+`interpret` as `ltmp0@Dispatch`, and lists every checked name it could not
+pair. Six of `just arc-check`'s names are not in the index under that name
+on either toolchain: `storeRefused` with 8 arguments (it has 9 now),
+`primReplace` and `copySlots` (both first in `Hazard.o`, one of them is
+`ltmp0@Hazard`), `nonLocalReturn`, `attemptToModifyFromStore`,
+`attemptToModifyFromPrimitive`. Each is still compared, as one of "every
+other function", under the name objdump gives it.
+
+**The inventory** (`part1/inventory-calls.txt`, `scripts/inventory-calls.py`,
+over `Sources/KajoVM` outside `Platform/`, comments and strings removed;
+three rows checked by hand: `tryLock` in `VMState.swift:463` and
+`Symbols.swift:177`, the one timed wait in `CloseWait.swift:131`, the three
+thread creations in `VM.swift`, `Marker.swift`, `Owner.swift`). The
+brief's counts hold: `lock()` 124 uses in 29 files, `unlock()` 138 in 30,
+`tryLock` 2, `lockCounted` 10, condition `wait` 11 in 7 files, the timed
+wait 1, `signal` 5, `broadcast` 20 in 12, `withLock` 10, `create` 3,
+`join` 3, `Sleep.microseconds` 11 in 8 files, `Sleep.yield` 8 in 6;
+`nanoseconds()` 135 in 26 files, `Clock.` 30 (the brief: 31), `ticks()` 11;
+`perturb(` 13 calls in 8 files and `perturbWindow(` 2; `atomicWord` and
+`atomicByte` 36 uses in 7 files; outside the platform types one
+`DispatchQueue` (`External.swift`, the Delay timer), two `NSLock`s
+(`Shell.swift`) and three `Synchronization.Mutex`es (`VMLife` in
+`External.swift`, `SavedProcesses.swift`, `Platform/Memory.swift`'s
+counter), and `PlatformFiles.randomWord`.
+
+Wait loops without a platform call (position 4). `scripts/waitloops.py`
+lists every `while`/`repeat` whose condition or body reads an atomic and
+whose body has no platform call: 42 candidates
+(`part1/waitloop-candidates.txt`), each read. None is a wait for another
+thread: they are compare-exchange retries (`Collect.swift:438` and `:448`,
+`Scavenge.swift:330`, `External.swift:152`, `RootScans.swift:160`), heap
+walks through `om.load`, and scans. Every loop that waits for another
+thread already holds a platform call: the post-store and hazard spinners
+(`PostStore.swift:48`, `:71`, `Hazard.swift:34`), the young resume check
+and the scan-word spin (`Mutator.swift:60`, `Collect.swift:468`), the
+scavenge's idle loop (`Scavenge.swift:347`), each `Sleep.yield()` every 64
+spins; the peek gate (`Mutator.swift:125`, `Sleep.microseconds(100)`), the
+collector's epoch wait (`Collect.swift:292`), the test helper
+`waitYoungDone` (`YoungHost.swift:277`). Starting position 4 was wrong in
+its premise: no wait loop needs a new point, because each yields every
+64 spins, and in the seeded build that yield is a point. The cost is 63
+spins of wasted steps per yield, nothing else. The watchdog stays for the
+case this reading missed.
+
+Clock reads (172 lines, `part1/clock-reads.txt`): 12 decide something
+(`part1/clock-decides.txt` and one found by reading that the pattern
+missed): the slice deadline and the budget loop (`Run.swift:122`, `:195`,
+`:196`, `:237`, `:250`), the budget check (`Poll.swift:87`), the shell's
+deadline (`ShellPrimitives.swift:82`), the marker's slowdown spin on CPU
+time (`Marker.swift:227`), the close's quiet bound (`CloseWait.swift:135`),
+`kajo run --main-ms`'s loop (`Headless.swift:993`) and the test helper
+`waitYoungDone` (`YoungHost.swift:276`, `:278`). The other 160 only record
+(stop records, stall records, spin times, counters).
+
+What the seed does not decide (position 9), found by reading: real time
+(every read above; virtual in the seeded build); Swift's `Set` and
+`Dictionary` order, which follows a per-process hash seed (`Set<Oop>` and
+`[Oop: ...]` in the loader, the close's `seen`, `pendingBuildingObjects`;
+stable within a process, `SWIFT_DETERMINISTIC_HASHING=1` across processes);
+addresses (`mmap`'s heap base differs per run; the core keys nothing on an
+address but the external-signal stack's node identity and the native
+binding's table, which the seeded tests do not use); unseeded draws
+(`PlatformFiles.randomWord`, the file primitives only); thread ports and
+ids (recorded, and the QoS override's target); threads outside the
+schedule (the Delay timer's GCD queue, the tests' own `TestThread`s, the
+Swift Testing thread that runs a test); the `Synchronization.Mutex`es,
+which stay real: `VMLife.whileLive` runs its body (a signal into the VM, a
+scheduler lock: a point) with its real lock held, so two scheduled
+threads in it would block for real; a seeded VM refuses the Delay that
+reaches it and the seeded tests use no `VMRef`.
+
+Threads that can enter a VM in the tests: the background workers
+(`VM.start`, `Workers/VM.swift`), the marker (`startMarkerThread`), the
+young collector (`startYoungCollector`, `Owner.swift`), the test's thread
+(the host worker and the main worker through `runMain`), the Delay timer's
+GCD thread, and the tests' own helper threads (`TestThread`,
+`Processes/Runtime.swift`), which act as workers in several protocol tests.
+
+**The price of the runtime option** (position 1, open question 1), under
+`part1/rules/runtime-option-rule.txt` (sha256 7129c313..., copied with its
+time to `part1/rules/copied/` at 02:31:14 before the variant was built;
+`copied/LOG.txt`). The variant (`part1/runtime-option.diff`, never
+committed): one never-taken branch on a global `Bool` at the top of every
+mutex, condition, pool-lock, thread and sleep operation. P1
+(`part1/fndiff-runtime-option.txt`, `runtime-option-checked.txt`): 43 of
+the functions `just arc-check` names differ, `interpret` does not; the
+branch changes inlining, so lock paths grow by more than the branch
+(`waitServicing` 525 to 1263 instructions, `primitive` 233 to 368,
+`pollSlow` 407 to 533, `park` 62 to 92, `enterVM` 76 to 120, and an
+out-of-line `PlatformMutex.lock()` appears); every other function: 369
+changed, 11 added, 12 removed. P2 (`part1/ab-runtime/table.md`, raw
+`bench.txt`, the aligned A/B, RUNS=5, 02:35 to 02:39):
+
+| kernel | 1 worker | 8 workers | instructions (1, 8) |
+|---|--:|--:|--:|
+| alloc | 1.000 | 0.964 | **1.006**, **1.006** |
+| arith | 0.998 | 0.966 | 1.000, 0.999 |
+| fib | 0.992 | 0.967 | 1.000, 1.000 |
+| ivars | 1.002 | 0.984 | 1.000, 1.000 |
+| sends | **1.012** | 0.970 | **1.009**, **1.009** |
+| st-closures | 1.004 | 1.047 | 1.000, 1.001 |
+| st-ivars | 1.001 | 1.033 | 1.000, 1.001 |
+| st-sends | 1.002 | 0.964 | 1.000, 0.999 |
+| storeheavy | 1.001 | 1.002 | 1.000, 0.999 |
+
+C1 not met on one row (sends at one worker, 1.012), C2 met, C3 not met on
+two kernels (alloc 1.006, sends 1.009 instructions), C4 met. The verdict
+(`part1/runtime-option-verdict.txt`): not free; about 1 percent of
+instructions on the allocating and sending kernels and 43 changed hot-path
+functions. The module builds the recommended option, a build of its own.
+
+**The choice of variants, "found", "the same run" and the seed budget**,
+under `part1/rules/variants-rule.txt` (sha256 e9aab4d5..., copied at
+02:35:19 before any seeded code was written): six variants, V1 the stop
+protocol (`countReleasedAsParked`, the stop verifier; today seven workers
+and up to 400 back-to-back stops), V2 the Process scheduler
+(`publishBeforeClearing`, the schedule verifier; today `perturbWindow` and
+up to 20 000 stops), V3 Symbol interning (`internNoSecondLookup`, the
+symbol verifier or a duplicate Symbol; today a gate and up to 40 rounds),
+V4 the young rounds (`youngDeletionBarrier`, the young verifier; today a
+collector hook that runs another worker inside the collection), V5
+relocation (`hazardRule`, a lost store; today one thread holds the hazard
+across the whole pass), V6 relocation (`enterZero`, the freed block; today
+a hook inside `enterVM`'s window; expected not found). V1 is a candidate
+though its existing test skips it under ThreadSanitizer as a data race by
+construction: the stop verifier sees it in every other build, and the
+seeded build is not a sanitizer build; the house rule that excludes such
+variants is about faults only the sanitizer sees. The budget: seeds 1 to
+200 per variant, fixed; found is a failing check in that range; the
+unbroken switch passes all 200; the same run is the same step count and
+hash with the same check answer; ten replays of ten.
