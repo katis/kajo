@@ -1016,3 +1016,110 @@ change to `scripts/seeded.sh` owes `check-tier-test`.
 - In the seeded build every heap-word atomic runs seq_cst (part 4).
 - The variant scenarios use helper threads as workers where the existing
   tests do (part 5).
+
+### The gates
+
+`scripts/check-tier.sh --dry-run origin/master` on dfe7857: "tier: core",
+21 gates with `check-tier-test` and the new `seeded`
+(`part7/check-dryrun.txt`). `KAJO_CHECK_OUT=~/kajo-scratch/seeded-scheduler/check
+just check origin/master` on dfe7857 (03:39 to 05:38): `check/gates.log`,
+every line on dfe7857, every gate `rc=0` and `leftover=0`, last line
+"check-tier done core failed=0 7109s" (foundations' 833fe3f: 6938 s).
+Times against that run: check-tier-test 30 s (31), clean-build 20 (20),
+swift-test-load 392 (369), tsan-load 2694 (2559), ios-check 19 (18),
+arc-check 63 (60), **seeded 57 (new; its build was warm from part 7's
+run, from an empty scratch path it took 220 s)**, golden 77 (78),
+native-golden 162 (162), native-kernel-test 92 (92), native-cc 40 (41),
+test-release 177 (203), model-check 35 (36), soak 63 (64), fuzz 669 (670;
+kasm 2 039 002 runs, snapshot 3 253 505, syntax 739 489, protocol
+1 804 952, each `build=ok`), apps 135 (144), kernel-test 131 (132),
+new-check 274 (273), ab 334 (334), matrix-mac 794 (797), matrix-iphone
+851 (854). The test gates: 494 tests (492 and the two of
+`SeededRuleTests`), 3, 2, 178 and 39 in the shards, all passed, in the
+loaded plain gate and the loaded sanitizer gate; 0 sanitizer reports.
+`margins.md`: no wait THIN or PAST. The 135 s more of `tsan-load` is the
+sanitizer gate's own spread against 833fe3f with the new rule test's 5 s;
+not measured further.
+
+The aligned A/B of the tier (`check/ab/table.md`, base 54a702f, head
+dfe7857): one worker 0.997 to 1.005, instructions 1.000 on every kernel at
+one worker and 0.999 to 1.009 at eight, checksums the same on every row;
+eight workers 0.965 to 1.087 (storeheavy 1.087, ivars 1.066). Every
+function of the default build being identical to the start's on both
+toolchains (part 7's checks), the eight-worker spread is the runs', not
+the code's.
+
+The matrices' bar columns (`check/bar.txt`), beside foundations'
+(`~/kajo-scratch/foundations/check/bar.txt`): Mac, 153 rows: launches
+failed 0 (0), checksums not ok 0 (0), rows missing frames 6 (6), frames
+missed 3 597 (3 595; 3 579 of them the hog rows with the budget off),
+rows with no frames 0, fallbacks 0, unjustified 0, stalls 712 longest
+22.50 ms (705, 24.60), sweep stops 0, young on the main thread 0, host's
+nursery 0, main flips 714 (714), main waits 0, longest stop 11.80 ms
+scavenge (12.14), longest wait for a safepoint 0.52 ms scavenge
+marker/poll (0.73). iPhone, 153 rows: launches failed 0, checksums 0, rows
+missing frames 5 (5), frames missed 3 584 (3 584; hog 3 576), fallbacks
+0, unjustified 0, stalls 0, sweep stops 0, young on the main thread 0,
+host's nursery 0, main flips 366 (366), main waits 0, longest stop 15.31
+ms scavenge (15.27), longest wait for a safepoint 5.77 ms scavenge
+marker/poll (4.82).
+
+### The bar
+
+1. Met. Every function of the default release `-enable-testing` build is
+   identical to the start's on both toolchains (0 of the checked, 0 of
+   every other changed, added or removed), at every part; `just
+   arc-check` passes; the default `kajo` holds no scheduler symbol (its
+   positive control, the seeded `kajo`, 1256). No generated app's binary
+   was inspected (inferred from the identical functions).
+2. Met. Twenty of twenty, one step count and hash, for every toy (both
+   forms) and for the smallest VM, alone and in separate processes with
+   twelve `yes` loops.
+3. Met. Lost update seed 1, lost wakeup seed 5, deadlock seed 1, each
+   replayed ten of ten.
+4. Met. Five of six variants found inside 200 seeds, from five protocols,
+   each replayed ten of ten, each rule's value passing all 200;
+   `enterZero` not found, with what it needs.
+5. Met. The deadlock report names every thread's wait and the holder; the
+   watchdog reports a loop with no point (2 s in the toy).
+6. Met. Toys 52 000 to 102 000 steps a second; the smallest VM 0.013 s a
+   seed (250 000 steps a second); a random program 0.007 to 0.023 s a run
+   (346 000 to 619 000 steps a second); the variants 0.002 to 0.093 s a
+   seed; the gate 220 s from an empty scratch path, 57 s in the tier.
+7. Met. `just seeded` is a gate of the core tier and the weekly run;
+   `check-tier-test` passes (141 checks, and its gate in the tier).
+8. Met. The limits, the list of points and the refusals are above.
+9. Met. The core tier passed on dfe7857; the bar's columns are read
+   beside the last run's above.
+10. Met. Each starting position is answered above (4 was wrong).
+
+### Not done, and found
+
+- Not verified: a generated app's binary (inferred); the Delay refusal's
+  trap was not run (its message is quoted from the source); the iPad (not
+  in the tier); the seeded build on the iOS target (`just ios-check`
+  typechecks the default build only); the native engine under seeds.
+- Found, not this module's: no fault in unbroken code (200 seeds of each
+  variant at its rule's value, 23 000 random-program runs). The six
+  checked names `just arc-check` lists that no longer name a function
+  under that name (part 1: `storeRefused` with 8 arguments, `primReplace`,
+  `copySlots`, `nonLocalReturn`, `attemptToModifyFromStore`,
+  `attemptToModifyFromPrimitive`): whether the script still checks those
+  functions as it means to was not read.
+
+### Open questions, with what was built
+
+1. A build of its own or a branch chosen at a VM's start? Built: a build
+   of its own (part 1's price of the other way: 43 changed hot-path
+   functions, about 1 percent of instructions on two kernels).
+2. Are the non-relaxed heap atomics points? Built: yes, and every
+   compare-exchange (21 to 72 percent more steps, at most 2 ms a run; the
+   gate stays well under five minutes).
+3. Delay timers? Built: refused (no chosen variant needed one).
+4. Random walk or priorities? Built: the random walk, keep 0.5, which
+   found the toys in 7 seeds against 60 and 376.
+5. `just seeded` in the Swift tier too? Built: the core tier and the
+   weekly run only.
+6. Do new protocol changes owe a seeded test? Not built; the owner
+   decides after reading the table of variants (five of six found, the
+   sixth needs a point the build does not have).
