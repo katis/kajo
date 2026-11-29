@@ -11,7 +11,7 @@ import Darwin
 // lock. Each type is one pointer to separately allocated OS state, so a
 // struct that held the raw pointer before holds the same word now, and
 // each call is `@_transparent` over the one OS call it was before.
-
+#if !KAJO_SEEDED
 /// A mutex: one pointer to a separately allocated OS mutex (never a lock
 /// inside the struct it guards, AGENTS.md). Unsafe to use: it is freed by
 /// hand (`freeMutex`), and nothing stops a use after that.
@@ -78,7 +78,7 @@ func freeCond(_ c: PlatformCondition) {
     @_transparent func lock() { unsafe os_unfair_lock_lock(raw) }
     @_transparent func unlock() { unsafe os_unfair_lock_unlock(raw) }
 }
-
+#endif
 /// A lock that hands out its state (docs/modules/foundations.md, part 6):
 /// a mutex and the state it guards, each separately allocated (never the
 /// lock inside the struct it guards, AGENTS.md), and the state reached only

@@ -105,7 +105,6 @@ func stopIfStressed(_ vm: VMPointer, _ w: WorkerPointer) {
 }
 
 // MARK: - perturbation
-
 @inline(__always)
 private func nextRandom(_ w: WorkerPointer) -> UInt64 {
     var x = unsafe w.pointee.rng
@@ -115,11 +114,12 @@ private func nextRandom(_ w: WorkerPointer) -> UInt64 {
     unsafe w.pointee.rng = x
     return x
 }
-
-/// At a perturbation site: with the configured probability, yield the CPU
-/// or sleep a little (docs/VERIFICATION.md layer 5).
+/// At a perturbation site: with the configured probability, yield the CPU or sleep a little (docs/VERIFICATION.md layer 5); in the seeded build always a point.
 @inline(__always)
 func perturb(_ vm: VMPointer, _ w: WorkerPointer) {
+#if KAJO_SEEDED
+    Sleep.yield()
+#endif
     guard let p = unsafe vm.pointee.config.perturb else { return }
     unsafe perturbSlow(vm, w, p)
 }

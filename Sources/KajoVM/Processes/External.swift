@@ -261,14 +261,14 @@ func drainExternal(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe vm.count(.externalDrains)
 }
 
-/// `nil delay: ms signal: sem`: a one-shot GCD timer signals `sem` from
-/// outside after `ms`. Not a VM wakeup: no VM thread waits on a timer. The
-/// timer holds the VM's life cell, not only its pointer: if the VM has
-/// ended when it fires, it does nothing (docs/modules/delay-outlives-vm.md;
-/// `VMEndReport.timersPending` counts the timers pending at the end). Out
-/// of line: the closure and the cell's retain stay off the primitive path.
+/// `nil delay: ms signal: sem`: a one-shot GCD timer signals `sem` from outside after `ms`. Not a VM wakeup: no VM thread waits on a timer.
+/// The timer holds the VM's life cell, not only its pointer: if the VM has ended when it fires, it does nothing (docs/modules/delay-outlives-vm.md;
+/// `VMEndReport.timersPending` counts the timers pending at the end). Out of line: the closure and the cell's retain stay off the primitive path.
 @inline(never)
 func startDelay(_ vm: VMPointer, ms: Int, sem: Oop) -> Bool {
+#if KAJO_SEEDED
+    if Seeded.isScheduled { seededRefuses("a Delay (\(ms) ms): its timer would fire on a GCD queue outside the schedule") }
+#endif
     let h = unsafe vm.pointee.config.testSwitches.noPendingRoots ? -1 : registerPending(vm, sem)
     let unrooted = unsafe vm.pointee.config.testSwitches.noPendingRoots
     if h < 0 && !unrooted { return false }

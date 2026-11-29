@@ -14,7 +14,7 @@ typealias ThreadEntry = @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutabl
 @unsafe struct PlatformThread {
     /// Read only inside Platform/.
     let raw: pthread_t
-
+#if !KAJO_SEEDED
     /// Start a thread at `priority` running `entry(arg)`. nil and the OS's
     /// error code when it could not be made.
     static func create(priority: ThreadPriority, arg: UnsafeMutableRawPointer, entry: ThreadEntry) -> (PlatformThread?, Int32) {
@@ -29,7 +29,7 @@ typealias ThreadEntry = @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutabl
 
     /// Wait for the thread to end.
     func join() { unsafe pthread_join(raw, nil) }
-
+#endif
     /// The thread's port: the number other threads use to read its CPU
     /// time and ids (Darwin's Mach thread port; 0 is none).
     var port: UInt32 { unsafe pthread_mach_thread_np(raw) }

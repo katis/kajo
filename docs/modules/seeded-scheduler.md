@@ -522,3 +522,105 @@ variants is about faults only the sanitizer sees. The budget: seeds 1 to
 200 per variant, fixed; found is a failing check in that range; the
 unbroken switch passes all 200; the same run is the same step count and
 hash with the same check answer; ten replays of ten.
+
+### Part 2: the scheduler alone
+
+The seeded scheduler is `Sources/KajoVM/Platform/Seeded.swift` and the
+platform types' seeded forms `Platform/SeededPlatform.swift`, both wholly
+under `#if KAJO_SEEDED`. The default definitions in `Locks.swift`
+(`PlatformMutex`, `PlatformCondition`, `makeMutex`, `makeCond`,
+`freeMutex`, `freeCond`, `PoolLock`), `Threads.swift`
+(`PlatformThread.create` and `join`), `Sleep.swift` and `Clock.swift`
+(`ticks`, `nanoseconds`, `Clock`) are under `#if !KAJO_SEEDED`, each
+directive written on a line that was blank (or appended after the file's
+last line), so no line of the default build moves. `LockedState`,
+`ThreadPriority`, the telemetry and the rest of the module are the same
+code in both builds. Two lines of the VM have a seeded form, each edit
+keeping its file's line count: `perturb` (`Workers/Poll.swift`) begins
+with `Sleep.yield()`, so every perturbation hook is a point whatever the
+probability says (position 3 b) and with no `Perturbation` configured the
+hook still is one; and `startDelay` (`Processes/External.swift`) refuses on
+a scheduled thread (position 6, open question 3 as recommended). The build:
+`-Xswiftc -DKAJO_SEEDED` on the command line and a scratch path of its own
+(`.build/seeded`); `Package.swift` is not changed.
+
+How it works. `Seeded.run(seed:options:_:)` makes a scheduler, starts the
+body on a new thread (16 MiB of stack) as thread 0 holding the run token,
+and waits outside the schedule as the watchdog. Each scheduled thread has a
+record (`SeededThread`) reached through one thread-local key, its own real
+condition, and a state (runnable, blocked on a mutex, a condition, a
+sleep or a join, finished). A seeded mutex or condition is a class reached
+through the same one pointer the default type holds; one made by a
+scheduled thread belongs to that run (it has no real lock: only the
+token's holder runs, so ownership is a field), one made outside any
+schedule is a real mutex. Every operation takes the scheduler's one real
+mutex, records a step (step number, thread, kind of point, call site:
+each platform operation of the seeded build takes `#fileID` and `#line`
+defaults), lets the strategy choose the next runnable thread, and hands the
+token over by setting `current` and signalling that thread's condition. A
+lock held by another thread, a condition wait, a sleep and a join block the
+caller; an unlock, a signal (one waiter drawn by the seed when there are
+several), a broadcast and a thread's end make others runnable. A new thread
+is in the schedule before its entry runs and runs when it is first chosen.
+The virtual clock advances 10 us per step and 1 ns per read; a timed wait
+or sleep whose deadline has passed is runnable (timed out) at the next
+choice, and when nothing is runnable the clock jumps to the earliest
+deadline. No runnable thread and no timed wait is a deadlock report; no
+step for `watchdogSeconds` of real time (120 by default) is a watchdog
+report naming the running thread and its last point; more than
+`maxSteps` steps is a report too. A report prints the seed, the steps,
+the hash, every thread with its wait (and who holds the mutex it waits
+for), and the last 64 steps; after it no thread of the run runs again
+(each parks on its condition at its next point) and the run's memory is
+kept. A thread outside the schedule on a run's mutex or condition traps:
+"Fatal error: seeded: a thread outside the schedule used mutex #1 of seed
+1's run at KajoVMTests/SeededToyTests.swift:256" (`part2/unregistered-trap.txt`,
+run by hand with `KAJO_SEEDED_BYHAND=unregistered`). The hash is a 64-bit
+mix of every step's (step, thread, kind); the same run is the same step
+count and hash.
+
+The strategy (position 7, open question 4), under
+`part1/rules/strategy-rule.txt` (sha256 da1cbbae..., copied 02:43:47
+before any toy ran): first failing seed of the three toy faults, budget
+1000 (`part2/toys-2.txt`):
+
+| candidate | lost update | lost wakeup | deadlock | sum | right forms failing |
+|---|--:|--:|--:|--:|--:|
+| A randomWalk(keep: 0.5) | 1 | 5 | 1 | **7** | 0 |
+| B randomWalk(keep: 0.9) | 5 | 50 | 5 | 60 | 0 |
+| C pct(depth: 3, steps: 200) | 91 | 181 | 104 | 376 | 0 |
+
+Fixed: A, the random walk keeping the token with probability 0.5
+(`Seeded.defaultStrategy`). PCT's 200 change-point steps are far more than
+a toy's 10 to 30 steps, which is why it needed so many seeds; its numbers
+were fixed before, as the rule says, and are not tuned.
+
+The toys (`Tests/KajoVMTests/Seeded/SeededToyTests.swift`, empty in the
+default build): a counter incremented without its lock around a yield,
+a signal sent before the waiter waits (the waiter reads the flag outside
+the lock), two locks taken in two orders, a timed wait that runs out, one
+that is signalled, three threads created and joined. Each fault is found
+(lost update at seed 1, 14 steps, hash 172aca24c321351; lost wakeup at
+seed 5, 10 steps, d298b573c126de98, reported as a deadlock; deadlock at
+seed 1, 10 steps, 1073e4f1bb2fb2e9) and replayed 10 of 10; each right form
+and each fault-free toy passes seeds 1 to 1000 (toys run at 52 000 to
+102 000 steps a second, thread creation included). The deadlock report
+names every thread: "thread 0: blocked, joins thread 1", "thread 1:
+blocked, waits for mutex #2 held by thread 2", "thread 2: blocked, waits
+for mutex #1 held by thread 1". The watchdog: thread 0 spins on a flag
+with no point while the thread that would set it sleeps, and is reported
+after 2 s: "watchdog: thread 0 ran 2.0 s of real time with no scheduling
+point since step 1 (its last point: create at
+KajoVMTests/SeededToyTests.swift:20)".
+
+Determinism (`part2/toys-2.txt`, `toys-loaded-{1,2,3}.txt`): seed 7,
+twenty runs, one step count and hash for every toy in both forms; the
+same lines (one digest over the sorted lines, de4aca87...) in the unloaded
+run and in three runs with twelve `gtimeout 900 yes` loops beside them,
+each a separate process. A first version joined every thread again at the
+run's end, after the program had joined them, and the test process died
+with signal 11; a run now reaps only the threads no join reaped.
+
+Checks (`part2/`): the default build's disassembly against part 1's
+(PATH toolchain): 0 checked functions differ, 0 others changed, added or
+removed (`fndiff-path.txt`); `just arc-check` passes (`arc-check.txt`).
