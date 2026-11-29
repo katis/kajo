@@ -31,7 +31,7 @@ enum Darwin {
     @discardableResult static func close(_ fd: Int32) -> Int32 { Glibc.close(fd) }
     static func read(_ fd: Int32, _ p: UnsafeMutableRawPointer, _ n: Int) -> Int { unsafe Glibc.read(fd, p, n) }
     static func write(_ fd: Int32, _ p: UnsafeRawPointer, _ n: Int) -> Int {
-        let r = unsafe send(fd, p, n, Int32(MSG_NOSIGNAL))
+        let r = unsafe Glibc.send(fd, p, n, Int32(MSG_NOSIGNAL))
         if r < 0 && errno == ENOTSOCK { return unsafe Glibc.write(fd, p, n) }
         return r
     }

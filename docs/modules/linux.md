@@ -566,7 +566,10 @@ around it. Everything Linux names differently is in the new
 `Sources/KajoDev/LinuxSockets.swift`: an enum `Darwin` whose static
 functions forward the qualified system calls (`Darwin.close`, `read`,
 `write`, `poll`, `accept`, `shutdown`, `setsockopt`, `connect`, `socket`)
-to Glibc, its `write` sending with `MSG_NOSIGNAL` (a plain `write` for
+to Glibc (each written `Glibc.<call>`, so `DescriptorRuleTests`, which
+reads these sources on the Mac, sees no raw-number call; the first tier
+run failed on an unqualified `send`), its `write` sending with
+`MSG_NOSIGNAL` (a plain `write` for
 what is not a socket, the wake pipe); `SO_NOSIGPIPE` as an option number no
 socket has (the one `setOption` with it fails and changes nothing; the
 `MSG_NOSIGNAL` is Linux's form of the rule); `TCP_KEEPALIVE` as Linux's
@@ -864,3 +867,80 @@ that would not end on SIGTERM, the first sanitizer run, a broken
 variant's stray). No `--security-opt`, `--privileged`, `--cap-add`,
 `--pid`, `--ipc`, named volume or other network; nothing pulled, built,
 committed, pushed or installed.
+
+### The Mac's build, after every part
+
+`scripts/ab-checks.sh <commit> head <dir>` (`git archive` of the commit to
+`ab/head`, the base built the same way from `ab/base`, paths of equal
+length) after parts 2 (6bc1b30, `part2/ab/`), 3 (a27196e, `part3/ab/`) and
+4 with 5 (7797c00, `part5/ab/`; part 4 changed tests only and was checked
+with part 5's commit, a deviation): the release `kajo`'s `__text` is
+**equal byte for byte** on both toolchains (1 852 260 bytes on PATH's
+swift.org 6.4.2, 1 865 660 on Xcode's); the `-enable-testing` build: **0 of
+the checked functions differ** on either toolchain, the six names
+`check-hot-path-arc.sh` lists and fndiff could not find (`storeRefused`,
+`primReplace`, `copySlots`, `nonLocalReturn`, `attemptToModifyFromStore`,
+`attemptToModifyFromPrimitive`, absent on the base too, as at the seeded
+scheduler), and of every other function 12 438 (PATH) and 12 454 (Xcode)
+the same, 2 added (`SHA256.hash`, which objdump names `ltmp0@SHA256`, and
+SHA256's type metadata accessor), 0 removed, 1 "changed":
+`___swift_instantiateConcreteTypeFromMangledName`, a helper every object
+file carries a copy of, listed as one name whose total grew by SHA256.o's
+own copy (833 to 850 lines). A first try of SHA-256 written with `stride`
+moved the module's one specialization of `StrideThroughIterator.next()`
+out of Numbers.o; written with shifts it changes nothing. `just
+arc-check` passed after each part (`part2/ab/arc-check.txt`,
+`part3/ab/arc-check.txt`, `part5/ab/arc-check.txt`). `swift package
+describe --type json` is byte-equal before and after
+(`part1/package-describe-*.json`). `just ios-check` passed with 0
+warnings and 0 errors (`part7/ios-check.txt`); `just apps` and `just
+new-check` are the tier's.
+
+**`unsafe` counts** (`scripts/unsafe-count.py`, `part7/unsafe-*.txt`, text
+of the sources): the code the Mac compiles is unchanged, 6519 `unsafe`
+expressions and 47 `@unsafe` declarations at the start; the tree now
+holds 6622 and 53, the difference all in the `Linux*.swift` files under
+`canImport(Glibc)` (103 expressions, 6 declarations: `PlatformMutex`,
+`PlatformCondition`, `PoolLock`, `PlatformThread`,
+`ThreadPriorityOverride`, `ThreadStart`). The Mac's clean build's warnings
+are the tier's `clean-build` gate. **Linux's warnings** from a clean
+build in the container: `KajoVM` 36, one kind (part 2); the gate's build
+piece counts 45 for `kajo` and the tests together from a build that
+compiled every file (`.build/linux/build-*.log`): the 36, and test files'
+own (unused results of `createFile` and `pthread_create`, an unused `r`,
+`_ =` on two Void calls), which the Mac's build of the same tests also
+gives but for the two whose result Linux's Foundation does not mark
+discardable.
+
+**The image, again**: the Linux images of the gate runs have SHA-256
+prefixes 3823d47b, 052ae925 (one of two built back to back in one
+container, which differed from each other), 6d6fecd7, ac559c18 (equal to
+the Mac's two, byte for byte) and dd5c8539: they differ only in the dead
+words of part 3, and once they did not differ at all.
+
+**Golden kernels, times** (a record, not a bar; one worker, ms, Linux from
+`.build/linux/out/golden.txt` of the gate run at 13:2x, the Mac from the
+seeded scheduler's tier `~/kajo-scratch/seeded-scheduler/check/golden.txt`):
+
+| kernel | Mac | Linux (container) |
+|---|--:|--:|
+| arith | 1852.0 | 1805.7 |
+| fib | 1402.8 | 1373.3 |
+| sends | 1716.3 | 2202.7 |
+| alloc | 2911.0 | 3331.3 |
+| ivars | 1808.5 | 1797.8 |
+| walk | 3594.6 | 4710.4 |
+| storeheavy | 2109.7 | 2233.2 |
+| closures | 3180.0 | 3147.6 |
+| floats | 1853.4 | 1905.5 |
+| st-sends | 1384.5 | 1423.8 |
+| st-ivars | 1808.4 | 1831.2 |
+| st-closures | 3239.8 | 3149.4 |
+
+**Foundation on Linux** (open question 3): the release `kajo` is 14.1 MB
+with its debug information, 2.24 MB of text (`llvm-size`), and needs
+beside it the toolchain's `libFoundation.so`, `libFoundationEssentials.so`
+and `libFoundationInternationalization.so`, with `libdispatch.so`,
+`libswiftDispatch.so`, `libBlocksRuntime.so` and the Swift runtime
+libraries (`llvm-objdump -p`, NEEDED). Their sizes were not read (they
+are inside the image, and no container ran during the tier).
