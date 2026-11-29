@@ -450,3 +450,100 @@ Swift tier runs pieces 1 to 3 if they take under 300 s; the weekly run
 runs all), and the skip rule (a row only for a Mach thread port or
 telemetry, an effect of priority, the thermal state, a Darwin-only call
 in the test, or the native engine; anything else is a finding).
+
+### Part 2: the platform module on Linux
+
+`KajoVM` builds in the container (`swift build -c release --target
+KajoVM`, 36 s from an empty scratch path; `part2/linux-kajovm-clean.txt`).
+
+**How the Darwin forms stayed as they were.** Every Darwin definition
+keeps its instructions and its line number. In the files that are Darwin
+only (Clock, Digest, Files, Priority, Telemetry, Threads) the first line
+became `#if canImport(Darwin)` and the blank line after the imports holds
+the import, with `#endif` appended after the last line. Where a file has a
+part both systems share (`LockedState` in Locks, `ReservationProbe` in
+Memory, `NativeLoadFailure` in NativeLoading) the import block takes the
+blank line and one comment line (the comment reflowed one line shorter),
+and the Darwin part's existing directive or a blank line carries the
+condition (`#if !KAJO_SEEDED && canImport(Darwin)` in Locks). Sleep and
+Environment use the same C calls on both systems: their import block
+(`#if canImport(Darwin)` ... `#elseif canImport(Glibc)` ... `#endif`) took
+their header comment's lines, and Sleep's comment moved after its last
+line. `wc -l` per file and the diff are in the commit; no line of code
+moved. `Loader/FuzzEntry.swift:274` gained `_ =` before a
+`FileManager.createFile` whose result Linux's Foundation does not mark
+discardable (same line, same code).
+
+**Linux's forms** are new files, each wholly `#if canImport(Glibc)`:
+`LinuxLocks.swift`, `LinuxThreads.swift`, `LinuxPriority.swift`,
+`LinuxClock.swift`, `LinuxMemory.swift`, `LinuxTelemetry.swift`,
+`LinuxFiles.swift`, `LinuxNativeLoading.swift`, `LinuxDigest.swift`.
+`SHA256.swift` (FIPS 180-4 in Swift, no unsafe code) is compiled on both
+systems so a Mac test can compare it with `CC_SHA256`; the Mac's `Digest`
+keeps CommonCrypto. On the Mac every Linux file compiles to nothing.
+
+| entry | Linux |
+|---|---|
+| `PlatformMutex`, `makeMutex`, `freeMutex` | `pthread_mutex_*`, as on Darwin |
+| `PlatformCondition`, `makeCond`, `freeCond` | `pthread_cond_*`; the condition is made with `pthread_condattr_setclock(CLOCK_MONOTONIC)` |
+| `PlatformCondition.wait(_:relativeNs:)` | `pthread_cond_timedwait` until `clock_gettime(CLOCK_MONOTONIC)` + ns |
+| `PoolLock` | a `pthread_mutex` |
+| `LockedState` | shared, unchanged |
+| `PlatformThread.create`, `join` | `pthread_create` through a trampoline that sets the new thread's priority label, then runs the entry (Glibc's entry takes an optional pointer); `join` also drops the thread from the port table |
+| `PlatformThread.port`, `fromPort`, `ThisThread.port()` | a small number from the platform module's table (1, 2, 3..., never reused, 0 none), each entry the `pthread_t` and its CPU-time clock from `pthread_getcpuclockid`; a thread that asks for its own port is checked against its clock, so a reused `pthread_t` value gets a new entry |
+| `ThisThread.isMain` | `gettid() == getpid()`; `gettid` declared by `@_silgen_name` in `LinuxThreads.swift` (Glibc does not show it), as `Telemetry.swift` declares `proc_pidinfo` |
+| `ThisThread.id()`, `ThreadTelemetry.threadID(port:)` | the port number |
+| `ThreadPriority` (current, currentRaw, setCurrent) | the same struct and values; a label in a thread-specific slot (`pthread_key`); never set reads `default` |
+| `ThreadPriorityOverride` | does nothing (the VM's own counters still count each raise) |
+| `ticks()`, `timebase`, `ticksToNs`, `nsToTicks` | nanoseconds of `CLOCK_MONOTONIC`, timebase 1/1, the same conversion code |
+| `nanoseconds()`, `Clock.uptimeNs`, `threadCPUNs`, `wallNs` | `clock_gettime` on `CLOCK_MONOTONIC`, `CLOCK_THREAD_CPUTIME_ID`, `CLOCK_REALTIME` |
+| `Sleep.microseconds`, `Sleep.yield` | shared: `usleep`, `sched_yield` |
+| `ThreadTelemetry.sample(port:)` | the CPU time from the entry's clock; current priority, base priority and run state -1 (unknown); nil when the clock no longer reads (an ended thread) |
+| `ThreadTelemetry.counts`, `CoreTime.now` | nothing read: 0 bytes answered, `ok` false |
+| `thermalStateNow` | 9 (unknown) |
+| `VirtualMemory.reserve`, `release` | `mmap(MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE)`, `munmap` |
+| `VirtualMemory.reserveTwice`, `releaseTwice` | an anonymous reservation of 2^32 + bytes, then `shm_open` (a unique name, `O_EXCL`, mode 0600), `shm_unlink` at once, `ftruncate`, and two `mmap(MAP_SHARED | MAP_FIXED)` of the descriptor at the start and at + 2^32; the descriptor is closed and `MemoryObject` (four bytes, as on Darwin) is 0 |
+| `VirtualMemory.adviseFree` | `MADV_FREE`; the shared heap refuses it (`EINVAL`) and takes `MADV_REMOVE` |
+| `Bytes`, `CHeap` | the C library, as on Darwin |
+| `NativeLoading.open` | `dlopen`, `dlsym`, `dlerror` |
+| `NativeLoading.mainImageSection` | nil: a module linked into the main image is an Apple product path |
+| `PlatformFiles` | the same POSIX calls through Glibc (`arc4random_buf` is in glibc 2.43) |
+| `Digest.sha256` | `SHA256.hash`, Swift |
+| `Environment` | shared: `getenv`, `atexit`, `fopen` |
+
+ThreadSanitizer and the alias: on Linux as on Darwin the two mappings are
+two `mmap` calls the sanitizer intercepts and shadows apart, so it cannot
+see that they alias; said in `LinuxMemory.swift` where the mapping is made.
+
+**What prints as unknown on Linux.** The per-thread counters: the run
+line's `workerInstructions` and `workerCycles` print 0 beside
+`workerCountersOk=0`, which names them unread (the same reading the Mac
+gives when its private flavor does not read); the final mark's stopper
+record prints "-" for its performance-core fraction and clock (`CoreTime`
+not ok); the thermal state prints 9; a thread sample's priorities and run
+state print -1 (the stall tests' `curpri= basepri= run=`).
+
+**The warnings of `KajoVM`'s clean build on Linux**
+(`part2/linux-kajovm-warnings.txt`): 36, one kind, all in
+`Headless.swift`: "no unsafe operations occur within 'unsafe' expression"
+on `unsafe String(format:)`. Foundation's `String(format:)` takes C
+variadic arguments and is unsafe on Darwin, safe in Linux's Foundation;
+the Mac needs the `unsafe` and Linux warns on it. Moving the 36 calls
+into the platform module would change the Mac's code, so they stay and the
+kind is listed (the bar allows it). The Linux files themselves have none.
+
+**The tests.** `Tests/KajoVMTests/PlatformTests.swift`: the clock goes
+forward and converts, a timed wait runs out (20 ms) and a signalled one
+returns, a thread made at a priority answers it and its port is the same
+from inside and from its creator, the double mapping aliases both ways,
+SHA-256 against FIPS 180-4's vectors (both systems) and against
+`CC_SHA256` on a thousand seeded inputs of lengths 0 to 999 (the Mac).
+`PlatformRuleTests` gains the Linux names (`clock_gettime`, `shm_open`,
+`pthread_getcpuclockid`, `CLOCK_MONOTONIC` and the rest), `Glibc.` as a
+qualifier finding, `eachSystemsImportsSitInItsOwnBranch` (each Platform
+file's Darwin imports sit inside `canImport(Darwin)` or the Darwin-only
+`KAJO_SEEDED`, Glibc's inside `canImport(Glibc)`, read in both branches;
+`platform-branches darwin=14 glibc=10 findings=0` on the Mac), and
+`thePlantedLinuxViolationsAreFound` with a planted violation of each kind.
+The existing planted test is unchanged. On the Mac the three suites pass,
+14 tests (`part2/mac-tests.txt`).

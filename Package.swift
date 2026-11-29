@@ -128,3 +128,16 @@ let package = Package(
         ),
     ]
 )
+
+#if os(Linux)
+// The headless VM on Linux (docs/modules/linux.md): a check, not a product.
+// The manifest is evaluated on the host, so on the Mac nothing here exists
+// and the package graph is the one above. On Linux the AppKit and UIKit
+// targets, the tests that depend on them and the fuzzers are left out.
+let leftOutOnLinux: Set<String> = [
+    "KajoApp", "KajoAppDevelopment", "KajoShellCore", "KajoCompilerTests",
+    "fuzz-kasm", "fuzz-snapshot", "fuzz-protocol", "fuzz-syntax",
+]
+package.targets.removeAll { leftOutOnLinux.contains($0.name) }
+package.products.removeAll { leftOutOnLinux.contains($0.name) }
+#endif

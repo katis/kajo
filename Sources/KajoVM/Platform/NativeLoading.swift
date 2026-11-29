@@ -1,6 +1,6 @@
+#if canImport(Darwin)
 import Darwin
 import MachO
-
 // Native loading (docs/modules/foundations.md): opening a compiled
 // module's library and finding a symbol in it, and the section of the main
 // executable a linked-in module is found by (AOT 1 and 2).
@@ -26,7 +26,7 @@ enum NativeLoading {
         return (UnsafeRawPointer(p), size)
     }
 }
-
+#endif // canImport(Darwin)
 enum NativeLoadFailure: Error {
     /// The library would not open: the loader's message.
     case cannotOpen(String)

@@ -1,6 +1,6 @@
+#if canImport(Darwin)
 import Darwin
 import Foundation
-
 // Telemetry (docs/modules/foundations.md): a thread's CPU time, priority
 // and run state by its port, its 64-bit id, the per-thread counters of CPU
 // time, cycles and instructions by core type, and the thermal state.
@@ -117,3 +117,4 @@ func thermalStateNow() -> UInt8 {
     @unknown default: 9
     }
 }
+#endif // canImport(Darwin)

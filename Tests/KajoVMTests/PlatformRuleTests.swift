@@ -67,6 +67,12 @@ let platformOnlyNames: Set<String> = [
     "VM_FLAGS_FIXED", "VM_FLAGS_OVERWRITE", "VM_INHERIT_NONE", "MAP_MEM_NAMED_CREATE", "MACH_PORT_NULL",
     "O_RDONLY", "O_WRONLY", "O_CREAT", "O_EXCL", "O_NOFOLLOW", "O_DIRECTORY", "S_IFMT", "S_IFLNK", "EEXIST", "EINTR",
     "RTLD_NOW", "RTLD_LOCAL", "CC_SHA256_DIGEST_LENGTH", "CC_LONG",
+    // Linux's forms (docs/modules/linux.md, part 2)
+    "clock_gettime", "pthread_condattr_t", "pthread_condattr_init", "pthread_condattr_setclock",
+    "pthread_condattr_destroy", "pthread_cond_timedwait", "pthread_getcpuclockid", "pthread_key_t",
+    "pthread_key_create", "pthread_getspecific", "pthread_setspecific", "shm_open", "shm_unlink", "ftruncate",
+    "clockid_t", "CLOCK_MONOTONIC", "MAP_SHARED", "MAP_FIXED", "MAP_ANONYMOUS", "MAP_NORESERVE", "MADV_REMOVE",
+    "O_RDWR", "gettid",
 ]
 
 /// One line's findings for rule 1 (comments and string literals removed
@@ -85,10 +91,48 @@ func platformRuleFindings(_ text: String, foundationAllowed: Bool) -> [String] {
             continue
         }
         if line.contains("Darwin.") { out.append("Darwin.: \(t)") }
+        if line.contains("Glibc.") { out.append("Glibc.: \(t)") }
         if line.contains("@_silgen_name") { out.append("@_silgen_name: \(t)") }
         for name in topLevelIdentifiers(line) where platformOnlyNames.contains(name) { out.append("\(name): \(t)") }
     }
     return out
+}
+
+/// Where each system's imports sit in a Platform/ file: the findings, and
+/// how many imports of each system were read. The branch a line is in is
+/// the innermost `#if`/`#elseif` condition; an `#elseif` after
+/// `canImport(Glibc)` is named as such (a file that imports MachO there
+/// would compile on Linux only if Glibc were missing).
+func platformBranchFindings(_ text: String) -> (findings: [String], darwin: Int, glibc: Int) {
+    var out: [String] = [], darwin = 0, glibc = 0
+    var stack: [(cond: String, after: String?)] = []
+    for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        let t = raw.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("#if ") { stack.append((String(t.dropFirst(4)).components(separatedBy: "//")[0].trimmingCharacters(in: .whitespaces), nil)); continue }
+        if t.hasPrefix("#elseif "), let top = stack.popLast() {
+            stack.append((String(t.dropFirst(8)).components(separatedBy: "//")[0].trimmingCharacters(in: .whitespaces), top.cond)); continue
+        }
+        if t.hasPrefix("#else"), let top = stack.popLast() { stack.append(("!(\(top.cond))", top.cond)); continue }
+        if t.hasPrefix("#endif") { _ = stack.popLast(); continue }
+        guard let m = t.wholeMatch(of: /import\s+(\w+)/) else { continue }
+        let mod = String(m.output.1)
+        // The seeded build (`#if KAJO_SEEDED`) is a Darwin build only: its
+        // two files call Darwin directly (docs/modules/linux.md).
+        let inDarwin = stack.contains { ($0.cond.contains("canImport(Darwin)") || $0.cond == "KAJO_SEEDED") && !$0.cond.hasPrefix("!") }
+        let inGlibc = stack.contains { $0.cond.contains("canImport(Glibc)") && !$0.cond.hasPrefix("!") }
+        if ["Darwin", "MachO", "CommonCrypto"].contains(mod) {
+            darwin += 1
+            if !inDarwin { out.append("line \(i + 1): import \(mod) outside canImport(Darwin)") }
+            else if let top = stack.last, top.after?.contains("canImport(Glibc)") == true {
+                out.append("line \(i + 1): import \(mod) inside canImport(Darwin) as an #elseif of canImport(Glibc)")
+            }
+        } else if mod == "Glibc" {
+            glibc += 1
+            if inDarwin { out.append("line \(i + 1): import Glibc inside canImport(Darwin)") }
+            else if !inGlibc { out.append("line \(i + 1): import Glibc outside canImport(Glibc)") }
+        }
+    }
+    return (out, darwin, glibc)
 }
 
 /// The identifiers of a line that are not after a `.` (a member's name
@@ -154,6 +198,58 @@ private func coreFiles() throws -> [String] {
             Issue.record("\(f): listed in foundationFiles but imports neither Foundation nor Dispatch")
         }
         print("platform-rule files=\(files) platform=\(platform) findings=\(found.count) foundation=\(foundationSeen.count)")
+    }
+
+    /// Rule 1 inside Platform/ (docs/modules/linux.md): each system's
+    /// imports sit inside that system's branch, read in both branches. A
+    /// file imports Darwin, MachO or CommonCrypto only inside
+    /// `#if canImport(Darwin)` (or the Darwin-only `KAJO_SEEDED`), and Glibc
+    /// only inside `canImport(Glibc)`.
+    @Test func eachSystemsImportsSitInItsOwnBranch() throws {
+        var found: [String] = [], darwin = 0, glibc = 0
+        for rel in try coreFiles() where rel.hasPrefix("Platform/") {
+            let text = try String(contentsOfFile: kajoVMRoot + "/" + rel, encoding: .utf8)
+            let f = platformBranchFindings(text)
+            darwin += f.darwin; glibc += f.glibc
+            found += f.findings.map { "\(rel): \($0)" }
+        }
+        for f in found { Issue.record("\(f)") }
+        #expect(darwin >= 10 && glibc >= 8, "imports read: \(darwin) of Darwin's, \(glibc) of Glibc's")
+        print("platform-branches darwin=\(darwin) glibc=\(glibc) findings=\(found.count)")
+    }
+
+    /// The Linux side of the scan: planted violations of each system are
+    /// found, inside and outside Platform/.
+    @Test func thePlantedLinuxViolationsAreFound() {
+        let planted = """
+            import Glibc
+                _ = unsafe Glibc.free(p)
+                let fd = unsafe shm_open(name, O_RDWR, 0)
+                let t = clockNs(CLOCK_MONOTONIC)
+            """
+        #expect(platformRuleFindings(planted, foundationAllowed: false) == [
+            "import Glibc",
+            "Glibc.: _ = unsafe Glibc.free(p)",
+            "shm_open: let fd = unsafe shm_open(name, O_RDWR, 0)",
+            "O_RDWR: let fd = unsafe shm_open(name, O_RDWR, 0)",
+            "CLOCK_MONOTONIC: let t = clockNs(CLOCK_MONOTONIC)",
+        ])
+        let wrong = """
+            #if canImport(Darwin)
+            import Glibc
+            #endif
+            import Darwin
+            #if canImport(Glibc)
+            import Glibc
+            #elseif canImport(Darwin)
+            import MachO
+            #endif
+            """
+        #expect(platformBranchFindings(wrong).findings == [
+            "line 2: import Glibc inside canImport(Darwin)",
+            "line 4: import Darwin outside canImport(Darwin)",
+            "line 8: import MachO inside canImport(Darwin) as an #elseif of canImport(Glibc)",
+        ], "\(platformBranchFindings(wrong).findings)")
     }
 
     /// Rule 2: one file binds raw memory to `Atomic`.

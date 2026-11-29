@@ -1,10 +1,10 @@
+#if canImport(Darwin)
 import Darwin
-
-// The process's environment (docs/modules/foundations.md, part 7): a
-// variable's value, a function run at exit, and text appended to a file.
-// Only the opcode-counting build uses them (`-DKAJO_COUNT_OPCODES`,
-// Interpreter/OpcodeCounts.swift), which no product build compiles; the
-// inventory's typecheck did not see that code and the source test did.
+#elseif canImport(Glibc)
+import Glibc
+#endif // the same C calls on both systems (docs/modules/linux.md)
+// The process's environment (foundations, part 7): a variable's value, an exit
+// hook, text appended to a file; only `-DKAJO_COUNT_OPCODES` uses them.
 
 enum Environment {
     /// The value of the environment variable `name`, nil when unset.

@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import Darwin
-
 // Clock (docs/modules/foundations.md): uptime in nanoseconds and in the
 // tick unit deadlines are kept in, the calling thread's CPU time, the wall
 // clock, and the tick conversions.
@@ -33,3 +33,4 @@ func nsToTicks(_ ns: UInt64) -> UInt64 {
     let (hi, lo) = ns.multipliedFullWidth(by: timebase.denom)
     return hi >= timebase.numer ? .max : timebase.numer.dividingFullWidth((hi, lo)).quotient
 }
+#endif // canImport(Darwin)

@@ -1,17 +1,17 @@
+#if canImport(Darwin)
 import Darwin
-
+#endif
 // The platform module (docs/modules/foundations.md): every call the core
 // makes to the operating system goes through `Sources/KajoVM/Platform/`,
-// and no other file of the core imports Darwin, MachO or CommonCrypto
-// (`PlatformRuleTests` reads the sources). One implementation, for Darwin.
-// What a second system would implement is this directory's internal
-// interface; the doc lists it with the Darwin facility behind each entry.
+// and no other file of the core imports Darwin, MachO, CommonCrypto or
+// Glibc (`PlatformRuleTests`). Two implementations: Darwin's, and Linux's
+// in the `Linux*.swift` files (docs/modules/linux.md); the doc lists each.
 //
 // Locks: the mutex, the condition, the counted acquisition and the pool
 // lock. Each type is one pointer to separately allocated OS state, so a
 // struct that held the raw pointer before holds the same word now, and
 // each call is `@_transparent` over the one OS call it was before.
-#if !KAJO_SEEDED
+#if !KAJO_SEEDED && canImport(Darwin)
 /// A mutex: one pointer to a separately allocated OS mutex (never a lock
 /// inside the struct it guards, AGENTS.md). Unsafe to use: it is freed by
 /// hand (`freeMutex`), and nothing stops a use after that.

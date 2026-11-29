@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import Darwin
-
 // ThreadPriority (docs/modules/foundations.md): Darwin's QoS classes as the
 // module's own enum, the calling thread's class, setting it, and a
 // temporary raise of another thread (an override). "A QoS override is
@@ -67,3 +67,4 @@ struct ThreadPriority: RawRepresentable, Hashable, Sendable, Comparable {
 
     func end() { unsafe pthread_override_qos_class_end_np(raw) }
 }
+#endif // canImport(Darwin)

@@ -1,8 +1,8 @@
+#if canImport(Darwin)
 import Darwin
-
-// Sleep (docs/modules/foundations.md): a short sleep and a yield of the
-// processor. Neither is a wait on a condition; every wait inside the VM is
-// a `PlatformCondition` wait a stop can reach (AGENTS.md).
+#elseif canImport(Glibc)
+import Glibc
+#endif // Sleep: see the comment at the end of this file.
 #if !KAJO_SEEDED
 enum Sleep {
     /// Sleep the calling thread for about `us` microseconds.
@@ -11,3 +11,8 @@ enum Sleep {
     @_transparent static func yield() { _ = sched_yield() }
 }
 #endif
+
+// Sleep (docs/modules/foundations.md): a short sleep and a yield of the
+// processor. Neither is a wait on a condition; every wait inside the VM is
+// a `PlatformCondition` wait a stop can reach (AGENTS.md). The same calls
+// on both systems (docs/modules/linux.md).

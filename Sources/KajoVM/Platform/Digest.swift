@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import CommonCrypto
-
 // Digest (docs/modules/foundations.md): SHA-256, for the native layout's
 // and the bound module's content hashes (CommonCrypto on Darwin; any
 // SHA-256 elsewhere gives the same bytes).
@@ -16,3 +16,4 @@ enum Digest {
         return out
     }
 }
+#endif // canImport(Darwin)

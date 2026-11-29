@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import Darwin
-
 // Files (docs/modules/foundations.md): what the file primitives (145 to
 // 149's reads and writes under `--sources`, ObjectModel/LiveClasses.swift)
 // ask of the system: whether a name is a link, a directory made without
@@ -79,3 +79,4 @@ enum PlatformFiles {
 
     static func close(_ fd: Int32) { _ = Darwin.close(fd) }
 }
+#endif // canImport(Darwin)

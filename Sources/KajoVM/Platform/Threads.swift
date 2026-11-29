@@ -1,5 +1,5 @@
+#if canImport(Darwin)
 import Darwin
-
 // Threads (docs/modules/foundations.md): create at a priority, join, the
 // calling thread, the main-thread test and the ids the telemetry reads.
 // VM threads are OS threads, never Swift Tasks (AGENTS.md).
@@ -57,3 +57,4 @@ enum ThisThread {
         return tid
     }
 }
+#endif // canImport(Darwin)

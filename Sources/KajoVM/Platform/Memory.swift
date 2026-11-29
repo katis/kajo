@@ -1,10 +1,10 @@
+#if canImport(Darwin)
 import Darwin
+#endif
 import Synchronization
-
-/// Test instrumentation for the object memory's reservations
-/// (`ObjectMemoryConfig.reservations`): which are live, and the `failAt`-th
-/// one (1-based; 0 never) refused, so a test sees an initializer release
-/// what it reserved before a later reservation failed.
+/// Test instrumentation for the object memory's reservations: which are
+/// live, and the `failAt`-th one (1-based; 0 never) refused, so a test sees
+/// an initializer release what it reserved before a later one failed.
 final class ReservationProbe: Sendable {
     let failAt: Int
     private let state = Mutex<(made: Int, live: [UInt: Int])>((0, [:]))
@@ -27,7 +27,7 @@ final class ReservationProbe: Sendable {
 
     func released(_ p: UnsafeMutableRawPointer) { state.withLock { s in _ = s.live.removeValue(forKey: UInt(bitPattern: p)) } }
 }
-
+#if canImport(Darwin)
 // Memory (docs/modules/foundations.md): moved here whole from
 // ObjectMemory/VirtualMemory.swift. Address-space reservations, the double
 // mapping of ADR 0007, advice that pages are free, and the C library's
@@ -150,3 +150,4 @@ enum CHeap {
     }
     @_transparent static func free(_ p: UnsafeMutableRawPointer?) { unsafe Darwin.free(p) }
 }
+#endif // canImport(Darwin)

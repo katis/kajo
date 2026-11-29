@@ -271,7 +271,7 @@ public enum FuzzDriver {
             return 2
         }
         func attempt(_ input: [UInt8]) -> Bool {
-            fm.createFile(atPath: "fuzz-current", contents: Data(input))
+            _ = fm.createFile(atPath: "fuzz-current", contents: Data(input))
             return entry(input)
         }
         var loaded = 0, runs = 0
