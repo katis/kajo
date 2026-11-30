@@ -296,3 +296,15 @@ Found, and not this module's; none is briefed:
   lists; decision 62 named four that the gate itself does not find. The
   other two (`primReplace`, `nonLocalReturn`) are in the built objects.
   Which of the six the gate finds is that idea row's first step.
+
+## The owner's answer, 2026-11-30
+
+The weekly run of 2026-11-30 on 5f3e7b4, the first with the `seeded` and
+`linux` gates, ended `failed=0` (`~/kajo-weekly/2026-11-30/`; the Linux
+gate 716 s, `tests=508`, `findings_skipped=3`). The main session then
+recommended the Delay queue before the fix of `just arc-check`'s silent
+lookups. The owner: "Ok, do delay queue first, then the other one".
+
+Question 10 is answered yes: the Delay queue is a module
+(`docs/modules/delay-queue.md`). The fix of `just arc-check` (the idea row
+of decision 62) follows it. Question 11 and decisions 8 and 9 stay open.

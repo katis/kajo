@@ -1,0 +1,223 @@
+# The Delay queue
+
+## Status
+
+Briefed by the main session on 2026-11-30. The owner, the same day, asked
+which of two follow-ups to build first after the weekly run and answered:
+"Ok, do delay queue first, then the other one". The owner approved the
+queue on 2026-11-23 (`docs/decisions/50-review-3-small-fixes.md`, the
+answers); decision 57 (`docs/decisions/57-known-faults.md`) measured it on
+the Mac, found that it changed nothing there and did not build it; decision
+63 (`docs/decisions/63-linux.md`, question 10) found that on Linux a Delay
+never fires while the global queue is full. Starting commit: the commit of
+this brief (the last code commit before it is ccca827).
+
+## What it is
+
+A Delay is a timer that signals a Semaphore after some milliseconds.
+`startDelay` (`Sources/KajoVM/Processes/External.swift`) arms it with
+`DispatchQueue.global().asyncAfter`: the timer's block runs on the
+process's shared queue, beside whatever else the process put there. When
+every thread that queue may have is busy, the block waits for one.
+
+This module puts the Delays' timers where a full shared queue cannot hold
+them, on both systems, and makes the test that shows the fault on Linux
+pass there. It is a change under a core directory
+(`Sources/KajoVM/Processes/`), so its tier is the core tier.
+
+## What is known
+
+Check these before building on them.
+
+- On the Mac a Delay fires 1 to 6 ms late while the default global queue is
+  held full (the guard test `aDelayFiresWhileTheGlobalQueueIsFull`, 3 of 3
+  on 183b5db; decision 57). The host's timers on the same queue never fired
+  in 20 s on 0b53285 and fire 57 ms late on a serial queue of their own
+  (`kajo-client-timers`, decision 50). Why the two differ on the Mac is not
+  established.
+- On the Mac, in the loaded sanitizer suite, a Delay was 100 ms or more
+  late in 5 of 7 runs (maximum 259 ms), and a trial build with a queue
+  still had 2 Delays past 100 ms (116.6). The queue is not expected to
+  change the Mac's lateness.
+- On Linux the same test reads `fired=0` in 20 s, 3 of 3 alone
+  (`~/kajo-scratch/linux/part4/alone.txt`). It is skipped there as a
+  finding: `linuxFindings` in `Tests/KajoVMTests/LinuxRows.swift`, the
+  trait `.linuxFinding` on the test, `findings_skipped=3` in the gate's
+  line.
+- The test fills one queue only: `DispatchQueue.global()`, the default
+  quality of service. The process has one global queue per quality of
+  service.
+- A timer holds the VM's life cell (`VMLife`), which decides under its lock
+  whether the VM still lives, counts the timers pending and notes each
+  Delay's lateness (`DelayLateness`). `VMLife` holds a
+  `Synchronization.Mutex`.
+- In the seeded build `startDelay` refuses a Delay (`seededRefuses`).
+- The weekly run of 2026-11-30 on 5f3e7b4 ended `failed=0`
+  (`~/kajo-weekly/2026-11-30/`): the Linux gate 716 s, `tests=508`,
+  `findings_skipped=3`. The core tier's baseline is
+  `~/kajo-scratch/linux/check/` (44e75bb, 7812 s, `failed=0`).
+
+## Starting positions
+
+Each is a candidate to be measured. Say where one was wrong.
+
+1. **A serial queue of its own fires on Linux while every global queue is
+   full.** A probe decides it before any line of the core changes: a small
+   Swift program, run on both systems, that fills every global queue (each
+   quality of service, a canary on each as evidence) and arms a 50 ms timer
+   in each of these forms: (a) `DispatchQueue.global().asyncAfter`, as
+   today; (b) `asyncAfter` on a serial `DispatchQueue` made for it; (c) a
+   `DispatchSourceTimer` on such a queue; (d) a thread that waits on a
+   condition with a deadline (the platform module's lock and condition).
+   Each form: fired or not in 20 s, and how late, 5 runs.
+2. **Why the Mac's Delay fires today.** The probe's form (a) on the Mac
+   either fires with only the default queue full and not with every queue
+   full, or fires in both cases. Say which, and if the cause is then known
+   (the arming thread's quality of service, a thread the system adds),
+   say it; if not, say that it is not established.
+3. **A fix that moves the timer to another global queue is no fix.** It
+   passes today's test and a program can fill that queue too. The test is
+   changed to fill every global queue (with a canary on each), and part 1
+   runs the changed test on the starting commit on both systems. If the
+   Mac's starting commit fails it, the Mac has the fault too and the test
+   forces it on both systems; that is a finding to say first.
+4. **The queue lives in the VM's life cell, one per VM.** A timer already
+   holds the cell, so the queue needs no global and lives as long as its
+   last timer. The other form is one queue for the process. Part 1 counts
+   what one per VM costs with 23 VMs side by side that each use Delays
+   (threads alive, with `sample` or the thread count), and a rule written
+   first chooses.
+5. **The queue's quality of service is user-initiated**, as the host's
+   timers'. Probe what priority its thread gets in a command-line process
+   and say it.
+6. **The idle cost stays zero.** With no Delay pending no thread of the
+   queue exists and nothing wakes; the idle test passes unchanged and a
+   `sample` of an idle VM shows no thread of the queue.
+7. **The Mac's lateness does not change.** Read from the same loaded runs
+   before and after, under a rule written first with the spread of the
+   starting commit against itself.
+8. **The hot path does not change.** `startDelay` is out of line; the
+   function diff of the checked functions names the functions that differ,
+   and they are `startDelay` and what belongs to `VMLife`.
+
+## Parts
+
+1. **Measure and force; build nothing in the core.** The probe (position
+   1) on both systems; the test changed to fill every global queue, run on
+   the starting commit on both systems (position 3); the Delay lateness of
+   the starting commit in loaded runs (position 7); the cost of one queue
+   per VM (position 4). The rule that chooses the form, the rule for
+   "forced" and the rule for "the Mac's lateness did not get worse" are
+   written to a file and committed, or copied with their time, before any
+   count is read.
+2. **The form the rule chooses.** If a Dispatch queue of its own fires on
+   Linux, build it. If no Dispatch form fires on Linux while every global
+   queue is full, stop after part 1: commit the doc with the probe's
+   table and hand back. A timer thread in the platform module is a design
+   of its own and is not built without a brief.
+3. **The tests** (below).
+4. **The Linux finding leaves the table.** The trait leaves the test, the
+   row leaves `linuxFindings`, the gate's line reads `findings_skipped=2`
+   and `kajo-linux-rows rows=0 findings=2`.
+5. **The gates and the doc.**
+
+## Tests
+
+Before the code where possible.
+
+- `aDelayFiresWhileTheGlobalQueueIsFull` with every global queue full,
+  passing on both systems. Its count on the starting commit and after, on
+  each system, alone and beside twelve loops; under the sanitizer and
+  twelve loops on the Mac.
+- A broken variant as a test switch that puts the timer back on the global
+  queue (a row in `SwitchTableTests`). Where the fault shows (Linux, and
+  the Mac if position 3 finds it there) a suite test asserts that the
+  variant is found: the Delay does not end while the queue is full. Where
+  it does not show, say so and keep the variant's run by hand.
+- Many Delays: the lateness counter's test, and a test that many VMs side
+  by side each get their Delays while the global queues are full.
+- A Delay pending at the VM's end fires into nothing, as today
+  (`DelayEndTests` unchanged and passing; `scripts/broken-variants.sh` run
+  once, the `delay-end` variant as recorded).
+- The idle test and the seeded suites unchanged and passing.
+
+## The bar
+
+1. On Linux the test passes 10 of 10 alone and in both test pieces of the
+   gate; the gate's line reads `findings_skipped=2`.
+2. On the Mac the test passes 10 of 10 alone, 3 of 3 beside twelve loops
+   and 3 of 3 under the sanitizer and twelve loops.
+3. The broken variant fails where the rule said it would, and its output
+   is kept.
+4. The Mac's Delay lateness is not worse under the rule written first.
+5. `just arc-check` passes; the function diff names the functions that
+   differ; the aligned A/B is inside the spread of the start against
+   itself, with the instructions ratio beside every row.
+6. An idle VM has no thread of the queue and the idle test passes.
+7. The core tier ends `failed=0` on the final code commit, every gate
+   `leftover=0`; the Mac's and the iPhone's rows are level with the
+   baseline in every column of `shell-report.py --bar`.
+8. No container of Kajo and no process of Kajo is alive at the hand-back.
+
+## Rules of the house that bind here
+
+`docs/PROCESS.md` whole. In `AGENTS.md`, these lessons most of all:
+
+- An answer measured on one system is that system's answer.
+- A timer on the process's global queue is as late as the queue is full.
+- A timer handed to a queue holds what it will signal for as long as the
+  queue does; cancelling a timer does not stop a handler that has begun.
+- A timed wait in a thread that has nothing to do is the whole idle cost
+  of the VM.
+- A sanitizer sees the locks it intercepts and no others: a new lock is
+  `LockedState`, not `Synchronization.Mutex`.
+- A QoS override is worth what the process's ceiling lets it be.
+- A natural count after a fix is not the fix's evidence when the count
+  before could be 0; a rare path gets a switch that forces it.
+- A broken variant's test reads a value the variant defines; a test switch
+  with no row fails.
+- A source line number is an operand; a type that replaces another keeps
+  its size.
+- A new file is read by every rule test of its directory
+  (`PlatformRuleTests`, `SeededRuleTests`, `LinuxRowsTests`).
+- A file's time is proof of order only until the file is edited.
+- A wait prints through `printMargin`; no wait is lengthened, no retry
+  added, no assertion weakened.
+
+Docker is the owner's: only through `scripts/linux.sh`, or for the probe a
+container named `kajo-linux-probe-<pid>` of the image `swift:6.4.2`, run
+`--rm --network none` under `gtimeout` with the repository read-only and
+the one build directory (`.build/linux`) mounted, the probe's source under
+that directory. Nothing is pulled.
+
+## Not in this module
+
+- Delays in the seeded build (the refusal stays).
+- `VMLife`'s `Synchronization.Mutex` and the core's three others
+  (decision 63, question 11).
+- Cancelling pending timers at a VM's end.
+- The other two Linux findings; the sanitizer on Linux.
+- The shells' and the apps' timers on the main queue.
+- A timer thread in the platform module (part 2 says when to stop).
+
+## Deliverables
+
+The probe and its table for both systems; the rules with their times; the
+form built; the tests and the broken variant's kept output; the Linux
+table at two findings; "As built" at the end of this file (what was
+measured, each starting position right or wrong, what was built, the bar
+item by item with the ones not met first, deviations, not done, found and
+not this module's, open questions with what was built); the core tier's
+`gates.log` on the final code commit.
+
+## Open questions
+
+Build the recommended option; decisions only.
+
+1. One queue per VM or one for the process? Recommended: what part 1's
+   rule chooses; one per VM if its cost is not measurable.
+2. The queue's quality of service. Recommended: user-initiated.
+3. Does the test fill every global queue? Recommended: yes.
+4. If the Mac's starting commit fails the changed test, is the record of
+   decision 57 ("a Delay fires while the global queue is full") corrected?
+   Recommended: yes, by the main session in this module's record.

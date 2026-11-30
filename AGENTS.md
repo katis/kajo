@@ -1889,9 +1889,10 @@ rules). Read the record of an area before changing the area. Until
 
 Awaiting the owner: nothing that blocks. The headless VM on Linux
 (`63-linux.md`, built 2026-11-29, the last of the Rust review's four modules)
-asks two things: is the Delay queue built now that a Delay never fires while
-Linux's global queue is full (approved 2026-11-23, measured and not built by
-decision 57; the main session recommends yes), and do the core's four
+asked two things. The first was answered on 2026-11-30 ("Ok, do delay queue
+first, then the other one", appended there): the Delay queue is built
+(`docs/modules/delay-queue.md`, briefed 2026-11-30), and after it `just
+arc-check` names each function it does not find. Open: do the core's four
 `Synchronization.Mutex`es move under `LockedState`, since ThreadSanitizer on
 Linux does not see them (decision 61's open question with a second reason;
 recommended yes)? Built as recommended there, and the owner may reverse each:
