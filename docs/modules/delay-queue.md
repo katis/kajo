@@ -221,3 +221,75 @@ Build the recommended option; decisions only.
 4. If the Mac's starting commit fails the changed test, is the record of
    decision 57 ("a Delay fires while the global queue is full") corrected?
    Recommended: yes, by the main session in this module's record.
+
+## As built
+
+Built from d956a23 by one build agent, 2026-11-30 onwards. Toolchain:
+swift.org 6.4.2 through swiftly, first on PATH, its `clang` too
+(`~/kajo-scratch/delay-queue/env.txt`). Work files in
+`~/kajo-scratch/delay-queue/`.
+
+### The three rules (committed before any count)
+
+Written at 15:35:16 on 2026-11-30, before any number was read
+(`part1/rules.txt`, copied with its time as
+`part1/rules-copy-20261130-153519.txt`, its hash in
+`part1/rules-stamp.txt`), and committed here as they were written:
+
+```
+Terms. "Every global queue full": the probe (or the test) queues, on each of
+the five global queues DispatchQueue.global(qos:) for .background,
+.utility, .default, .userInitiated and .userInteractive, 4 x
+activeProcessorCount blocks that spin until released, then after 200 ms one
+canary block on each queue; the queues are full when, 200 ms later, no
+canary has run. A run in which a canary ran before the timer fired is not
+counted for or against a form: it is reported as "not full" and repeated,
+at most five extra runs per form and system; past that the form is
+"undecided" on that system.
+
+Rule 1, the form (and one queue per VM or one for the process).
+ a. A timer form "fires" on a system when, with every global queue full,
+    its 50 ms timer runs its block within 20 s while no canary has run, in
+    5 of 5 counted runs of the probe on that system. It "does not fire"
+    when it fails to in at least 1 of 5 counted runs.
+ b. The form built is the first of these that fires on both systems:
+    (b) asyncAfter on a serial DispatchQueue made for it, at the quality of
+    service .userInitiated; (c) a DispatchSourceTimer on such a queue. If
+    neither fires on Linux, part 2 builds nothing: the doc gets the probe's
+    table and the module hands back (the brief's part 2). (d), a thread
+    waiting on a condition, is measured for the table only; it is a design
+    of its own and is not built here whatever it reads.
+ c. One queue per VM or one for the process: the probe's cost mode makes
+    23 serial queues (as 23 VMs would) or 1 (as one for the process), arms
+    10 timers of 2 s on each queue, and reads the process's thread count
+    before arming, at 1 s (timers pending), at 3 s (all fired) and at 10 s
+    (idle), 3 runs each, on both systems. One queue per VM is chosen when,
+    on both systems, the median thread count of the 23-queue runs exceeds
+    the 1-queue runs' by at most 2 at each of the four readings. Otherwise
+    one queue for the process.
+
+Rule 2, "forced". The test aDelayFiresWhileTheGlobalQueueIsFull changed to
+fill every global queue (as above, with a canary on each), run on the
+starting commit's code alone, 3 times on each system (and 3 times beside
+twelve busy loops on the Mac). On a system the fault is "forced" when the
+test fails 3 of 3 alone, "not forced" when it passes 3 of 3 alone, and
+"mixed" otherwise (said as found, and not counted as forced). A run whose
+own line says the queues were not full (full=false) is not counted and is
+repeated, at most three extra runs. The broken variant (the timer back on
+the global queue) must fail where the fault is forced and is kept by hand
+where it is not.
+
+Rule 3, "the Mac's lateness did not get worse". Measured on the Mac with
+the release `kajo test <kernel image>` beside twelve busy loops (`gtimeout
+<bound> yes > /dev/null`), its line `delaysFired= delayLateMaxUs=
+delaysLate10ms= delaysLate100ms=`. Part 1: the starting commit against
+itself, two binaries of the same source (S1, S2), 5 runs each, interleaved
+S1 S2 S1 S2 ... Part 2: the starting commit (S3) and the module's head (A),
+5 runs each, interleaved S3 A S3 A ... For each of maxUs and late10ms let d
+be |median(S1) - median(S2)| (maxUs: at least 1000 us). The lateness is not
+worse when median(A) <= median(S3) + d for maxUs and for late10ms, and the
+sum of A's late100ms is at most the sum of S3's plus the larger of
+|sum(S1) - sum(S2)| and 1. Any run whose delaysFired differs from the
+others' by more than 1 percent is reported, not dropped. Otherwise worse,
+said first.
+```
