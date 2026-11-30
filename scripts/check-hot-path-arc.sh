@@ -30,6 +30,15 @@
 #  4. foundations, part 5: the heap words' atomics (ObjectMemory/
 #     HeapAtomics.swift's probes) compile to the instructions the rule there
 #     names, with no call (below).
+# Every name of the table below is looked up by its exact demangled name,
+# argument labels and count included, in the object file it is listed
+# under. A name that no symbol of that file has is printed (`NOT FOUND`)
+# and the gate exits 2: until 2026-11-30 the gate compared the count of
+# symbols matched with the count of names, a function emitted twice (a
+# specialization beside the original) counted twice, and five names whose
+# functions had gained an argument or been renamed were checked by nobody.
+# `KAJO_ARC_PLANT=<Object>:<name>` adds one wanted name, for the by-hand
+# run that shows the report (it can only make the gate stricter).
 # Internal functions are dead-stripped from a plain release build, so this
 # builds -O with -enable-testing, which keeps every internal function as an
 # optimized symbol, and disassembles each one with relocations shown, so
@@ -42,14 +51,14 @@ typeset -A wanted
 wanted=(
   Allocation 'ObjectMemory.tryAllocate(_:classIndex:slots:fill:)|ObjectMemory.tryAllocateBytes(_:classIndex:count:)|ObjectMemory.allocate(_:header:bytes:fill:)|ObjectMemory.place(_:header:bytes:fill:)|ObjectMemory.allocateSlow(_:header:bytes:fill:)|ObjectMemory.refillBlock(_:bytes:reserve:)|ObjectMemory.refillEntries(_:)|ObjectMemory.allocateBody(_:bytes:reserve:)|ObjectMemory.retire(_:)'
   ObjectMemory 'ObjectMemory.store(_:_:_:)|ObjectMemory.load(_:_:)|ObjectMemory.storeByte(_:_:_:)|ObjectMemory.loadByte(_:_:)|ObjectMemory.lockPools()|ObjectMemory.unlockPools()|ObjectMemory.bytesBase(_:)|ObjectMemory.slotsBase(_:)'
-  Dispatch 'interpret(_:_:)|storeRefused(_:_:_:_:_:_:_:_:)'
+  Dispatch 'interpret(_:_:)|storeRefused(_:_:_:_:_:_:_:_:_:)'
   Send 'lookupMiss(_:_:_:)|pollAndSend(_:_:_:_:_:_:_:_:)|pollAtJump(_:_:_:_:_:)|specialSend(_:_:_:_:_:_:)|primitiveSend(_:_:_:_:_:_:_:_:)|bottomReturn(_:_:_:_:_:)|stackOverflow(_:_:_:_:_:_:_:)|failAt(_:_:_:_:_:_:_:_:_:)|doesNotUnderstand(_:_:_:_:_:_:_:_:)'
   Primitives 'primitive(_:_:_:)|primAt(_:_:)|primAtPut(_:_:)|primBasicNew(_:_:size:)|primDivide(_:modulo:)'
   InterpreterState 'Machine.allocate(_:slots:keeping:)|Machine.allocateBytes(_:count:)|Machine.fail(_:selector:receiverClass:primitive:)'
   Image 'lookupMethod(_:nilObject:classIndex:selector:)'
   Poll 'pollSlow(_:rewind:)|stopIfStressed(_:_:)'
   Safepoint 'park(_:_:)|enterVM(_:_:)|leaveVM(_:_:)'
-  Scheduling 'requeueCurrent(_:_:sp:pc:affinity:result:reason:hop:)|suspendLocked(_:_:sp:pc:)|suspendAfterPrimitiveLocked(_:_:argc:result:)|finishSuspend(_:_:_:)|detachLocked(_:_:unconditionally:)|makeReadyLocked(_:_:_:fromBlocked:)|dequeueLocked(_:main:minPriority:for:)|waitSemaphore(_:_:_:argc:)|signalSemaphore(_:_:_:)|signalLocked(_:_:)|terminateCurrent(_:_:result:)'
+  Scheduling 'requeueCurrent(_:_:sp:pc:affinity:result:reason:hop:)|suspendLocked(_:_:sp:pc:)|suspendAfterPrimitiveLocked(_:_:argc:result:)|finishSuspend(_:_:_:)|detachLocked(_:_:unconditionally:)|makeReadyLocked(_:_:_:fromBlocked:)|dequeueLocked(_:main:minPriority:for:)|waitSemaphore(_:_:_:argc:)|signalSemaphore(_:_:_:)|signalLocked(_:_:_:)|terminateCurrent(_:_:result:)'
   Run 'runSlice(_:_:_:)'
   External 'drainExternal(_:_:)'
   Generations 'ObjectMemory.promotionRefill(_:bytes:)'
@@ -60,24 +69,32 @@ wanted=(
   RootScans 'markerScansYoungRoots(_:_:cycle:)|collectorFinishesRootScan(_:_:_:servicePoint:)|finishRootScansInStop(_:_:)'
   Sweep 'sweepCycle(_:_:inPause:maxWords:)|applyInStop(_:_:)'
   PostStore 'postStoreSlow(_:_:_:_:)|postStoreSlowByte(_:_:_:_:)|storeConflict(_:_:_:_:_:)'
-  Hazard 'hazardAcquire(_:_:_:_:)|primReplace(_:_:)|copySlots(_:_:_:_:_:_:_:_:_:)'
+  Hazard 'hazardAcquire(_:_:_:_:)|primReplace(_:_:)|copySlots(_:_:_:_:_:_:_:_:_:_:)'
   Epoch 'epochEnter(_:_:)|tryFreePending(_:_:atPause:)|addPending(_:_:)'
   Relocator 'relocatePass(_:_:cycle:)|copyBody(_:from:to:bytes:)'
   Rounds 'serviceRounds(_:_:)|runRound(_:_:_:_:_:)|waitServicing(_:_:_:)|youngEnterLocked(_:_:)|youngLeaveLocked(_:_:)|blockingBegin(_:_:)'
   Collect 'Collector.evacuate(_:_:)|Collector.drainGrey()|Collector.scanHolder(_:)|Collector.processHanded()|Collector.sweep(_:_:)|Collector.freeDeferred(_:_:)|waitEpoch(_:_:_:_:)'
   Mutator 'youngResumeCheck(_:_:_:_:)|primSlowPeek(_:_:)'
   Special 'v1Instruction(_:_:_:_:_:)|superSend(_:_:_:_:_:_:_:_:)|extendedInstruction(_:_:_:_:_:)|activationPrimitive(_:_:_:_:_:_:_:_:_:)|primitiveFailure(_:_:_:_:_:_:_:_:_:)|spreadArray(_:_:extra:)|isSelectorOf(_:_:arity:receiver:)'
-  Frames 'returnSlow(_:_:_:_:_:_:)|nonLocalReturn(_:_:_:_:_:)|attemptToModifyFromStore(_:_:_:_:_:_:_:)|attemptToModifyFromPrimitive(_:_:_:)|pushThisContext(_:_:_:_:_:)|markedSend(_:_:_:_:)|Machine.materialize(_:)|Machine.detach(_:fp:hdr:pc:)|Machine.detachFrames(from:downTo:)|Machine.framePC(_:)|liveFrame(_:_:)|contextPrimitive(_:_:_:)|detachAllContexts(_:)'
+  Frames 'returnSlow(_:_:_:_:_:_:)|nonLocalReturn(_:_:_:_:_:)|modificationForbiddenFromStore(_:_:_:_:_:_:_:)|modificationForbiddenFromPrimitive(_:_:_:)|pushThisContext(_:_:_:_:_:)|markedSend(_:_:_:_:)|Machine.materialize(_:)|Machine.detach(_:fp:hdr:pc:)|Machine.detachFrames(from:downTo:)|Machine.framePC(_:)|liveFrame(_:_:)|contextPrimitive(_:_:_:)|detachAllContexts(_:)'
   Closures 'pushClosure(_:_:_:_:_:_:_:)|pushNewArray(_:_:_:_:_:_:)'
   Numbers 'Machine.integerArith(_:_:_:)|Machine.floatArith(_:_:_:)|Machine.boxFloat(_:)'
   Strings 'stringPrimitive(_:_:_:)|Machine.intern(_:)'
   StackGrowth 'growStack(_:needed:)'
   NativeInterface 'drive(_:_:)|nativeContinue(_:_:_:_:)|nativePollSend(_:_:_:_:_:_:)|nativePollJump(_:_:_:_:_:)|nativeLookup(_:_:_:)|nativeDNU(_:_:_:_:_:_:_:)|nativeInvoke(_:_:_:_:_:_:_:)|nativeSpecial(_:_:_:_:_:_:)|nativeExec(_:_:_:_:_:)|nativeReturn(_:_:_:_:_:_:)|nativeFail(_:_:_:_:_:_:_:)|nativeOverflow(_:_:_:_:_:_:_:)|interpreterLeavesForNative(_:rewind:)|interpreterReturnsToNative(_:_:)'
 )
+if [[ -n ${KAJO_ARC_PLANT-} ]]; then
+  plant_obj=${KAJO_ARC_PLANT%%:*}
+  plant_name=${KAJO_ARC_PLANT#*:}
+  wanted[$plant_obj]="${wanted[$plant_obj]:+${wanted[$plant_obj]}|}$plant_name"
+  print "planted: $plant_obj $plant_name"
+fi
 fail=0
 found=0
 total=0
-for obj in ${(k)wanted}; do
+typeset -A seen
+missing=()
+for obj in ${(ko)wanted}; do
   list=("${(@s:|:)wanted[$obj]}")
   total=$((total + ${#list}))
   o=$objs/$obj.o
@@ -86,6 +103,7 @@ for obj in ${(k)wanted}; do
   for i in {1..${#syms}}; do
     (( ${list[(Ie)${names[$i]}]} )) || continue
     found=$((found + 1))
+    seen[$obj:${names[$i]}]=1
     body=$(xcrun objdump -d -r --no-show-raw-insn --disassemble-symbols="${syms[$i]}" $o)
     n=$(print -- "$body" | grep -cE '^ +[0-9a-f]+:')
     arc=$(print -- "$body" | grep -cE 'swift_(retain|release|bridgeObjectRetain|bridgeObjectRelease|unknownObjectRetain|unknownObjectRelease)')
@@ -109,6 +127,9 @@ for obj in ${(k)wanted}; do
       printf '%-46s %s\n' "  post-store check (store_ivar)" "$check"
       (( pairs >= 1 )) || { echo "FAIL: no stlr directly followed by ldar in interpret (the post-store check)"; fail=1; }
     fi
+  done
+  for name in $list; do
+    (( ${+seen[$obj:$name]} )) || missing+=("$obj $name")
   done
 done
 # 4. foundations, part 5: the heap words' atomics compile to the instructions
@@ -138,11 +159,11 @@ shapes=(
 o=$objs/HeapAtomics.o
 psyms=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
 pnames=("${(@f)$(print -l -- $psyms | xcrun swift-demangle --simplified --compact)}")
-pfound=0
+typeset -A pseen
 for i in {1..${#psyms}}; do
   want=${shapes[${pnames[$i]}]-}
   [[ -n $want ]] || continue
-  pfound=$((pfound + 1))
+  pseen[${pnames[$i]}]=1
   got=$(xcrun objdump -d --no-show-raw-insn --disassemble-symbols="${psyms[$i]}" $o | grep -E '^ +[0-9a-f]+:' | awk '{print $2}' | tr '\n' ' ' | sed 's/ $//')
   if [[ $got == $want ]]; then
     printf '%-46s %s\n' "  ${pnames[$i]}" "$got"
@@ -151,8 +172,16 @@ for i in {1..${#psyms}}; do
     print "FAIL: ${pnames[$i]} is not the shape the heap words' rule names"; fail=1
   fi
 done
-(( pfound == ${#shapes} )) || { print "FAIL: found $pfound of ${#shapes} atomics probes"; fail=1 }
-# a function may be emitted twice (a specialization beside the original): count names
-if (( found < total )); then echo "found $found of $total functions"; exit 2; fi
+for name in ${(ko)shapes}; do
+  (( ${+pseen[$name]} )) || missing+=("HeapAtomics $name")
+done
+# A function may be emitted twice (a specialization beside the original), so
+# the symbols matched are not the names found: every name is accounted for.
+print "names: $((total + ${#shapes} - ${#missing})) of $((total + ${#shapes})) found ($found symbols of $total functions, ${#pseen} of ${#shapes} atomics probes)"
+if (( ${#missing} > 0 )); then
+  for m in $missing; do print "NOT FOUND: $m"; done
+  print "FAIL: ${#missing} wanted name(s) not found: a function was renamed, removed or changed its arguments; correct the table in $0"
+  exit 2
+fi
 (( fail == 0 )) && echo "OK: no retain or release on the checked paths; the dispatch loop is one jump table; the heap words' atomics have their shapes"
 exit $fail
