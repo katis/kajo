@@ -40,8 +40,29 @@ import Synchronization
     /// the VM's making because the VM's config dies with it: the check is
     /// skipped and a late signal touches the freed VM. Run by hand only.
     let ignoresEnd: Bool
+    /// The Delay queue (docs/modules/delay-queue.md): the serial queue every
+    /// VM's Delay timers are armed on, at user-initiated, one for the
+    /// process. A global queue (`DispatchQueue.global()`, the form before
+    /// it) runs a timer's block only when one of its threads is free, so a
+    /// process that filled every global queue held every Delay: on Linux
+    /// and on the Mac a Delay never fired in 20 s. A serial queue's block
+    /// got a thread in 5 of 5 probe runs on both systems with every global
+    /// queue full. One for the process, not one per VM, by part 1's rule:
+    /// 23 queues each with timers firing at once held 25 threads on Linux
+    /// where one queue held 3. The queue holds no thread while nothing is
+    /// queued on it; a global constant, made at the first Delay.
+    static let processDelays = DispatchQueue(label: "kajo-delays", qos: .userInitiated)
+    /// The broken variant (`VMTestSwitches.delaysOnGlobalQueue`), copied at
+    /// the VM's making as `ignoresEnd` is: the timers go on the default
+    /// global queue again.
+    let delaysOnGlobalQueue: Bool
+    /// The queue this VM's Delay timers are armed on.
+    var delays: DispatchQueue { delaysOnGlobalQueue ? DispatchQueue.global() : Self.processDelays }
 
-    init(ignoresEnd: Bool = false) { self.ignoresEnd = ignoresEnd }
+    init(ignoresEnd: Bool = false, delaysOnGlobalQueue: Bool = false) {
+        self.ignoresEnd = ignoresEnd
+        self.delaysOnGlobalQueue = delaysOnGlobalQueue
+    }
 
     /// Run `body` (which touches the VM) if the VM has not ended, holding
     /// the lock so the end waits for it. False, counted, when it had ended.
@@ -261,7 +282,7 @@ func drainExternal(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe vm.count(.externalDrains)
 }
 
-/// `nil delay: ms signal: sem`: a one-shot GCD timer signals `sem` from outside after `ms`. Not a VM wakeup: no VM thread waits on a timer.
+/// `nil delay: ms signal: sem`: a one-shot GCD timer on the process's Delay queue (`VMLife.delays`) signals `sem` from outside after `ms`. Not a VM wakeup: no VM thread waits on a timer.
 /// The timer holds the VM's life cell, not only its pointer: if the VM has ended when it fires, it does nothing (docs/modules/delay-outlives-vm.md;
 /// `VMEndReport.timersPending` counts the timers pending at the end). Out of line: the closure and the cell's retain stay off the primitive path.
 @inline(never)
@@ -276,7 +297,7 @@ func startDelay(_ vm: VMPointer, ms: Int, sem: Oop) -> Bool {
     ref.life.armTimer()
     let armed = DispatchTime.now()
     let due = armed.uptimeNanoseconds &+ UInt64(max(ms, 0)) &* 1_000_000
-    DispatchQueue.global().asyncAfter(deadline: armed + .milliseconds(ms)) {
+    ref.life.delays.asyncAfter(deadline: armed + .milliseconds(ms)) {
         let fired = DispatchTime.now().uptimeNanoseconds
         ref.timerFired(sem, handle: h < 0 ? nil : h, firedNs: fired, dueNs: due)
     }

@@ -70,39 +70,110 @@ final class FullGlobalQueues: Sendable {
     func stop() { release.store(true, ordering: .relaxed) }
 }
 
-/// A Delay fires while every global queue of the process can start nothing
-/// new: a Process waits on a 50 ms Delay and must end while no canary has
-/// run. Until the Delay queue (docs/modules/delay-queue.md) the test held
-/// the default queue only and passed 3 of 3 on the Mac (decision 57) and
-/// failed 3 of 3 on Linux (decision 63's finding).
-@Test(.linuxFinding("DelayQueueTests.aDelayFiresWhileTheGlobalQueueIsFull"))
-func aDelayFiresWhileTheGlobalQueueIsFull() throws {
-    let rt = try Runtime(sleeperSrc, background: 1)
-    defer { rt.stop() }
-    let queues = FullGlobalQueues()
-    defer { queues.stop() }
-    let fullBefore = queues.full
-    let p = rt.spawn("sleeper:", [int(50)])
-    let armed = now()
-    // A hang's bound only: the claim is the order (the Delay before any
-    // canary) and the lateness below, not this clock.
-    while rt.state(p) != .terminated, now() - armed < 20_000_000_000 { usleep(1000) }
-    let ended = rt.state(p) == .terminated
-    let ranAtEnd = queues.ran
-    let endedWhileFull = ended && ranAtEnd == "none"
-    let ms = Double(now() - armed) / 1e6
-    let held = queues.spinning
-    queues.stop()
-    let late = rt.vm.delayLateness
-    print("delay-queue full=\(fullBefore) ended=\(ended) whileFull=\(endedWhileFull) ms=\(ms) spinning=\(held) of \(queues.perQueue) each "
-          + "queues=\(FullGlobalQueues.qoses.count) canariesRan=\(ranAtEnd) fired=\(late.fired) lateMaxMs=\(late.maxMs)")
-    // The Delay's lateness against a ceiling: fired minus due, read from
-    // the VM's own counter (a timer that never fired reads the 20 s wait).
-    let value = late.fired == 1 ? late.maxMs : ms
-    printMargin("delay.globalQueueFull", .ceiling, value: value, bound: 1000, unit: "ms")
-    #expect(fullBefore, "a global queue ran its canary: not every queue was full (spinning \(held) of \(queues.perQueue) each)")
-    #expect(endedWhileFull, "the Delay did not end while every global queue was full (\(ms) ms, spinning \(held) of \(queues.perQueue) each, canaries ran: \(ranAtEnd))")
-    #expect(late.fired == 1 && late.maxMs < 1000, "the Delay fired \(late.fired) times, \(late.maxMs) ms late")
+/// The tests that hold every global queue full run one after another: two
+/// of them at once in one process each take threads the other's spinners
+/// need, and neither holds its queues (the first run of the three side by
+/// side read `full=false` with 0 spinners).
+@Suite(.serialized) struct GlobalQueuesFull {
+    /// A Delay fires while every global queue of the process can start nothing
+    /// new: a Process waits on a 50 ms Delay and must end while no canary has
+    /// run. Until the Delay queue (docs/modules/delay-queue.md) the test held
+    /// the default queue only and passed on the Mac (decision 57) and failed
+    /// 3 of 3 on Linux (decision 63's finding). Changed to hold every global
+    /// queue, it failed 3 of 3 on the starting commit (d956a23) on both
+    /// systems, alone and beside twelve loops: the Delay never fired in 20 s.
+    @Test func aDelayFiresWhileTheGlobalQueueIsFull() throws {
+        let rt = try Runtime(sleeperSrc, background: 1)
+        defer { rt.stop() }
+        let queues = FullGlobalQueues()
+        defer { queues.stop() }
+        let fullBefore = queues.full
+        let p = rt.spawn("sleeper:", [int(50)])
+        let armed = now()
+        // A hang's bound only: the claim is the order (the Delay before any
+        // canary) and the lateness below, not this clock.
+        while rt.state(p) != .terminated, now() - armed < 20_000_000_000 { usleep(1000) }
+        let ended = rt.state(p) == .terminated
+        let ranAtEnd = queues.ran
+        let endedWhileFull = ended && ranAtEnd == "none"
+        let ms = Double(now() - armed) / 1e6
+        let held = queues.spinning
+        queues.stop()
+        let late = rt.vm.delayLateness
+        print("delay-queue full=\(fullBefore) ended=\(ended) whileFull=\(endedWhileFull) ms=\(ms) spinning=\(held) of \(queues.perQueue) each "
+              + "queues=\(FullGlobalQueues.qoses.count) canariesRan=\(ranAtEnd) fired=\(late.fired) lateMaxMs=\(late.maxMs)")
+        // The Delay's lateness against a ceiling: fired minus due, read from
+        // the VM's own counter (a timer that never fired reads the 20 s wait).
+        let value = late.fired == 1 ? late.maxMs : ms
+        printMargin("delay.globalQueueFull", .ceiling, value: value, bound: 1000, unit: "ms")
+        #expect(fullBefore, "a global queue ran its canary: not every queue was full (spinning \(held) of \(queues.perQueue) each)")
+        #expect(endedWhileFull, "the Delay did not end while every global queue was full (\(ms) ms, spinning \(held) of \(queues.perQueue) each, canaries ran: \(ranAtEnd))")
+        #expect(late.fired == 1 && late.maxMs < 1000, "the Delay fired \(late.fired) times, \(late.maxMs) ms late")
+    }
+
+    /// The broken variant (`VMTestSwitches.delaysOnGlobalQueue`): the timer
+    /// back on the process's default global queue, as before the Delay queue.
+    /// With every global queue held full for a second the Delay has not fired
+    /// and its Process still waits; let go, the timer fires at least 0.9 s late
+    /// (the hold less the Delay's 50 ms). The fault shows on both systems
+    /// (part 1: the changed guard test failed 3 of 3 on the starting commit,
+    /// on the Mac and on Linux), so the variant is a suite test on both.
+    @Test func theBrokenVariantsDelayWaitsForTheGlobalQueue() throws {
+        var switches = VMTestSwitches()
+        switches.delaysOnGlobalQueue = true
+        let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.testSwitches = switches })
+        defer { rt.stop() }
+        let queues = FullGlobalQueues()
+        defer { queues.stop() }
+        let fullBefore = queues.full
+        let p = rt.spawn("sleeper:", [int(50)])
+        // A hold, not a wait: the claim is what has not happened while full.
+        usleep(1_000_000)
+        let firedWhileFull = rt.vm.delayLateness.fired
+        let waitingWhileFull = rt.state(p) != .terminated
+        let ranAtRelease = queues.ran
+        let held = queues.spinning
+        queues.stop()
+        let ended = eventually(120, margin: "delay.brokenVariantAfterRelease") { rt.state(p) == .terminated }
+        let late = rt.vm.delayLateness
+        print("delay-queue broken full=\(fullBefore) firedWhileFull=\(firedWhileFull) waitingWhileFull=\(waitingWhileFull) "
+              + "canariesRan=\(ranAtRelease) spinning=\(held) ended=\(ended) fired=\(late.fired) lateMaxMs=\(late.maxMs)")
+        #expect(fullBefore && ranAtRelease == "none", "not every global queue stayed full (canaries ran: \(ranAtRelease), spinning \(held))")
+        #expect(firedWhileFull == 0 && waitingWhileFull, "the variant's Delay fired while every global queue was full")
+        #expect(ended && late.fired == 1 && late.maxMs >= 900, "after the release: ended \(ended), fired \(late.fired), \(late.maxMs) ms late")
+    }
+
+    /// Many VMs side by side (23, as many as the suite's kernel-test VMs, decision
+    /// 58) each get their Delays while every global queue is full: the process's
+    /// one Delay queue serves them all, and every Process ends while no canary
+    /// has run.
+    @Test func manyVMsEachGetTheirDelaysWhileTheGlobalQueuesAreFull() throws {
+        let vms = 23, perVM = 4
+        let rts = try (0..<vms).map { _ in try Runtime(sleeperSrc, background: 1, heapBlocks: 512, entries: 1 << 16) }
+        defer { for rt in rts { rt.stop() } }
+        let queues = FullGlobalQueues()
+        defer { queues.stop() }
+        let fullBefore = queues.full
+        let ps = rts.map { rt in (0..<perVM).map { _ in rt.spawn("sleeper:", [int(50)]) } }
+        let armed = now()
+        func allEnded() -> Bool { zip(rts, ps).allSatisfy { rt, ps in ps.allSatisfy { rt.state($0) == .terminated } } }
+        // A hang's bound only, as the guard test's.
+        while !allEnded(), now() - armed < 20_000_000_000 { usleep(1000) }
+        let ended = allEnded()
+        let ranAtEnd = queues.ran
+        let ms = Double(now() - armed) / 1e6
+        let held = queues.spinning
+        queues.stop()
+        let lates = rts.map { $0.vm.delayLateness }
+        let fired = lates.reduce(0) { $0 + Int($1.fired) }
+        let maxMs = lates.map(\.maxMs).max() ?? 0
+        print("delay-queue vms=\(vms) perVM=\(perVM) full=\(fullBefore) ended=\(ended) canariesRan=\(ranAtEnd) ms=\(ms) "
+              + "spinning=\(held) fired=\(fired) lateMaxMs=\(maxMs)")
+        printMargin("delay.manyVMsGlobalQueuesFull", .ceiling, value: fired == vms * perVM ? maxMs : ms, bound: 1000, unit: "ms")
+        #expect(fullBefore, "not every global queue was full (spinning \(held))")
+        #expect(ended && ranAtEnd == "none", "the Delays did not all end while every global queue was full (\(ms) ms, canaries ran: \(ranAtEnd))")
+        #expect(fired == vms * perVM && maxMs < 1000, "\(fired) of \(vms * perVM) Delays fired, at most \(maxMs) ms late")
+    }
 }
 
 /// The counter counts what fired: twenty Delays of 30 ms, each noted once,

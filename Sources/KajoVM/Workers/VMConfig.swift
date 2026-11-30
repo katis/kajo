@@ -218,6 +218,11 @@ struct VMTestSwitches: Sendable {
     /// 11, or a ThreadSanitizer SEGV), so it runs by hand only
     /// (`KAJO_BROKEN_DELAY_END=1`), never in the suite.
     var lateSignalsIgnoreEnd = false
+    /// The Delay queue (docs/modules/delay-queue.md): the broken variant in
+    /// which a Delay's timer is armed on the process's default global queue
+    /// again, as before the module; with every global queue full the Delay
+    /// does not fire.
+    var delaysOnGlobalQueue = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

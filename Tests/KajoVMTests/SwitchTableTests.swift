@@ -55,6 +55,7 @@ let switchTable: [String: SwitchRow] = [
     "VMTestSwitches.symbolBucketMax": .test("SymbolTableFullTests.swift", "fullTableRuntime"),
     "VMTestSwitches.symbolFullFailsAtOnce": .test("SymbolTableFullTests.swift", "fullTableRuntime"),
     "VMTestSwitches.lateSignalsIgnoreEnd": .test("DelayEndTests.swift", "brokenVariantALateTimerTouchesTheFreedVM"),
+    "VMTestSwitches.delaysOnGlobalQueue": .test("DelayQueueTests.swift", "theBrokenVariantsDelayWaitsForTheGlobalQueue"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),
     "NurseryTestSwitches.dropCarriedHolders": .test("AgeTests.swift", "anOldHolderOfASurvivorStaysRemembered"),
     "NurseryTestSwitches.forgetPromotedHolders": .test("AgeTests.swift", "aPromotedHolderOfASurvivorIsRemembered"),
