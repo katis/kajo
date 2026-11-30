@@ -408,3 +408,132 @@ percent from its side's median (1552); it is reported, not dropped.
 In these runs a Delay was at most 18.2 ms late and none 100 ms, so this
 load does not reach decision 57's loaded-sanitizer lateness (up to 259 ms);
 part 2 reads a third start side (S3) against the head under the same rule.
+
+### Part 2: what was built
+
+`startDelay` (`Sources/KajoVM/Processes/External.swift`) arms each Delay's
+timer with `asyncAfter` on `VMLife.delays`, which is
+`VMLife.processDelays`: one serial `DispatchQueue` for the process, label
+`kajo-delays`, quality of service user-initiated, a `static let` made at
+the first Delay. Everything else of the timer is as it was: it holds the
+life cell, `timerFired` decides under the cell's lock, the lateness is
+noted. The test switch `VMTestSwitches.delaysOnGlobalQueue` (copied into
+the cell at the VM's making, as `lateSignalsIgnoreEnd` is) makes
+`VMLife.delays` the default global queue again: the broken variant. No
+new lock; `VMLife`'s `Mutex` is unchanged (not this module's). The seeded
+build's refusal is unchanged.
+
+The form is the probe's (b) by rule 1b, and one queue for the process by
+rule 1c (open question 1 as the rule chose, against the brief's
+recommendation of one per VM; the cost was measurable). Open question 2:
+user-initiated, as recommended. Open question 3: the test fills every
+global queue, as recommended.
+
+### Parts 3 and 4: the tests and the Linux table
+
+In `Tests/KajoVMTests/Processes/DelayQueueTests.swift`:
+
+- `FullGlobalQueues` holds every global queue full (4 x 12 spinners on
+  each of the five, a canary on each) and prints the spinners per queue.
+  "Full" is the rule's: no canary ran and spinners hold threads. A first
+  version also required a spinner on every queue; on the Mac the higher
+  queues take every thread the pool gives and the lower ones start none,
+  so its first three runs read `full=false` with every canary still
+  waiting (`part1/test-start-mac-strict-full/`); it was relaxed to the
+  rule before any counted run.
+- The suite `GlobalQueuesFull` (`.serialized`) holds the three tests that
+  fill the queues: run side by side in one process they took each other's
+  threads and the first run read `full=false` with 0 spinners
+  (`work/head/first.log`).
+  - `aDelayFiresWhileTheGlobalQueueIsFull`, changed to hold every global
+    queue; its `.linuxFinding` trait is gone.
+  - `theBrokenVariantsDelayWaitsForTheGlobalQueue`: with
+    `delaysOnGlobalQueue` and every queue held full for 1 s, the Delay has
+    not fired and its Process waits; let go, it fires at least 0.9 s late
+    (a value the variant defines). The fault shows on both systems, so the
+    variant is a suite test on both. Its wait after the release prints
+    `kajo-margin name=delay.brokenVariantAfterRelease`.
+  - `manyVMsEachGetTheirDelaysWhileTheGlobalQueuesAreFull`: 23 VMs, 4
+    Delays of 50 ms each, every queue full; all 92 fire and every Process
+    ends while no canary has run (`kajo-margin
+    name=delay.manyVMsGlobalQueuesFull`).
+- `theLatenessCounterNotesEveryDelay` unchanged.
+
+`SwitchTableTests` has the row `VMTestSwitches.delaysOnGlobalQueue`.
+The row `DelayQueueTests.aDelayFiresWhileTheGlobalQueueIsFull` left
+`linuxFindings`; `LinuxRowsTests` prints `kajo-linux-rows rows=0
+findings=2 linux=false` on the Mac (`work/head/rules.log`).
+
+**Counts of the guard test** (each line its own `swift test` process):
+
+| system | commit | alone | beside twelve loops | sanitizer and twelve loops |
+|---|---|---|---|---|
+| Mac | d956a23 (test changed) | 0 of 3 (`part1/test-start-mac/alone.txt`) | 0 of 3 (`load.txt`) | not run |
+| Linux | d956a23 (test changed) | 0 of 3 (`part1/test-start-linux.txt`) | 0 of 3 (same file) | not run |
+| Mac | 10de449 | 10 of 10 (`work/mac-head/alone.txt`) | 3 of 3 (`load.txt`) | 3 of 3, 0 reports (`tsan-load.txt`) |
+| Linux | 10de449 | 10 of 10 (`work/linux-head/runs.txt`) | 10 of 10 (same file) | not run (the sanitizer on Linux is not this module's) |
+
+Every failing start run read `fired=0` after 20 s with no canary run.
+Every head run's line reads `full=true ended=true whileFull=true
+canariesRan=none fired=1`; the Delay's lateness on the head was 1.0 to
+10.0 ms on the Mac and the Process ended in 52.7 to 64.0 ms on both
+systems. The same runs carried the other three tests of the suite and the
+lateness counter's test: the broken variant was found in all 13 Mac runs
+plain and loaded, all 3 under the sanitizer and all 20 on Linux
+(`firedWhileFull=0 waitingWhileFull=true`, then 939.0 to 960.0 ms late);
+the 23 VMs got their 92 Delays in every run. The sanitizer runs also took
+the four `DelayEndTests`, `SwitchTableTests` and `LinuxRowsTests`: 12 tests,
+0 ThreadSanitizer reports, 3 of 3 (`work/mac-head/tsan-load-*.log`, 12 of
+12 loops alive at each run's end). Loops alive at every loaded run's end:
+12 of 12, on both systems.
+
+`DelayEndTests` unchanged and passing; `scripts/broken-variants.sh` run
+once with `delay-end`: `broken-variant: delay-end expect=fail rc=1 4s ok`
+(`broken/broken-variants.txt`).
+
+### Position 6, the idle cost
+
+`idleWorkersCostNothing` and `workAfterIdlingCompletesPromptly` pass on
+the head (`work/idle/idle-test.log`: `idle: cpu ns per worker [0, ...]
+wakeups 0`). A `sample` of the head's release `kajo run` 13 s into a
+kernel whose two Processes each waited on a 50 ms Delay and then on a
+Semaphore nothing signals (`work/idle/idle-delay.kasm`,
+`work/idle/sample-idle.txt`) shows five threads: the main thread, the
+marker, two workers and the young collector, each in
+`_pthread_cond_wait`; no thread of `kajo-delays` and no dispatch worker.
+That the Delays had fired at the sample is read from the kernel's order,
+not from a counter.
+
+### Position 8, the function diff
+
+`scripts/disasm.sh` and `scripts/fndiff.py` (the Linux module's, copied)
+on release `-enable-testing` builds of d956a23 and 10de449 from trees of
+the same path length (`work/fd/fndiff.txt`): **0 of the functions `just
+arc-check` names differ**; 6 names it lists are found in neither build
+(`storeRefused`, `primReplace`, `copySlots`, `nonLocalReturn`,
+`attemptToModifyFromStore`, `attemptToModifyFromPrimitive`). Of the rest,
+12417 in both, 34 changed, 34 added, 23 removed: `startDelay` (239 to 268
+instructions) and `VMLife`'s new members, and, against the brief's
+position 8, every function that copies or builds a `VMConfig`: the new
+switch is one more byte (`___swift_memcpy459_8` became `460`, the
+switches' `51` became `52`), which changes `VMConfig`'s and `VMState`'s
+value witnesses, `VM.init`, `ShellVM.init`, `Headless.run`, `test` and
+`configs`, `KernelRun`, `FuzzEntry.image` and `sourcesPath` (which
+holds a `VMConfig` default). `VMConfig`'s stride and every later field's
+offset are unchanged, which is why no checked function differs.
+
+### Rule 3, the Mac's lateness after
+
+`work/lateness.txt` (raw `work/lateness/`): S3 (the S1 build of d956a23)
+and A (10de449, `work/a`) interleaved, 5 runs each, the release `kajo
+test` beside twelve loops, 271 of 271 every run, 12 of 12 loops alive:
+
+| side | delaysFired | delayLateMaxUs | late10ms | late100ms |
+|---|---|---|---|---|
+| S3 | 1545, 1547, 1560, 1558, 1555 | 11666, 11109, 7762, 10023, 9209 (median 10023) | 1, 1, 0, 1, 0 (median 1) | 0 in all |
+| A | 1533, 1544, 1525, 1549, 1544 | 10539, 10130, 10303, 23424, 9470 (median 10303) | 1, 1, 1, 1, 0 (median 1) | 0 in all |
+
+maxUs: 10303 <= 10023 + 1852; late10ms: 1 <= 1 + 1; late100ms: 0 <= 0 +
+1. **Not worse** by the rule. One A run's maximum (23.4 ms) is the
+largest of the 20 runs of either side; one A run's delaysFired (1525) is
+more than 1 percent from its side's median (1544), reported, not dropped.
