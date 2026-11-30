@@ -8,62 +8,100 @@ import Synchronization
 import Testing
 @testable import KajoVM
 
-// The VM's Delay timers and the process's global queue (docs/modules/known-faults.md,
-// item 1). `startDelay` arms each Delay with `DispatchQueue.global().asyncAfter`;
-// the owner approved a queue of their own after a counter of how late a Delay
-// fires (`VM.delayLateness`). Part 1 measured at most 22.7 ms late in the
-// loaded sanitizer suite and found that this test passes on the starting
-// commit, so no queue was built (the module's rule). These tests keep the
-// property and the counter checked.
+// The VM's Delay timers and the process's global queues (docs/modules/known-faults.md,
+// item 1, and docs/modules/delay-queue.md). Decision 57 kept a counter of how
+// late a Delay fires (`VM.delayLateness`) and no queue; the Delay queue
+// module changed the guard test to fill every global queue.
 
-/// A Delay fires while the process's default global queue can start
-/// nothing new. Blocks that spin hold every thread that queue may have (a
-/// canary queued after them has not run); a Process then waits on a 50 ms
-/// Delay, and it must end while the canary still waits. It passed 3 of 3
-/// on the starting commit (183b5db, part 1's `item1/full-queue-before/`):
-/// the Delay's timer block ran 1 to 6 ms late while the canary still
-/// waited, where the host's timers on 0b53285 never fired in 20 s. It cannot
-/// fail there; it is the guard that a later change keeps it so.
+/// Every global queue of the process held full (docs/modules/delay-queue.md,
+/// position 3): blocks that spin hold every thread each of the five global
+/// queues (`DispatchQueue.global(qos:)` for each quality of service) may
+/// have, and a canary queued on each after them is the evidence. A timer
+/// moved from one global queue to another is still behind one of these.
+/// The canaries are the evidence (part 1's rule): on the Mac the higher
+/// queues take every thread the pool gives, so the lower ones may start no
+/// spinner at all and are still full (their canary never runs). The
+/// spinners on each queue are printed beside it: decision 57's test, which
+/// held the default queue only, read `spinning=0 of 48` on every line.
+final class FullGlobalQueues: Sendable {
+    static let qoses: [(String, DispatchQoS.QoSClass)] = [
+        ("background", .background), ("utility", .utility), ("default", .default),
+        ("userInitiated", .userInitiated), ("userInteractive", .userInteractive),
+    ]
+    let release = Atomic<Bool>(false)
+    let perQueue = ProcessInfo.processInfo.activeProcessorCount * 4
+    private let lanes: [Lane]
+    final class Lane: Sendable {
+        let name: String
+        let spinning = Atomic<Int>(0)
+        let ran = Atomic<Bool>(false)
+        init(_ name: String) { self.name = name }
+    }
+
+    /// Fill every global queue and queue the canaries; answers 400 ms later.
+    init() {
+        lanes = Self.qoses.map { Lane($0.0) }
+        for (lane, (_, q)) in zip(lanes, Self.qoses) {
+            for _ in 0..<perQueue {
+                DispatchQueue.global(qos: q).async { [self] in
+                    lane.spinning.add(1, ordering: .relaxed)
+                    while !release.load(ordering: .relaxed) {}
+                }
+            }
+        }
+        usleep(200_000)
+        for (lane, (_, q)) in zip(lanes, Self.qoses) {
+            DispatchQueue.global(qos: q).async { lane.ran.store(true, ordering: .relaxed) }
+        }
+        usleep(200_000)
+    }
+
+    /// The queues whose canary has run ("none": every queue still full).
+    var ran: String {
+        let r = lanes.filter { $0.ran.load(ordering: .relaxed) }.map(\.name)
+        return r.isEmpty ? "none" : r.joined(separator: ",")
+    }
+    /// The blocks spinning on each queue.
+    var spinning: String { lanes.map { "\($0.name):\($0.spinning.load(ordering: .relaxed))" }.joined(separator: ",") }
+    var spinningTotal: Int { lanes.reduce(0) { $0 + $1.spinning.load(ordering: .relaxed) } }
+    /// No canary has run, and spinners hold threads.
+    var full: Bool { ran == "none" && spinningTotal > 0 }
+    var total: Int { perQueue * Self.qoses.count }
+    func stop() { release.store(true, ordering: .relaxed) }
+}
+
+/// A Delay fires while every global queue of the process can start nothing
+/// new: a Process waits on a 50 ms Delay and must end while no canary has
+/// run. Until the Delay queue (docs/modules/delay-queue.md) the test held
+/// the default queue only and passed 3 of 3 on the Mac (decision 57) and
+/// failed 3 of 3 on Linux (decision 63's finding).
 @Test(.linuxFinding("DelayQueueTests.aDelayFiresWhileTheGlobalQueueIsFull"))
 func aDelayFiresWhileTheGlobalQueueIsFull() throws {
     let rt = try Runtime(sleeperSrc, background: 1)
     defer { rt.stop() }
-    let release = Atomic<Bool>(false)
-    let spinning = Atomic<Int>(0)
-    let canary = Atomic<Bool>(false)
-    let spinners = ProcessInfo.processInfo.activeProcessorCount * 4
-    for _ in 0..<spinners {
-        DispatchQueue.global().async {
-            spinning.add(1, ordering: .relaxed)
-            while !release.load(ordering: .relaxed) {}
-        }
-    }
-    defer { release.store(true, ordering: .relaxed) }
-    // The canary is the evidence that the queue is full (the host timers'
-    // test, Review3SmallFixesTests, has the same shape).
-    usleep(200_000)
-    DispatchQueue.global().async { canary.store(true, ordering: .relaxed) }
-    usleep(200_000)
-    let fullBefore = !canary.load(ordering: .relaxed)
+    let queues = FullGlobalQueues()
+    defer { queues.stop() }
+    let fullBefore = queues.full
     let p = rt.spawn("sleeper:", [int(50)])
     let armed = now()
-    // A hang's bound only: the claim is the order (the Delay before the
+    // A hang's bound only: the claim is the order (the Delay before any
     // canary) and the lateness below, not this clock.
     while rt.state(p) != .terminated, now() - armed < 20_000_000_000 { usleep(1000) }
     let ended = rt.state(p) == .terminated
-    let endedWhileFull = ended && !canary.load(ordering: .relaxed)
+    let ranAtEnd = queues.ran
+    let endedWhileFull = ended && ranAtEnd == "none"
     let ms = Double(now() - armed) / 1e6
-    let held = spinning.load(ordering: .relaxed)
-    release.store(true, ordering: .relaxed)
+    let held = queues.spinning
+    queues.stop()
     let late = rt.vm.delayLateness
-    print("delay-queue full=\(fullBefore) ended=\(ended) whileFull=\(endedWhileFull) ms=\(ms) spinning=\(held) of \(spinners) "
-          + "fired=\(late.fired) lateMaxMs=\(late.maxMs)")
+    print("delay-queue full=\(fullBefore) ended=\(ended) whileFull=\(endedWhileFull) ms=\(ms) spinning=\(held) of \(queues.perQueue) each "
+          + "queues=\(FullGlobalQueues.qoses.count) canariesRan=\(ranAtEnd) fired=\(late.fired) lateMaxMs=\(late.maxMs)")
     // The Delay's lateness against a ceiling: fired minus due, read from
     // the VM's own counter (a timer that never fired reads the 20 s wait).
     let value = late.fired == 1 ? late.maxMs : ms
     printMargin("delay.globalQueueFull", .ceiling, value: value, bound: 1000, unit: "ms")
-    #expect(fullBefore, "the global queue ran the canary: it was not full (\(held) of \(spinners) blocks spinning)")
-    #expect(endedWhileFull, "the Delay did not end while the global queue was full (\(ms) ms, \(held) of \(spinners) spinning)")
+    #expect(fullBefore, "a global queue ran its canary: not every queue was full (spinning \(held) of \(queues.perQueue) each)")
+    #expect(endedWhileFull, "the Delay did not end while every global queue was full (\(ms) ms, spinning \(held) of \(queues.perQueue) each, canaries ran: \(ranAtEnd))")
     #expect(late.fired == 1 && late.maxMs < 1000, "the Delay fired \(late.fired) times, \(late.maxMs) ms late")
 }
 

@@ -293,3 +293,118 @@ sum of A's late100ms is at most the sum of S3's plus the larger of
 others' by more than 1 percent is reported, not dropped. Otherwise worse,
 said first.
 ```
+
+### Part 1: the measurements (built nothing in the core)
+
+Said first: **the Mac has the fault too.** With every global queue held
+full, the starting commit's Delay never fired in 20 s on the Mac, 3 of 3
+alone and 3 of 3 beside twelve busy loops (`part1/test-start-mac/alone.txt`,
+`load.txt`), as on Linux (3 of 3 alone, 3 of 3 beside twelve loops in the
+container, `part1/test-start-linux.txt`). Decision 57's guard test held the
+default queue only, and its "full" was weaker than it read: its three alone
+runs printed `spinning=11 of 48` (`~/kajo-scratch/known-faults/part1/item1/full-queue-before/run-*.txt`)
+and its suite runs `spinning=0 of 48` in 27 of 32 lines, so its spinners
+never held every thread of the default queue. By the rule for "forced"
+(rule 2) the fault is forced on both systems.
+
+**The probe** (`scripts/probe.swift`, built with `swiftc -O -swift-version
+6` on the Mac and in the container; the source and binaries under
+`.build/linux/dq-probe/` while the module ran; driver
+`scripts/probe-runs.sh`; raw lines `part1/probe-mac.txt`,
+`part1/probe-mac-a2.txt`, `part1/probe-linux.txt`; table
+`part1/probe-table.md` by `scripts/probe-table.py`). Each run fills the
+named global queues (4 x 12 spinning blocks per queue; the Mac has 12
+logical processors, the container 12), queues a canary on each, then arms
+one 50 ms timer in one form. Forms: (a) `DispatchQueue.global().asyncAfter`
+from the main thread; (a2) the same armed from a thread made by
+`pthread_create` with default attributes, as the VM's workers are; (b)
+`asyncAfter` on a serial queue of its own at user-initiated; (c) a
+`DispatchSourceTimer` on such a queue; (d) a `Thread` waiting on a pthread
+condition with a deadline (what `PlatformMutex` and `PlatformCondition`
+wrap; written with pthread directly, the probe is outside the package).
+"Fired while full" counts a run in which the timer's block ran while no
+canary had run; every run here was counted (no canary had run before the
+timer was armed in any run).
+
+| system | queues held full | form | runs | counted | fired while full | late ms (min to max) | firing thread |
+|---|---|---|---|---|---|---|---|
+| linux | all | a | 5 | 5 | 0 of 5 | - | - |
+| linux | all | a2 | 5 | 5 | 0 of 5 | - | - |
+| linux | all | b | 5 | 5 | 5 of 5 | 2.26 to 26.59 | [qos=n/a policy=0 prio=0 nice=10]; [qos=n/a policy=0 prio=0 nice=2] |
+| linux | all | c | 5 | 5 | 5 of 5 | 0.98 to 27.86 | [qos=n/a policy=0 prio=0 nice=10] |
+| linux | all | d | 5 | 5 | 5 of 5 | 1.05 to 3.56 | [qos=n/a policy=0 prio=0 nice=0] |
+| linux | default | a | 5 | 5 | 0 of 5 | - | - |
+| linux | default | a2 | 5 | 5 | 0 of 5 | - | - |
+| linux | default | b | 5 | 5 | 5 of 5 | 0.59 to 0.85 | [qos=n/a policy=0 prio=0 nice=0] |
+| linux | default | c | 5 | 5 | 5 of 5 | 0.62 to 1.79 | [qos=n/a policy=0 prio=0 nice=0] |
+| linux | default | d | 5 | 5 | 5 of 5 | 0.78 to 1.70 | [qos=n/a policy=0 prio=0 nice=0] |
+| mac | all | a | 5 | 5 | 0 of 5 | - | - |
+| mac | all | a2 | 5 | 5 | 0 of 5 | - | - |
+| mac | all | b | 5 | 5 | 5 of 5 | 0.74 to 5.22 | [qos=userInitiated policy=1 prio=31] |
+| mac | all | c | 5 | 5 | 5 of 5 | 0.93 to 4.82 | [qos=userInitiated policy=1 prio=31] |
+| mac | all | d | 5 | 5 | 5 of 5 | 0.33 to 5.31 | [qos=default policy=1 prio=31] |
+| mac | default | a | 5 | 5 | 0 of 5 | - | - |
+| mac | default | a2 | 5 | 5 | 0 of 5 | - | - |
+| mac | default | b | 5 | 5 | 5 of 5 | 0.21 to 6.21 | [qos=userInitiated policy=1 prio=31] |
+| mac | default | c | 5 | 5 | 5 of 5 | 1.58 to 10.12 | [qos=userInitiated policy=1 prio=31] |
+| mac | default | d | 5 | 5 | 5 of 5 | 2.55 to 9.44 | [qos=default policy=1 prio=31] |
+
+The Mac's (a) to (d) runs used the probe built before (a2) was added; the
+forms' code did not change after (`scripts/probe.swift` is the final
+source). In the "firing thread" column the Mac's `prio=31` is the
+scheduler priority of the thread that ran the block: a user-initiated
+serial queue's thread in a command-line process runs at 31 on the Mac, as
+AGENTS.md says of user-initiated there (position 5). On Linux every probe
+thread reads policy 0, priority 0; the serial queue's thread ran at nice
+10 (one run nice 2) when every queue was full and nice 0 when only the
+default queue was.
+
+By rule 1b the form is (b), asyncAfter on a serial queue made for it,
+which fired 5 of 5 on both systems with every global queue full.
+
+**Position 2, why the Mac's Delay fired before.** The probe's (a) did not
+fire on the Mac with the default queue full, nor with every queue full,
+whether armed from the main thread or from a default-attribute pthread (0
+of 5 each). So the probe does not reproduce the old guard test's pass; the
+old test's spinners held 11 of the default queue's threads alone and none
+in most suite runs, so its queue was not held the way the probe holds it.
+Why its Delay ran while its canary waited is not established.
+
+**Rule 1c, one queue per VM or one for the process** (`part1/cost-mac.txt`,
+`part1/cost-linux.txt`; 10 timers of 2 s on each of 1 or 23 serial queues,
+the process's thread count before arming, at 1 s, at 3 s and at 10 s;
+medians of 3):
+
+| system | queues | before | pending | fired | idle |
+|---|---|---|---|---|---|
+| Mac | 1 | 1 | 2 | 3 | 2 |
+| Mac | 23 | 1 | 2 | 7 (7, 8, 3) | 4 (4, 5, 2) |
+| Linux | 1 | 1 | 2 | 3 | 2 |
+| Linux | 23 | 1 | 2 | 25 (25, 25, 25) | 2 |
+
+23 queues exceed one by more than 2 at the "fired" reading on both systems
+(Linux: each serial queue whose timers came due took a thread of its own,
+25 against 3), so the rule chooses **one queue for the process**. The
+brief's starting position 4 (one per VM, in the life cell) was wrong by
+the rule. The cost was measured with the probe's serial queues standing
+for VMs, not with 23 VMs of a scratch build: a VM's Delay is one
+`asyncAfter` on the queue, so the thread cost is the queue's.
+
+**Rule 3, the start against itself** (`part1/lateness.txt`, raw outputs
+`part1/lateness/`, `scripts/lateness.sh`, `scripts/rule3.py`): the release
+`kajo test` on the kernel image beside twelve busy loops (12 of 12 alive at
+every run's end), two builds of d956a23 from `git archive`
+(`work/s1`, `work/s2`), interleaved, 5 runs each, every run 271 of 271:
+
+| side | delaysFired | delayLateMaxUs | late10ms | late100ms |
+|---|---|---|---|---|
+| S1 | 1537, 1544, 1542, 1549, 1537 | 10483, 8891, 14461, 11859, 14780 (median 11859) | 1, 0, 1, 2, 2 (median 1) | 0 in all |
+| S2 | 1544, 1552, 1554, 1533, 1554 | 15360, 11977, 18212, 10927, 13711 (median 13711) | 2, 3, 2, 2, 2 (median 2) | 0 in all |
+
+The spread the rule takes: d(maxUs) = 1852, d(late10ms) = 1, d(late100ms
+sum) = 1 (the floor). One S2 run's delaysFired (1533) is more than 1
+percent from its side's median (1552); it is reported, not dropped.
+
+In these runs a Delay was at most 18.2 ms late and none 100 ms, so this
+load does not reach decision 57's loaded-sanitizer lateness (up to 259 ms);
+part 2 reads a third start side (S3) against the head under the same rule.
