@@ -168,3 +168,13 @@ gate's conditions; the iPad.
 No Delay queue, QoS comparison or idle-wakeup measurement; the bucket
 scan at four million Symbols (the fixed program takes 236 s); no iPad
 rows.
+
+## Corrected by decision 64, 2026-11-30
+
+Item 1 recorded that a Delay fires on the Mac while the global queue is
+full. The guard test that showed it did not hold the queue: its three runs
+alone printed `spinning=11 of 48`. With every global queue held full and a
+canary on each, the same code's Delay never fired in 20 s on the Mac, 6
+runs of 6 (`64-delay-queue.md`). The Mac had the fault, and the queue is
+built. What stands of item 1: the lateness counter, and that the trial
+queue did not change how late a Delay fires under CPU load.

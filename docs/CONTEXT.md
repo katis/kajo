@@ -654,3 +654,10 @@ as they are understood.
 - **Each system's forms**: the two sets of definitions of the platform
   module's entries, Darwin's and Linux's; the core outside the platform
   module names neither system.
+- **Delay queue**: the one serial dispatch queue of the process
+  (`kajo-delays`) on which every VM's Delay timers are armed, so that a
+  Delay fires while every thread of the global queues is busy.
+- **Global queues**: the process's shared dispatch queues, one for each
+  quality-of-service class, over one pool of threads.
+- **Canary**: a block queued on a queue that a test holds full; the
+  queue is full for as long as the canary has not run.
