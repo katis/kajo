@@ -508,7 +508,7 @@ not from a counter.
 
 `scripts/disasm.sh` and `scripts/fndiff.py` (the Linux module's, copied)
 on release `-enable-testing` builds of d956a23 and 10de449 from trees of
-the same path length (`work/fd/fndiff.txt`): **0 of the functions `just
+the same path length (`work/fndiff.txt`; the builds removed): **0 of the functions `just
 arc-check` names differ**; 6 names it lists are found in neither build
 (`storeRefused`, `primReplace`, `copySlots`, `nonLocalReturn`,
 `attemptToModifyFromStore`, `attemptToModifyFromPrimitive`). Of the rest,
@@ -537,3 +537,190 @@ maxUs: 10303 <= 10023 + 1852; late10ms: 1 <= 1 + 1; late100ms: 0 <= 0 +
 1. **Not worse** by the rule. One A run's maximum (23.4 ms) is the
 largest of the 20 runs of either side; one A run's delaysFired (1525) is
 more than 1 percent from its side's median (1544), reported, not dropped.
+
+### The gates
+
+`scripts/check-tier.sh --dry-run origin/master` on 6973f18 named the core
+tier, chosen by `External.swift`, `VM.swift` and `VMConfig.swift`, 21 gates
+(`check-dry-run.txt`; no gate script changed, so no `check-tier-test`).
+`KAJO_CHECK_OUT=~/kajo-scratch/delay-queue/check just check origin/master`
+on 6973f18 (the code of 10de449 and this doc): `check/gates.log`, last
+line `2026-11-30 18:37:22 6973f18 check-tier done core failed=0 8000s`,
+every gate `rc=0` and `leftover=0`, swift.org 6.4.2 on every line.
+
+| gate | here (s) | baseline 44e75bb (s) |
+|---|--:|--:|
+| clean-build | 20 | 20 |
+| swift-test-load | 367 | 360 |
+| tsan-load | 2676 | 2586 |
+| ios-check | 19 | 19 |
+| arc-check | 61 | 14 |
+| seeded | 218 | 223 |
+| golden | 77 | 73 |
+| native-golden | 164 | 163 |
+| native-kernel-test | 91 | 92 |
+| native-cc | 41 | 40 |
+| test-release | 197 | 189 |
+| model-check | 35 | 35 |
+| soak | 60 | 63 |
+| fuzz | 669 | 666 |
+| apps | 131 | 142 |
+| kernel-test | 132 | 132 |
+| linux | 755 | 690 |
+| new-check | 279 | 280 |
+| ab | 336 | 335 |
+| matrix-mac | 807 | 802 |
+| matrix-iphone | 864 | 857 |
+| all | 8000 | 7812 (with `check-tier-test`, 31) |
+
+`arc-check` took 61 s against 14; a reading, not checked: the new switch
+changed `VMConfig`, which nearly every file of the core reads, so its
+incremental release build recompiled more. Its checks passed. The VM shard
+of both test gates ran 506 tests in 7 suites (504 in 6 before: the two new
+tests and the suite `GlobalQueuesFull`); `tsan-load` 0 ThreadSanitizer
+reports in its five shards. The margins table (`check/margins.md`) has the
+three new names, the largest fraction 0.01 (`delay.globalQueueFull`,
+`delay.manyVMsGlobalQueuesFull`). The fuzzers: kasm 2040368, snapshot
+3130161, syntax 802316, protocol 1546825 runs, each `build=ok`.
+
+The Linux gate (`check/linux.txt`): `linux: ok build=2s:0 golden=30s:0
+kernel-test=19s:0 vm-tests=330s:0 vm-tests-load=327s:0`; both VM pieces
+`tests=510 shards_passed=3/3 rows_skipped=0 findings_skipped=2
+failed_tests=0 tsan_reports=0 kajo-linux-rows rows=0 findings=2` (508 and
+`findings_skipped=3` before). The guard test, the broken variant and the
+23 VMs passed in both pieces (the pieces' logs kept in
+`check-linux-logs/`). The loaded piece does not print its loops alive (a
+known gap of decision 63).
+
+**The aligned A/B** (`check/ab.txt`, d956a23 against the head) beside the
+start against itself (`work/ab-self.txt`, raw `work/ab-self-bench.txt`: a local clone at d956a23
+in the scratch directory running its own `scripts/ab.sh d956a23`, so both
+sides are d956a23). At 1 worker every head row (0.991 to 1.007) is inside
+the start's own spread (0.981 to 1.008). At 8 workers 16 of 18 are inside
+the start's spread (0.955 to 1.077) and two are not: `fib` 0.952 (faster)
+and `ivars` 1.096 (slower). The instructions ratio is 0.999 to 1.003 on
+every row of both tables, and `ivars` at 8 workers reads 1.003 in both;
+0 of the checked functions differ (above). Read as placement and the
+8-worker noise the foundations module recorded (0.965 to 1.087 for
+identical code), not shown.
+
+**The matrices** (`check/matrix-mac.txt`, `check/matrix-iphone.txt`,
+`shell-report.py --bar`, 153 rows each) against the baseline
+(`~/kajo-scratch/linux/check/bar.txt`), the `all` row:
+
+| column | Mac here | Mac baseline | iPhone here | iPhone baseline |
+|---|---|---|---|---|
+| launches failed, checksums not ok | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
+| rows missing frames, frames missed | 6, 3595 | 6, 3598 | 6, 3589 | 6, 3588 |
+| fallbacks, unjustified | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
+| stalls (longest ms) | 729 (24.51) | 660 (24.12) | 0 | 0 |
+| sweep stops, young on main, host's nursery | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| main flips, main waits | 714, 0 | 714, 0 | 366, 0 | 366, 0 |
+| longest stop ms | 14.17 (scavenge, ring stw) | 13.27 (scavenge, ring stw) | 15.87 (scavenge, mainload storm stw) | 15.76 (scavenge, ring stw) |
+| longest wait for a safepoint ms | 0.37 (scavenge, w3/stopper) | 0.53 (scavenge, w2/poll) | 6.82 (scavenge, marker/poll) | 5.42 (scavenge, marker/poll) |
+
+The frames missed are the hog rows (3579 and 3576 of 3600, as before) and
+the ring rows under the stop-the-world oracle (16 and 13). Level in every
+column by reading; no column has a rule of its own here.
+
+### The bar, item by item (the ones not met first)
+
+5. **Not met in one part.** `just arc-check` passes; the function diff
+   names the functions that differ (`startDelay`, `VMLife`'s members and
+   every `VMConfig` copy, none of the checked ones); the A/B is inside the
+   start's own spread at 1 worker and for 16 of 18 rows at 8 workers, with
+   `fib` (0.952) and `ivars` (1.096) at 8 workers outside it; the
+   instructions ratio is beside every row.
+1. Met. Linux: 10 of 10 alone (and 10 of 10 beside twelve loops,
+   `work/linux-head/runs.txt`), passed in `vm-tests` and `vm-tests-load`,
+   `findings_skipped=2`.
+2. Met. Mac: 10 of 10 alone, 3 of 3 beside twelve loops, 3 of 3 under the
+   sanitizer and twelve loops (0 reports).
+3. Met. The broken variant fails where rule 2 said (both systems): its
+   suite test found it in every run on both systems and in every test
+   gate.
+4. Met. Rule 3: not worse.
+6. Met. The idle tests pass; the sample shows no thread of the queue.
+7. Met. `failed=0`, every gate `leftover=0`; both matrices level with the
+   baseline by reading.
+8. Checked at the hand-back (the hand-back says what was found).
+
+### Starting positions, right or wrong
+
+1. Right, on both systems: (b) and (c) fired 5 of 5 with every global
+   queue full on Linux and on the Mac.
+2. Neither of the brief's two cases: the probe's (a) fired in neither case
+   on the Mac. Why decision 57's test passed is not established; its
+   spinners did not hold the default queue the way the probe does.
+3. Right, and more: the Mac has the fault too. The changed test fails 3 of
+   3 on the starting commit on both systems.
+4. Wrong by the rule: one queue for the process, not one per VM.
+5. User-initiated as recommended; in a command-line process on the Mac the
+   queue's thread ran at priority 31 (the priority a default-QoS thread
+   also gets there, the probe's (d)); on Linux at nice 0 to 10.
+6. Right: no thread of the queue at idle; the idle tests pass.
+7. Right: not worse by rule 3.
+8. Partly wrong: besides `startDelay` and `VMLife`, every function that
+   copies a `VMConfig` differs, because the switch is one more byte of it.
+   The checked functions do not.
+
+### Deviations
+
+- The cost of one queue per VM was measured with 23 serial queues in the
+  probe, not 23 VMs of a scratch build (rule 1c says so).
+- The probe's (d) uses pthread's mutex and condition directly, not the
+  platform module's types: the probe is outside the package.
+- `FullGlobalQueues`'s first "full" also required a spinner on every
+  queue; it was relaxed to the rule's canaries before any counted run
+  (the strict runs are kept apart).
+- The three tests that fill the queues are one serialized suite, which the
+  brief did not name.
+- The guard test's lines carry the spinners per queue; its bound and its
+  margin name are unchanged.
+- The Linux runs of single tests used `scripts/lxp.sh` (the brief's form:
+  `kajo-linux-probe-<pid>`, `--rm --network none` under `gtimeout`, the
+  repository read-only at /src and `.build/linux` at /build). The start's
+  tree for Linux was a `git archive` of d956a23 with the changed test,
+  under `.build/linux/dq-start`, removed at the end.
+
+### Not done
+
+- The Linux sanitizer pieces (not this module's).
+- A start-against-itself A/B before the tier: it was run after, once.
+- The probe on the iPhone or the iPad; the iOS app's Delays were not
+  measured. `just ios-check` and `just apps` build the change for iOS.
+
+### Found and not this module's
+
+- `just arc-check` names six functions found in neither build here
+  (`storeRefused`, `primReplace`, `copySlots`, `nonLocalReturn`,
+  `attemptToModifyFromStore`, `attemptToModifyFromPrimitive`); decision 62
+  named four.
+- With the process's one serial queue, Delays that fall due at once run
+  one after another; the lateness counter's test read a mean of 32.8 ms
+  for 20 Delays of 30 ms once while the guard test held every queue full
+  in the same process (`work/head/second.log`), 8.8 ms in another run
+  (`first.log`). Under rule 3's load nothing was worse; a burst of Delays
+  under CPU starvation was not measured on its own.
+- Swift Testing's reported time for the guard test in the Linux VM piece
+  was 114 s for a body of about 0.5 s: the cooperative pool (AGENTS.md's
+  lesson), not this test.
+
+### Open questions, with what was built
+
+1. One queue per VM or one for the process? Built: one for the process, as
+   part 1's rule chose (its cost per VM was measurable: 25 threads against
+   3 on Linux when 23 queues' timers came due). Recommended: keep it.
+2. The queue's quality of service. Built: user-initiated. Recommended:
+   keep it.
+3. Does the test fill every global queue? Built: yes. Recommended: yes.
+4. Is decision 57's record corrected? Recommended: yes, by the main
+   session in this module's record: the Mac's starting commit fails the
+   changed test 3 of 3, and decision 57's guard test did not hold the
+   default queue (11 of 48 spinners alone, 0 in most suite runs).
+
+Large builds removed before the hand-back, their sizes in
+`sizes-removed.txt` (the start's Linux tree and its build under
+`.build/linux`, the probe's directory there, the two start builds and the
+head's for rule 3, the function diff's two builds, the sanitizer build and
+the start-against-itself clone).
