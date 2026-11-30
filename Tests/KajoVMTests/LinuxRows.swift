@@ -44,9 +44,6 @@ struct LinuxFinding {
 }
 
 let linuxFindings: [String: LinuxFinding] = [
-    "DelayQueueTests.aDelayFiresWhileTheGlobalQueueIsFull": LinuxFinding(
-        what: "a Delay's timer (`startDelay`, DispatchQueue.global().asyncAfter) never fires while every thread of Linux's global queue is busy: fired=0 in 20 s, 3 of 3 alone",
-        output: "~/kajo-scratch/linux/part4/alone.txt and work/lx/alone-aDelayFiresWhileTheGlobalQueueIsFull-*.log"),
     "MainThreadTests.aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond": LinuxFinding(
         what: "in the whole VM suite a main turn's CPU past its 1 ms budget reads 0.55 ms against the 0.2 ms bound (3 runs of 3), alone 0.04 to 0.06 ms (3 of 3 pass); cause not established",
         output: "~/kajo-scratch/linux/part4/vmtests-2.txt, vmtests-3.txt, gate-empty-1's vm-tests.vm.log, alone.txt"),
