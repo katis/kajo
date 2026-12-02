@@ -101,6 +101,47 @@ for f in check-tier.sh check-tier-test.sh gates-lib.sh weekly.sh fuzz.sh fuzz-ga
   n=$((n + 1)); [[ $(gates scripts/$f) == check-tier-test* ]] || { print "FAIL: scripts/$f does not owe check-tier-test"; fail=1 }
 done
 n=$((n + 1)); [[ $(gates scripts/device.sh) != *check-tier-test* ]] || { print "FAIL: scripts/device.sh owes check-tier-test"; fail=1 }
+# Decision 65's answer (2026-12-02): a gate's own script owes that gate,
+# after the tier's own gates, in the core tier's order, each once; the core
+# tier, which has them all, is unchanged.
+sw="clean-build swift-test tsan-load kernel-test linux apps new-check"
+check_gates "$sw arc-check" scripts/check-hot-path-arc.sh
+check_gates "$sw golden" scripts/golden.sh
+check_gates "$sw native-golden native-kernel-test native-cc" scripts/native-check.sh
+check_gates "check-tier-test $sw seeded" scripts/seeded.sh
+check_gates "$sw ab" scripts/ab.sh
+check_gates "$sw ab" scripts/ab-table.py
+check_gates "$sw matrix-mac" scripts/mac-shell.sh
+check_gates "check-tier-test $sw matrix-mac" scripts/shell-matrix.sh
+check_gates "check-tier-test $sw matrix-mac" scripts/shell-report.py
+check_gates "$sw matrix-iphone" scripts/device-rows.sh
+check_gates "$sw matrix-iphone" scripts/device.sh
+check_gates "$sw arc-check golden ab" scripts/ab.sh scripts/golden.sh scripts/check-hot-path-arc.sh
+check_gates "$sw fuzz arc-check" Sources/KajoDev/Client.swift scripts/check-hot-path-arc.sh
+check_gates "$sw" scripts/new-check.sh
+check_gates "$sw" scripts/release.sh
+# Before the answer a change to the speed-path check's script ran a tier
+# without the speed-path check; the dry run names the gate's command.
+n=$((n + 1))
+[[ $(print scripts/check-hot-path-arc.sh | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  arc-check: ') == *"just arc-check"* ]] \
+  || { print "FAIL: a change to scripts/check-hot-path-arc.sh does not run just arc-check"; fail=1 }
+n=$((n + 1))
+[[ $(print scripts/ab.sh | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  ab: ') != *"<merge base>"* ]] \
+  || { print "FAIL: the Swift tier's ab gate has no base commit"; fail=1 }
+n=$((n + 1))
+[[ $(print scripts/device.sh | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  matrix-iphone: ') == *"scripts/device-rows.sh "* ]] \
+  || { print "FAIL: the Swift tier's device rows have no device"; fail=1 }
+# Every file under scripts/ has a row in script_owes, and one without a row
+# is said and owes this test.
+for f in $(git -C $root ls-files scripts); do
+  n=$((n + 1))
+  [[ $(print -- $f | $root/scripts/check-tier.sh --dry-run --paths -) != *"UNKNOWN script"* ]] \
+    || { print "FAIL: $f has no row in script_owes (scripts/check-tier.sh)"; fail=1 }
+done
+planted=$(print scripts/no-such-gate-script.sh | $root/scripts/check-tier.sh --dry-run --paths -)
+n=$((n + 1))
+[[ $planted == *"UNKNOWN script: scripts/no-such-gate-script.sh"* && $(print -r -- "$planted" | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | head -1) == check-tier-test ]] \
+  || { print "FAIL: a script with no row is not printed as UNKNOWN with check-tier-test owed"; fail=1 }
 # The fuzz gate's targets are the fuzzers owed.
 n=$((n + 1))
 [[ $(print -l Sources/KajoDev/X.swift Sources/KajoCompiler/Y.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  fuzz: ') == *" protocol syntax (check: fuzz)"* ]] \

@@ -39,6 +39,11 @@
 # variants' runner and the bundles' script) owes check-tier-test
 # first; one that touches models/ owes model-check (the core tier always
 # runs it). The fuzzers are one gate, `fuzz`, over the targets owed.
+# A gate's own script owes that gate (decision 65's answer, 2026-12-02;
+# script_owes below): a diff that touches the script a gate runs gets that
+# gate after its tier's own, where the tier does not have it already. Every
+# file under scripts/ has a row there; one without a row is printed as
+# UNKNOWN and owes check-tier-test, which fails until the row is written.
 set -uo pipefail
 root=${0:A:h:h}
 dry=0 tier= paths= base=
@@ -80,6 +85,33 @@ fuzzers_for() {
   esac
 }
 
+# script_owes <path under scripts/>: the gates a script's change owes
+# beyond its tier's own, `none` when it owes none (the reason beside the
+# row), and nothing at all for a script with no row.
+script_owes() {
+  case $1 in
+    scripts/check-hot-path-arc.sh) print arc-check ;;
+    scripts/golden.sh) print golden ;;
+    scripts/native-check.sh) print native-golden native-kernel-test native-cc ;;
+    scripts/seeded.sh) print seeded ;;
+    scripts/(ab.sh|ab-table.py)) print ab ;;
+    # shell-matrix.sh and shell-report.py also run in the device rows; the
+    # Mac matrix runs all but the device's own lines of them.
+    scripts/(mac-shell.sh|shell-matrix.sh|shell-report.py)) print matrix-mac ;;
+    scripts/(device-rows.sh|device.sh)) print matrix-iphone ;;
+    # Run by a gate every Swift and core tier has (apps, new-check, the
+    # test gates, linux).
+    scripts/(apps-check.sh|new-check.sh|dist.sh|dist-frameworks.yml|test-bundles.sh|linux.sh|linux-inside.sh)) print none ;;
+    # The tier tool's own and the fuzz gate's: check-tier-test (tiertest
+    # below) and the fuzzers owed (fuzzers_for).
+    scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|margins.py|fuzz.sh|fuzz-gate.sh)) print none ;;
+    # The weekly run's own: check-tier-test reads their lists.
+    scripts/(weekly.sh|broken-variants.sh|launchd/*)) print none ;;
+    # Run by hand; no gate runs them.
+    scripts/(app-roundtrip.sh|canonical-tonel.sh|devsession-report.py|gen-classes.py|link-probe.py|link-probe.sh|perf-report.py|release.sh|remote-report.py|remote-session.sh)) print none ;;
+  esac
+}
+
 rank() { case $1 in none) print 0 ;; smalltalk) print 1 ;; swift) print 2 ;; core) print 3 ;; esac }
 
 # KAJO_CHECK_REPO: the repository whose diff decides (the test's scratch
@@ -118,8 +150,16 @@ tiertest=0
 for f in $files; do
   [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|margins.py|broken-variants.sh|test-bundles.sh|seeded.sh|linux.sh|linux-inside.sh) ]] && tiertest=1
 done
+# A gate's own script owes that gate; a script with no row is unknown.
+owed=() unknown=()
+for f in $files; do
+  [[ $f == scripts/* ]] || continue
+  o=($(script_owes $f))
+  if (( ${#o} == 0 )); then unknown+=($f); tiertest=1; else owed+=(${o:#none}); fi
+done
 
 print "check-tier: ${#files} files from $source_desc"
+for f in $unknown; do print "UNKNOWN script: $f has no row in script_owes (scripts/check-tier.sh); check-tier-test fails until it has one"; done
 if [[ -z $tier ]]; then
   tier=$decided
   print "tier: $tier"
@@ -157,6 +197,12 @@ case $tier in
     gates=(clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak
            fuzz apps kernel-test linux new-check ab matrix-mac matrix-iphone) ;;
 esac
+if [[ $tier == (swift|core) ]]; then
+  # In the core tier's order, each once, after the tier's own gates.
+  for g in arc-check seeded golden native-golden native-kernel-test native-cc ab matrix-mac matrix-iphone; do
+    (( ${owed[(Ie)$g]} )) && ! (( ${gates[(Ie)$g]} )) && gates+=($g)
+  done
+fi
 [[ $tier == (swift|core) ]] && (( tiertest )) && gates=(check-tier-test $gates)
 [[ $tier == swift ]] && print "fuzzers: ${fuzzers:-none}"
 
@@ -171,9 +217,11 @@ source $root/scripts/gates-lib.sh
 [[ $tier == core ]] && GL_LINUX_PIECES="build golden kernel-test vm-tests vm-tests-load"
 if [[ $tier == core ]]; then
   GL_FUZZ_SECS=${KAJO_CHECK_FUZZ_SECS:-600}
-  GL_AB_BASE=$(git merge-base ${base:-origin/master} HEAD 2>/dev/null | cut -c1-7)
-  GL_UDID[iphone]=${DEVICE:-00008110-001855C63642801E}
 fi
+# The A/B's base and the device, for the core tier and for a Swift tier
+# that owes `ab` or the device rows through a script's change.
+(( ${gates[(Ie)ab]} )) && GL_AB_BASE=$(git merge-base ${base:-origin/master} HEAD 2>/dev/null | cut -c1-7)
+(( ${gates[(Ie)matrix-iphone]} )) && GL_UDID[iphone]=${DEVICE:-00008110-001855C63642801E}
 
 print "gates (${#gates}), output in $GL_OUT:"
 for g in $gates; do gl_describe $g; done
