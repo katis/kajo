@@ -226,7 +226,10 @@ Build the recommended option; bring the decisions back.
 
 ## As built
 
-In progress (the build agent, 2026-12-02). Sections follow as the parts land.
+Built 2026-12-02 and 03 by the build agent (Opus 5.5). Part 1 is 1258e30, parts 2
+and 3 are 4f162f6 (the final code commit; the tier ran on it), this text the
+commit after. Work files: `~/kajo-scratch/delay-row/` (every path below is under it).
+Toolchain: swiftly's swift.org 6.4.2 first on PATH, `clang` its own (`work/env.txt`).
 
 ### Part 1: the instrument and the rule
 
@@ -286,3 +289,225 @@ what the rule allowed.
 One setting for all machines (no per-machine value) unless the only way to
 pass is a per-machine one; then the smallest per machine, said.
 ```
+
+### The bar, item by item (none is unmet)
+
+1. Met. Every `delays` storm row fired 2102 to 2117 Delays: Mac 2107 to 2114
+   (`check/matrix-mac/delays.txt`), iPhone 2108 to 2117
+   (`matrix-iphone/delays.txt`), iPad 2102 to 2114 (`matrix-ipad/delays.txt`);
+   in each row `gc_delaysFired` equals the tickers' `delay_waits`, every
+   ticker ended (20 of 20) and no wait was negative.
+2. Met. The after matrices, 159 rows each: 0 failed launches, 0 checksums not
+   ok, 0 fallbacks, 0 unjustified fallbacks (`work/bar-mac-after.md`,
+   `matrix-iphone.txt`, `matrix-ipad.txt`).
+3. Met, with one row named. The old 153 rows against the last core tier
+   (`~/kajo-scratch/delay-queue/check/matrix-mac`, `matrix-iphone`) and the
+   iPad against the weekly of 2026-11-30: every count column is equal or
+   within a frame or two (frames missed outside the hog rows: Mac 15 against
+   16, iPhone 11 against 13, iPad 1 against 2; main flips 714, 366, 366, as
+   before; 0 young collections on the main thread). The iPhone's `stw` ring
+   run 3 has the longest stop 18.22 ms against 14.63 to 15.69 in the
+   baseline's three runs; it ran at serious (the baseline's thermal is in its
+   own rows), and the two other runs read 15.17 and 14.90. The Mac's `stw`
+   ring stalls are 689 (longest 20.96 ms) against 729 (24.51).
+4. Met. The timers' and the Processes' lateness, each launch with its
+   thermal state, are below. The Delay queue's thread was probed in every
+   launch with tickers by `ShellVM.onDelayQueue`: `userInitiated`, priority
+   37/37 (base/current), on the Mac, the iPhone and the iPad, every launch.
+5. Met: the idle rows (below).
+6. Met. `scripts/check-tier.sh --dry-run origin/master` on 4f162f6 named
+   the Swift tier, 9 gates, `check-tier-test` first and `matrix-mac` last
+   (`work/dry-run.txt`); no file under the core directories changed.
+7. Met. `just check origin/master` on 4f162f6,
+   `check/gates.log`, last line `check-tier done swift failed=0 4687s`; every
+   gate `rc=0 leftover=0`.
+
+### Part 1's tables
+
+Three runs of each setting, interleaved, 42 launches a machine, 0 failed
+(`part1/<machine>/part1.txt`, tabulated by `scripts/part1-table.py` into
+`part1/table-mac.md`, `table-iphone.md`, `table-ipad.md`). Medians of the
+three runs, the maximum per run where named. "Timer" is the VM's counter
+(fired minus due, `gc_delayLate*`); "Process" is the ticker's clock from the
+time it asked to be woken to its first instruction after `wait`. CPU is the
+background workers' in the 10 s window; the control C reads Mac 10.6, iPhone
+24, iPad 43 ms idle.
+
+| machine | setting | scenario | waits | timer mean / max ms | Process mean / p99 / max ms | Process at 10 / 100 ms (3 runs) | workers CPU ms | thermal |
+|---|---|---|---|---|---|---|---|---|
+| Mac | S1 10x100 ms | idle / storm | 1062 / 1058 | 4.25 / 11.7 ; 4.28 / 11.3 | 4.36 / 6.9 / 11.8 ; 4.97 / 8.3 / 12.0 | 5/0 ; 8/0 | 91 | nominal |
+| Mac | S2 20x100 ms | idle / storm | 2122 / 2110 | 4.22 / 12.0 ; 4.32 / 12.2 | 4.35 / 6.8 / 12.0 ; 5.01 / 8.3 / 12.6 | 5/0 ; 7/0 | 182 | nominal |
+| Mac | S2p (priority 1) | storm | 2107 | 4.14 / 12.2 | 5.03 / 8.8 / 25.6 | 54/0 | - | nominal to fair |
+| Mac | S3 10x10 ms | idle / storm | 10041 / 9611 | 0.82 / 2.3 ; 0.79 / 2.2 | 1.01 / 1.6 / 4.6 ; 1.50 / 3.6 / 6.9 | 0/0 ; 0/0 | 743 | nominal to fair |
+| Mac | S4 100x100 ms burst | idle / storm | 11200 / 11295 | 5.30 / 8.9 ; 3.81 / 6.7 | 6.48 / 9.0 / 10.7 ; 4.71 / 8.4 / 9.1 | 47/0 ; 0/0 | 643 | nominal to fair |
+| Mac | S4p (priority 1) | storm | 7802 | 0.64 / 6.6 | 92.4 / 50+ / 151.8 | 22021/9299 | - | nominal to fair |
+| iPhone | S1 | idle / storm | 1062 / 1052 | 4.16 / 12.6 ; 4.46 / 11.7 | 4.31 / 7.1 / 12.7 ; 5.44 / 9.3 / 11.9 | 5/0 ; 12/0 | 162 | nominal, fair, serious |
+| iPhone | S2 | idle / storm | 2124 / 2107 | 4.10 / 12.6 ; 4.34 / 13.0 | 4.32 / 7.1 / 13.5 ; 5.32 / 9.7 / 15.4 | 7/0 ; 34/0 | 280 | nominal, fair, serious |
+| iPhone | S2p | storm | 2102 | 4.24 / 12.0 | 5.51 / 12.1 / 20.4 | 135/0 | - | as S2 |
+| iPhone | S3 | idle / storm | 9937 / 9401 | 0.80 / 4.1 ; 0.77 / 4.3 | 1.13 / 1.7 / 5.5 ; 1.77 / 4.5 / 8.6 | 0/0 ; 0/0 | 1131 | as S2 |
+| iPhone | S4 | idle / storm | 11300 / 11200 | 4.85 / 6.9 ; 4.75 / 7.0 | 7.40 / 9.3 / 10.9 ; 6.28 / 8.5 / 11.6 | 144/0 ; 1/0 | 1014 | as S2 |
+| iPhone | S4p | storm | 4961 | 1.12 / 6.7 | 178.9 / 50+ / 256.1 | 14888/14784 | - | fair, serious |
+| iPad | S1 | idle / storm | 1060 / 1053 | 4.10 / 11.8 ; 4.40 / 11.7 | 4.57 / 9.0 / 11.9 ; 5.42 / 9.2 / 13.5 | 8/0 ; 10/0 | 280 | nominal |
+| iPad | S2 | idle / storm | 2117 / 2110 | 4.06 / 12.4 ; 4.20 / 12.7 | 4.73 / 9.0 / 12.6 ; 5.16 / 9.2 / 17.9 | 34/0 ; 15/0 | 427 | nominal |
+| iPad | S2p | storm | 2097 | 4.13 / 11.1 | 5.57 / 12.6 / 35.0 | 257/0 | - | nominal to fair |
+| iPad | S3 | idle / storm | 9626 / 9329 | 0.93 / 5.9 ; 0.85 / 2.7 | 1.48 / 3.0 / 6.5 ; 1.85 / 4.6 / 5.6 | 0/0 ; 0/0 | 1678 | nominal to fair |
+| iPad | S4 | idle / storm | 11200 / 11258 | 3.48 / 10.0 ; 3.50 / 7.2 | 6.59 / 11.5 / 14.0 ; 5.21 / 9.0 / 11.5 | 2150/0 ; 43/0 | 1186 | nominal to fair |
+| iPad | S4p | storm | 4936 | 1.16 / 6.7 | 180.6 / 50+ / 239.8 | 14791/14625 | - | nominal to fair |
+
+"50+" is the histogram's last bucket (50 ms or more). Waits are over the
+tickers' life in a launch, about 11 s.
+
+The rule (above) on these tables: S1 fails (a) on every machine (1051 to
+1064 waits, under 1100); S2 passes (a), (b) and (c) on all three (idle CPU:
+Mac 170 to 192 ms, iPhone 271 to 283, iPad 414 to 446, against 500); S3 and
+S4 fail (b) on every machine (Mac 571 to 797 ms, iPhone 987 to 1145, iPad
+1163 to 1687). The row's setting is S2: 20 tickers of 100 ms at priority 2,
+spread, one setting for all machines (`TICKERS`, `TICKMS`, `TICKPRI`,
+`TICKBURST` override it in `shell-matrix.sh`).
+
+### The after matrices' delays rows (the row as built)
+
+| machine | scenario | fired (runs) | timer mean / max ms | Process mean / p50 / p99 / max ms | Process at 10 ms | workers CPU ms | thermal start |
+|---|---|---|---|---|---|---|---|
+| Mac | idle | 2123, 2122, 2122 | 4.28 to 4.31 / 10.47 to 12.20 | 4.40 to 4.45 / 4.7 / 6.8 to 7.0 / 10.67 to 12.43 | 1, 2, 1 | 175 to 190 | fair |
+| Mac | storm | 2111, 2114, 2107 | 4.29 to 4.33 / 11.18 to 12.20 | 4.98 to 5.03 / 4.8 to 4.9 / 7.7 to 8.3 / 11.87 to 12.56 | 3, 2, 4 | 68 647 to 68 896 | fair |
+| iPhone | idle | 2125, 2122, 2123 | 4.10 to 4.13 / 11.36 to 12.64 | 4.32 to 4.34 / 5.6 to 6.0 / 6.8 to 6.9 / 11.66 to 12.92 | 4, 2, 2 | 283 to 289 | serious |
+| iPhone | storm | 2108, 2114, 2117 | 4.25 to 4.42 / 11.33 to 12.29 | 5.21 to 5.36 / 6.1 to 6.3 / 9.1 to 9.6 / 12.90 to 17.50 | 3, 4, 5 | 47 453 to 47 581 | serious |
+| iPad | idle | 2113, 2124, 2113 | 4.18 to 4.34 / 11.70 to 12.38 | 4.79 to 4.97 / 6.3 to 6.4 / 9.0 to 9.4 / 11.86 to 13.45 | 12, 10, 17 | 406 to 430 | fair, fair, serious |
+| iPad | storm | 2102, 2114, 2105 | 4.21 to 4.37 / 11.26 to 12.20 | 5.29 to 5.40 / 6.1 to 6.3 / 9.2 to 9.4 / 13.24 to 19.12 | 5, 8, 9 | 48 685 to 49 129 | fair, serious, serious |
+
+No Delay was 100 ms late, timer or Process, in any row of any matrix. No
+row outside `delays` fired a Delay (the kernel's scenario rows have none:
+every other row reads 0 and "-").
+
+### The starting positions
+
+1. Right at 100 and 200 Delays a second, wrong at a thousand. 20 tickers of
+   100 ms fire about 2100 Delays in a launch for under a twentieth of a
+   worker on every machine, but 1000 Delays a second cost 6 to 17 percent of
+   one worker with the CPU free: about 90 us of worker CPU a Delay on the
+   Mac (80 to 90), 120 to 135 on the iPhone, 185 to 200 on the iPad (the idle rows'
+   workers CPU less the control's, over the window's waits). Not explained:
+   Delay>>wait's Semaphore, Mutex and ensure, and a worker waking from its
+   idle wait for each signal, are the candidates; not measured apart.
+2. Right. The Process's lateness is larger than the timer's beside the storm
+   by about 0.7 ms (Mac) and 1.0 ms (devices) in the mean, and its tail is
+   longer on the devices (iPad storm max 19.12 ms against the timer's 12.20).
+   The clock is `Smalltalk microsecondClock` (primitive 141,
+   CLOCK_UPTIME_RAW, the timer's own base). 0 negative waits in every launch.
+3. Right. At priority 2 beside the storm the Process runs about a
+   millisecond after its timer in the mean; at priority 1 it waits for a
+   slice: in spread form the tail doubles (Mac max 25.6 ms against 12.6;
+   iPad 35.0 against 17.9), in burst form the Process is 92 ms late in the
+   mean on the Mac and 179 to 181 ms on the devices, 9299 to 14784 waits a
+   run 100 ms late or more. The row uses priority 2.
+4. Wrong in the median for 100 ms Delays, right in the maximum, and not a
+   question of load. The timer's mean lateness is 4.1 to 4.4 ms for 100 ms
+   Delays and 0.8 to 0.9 ms for 10 ms Delays, idle and beside the storm
+   alike, on all three machines: about 4 to 8 percent of the wait,
+   proportional to it, which is the shape of GCD's timer leeway for
+   `asyncAfter` (read from the numbers, not from GCD's code). The maximum is
+   10 to 13 ms everywhere, under 20. The storm does not reach the timer's
+   queue on any machine: its thread got user-initiated, 37/37, every launch.
+5. Wrong for the timer, right for the Process with the workers idle. A
+   burst of 100 Delays due in the same millisecond has a shorter timer tail
+   than spread tickers of the same period (max 6.5 to 10.0 ms against 10.3
+   to 13.0): the serial queue's one-after-another cost does not show at
+   these counts. It shows at the Process when the workers are idle: the
+   iPad's idle burst had 2150 waits 10 ms late or more in three runs, the
+   iPhone 144, the Mac 47, against 0 to 43 beside the storm. The row uses
+   the spread shape (the rule's order chose it: it is the cheaper one).
+6. Right, within the baseline's spread except one row (bar item 3).
+
+### Tests and broken variants
+
+- `scripts/check-tier-test.sh`: 213 checks (204 before), nine for the
+  Delay columns and the delays tables (`work/check-tier-test-1.txt`, and the
+  tier's `check/check-tier-test.txt`).
+- `Tests/KajoCompilerTests/DelayRowTests.swift`,
+  `tickersFireDelaysAndTheRowsCarryTheirLateness(burst:)`, two cases: it
+  drives until the timers' counter has seen 40 Delays fire, stops the
+  tickers, and asserts the five fields, no negative wait, every wait noted
+  once, and `delaysFired` equal to the completed waits. Run alone
+  (`work/test-plain-1.txt`) and under ThreadSanitizer beside twelve busy
+  loops (`work/tsan-load-1.txt`: passed, 0 reports, 12 of 12 loops alive at
+  the end; there one ticker wait was 102.7 ms late at the Process while the
+  timer's longest was 5.0 ms). Its margins `delayRow.fired.*` and
+  `delayRow.ended.*` read 0.05 to 0.39 s against 30 and 150 s in the tier.
+- `ClosedShellCallsTests`: `onDelayQueue` is a checked member.
+- Broken variants, run by hand from copies of 4f162f6, not committed:
+  the lateness fields left out of `collectorReport`: the test fails both
+  cases (`broken/v1-test.txt`: the fields are absent, and the drive for 40
+  fired runs out at its bound); the `--bar` reader dropping a row with a
+  Delay 100 ms late: `check-tier-test` fails on the delays row and the all
+  row (`broken/v2-check-tier-test.txt`; its other failures are the copy's,
+  which is no git repository).
+
+### Gates
+
+`check/gates.log` on 4f162f6, last line `2026-12-03 00:57:15 4f162f6
+check-tier done swift failed=0 4687s`, against the last Swift tier
+(`~/kajo-scratch/gate-scripts/check/gates.log`, 6f64f47, 3655 s without
+`matrix-mac`):
+
+| gate | here | before |
+|---|---|---|
+| check-tier-test | 31 s | 31 s |
+| clean-build | 20 s | 21 s |
+| swift-test | 315 s | 313 s |
+| tsan-load | 2821 s | 2657 s |
+| kernel-test | 132 s | 130 s |
+| linux | 149 s | 98 s |
+| apps | 129 s | 130 s |
+| new-check | 276 s | 275 s |
+| matrix-mac | 814 s | 807 s (core tier, 6973f18, 153 rows) |
+
+Tests: 506 in 7 suites, 179 in 34 (178 in 33 before: the new suite), 39 in
+6, 2, 3, 3 and 2, in the plain and the loaded sanitizer gate; 0
+ThreadSanitizer reports. `tsan-load` took 164 s more; the new test's own
+body is about 1 s there, so most of it is not the test (not established).
+`linux` took 51 s more in its build piece (incremental); its kernel tests
+271 of 271. The margins table has one THIN row, not this module's:
+`protocol.evaluate.aSessionsProjectRebuildsTheImageItEdited` 251 of 300 s in
+`tsan-load` (0.84), 128 and 140 s in the two runs before.
+
+### Deviations
+
+- Counts are over the tickers' whole life in a launch (about 11 s, the
+  warm-up included), as the `gc_` fields are; the rule reads "a thousand in
+  10 s" as 1100 in the launch.
+- The Process percentiles are histogram bounds in 0.1 ms buckets
+  (`delay_p50_le_ms`, `delay_p99_le_ms`); the mean and the maximum are exact.
+- The queue's thread is read by a probe block of its own, not by the
+  timer's block (which is core code): it says what a block on that queue
+  gets, at the end of the launch.
+- The part-1 device rows were run without waiting for nominal between
+  blocks (the script interleaves); the iPhone reached serious in run 3, the
+  thermal state is on every line.
+- `device-rows.sh` and `weekly.sh` name no parts, so the default parts
+  carry the row to every matrix; neither changed.
+
+### Not done
+
+- The iPad's after matrix ran outside any gate, by `device-rows.sh` as the
+  iPhone's did; neither device matrix is in the Swift tier.
+- No before-and-after pair on a device in both orders: the module changes
+  no code the old rows run but the report's added fields, and the old rows
+  are compared with the last core tier's.
+
+### Found, and not this module's
+
+- A Delay costs about 0.1 to 0.2 ms of worker CPU on an idle VM (position 1).
+- The timer's lateness follows the wait, about 4 percent of it, idle or not
+  (position 4): a 100 ms Delay is 4 ms late in the mean on every machine.
+- At priority 1, a hundred Delays due together beside the storm run their
+  Processes 92 to 181 ms late in the mean (position 3).
+- The THIN margin above, and `tsan-load` 164 s slower.
+
+### Open questions, with what was built
+
+1. The `delays` part in every matrix: built so (the default parts), as
+   recommended; about 80 s more a Mac matrix.
+2. Two columns: built so, as recommended.
+3. No device row's Process lateness was over a frame at the median (p50 5.6
+   to 6.4 ms on the devices at 120 Hz, under 8.3); nothing to bring.
