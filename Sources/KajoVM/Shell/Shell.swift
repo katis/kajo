@@ -770,6 +770,23 @@ public final class ShellVM: @unchecked Sendable {
         let stops = vm.stops
         return nurseryReport(vm, stops: stops, ms: seconds * 1000) + markingReport(vm, stops: stops)
             + relocationReport(vm) + youngReport(vm, ms: seconds * 1000)
+            // The Delay row (docs/modules/delay-row.md): how late the
+            // Delays' timers fired, the fields of `kajo run`'s line.
+            + Headless.delayLatenessFields(vm.delayLateness)
+    }
+
+    /// The Delay row: runs `body` once on the queue the Delays' timers fire
+    /// on (a block of its own, after the timers already due), so a host can
+    /// read the QoS and the priority a thread of that queue gets. False when
+    /// the block did not run within `timeoutNs`.
+    public func onDelayQueue(timeoutNs: UInt64, _ body: @escaping @Sendable () -> Void) -> Bool {
+        checkOpen("onDelayQueue")
+        let done = DispatchSemaphore(value: 0)
+        VMLife.processDelays.async {
+            body()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + .nanoseconds(Int(timeoutNs))) == .success
     }
 
     /// The main worker's young-collection counters, cumulative. Read on the

@@ -57,7 +57,7 @@ let shellVMChecked: Set<String> = [
     "start", "openProtocol", "stopsForDebugger", "runTurn", "checkStuck", "spawn", "state", "result", "failure",
     "waitUntilTerminated", "terminate", "release", "liveProcessCount", "resumedProcessCount", "isReleaseImage",
     "nativeBindReport", "nativeGenerated", "snapshot", "counters", "collectorReport", "mainThreadCounters",
-    "pauses", "threads", "hopLatencies",
+    "pauses", "threads", "hopLatencies", "onDelayQueue",
 ]
 let shellVMExempt: [String: String] = [
     "init": "comes before any close",

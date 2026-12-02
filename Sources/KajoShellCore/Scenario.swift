@@ -8,7 +8,7 @@ import KajoVM
 
 /// `mode=scenario scenario=storm|ring|share|large|photo|idle gc=cm|stw young=stw|offload
 /// workers=N seconds=10 warmup=1 events=0|1000 hog=0|1 budget=on|off
-/// mainalloc=20 mainwork=60000`:
+/// mainalloc=20 mainwork=60000 tickers=0 tickms=10 tickpri=2 tickburst=0`:
 /// module 7's scenarios driven by the real display link. The window is
 /// built in Smalltalk (ShellBench), a probe view is moved by Smalltalk on
 /// every frame event (so ProMotion does not throttle) after module 7's
@@ -40,6 +40,14 @@ import KajoVM
 /// Bonjour and the pairing screen while the scenario runs; whoever connects
 /// (the Mac's tools) makes requests meanwhile, and the result line counts
 /// what the server did in the window.
+///
+/// The Delay row (docs/modules/delay-row.md): `tickers=N` (with `tickms=`,
+/// `tickpri=`, `tickburst=0|1`) starts N background Processes after the
+/// load that each wait on a Delay of `tickms` in a loop (ShellBench
+/// startTickers:...). At the end they are stopped and waited for, and the
+/// line carries the Process's lateness they noted (`delay_*`) beside the
+/// timers' (`gc_delaysFired` and the rest, in every row), and the QoS and
+/// priority a block of the Delays' timer queue got (`delayq_*`).
 @MainActor public final class ScenarioMode {
     let options: LaunchOptions
     let platform: ShellPlatform
@@ -56,6 +64,10 @@ import KajoVM
     let noClient: Bool
     let afterSeconds: Double
     let stopsAsked: Int
+    let tickers: Int
+    let tickMs: Int
+    let tickPri: Int
+    let tickBurst: Bool
     let noClientResult = NoClientBox()
     var noClientServer: ProtocolServer?
     var serveAtTs = 0.0
@@ -145,6 +157,10 @@ import KajoVM
         noClient = options.string("debugstop", "0") == "noclient"
         afterSeconds = noClient ? options.double("after", 5) : 0
         stopsAsked = options.int("stops", 0)
+        tickers = options.int("tickers", 0)
+        tickMs = options.int("tickms", 10)
+        tickPri = options.int("tickpri", 2)
+        tickBurst = options.int("tickburst", 0) == 1
         servePort = tcpPort(options.string("protocol", options.mode == "serve" ? "tcp" : ""))
     }
 
@@ -224,6 +240,11 @@ import KajoVM
             vm.release(l)
         }
         LaunchTrace.step("load-started")
+        if tickers > 0, let p = vm.spawn("startTickers:ms:priority:burst:", receiver: "ShellBench",
+                                         arguments: [.int(Int64(tickers)), .int(Int64(tickMs)), .int(Int64(tickPri)), .bool(tickBurst)]) {
+            vm.waitUntilTerminated(p)
+            vm.release(p)
+        }
         runtime.postFrames = true
         runtime.ticking = true
         if budgetOff { runtime.budgetOffNs = UInt64(max(1, seconds - 1) * 1e9) }
@@ -518,6 +539,9 @@ import KajoVM
             return f2(tot > 0 ? Double(c.pCpuNs) / Double(tot) : 0)
         }.joined(separator: ",")
         line += ProcessUsage.now().fields(since: usageBase)
+        // The Delay row: the tickers stopped and waited for before the
+        // timers' counter is read, so the two count the same waits.
+        line += tickerFields()
         // The collectors' report over the whole run (warm-up included).
         for (k, v) in vm.collectorReport(seconds: Double(ShellVM.now() - startNs) / 1e9) {
             line += " gc_\(k)=\(v.replacingOccurrences(of: " ", with: "_"))"
@@ -599,11 +623,67 @@ import KajoVM
         return " served_records=\(records.count) served_records_dropped=\(dropped) served_service_p50_ms=\(f3(percentile(service, 0.5))) served_service_p99_ms=\(f3(percentile(service, 0.99))) served_service_max_ms=\(f3(service.max() ?? 0)) served_invm_max_ms=\(f3(inVM.max() ?? 0))"
     }
 
+    /// The Delay row's fields: the tickers' setting, then (with tickers)
+    /// the Process's lateness they noted over the whole run, warm-up
+    /// included, as the `gc_` fields (ms), and the Delay queue's thread.
+    func tickerFields() -> String {
+        var o = " tickers=\(tickers) tick_ms=\(tickMs) tick_pri=\(tickPri) tick_burst=\(tickBurst ? 1 : 0)"
+        let q = DelayQueueProbe()
+        let ran = vm.onDelayQueue(timeoutNs: 2_000_000_000, q.body())
+        let qp = q.value
+        o += " delayq_ran=\(ran ? 1 : 0) delayq_qos=\(ran ? Telemetry.qosName(qp.qos) : "-") delayq_pri=\(ran && qp.pri.ok ? "\(qp.pri.base)/\(qp.pri.current)" : "-") delayq_qos_got=\(ran ? qp.pri.qosName : "-")"
+        guard tickers > 0 else { return o }
+        // Stop, then wait (bounded) until every ticker has ended its wait.
+        let t0 = ShellVM.now()
+        var ended = Int(spawnAnswer("stopTickers")?.int ?? -1)
+        while ended < tickers && ShellVM.now() &- t0 < 5_000_000_000 {
+            usleep(1000)
+            ended = Int(spawnAnswer("tickersEnded")?.int ?? -1)
+        }
+        let stopMs = Double(ShellVM.now() &- t0) / 1e6
+        let r = (spawnAnswer("tickerReport")?.string ?? "").split(separator: " ").compactMap { Int64($0) }
+        guard r.count == 11 else { return o + " delay_ended=\(ended) delay_report=FAILED" }
+        let noted = r[3], neg = r[4]
+        o += " delay_ended=\(r[1]) delay_stop_ms=\(f1(stopMs)) delay_waits=\(r[2]) delay_noted=\(noted) delay_negative=\(neg)"
+        o += " delay_mean_ms=\(noted == 0 ? "-" : f3(Double(r[5]) / Double(noted) / 1000)) delay_max_ms=\(f3(Double(r[6]) / 1000))"
+        o += " delay_late10ms=\(r[7]) delay_late100ms=\(r[8]) delay_p50_le_ms=\(noted == 0 ? "-" : f1(Double(r[9]) / 1000)) delay_p99_le_ms=\(noted == 0 ? "-" : f1(Double(r[10]) / 1000))"
+        return o
+    }
+
+    /// A ShellBench class method's answer, run on a background worker at
+    /// priority 2 and waited for at most 2 s.
+    func spawnAnswer(_ selector: String) -> ShellValue? {
+        guard let p = vm.spawn(selector, receiver: "ShellBench", priority: 2) else { return nil }
+        defer { vm.release(p) }
+        let end = ShellVM.now() + 2_000_000_000
+        while vm.state(of: p) != .terminated && ShellVM.now() < end { usleep(1000) }
+        return vm.state(of: p) == .terminated ? vm.result(of: p) : nil
+    }
+
     func loadFailures() -> String {
         guard let p = vm.spawn("failures", receiver: "ShellBench") else { return "-" }
         let end = ShellVM.now() + 2_000_000_000
         while vm.state(of: p) != .terminated && ShellVM.now() < end { usleep(1000) }
         return vm.result(of: p).map { "\($0)" } ?? "-"
+    }
+}
+
+/// What a block on the Delays' timer queue saw of its own thread: the QoS
+/// class it ran at and the priority the kernel gave the thread. The block
+/// is built here, outside main-actor code (a closure written in a
+/// `@MainActor` method traps when GCD runs it).
+final class DelayQueueProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen = (qos: UInt32(0), pri: ThreadPriority())
+    var value: (qos: UInt32, pri: ThreadPriority) { lock.lock(); defer { lock.unlock() }; return seen }
+    nonisolated func body() -> @Sendable () -> Void {
+        { [self] in
+            let q = qos_class_self().rawValue
+            let p = ThreadPriority.of(Telemetry.threadID())
+            self.lock.lock()
+            self.seen = (q, p)
+            self.lock.unlock()
+        }
     }
 }
 

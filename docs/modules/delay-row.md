@@ -223,3 +223,66 @@ Build the recommended option; bring the decisions back.
 3. If a device row shows the Process's lateness over a frame (8.3 ms at
    120 Hz) at the median, is that a module? Recommended: bring the row
    and its record first; the decision is the owner's.
+
+## As built
+
+In progress (the build agent, 2026-12-02). Sections follow as the parts land.
+
+### Part 1: the instrument and the rule
+
+Built: the timers' lateness in `ShellVM.collectorReport` (every row carries
+`gc_delaysFired`, `gc_delayLateMeanMs`, `gc_delayLateMaxMs`, `gc_delaysLate10ms`,
+`gc_delaysLate100ms`), `ShellVM.onDelayQueue(timeoutNs:_:)` (a block on the
+Delays' timer queue, so a host reads the QoS and priority its thread got),
+the ticker load in `ShellBench` (`startTickers:ms:priority:burst:`, `tick:ms:first:burst:`,
+`note:in:hist:`, `stopTickers`, `tickersEnded`, `tickerReport`) and the
+scenario's launch arguments `tickers=`, `tickms=`, `tickpri=`, `tickburst=`
+with the line's `tickers= tick_ms= tick_pri= tick_burst=`, `delayq_*` and
+(with tickers) `delay_*` fields.
+
+The rule, written at 2026-12-02 23:03:38 EET before any part-1 row was read
+(`~/kajo-scratch/delay-row/part1/rule.txt`, its time and hash in
+`rule-time.txt`), copied here whole and committed with part 1:
+
+```
+The Delay row's rule (docs/modules/delay-row.md, part 1), written before any
+part-1 row is read. Only work/try1.txt (one idle launch, 3 s, 10 tickers of
+10 ms, a smoke test of the fields) was read before it, and it is not a
+part-1 row.
+
+Launches, on each machine (Mac, iPhone, iPad if attached), three runs,
+interleaved (for each run: every setting below, idle then storm), each
+launch `mode=scenario young=offload workers=W seconds=10` (W = 7 on the Mac,
+5 on a device, the matrix's own), scenario idle and storm:
+  C   no tickers (the control)
+  S1  tickers=10  tickms=100 tickpri=2 tickburst=0   (about 100 Delays/s)
+  S2  tickers=20  tickms=100 tickpri=2 tickburst=0   (about 200/s)
+  S2p tickers=20  tickms=100 tickpri=1 tickburst=0
+  S3  tickers=10  tickms=10  tickpri=2 tickburst=0   (about 1000/s)
+  S4  tickers=100 tickms=100 tickpri=2 tickburst=1   (bursts of 100, about 1000/s)
+  S4p tickers=100 tickms=100 tickpri=1 tickburst=1
+
+Counts are over the tickers' whole life in a launch (warm-up 1 s plus the
+10 s window, about 11 s), as the gc_ fields are: "a thousand Delays in a
+10 s window" is read as delay_waits >= 1100 in the launch.
+
+The rule. Among the settings at priority 2 (S1, S2, S3, S4), in the order
+of their nominal rate and then spread before burst (S1, S2, S3, S4), the
+row's setting is the first one that, on every machine measured:
+  (a) fires delay_waits >= 1100 in every run of the storm row, and
+      gc_delaysFired equals delay_waits in that run (every ticker ended);
+  (b) holds starting position 1 in the idle row: workers_cpu_ms (the
+      background workers' CPU in the 10 s window) under 500 ms (a twentieth
+      of one worker) in every run;
+  (c) launches without a failure in every run of both rows.
+Priority: the row runs at priority 2 (the kernel's priority for UI and
+timed work, above the storm's 1) when that setting passes; the p settings
+are measured for starting positions 3 and 5 only and choose nothing,
+unless no priority-2 setting passes and its p counterpart does.
+If no setting passes on some machine, the row takes the first setting that
+passes (a) and (c) on every machine, and the doc says which machine failed
+(b) and by how much. If none passes (a), the row takes S3 and the doc says
+what the rule allowed.
+One setting for all machines (no per-machine value) unless the only way to
+pass is a per-machine one; then the smallest per machine, said.
+```

@@ -10,7 +10,10 @@ Class {
 		'text',
 		'ring',
 		'shared',
-		'failures'
+		'failures',
+		'tickRecords',
+		'tickHists',
+		'tickStop'
 	]
 }
 
@@ -183,6 +186,105 @@ ShellBench class >> spin: n [
 	acc := 0.
 	1 to: n do: [:i | acc := acc + i \\ 7].
 	^ acc
+]
+
+{ #category : #delays }
+ShellBench class >> startTickers: n ms: ms priority: pri burst: burst [
+	"The Delay row's load (docs/modules/delay-row.md): n Processes at priority pri on the background workers, each waiting on a Delay of ms milliseconds in a loop until stopTickers. Spread (burst false): ticker i's first wait is longer by (i - 1) * ms // n, so the dues spread over the period. Burst (true): every wait ends at the next multiple of ms on the microsecond clock, so the n Delays fall due in the same millisecond. Each ticker writes only its own record (tickerReport sums them). Answers n."
+	| rec hist |
+	tickStop := false.
+	tickRecords := Array new: n.
+	tickHists := Array new: n.
+	1 to: n do: [:i |
+		rec := Array new: 8.
+		1 to: 8 do: [:k | rec at: k put: 0].
+		hist := Array new: 501.
+		1 to: 501 do: [:k | hist at: k put: 0].
+		tickRecords at: i put: rec.
+		tickHists at: i put: hist].
+	1 to: n do: [:i |
+		[self tick: i ms: ms first: (burst ifTrue: [0] ifFalse: [i - 1 * ms // n]) burst: burst] forkAt: pri].
+	^ n
+]
+
+{ #category : #delays }
+ShellBench class >> tick: i ms: ms first: extra burst: burst [
+	"One ticker. The Process's lateness of a wait is the microsecond clock when wait returns minus the time it asked to be woken (the clock before the wait plus the wait): the timer's lateness, the wait for a worker and the Delay's own unregistering. Record slots: 1 completed waits, 2 lateness noted, 3 sum us, 4 max us, 5 at least 10 ms, 6 at least 100 ms, 7 negative (never noted), 8 ended (1)."
+	| rec hist period wait now due |
+	rec := tickRecords at: i.
+	hist := tickHists at: i.
+	period := ms * 1000.
+	wait := ms + extra.
+	[tickStop] whileFalse: [
+		now := Smalltalk microsecondClock.
+		burst ifTrue: [wait := (now // period + 1) * period - now + 999 // 1000 max: 1].
+		due := now + (wait * 1000).
+		(Delay forMilliseconds: wait) wait.
+		self note: Smalltalk microsecondClock - due in: rec hist: hist.
+		wait := ms].
+	rec at: 8 put: 1
+]
+
+{ #category : #delays }
+ShellBench class >> note: late in: rec hist: hist [
+	"A completed wait late by late microseconds: counted, and noted unless negative; the histogram has 0.1 ms buckets, the last one 50 ms or more."
+	| b |
+	rec at: 1 put: (rec at: 1) + 1.
+	late < 0 ifTrue: [rec at: 7 put: (rec at: 7) + 1. ^ self].
+	rec at: 2 put: (rec at: 2) + 1.
+	rec at: 3 put: (rec at: 3) + late.
+	late > (rec at: 4) ifTrue: [rec at: 4 put: late].
+	late >= 10000 ifTrue: [rec at: 5 put: (rec at: 5) + 1].
+	late >= 100000 ifTrue: [rec at: 6 put: (rec at: 6) + 1].
+	b := (late // 100 min: 500) + 1.
+	hist at: b put: (hist at: b) + 1
+]
+
+{ #category : #delays }
+ShellBench class >> stopTickers [
+	"Every ticker ends after its current wait. Answers how many have ended."
+	tickStop := true.
+	^ self tickersEnded
+]
+
+{ #category : #delays }
+ShellBench class >> tickersEnded [
+	"How many tickers have ended (0 without tickers)."
+	| n |
+	n := 0.
+	tickRecords isNil ifTrue: [^ 0].
+	tickRecords do: [:r | n := n + (r at: 8)].
+	^ n
+]
+
+{ #category : #delays }
+ShellBench class >> tickerReport [
+	"The tickers' records summed, one String of integers: tickers ended waits noted negative sumUs maxUs atLeast10ms atLeast100ms p50Us p99Us. A percentile is its histogram bucket's upper bound (0.1 ms buckets; 50100 means 50 ms or more). Read after stopTickers has seen every ticker end, or the sums may be read mid-update."
+	| s hist total want50 want99 acc p50 p99 |
+	tickRecords isNil ifTrue: [^ '0 0 0 0 0 0 0 0 0 0 0'].
+	s := Array new: 8.
+	1 to: 8 do: [:k | s at: k put: 0].
+	tickRecords do: [:r |
+		1 to: 3 do: [:k | s at: k put: (s at: k) + (r at: k)].
+		(r at: 4) > (s at: 4) ifTrue: [s at: 4 put: (r at: 4)].
+		5 to: 8 do: [:k | s at: k put: (s at: k) + (r at: k)]].
+	hist := Array new: 501.
+	1 to: 501 do: [:k | hist at: k put: 0].
+	tickHists do: [:h | 1 to: 501 do: [:k | hist at: k put: (hist at: k) + (h at: k)]].
+	total := s at: 2.
+	want50 := total + 1 // 2 max: 1.
+	want99 := total * 99 + 99 // 100 max: 1.
+	acc := 0.
+	p50 := 0.
+	p99 := 0.
+	total > 0 ifTrue: [
+		1 to: 501 do: [:k |
+			acc := acc + (hist at: k).
+			(p50 = 0 and: [acc >= want50]) ifTrue: [p50 := k * 100].
+			(p99 = 0 and: [acc >= want99]) ifTrue: [p99 := k * 100]]].
+	^ tickRecords size printString , ' ' , (s at: 8) printString , ' ' , (s at: 1) printString , ' ' , (s at: 2) printString
+		, ' ' , (s at: 7) printString , ' ' , (s at: 3) printString , ' ' , (s at: 4) printString , ' ' , (s at: 5) printString
+		, ' ' , (s at: 6) printString , ' ' , p50 printString , ' ' , p99 printString
 ]
 
 { #category : #debugging }
