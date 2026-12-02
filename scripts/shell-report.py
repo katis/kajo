@@ -4,8 +4,8 @@
     scripts/shell-report.py <outdir>
     scripts/shell-report.py --bar <outdir>
 
-Reads golden.txt, scenarios.txt, events.txt, hog.txt, mainload.txt and
-drift.txt (one `key=value` line per launch) and prints markdown tables:
+Reads golden.txt, scenarios.txt, events.txt, hog.txt, mainload.txt,
+delays.txt and drift.txt (one `key=value` line per launch) and prints markdown tables:
 medians over the runs with the range in brackets. Any other *.txt file of
 result rows (lines that start with `mode=` after the wall clock, or FAILED
 lines) is a row kind the report does not know: both outputs name it, and
@@ -44,7 +44,22 @@ The warm-up launch (docs/modules/first-launch.md): shell-matrix.sh runs one
 idle launch before its first row into warmup.txt; it is never a row of a
 table or of the bar, and both outputs print it on a line of its own before
 the tables (frames missed, the longest gap and where it starts in the
-window) when the file exists, so its effect stays visible."""
+window) when the file exists, so its effect stays visible.
+
+The Delay row (docs/modules/delay-row.md): the delays rows (the idle
+scenario and the storm with tickers, background Processes that wait on a
+Delay in a loop) get a table of their own and a per-launch table; --bar
+adds two columns over every row: the Delays fired (gc_delaysFired, the
+timers' counter over the whole run) and how late they were: the longest
+timer lateness (gc_delayLateMaxMs) and the longest Process lateness
+(delay_max_ms, the tickers' own clock: from the time a ticker asked to be
+woken to its first instruction after wait), with the counts at 10 ms or
+more and at 100 ms or more of each. A row that fired no Delay reads 0 and
+"-"; rows without the counter (matrices from before the module) read "?"
+and are never counted as late; a value that is not a number is UNKNOWN, in
+the column and in a note. Every row with a Delay 100 ms late or more is
+named in the notes. A late Delay is reported, never judged: it changes no
+exit status."""
 import statistics
 import sys
 from collections import defaultdict
@@ -191,7 +206,7 @@ def on_main(rows):
     return n, mx, have, stw, absent, hn, hmx
 
 
-KNOWN_FILES = ["drift", "golden", "scenarios", "events", "hog", "mainload"]
+KNOWN_FILES = ["drift", "golden", "scenarios", "events", "hog", "mainload", "delays"]
 
 
 def unknown_files(d):
@@ -228,8 +243,63 @@ def flips_waits(rows):
     return flips, waits, mx, have
 
 
+def delays_of(rows):
+    """The Delay columns over rows: a dict with fired (sum of
+    gc_delaysFired), have (rows with the counter), unknown (rows whose
+    Delay fields are not numbers), the longest timer and Process
+    lateness in ms (None when nothing fired or no row has the field), the
+    counts at 10 ms and at 100 ms or more of each (the Process's only
+    from rows with tickers), and the rows with tickers."""
+    out = {"fired": 0.0, "have": 0, "unknown": [], "tmax": None, "pmax": None, "t10": 0.0, "t100": 0.0,
+           "p10": 0.0, "p100": 0.0, "ticked": 0}
+    for r in rows:
+        if "gc_delaysFired" not in r:
+            continue
+        out["have"] += 1
+        fields = ["gc_delaysFired", "gc_delayLateMaxMs", "gc_delaysLate10ms", "gc_delaysLate100ms"]
+        if "delay_waits" in r:
+            fields += ["delay_max_ms", "delay_late10ms", "delay_late100ms"]
+        bad = [k for k in fields if num(r.get(k)) is None]
+        if bad:
+            out["unknown"].append((r, bad))
+            continue
+        fired = num(r["gc_delaysFired"])
+        out["fired"] += fired
+        out["t10"] += num(r["gc_delaysLate10ms"])
+        out["t100"] += num(r["gc_delaysLate100ms"])
+        if fired > 0:
+            m = num(r["gc_delayLateMaxMs"])
+            out["tmax"] = m if out["tmax"] is None else max(out["tmax"], m)
+        if "delay_waits" in r:
+            out["ticked"] += 1
+            out["p10"] += num(r["delay_late10ms"])
+            out["p100"] += num(r["delay_late100ms"])
+            if num(r["delay_waits"]) > 0:
+                m = num(r["delay_max_ms"])
+                out["pmax"] = m if out["pmax"] is None else max(out["pmax"], m)
+    return out
+
+
+def delay_columns(dl):
+    """The two --bar cells of delays_of's result."""
+    if not dl["have"]:
+        return "?", "?"
+    fired = f"{dl['fired']:.0f}" + (f" + UNKNOWN {len(dl['unknown'])}" if dl["unknown"] else "")
+    if dl["fired"] == 0 and not dl["unknown"]:
+        return fired, "-"
+    t = "-" if dl["tmax"] is None else f"{dl['tmax']:.2f}"
+    p = "-" if dl["pmax"] is None else f"{dl['pmax']:.2f}"
+    late = f"timer {t} / Process {p} (10 ms: {dl['t10']:.0f} / {dl['p10']:.0f}, 100 ms: {dl['t100']:.0f} / {dl['p100']:.0f})"
+    if not dl["ticked"]:
+        late = f"timer {t} / Process - (10 ms: {dl['t10']:.0f} / -, 100 ms: {dl['t100']:.0f} / -)"
+    if dl["unknown"]:
+        late += " UNKNOWN"
+    return fired, late
+
+
 def row_name(r):
-    keys = ["mode", "kernel", "kind", "workers", "scenario", "young", "events", "hog", "budget", "mainalloc", "mainwork", "run"]
+    keys = ["mode", "kernel", "kind", "workers", "scenario", "young", "events", "hog", "budget", "mainalloc", "mainwork",
+            "tickers", "tick_ms", "tick_pri", "tick_burst", "run"]
     return " ".join(f"{k}={r[k]}" for k in keys if k in r)
 
 
@@ -262,9 +332,10 @@ def bar(d):
     if unknown:
         print("row kinds this report does not know (tabulated as UNKNOWN, never dropped): " + ", ".join(f + ".txt" for f in unknown))
         print()
-    print("| file | rows | launches failed | checksums not ok | rows missing frames | frames missed | rows with no frames | rows falling back | fallbacks | unjustified fallbacks | stalls (longest ms) | sweep stops (longest ms) | young on the main thread (longest ms) | host's nursery (longest ms) | main flips | main waits for the collector (longest ms) | longest stop ms | longest wait for a safepoint ms (kind, last parker/how it parked) |")
-    print("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|")
+    print("| file | rows | launches failed | checksums not ok | rows missing frames | frames missed | rows with no frames | rows falling back | fallbacks | unjustified fallbacks | stalls (longest ms) | sweep stops (longest ms) | young on the main thread (longest ms) | host's nursery (longest ms) | main flips | main waits for the collector (longest ms) | Delays fired | Delays late, longest ms (at 10 ms / 100 ms or more) | longest stop ms | longest wait for a safepoint ms (kind, last parker/how it parked) |")
+    print("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|---|")
     tot = defaultdict(float)
+    all_ok_rows = []
     worst = None
     worst_wait = None
     notes = []
@@ -314,6 +385,8 @@ def bar(d):
         if host_max is not None:
             tot["hostmax"] = max(tot["hostmax"], host_max)
         tot["onmainhave"] += om_have
+        all_ok_rows += ok_rows
+        dfired, dlate = delay_columns(delays_of(ok_rows))
         fl, wn, wmax, fw_have = flips_waits(ok_rows)
         tot["flips"] += fl
         tot["waits"] += wn
@@ -333,7 +406,7 @@ def bar(d):
         flc = "?" if not fw_have else f"{fl:.0f}"
         wtc = "?" if not fw_have else (f"{wn:.0f} ({wmax:.2f})" if wmax is not None else f"{wn:.0f}")
         label = f if f in KNOWN_FILES else f"{f} (UNKNOWN kind)"
-        print(f"| {label} | {len(rows)} | {failed} | {bad_sum} | {len(missing)} | {missed:.0f} | {len(noframes)} | {len(falling)} | {fallbacks:.0f} | {unjust:.0f} | {st} | {sw} | {om} | {ho} | {flc} | {wtc} | {stop} | {wait} |")
+        print(f"| {label} | {len(rows)} | {failed} | {bad_sum} | {len(missing)} | {missed:.0f} | {len(noframes)} | {len(falling)} | {fallbacks:.0f} | {unjust:.0f} | {st} | {sw} | {om} | {ho} | {flc} | {wtc} | {dfired} | {dlate} | {stop} | {wait} |")
         for r in rows:
             if r.get("_failed"):
                 notes.append(f"- {f}: launch failed: {' '.join(k + '=' + v for k, v in r.items() if not k.startswith('_'))}")
@@ -355,6 +428,13 @@ def bar(d):
                          f" longest {r.get('main_collector_wait_max_ms')} ms (flips {r.get('main_flips')}, missed {r.get('missed')},"
                          f" thermal {r.get('thermal_start', '-')}->{r.get('thermal_end', '-')}): {row_name(r)}")
         for r in ok_rows:
+            if (num(r.get("gc_delaysLate100ms")) or 0) > 0 or (num(r.get("delay_late100ms")) or 0) > 0:
+                notes.append(f"- {f}: a Delay 100 ms late or more: timer {r.get('gc_delaysLate100ms')} (longest {r.get('gc_delayLateMaxMs')} ms),"
+                             f" Process {r.get('delay_late100ms', '-')} (longest {r.get('delay_max_ms', '-')} ms) of {r.get('gc_delaysFired')} fired"
+                             f" (thermal {r.get('thermal_start', '-')}->{r.get('thermal_end', '-')}): {row_name(r)}")
+        for r, bad in delays_of(ok_rows)["unknown"]:
+            notes.append(f"- {f}: UNKNOWN Delay value ({', '.join(k + '=' + str(r.get(k)) for k in bad)}): {row_name(r)}")
+        for r in ok_rows:
             run_w, win_w = num(r.get("gc_ycMainCollectorWaits")), num(r.get("main_collector_waits"))
             if run_w is not None and win_w is not None and run_w > win_w:
                 notes.append(f"- {f}: {run_w - win_w:.0f} waits for the collector outside the window (whole run {r.get('gc_ycMainCollectorWaits')},"
@@ -367,7 +447,8 @@ def bar(d):
     hot = "?" if not tot["onmainhave"] else (f"{tot['host']:.0f} ({tot['hostmax']:.2f})" if tot["host"] else "0")
     flt = "?" if not tot["flipshave"] else f"{tot['flips']:.0f}"
     wtt = "?" if not tot["flipshave"] else (f"{tot['waits']:.0f} ({tot['waitmax']:.2f})" if tot["waits"] else "0")
-    print(f"| all | {tot['rows']:.0f} | {tot['failed']:.0f} | {tot['sums']:.0f} | {tot['missing']:.0f} | {tot['missed']:.0f} | {tot['noframes']:.0f} | {tot['falling']:.0f} | {tot['fallbacks']:.0f} | {tot['unjust']:.0f} | {stt} | {sw} | {omt} | {hot} | {flt} | {wtt} | {stop} | {wait} |")
+    dft, dlt = delay_columns(delays_of(all_ok_rows))
+    print(f"| all | {tot['rows']:.0f} | {tot['failed']:.0f} | {tot['sums']:.0f} | {tot['missing']:.0f} | {tot['missed']:.0f} | {tot['noframes']:.0f} | {tot['falling']:.0f} | {tot['fallbacks']:.0f} | {tot['unjust']:.0f} | {stt} | {sw} | {omt} | {hot} | {flt} | {wtt} | {dft} | {dlt} | {stop} | {wait} |")
     if notes:
         print()
         print("\n".join(notes))
@@ -408,6 +489,39 @@ def mainload_tables(d):
               f"{r.get('main_collector_wait_max_ms', '?')} | {r.get('gc_ycOffloaded', '-')} | {r.get('gc_ycOffP50ms', '-')} / {r.get('gc_ycOffP99ms', '-')} | "
               f"{r.get('turn_tick_p50_ms', '-')} / {r.get('turn_tick_p99_ms', '-')} / {r.get('turn_tick_max_ms', '-')} | {r.get('main_busy_frac', '-')} | "
               f"{r.get('missed', '-')} of {r.get('expected', '-')} | {r.get('gc_fallbacks', '-')} | {r.get('thermal_start', '-')} | {r.get('thermal_end', '-')} |")
+    print()
+
+
+def delays_tables(d):
+    """The delays rows: medians by scenario and ticker setting, then every
+    launch (docs/modules/delay-row.md)."""
+    rows = lines(d / "delays.txt")
+    if not rows:
+        return
+    print("### delays (tickers: background Processes waiting on Delays in a loop)\n")
+    print("| scenario | tickers | ms | priority | burst | runs | Delays fired | Process waits | timer late mean / max ms | timer at 10 / 100 ms | Process late mean / p50 / p99 / max ms | Process at 10 / 100 ms | workers CPU ms | missed of expected | fallbacks | thermal end |")
+    print("|---|--:|--:|--:|--:|--:|---|---|---|---|---|---|---|---|--:|---|")
+    g = group(rows, ["scenario", "tickers", "tick_ms", "tick_pri", "tick_burst"])
+    for (s, n, ms, pri, b), rs in g.items():
+        th = ",".join(sorted({r.get("thermal_end", "-") for r in rs}))
+        print(f"| {s} | {n} | {ms} | {pri} | {b} | {len(rs)} | {med(rs, 'gc_delaysFired', '{:.0f}')} | {med(rs, 'delay_waits', '{:.0f}')} | "
+              f"{med(rs, 'gc_delayLateMeanMs', '{:.3f}', False)} / {med(rs, 'gc_delayLateMaxMs', '{:.2f}')} | "
+              f"{med(rs, 'gc_delaysLate10ms', '{:.0f}')} / {med(rs, 'gc_delaysLate100ms', '{:.0f}')} | "
+              f"{med(rs, 'delay_mean_ms', '{:.3f}', False)} / {med(rs, 'delay_p50_le_ms', '{:.1f}', False)} / {med(rs, 'delay_p99_le_ms', '{:.1f}', False)} / {med(rs, 'delay_max_ms', '{:.2f}')} | "
+              f"{med(rs, 'delay_late10ms', '{:.0f}')} / {med(rs, 'delay_late100ms', '{:.0f}')} | {med(rs, 'workers_cpu_ms', '{:.0f}')} | "
+              f"{med(rs, 'missed', '{:.0f}')} of {med(rs, 'expected', '{:.0f}', False)} | {med(rs, 'gc_fallbacks', '{:.0f}')} | {th} |")
+    print()
+    print("| scenario | run | fired | waits | ended | negative | timer mean / max ms | timer 10 / 100 | Process mean / p50 / p99 / max ms | Process 10 / 100 | workers CPU ms | missed of expected | queue QoS (pri) | thermal start | thermal end |")
+    print("|---|--:|--:|--:|--:|--:|---|---|---|---|--:|---|---|---|---|")
+    for r in rows:
+        if r.get("_failed"):
+            print(f"| FAILED | {r.get('run', '-')} | | | | | | | | | | | | | |")
+            continue
+        print(f"| {r.get('scenario', '-')} | {r.get('run', '-')} | {r.get('gc_delaysFired', '?')} | {r.get('delay_waits', '?')} | {r.get('delay_ended', '?')} of {r.get('tickers', '?')} | "
+              f"{r.get('delay_negative', '?')} | {r.get('gc_delayLateMeanMs', '?')} / {r.get('gc_delayLateMaxMs', '?')} | {r.get('gc_delaysLate10ms', '?')} / {r.get('gc_delaysLate100ms', '?')} | "
+              f"{r.get('delay_mean_ms', '?')} / {r.get('delay_p50_le_ms', '?')} / {r.get('delay_p99_le_ms', '?')} / {r.get('delay_max_ms', '?')} | "
+              f"{r.get('delay_late10ms', '?')} / {r.get('delay_late100ms', '?')} | {r.get('workers_cpu_ms', '-')} | {r.get('missed', '-')} of {r.get('expected', '-')} | "
+              f"{r.get('delayq_qos_got', '?')} ({r.get('delayq_pri', '?')}) | {r.get('thermal_start', '-')} | {r.get('thermal_end', '-')} |")
     print()
 
 
@@ -461,6 +575,7 @@ def main():
         print()
 
     mainload_tables(d)
+    delays_tables(d)
 
     dr = lines(d / "drift.txt")
     if dr:

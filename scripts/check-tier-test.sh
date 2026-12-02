@@ -365,6 +365,29 @@ n=$((n + 1)); [[ $bar == *"| brandnew (UNKNOWN kind) | 1 |"* && $bar == *"does n
 n=$((n + 1)); [[ $bar == *"3 waits of the main worker for its collector, 4.500 ms, longest 2.250 ms"*"thermal serious->serious"* && $bar == *"1 waits for the collector outside the window"* ]] || { print "FAIL: --bar's notes do not name the row with waits"; fail=1 }
 rep=$($root/scripts/shell-report.py $bars/ml); rc=$?
 n=$((n + 1)); [[ $rc == 0 && $rep == *"### mainload"* && $(print -r -- $rep | grep -c '^| offload | [12] | 1[12][18] |') == 2 ]] || { print "FAIL: the report's mainload tables: rc=$rc"; fail=1 }
+# The Delay row (docs/modules/delay-row.md): --bar over delays rows shows
+# the Delays fired and the longest timer and Process lateness with the
+# counts at 10 and 100 ms, a row with a Delay 100 ms late is named and
+# changes no exit status, a row that fired none reads 0 and "-", a row with
+# no Delay field (an old matrix) reads "?" and is not counted, a value that
+# is not a number is UNKNOWN, and the report's delays tables have the rows.
+mkdir -p $bars/dl
+print 'at=1 mode=scenario run=1 tag=- scenario=idle young=offload workers=5 frames=1200 expected=1200 missed=0 tickers=20 tick_ms=100 tick_pri=2 tick_burst=0 delay_ended=20 delay_waits=2150 delay_noted=2150 delay_negative=0 delay_mean_ms=0.900 delay_max_ms=2.500 delay_late10ms=0 delay_late100ms=0 delay_p50_le_ms=0.9 delay_p99_le_ms=1.6 workers_cpu_ms=40.0 gc_delaysFired=2150 gc_delayLateMeanMs=0.700 gc_delayLateMaxMs=2.100 gc_delaysLate10ms=0 gc_delaysLate100ms=0 thermal_start=fair thermal_end=fair' > $bars/dl/delays.txt
+print 'at=2 mode=scenario run=1 tag=- scenario=storm young=offload workers=5 frames=1200 expected=1200 missed=0 tickers=20 tick_ms=100 tick_pri=2 tick_burst=0 delay_ended=20 delay_waits=2100 delay_noted=2100 delay_negative=0 delay_mean_ms=3.000 delay_max_ms=131.500 delay_late10ms=7 delay_late100ms=1 delay_p50_le_ms=1.2 delay_p99_le_ms=30.0 workers_cpu_ms=69000.0 gc_delaysFired=2100 gc_delayLateMeanMs=0.800 gc_delayLateMaxMs=12.250 gc_delaysLate10ms=2 gc_delaysLate100ms=0 thermal_start=serious thermal_end=serious' >> $bars/dl/delays.txt
+print 'at=3 mode=scenario run=1 tag=- scenario=ring young=offload workers=5 frames=1200 expected=1200 missed=0 gc_delaysFired=0 gc_delayLateMeanMs=- gc_delayLateMaxMs=0.000 gc_delaysLate10ms=0 gc_delaysLate100ms=0' > $bars/dl/scenarios.txt
+print 'mode=golden kind=st kernel=fib workers=1 run=1 ok=1 checksum=5' > $bars/dl/golden.txt
+print 'at=4 mode=scenario run=1 tag=- scenario=idle young=offload workers=5 frames=1200 expected=1200 missed=0 hog=1 gc_delaysFired=abc gc_delayLateMeanMs=- gc_delayLateMaxMs=0.000 gc_delaysLate10ms=0 gc_delaysLate100ms=0' > $bars/dl/hog.txt
+bar=$($root/scripts/shell-report.py --bar $bars/dl); rc=$?
+n=$((n + 1)); [[ $rc == 0 ]] || { print "FAIL: --bar over delays rows (a late Delay is not judged): rc=$rc"; fail=1 }
+n=$((n + 1)); [[ $bar == *"| Delays fired | Delays late, longest ms (at 10 ms / 100 ms or more) |"* ]] || { print "FAIL: --bar has no Delay columns"; fail=1 }
+n=$((n + 1)); [[ $(print -r -- $bar | grep '^| delays |') == *"| 4250 | timer 12.25 / Process 131.50 (10 ms: 2 / 7, 100 ms: 0 / 1) |"* ]] || { print "FAIL: --bar's delays row: $(print -r -- $bar | grep '^| delays |')"; fail=1 }
+n=$((n + 1)); [[ $(print -r -- $bar | grep '^| scenarios |') == *"| 0 | - |"* ]] || { print "FAIL: a row that fired no Delay does not read 0 and -: $(print -r -- $bar | grep '^| scenarios |')"; fail=1 }
+n=$((n + 1)); [[ $(print -r -- $bar | grep '^| golden |') == *"| ? | ? | ? | ? |"* ]] || { print "FAIL: a row without the Delay fields does not read ?: $(print -r -- $bar | grep '^| golden |')"; fail=1 }
+n=$((n + 1)); [[ $(print -r -- $bar | grep '^| hog |') == *"UNKNOWN"* && $bar == *"UNKNOWN Delay value (gc_delaysFired=abc)"* ]] || { print "FAIL: a Delay value that is not a number is not UNKNOWN: $(print -r -- $bar | grep '^| hog |')"; fail=1 }
+n=$((n + 1)); [[ $(print -r -- $bar | grep '^| all |') == *"| 4250 + UNKNOWN 1 | timer 12.25 / Process 131.50 (10 ms: 2 / 7, 100 ms: 0 / 1) UNKNOWN |"* ]] || { print "FAIL: --bar's all row does not sum the Delays: $(print -r -- $bar | grep '^| all |')"; fail=1 }
+n=$((n + 1)); [[ $bar == *"delays: a Delay 100 ms late or more: timer 0 (longest 12.250 ms), Process 1 (longest 131.500 ms) of 2100 fired (thermal serious->serious)"* && $(print -r -- $bar | grep -c '100 ms late or more') == 1 ]] || { print "FAIL: --bar's notes do not name the one row with a Delay 100 ms late"; fail=1 }
+rep=$($root/scripts/shell-report.py $bars/dl); rc=$?
+n=$((n + 1)); [[ $rc == 0 && $rep == *"### delays"* && $(print -r -- $rep | grep -cE '^\| (idle|storm) \| 20 \| 100 \| 2 \| 0 \| 1 \|') == 2 && $(print -r -- $rep | grep -cE '^\| (idle|storm) \| 1 \| 21[05]0 \|') == 2 ]] || { print "FAIL: the report's delays tables: rc=$rc"; fail=1 }
 rm -rf $bars
 # The weekly margins (docs/modules/weekly-margins.md): margins.py over its
 # fixtures (a plain row, a row over THIN, a value past its bound, a line
