@@ -275,3 +275,29 @@ By the rules written first, and the owner may reverse each:
 4. Is the A/B's second-side pattern at 8 workers looked into? Recommended:
    yes, as a small measuring follow-up (the start against itself, the
    sides swapped), because every core module reads those rows.
+
+## The owner's answer, 2026-12-02
+
+To the four questions, and to decision 65's one: "Choose the best possible
+options for the future". The main session chose for each, and the owner may
+reverse each.
+
+1. One queue for the process. Kept as built. An app holds one VM; the
+   handler on the queue takes a lock and pushes a signal; a queue for each
+   VM cost threads where a process holds many VMs.
+2. The queue at user-initiated. Kept. A row that shows Delays late on a
+   device is what would open it again.
+3. Changed from the recommendation. Not a measurement made once: a row in
+   every matrix that fires Delays alone and beside the storm, with the
+   timer's lateness and the waiting Process's lateness in the row and in
+   `--bar`, on the Mac and the devices. Read for this answer, the
+   recommendation's reason ("the lateness counter is on every run line and
+   the matrices are level") does not hold: the counter is on `kajo run`'s
+   line only, the shells' rows take their counters from
+   `ShellVM.collectorReport`, which leaves it out, and no scenario of the
+   shells fires a Delay (0 rows with `delaysFired` in the matrices of
+   6973f18; no `Delay` under `apps/Shared/smalltalk/`). Briefed as
+   `docs/modules/delay-row.md`.
+4. Yes. Measured the same evening: `66-ab-second-side.md`. The pattern
+   came a third time on two builds of one commit, so it is not this
+   module's; its cause is not decided.

@@ -108,3 +108,12 @@ container of Kajo was alive after the run.
    tool and its test, in the Swift tier; the other gate scripts
    (`golden.sh`, `native-check.sh`, `seeded.sh`) are read for the same gap
    at the same time. Whether they have it was not read here.
+
+## The owner's answer, 2026-12-02
+
+"Choose the best possible options for the future" (said of this question
+and decision 64's four). The main session chose yes, and the wider form:
+every gate's own script owes its gate, and every file under `scripts/` has
+a row that says what it owes. Built the same evening:
+`67-gate-scripts.md`. `golden.sh`, `native-check.sh` and `seeded.sh` had
+the same gap; so had the A/B's and the matrices' scripts.
