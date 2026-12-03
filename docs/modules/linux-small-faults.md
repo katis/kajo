@@ -270,3 +270,159 @@ So `target.stop()` is sound (it returns, `run` returns, the close runs).
 The fault is one line, the same on both systems; the fix is
 `withExtendedLifetime`, which changes the Mac's code too (open question
 1: the smallest fix, and the Mac's test is the evidence).
+
+### Parts 2 to 4: what was built
+
+- **The fix** (492c7b8, `Sources/kajo/main.swift`): `target.run()` runs
+  inside `withExtendedLifetime(sources)`, and the `_ = sources` line is
+  gone. The two `signal(..., SIG_IGN)` lines stay: on Darwin the kernel
+  event filter sees an ignored signal and the ignore keeps the default
+  action from ending the process; on Linux libdispatch puts its own
+  handler in place of the ignore (part 1, item 3). The same code runs on
+  both systems; nothing is under `#if`. The Mac's `kajo` changes by this
+  one line.
+- **The Mac test** (492c7b8, `Tests/KajoCompilerTests/ServeSignalTests.swift`):
+  starts the `kajo` beside the test bundle on the shared `kernelImage`
+  written to a file (no image of its own) and a Unix socket, opens a
+  session, evaluates `3 + 4`, sends SIGTERM or SIGINT with the client
+  connected, and expects exit status 0 and the socket file gone. Its waits
+  print `serve.signal.tokenLine` and `serve.signal.exit` through
+  `printMargin`. TCP is not started on the Mac: `--protocol tcp:<port>`
+  listens on every interface and advertises with Bonjour, which no test of
+  the suite does on the gate's machine (the Linux piece runs TCP).
+- **The Linux piece `stop`** (cefea4f, `scripts/linux-inside.sh`): builds
+  its own image, then for a Unix socket and `tcp:0`, for SIGTERM and
+  SIGINT: starts the target, reads its address and token lines (the token
+  into a variable only), evaluates once, sends the signal, waits at most
+  30 s by the clock, and requires status 0 and, on the Unix socket, the
+  file gone. End line `linux-piece stop rc= s= cases=<n>/4 bound=30s
+  max_ms= <case>:<rc>...`. It is in the Swift tier's pieces (`build golden
+  kernel-test stop`), the core tier's and the weekly run's (after
+  `kernel-test`), and `scripts/linux.sh`'s default.
+- **The loops** (cefea4f): a loaded piece counts its loops alive just
+  before it kills them (a loop is alive while `/proc/<pid>/status` exists
+  and is not `Z`), prints `loops_alive=<n>/12` and, under twelve, fails
+  with `LOST_LOOPS` in its line. `KAJO_LINUX_DROP_LOOPS=<n>` kills n loops
+  5 s after the shards start: that failure path by hand.
+- **The size** (cefea4f): `scripts/linux.sh` passes `-e KAJO_TEST_SIZE=`
+  and `-e KAJO_LINUX_DROP_LOOPS=` into each container when the caller set
+  them, and nothing else of the environment; the test pieces print
+  `test_size=<value|unset>`; the comment in `linux-inside.sh` says so.
+- **The checks without Docker** (cefea4f, `scripts/check-tier-test.sh`,
+  219 checks): the three tiers' pieces with `stop`; a stand-in `docker`
+  first on PATH that records each `run`'s arguments, so `KAJO_TEST_SIZE=full`
+  and `KAJO_LINUX_DROP_LOOPS=3` reach it and an empty caller passes no
+  `-e`; the script's text for the loops line and its failure, the size in
+  the line, and the stop piece with no line naming the token but its drops.
+- **Not built**: anything under the core directories (`git diff --name-only
+  4bd7e17 HEAD` names none) or in `Sources/KajoDev`.
+
+### The runs
+
+- **Linux, starting commit** (`part3/stop-start.txt`): the `stop` piece
+  against 4bd7e17's `kajo` (built from a `git archive`; the copy and its
+  build, 107 MB, are removed, `sizes-removed.txt`): `cases=0/4`, every case
+  `rc=alive` 30.0 to 30.1 s after its signal, the socket file left. The
+  first form of the piece bounded its wait by a count of polls and read 36
+  s (`part3/stop-start-countbound.txt`); it is bounded by the clock since.
+  The fix removed is this run: `main.swift` at 4bd7e17 is the head's
+  without the fix (`git diff 4bd7e17 HEAD -- Sources/kajo/main.swift`).
+- **Linux, head** (`work/linux-head-1/linux.txt` by hand, and the tier's
+  `check/linux.txt`): `linux-piece stop rc=0 s=0 cases=4/4 bound=30s
+  max_ms=2 unix-TERM:0 unix-INT:0 tcp-TERM:0 tcp-INT:0`, the socket file
+  removed in both Unix cases (`stop.txt`).
+- **Mac** (`work/mac/`): the new test passes on 4bd7e17 with the test file
+  added (`start-plain-1.txt`, SIGTERM and SIGINT `status=0 ms=2
+  socket_left=false`) and on the head (`head-plain-1.txt`, the same). Under
+  ThreadSanitizer beside twelve busy loops (`tsan-load.txt`, 12 of 12 alive
+  at the end): passed, the exit 2.2 s after the signal; the target's
+  stderr lines there are the sanitizer's own `Invalid dyld module map`
+  warnings (`tsan-stderr.txt`), no report.
+- **The loops** (`part4/`): `vm-tests-load` on the head
+  (`load/linux.txt`): `rc=0 s=305 tests=510 ... findings_skipped=2 ...
+  test_size=unset loops_alive=12/12`; with `KAJO_LINUX_DROP_LOOPS=3`
+  (`drop/linux.txt`): `rc=1 s=338 ... failed_tests=0 ... loops_alive=9/12
+  LOST_LOOPS`, the gate's line `linux: FAILED vm-tests-load=338s:1`.
+- **The size** (`part4/full/linux.txt`): `KAJO_TEST_SIZE=full just linux
+  vm-tests`: `rc=0 s=328 tests=510 ... findings_skipped=2 ...
+  test_size=full`.
+- **Broken variants** (`broken/ctt-*.txt`, `scripts/broken-ctt.sh`, each in
+  a `git clone --local` with the scripts copied in): the loops count left
+  out, the failure removed, the `-e` arguments removed, and every `KAJO_`
+  variable passed: `check-tier-test` exits 1 in each, with the check named.
+- **The tier** (`check/gates.log`, cefea4f): `check-tier done swift
+  failed=0 3680s`; check-tier-test 31 s (baseline 31), clean-build 20 (20),
+  swift-test 315 (315), tsan-load 2681 (2821), kernel-test 131 (132), linux
+  97 (149; the build was warm), apps 131 (129), new-check 274 (276); the
+  baseline is `~/kajo-scratch/delay-row/check/gates.log`, whose tier also
+  ran `matrix-mac`. The compiler shard has 180 tests (179). 0 sanitizer
+  reports. The new test's reported time is 54.9 s plain and 437.4 s in
+  `tsan-load`, which is Swift Testing's wait for the pool; its body's waits
+  printed 7.9 and 8.7 s to the token line and 2.2 s to the exit. The
+  margins table (`check/margins.md`) has no THIN row; against the
+  baseline's the largest move up is `marking.oldheapUnderConcurrentMarking`
+  0.35 to 0.45 and `main.turnOverrunCpu` 0.29 to 0.45 (plain, 0.091 of 0.2
+  ms), and `protocol.evaluate.aSessionsProjectRebuildsTheImageItEdited`
+  fell from 0.84 to 0.43.
+
+### The bar
+
+Not met, or met in part:
+
+2. On the Mac the new test covers the Unix socket only, both signals, on
+   both commits; TCP on the Mac is not run (see above). Not verified.
+
+Met:
+
+1. Linux, Unix socket and TCP, SIGTERM and SIGINT: status 0 in 2 ms on
+   cefea4f, alive after 30 s on 4bd7e17 (`check/linux.txt`,
+   `part3/stop-start.txt`).
+3. The orderly stop: status 0 comes only from the `exit(0)` after
+   `target.close()`, and the close's `server.stop()` removes the socket
+   file, which is gone in every Unix case; the trace build showed `close
+   begins` and `close returned` (`part1/kprobe-variants.txt`). No case
+   printed a `closed with ... signals undelivered` line.
+4. `loops_alive=12/12` and `loops_alive=9/12 LOST_LOOPS` with `rc=1`.
+5. `test_size=full` in the piece's line; the comment is true.
+6. The token: the grep finds the brief, the prompt and the probe script's
+   drops only.
+7. No core file changes. The Mac's `kajo` changes by the fix's line; the
+   Mac test passed before and after.
+8. The Linux gate's other numbers: `kernels=12`, `tests=271 passed=271
+   verify=all`, `findings_skipped=2` in both VM pieces.
+9. The tier passed in one log, `check-tier-test` first, `leftover=0` on
+   every gate, `docker ps -a --filter name=kajo-linux` empty.
+
+### Starting positions
+
+1. Wrong: the source fires for an ignored signal on Linux; the sources'
+   lifetime was the fault.
+2. Right that the fix is small and in `main.swift` only; wrong in its
+   candidates (none of the mask or handler forms was needed) and it is not
+   Linux only: the same line was latent on the Mac.
+3. Right: a short piece of the Linux gate in the Swift tier, and a Mac
+   Swift test; the Mac test runs the Unix socket only.
+4. Right, with the alive test on `/proc/<pid>/status` (a zombie answers
+   `kill -0`).
+5. Half right: `-e KAJO_TEST_SIZE` reaches the container, but the VM tests
+   print no `kajo-test-size` line (only `KajoCompilerTests` reads the
+   variable, and `Tests/KajoVMTests/TestSize.swift` does not exist), so the
+   piece prints what it saw.
+
+### Open questions, as built
+
+1. One mechanism for both systems: the one line, the same on both;
+   the Mac's `kajo` changes, its test is the evidence.
+2. A loaded piece with fewer than twelve loops alive fails: yes.
+3. The stop check is a piece of the Swift tier's Linux gate: yes, and of
+   the core tier's and the weekly run's (about 1 s).
+
+### Found, not this module's
+
+- `TestSize.swift` in `KajoCompilerTests` and `AGENTS.md` name a
+  `Tests/KajoVMTests/TestSize.swift` that does not exist; no VM test reads
+  `KAJO_TEST_SIZE`.
+- The Linux `kernel-test` piece's image hash differs from run to run
+  (2ce95a67, 59109b98, e3bd1452), decision 63's stale bytes.
+- `AGENTS.md`'s Verification section and `docs/modules/linux.md` list the
+  Linux pieces without `stop`.
