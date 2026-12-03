@@ -278,12 +278,17 @@ func verdict(_ o: SeededOutcome<SeededVMResult>) -> VariantVerdict {
     return .passed
 }
 
-/// Seeds known to hold a failing one for each found variant (from the
-/// full search, part5/search-*.txt): the gate searches these only.
-/// enterZero was not found in 1...200 and has no row.
+/// Seeds known to hold a failing one for each found variant, the first
+/// failing seed and the two before it, with the VM words' points on (the
+/// search of docs/modules/seeded-points.md, search/search-all.txt): the gate
+/// searches these only. enterZero is not found in 1...200 (its fault needs
+/// a store buffer) and has no row. stopReleasedAsParked is not found in the
+/// rule's 200 with the VM words' points on; its seeds come from a wider
+/// search by hand (search/wide-stopReleasedAsParked.txt, first at 1571).
 let variantGateSeeds: [SeededVariant: [UInt64]] = [
-    .stopReleasedAsParked: [45, 46, 47], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
-    .youngDeletionBarrier: [2, 3, 4], .hazardRule: [68, 69, 70],
+    .stopReleasedAsParked: [1569, 1570, 1571], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
+    .youngDeletionBarrier: [8, 9, 10], .hazardRule: [53, 54, 55],
+    .secondHandshake: [8, 9, 10], .handshakeStackScan: [1, 2, 3],
 ]
 
 @Suite struct SeededVariantTests {
@@ -337,7 +342,10 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
         var first: (UInt64, SeededOutcome<SeededVMResult>)? = nil
         var others: [String] = []
         var searched: UInt64 = 0
-        for seed in 1...variantBudget {
+        // A wider search by hand, outside the rule's budget
+        // (KAJO_SEEDED_BUDGET; docs/modules/seeded-points.md, part 4).
+        let budget = UInt64(ProcessInfo.processInfo.environment["KAJO_SEEDED_BUDGET"] ?? "") ?? variantBudget
+        for seed in 1...budget {
             searched = seed
             let o = v.run(seed: seed, broken: true)
             switch verdict(o) {

@@ -73,9 +73,10 @@ func smallestVM(seed: UInt64, options: SeededOptions = SeededOptions()) -> Seede
 /// configurations, as a seeded run: the answer against the model, and the
 /// checks the VM keeps (the stop and schedule verifiers, the heap's).
 func seededRandom(program: UInt64, _ config: RandomConfig, schedule: UInt64,
-                  atomicPoints: Bool = true) -> SeededOutcome<SeededVMResult> {
+                  atomicPoints: Bool = true, vmWordPoints: Bool = true) -> SeededOutcome<SeededVMResult> {
     var o = SeededOptions()
     o.atomicPoints = atomicPoints
+    o.vmWordPoints = vmWordPoints
     return Seeded.run(seed: schedule, options: o) { () -> SeededVMResult in
         var r = SeededVMResult()
         let p = randomProgram(program)
@@ -149,20 +150,21 @@ let seededSchedules = UInt64(ProcessInfo.processInfo.environment["KAJO_SEEDED_SC
     }
 
     /// Part 4's cost: one random program under each listed configuration,
-    /// with and without the atomic points; steps and seconds a run.
+    /// with no atomic points, with the heap words' only, and with the VM
+    /// words' too (docs/modules/seeded-points.md); steps and seconds a run.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_COST"] != nil))
     func theCostOfARandomProgram() {
         for config in [RandomConfig.oneWorker, .eightWorkers, .backgroundCollection, .markingAlwaysOn, .relocateEveryLiveBlock] {
-            for atomic in [false, true] {
+            for (atomic, words) in [(false, false), (true, false), (true, true)] {
                 let t0 = Date()
                 var steps: UInt64 = 0, failed = 0
                 for program in UInt64(1)...5 {
-                    let o = seededRandom(program: program, config, schedule: 1, atomicPoints: atomic)
+                    let o = seededRandom(program: program, config, schedule: 1, atomicPoints: atomic, vmWordPoints: words)
                     steps += o.steps
                     if o.failure != nil || o.value?.ok != true { failed += 1; print(o.failure ?? "\(o.value?.failures ?? [])") }
                 }
                 let dt = Date().timeIntervalSince(t0)
-                print("seeded cost config=\(config) atomicPoints=\(atomic) programs=5 steps-per-run=\(steps / 5)"
+                print("seeded cost config=\(config) atomicPoints=\(atomic) vmWordPoints=\(words) programs=5 steps-per-run=\(steps / 5)"
                       + " s-per-run=\(String(format: "%.3f", dt / 5)) steps-per-s=\(Int(Double(steps) / dt)) failed=\(failed)")
             }
         }
