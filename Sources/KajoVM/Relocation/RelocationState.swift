@@ -147,10 +147,10 @@ struct RelocationCounters: Sendable {
     let workerCount: Int
     /// The global epoch E: incremented (seq_cst) when a block is evacuated.
     /// The VM's (module 7's young collections share it).
-    let epoch: UnsafeMutablePointer<Atomic<UInt64>>
+    let epoch: UnsafeMutablePointer<VMWord<UInt64>>
     /// Hazard slots held in every worker (amendment 16): the relocator
     /// scans the slots only when one is held. The VM's.
-    let hazardsHeld: UnsafeMutablePointer<Atomic<Int>>
+    let hazardsHeld: UnsafeMutablePointer<VMWord<Int>>
     let state: UnsafeMutablePointer<RelocatorState>
     /// Test hook: called by `enterVM` between its load of the epoch and its
     /// store of it (where a worker's own loads may overtake that store).

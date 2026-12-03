@@ -64,7 +64,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             doneCond: makeCond(), externalHead: lined(Atomic<UInt>(0)), pending: lined(PendingState()),
             pendingSlots: pendingSlots, pendingNext: pendingNext, pendingBuilding: pendingBuilding, pendingLock: makeMutex(), hostLock: makeMutex(),
             workerShared: shared, errors: LockedState.make(ErrorLog()), counters: counters,
-            finalization: lined(FinalizationState()), epoch: lined(Atomic<UInt64>(1)), hazardsHeld: lined(Atomic<Int>(0)),
+            finalization: lined(FinalizationState()), epoch: lined(VMWord<UInt64>(1)), hazardsHeld: lined(VMWord<Int>(0)),
             enterWindow: lined(EnterWindowHook()), saveHold: lined(Atomic<Bool>(false)), slowPolls: lined(Atomic<Int>(0)),
             savedImages: SavedImages(), intern: lined(InternState()), internLock: makeMutex(), life: life))
         let seed = config.perturb?.seed ?? 0x9E37_79B9_7F4A_7C15

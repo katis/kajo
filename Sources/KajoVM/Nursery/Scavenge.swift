@@ -375,7 +375,7 @@ func participateInScavenge(_ vm: VMPointer, _ w: WorkerPointer) {
     let dropCarried: Bool
     let forgetPromoted: Bool
     let formats: UnsafeMutablePointer<UInt64>
-    let rem: UnsafeMutablePointer<Atomic<UInt32>>
+    let rem: UnsafeMutablePointer<VMWord<UInt32>>
     let nilRaw: UInt64
     let rememberYoung: Bool
     var w: ScavengeWorker

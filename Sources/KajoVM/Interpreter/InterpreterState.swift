@@ -119,7 +119,7 @@ struct CacheEntry {
     /// Set by whoever wants this interpreter to stop at its next poll.
     /// Module 3 wires it to the safepoint protocol; here a test switch that
     /// makes every poll collect.
-    let safepointFlag: UnsafeMutablePointer<Atomic<UInt32>>
+    let safepointFlag: UnsafeMutablePointer<VMWord<UInt32>>
     /// One byte the loop does not know: pointing pc at it leaves the loop.
     let leaveCode: UnsafeMutablePointer<UInt8>
     let collectAtEveryAllocation: Bool

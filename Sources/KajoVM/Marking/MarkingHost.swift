@@ -28,8 +28,8 @@ extension MarkingShared {
                                               flag: vm.pointee.flag, pollEvery: vm.pointee.config.pollEvery,
                                               seed: (vm.pointee.config.perturb?.seed ?? 0x5EED) &* 0x9E37_79B9 | 1)
         let nurseries = unsafe vm.pointee.nursery.unsafelyUnwrapped.pointee.count
-        let rootScans = UnsafeMutablePointer<Atomic<UInt8>>.allocate(capacity: Swift.max(1, nurseries))
-        for k in 0..<Swift.max(1, nurseries) { unsafe (rootScans + k).initialize(to: Atomic(0)) }
+        let rootScans = UnsafeMutablePointer<VMWord<UInt8>>.allocate(capacity: Swift.max(1, nurseries))
+        for k in 0..<Swift.max(1, nurseries) { unsafe (rootScans + k).initialize(to: VMWord(0)) }
         let ranges = UnsafeMutablePointer<UInt64>.allocate(capacity: 4 * Swift.max(1, nurseries))
         unsafe ranges.initialize(repeating: 0, count: 4 * Swift.max(1, nurseries))
         let stats = UnsafeMutablePointer<Atomic<UInt64>>.allocate(capacity: RootScanStat.count)

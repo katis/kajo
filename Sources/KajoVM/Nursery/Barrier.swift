@@ -21,7 +21,7 @@ func storeWithBarrier(_ s: StatePointer, _ om: ObjectMemory, _ o: Oop, _ i: Int,
 /// The same with the flag line in hand (the interpreter keeps it in a
 /// register for its polls).
 @_transparent
-func storeWithBarrier(_ s: StatePointer, _ flag: UnsafeMutablePointer<Atomic<UInt32>>, _ om: ObjectMemory, _ o: Oop,
+func storeWithBarrier(_ s: StatePointer, _ flag: UnsafeMutablePointer<VMWord<UInt32>>, _ om: ObjectMemory, _ o: Oop,
                       _ i: Int, _ v: Oop, _ site: BarrierSite) {
     if unsafe barrierWord(flag).pointee.load(ordering: .relaxed) != 0 {
         unsafe storeWithBarriers(s, o.raw, i, v.raw, site.rawValue)

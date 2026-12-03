@@ -743,13 +743,13 @@ struct MarkingLog {
     let thread: UnsafeMutablePointer<MarkerThread>
     let machThread: UnsafeMutablePointer<Atomic<UInt32>>
     /// The VM-wide barrier word (module 3's flag line, word 2).
-    let barrier: UnsafeMutablePointer<Atomic<UInt32>>
+    let barrier: UnsafeMutablePointer<VMWord<UInt32>>
     /// The final mark on the devices: each nursery's young-root scan for
     /// the current cycle (`RootScanState`), the ranges the initial mark
     /// recorded for it (four words: eden start and top, survivor-from start
     /// and top), and the scans' counters (`RootScanStat`), all read and
     /// written outside stops. `rootScanCount` nurseries (0 without module 7).
-    let rootScans: UnsafeMutablePointer<Atomic<UInt8>>
+    let rootScans: UnsafeMutablePointer<VMWord<UInt8>>
     let rootScanRanges: UnsafeMutablePointer<UInt64>
     let rootScanCount: Int
     let rootScanStats: UnsafeMutablePointer<Atomic<UInt64>>
@@ -788,7 +788,7 @@ extension UnsafeMutablePointer where Pointee == MarkingShared {
 /// review, finding 4); module 7 adds and subtracts 2. The stop verifier
 /// checks both halves at every stop (`verifyBarrierWordLocked`).
 @_transparent
-func barrierWord(_ flag: UnsafeMutablePointer<Atomic<UInt32>>) -> UnsafeMutablePointer<Atomic<UInt32>> {
+func barrierWord(_ flag: UnsafeMutablePointer<VMWord<UInt32>>) -> UnsafeMutablePointer<VMWord<UInt32>> {
     unsafe flag + barrierWordIndex
 }
 
@@ -817,14 +817,14 @@ func markingBarrierOff(_ mk: MarkingPointer) {
 
 /// The flag line: the safepoint flag (word 0) and the barrier word (word
 /// 2), in one 128-byte line both are read from.
-func makeFlagLine() -> UnsafeMutablePointer<Atomic<UInt32>> {
+func makeFlagLine() -> UnsafeMutablePointer<VMWord<UInt32>> {
     let raw = UnsafeMutableRawPointer.allocate(byteCount: 128, alignment: 128)
-    let p = unsafe raw.bindMemory(to: Atomic<UInt32>.self, capacity: 32)
-    for i in 0..<32 { unsafe (p + i).initialize(to: Atomic(0)) }
+    let p = unsafe raw.bindMemory(to: VMWord<UInt32>.self, capacity: 32)
+    for i in 0..<32 { unsafe (p + i).initialize(to: VMWord(0)) }
     return unsafe p
 }
 
-func freeFlagLine(_ p: UnsafeMutablePointer<Atomic<UInt32>>) {
+func freeFlagLine(_ p: UnsafeMutablePointer<VMWord<UInt32>>) {
     unsafe p.deinitialize(count: 32)
     unsafe UnsafeMutableRawPointer(p).deallocate()
 }

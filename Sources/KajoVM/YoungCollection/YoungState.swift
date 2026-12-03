@@ -350,8 +350,8 @@ struct YoungSampler {
     let roundSerial: UnsafeMutablePointer<Atomic<UInt64>>
     /// Per nursery, read by any thread: a collection runs (the deletion
     /// barrier, resumers), H1 started, T1 started, its sequence number.
-    let collecting: UnsafeMutablePointer<Atomic<Bool>>
-    let afterH1: UnsafeMutablePointer<Atomic<Bool>>
+    let collecting: UnsafeMutablePointer<VMWord<Bool>>
+    let afterH1: UnsafeMutablePointer<VMWord<Bool>>
     let afterT1: UnsafeMutablePointer<Atomic<Bool>>
     let done: UnsafeMutablePointer<Atomic<Bool>>
     let seq: UnsafeMutablePointer<Atomic<UInt64>>
@@ -359,7 +359,7 @@ struct YoungSampler {
     let ranges: UnsafeMutablePointer<Atomic<UInt64>>
     /// Process scan words, nursery-major: `seq` when the record's stack was
     /// scanned for that collection, `seq | scanningBit` while it is.
-    let scanWords: UnsafeMutablePointer<Atomic<UInt64>>
+    let scanWords: UnsafeMutablePointer<VMWord<UInt64>>
     let scanWordsBytes: Int
     let recordCapacity: Int
     /// Per nursery: the record of the collection in flight (the opener
@@ -410,7 +410,7 @@ extension UnsafeMutablePointer where Pointee == YoungShared {
     @inline(__always)
     func range(_ k: Int) -> UnsafeMutablePointer<Atomic<UInt64>> { unsafe pointee.ranges + k &* 4 }
     @inline(__always)
-    func scanWord(_ k: Int, _ record: Int) -> UnsafeMutablePointer<Atomic<UInt64>> {
+    func scanWord(_ k: Int, _ record: Int) -> UnsafeMutablePointer<VMWord<UInt64>> {
         unsafe pointee.scanWords + (k &* pointee.recordCapacity &+ record)
     }
     @inline(__always)

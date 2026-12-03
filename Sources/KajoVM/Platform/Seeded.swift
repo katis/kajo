@@ -32,7 +32,7 @@ import Darwin
 /// What a thread was doing at a step.
 enum SeededPoint: UInt8, CustomStringConvertible {
     case start, lock, unlock, tryLock, wait, timedWait, signal, broadcast, create, join, end, sleep, yield,
-         atomic, relock
+         atomic, relock, word
     var description: String {
         switch self {
         case .start: "start"
@@ -50,6 +50,7 @@ enum SeededPoint: UInt8, CustomStringConvertible {
         case .yield: "yield"
         case .atomic: "atomic"
         case .relock: "relock"
+        case .word: "word"
         }
     }
 }
@@ -87,8 +88,12 @@ struct SeededOptions: Sendable {
     var stackBytes: Int = 16 << 20
     /// Steps kept for the report.
     var ringSize: Int = 64
-    /// The non-relaxed atomics on heap words are points (part 4).
+    /// The non-relaxed atomics on heap words are points (part 4); off, the
+    /// VM words' points are off too.
     var atomicPoints: Bool = true
+    /// The taken VM words' non-relaxed operations, compare-exchanges and
+    /// exchanges are points (docs/modules/seeded-points.md, `VMWords.swift`).
+    var vmWordPoints: Bool = true
 }
 
 /// The end of one seeded run.
@@ -519,6 +524,19 @@ enum Seeded {
         guard s.options.atomicPoints else { return }
         s.lock()
         s.point(me, .atomic, file, line)
+        s.unlock()
+    }
+
+    /// A non-relaxed operation, a compare-exchange or an exchange on a taken
+    /// VM word (VMWords.swift): a point of kind `word` when the run has
+    /// both `atomicPoints` and `vmWordPoints` on.
+    @inline(never)
+    static func wordPoint(_ file: StaticString, _ line: UInt) {
+        guard let me = SeededThread.current() else { return }
+        let s = unsafe me.sched
+        guard s.options.atomicPoints && s.options.vmWordPoints else { return }
+        s.lock()
+        s.point(me, .word, file, line)
         s.unlock()
     }
 

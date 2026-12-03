@@ -52,7 +52,7 @@ enum RootScanStat {
 
 extension UnsafeMutablePointer where Pointee == MarkingShared {
     @inline(__always)
-    func rootScan(_ k: Int) -> UnsafeMutablePointer<Atomic<UInt8>> { unsafe pointee.rootScans + k }
+    func rootScan(_ k: Int) -> UnsafeMutablePointer<VMWord<UInt8>> { unsafe pointee.rootScans + k }
 
     @inline(__always)
     func rootScanStat(_ i: Int) -> UnsafeMutablePointer<Atomic<UInt64>> { unsafe pointee.rootScanStats + i }

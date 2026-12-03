@@ -48,7 +48,7 @@ extension YoungShared {
             collectorIndex: workers + 1, hs: hs, roundSerial: lined(Atomic<UInt64>(0)), collecting: atoms(count, false), afterH1: atoms(count, false),
             afterT1: atoms(count, false), done: atoms(count, true), seq: atoms(count, UInt64(0)),
             ranges: atoms(count * 4, UInt64(0)),
-            scanWords: scanRaw.bindMemory(to: Atomic<UInt64>.self, capacity: count * records), scanWordsBytes: scanBytes,
+            scanWords: scanRaw.bindMemory(to: VMWord<UInt64>.self, capacity: count * records), scanWordsBytes: scanBytes,
             recordCapacity: records, inFlight: inFlight, work: work, counters: counters, queue: lined(RawArray<Int>()),
             collectorCond: makeCond(), thread: lined(YoungThread()), collectorWorker: collector,
             shutdown: lined(Atomic<Bool>(false)), collectorWaits: lined(Atomic<UInt64>(0)),
@@ -87,7 +87,7 @@ extension YoungShared {
         }
         unsafe s.work.deallocate()
         unsafe s.counters.deallocate()
-        for unsafe p in unsafe [s.collecting, s.afterH1, s.afterT1, s.done] { unsafe p.deinitialize(count: s.count); unsafe p.deallocate() }
+        for unsafe p in unsafe [UnsafeMutableRawPointer(s.collecting), UnsafeMutableRawPointer(s.afterH1), UnsafeMutableRawPointer(s.afterT1), UnsafeMutableRawPointer(s.done)] { unsafe p.deallocate() }
         unsafe s.seq.deinitialize(count: s.count)
         unsafe s.seq.deallocate()
         unsafe s.ranges.deinitialize(count: s.count * 4)

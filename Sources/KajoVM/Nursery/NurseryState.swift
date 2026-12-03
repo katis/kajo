@@ -328,7 +328,7 @@ struct ScavengeTotals: Sendable {
     /// nursery n. Bit 16 + n (module 7, amendment 9): kept for nursery n's
     /// next collection, set only during n's collection and folded into
     /// bit n at its end.
-    let rem: UnsafeMutablePointer<Atomic<UInt32>>
+    let rem: UnsafeMutablePointer<VMWord<UInt32>>
     let remBytes: Int
     let phase: UnsafeMutablePointer<ScavengePhase>
     // Parallel-phase atomics, each in its own line.
@@ -397,7 +397,7 @@ extension UnsafeMutablePointer where Pointee == NurseryShared {
     @inline(__always)
     func survivors(_ k: Int) -> UnsafeMutablePointer<NurserySurvivors> { unsafe pointee.surv[k] }
     @inline(__always)
-    func remMarker(_ o: UInt64) -> UnsafeMutablePointer<Atomic<UInt32>> {
+    func remMarker(_ o: UInt64) -> UnsafeMutablePointer<VMWord<UInt32>> {
         unsafe pointee.rem + Int(truncatingIfNeeded: o &>> 4)
     }
     /// Owner `i`'s remembered buffer for nursery `n`.
@@ -472,7 +472,7 @@ extension NurseryShared {
         let remRaw: UnsafeMutableRawPointer
         do { unsafe remRaw = try unsafe VirtualMemory.reserve(remBytes) } catch { preconditionFailure("nursery: \(error)") }
         // Zero-filled pages: every remembered word starts as Atomic(0).
-        let rem = unsafe remRaw.bindMemory(to: Atomic<UInt32>.self, capacity: Int(om.entryCapacity))
+        let rem = unsafe remRaw.bindMemory(to: VMWord<UInt32>.self, capacity: Int(om.entryCapacity))
         let storage = unsafe UnsafeMutablePointer<UInt64>.allocate(capacity: PacketPool.words * PacketPool.capacity)
         let length = unsafe UnsafeMutablePointer<Int>.allocate(capacity: PacketPool.capacity)
         unsafe length.initialize(repeating: 0, count: PacketPool.capacity)

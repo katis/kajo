@@ -16,7 +16,7 @@ import Synchronization
     let workerCount: Int
 
     // Safepoints: the flag every poll reads, the state, its mutex and cond.
-    let flag: UnsafeMutablePointer<Atomic<UInt32>>
+    let flag: UnsafeMutablePointer<VMWord<UInt32>>
     let safepoint: UnsafeMutablePointer<SafepointState>
     let safepointLock: PlatformMutex
     let safepointCond: PlatformCondition
@@ -70,8 +70,8 @@ import Synchronization
     /// memory waits for every participant to pass a safepoint), the count
     /// of hazard slots held in every worker, and the tests' enter-window
     /// hook. Each in its own line.
-    let epoch: UnsafeMutablePointer<Atomic<UInt64>>
-    let hazardsHeld: UnsafeMutablePointer<Atomic<Int>>
+    let epoch: UnsafeMutablePointer<VMWord<UInt64>>
+    let hazardsHeld: UnsafeMutablePointer<VMWord<Int>>
     let enterWindow: UnsafeMutablePointer<EnterWindowHook>
     /// Epoch words are kept (relocation or young collection without
     /// stopping the world is installed). Set before any thread starts.
@@ -145,9 +145,9 @@ struct WorkerShared: ~Copyable {
     /// pointer of, 0 when free) and the epoch word (the global epoch as
     /// this worker last saw it at a point where it held no body pointer;
     /// 0 while entering the VM; `quiescentEpoch` outside it).
-    let hazard0 = Atomic<UInt64>(0)
-    let hazard1 = Atomic<UInt64>(0)
-    let epoch = Atomic<UInt64>(quiescentEpoch)
+    let hazard0 = VMWord<UInt64>(0)
+    let hazard1 = VMWord<UInt64>(0)
+    let epoch = VMWord<UInt64>(quiescentEpoch)
 }
 
 /// Guarded by the safepoint mutex.

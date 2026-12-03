@@ -395,7 +395,7 @@ func storeRefused(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMut
 /// answer is false. `r.pc` is past the fused opcode (the jump's offset is
 /// at 1 and 2).
 @_transparent
-func compareAndJump(_ s: StatePointer, _ flag: UnsafeMutablePointer<Atomic<UInt32>>, _ r: Regs, _ answer: Bool) -> Regs {
+func compareAndJump(_ s: StatePointer, _ flag: UnsafeMutablePointer<VMWord<UInt32>>, _ r: Regs, _ answer: Bool) -> Regs {
     var r = r
     let off = unsafe OperandDecoding.jumpOffset(r.pc[1], r.pc[2])
     unsafe r.sp -= 2
@@ -412,7 +412,7 @@ func compareAndJump(_ s: StatePointer, _ flag: UnsafeMutablePointer<Atomic<UInt3
 /// The poll at a backward jump: count down; due when the budget check is
 /// or a stop is requested.
 @_transparent
-func pollDue(_ s: StatePointer, _ flag: UnsafeMutablePointer<Atomic<UInt32>>) -> Bool {
+func pollDue(_ s: StatePointer, _ flag: UnsafeMutablePointer<VMWord<UInt32>>) -> Bool {
     unsafe s.pointee.countdown &-= 1
     return unsafe s.pointee.countdown == 0 || flag.pointee.load(ordering: .relaxed) != 0
 }
