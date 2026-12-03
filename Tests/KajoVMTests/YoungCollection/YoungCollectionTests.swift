@@ -256,6 +256,13 @@ private func carried(_ carry: Bool) throws -> (UInt64, Int64?) {
     rt.runOn(2)
     #expect(rt.header(rt.global(9)).nurseryIndex == 2)
     rt.vm.collectYoung(worker: 0)            // nursery 0's eden half goes to the collector thread
+    // The verifier runs once after each drain of the collector's queue, not
+    // once per collection. The second collection is opened only after the
+    // first one's verifier run: opened at once, it can be queued before the
+    // collector thread takes the mutex again, both run in one drain, and
+    // the wait for two runs below never holds (decision 71: 85 of 2000
+    // rounds on Linux and 1 of 2000 on the Mac, beside twelve busy loops).
+    #expect(eventually(120) { rt.vm.youngCounters.verifierRuns >= 1 })
     rt.vm.collectYoung(worker: 0)            // and the other half
     #expect(rt.verifierFailures == 0)
     let yc = rt.vm.youngCounters
