@@ -727,13 +727,23 @@ unchanged.
 | `hazardRule` | relocation (hazards) | one thread holds the hazard across the whole pass | 70 | 33637 | 3fa419581413c5fb | 10/10 | 200 pass |
 
 Five of six found, from five protocols (the bar asks three from three).
+(Since the seeded points, 2026-12-03: with the VM words' points on, the
+gate's seeds are those of `docs/modules/seeded-points.md`'s table, and
+`countReleasedAsParked` is first found at seed 1571; with them off
+(`vmWordPoints`) this table's seeds, steps and hashes come out exactly.)
 `enterZero` is not found, as the rule expected: its fault needs the
 entering worker's load of a body offset to come between `enterVM`'s load
 of the epoch and its store of it, and that window holds no scheduling
 point (two plain atomics on the VM's epoch words, which are not heap
 words); the seeded scenario can only load the offset after `enterVM`
 returns, when the epoch is published. It needs a point there, or the
-processor's reordering (limit 11), and neither is built. The checks that
+processor's reordering (limit 11), and neither is built. (Corrected by
+the seeded points, 2026-12-03, `docs/modules/seeded-points.md`: a point
+there is not enough. The relocation model under sequential consistency
+finds no violation without the 0; the fault is store buffering, the
+worker's store of E still in its buffer while it loads an offset, and no
+schedule of one thread at a time shows it. With points on the epoch words
+it is still not found in 200 seeds.) The checks that
 failed: the stop verifier ("a parked worker left its park while the
 stop's work ran", 1), the schedule verifier (1), nine names answered by
 two Symbols, the young verifier, the lost store (`a`'s slot not 99
@@ -878,13 +888,23 @@ it):
 - `atomic`: every non-relaxed operation and every compare-exchange on a
   heap word through `atomicWord` and `atomicByte` (the post-store check's
   store and reload, the relocator's CAS and switch, the young collector's
-  claim, the hazard acquire, the mark map's seq_cst operations).
+  claim, the hazard acquire, the mark map's seq_cst operations);
+- `word` (since the seeded points, 2026-12-03,
+  `docs/modules/seeded-points.md`): every non-relaxed operation, every
+  compare-exchange and every exchange on the ten VM words declared
+  `VMWord` (`Workers/VMWords.swift`): the epoch E and the workers' epoch
+  words, the hazard slots and `hazardsHeld`, the young `collecting` and
+  `afterH1` flags and scan words, the flag line with its barrier word, the
+  remembered words, the marker's root-scan states. `vmWordPoints` off
+  turns them off, `atomicPoints` off turns off both kinds.
 
-Not points: relaxed loads and stores of heap words; every `Atomic` that is
-not a heap word (the attention and safepoint words, the epoch words, the
-young rounds' words, the counters); the `Synchronization.Mutex`es and
-`NSLock`s; clock reads (they advance the virtual clock); instructions,
-sends and polls between hooks.
+Not points: relaxed loads and stores of heap words and of VM words; every
+other `Atomic` that is not a heap word (the attention word, `externalHead`,
+the young `done` flags and round serial, the parallel scavenge's counts,
+the marking phase, the counters; `SeededRuleTests`'
+`CoreWordRuleTests` names each with its reason); the
+`Synchronization.Mutex`es and `NSLock`s; clock reads (they advance the
+virtual clock); instructions, sends and polls between hooks.
 
 ### The limits
 
@@ -892,8 +912,10 @@ sends and polls between hooks.
   grain of the points only. A fault that needs the processor to reorder
   two memory operations (the young-collection model's relaxed store
   overtaken by a later seq_cst load) cannot appear; neither can a
-  preemption between two instructions with no point between them
-  (`enterZero`'s window, part 5). The models stay the instrument for both.
+  preemption between two instructions with no point between them. The
+  models stay the instrument for both. (`enterZero`, named here first as
+  the second case, is the first: store buffering, as the seeded points
+  showed with the relocation model under sequential consistency.)
 - The schedule is a random walk over runnable threads at points; it
   explores, it does not enumerate. A fault that needs a long run of one
   thread's steps without another's is found with a probability that falls
@@ -1003,6 +1025,8 @@ change to `scripts/seeded.sh` owes `check-tier-test`.
 10. A deadlock is a report: right (with each thread's wait and who holds
     the mutex).
 11. It finds only what its points allow: right; `enterZero` is the case.
+    (Corrected by the seeded points: `enterZero` needs store buffering,
+    which no point gives.)
 
 ### Deviations
 

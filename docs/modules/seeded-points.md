@@ -297,3 +297,148 @@ searched as part 5's candidates, each found one searched again with
 quiescentWakeZero and arrayCopyOrdering not searched (store buffering). The
 default build's code sections are compared before any search. The gate's
 bound: under 436 s.
+
+### Part 2: the seam, the default build identical
+
+`Sources/KajoVM/Workers/VMWords.swift` (new): in the default build
+`typealias VMWord<Value: AtomicRepresentable> = Atomic<Value>`, nothing
+else; in the seeded build `VMWord` is `SeededVMWord`, a non-copyable
+struct holding one `Atomic` (the same size), whose `load`, `store`,
+`exchange`, both `compareExchange`s, `wrappingAdd`, `wrappingSubtract`,
+`bitwiseOr` and `bitwiseAnd` (declared per type, as `Atomic`'s are) make a
+point of kind `word` (`Seeded.wordPoint`) before every non-relaxed
+operation, every compare-exchange and every exchange, and run seq_cst.
+The ten taken words' declarations, and the pointers and parameters that
+carry them (the flag line through `InterpreterState.safepointFlag`,
+`pollDue`, `compareAndJump`, `storeWithBarrier`, `Worker`, `barrierWord`,
+`makeFlagLine`; `remMarker`, `scanWord`, `rootScan`), say `VMWord` where
+they said `Atomic`, each edit on its own line: 33 lines, and one more
+below, in 14 core files (34 in all, `git diff --numstat 2252ae3 59767bd`),
+every file's line count unchanged. The one more changed shape: the young
+flags' teardown in `YoungHost.uninstall` freed the four flag arrays
+through one array of typed pointers, which in the seeded build mixes two
+types; it frees them through raw pointers now (`Atomic<Bool>` has nothing
+to deinitialize). `YoungHost.swift`'s private `atoms` makes `collecting`
+and `afterH1` in the seeded build through an overload in `VMWords.swift`
+chosen by the field's type. In `Platform/Seeded.swift` (seeded only):
+`SeededPoint.word` (appended, so the other kinds keep their numbers in
+the hash), `SeededOptions.vmWordPoints` (on; `atomicPoints` off turns off
+both kinds), `Seeded.wordPoint`, and `SeededOutcome.kinds` with
+`count(_:)`, the steps by kind.
+
+**The default build** (rule item 3, before any search;
+`scripts/text-compare.sh`, `part2/text-1.txt`): the release `kajo` built
+from `git archive` of 2252ae3 and of 59767bd (the seam's commit) in
+`work/tb/base` and `work/tb/head` (paths of the same length), PATH
+toolchain: `__TEXT,__text` 1 853 876 bytes each, equal byte for byte
+(sha256 5e9bd7c5... both). The searches started after this line was read.
+
+**The rule in a test.** `SeededRuleTests.swift` gained `CoreWordRuleTests`
+(the default build): `coreWordTable` has a row for every stored property of
+the core declared as an `Atomic` or a `VMWord` (outside `Platform/`,
+`HeapAtomics.swift` and the seam itself), `.point` or `.notPoint(reason)`;
+a declaration with no row, a taken word declared `Atomic`, a word not
+taken declared `VMWord` and a row with no declaration each fail. It reads
+120 files, 58 declarations, 16 of them `VMWord` (the ten words and the
+six fields that carry the same memory: `RelocationShared.epoch` and
+`hazardsHeld`, `Scavenger.rem`, `MarkingShared.barrier`,
+`InterpreterState.safepointFlag`, and the two hazard slots counted apart);
+"core-words files=120 declarations=58 points=16 problems=0". The planted
+test has each form (a pointer, an inline `Atomic`, a `private` one, a
+`VMWord` pointer and inline, a comment, a string, a local in a function, a
+class's field, a top-level function's local) and each kind of problem.
+`PlatformRuleTests`: rule 2 also refuses `assumingMemoryBound(to: VMWord<`
+(and `SeededVMWord<`), and the layout test checks that a `VMWord` has its
+integer's size, stride and alignment in either build.
+`scripts/seeded.sh`: the symbol check names `SeededVMWord`, and the
+suites run `SeededWordTests` too.
+
+`Tests/KajoVMTests/Seeded/SeededWordTests.swift` (seeded only): the
+smallest VM at seed 1 passes 4004 points of kind `word` and 531 of kind
+`atomic` (7752 steps); with `vmWordPoints` off 0 and 265 (3547 steps, the
+seeded scheduler's own number for that run); with `atomicPoints` off 0 and
+0 (3253 steps, its number without atomic points); seeds 1 to 3 give the same
+steps and hash twice with the word points on and with them off. These
+tests cannot fail on the starting commit, which has no such point.
+
+**Broken variant of the rule, by hand** (`broken/rule-atomic.diff`, a copy
+of a7a2cff with `WorkerShared.epoch` declared `Atomic` again): the seeded
+build compiles and silently loses the worker epoch word's points (the
+smallest VM's word points 4004 to 1999 at seed 1); `CoreWordRuleTests`
+fails with "WorkerShared.epoch: taken but declared Atomic"
+(`broken/rule-atomic-run.txt`). The test, not the compiler, keeps the list.
+
+### Parts 3 to 5: the searches
+
+Under the rule, after the code sections were compared; the strategy and
+the budget of decision 62, the scenarios of `SeededVariantTests` (no hook,
+no pause, no gate, one round). `search/search-all.txt` (59767bd's code,
+de6829c's tests; 18.2 s for all eight) with the VM words' points on, and
+`search/search-all-wordsoff.txt` (`KAJO_SEEDED_WORD_POINTS=off`, the run
+option `vmWordPoints` off for every run of the search; 19.0 s):
+
+| variant | protocol | points on: first failing seed | steps | hash | replays | rule's value, 200 seeds | points off: first failing seed (steps) |
+|---|---|--:|--:|---|--:|---|--:|
+| `enterZero` | relocation, `enterVM` | **not found** (200) | | | | 200 pass | not found (200) |
+| `countReleasedAsParked` | stops | **not found** (200); 1571 by hand | 3103 | f63cba8dc38d6963 | 10/10 | 200 pass | 47 (1744) |
+| `publishBeforeClearing` | Process scheduler | 1 | 12 575 | 6233a4b7576b7f7d | 10/10 | 200 pass | 1 (12 462) |
+| `internNoSecondLookup` | Symbol interning | 1 | 4669 | d37a48cf1cf1db60 | 10/10 | 200 pass | 1 (4433) |
+| `youngDeletionBarrier` | young rounds | 10 | 520 | a3c393389a891ecc | 10/10 | 200 pass | 4 (424) |
+| `hazardRule` | relocation, hazards | 55 | 38 341 | f06521728189331d | 10/10 | 200 pass | 70 (33 637) |
+| `secondHandshake` | young rounds, drain round | 10 | 502 | 13959838820eaf36 | 10/10 | 200 pass | 4 (414) |
+| `handshakeStackScan` | young rounds, scan words | 1 | 597 | 7852f0d862215a3b | 10/10 | 200 pass | 2 (455) |
+
+With the points off every seed, step count and hash of decision 62's
+table comes out exactly (47/1744/ec9b7273f686ca0, 1/12 462, 1/4433, 4/424,
+70/33 637/3fa419581413c5fb): nothing but the new points changed a
+schedule. At the rule's value all eight pass 200 seeds in both searches;
+no fault in unbroken code was found.
+
+**Part 3, `enterZero`.** Not found in 200 seeds with the points on the
+epoch words, as the rule expected: its fault is store buffering (part 1).
+The scenario already had no hook (decision 62's), and it is unchanged. It
+has no row in `variantGateSeeds` and is not one of the gate's found
+variants; the gate runs its 20 seeds at the rule's value, as before.
+There is no replay line to give. The brief's by-hand variant (the seam's
+epoch points left out, "the search finds nothing again") has no
+counterpart: it finds nothing with them in.
+
+**Part 4, the five again.** Four found again at new seeds;
+`countReleasedAsParked` is lost in the rule's budget. A wider search by
+hand, written down before it ran (`search/wide-rule.txt`, 05:21:04), seeds 1
+to 2000 with the points on: first failing seed 1571, 3103 steps, replayed
+ten of ten, 12.2 s (`search/wide-stopReleasedAsParked.txt`). The rule's
+verdict stays "not found in 200". A reading, not measured: its fault needs
+the stopper's second stop request to run through before a released
+worker leaves its park; the new points (the epoch words at every park and
+poll, the epoch scan over eight workers) put more points on that path,
+and under the random walk the chance of one thread's long run falls
+geometrically with its points (decision 62's limit). The gate's seeds
+(`variantGateSeeds`) are each found variant's first failing seed and the
+two before it, with the points on; `countReleasedAsParked`'s are 1569 to
+1571 from the wider search, so the gate still holds it. Replays twice
+each, the same steps and hash (`search/replays.txt`):
+`KAJO_SEEDED_REPLAY="variant=stopReleasedAsParked seed=1571 broken=1"`,
+`"variant=handshakeStackScan seed=1 broken=1"`,
+`"variant=secondHandshake seed=10 broken=1"`.
+
+**Part 5, one more variant.** `secondHandshake` and `handshakeStackScan`
+are found with the points on (seeds 10 and 1) and join the gate at three
+seeds each. Both rest on taken words (the `collecting` flags and the
+rounds; the scan words and `afterH1`). Neither needed the new points: with
+`vmWordPoints` off they are found at seeds 4 and 2. Of the candidates the
+brief named, the quiescent wake's zero is store buffering (the enterZero
+shape) and was not searched under the rule; "a young round's
+acknowledgement" is under the safepoint mutex, already points; "the
+hazard acquire's order" has no switch of its own (`hazardRule` is found).
+So more points found no variant the old points missed: starting position
+8 is wrong.
+
+**The cost** (`part4/cost-1.txt`, `SeededWordTests`): the smallest VM 3547
+steps a run with the heap words' points, 7752 with the VM words' too
+(2.2 times; half of the word points are the workers' epoch words, the
+broken variant above); the random programs 10 to 29 percent more steps
+than with the heap words' points alone (oneWorker 5525 to 6107,
+eightWorkers 8101 to 10 011, backgroundCollection 8392 to 10 334,
+markingAlwaysOn 5616 to 6331, relocateEveryLiveBlock 5030 to 6466), at most
+0.003 s a run more.
