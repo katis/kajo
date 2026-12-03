@@ -211,6 +211,10 @@ public struct ProcessUsage: Sendable {
     public var cpuNs: UInt64 = 0, pCpuNs: UInt64 = 0
     public var instr: UInt64 = 0, cycles: UInt64 = 0, pInstr: UInt64 = 0, pCycles: UInt64 = 0
     public var energyNj: UInt64 = 0, pEnergyNj: UInt64 = 0, billed: UInt64 = 0, serviced: UInt64 = 0
+    /// A strict timer for a Delay (docs/modules/strict-delay-timer.md): the
+    /// process's wake-ups from idle (ri_pkg_idle_wkups) and from interrupts
+    /// (ri_interrupt_wkups), as experiments/power read them.
+    public var idleWkups: UInt64 = 0, intWkups: UInt64 = 0
 
     public static func now() -> ProcessUsage {
         var ri = rusage_info_v6()
@@ -227,6 +231,7 @@ public struct ProcessUsage: Sendable {
         u.pInstr = ri.ri_pinstructions; u.pCycles = ri.ri_pcycles
         u.energyNj = ri.ri_energy_nj; u.pEnergyNj = ri.ri_penergy_nj
         u.billed = ri.ri_billed_energy; u.serviced = ri.ri_serviced_energy
+        u.idleWkups = ri.ri_pkg_idle_wkups; u.intWkups = ri.ri_interrupt_wkups
         return u
     }
 
@@ -240,6 +245,7 @@ public struct ProcessUsage: Sendable {
         o += " ru_instr=\(ins) ru_cycles=\(cyc) ru_p_ghz=\(ratio(pc, p)) ru_e_ghz=\(ratio(cyc &- pc, cpu &- p)) ru_ipc=\(cyc > 0 ? f2(Double(ins) / Double(cyc)) : "0")"
         o += " ru_energy_mj=\(f1(Double(energyNj &- a.energyNj) / 1e6)) ru_penergy_mj=\(f1(Double(pEnergyNj &- a.pEnergyNj) / 1e6))"
         o += " ru_billed_mj=\(f1(Double(billed &- a.billed) / 1e6)) ru_serviced_mj=\(f1(Double(serviced &- a.serviced) / 1e6))"
+        o += " ru_idle_wkups=\(idleWkups &- a.idleWkups) ru_int_wkups=\(intWkups &- a.intWkups)"
         return o
     }
 }

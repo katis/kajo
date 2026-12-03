@@ -59,7 +59,14 @@ more and at 100 ms or more of each. A row that fired no Delay reads 0 and
 and are never counted as late; a value that is not a number is UNKNOWN, in
 the column and in a note. Every row with a Delay 100 ms late or more is
 named in the notes. A late Delay is reported, never judged: it changes no
-exit status."""
+exit status.
+
+A strict timer for a Delay (docs/modules/strict-delay-timer.md): both
+delays tables end with the form the Delays' timers were armed in
+(delaytimer, "-" in rows from before it, which are grouped as their own)
+and the process's idle and interrupt wake-ups over the window
+(ru_idle_wkups, ru_int_wkups) with its energy (ru_energy_mj); the medians
+table groups by the form as well."""
 import statistics
 import sys
 from collections import defaultdict
@@ -499,29 +506,31 @@ def delays_tables(d):
     if not rows:
         return
     print("### delays (tickers: background Processes waiting on Delays in a loop)\n")
-    print("| scenario | tickers | ms | priority | burst | runs | Delays fired | Process waits | timer late mean / max ms | timer at 10 / 100 ms | Process late mean / p50 / p99 / max ms | Process at 10 / 100 ms | workers CPU ms | missed of expected | fallbacks | thermal end |")
-    print("|---|--:|--:|--:|--:|--:|---|---|---|---|---|---|---|---|--:|---|")
-    g = group(rows, ["scenario", "tickers", "tick_ms", "tick_pri", "tick_burst"])
-    for (s, n, ms, pri, b), rs in g.items():
+    print("| scenario | tickers | ms | priority | burst | runs | Delays fired | Process waits | timer late mean / max ms | timer at 10 / 100 ms | Process late mean / p50 / p99 / max ms | Process at 10 / 100 ms | workers CPU ms | missed of expected | fallbacks | thermal end | timer form | idle / interrupt wake-ups | energy mJ |")
+    print("|---|--:|--:|--:|--:|--:|---|---|---|---|---|---|---|---|--:|---|---|---|---|")
+    g = group(rows, ["scenario", "tickers", "tick_ms", "tick_pri", "tick_burst", "delaytimer"])
+    for (s, n, ms, pri, b, form), rs in g.items():
         th = ",".join(sorted({r.get("thermal_end", "-") for r in rs}))
         print(f"| {s} | {n} | {ms} | {pri} | {b} | {len(rs)} | {med(rs, 'gc_delaysFired', '{:.0f}')} | {med(rs, 'delay_waits', '{:.0f}')} | "
               f"{med(rs, 'gc_delayLateMeanMs', '{:.3f}', False)} / {med(rs, 'gc_delayLateMaxMs', '{:.2f}')} | "
               f"{med(rs, 'gc_delaysLate10ms', '{:.0f}')} / {med(rs, 'gc_delaysLate100ms', '{:.0f}')} | "
               f"{med(rs, 'delay_mean_ms', '{:.3f}', False)} / {med(rs, 'delay_p50_le_ms', '{:.1f}', False)} / {med(rs, 'delay_p99_le_ms', '{:.1f}', False)} / {med(rs, 'delay_max_ms', '{:.2f}')} | "
               f"{med(rs, 'delay_late10ms', '{:.0f}')} / {med(rs, 'delay_late100ms', '{:.0f}')} | {med(rs, 'workers_cpu_ms', '{:.0f}')} | "
-              f"{med(rs, 'missed', '{:.0f}')} of {med(rs, 'expected', '{:.0f}', False)} | {med(rs, 'gc_fallbacks', '{:.0f}')} | {th} |")
+              f"{med(rs, 'missed', '{:.0f}')} of {med(rs, 'expected', '{:.0f}', False)} | {med(rs, 'gc_fallbacks', '{:.0f}')} | {th} | "
+              f"{form} | {med(rs, 'ru_idle_wkups', '{:.0f}')} / {med(rs, 'ru_int_wkups', '{:.0f}')} | {med(rs, 'ru_energy_mj', '{:.1f}')} |")
     print()
-    print("| scenario | run | fired | waits | ended | negative | timer mean / max ms | timer 10 / 100 | Process mean / p50 / p99 / max ms | Process 10 / 100 | workers CPU ms | missed of expected | queue QoS (pri) | thermal start | thermal end |")
-    print("|---|--:|--:|--:|--:|--:|---|---|---|---|--:|---|---|---|---|")
+    print("| scenario | run | fired | waits | ended | negative | timer mean / max ms | timer 10 / 100 | Process mean / p50 / p99 / max ms | Process 10 / 100 | workers CPU ms | missed of expected | queue QoS (pri) | thermal start | thermal end | timer form | idle / interrupt wake-ups | energy mJ |")
+    print("|---|--:|--:|--:|--:|--:|---|---|---|---|--:|---|---|---|---|---|---|---|")
     for r in rows:
         if r.get("_failed"):
-            print(f"| FAILED | {r.get('run', '-')} | | | | | | | | | | | | | |")
+            print(f"| FAILED | {r.get('run', '-')} | | | | | | | | | | | | | | | | |")
             continue
         print(f"| {r.get('scenario', '-')} | {r.get('run', '-')} | {r.get('gc_delaysFired', '?')} | {r.get('delay_waits', '?')} | {r.get('delay_ended', '?')} of {r.get('tickers', '?')} | "
               f"{r.get('delay_negative', '?')} | {r.get('gc_delayLateMeanMs', '?')} / {r.get('gc_delayLateMaxMs', '?')} | {r.get('gc_delaysLate10ms', '?')} / {r.get('gc_delaysLate100ms', '?')} | "
               f"{r.get('delay_mean_ms', '?')} / {r.get('delay_p50_le_ms', '?')} / {r.get('delay_p99_le_ms', '?')} / {r.get('delay_max_ms', '?')} | "
               f"{r.get('delay_late10ms', '?')} / {r.get('delay_late100ms', '?')} | {r.get('workers_cpu_ms', '-')} | {r.get('missed', '-')} of {r.get('expected', '-')} | "
-              f"{r.get('delayq_qos_got', '?')} ({r.get('delayq_pri', '?')}) | {r.get('thermal_start', '-')} | {r.get('thermal_end', '-')} |")
+              f"{r.get('delayq_qos_got', '?')} ({r.get('delayq_pri', '?')}) | {r.get('thermal_start', '-')} | {r.get('thermal_end', '-')} | "
+              f"{r.get('delaytimer', '-')} | {r.get('ru_idle_wkups', '-')} / {r.get('ru_int_wkups', '-')} | {r.get('ru_energy_mj', '-')} |")
     print()
 
 

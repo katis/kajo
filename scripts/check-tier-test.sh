@@ -429,6 +429,19 @@ n=$((n + 1)); [[ $(print -r -- $bar | grep '^| all |') == *"| 4250 + UNKNOWN 1 |
 n=$((n + 1)); [[ $bar == *"delays: a Delay 100 ms late or more: timer 0 (longest 12.250 ms), Process 1 (longest 131.500 ms) of 2100 fired (thermal serious->serious)"* && $(print -r -- $bar | grep -c '100 ms late or more') == 1 ]] || { print "FAIL: --bar's notes do not name the one row with a Delay 100 ms late"; fail=1 }
 rep=$($root/scripts/shell-report.py $bars/dl); rc=$?
 n=$((n + 1)); [[ $rc == 0 && $rep == *"### delays"* && $(print -r -- $rep | grep -cE '^\| (idle|storm) \| 20 \| 100 \| 2 \| 0 \| 1 \|') == 2 && $(print -r -- $rep | grep -cE '^\| (idle|storm) \| 1 \| 21[05]0 \|') == 2 ]] || { print "FAIL: the report's delays tables: rc=$rc"; fail=1 }
+# A strict timer for a Delay (docs/modules/strict-delay-timer.md): the
+# delays tables end with the timer's form and the process's idle and
+# interrupt wake-ups and energy; the medians group by the form, and a row
+# from before the module (no form, no wake-ups) reads "-".
+mkdir -p $bars/df
+for form in now strict; do
+  for run in 1 2; do
+    print "at=$run mode=scenario run=$run tag=- scenario=idle young=offload workers=5 frames=1200 expected=1200 missed=0 tickers=20 tick_ms=100 tick_pri=2 tick_burst=0 delaytimer=$form delay_ended=20 delay_waits=2150 gc_delaysFired=2150 gc_delayLateMeanMs=0.700 gc_delayLateMaxMs=2.100 gc_delaysLate10ms=0 gc_delaysLate100ms=0 ru_energy_mj=12$run.0 ru_idle_wkups=$([[ $form == now ]] && print 80$run || print 90$run) ru_int_wkups=50$run thermal_start=fair thermal_end=fair" >> $bars/df/delays.txt
+  done
+done
+print 'at=9 mode=scenario run=1 tag=- scenario=storm young=offload workers=5 frames=1200 expected=1200 missed=0 tickers=20 tick_ms=100 tick_pri=2 tick_burst=0 delay_ended=20 delay_waits=2100 gc_delaysFired=2100 gc_delayLateMeanMs=0.800 gc_delayLateMaxMs=12.250 gc_delaysLate10ms=2 gc_delaysLate100ms=0 thermal_start=fair thermal_end=fair' >> $bars/df/delays.txt
+rep=$($root/scripts/shell-report.py $bars/df); rc=$?
+n=$((n + 1)); [[ $rc == 0 && $(print -r -- $rep | grep -cE '^\| idle \| 20 \| 100 \| 2 \| 0 \| 2 \|') == 2 && $(print -r -- $rep | grep '^| idle | 20 |' | grep -cF '| strict | 902 [901–902] / 502 [501–502] | 121.5 [121.0–122.0] |') == 1 && $(print -r -- $rep | grep '^| idle | 20 |' | grep -cF '| now | 802 [801–802] / 502 [501–502] |') == 1 && $(print -r -- $rep | grep '^| storm ' | grep -cF '| - | - / - | - |') == 2 && $(print -r -- $rep | grep '^| idle | 2 | 2150 ' | grep -cF '| strict | 902 / 502 | 122.0 |') == 1 ]] || { print "FAIL: the delays tables' timer form and wake-ups: rc=$rc"; print -r -- $rep | grep -E '^\| (idle|storm) '; fail=1 }
 rm -rf $bars
 # The weekly margins (docs/modules/weekly-margins.md): margins.py over its
 # fixtures (a plain row, a row over THIN, a value past its bound, a line
