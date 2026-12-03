@@ -241,3 +241,16 @@ only. Not a sanitizer run.
   so.
 - The tier's A/B read identical code at 0.965 to 1.087 at eight workers,
   wider than the start against itself measured alone (0.982 to 1.042).
+
+## Since, 2026-12-03
+
+The points on the VM's own atomics are built: `70-seeded-points.md`. Ten
+VM words are scheduling points in the seeded build, and `enterZero` is
+still not found in 200 seeds. The reason given above for the miss ("its
+window holds no scheduling point") was wrong: the fault is store
+buffering, which the relocation model shows under sequentially consistent
+memory (no violation without the 0), and a scheduler that runs one thread
+at a time gives sequentially consistent memory. With the new points on,
+`countReleasedAsParked` is first found at seed 1571, not 47; with them
+off this record's seeds, steps and hashes come out exactly. The gate's
+found variants are seven.

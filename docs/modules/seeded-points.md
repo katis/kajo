@@ -674,3 +674,23 @@ Not met first.
 5. New: should the seeded scheduler model a store buffer for the three
    faults it cannot reach? Recommended: no, an idea row at most; the
    relocation and young models already find all three.
+
+## The main session's note, 2026-12-03
+
+Read with `docs/decisions/70-seeded-points.md`, which adds to "As built"
+above:
+
+- The tier ran a second time, by the main session, on 66ef0e4 under a rule written before it (`~/kajo-scratch/seeded-points/verify/rule.txt`): "check-tier done core failed=0 7616s" (`check-2/gates.log`). `swift-test-load` took 361 s against the first run's 576 s, and `relocation.runKernel.true.stw` read 548 of 900 s in `tsan-load`, not THIN. The Linux gate's plain VM piece passed; in the gate's layout it has failed 1 of 12 kept runs.
+- "It also failed on Linux during the Linux module": in that module's two
+  single-process runs. In the gate's shard layout the kept files show the
+  plain VM piece passing 4 of 4 times before this module's tier and the
+  loaded one 5 of 5; the tier's failure is the test's first in the gate.
+- A reading of that test, from the code, not reproduced: the collector
+  thread runs every queued collection and then `afterYoungCollection`
+  once (`drainQueueLocked`, `youngCollectorLoop`), and the verifier is due
+  when the collections counted pass the verifier's runs. When the test's
+  second collection is queued before the collector takes the mutex again
+  after its first, both run in one drain, the verifier runs once, and
+  `verifierRuns >= 2` never holds; the rest of the test passes, as it did.
+  Why Linux shows that order and the Mac does not is not established (a
+  thread woken there may run at once in place of the one that woke it).

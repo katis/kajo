@@ -686,3 +686,18 @@ as they are understood.
   0 and its socket file removed.
 - **Loops alive**: the count of a loaded Linux piece's twelve busy loops
   still running when its tests end, printed as `loops_alive=<n>/12`.
+
+## The seeded points (2026-12-03)
+
+- **VM word**: one of the VM's own atomics declared `VMWord`: an `Atomic`
+  in the default build, a wrapper with scheduling points in the seeded
+  build. Not a heap word.
+- **Taken word**: a VM word the rule made a point: it has a non-relaxed
+  operation, and a model has a step on it or a broken variant acts on it.
+  Ten are taken; a counter never is.
+- **Word point**: a scheduling point before a non-relaxed operation, a
+  compare-exchange or an exchange on a taken word (kind `word`; the heap
+  words' kind is `atomic`).
+- **Store-buffering fault**: a fault that needs one thread's store to be
+  unseen by the others while that thread goes on. No seeded run shows one;
+  the models do.
