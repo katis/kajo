@@ -511,3 +511,23 @@ body is about 1 s there, so most of it is not the test (not established).
 2. Two columns: built so, as recommended.
 3. No device row's Process lateness was over a frame at the median (p50 5.6
    to 6.4 ms on the devices at 120 Hz, under 8.3); nothing to bring.
+
+## The main session's note, 2026-12-03
+
+Read with `docs/decisions/68-delay-row.md`, which corrects three sentences
+of "As built" above:
+
+- The THIN margin was not shown to be "not this module's". Its row read
+  116 to 156 s in 27 loaded sanitizer runs before and 251 s here. Two
+  repeats of the gate on this code read 133 and 144 s, so it is recorded
+  as seen once, its cause not established.
+- The new test is not 1 s in the loaded sanitizer gate: it builds an
+  image and was reported at 196 to 509 s there. The gate's 164 s more are
+  inside the gate's own spread on this code (2591 to 2821 s).
+- The timer's lateness is 4 percent of a 100 ms wait and 8 to 9 percent
+  of a 10 ms wait. A probe in a command-line process on the Mac says the
+  system holds back a timer that is not strict; a strict one was 0.1 ms
+  late.
+
+The device matrices are in `~/kajo-scratch/delay-row/matrix-iphone/` and
+`matrix-ipad/`.

@@ -661,3 +661,18 @@ as they are understood.
   quality-of-service class, over one pool of threads.
 - **Canary**: a block queued on a queue that a test holds full; the
   queue is full for as long as the canary has not run.
+
+## Delays in the matrices (2026-12-03)
+
+- **Ticker**: a background Process of the scenarios that waits on a Delay
+  in a loop and notes how late it ran again; the load of the `delays`
+  rows.
+- **Timer lateness**: the time from a Delay's due time to its timer
+  firing, counted by the VM (`delayLate*`).
+- **Process lateness**: the time from the moment a ticker asked to be
+  woken to the moment it ran again, read by the ticker with the
+  microsecond clock; the timer's lateness plus the wait for a worker.
+- **Delays row**: a row of the matrix part `delays`: the idle scenario or
+  the storm with tickers.
+- **Strict timer**: a timer that asks the system not to hold it back to
+  fire with others (timer coalescing). A Delay's timer is not strict.

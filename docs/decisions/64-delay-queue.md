@@ -301,3 +301,10 @@ reverse each.
 4. Yes. Measured the same evening: `66-ab-second-side.md`. The pattern
    came a third time on two builds of one commit, so it is not this
    module's; its cause is not decided.
+
+## Since, 2026-12-03
+
+Delays are measured in every matrix, on the Mac and the devices:
+`68-delay-row.md`. No Delay was 100 ms late in any row. A 100 ms Delay's
+timer fires about 4 ms late with the CPU free or beside the storm; the
+queue's thread ran user-initiated at priority 37 in every launch.
