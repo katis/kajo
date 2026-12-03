@@ -372,3 +372,12 @@ gate's plain VM piece passed. No third run was made.
    09:35:12) and runs it next if the clock allows; what it shows is a
    record of its own or a "Since" here. Nothing of it is in this
    commit.
+
+## Since, 2026-12-03
+
+Question 4 is built: `71-offload-test-order.md`. The probe showed the
+reading (the old order ended 85 of 2000 rounds on Linux and 1 of 2000 on
+the Mac with two collections and one verifier run; the new order none),
+the unchanged test failed 3 of 100 runs on Linux with the tier's own
+issue and the changed one 0 of 100, and the test now opens its second
+collection after the first one's verifier run (98b4a27).

@@ -701,3 +701,10 @@ as they are understood.
 - **Store-buffering fault**: a fault that needs one thread's store to be
   unseen by the others while that thread goes on. No seeded run shows one;
   the models do.
+
+## The offloaded-collection test's order (2026-12-03)
+
+- **Drain** (of the young collector's queue): one pass in which the young
+  collector thread runs every collection queued for it. What follows a
+  collection (the triggers, the young verifier when due) runs once after
+  a drain, not once per collection.
