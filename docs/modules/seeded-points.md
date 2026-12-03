@@ -221,3 +221,79 @@ Build the recommended option; bring the decisions back.
    least.
 3. Does `enterZero` join the gate's variants? Recommended: yes, at three
    seeds as the others.
+
+## As built
+
+Built by a build agent from 2026-12-03 05:00 on 2252ae3. Work files are in
+`~/kajo-scratch/seeded-points/` (`part1/`, `work/`, `search/`, `broken/`,
+`check/`, `scripts/`); every number names its file there. Toolchain:
+swiftly's swift.org 6.4.2 first on PATH, `clang` swiftly's too (`env.txt`).
+
+### Part 1: the inventory and the rule, nothing built
+
+**The inventory, by the compiler** (`part1/inventory.md`). A copy of the
+tree from `git archive 2252ae3` gets one file, `scripts/InventoryShadow.swift`,
+that shadows Synchronization's `Atomic` inside `KajoVM`; `HeapAtomics.swift`
+says `Synchronization.Atomic` in that copy, so every word reached through
+`atomicWord` or `atomicByte` keeps the real type and is not listed. The
+shadow's `init` is deprecated, and each operation has a relaxed overload and
+a deprecated non-relaxed one, so the compiler names every construction site
+and every acquiring, releasing, acq_rel or seq_cst operation and every
+compare-exchange on an `Atomic` that is not a heap word. It compiled with 0
+errors; 143 sites (38 constructions, 102 non-relaxed operations, 3 relaxed
+compare-exchanges) in 22 files (`part1/sites.tsv`, `words-count.tsv`). The
+brief's grep said about 121 lines in 25 files. Branches read: the default
+build's (`#if !KAJO_SEEDED`, Darwin). Words bound by `bindMemory` (`rem`,
+`scanWords`, `OldMap.words`) have no construction site; their declarations
+were read.
+
+| word | non-relaxed ops | model | switch | taken |
+|---|--:|---|---|---|
+| `VMState.epoch` (E) | 6 | relocation, young | enterZero, both epochRules, quiescentWakeZero | yes |
+| `WorkerShared.epoch` | 8 | relocation, young | the same | yes |
+| `WorkerShared.hazard0`, `hazard1` | 6 | relocation | hazardRule | yes |
+| `VMState.hazardsHeld` | 3 | none | hazardRule | yes |
+| `YoungState.collecting` | 4 | young | youngDeletionBarrier | yes |
+| `YoungState.afterH1` | 2 | none | handshakeStackScan | yes |
+| `YoungState.scanWords` | 7 | none | handshakeStackScan | yes |
+| `VMState.flag` (with the barrier word) | 5 | young | youngDeletionBarrier | yes |
+| `NurseryState.rem` | 11 | young | arrayCopyOrdering, carryHolders, crossNurseryBarrier, deferredOwnership | yes |
+| `MarkingState.rootScans` | 11 | none | noOwedScanBarrier, collectBeforeRootScan, markerSkipsRootScans | yes |
+| `externalHead`, `attention`, `started`, `roundSerial`, `done`, `peekGate`, `peekHeld`, `inCopy`, `idle`, `poolCount`, `OldMap.words`, `phase`, `cycle`, the host's two | 39 | none (`done`: a mutex step) | none | no |
+| counters and telemetry (16), relaxed-only words (11) | 0 | | | never / no |
+
+The taken words hold 63 of the 102 operations.
+
+**What the candidates need, asked of the models** (copies under `work/`,
+never committed). The relocation model with sequentially consistent memory
+(`part1/model-relocation-sc.txt`): the probe without `enterVM`'s 0 finds no
+violation, explored completely; neither do the release/acquire post-store
+check and the relaxed switch; the post-store check, hazard check and epoch
+rule switches off still fail. The young-collection model with
+`sequentiallyConsistent` on by default (`part1/model-young-sc.txt`): every
+negative test still fails except the array copy's relaxed store and the
+relaxed remembered-word load. So enterZero's fault is store buffering (the
+worker's store of E still in its buffer while it loads an offset): no
+schedule of one thread at a time shows it, at any grain of points. Starting
+position 5 is wrong, and so is decision 62's reason for the miss ("its
+window holds no scheduling point"); `quiescentWakeZero` (the same shape,
+the young model's finding 3) and `arrayCopyOrdering` are out of reach for
+the same reason.
+
+**The rule** (`part1/rule.txt`, sha256 4792a1ba..., copied with its time to
+`part1/rules/copied/` at 05:07:22, before any seam code, scenario or
+search): a word is taken when it has a non-relaxed operation and a model
+has a step on it or a test switch's broken variant acts on it or on a check
+that reads it; a counter never. Every non-relaxed operation, compare-exchange
+and exchange on a taken word is a point of kind `word` in the seeded build;
+relaxed loads and stores are not. `atomicPoints` off turns off both kinds,
+a new option `vmWordPoints` the new kind only. Budget 200 seeds a search,
+the strategy unchanged; found is the existing check failing with nothing
+forcing the schedule but the seed, replayed ten of ten, the rule's value
+passing 200. Expected before any search: enterZero not found (searched once
+to show it); the five found again; secondHandshake and handshakeStackScan
+searched as part 5's candidates, each found one searched again with
+`vmWordPoints` off to say whether the new points were needed;
+quiescentWakeZero and arrayCopyOrdering not searched (store buffering). The
+default build's code sections are compared before any search. The gate's
+bound: under 436 s.
