@@ -283,3 +283,116 @@ Build the recommended option; bring the decisions back.
    matrix row is added for it.
 3. If the rule keeps N: do the wake-up fields stay in the rows?
    Recommended: yes.
+
+## As built
+
+Built 2026-12-03 by the build agent (Opus 5.5). This section is written as
+the work goes; its first part, the rule, is committed before any row of the
+forms is run.
+
+### The rule (part 1), written before the rows of the forms
+
+Written at 2026-12-03 17:37:09 EET (`~/kajo-scratch/strict-delay-timer/part1/rule.txt`,
+its time and hash in `rule-time.txt`, `decide.py` beside it in `scripts/`),
+after block A (form N against itself) and before block B. Copied here whole:
+
+```
+The strict Delay timer's rule (docs/modules/strict-delay-timer.md, "The
+rule's shape"), written after block A (the base against itself) and before
+any row of the forms (block B, block L) is run or read. Applied
+mechanically by ~/kajo-scratch/strict-delay-timer/scripts/decide.py
+(written before this file, 2026-12-03 17:14:40; its clauses are these).
+
+What was read before this file: the probe's three runs (probe/run-1..3.txt,
+a command-line process, not a row of the forms), two smoke launches
+(work/smoke.txt: Mac strict, 3 s; work/smoke-iphone.txt: iPhone percent,
+3 s; they are not rows and choose nothing), and block A on the three
+machines (part1/<machine>/A.txt: form N only, as two arms now and now2).
+
+Rows. Each machine (Mac W=7, iPhone and iPad W=5, the matrix's own),
+`mode=scenario young=offload seconds=10`, through scripts/mac-shell.sh run
+and scripts/device.sh run (part1.sh):
+  I0  idle, no tickers
+  I20 idle, 20 tickers of 100 ms, priority 2, spread  (the delays row)
+  S20 storm, the same tickers
+  I10 idle, 10 tickers of 10 ms, priority 2, spread
+  S10 storm, the same tickers
+Block A: three runs, each setting with arms now and now2 (both form N),
+interleaved launch by launch. Block B: three runs, each setting with the
+forms N (now), SP (percent) and S0 (strict) interleaved launch by launch,
+the order rotated per run (now percent strict; percent strict now; strict
+now percent). Block L: idle, 60 s, one ticker of 1 s, then one of 10 s,
+each form; it reads position 2 and decides nothing.
+
+Base spreads (block A, per machine; the six N launches of a setting as one
+set, spread = max - min); they are printed below by `decide.py bounds`.
+
+The rule (per machine, then over machines):
+1. Lateness. A form passes lateness on a machine when, in every one of
+   its three runs of I20, S20, I10 and S10 in block B, the timer's mean
+   lateness (gc_delayLateMeanMs) is under 0.5 ms (S0) or under 1 percent
+   of the wait plus 0.5 ms (SP: 1.5 ms at 100 ms, 0.6 ms at 10 ms).
+2. Cost, against N in block B on the same machine (medians of three):
+   a. I0: wake-ups (ru_idle_wkups + ru_int_wkups) and energy
+      (ru_energy_mj) each differ from N's by no more than the base's spread
+      of that quantity (block A, I0).
+   b. I20: energy no more than max(1.10 x N's, N's + the base's I20 energy
+      spread).
+   c. A Delay's worker CPU, at I20 and at I10: (workers_cpu_ms less the
+      form's own I0 median) x 1000 / (gc_delaysFired x 10/11) us, the
+      median no more than max(1.10 x N's, N's + the base's spread of the
+      same quantity in block A, now and now2 each against its own I0).
+   d. Frames: for I20, S20, I10 and S10, the form's worst run misses no
+      more frames (missed) than the larger of N's worst run in block B and
+      the worst of block A's six launches.
+   e. No launch of the form failed in block B.
+3. Wake-ups of the rows with tickers are reported for each form and decide
+   nothing.
+4. Order: SP (percent), then S0 (strict). The default becomes the first
+   form that passes 1 and 2 on every machine measured (Mac, iPhone, iPad).
+   If none does, N (now) stays the default, and the doc says which clause
+   failed on which machine and by how much.
+5. One form for all machines.
+Changes from the brief's starting values, and why: (2a) "the same wake-ups
+and energy within the base's own spread" is read as |form - N| <= the
+base's max - min over six launches; (2b) the base's spread is the
+absolute range over six launches; (2c) a Delay's worker CPU is measured at
+I20 and I10 both (the brief names no setting) and its base spread is the
+range of the six per-launch values; (2d) "N's worst run" is widened to the
+larger of N's worst in block B and block A's worst of six (the base's own
+spread of the worst case; a bound may be loosened to the base's spread);
+(2e) is added: a form that fails a launch is not chosen. No bound is
+tightened.
+
+Base spreads from block A (decide.py bounds, 2026-12-03 17:36:58):
+## /Users/jonikatajamaki/kajo-scratch/strict-delay-timer/part1/mac/A.txt
+I0_wk: n=6 min=2535.00 max=2562.00 spread=27.00
+I0_mj: n=6 min=2251.80 max=2600.60 spread=348.80
+I20_mj: n=6 min=2044.10 max=2416.60 spread=372.50
+I20_us: n=6 min=78.02 max=89.55 spread=11.54
+I10_us: n=6 min=69.99 max=96.43 spread=26.44
+I20_missed: n=6 min=0.00 max=0.00 spread=0.00
+S20_missed: n=6 min=0.00 max=0.00 spread=0.00
+I10_missed: n=6 min=0.00 max=0.00 spread=0.00
+S10_missed: n=6 min=0.00 max=0.00 spread=0.00
+## /Users/jonikatajamaki/kajo-scratch/strict-delay-timer/part1/iphone/A.txt
+I0_wk: n=6 min=1269.00 max=1331.00 spread=62.00
+I0_mj: n=6 min=155.80 max=171.00 spread=15.20
+I20_mj: n=6 min=157.80 max=177.50 spread=19.70
+I20_us: n=6 min=135.54 max=140.44 spread=4.89
+I10_us: n=6 min=120.65 max=127.55 spread=6.91
+I20_missed: n=6 min=0.00 max=0.00 spread=0.00
+S20_missed: n=6 min=0.00 max=0.00 spread=0.00
+I10_missed: n=6 min=0.00 max=0.00 spread=0.00
+S10_missed: n=6 min=0.00 max=0.00 spread=0.00
+## /Users/jonikatajamaki/kajo-scratch/strict-delay-timer/part1/ipad/A.txt
+I0_wk: n=6 min=1492.00 max=1690.00 spread=198.00
+I0_mj: n=6 min=169.80 max=345.70 spread=175.90
+I20_mj: n=6 min=182.10 max=200.50 spread=18.40
+I20_us: n=6 min=196.01 max=216.68 spread=20.67
+I10_us: n=6 min=177.55 max=186.54 spread=9.00
+I20_missed: n=6 min=0.00 max=0.00 spread=0.00
+S20_missed: n=6 min=0.00 max=0.00 spread=0.00
+I10_missed: n=6 min=0.00 max=0.00 spread=0.00
+S10_missed: n=6 min=0.00 max=0.00 spread=0.00
+```
