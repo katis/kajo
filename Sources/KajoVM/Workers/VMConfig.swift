@@ -111,8 +111,47 @@ struct VMConfig: Sendable {
     /// (`VM.takeSavedImages`); 0 never.
     var snapshotAtPoll = 0
     var testSwitches = VMTestSwitches()
+    /// A strict timer for a Delay (docs/modules/strict-delay-timer.md): how
+    /// a Delay's timer is armed, chosen at the VM's making and copied into
+    /// its life cell (the VM reads it nowhere else), so one binary runs
+    /// every form. Last, so no other field of the configuration moves.
+    var delayTimer = DelayTimerForm.now
 
     init() {}
+}
+
+/// How a Delay's timer is armed on the process's Delay queue
+/// (docs/modules/strict-delay-timer.md): `now`, `asyncAfter` (form N, the
+/// system may hold the timer back to join it with others); `strict`, a
+/// one-shot timer source with the strict flag and no leeway (S0);
+/// `percent`, the same with a leeway of a hundredth of the wait (SP).
+public enum DelayTimerForm: Int, Sendable, CaseIterable {
+    case now, strict, percent
+
+    public var name: String {
+        switch self {
+        case .now: "now"
+        case .strict: "strict"
+        case .percent: "percent"
+        }
+    }
+
+    public init?(name: String) {
+        guard let f = DelayTimerForm.allCases.first(where: { $0.name == name }) else { return nil }
+        self = f
+    }
+
+    /// The one refusal of a name that is no form (`--delay-timer`, the
+    /// shells' `delaytimer=`).
+    public static func refusal(_ name: String) -> String { "delay timer: now, strict or percent, not \(name)" }
+
+    /// The leeway a timer of `ms` milliseconds is armed with, in
+    /// nanoseconds: none for `strict`, a hundredth of the wait for
+    /// `percent` (`ms` is 0 to Int32.max, primitive 25's bounds, so the
+    /// product fits). `now` has no leeway of its own.
+    static func leewayNs(_ form: DelayTimerForm, ms: Int) -> Int {
+        form == .percent ? max(ms, 0) * 10_000 : 0
+    }
 }
 
 /// Stress flags of this module (module 1's are in `StressFlags`).

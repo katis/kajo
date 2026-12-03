@@ -63,10 +63,14 @@ private final class Race: @unchecked Sendable {
     /// The check reads the VM's life cell, which outlives the VM: `ended` is
     /// set by `VM.destroy` and by nothing else. On 5778e78 `close` waited its
     /// 3 s and returned without destroying ("close left the VM undestroyed",
-    /// 3 runs of 3).
-    @Test func aShellClosedWithADelayPendingFreesItsVM() throws {
+    /// 3 runs of 3). Since the strict timer (docs/modules/strict-delay-timer.md)
+    /// in every form of the timer: the close answers at once with the same
+    /// report, and a source form's timer source stays held past the end
+    /// until it fires.
+    @Test(arguments: ["now", "strict", "percent"])
+    func aShellClosedWithADelayPendingFreesItsVM(_ form: String) throws {
         let shell = TestShell()
-        let vm = try openShell(shell)
+        let vm = try openShell(shell, delayTimer: form)
         if brokenOldWait { vm.brokenOldWaitSeconds = 3 }
         let p = try #require(vm.spawn("evaluate:", receiver: "Compiler",
                                       arguments: [.string("(Delay forSeconds: 60) wait. nil")]))
@@ -80,7 +84,9 @@ private final class Race: @unchecked Sendable {
         #expect(r.destroyed, "close answered \(r)")
         // The Delay's Semaphore is the root the old wait waited for.
         #expect(r.pendingRoots == 1 && r.timersPending == 1 && r.undeliveredSignals == 0, "\(r)")
-        print("shell-close repro \(r)")
+        #expect(life.timerForm.name == form)
+        #expect(life.sourceCounts.held == (form == "now" ? 0 : 1), "\(life.sourceCounts)")
+        print("shell-close repro form=\(form) \(r)")
     }
 
     /// An event the loop never took, and one posted after `shutdown` while

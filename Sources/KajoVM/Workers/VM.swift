@@ -51,7 +51,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         let pendingBuilding = UnsafeMutablePointer<UInt8>.allocate(capacity: config.pendingCapacity)
         unsafe pendingBuilding.initialize(repeating: 0, count: config.pendingCapacity)
         let stops = unsafe UnsafeMutablePointer<StopRecord>.allocate(capacity: SafepointState.stopLog)
-        let life = VMLife(ignoresEnd: config.testSwitches.lateSignalsIgnoreEnd, delaysOnGlobalQueue: config.testSwitches.delaysOnGlobalQueue)
+        let life = VMLife(ignoresEnd: config.testSwitches.lateSignalsIgnoreEnd, delaysOnGlobalQueue: config.testSwitches.delaysOnGlobalQueue, timerForm: config.delayTimer)
         self.life = life
         let raw = unsafe UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<VMState>.stride, alignment: 128)
         unsafe state = raw.bindMemory(to: VMState.self, capacity: 1)

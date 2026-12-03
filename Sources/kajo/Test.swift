@@ -30,6 +30,8 @@ func runTests(_ args: [String]) -> Never {
         case "--heap": options.heapMiB = Int(value()) ?? 0
         case "--gc": options.gc = value()
         case "--young": options.young = value()
+        // A strict timer for a Delay (docs/modules/strict-delay-timer.md).
+        case "--delay-timer": options.delayTimer = value()
         case "--sources": options.sourcesDirectory = value()
         case "--native": options.native = loadNative(value())
         // The third review's small fixes, item 1: the heap verifiers at
@@ -80,7 +82,8 @@ func runTests(_ args: [String]) -> Never {
     let weakOnly = summary?["weakOnlyCopies"] as? Int, promoted = summary?["ycPromoted"] as? Int
     FileHandle.standardError.write("kajo test: verify=\(options.level.name) verifies=\(verifies.map(String.init) ?? "-") weakOnlyCopies=\(weakOnly.map(String.init) ?? "-") ycPromoted=\(promoted.map(String.init) ?? "-")\n".data(using: .utf8)!)
     // The known faults, part 1: how late the VM's Delays fired.
-    let delays = ["delaysFired", "delayLateMaxUs", "delaysLate10ms", "delaysLate100ms"]
+    // Since the strict timer, the form the Delays' timers were armed in first.
+    let delays = "delayTimer=\(summary?["delayTimer"] as? String ?? "-") " + ["delaysFired", "delayLateMaxUs", "delaysLate10ms", "delaysLate100ms"]
         .map { "\($0)=\((summary?[$0] as? Int).map(String.init) ?? "-")" }.joined(separator: " ")
     FileHandle.standardError.write("kajo test: \(delays)\n".data(using: .utf8)!)
     // AOT 1: the native engine's counts (bound, interpreted, declined, switches).

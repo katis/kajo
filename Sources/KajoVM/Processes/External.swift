@@ -34,6 +34,17 @@ import Synchronization
         /// was got). Kept under the cell's lock, which the timer takes
         /// anyway; read after `destroy` too.
         var lateness = DelayLateness()
+        /// A strict timer for a Delay (docs/modules/strict-delay-timer.md):
+        /// the timer sources of the pending Delays (forms `strict` and
+        /// `percent`), held here from arming until they fired, whether the
+        /// VM lives or has ended (a source nobody holds never fires,
+        /// decision 69), and let go when they fired.
+        var sources: [UInt64: DelayTimerSource] = [:]
+        var nextSource: UInt64 = 0
+        /// Sources made and not yet freed (`DelayTimerSource`'s deinit):
+        /// what a test reads to see that a fired source was let go.
+        var sourcesAlive = 0
+        var sourcesMade: UInt64 = 0
     }
     private let state = Mutex(State())
     /// The broken variant (`TestSwitches.lateSignalsIgnoreEnd`), copied at
@@ -59,9 +70,14 @@ import Synchronization
     /// The queue this VM's Delay timers are armed on.
     var delays: DispatchQueue { delaysOnGlobalQueue ? DispatchQueue.global() : Self.processDelays }
 
-    init(ignoresEnd: Bool = false, delaysOnGlobalQueue: Bool = false) {
+    /// How this VM's Delay timers are armed (`VMConfig.delayTimer`), copied
+    /// at the VM's making as `delaysOnGlobalQueue` is.
+    let timerForm: DelayTimerForm
+
+    init(ignoresEnd: Bool = false, delaysOnGlobalQueue: Bool = false, timerForm: DelayTimerForm = .now) {
         self.ignoresEnd = ignoresEnd
         self.delaysOnGlobalQueue = delaysOnGlobalQueue
+        self.timerForm = timerForm
     }
 
     /// Run `body` (which touches the VM) if the VM has not ended, holding
@@ -82,17 +98,53 @@ import Synchronization
     func armTimer() { state.withLock { $0.timersPending += 1 } }
 
     /// A Delay's timer fired at `firedNs` and was due at `dueNs` (uptime
-    /// nanoseconds): `body` signals, if the VM still lives.
-    func timerFired(firedNs: UInt64, dueNs: UInt64, _ body: () -> Void) {
-        state.withLock { s in
+    /// nanoseconds): `body` signals, if the VM still lives. `source` names
+    /// the timer source the cell held for it (forms `strict` and
+    /// `percent`): it is let go here, under the lock, and cancelled and
+    /// freed after it (its deinit takes the lock).
+    func timerFired(firedNs: UInt64, dueNs: UInt64, source: UInt64? = nil, _ body: () -> Void) {
+        let held: DelayTimerSource? = state.withLock { s in
             s.timersPending -= 1
             s.lateness.note(firedNs > dueNs ? firedNs - dueNs : 0)
+            let held = source.flatMap { s.sources.removeValue(forKey: $0) }
             if s.ended && !ignoresEnd {
                 s.lateSignals &+= 1
-                return
+                return held
             }
             body()
+            return held
         }
+        held?.cancel()
+    }
+
+    /// Hold a Delay's timer source until it fires: answers its key, which
+    /// the source's handler hands to `timerFired`. Before the source is
+    /// resumed, so the handler cannot run first.
+    func hold(_ source: DelayTimerSource) -> UInt64 {
+        state.withLock { s in
+            let key = s.nextSource
+            s.nextSource &+= 1
+            s.sources[key] = source
+            return key
+        }
+    }
+
+    /// A source was made (`DelayTimerSource.init`) or freed (its deinit).
+    func noteSource(made: Bool) {
+        state.withLock { s in
+            if made {
+                s.sourcesAlive += 1
+                s.sourcesMade &+= 1
+            } else {
+                s.sourcesAlive -= 1
+            }
+        }
+    }
+
+    /// The timer sources: held (pending) and alive (not yet freed), and how
+    /// many were made.
+    var sourceCounts: (held: Int, alive: Int, made: UInt64) {
+        state.withLock { s in (s.sources.count, s.sourcesAlive, s.sourcesMade) }
     }
 
     /// The VM ends: from here every signal is refused. Answers the timers
@@ -132,9 +184,32 @@ import Synchronization
         life.whileLive { unsafe pushExternal(vm, sem, handle: handle) }
     }
 
-    /// A Delay's timer fired (`startDelay`) at `firedNs`, due at `dueNs`.
-    func timerFired(_ sem: Oop, handle: Int?, firedNs: UInt64, dueNs: UInt64) {
-        life.timerFired(firedNs: firedNs, dueNs: dueNs) { unsafe pushExternal(vm, sem, handle: handle) }
+    /// A Delay's timer fired (`startDelay`) at `firedNs`, due at `dueNs`;
+    /// `source` is the key of the timer source the life cell held for it.
+    func timerFired(_ sem: Oop, handle: Int?, firedNs: UInt64, dueNs: UInt64, source: UInt64? = nil) {
+        life.timerFired(firedNs: firedNs, dueNs: dueNs, source: source) { unsafe pushExternal(vm, sem, handle: handle) }
+    }
+}
+
+/// A Delay's one-shot timer source (forms `strict` and `percent`,
+/// docs/modules/strict-delay-timer.md). The life cell holds it from arming
+/// until it fired; its deinit cancels it, so a source nobody holds never
+/// fires late, and counts it freed.
+final class DelayTimerSource: Sendable {
+    let source: DispatchSourceTimer
+    let life: VMLife
+
+    init(_ source: DispatchSourceTimer, life: VMLife) {
+        self.source = source
+        self.life = life
+        life.noteSource(made: true)
+    }
+
+    func cancel() { source.cancel() }
+
+    deinit {
+        source.cancel()
+        life.noteSource(made: false)
     }
 }
 
@@ -294,12 +369,30 @@ func startDelay(_ vm: VMPointer, ms: Int, sem: Oop) -> Bool {
     let unrooted = unsafe vm.pointee.config.testSwitches.noPendingRoots
     if h < 0 && !unrooted { return false }
     let ref = unsafe VMRef(vm: vm, life: vm.pointee.life)
-    ref.life.armTimer()
+    let life = ref.life
+    life.armTimer()
     let armed = DispatchTime.now()
     let due = armed.uptimeNanoseconds &+ UInt64(max(ms, 0)) &* 1_000_000
-    ref.life.delays.asyncAfter(deadline: armed + .milliseconds(ms)) {
-        let fired = DispatchTime.now().uptimeNanoseconds
-        ref.timerFired(sem, handle: h < 0 ? nil : h, firedNs: fired, dueNs: due)
+    let handle = h < 0 ? nil : h
+    switch life.timerForm {
+    case .now:
+        life.delays.asyncAfter(deadline: armed + .milliseconds(ms)) {
+            let fired = DispatchTime.now().uptimeNanoseconds
+            ref.timerFired(sem, handle: handle, firedNs: fired, dueNs: due)
+        }
+    case .strict, .percent:
+        // A strict timer for a Delay (docs/modules/strict-delay-timer.md):
+        // a one-shot source the system may not hold back past its leeway,
+        // held by the life cell until it fires.
+        let t = DispatchSource.makeTimerSource(flags: .strict, queue: life.delays)
+        let key = life.hold(DelayTimerSource(t, life: life))
+        t.schedule(deadline: armed + .milliseconds(ms), repeating: .never,
+                   leeway: .nanoseconds(DelayTimerForm.leewayNs(life.timerForm, ms: ms)))
+        t.setEventHandler {
+            let fired = DispatchTime.now().uptimeNanoseconds
+            ref.timerFired(sem, handle: handle, firedNs: fired, dueNs: due, source: key)
+        }
+        t.resume()
     }
     return true
 }

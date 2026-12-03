@@ -82,8 +82,11 @@ final class FullGlobalQueues: Sendable {
     /// 3 of 3 on Linux (decision 63's finding). Changed to hold every global
     /// queue, it failed 3 of 3 on the starting commit (d956a23) on both
     /// systems, alone and beside twelve loops: the Delay never fired in 20 s.
-    @Test func aDelayFiresWhileTheGlobalQueueIsFull() throws {
-        let rt = try Runtime(sleeperSrc, background: 1)
+    /// Since the strict timer (docs/modules/strict-delay-timer.md) in every
+    /// form of the timer: the source forms arm on the same serial queue.
+    @Test(arguments: DelayTimerForm.allCases)
+    func aDelayFiresWhileTheGlobalQueueIsFull(_ form: DelayTimerForm) throws {
+        let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.delayTimer = form })
         defer { rt.stop() }
         let queues = FullGlobalQueues()
         defer { queues.stop() }
@@ -100,12 +103,12 @@ final class FullGlobalQueues: Sendable {
         let held = queues.spinning
         queues.stop()
         let late = rt.vm.delayLateness
-        print("delay-queue full=\(fullBefore) ended=\(ended) whileFull=\(endedWhileFull) ms=\(ms) spinning=\(held) of \(queues.perQueue) each "
+        print("delay-queue form=\(form.name) full=\(fullBefore) ended=\(ended) whileFull=\(endedWhileFull) ms=\(ms) spinning=\(held) of \(queues.perQueue) each "
               + "queues=\(FullGlobalQueues.qoses.count) canariesRan=\(ranAtEnd) fired=\(late.fired) lateMaxMs=\(late.maxMs)")
         // The Delay's lateness against a ceiling: fired minus due, read from
         // the VM's own counter (a timer that never fired reads the 20 s wait).
         let value = late.fired == 1 ? late.maxMs : ms
-        printMargin("delay.globalQueueFull", .ceiling, value: value, bound: 1000, unit: "ms")
+        printMargin(form == .now ? "delay.globalQueueFull" : "delay.globalQueueFull.\(form.name)", .ceiling, value: value, bound: 1000, unit: "ms")
         #expect(fullBefore, "a global queue ran its canary: not every queue was full (spinning \(held) of \(queues.perQueue) each)")
         #expect(endedWhileFull, "the Delay did not end while every global queue was full (\(ms) ms, spinning \(held) of \(queues.perQueue) each, canaries ran: \(ranAtEnd))")
         #expect(late.fired == 1 && late.maxMs < 1000, "the Delay fired \(late.fired) times, \(late.maxMs) ms late")
@@ -177,14 +180,16 @@ final class FullGlobalQueues: Sendable {
 }
 
 /// The counter counts what fired: twenty Delays of 30 ms, each noted once,
-/// none fired early, the mean no larger than the maximum.
-@Test func theLatenessCounterNotesEveryDelay() throws {
-    let rt = try Runtime(sleeperSrc, background: 1)
+/// none fired early, the mean no larger than the maximum; in every form of
+/// the timer (docs/modules/strict-delay-timer.md).
+@Test(arguments: DelayTimerForm.allCases)
+func theLatenessCounterNotesEveryDelay(_ form: DelayTimerForm) throws {
+    let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.delayTimer = form })
     defer { rt.stop() }
     for _ in 0..<20 { rt.spawn("sleeper:", [int(30)]) }
     rt.waitAllTerminated()
     let late = rt.vm.delayLateness
-    print("delay-lateness fired=\(late.fired) meanMs=\(late.meanMs) maxMs=\(late.maxMs) late10=\(late.late10ms) late100=\(late.late100ms)")
+    print("delay-lateness form=\(form.name) fired=\(late.fired) meanMs=\(late.meanMs) maxMs=\(late.maxMs) late10=\(late.late10ms) late100=\(late.late100ms)")
     #expect(late.fired == 20)
     #expect(late.meanMs <= late.maxMs)
     #expect(late.late100ms <= late.late10ms && late.late10ms <= late.fired)

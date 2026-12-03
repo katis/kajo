@@ -112,10 +112,11 @@ final class TestShell: Sendable {
     var events: [[UInt8]] { state.withLock { $0.events } }
 }
 
-func openShell(_ shell: TestShell, image: [UInt8] = shellImage, workers: Int = 2) throws -> ShellVM {
+func openShell(_ shell: TestShell, image: [UInt8] = shellImage, workers: Int = 2, delayTimer: String = "now") throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
+    o.delayTimer = delayTimer
     let vm = try ShellVM(image: image, options: o, callbacks: shell.callbacks)
     _ = closeCheck
     vm.start()

@@ -8,7 +8,8 @@ import KajoVM
 
 /// `mode=scenario scenario=storm|ring|share|large|photo|idle gc=cm|stw young=stw|offload
 /// workers=N seconds=10 warmup=1 events=0|1000 hog=0|1 budget=on|off
-/// mainalloc=20 mainwork=60000 tickers=0 tickms=10 tickpri=2 tickburst=0`:
+/// mainalloc=20 mainwork=60000 tickers=0 tickms=10 tickpri=2 tickburst=0
+/// delaytimer=now|strict|percent`:
 /// module 7's scenarios driven by the real display link. The window is
 /// built in Smalltalk (ShellBench), a probe view is moved by Smalltalk on
 /// every frame event (so ProMotion does not throttle) after module 7's
@@ -48,6 +49,12 @@ import KajoVM
 /// line carries the Process's lateness they noted (`delay_*`) beside the
 /// timers' (`gc_delaysFired` and the rest, in every row), and the QoS and
 /// priority a block of the Delays' timer queue got (`delayq_*`).
+///
+/// A strict timer for a Delay (docs/modules/strict-delay-timer.md):
+/// `delaytimer=` chooses how the VM arms a Delay's timer (`now`, the
+/// default, `strict` or `percent`), on the line as `delaytimer=`; every row
+/// carries the process's idle and interrupt wake-ups over the window
+/// (`ru_idle_wkups`, `ru_int_wkups`).
 @MainActor public final class ScenarioMode {
     let options: LaunchOptions
     let platform: ShellPlatform
@@ -174,6 +181,7 @@ import KajoVM
         o.nurseryKB = options.int("nursery", 4096)
         o.gc = options.string("gc", "cm")
         o.young = options.string("young", "offload")
+        o.delayTimer = options.string("delaytimer", "now")
         o.relocation = options.string("reloc", "on")
         // Allocation stalls: `stalls=off` (before rows), `markerslow=N`
         // (part 5's slowed marker).
@@ -441,6 +449,7 @@ import KajoVM
         func d(_ k: String) -> UInt64 { (counters[k] ?? 0) &- (counterBase[k] ?? 0) }
         var line = "scenario=\(name) gc=\(options.string("gc", "cm")) young=\(options.string("young", "offload")) workers=\(options.int("workers", 5))"
         line += " seconds=\(seconds) events=\(eventRate) hog=\(hog ? 1 : 0) budget=\(budgetOff ? "off" : "on") thermal_start=\(thermalStart)"
+        line += " delaytimer=\(options.string("delaytimer", "now"))"
         // main-flips: the frame action's load, so a row says what the main
         // worker allocated on every frame (the mainload rows).
         line += " mainalloc=\(options.int("mainalloc", 20)) mainwork=\(options.int("mainwork", 60000))"

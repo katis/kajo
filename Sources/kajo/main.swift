@@ -15,12 +15,12 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
                 [--stress everyblock,everycycle] [--reloc-threshold 0.5]
                 [--reloc-cap 0.5] [--sample-ms N] [--young stw|offload]
                 [--stress everyhalf,everypoll,barrieron] [--main-ms N|-1 --main-alloc N --main-work N]
-                [--snapshot-at N --snapshot-to out.img] [--sources dir]
+                [--snapshot-at N --snapshot-to out.img] [--sources dir] [--delay-timer now|strict|percent]
        kajo run <image.img> [the options above]
        kajo run <image.img> --protocol <socket>|tcp[:port] [--name <Bonjour name>] [the options above]
        kajo build-image [-o kernel.img] [--no-init] [--release] [--with <dir>]... [<dir or file.st>...]   (default: kernel/)
        kajo seal <in.img> <out.img>
-       kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all]
+       kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir>
        kajo run ... --native <module.dylib>
@@ -152,6 +152,8 @@ case "run":
         case "--reloc-cap": options.relocationCap = Double(value()) ?? 0.5
         case "--sample-ms": options.sampleMs = Int(value()) ?? 0
         case "--young": options.young = value()
+        // A strict timer for a Delay (docs/modules/strict-delay-timer.md).
+        case "--delay-timer": options.delayTimer = value()
         case "--main-ms": options.mainMs = Int(value()) ?? 0
         case "--main-alloc": options.mainAlloc = Int(value()) ?? 0
         case "--main-work": options.mainWork = Int(value()) ?? 0

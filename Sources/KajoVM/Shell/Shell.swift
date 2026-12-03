@@ -772,7 +772,7 @@ public final class ShellVM: @unchecked Sendable {
             + relocationReport(vm) + youngReport(vm, ms: seconds * 1000)
             // The Delay row (docs/modules/delay-row.md): how late the
             // Delays' timers fired, the fields of `kajo run`'s line.
-            + Headless.delayLatenessFields(vm.delayLateness)
+            + Headless.delayLatenessFields(vm.delayLateness, form: vm.life.timerForm)
     }
 
     /// The Delay row: runs `body` once on the queue the Delays' timers fire

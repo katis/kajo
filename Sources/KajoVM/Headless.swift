@@ -114,6 +114,10 @@ public enum Headless {
         public var stopsForDebugger = false
         /// AOT 1: the compiled module to bind (`kajo run --native`).
         public var native: NativeModule? = nil
+        /// A strict timer for a Delay (docs/modules/strict-delay-timer.md):
+        /// `now`, `strict` or `percent` (`--delay-timer`, the shells'
+        /// `delaytimer=`), the name of a `DelayTimerForm`.
+        public var delayTimer = "now"
 
         public init() {}
     }
@@ -279,7 +283,7 @@ public enum Headless {
         }
         let c = image.om.counters
         let ts = Clock.wallNs() / 1000
-        events(Array("{\"v\":1,\"kind\":\"gc\",\"ts\":\(ts),\"collection\":\"summary\",\"pauses\":\(scavenges + full + other),\"scavenges\":\(scavenges),\"full\":\(full),\"collections\":\(c.collections),\"allocations\":\(c.allocations),\"verify\":\"\(options.level.name)\",\"verifies\":\(c.verifierRuns),\"weakOnlyCopies\":\(vm.youngCounters.weakOnlyCopies),\"ycPromoted\":\(vm.youngCounters.promotedObjects),\(delayLatenessJSON(vm.delayLateness))}".utf8))
+        events(Array("{\"v\":1,\"kind\":\"gc\",\"ts\":\(ts),\"collection\":\"summary\",\"pauses\":\(scavenges + full + other),\"scavenges\":\(scavenges),\"full\":\(full),\"collections\":\(c.collections),\"allocations\":\(c.allocations),\"verify\":\"\(options.level.name)\",\"verifies\":\(c.verifierRuns),\"weakOnlyCopies\":\(vm.youngCounters.weakOnlyCopies),\"ycPromoted\":\(vm.youngCounters.promotedObjects),\(delayLatenessJSON(vm.delayLateness, form: vm.life.timerForm))}".utf8))
         if let error { return .failure(.vm(error)) }
         guard answer.isSmallInteger else { return .failure(.notAnInteger("\(answer)")) }
         return .success(answer.smallIntegerValue)
@@ -324,6 +328,8 @@ public enum Headless {
         vc.young.stress = YoungStress(parsing: options.youngStress)
         vc.sourcesDirectory = options.sourcesDirectory
         vc.native = options.native
+        guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
+        vc.delayTimer = form
         guard options.logCapacity >= 1 else { return .failure(.unsupported("log capacity: at least 1")) }
         vc.logCapacity = options.logCapacity
 
@@ -439,7 +445,7 @@ public enum Headless {
             ("symbolVerifies", "\(ic.verifies)"), ("symbolVerifyMs", unsafe String(format: "%.3f", Double(ic.verifyNs) / 1e6)),
         ]
         // The known faults, part 1: how late the Delays' timers fired.
-        report += delayLatenessFields(vm.delayLateness)
+        report += delayLatenessFields(vm.delayLateness, form: vm.life.timerForm)
         report += nurseryReport(vm, stops: stops, ms: ms)
         report += markingReport(vm, stops: stops)
         report += relocationReport(vm)
@@ -471,8 +477,10 @@ public enum Headless {
 extension Headless {
     /// The known faults, part 1 (docs/modules/known-faults.md): the Delay
     /// lateness counter's run-line fields.
-    static func delayLatenessFields(_ d: DelayLateness) -> [(String, String)] {
-        [("delaysFired", "\(d.fired)"),
+    /// Since the strict timer (docs/modules/strict-delay-timer.md) the
+    /// first field is the form the Delays' timers were armed in.
+    static func delayLatenessFields(_ d: DelayLateness, form: DelayTimerForm) -> [(String, String)] {
+        [("delayTimer", form.name), ("delaysFired", "\(d.fired)"),
          ("delayLateMeanMs", d.fired == 0 ? "-" : unsafe String(format: "%.3f", d.meanMs)),
          ("delayLateMaxMs", unsafe String(format: "%.3f", d.maxMs)),
          ("delaysLate10ms", "\(d.late10ms)"), ("delaysLate100ms", "\(d.late100ms)")]
@@ -480,8 +488,8 @@ extension Headless {
 
     /// The same in the gc summary event (`kajo test`'s line, the kernel
     /// test parts' line): the maximum in microseconds.
-    static func delayLatenessJSON(_ d: DelayLateness) -> String {
-        "\"delaysFired\":\(d.fired),\"delayLateSumUs\":\(d.sumNs / 1000),\"delayLateMaxUs\":\(d.maxNs / 1000),"
+    static func delayLatenessJSON(_ d: DelayLateness, form: DelayTimerForm) -> String {
+        "\"delayTimer\":\"\(form.name)\",\"delaysFired\":\(d.fired),\"delayLateSumUs\":\(d.sumNs / 1000),\"delayLateMaxUs\":\(d.maxNs / 1000),"
             + "\"delaysLate10ms\":\(d.late10ms),\"delaysLate100ms\":\(d.late100ms)"
     }
 }
