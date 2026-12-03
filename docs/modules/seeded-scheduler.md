@@ -594,6 +594,12 @@ Fixed: A, the random walk keeping the token with probability 0.5
 (`Seeded.defaultStrategy`). PCT's 200 change-point steps are far more than
 a toy's 10 to 30 steps, which is why it needed so many seeds; its numbers
 were fixed before, as the rule says, and are not tuned.
+(Since the seeded walk, 2026-12-03, `docs/modules/seeded-walk.md`: the
+default is the random walk keeping the token 0.9. Decision 73 measured it
+on the variants (seeds 1 to 2000) and that module's part 1 checked it on
+seeds 2001 to 4000; with the VM words' points on, the walk at 0.5 found
+`countReleasedAsParked` in 2 seeds of 2000 there, the walk at 0.9 in 373.
+This table, on the toys, stands as measured.)
 
 The toys (`Tests/KajoVMTests/Seeded/SeededToyTests.swift`, empty in the
 default build): a counter incremented without its lock around a yield,

@@ -26,7 +26,12 @@ enum SeededVariant: String, CaseIterable, Sendable {
     /// One run of the scenario with the switch broken or at its rule value.
     /// `numbers["failed"]` is 1 when the existing check fails.
     func run(seed: UInt64, broken: Bool) -> SeededOutcome<SeededVMResult> {
-        Seeded.run(seed: seed, options: Self.options) { () -> SeededVMResult in
+        run(seed: seed, broken: broken, options: Self.options)
+    }
+
+    /// One run with the options given (the hit count's arms).
+    func run(seed: UInt64, broken: Bool, options: SeededOptions) -> SeededOutcome<SeededVMResult> {
+        Seeded.run(seed: seed, options: options) { () -> SeededVMResult in
             var r = SeededVMResult()
             do { try self.body(broken: broken, &r) } catch { r.failures.append("runtime: \(error)") }
             return r
@@ -279,16 +284,18 @@ func verdict(_ o: SeededOutcome<SeededVMResult>) -> VariantVerdict {
 }
 
 /// Seeds known to hold a failing one for each found variant, the first
-/// failing seed and the two before it, with the VM words' points on (the
-/// search of docs/modules/seeded-points.md, search/search-all.txt): the gate
-/// searches these only. enterZero is not found in 1...200 (its fault needs
-/// a store buffer) and has no row. stopReleasedAsParked is not found in the
-/// rule's 200 with the VM words' points on; its seeds come from a wider
-/// search by hand (search/wide-stopReleasedAsParked.txt, first at 1571).
+/// failing seed and the two before it (seeds 1 to 3 where it is the first),
+/// with the VM words' points on and the default walk keeping the token 0.9
+/// (docs/modules/seeded-walk.md, search/search-all.txt; hits of 200 there:
+/// stopReleasedAsParked 28, publishBeforeClearing 200, internNoSecondLookup
+/// 189, youngDeletionBarrier 45, hazardRule 2, secondHandshake 45,
+/// handshakeStackScan 106): the gate searches these only. enterZero is not
+/// found in 1...200 (its fault needs a store buffer) and has no row. Under
+/// the walk at 0.5 stopReleasedAsParked was first found at seed 1571.
 let variantGateSeeds: [SeededVariant: [UInt64]] = [
-    .stopReleasedAsParked: [1569, 1570, 1571], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
-    .youngDeletionBarrier: [8, 9, 10], .hazardRule: [53, 54, 55],
-    .secondHandshake: [8, 9, 10], .handshakeStackScan: [1, 2, 3],
+    .stopReleasedAsParked: [2, 3, 4], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
+    .youngDeletionBarrier: [1, 2, 3], .hazardRule: [55, 56, 57],
+    .secondHandshake: [1, 2, 3], .handshakeStackScan: [1, 2, 3],
 ]
 
 @Suite struct SeededVariantTests {
@@ -332,8 +339,9 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     }
 
     /// The full search (KAJO_SEEDED_SEARCH=<variant>|all): seeds 1 to 200
-    /// broken until the first failure, ten replays of it, then seeds 1 to
-    /// 200 at the rule's value.
+    /// broken, each counted (docs/modules/seeded-walk.md: a rate, not only a
+    /// seed), ten replays of the first failure, then seeds 1 to 200 at the
+    /// rule's value.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_SEARCH"] != nil), arguments: SeededVariant.allCases)
     func search(_ v: SeededVariant) {
         let want = ProcessInfo.processInfo.environment["KAJO_SEEDED_SEARCH"] ?? ""
@@ -342,6 +350,7 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
         var first: (UInt64, SeededOutcome<SeededVMResult>)? = nil
         var others: [String] = []
         var searched: UInt64 = 0
+        var hits = 0
         // A wider search by hand, outside the rule's budget
         // (KAJO_SEEDED_BUDGET; docs/modules/seeded-points.md, part 4).
         let budget = UInt64(ProcessInfo.processInfo.environment["KAJO_SEEDED_BUDGET"] ?? "") ?? variantBudget
@@ -349,13 +358,14 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
             searched = seed
             let o = v.run(seed: seed, broken: true)
             switch verdict(o) {
-            case .failed: first = (seed, o)
+            case .failed: hits += 1; if first == nil { first = (seed, o) }
             case .passed: break
             case .other(let s): others.append("seed \(seed): \(s)")
             }
-            if first != nil { break }
         }
         let dtFind = Date().timeIntervalSince(t0)
+        print("seeded variant=\(v) hits=\(hits) of=\(searched) first=\(first?.0 ?? 0) strategy=\(SeededVariant.options.strategy)"
+              + " vmWordPoints=\(SeededVariant.options.vmWordPoints)")
         if let (seed, o) = first {
             var same = 0
             for _ in 0..<10 {
@@ -381,6 +391,61 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
         print("seeded variant=\(v) unbroken seeds=\(variantBudget) failing=\(bad.count) s=\(String(format: "%.1f", dt))"
               + " s-per-seed=\(String(format: "%.3f", dt / Double(variantBudget))) steps-per-s=\(Int(Double(steps) / dt))")
         for b in bad.prefix(5) { print("seeded variant=\(v) unbroken \(b)") }
+    }
+}
+
+/// The hit count (KAJO_SEEDED_HITS=<variant>|all; docs/modules/seeded-walk.md,
+/// open question 2): for each variant, with the VM words' points on and off,
+/// how many of the broken seeds KAJO_SEEDED_FIRST (1) to FIRST + SEEDS - 1
+/// (KAJO_SEEDED_SEEDS, 2000) fail its check, how many end otherwise, and the
+/// unbroken seeds FIRST to FIRST + 199. The walk keeps the token with
+/// KAJO_SEEDED_KEEP (the default strategy when unset). A run's step bound is
+/// 100 times the median steps of the unbroken seeds 1 to 50 with the same
+/// options (decision 73's probe, whose counts it gives).
+@Suite struct SeededHitCount {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SEEDED_HITS"] != nil),
+          arguments: SeededVariant.allCases, [true, false])
+    func hits(_ v: SeededVariant, words: Bool) {
+        let env = ProcessInfo.processInfo.environment
+        let want = env["KAJO_SEEDED_HITS"] ?? ""
+        guard want == "all" || want == v.rawValue else { return }
+        let seeds = UInt64(env["KAJO_SEEDED_SEEDS"] ?? "") ?? 2000
+        let firstSeed = UInt64(env["KAJO_SEEDED_FIRST"] ?? "") ?? 1
+        var o = SeededOptions()
+        o.vmWordPoints = words
+        if let k = Double(env["KAJO_SEEDED_KEEP"] ?? "") { o.strategy = .randomWalk(keep: k) }
+        var ks: [UInt64] = []
+        for seed in UInt64(1)...50 { ks.append(v.run(seed: seed, broken: false, options: o).steps) }
+        ks.sort()
+        let k = ks[25]
+        o.maxSteps = k * 100
+        var hits = 0, passed = 0, others = 0, done: UInt64 = 0
+        var first: UInt64 = 0, steps: UInt64 = 0
+        var samples: [String] = []
+        for seed in firstSeed..<(firstSeed + seeds) {
+            let r = v.run(seed: seed, broken: true, options: o)
+            done += 1
+            steps += r.steps
+            switch verdict(r) {
+            case .failed: hits += 1; if first == 0 { first = seed }
+            case .passed: passed += 1
+            case .other(let s): others += 1; if samples.count < 3 { samples.append("broken seed \(seed): \(s.prefix(160))") }
+            }
+        }
+        var ubad = 0, uother = 0
+        for seed in firstSeed..<(firstSeed + 200) {
+            let r = v.run(seed: seed, broken: false, options: o)
+            switch verdict(r) {
+            case .failed: ubad += 1; if samples.count < 6 { samples.append("unbroken seed \(seed): failed") }
+            case .passed: break
+            case .other(let s): uother += 1; if samples.count < 6 { samples.append("unbroken seed \(seed): \(s.prefix(160))") }
+            }
+        }
+        print("seeded hits variant=\(v) words=\(words ? "on" : "off") strategy=\(o.strategy) k=\(k) firstSeed=\(firstSeed)"
+              + " seeds=\(seeds) hits=\(hits) first=\(first) passed=\(passed) others=\(others)"
+              + " steps_per_seed=\(steps / max(done, 1)) unbroken_failing=\(ubad) unbroken_others=\(uother)")
+        for s in samples { print("seeded hits-other variant=\(v) words=\(words ? "on" : "off") \(s.replacingOccurrences(of: "\n", with: " | "))") }
+        #expect(ubad == 0 && uother == 0, "unbroken runs failed: \(samples)")
     }
 }
 #endif
