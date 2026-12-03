@@ -3,7 +3,7 @@
 # (docs/modules/linux.md): bash, no python, no zsh. The repository is at
 # /src (read-only), the build directory at /build. Each piece prints one
 # line `linux-piece <name> rc=<n> s=<seconds> <what it found>`.
-#   linux-inside.sh build|golden|kernel-test <count>|vm-tests|vm-tests-load|tsan|tsan-load
+#   linux-inside.sh build|golden|kernel-test <count>|stop|vm-tests|vm-tests-load|tsan|tsan-load
 set -u
 cd /src
 B=/build
@@ -67,8 +67,65 @@ kernel-test)
   fi
   end 1 "FAILED rc=$rc '$sum' '$ver' want=$want image=$img"
   ;;
+stop)
+  # Small faults the Linux module found (docs/modules/linux-small-faults.md):
+  # a serving `kajo run --protocol` ends in order on SIGTERM and on SIGINT,
+  # on a Unix socket and on tcp:0. Each case: start the target on an image
+  # of its own, read its address and token lines, evaluate once, send the
+  # signal, wait at most $bound s for its exit, which must be status 0 (only
+  # the exit(0) after target.close() gives it) with the socket file gone.
+  # The token is read into a variable only: its line is never printed or
+  # written, and nothing the target prints is echoed but through grep -v.
+  # A target is killed by its pid in every path.
+  bound=30
+  $kajo build-image -o $B/stop.img > $B/stop-image.log 2>&1 || end 1 "build-image failed ($B/stop-image.log)"
+  fail=0 ok=0 cases="" maxms=0
+  for proto in unix tcp; do for sig in TERM INT; do
+    arg=$proto sock=""
+    [ $proto = unix ] && { sock=/tmp/kajo-stop.sock; arg=$sock; rm -f $sock; }
+    [ $proto = tcp ] && arg=tcp:0
+    coproc T { exec $kajo run $B/stop.img --protocol "$arg" 2> $B/stop-$proto-$sig.err; }
+    pid=$T_PID tgt="" tok=""
+    while read -r -t 120 line <&${T[0]}; do
+      case "$line" in
+        "kajo: token "*) tok=${line#kajo: token }; break ;;
+        "kajo: development protocol on tcp port "*) p=${line#kajo: development protocol on tcp port }; tgt="tcp://127.0.0.1:${p%%:*}" ;;
+        "kajo: development protocol on "*) tgt=${line#kajo: development protocol on } ;;
+      esac
+    done
+    what=""
+    if [ -z "$tok" ] || [ -z "$tgt" ]; then
+      what="no-address-or-token"
+    else
+      v=$(KAJO_TOKEN=$tok timeout 120 $kajo eval --target "$tgt" '3 + 4' 2>&1 | grep -v '^kajo: token')
+      case "$v" in *'"value":"7"'*) ;; *) what="evaluate-answered:$(echo "$v" | head -1 | cut -c1-60)" ;; esac
+    fi
+    tok=""
+    t0=$(date +%s%N)
+    kill -$sig $pid 2> /dev/null
+    gone=no
+    # Bounded by the clock, not by a count of polls (each poll's own cost
+    # made 600 polls of 50 ms take 36 s).
+    while [ $(( ($(date +%s%N) - t0) / 1000000 )) -lt $((bound * 1000)) ]; do
+      kill -0 $pid 2> /dev/null || { gone=yes; break; }
+      sleep 0.05
+    done
+    ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+    if [ $gone = yes ]; then wait $pid; rc=$?; else kill -KILL $pid 2> /dev/null; wait $pid 2> /dev/null; rc=alive; fi
+    left=-
+    [ -n "$sock" ] && { [ -e $sock ] && left=yes || left=no; }
+    [ $ms -gt $maxms ] && maxms=$ms
+    if [ "$rc" = 0 ] && [ "$left" != yes ] && [ -z "$what" ]; then ok=$((ok + 1)); else fail=1; fi
+    echo "stop $proto SIG$sig rc=$rc ms=$ms socket_left=$left ${what}"
+    cases="$cases $proto-$sig:$rc"
+  done; done
+  end $fail "cases=$ok/4 bound=${bound}s max_ms=$maxms${cases}"
+  ;;
 vm-tests|vm-tests-load|tsan|tsan-load)
-  # KajoVMTests at the tiers' size (KAJO_TEST_SIZE as the caller left it).
+  # KajoVMTests at the tiers' size: KAJO_TEST_SIZE is the caller's, passed
+  # into the container by scripts/linux.sh when the caller set it, and
+  # printed in the end line (test_size=); no VM test reads it today
+  # (docs/modules/linux-small-faults.md).
   # Native test modules are cached under /build (the repository is
   # read-only here). The rows of Tests/KajoVMTests/LinuxRows.swift are
   # skipped with "not on Linux"; their count is printed.
@@ -78,10 +135,26 @@ vm-tests|vm-tests-load|tsan|tsan-load)
     scratch=$B/tsan san=--sanitize=thread
     swift build --build-tests $san --scratch-path $scratch > $B/build-tsan.log 2>&1 || end 1 "sanitizer build failed ($B/build-tsan.log)"
   fi
-  loops=""
+  # The loaded pieces' twelve busy loops (each a `timeout` over a `yes`).
+  # Their count alive is taken just before they are killed and printed in
+  # the end line (loops_alive=); fewer than twelve fails the piece: the
+  # run was not the loaded run its name says. KAJO_LINUX_DROP_LOOPS=<n>
+  # kills n of them once the shards have started: that failure path by
+  # hand (docs/modules/linux-small-faults.md, part 4).
+  loops="" nloops=0
   if [ $piece = vm-tests-load ] || [ $piece = tsan-load ]; then
-    for i in $(seq 1 12); do timeout 10800 yes > /dev/null & loops="$loops $!"; done
+    nloops=12
+    for i in $(seq 1 $nloops); do timeout 10800 yes > /dev/null & loops="$loops $!"; done
   fi
+  # A loop is alive while its process exists and is no zombie.
+  loopsAlive() {
+    local n=0 l st
+    for l in $loops; do
+      st=$(sed -n 's/^State:[[:space:]]*\([A-Z]\).*/\1/p' /proc/$l/status 2> /dev/null)
+      [ -n "$st" ] && [ "$st" != Z ] && n=$((n + 1))
+    done
+    echo $n
+  }
   # The Mac's shards (scripts/test-bundles.sh): the VM tests but the random
   # programs, the random programs but the resumed ones, the resumed ones;
   # side by side, each a process with a pool of its own.
@@ -89,9 +162,18 @@ vm-tests|vm-tests-load|tsan|tsan-load)
   swift test --skip-build --ignore-lock $san --scratch-path $scratch --filter KajoVMTests --skip randomPrograms > $B/$piece.vm.log 2>&1 & pids="$pids $!"
   swift test --skip-build --ignore-lock $san --scratch-path $scratch --filter randomPrograms --skip randomProgramsResume > $B/$piece.random.log 2>&1 & pids="$pids $!"
   swift test --skip-build --ignore-lock $san --scratch-path $scratch --filter randomProgramsResume > $B/$piece.resume.log 2>&1 & pids="$pids $!"
+  drop=${KAJO_LINUX_DROP_LOOPS:-0}
+  if [ -n "$loops" ] && [ "$drop" -gt 0 ]; then
+    sleep 5
+    for l in $(echo $loops | tr ' ' '\n' | head -$drop); do kill $l 2> /dev/null; done
+  fi
   rc=0
   for p in $pids; do wait $p || rc=1; done
-  [ -n "$loops" ] && kill $loops 2> /dev/null
+  alive=-
+  if [ -n "$loops" ]; then
+    alive=$(loopsAlive)
+    kill $loops 2> /dev/null
+  fi
   cat $B/$piece.vm.log $B/$piece.random.log $B/$piece.resume.log > $B/$piece.log
   n=0 runs=0
   for x in $names; do
@@ -106,7 +188,12 @@ vm-tests|vm-tests-load|tsan|tsan-load)
   failed=$(grep -E '^✘ Test .* (failed|recorded)' $B/$piece.log | grep -v '^✘ Test run with' | sed -E 's/^✘ Test ([^ (]*).*/\1/' | sort -u | wc -l)
   tsanr=$(grep -c 'WARNING: ThreadSanitizer' $B/$piece.log)
   rowline=$(grep -o 'kajo-linux-rows rows=[0-9]* findings=[0-9]*' $B/$piece.log | head -1)
-  what="tests=$n shards_passed=$runs/3 rows_skipped=$rows findings_skipped=$findings failed_tests=$failed tsan_reports=$tsanr ${rowline:-no-rows-line} (logs $B/$piece.*.log)"
+  what="tests=$n shards_passed=$runs/3 rows_skipped=$rows findings_skipped=$findings failed_tests=$failed tsan_reports=$tsanr ${rowline:-no-rows-line} test_size=${KAJO_TEST_SIZE:-unset}"
+  if [ -n "$loops" ]; then
+    what="$what loops_alive=$alive/$nloops"
+    [ "$alive" -lt $nloops ] && { rc=1; what="$what LOST_LOOPS"; }
+  fi
+  what="$what (logs $B/$piece.*.log)"
   [ "$tsanr" -gt 0 ] && rc=1
   end $rc "$what"
   ;;

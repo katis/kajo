@@ -46,7 +46,7 @@ arc-check:
 seeded:
     scripts/seeded.sh
 
-# The headless VM on Linux (docs/modules/linux.md): kajo and the VM tests in the swift:6.4.2 container; pieces: build golden kernel-test vm-tests vm-tests-load tsan
+# The headless VM on Linux (docs/modules/linux.md): kajo and the VM tests in the swift:6.4.2 container; pieces: build golden kernel-test stop vm-tests vm-tests-load tsan
 linux *PIECES:
     scripts/linux.sh {{PIECES}}
 

@@ -212,9 +212,11 @@ source $root/scripts/gates-lib.sh
 [[ $tier == swift ]] && { GL_FUZZ_SECS=${KAJO_CHECK_FUZZ_SECS:-120}; GL_FUZZ_TARGETS="$fuzzers" }
 # The linux gate's pieces by tier (docs/modules/linux.md, part 1's size
 # rule and part 6's table of warm seconds): the core tier the pieces whose
-# warm sum stays within 1200 s, the Swift tier the first three (under 300 s).
-[[ $tier == swift ]] && GL_LINUX_PIECES="build golden kernel-test"
-[[ $tier == core ]] && GL_LINUX_PIECES="build golden kernel-test vm-tests vm-tests-load"
+# warm sum stays within 1200 s, the Swift tier the first three (under 300 s);
+# since docs/modules/linux-small-faults.md both with `stop` after kernel-test
+# (a serving kajo ends in order on SIGTERM and SIGINT; seconds).
+[[ $tier == swift ]] && GL_LINUX_PIECES="build golden kernel-test stop"
+[[ $tier == core ]] && GL_LINUX_PIECES="build golden kernel-test stop vm-tests vm-tests-load"
 if [[ $tier == core ]]; then
   GL_FUZZ_SECS=${KAJO_CHECK_FUZZ_SECS:-600}
 fi

@@ -9,8 +9,12 @@
 # image missing (the gate never pulls), is a failed gate with that line.
 #
 #   scripts/linux.sh [piece ...]      default: the pieces of KAJO_LINUX_PIECES
-#                                     or build golden kernel-test vm-tests
-# Pieces: build, golden, kernel-test, vm-tests, vm-tests-load, tsan, tsan-load.
+#                                     or build golden kernel-test stop vm-tests
+# Pieces: build, golden, kernel-test, stop, vm-tests, vm-tests-load, tsan,
+# tsan-load.
+# The caller's KAJO_TEST_SIZE and KAJO_LINUX_DROP_LOOPS (the loaded pieces'
+# failure path by hand) are passed into each container when set, and only
+# those (docs/modules/linux-small-faults.md).
 # The end line: `linux: ok|FAILED <piece>=<s>s:<rc> ...`.
 set -uo pipefail
 root=${0:A:h:h}
@@ -18,7 +22,7 @@ cd $root
 image=swift:6.4.2
 build=$root/.build/linux
 out=${KAJO_LINUX_OUT:-$build/out}
-pieces=(${@:-${=${KAJO_LINUX_PIECES:-build golden kernel-test vm-tests}}})
+pieces=(${@:-${=${KAJO_LINUX_PIECES:-build golden kernel-test stop vm-tests}}})
 tag=kajo-linux-gate-$$
 started=()
 mkdir -p $build $out
@@ -48,7 +52,10 @@ macTests() {
   $k test --list 2>&1 | sed -n 's/^kajo test: \([0-9]*\) tests listed$/\1/p'
 }
 
-typeset -A bound=(build 3600 golden 1200 kernel-test 1200 vm-tests 3600 vm-tests-load 5400 tsan 10800 tsan-load 10800)
+typeset -A bound=(build 3600 golden 1200 kernel-test 1200 stop 600 vm-tests 3600 vm-tests-load 5400 tsan 10800 tsan-load 10800)
+envs=()
+[[ -n ${KAJO_TEST_SIZE:-} ]] && envs+=(-e KAJO_TEST_SIZE=$KAJO_TEST_SIZE)
+[[ -n ${KAJO_LINUX_DROP_LOOPS:-} ]] && envs+=(-e KAJO_LINUX_DROP_LOOPS=$KAJO_LINUX_DROP_LOOPS)
 ends=() fail=0
 for p in $pieces; do
   (( ${+bound[$p]} )) || { print "linux: FAILED unknown piece $p"; exit 1 }
@@ -60,7 +67,7 @@ for p in $pieces; do
   name=$tag-$p
   started+=($name)
   t0=$SECONDS
-  gtimeout -k 30 ${bound[$p]} docker run --rm --network none --name $name \
+  gtimeout -k 30 ${bound[$p]} docker run --rm --network none --name $name "${(@)envs}" \
     -v $root:/src:ro -v $build:/build -w /src $image \
     bash scripts/linux-inside.sh $p $arg > $out/$p.txt 2>&1
   rc=$?

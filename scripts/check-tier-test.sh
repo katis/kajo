@@ -211,14 +211,14 @@ rm -rf $fake
 # pieces of the linux gate, by part 1's size rule, and the gate's answer
 # when Docker is not reachable (a stand-in `docker` first on PATH that
 # fails): a failed gate with that line, never a skip.
-n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test vm-tests vm-tests-load "* ]] \
+n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop vm-tests vm-tests-load "* ]] \
   || { print "FAIL: the core tier's linux gate does not run its pieces"; fail=1 }
-n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test "* ]] \
+n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop "* ]] \
   || { print "FAIL: the Swift tier's linux gate does not run its pieces"; fail=1 }
 # The weekly run's pieces (GL_LINUX_PIECES unset): the tests plain and
 # loaded, and no sanitizer piece (docs/decisions/63-linux.md).
 wl=$(GL_ROOT=$root GL_OUT=/nonexistent GL_LINUX_PIECES= zsh -c 'source $GL_ROOT/scripts/gates-lib.sh; gl_spec linux; print -r -- $spec_cmd')
-n=$((n + 1)); [[ $wl == "scripts/linux.sh build golden kernel-test vm-tests vm-tests-load" ]] \
+n=$((n + 1)); [[ $wl == "scripts/linux.sh build golden kernel-test stop vm-tests vm-tests-load" ]] \
   || { print "FAIL: the weekly run's linux gate runs: $wl"; fail=1 }
 nd=$(mktemp -d ${TMPDIR:-/tmp}/kajo-nodocker-XXXXXX)
 print '#!/bin/sh\necho "Cannot connect to the Docker daemon (stand-in)" >&2\nexit 1' > $nd/docker; chmod +x $nd/docker
@@ -226,6 +226,47 @@ ndout=$(PATH=$nd:$PATH KAJO_LINUX_OUT=$nd/out gtimeout 60 $root/scripts/linux.sh
 n=$((n + 1)); [[ $ndrc == 1 && $ndout == *"linux: FAILED docker not reachable"* ]] \
   || { print "FAIL: the linux gate without Docker answered rc=$ndrc: $ndout"; fail=1 }
 rm -rf $nd
+# Small faults the Linux module found (docs/modules/linux-small-faults.md,
+# part 4). The caller's KAJO_TEST_SIZE and KAJO_LINUX_DROP_LOOPS reach the
+# container, and nothing else of the environment: a stand-in `docker` first
+# on PATH records each `run`'s arguments and answers a piece's end line.
+sd=$(mktemp -d ${TMPDIR:-/tmp}/kajo-standin-docker-XXXXXX)
+cat > $sd/docker <<'STANDIN'
+#!/bin/sh
+case "$1" in
+  version) echo 29.0.0-standin ;;
+  image) echo sha256:0123456789abcdef0123 ;;
+  run) shift; printf '%s\n' "$*" >> "$STANDIN_RUNS"; for a; do last=$a; done
+       for a; do case $a in golden|stop|vm-tests|vm-tests-load) piece=$a ;; esac; done
+       echo "linux-piece $piece rc=0 s=0 stand-in" ;;
+  rm|ps) ;;
+esac
+exit 0
+STANDIN
+chmod +x $sd/docker
+STANDIN_RUNS=$sd/runs1 PATH=$sd:$PATH KAJO_LINUX_OUT=$sd/out KAJO_TEST_SIZE=full gtimeout 60 $root/scripts/linux.sh golden > $sd/out1.txt 2>&1
+n=$((n + 1)); grep -q -- '-e KAJO_TEST_SIZE=full ' $sd/runs1 2>/dev/null \
+  || { print "FAIL: KAJO_TEST_SIZE=full did not reach the container: $(cat $sd/runs1 2>/dev/null)"; fail=1 }
+STANDIN_RUNS=$sd/runs2 PATH=$sd:$PATH KAJO_LINUX_OUT=$sd/out KAJO_TEST_SIZE= KAJO_LINUX_DROP_LOOPS= FOO_NOT_PASSED=1 gtimeout 60 $root/scripts/linux.sh golden > $sd/out2.txt 2>&1
+n=$((n + 1)); [[ -s $sd/runs2 ]] && ! grep -q -- ' -e ' $sd/runs2 \
+  || { print "FAIL: the container got an environment the caller did not set: $(cat $sd/runs2 2>/dev/null)"; fail=1 }
+STANDIN_RUNS=$sd/runs3 PATH=$sd:$PATH KAJO_LINUX_OUT=$sd/out KAJO_LINUX_DROP_LOOPS=3 gtimeout 60 $root/scripts/linux.sh vm-tests-load > $sd/out3.txt 2>&1
+n=$((n + 1)); grep -q -- '-e KAJO_LINUX_DROP_LOOPS=3 ' $sd/runs3 2>/dev/null \
+  || { print "FAIL: KAJO_LINUX_DROP_LOOPS did not reach the container: $(cat $sd/runs3 2>/dev/null)"; fail=1 }
+rm -rf $sd
+# Inside the container (no Docker here, so the script's text): a loaded
+# piece prints its loops alive and fails under twelve; a test piece prints
+# the size it saw; the stop piece runs both signals on both transports and
+# never echoes the token line. The runs that show each are by hand
+# (the doc's part 4).
+li=$root/scripts/linux-inside.sh
+n=$((n + 1)); grep -q 'what="$what loops_alive=$alive/$nloops"' $li && grep -q '\[ "$alive" -lt $nloops \] && { rc=1; what="$what LOST_LOOPS"; }' $li \
+  || { print "FAIL: linux-inside.sh: the loaded pieces do not print and check their loops"; fail=1 }
+n=$((n + 1)); grep -q 'test_size=${KAJO_TEST_SIZE:-unset}' $li \
+  || { print "FAIL: linux-inside.sh: the test pieces do not print the size they saw"; fail=1 }
+n=$((n + 1)); grep -q '^stop)$' $li && grep -q 'for proto in unix tcp; do for sig in TERM INT; do' $li \
+  && ! grep -n 'kajo: token' $li | grep -v -e 'grep -v' -e '"kajo: token "\*) tok=' -e '# ' | grep -q . \
+  || { print "FAIL: linux-inside.sh: the stop piece is missing, or a line other than a drop names the token line"; fail=1 }
 # Change 2: the fuzz gate with stand-ins for scripts/fuzz.sh. Each target's
 # behaviour is STANDIN_<target>: ok, fail (the run exits 1), fallback (no
 # "libFuzzer build: ok" line), sleep (runs until killed, its pid in a file).

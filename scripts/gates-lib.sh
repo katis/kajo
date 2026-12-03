@@ -64,11 +64,12 @@ gl_spec() {
     # The headless VM on Linux (docs/modules/linux.md, part 6): kajo and the
     # VM tests in the swift:6.4.2 container. GL_LINUX_PIECES names the
     # pieces a tier runs (part 1's size rule, the doc's table); the weekly
-    # run leaves it unset and runs the five below. The sanitizer pieces
+    # run leaves it unset and runs the six below (`stop` since
+    # docs/modules/linux-small-faults.md). The sanitizer pieces
     # (tsan, tsan-load) run by hand, `just linux tsan`: the VM shard ends in
     # the sanitizer runtime's own CHECK failure there and cannot pass
     # (docs/decisions/63-linux.md, the main session's decision).
-    linux)           spec_cmd="scripts/linux.sh ${GL_LINUX_PIECES:-build golden kernel-test vm-tests vm-tests-load}"
+    linux)           spec_cmd="scripts/linux.sh ${GL_LINUX_PIECES:-build golden kernel-test stop vm-tests vm-tests-load}"
                      spec_timeout=$(( ${#GL_LINUX_PIECES} ? 3600 : 28800 )) ;;
     native-golden)   spec_cmd="just native-golden" ;;
     native-kernel-test) spec_cmd="just native-kernel-test" ;;
