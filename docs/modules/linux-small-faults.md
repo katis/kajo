@@ -426,3 +426,20 @@ Met:
   (2ce95a67, 59109b98, e3bd1452), decision 63's stale bytes.
 - `AGENTS.md`'s Verification section and `docs/modules/linux.md` list the
   Linux pieces without `stop`.
+
+## The main session's note, 2026-12-03
+
+Read with `docs/decisions/69-linux-small-faults.md`, which adds to "As
+built" above:
+
+- "The Mac's code generation keeping the array alive" compared Linux's
+  release build with the Mac's debug test. The main session built the
+  release `kajo` of 4bd7e17 and of the head on the Mac and sent each
+  SIGTERM and SIGINT, three launches each, under a rule written first
+  (`~/kajo-scratch/linux-small-faults/verify/`): 6 of 6 ended with status
+  0 on each commit. The Mac kept the sources alive in both build modes;
+  why is not established.
+- So on the Mac nothing fails without the fix, in either build mode. The
+  Mac's test is a regression test; the Linux piece is the evidence.
+- `part1/kprobe-variants.txt` also shows the unchanged code ending in 4 of
+  4 cases once the trace's lines were added.

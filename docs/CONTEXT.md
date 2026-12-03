@@ -676,3 +676,13 @@ as they are understood.
   the storm with tickers.
 - **Strict timer**: a timer that asks the system not to hold it back to
   fire with others (timer coalescing). A Delay's timer is not strict.
+
+## The Linux gate's stop piece (2026-12-03)
+
+- **Stop piece**: the Linux gate's piece `stop`: a serving `kajo` on a
+  Unix socket and on TCP must end with exit status 0 after SIGTERM and
+  after SIGINT.
+- **Orderly stop**: a serving target's end through its close: exit status
+  0 and its socket file removed.
+- **Loops alive**: the count of a loaded Linux piece's twelve busy loops
+  still running when its tests end, printed as `loops_alive=<n>/12`.

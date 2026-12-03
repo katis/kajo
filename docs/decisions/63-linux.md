@@ -308,3 +308,13 @@ lookups. The owner: "Ok, do delay queue first, then the other one".
 Question 10 is answered yes: the Delay queue is a module
 (`docs/modules/delay-queue.md`). The fix of `just arc-check` (the idea row
 of decision 62) follows it. Question 11 and decisions 8 and 9 stay open.
+
+## Since, 2026-12-03
+
+Three of the five small faults found here are built:
+`69-linux-small-faults.md`. A serving `kajo` ends in order on SIGTERM and
+SIGINT (the signal sources were released before `run`; one line, the same
+on both systems), the loaded pieces print and check their loops, and the
+caller's `KAJO_TEST_SIZE` reaches the container. The gate has a piece
+`stop` in every tier. Left: the kernel image's stale bytes and the 36
+warnings.
