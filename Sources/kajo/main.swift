@@ -398,8 +398,12 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
         s.resume()
         return s
     }
-    target.run()
-    _ = sources
+    // The sources must outlive `run`: a resumed source whose last
+    // reference is dropped never fires, on Linux and on Darwin alike, and
+    // `_ = sources` after `run` let the optimizer release them at once; on
+    // Linux the target then ignored SIGTERM and SIGINT
+    // (docs/modules/linux-small-faults.md, part 1).
+    withExtendedLifetime(sources) { target.run() }
     // A shell-close answer: a line only when signals were left undelivered
     // (a request or an event that came after the last drain); Delays still
     // pending are a sleeping Process's normal state and say nothing.
