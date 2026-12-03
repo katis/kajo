@@ -462,9 +462,9 @@ func seededThreadMain(_ arg: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer
 // MARK: - the entry tests use
 
 enum Seeded {
-    /// The strategy and its numbers, fixed in part 2 on the toys
-    /// (docs/modules/seeded-scheduler.md, "The strategy").
-    static let defaultStrategy = SeededStrategy.randomWalk(keep: 0.5)
+    /// Keep 0.9: decision 73 measured it on seeds 1 to 2000, docs/modules/seeded-walk.md part 1 on 2001
+    /// to 4000; 0.5, fixed on the toys (seeded-scheduler.md), weakened with the VM words' points.
+    static let defaultStrategy = SeededStrategy.randomWalk(keep: 0.9)
 
     /// The calling thread runs in a schedule.
     static var isScheduled: Bool { SeededThread.current() != nil }
