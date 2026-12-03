@@ -189,7 +189,7 @@ through swiftly, first on PATH (`swift` and `clang` both
 
 ### Not met, said first
 
-- The tier's result is the last section; read it there.
+- Nothing of the bar: the tier passed (the last section).
 - Nothing else of the bar is unmet. Two things are not verified:
   `hazardRule` is still found in about 1 seed of 100 (2 of 200 in the gate's
   search, 30 of 2000 on the fresh seeds), so the gate holds it at known
@@ -351,7 +351,7 @@ toy passes seeds 1 to 1000.
    builds are not compared (that tier's 230 s was mostly builds). The
    broken variant's run of the same tests at 0.5 took 63 s, so the
    difference is the walk (fewer hand-overs at 0.9), not the machine.
-6. See the tier, below.
+6. Met: the core tier passed on e2e0037 in one log (below).
 
 ### Deviations
 
@@ -386,3 +386,26 @@ toy passes seeds 1 to 1000.
    2000, now one command (`SeededHitCount`).
 2. The probe that counts hits is part of the test file behind
    `KAJO_SEEDED_HITS` (built as recommended).
+
+### The tier
+
+`scripts/check-tier.sh --dry-run origin/master` named the core tier, chosen
+by `Sources/KajoVM/Platform/Seeded.swift`, 21 gates
+(`~/kajo-scratch/seeded-walk/dry-run.txt`). `KAJO_CHECK_OUT=~/kajo-scratch/seeded-walk/check
+just check origin/master` ran on e2e0037 (the As built commit; its code is
+cd0cea8's, the commit between them changes this file only):
+`check-tier done core failed=0 8116s` (`check/gates.log`), against 8055 s
+for the last core tier (`~/kajo-scratch/strict-delay-timer/check/`, which
+also ran `check-tier-test`). Every gate `rc=0 leftover=0`. Against that
+tier: `swift-test-load` 433 s (368), `tsan-load` 2796 s (2646), `seeded`
+178 s (231; tests 29 s against 61, the build 110 s, the default `kajo`
+38 s), the rest within a few seconds or the same. The test gates passed
+180, 513, 39 and the target-talking tests in each bundle, 0 sanitizer
+reports in the three `tsan-load` bundles; the four fuzzers' builds ok
+(2 046 259, 3 308 867, 771 684 and 1 695 329 runs); the A/B (identical
+default code, so its 8-worker spread is the machine's: 0.949 to 1.072)
+says `same` on every row; the bar's columns over both matrices (159 rows
+each): no launch failed, no checksum wrong, 0 fallbacks, 0 unjustified;
+the frames missed are the hog rows' (budget off, as designed) and 16 and 9
+in the scenario rows. The gate `seeded` found every variant at its new
+seed (`stopReleasedAsParked` 4, `hazardRule` 57, the rest 1).
