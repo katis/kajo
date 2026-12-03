@@ -396,3 +396,9 @@ owner: "Yes, as recommended".
 3. The scheduler models no store buffer. The models find the three faults
    it cannot reach.
 4. Built before the answer, as decision 71.
+
+Question 2 was measured the same day: `73-seeded-strategy.md`. Counted
+over 2000 seeds, the VM words' points took `countReleasedAsParked` from 80
+failing seeds to 1 under the default walk; a walk that keeps the token 0.9
+finds it 366 times and every other variant as often as before. The change
+is briefed as `docs/modules/seeded-walk.md`.
