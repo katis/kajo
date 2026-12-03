@@ -110,6 +110,10 @@ struct SeededOutcome<T> {
     let trace: String
     let threads: Int
     let virtualNs: UInt64
+    /// Steps by kind, indexed by `SeededPoint.rawValue`.
+    let kinds: [UInt64]
+    /// Steps of one kind.
+    func count(_ k: SeededPoint) -> UInt64 { kinds[Int(k.rawValue)] }
     /// "seed=.. steps=.. hash=.." for a failure line.
     var line: String { "seed=\(seed) steps=\(steps) hash=\(String(hash, radix: 16))" }
 }
@@ -251,6 +255,7 @@ func seededThreadMain(_ arg: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer
     var current = 0
     var steps: UInt64 = 0
     var hash: UInt64 = 0x9E37_79B9_7F4A_7C15
+    var kinds = [UInt64](repeating: 0, count: Int(SeededPoint.word.rawValue) + 1)
     var ring: [(step: UInt64, thread: Int, kind: SeededPoint, file: StaticString, line: UInt)] = []
     var rng: UInt64
     var now: UInt64 = 1_000_000_000
@@ -306,6 +311,7 @@ func seededThreadMain(_ arg: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer
     /// clock.
     func record(_ me: SeededThread, _ kind: SeededPoint, _ file: StaticString, _ line: UInt) {
         steps &+= 1
+        kinds[Int(kind.rawValue)] &+= 1
         var z = hash ^ (UInt64(truncatingIfNeeded: me.index) &<< 8 | UInt64(kind.rawValue)) ^ (steps &* 0xD6E8_FEB8_6659_FD93)
         z = (z ^ (z >> 32)) &* 0xD6E8_FEB8_6659_FD93
         z = (z ^ (z >> 32)) &* 0xD6E8_FEB8_6659_FD93
@@ -503,7 +509,7 @@ enum Seeded {
         }
         let outcome = SeededOutcome(seed: seed, steps: s.steps, hash: s.hash, failure: s.failure,
                                     value: s.failure == nil ? box.value : nil, trace: s.traceText(),
-                                    threads: s.threads.count, virtualNs: s.now)
+                                    threads: s.threads.count, virtualNs: s.now, kinds: s.kinds)
         let failed = s.failure != nil
         s.unlock()
         if failed {

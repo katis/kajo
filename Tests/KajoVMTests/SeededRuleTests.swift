@@ -97,3 +97,174 @@ func seededNamesInDefaultBuild(_ text: String) -> [String] {
                                                   "13: func f() { seededWait() }"])
     }
 }
+
+// MARK: - the VM words' rule (docs/modules/seeded-points.md)
+
+/// Every stored property of the core (outside the platform module,
+/// `HeapAtomics.swift` and the seam itself, `Workers/VMWords.swift`) declared as an `Atomic`, a `VMWord` or a pointer to
+/// one, with part 1's decision: a point (declared `VMWord`: the seeded
+/// build makes its non-relaxed operations, compare-exchanges and exchanges
+/// scheduling points) or not, and why. A new declaration without a row
+/// fails, as does a taken word declared `Atomic` or a word not taken
+/// declared `VMWord`.
+enum CoreWordRow: Equatable {
+    case point
+    case notPoint(String)
+}
+
+let coreWordTable: [String: CoreWordRow] = [
+    // taken (part 1's rule: a non-relaxed operation, and a model step on it
+    // or a test switch acting on it)
+    "VMState.flag": .point, "VMState.epoch": .point, "VMState.hazardsHeld": .point,
+    "WorkerShared.hazard0": .point, "WorkerShared.hazard1": .point, "WorkerShared.epoch": .point,
+    "RelocationShared.epoch": .point, "RelocationShared.hazardsHeld": .point,
+    "YoungShared.collecting": .point, "YoungShared.afterH1": .point, "YoungShared.scanWords": .point,
+    "NurseryShared.rem": .point, "Scavenger.rem": .point,
+    "MarkingShared.barrier": .point, "MarkingShared.rootScans": .point,
+    "InterpreterState.safepointFlag": .point,
+    // not taken
+    "VMState.externalHead": .notPoint("no model, no switch"),
+    "VMState.counters": .notPoint("counters"),
+    "VMState.saveHold": .notPoint("relaxed only"),
+    "VMState.slowPolls": .notPoint("a counter"),
+    "WorkerShared.attention": .notPoint("no model, no switch"),
+    "WorkerShared.qos": .notPoint("telemetry"),
+    "WorkerShared.machThread": .notPoint("telemetry"),
+    "WorkerShared.started": .notPoint("no model, no switch"),
+    "YoungShared.roundSerial": .notPoint("no model step (rounds are mutex steps), no switch"),
+    "YoungShared.afterT1": .notPoint("relaxed only"),
+    "YoungShared.done": .notPoint("a mutex step in the model, no switch"),
+    "YoungShared.seq": .notPoint("relaxed only"),
+    "YoungShared.ranges": .notPoint("relaxed only"),
+    "YoungShared.shutdown": .notPoint("relaxed only"),
+    "YoungShared.collectorWaits": .notPoint("a counter"),
+    "YoungShared.collectorMachThread": .notPoint("telemetry"),
+    "YoungShared.promotedBytes": .notPoint("a counter"),
+    "YoungShared.promotedObjects": .notPoint("a counter"),
+    "YoungShared.weakOnlyCopies": .notPoint("a counter"),
+    "YoungShared.peekGate": .notPoint("a test instrument"),
+    "YoungShared.peekHeld": .notPoint("a test instrument"),
+    "NurseryShared.taskNext": .notPoint("relaxed only"),
+    "NurseryShared.sweepNext": .notPoint("relaxed only"),
+    "NurseryShared.inCopy": .notPoint("no model, no switch"),
+    "NurseryShared.idle": .notPoint("no model, no switch"),
+    "NurseryShared.copyEnd": .notPoint("a relaxed maximum"),
+    "NurseryShared.poolCount": .notPoint("no model, no switch"),
+    "NurseryShared.fullRequested": .notPoint("relaxed only"),
+    "NurseryShared.fullRequestInfo": .notPoint("relaxed only"),
+    "EntryBitmap.words": .notPoint("the old map: no model, no switch"),
+    "MarkingShared.phase": .notPoint("no model, no switch"),
+    "MarkingShared.cycle": .notPoint("no model, no switch"),
+    "MarkingShared.wantUserInitiated": .notPoint("relaxed only"),
+    "MarkingShared.markerWaits": .notPoint("a counter"),
+    "MarkingShared.qosNow": .notPoint("telemetry"),
+    "MarkingShared.stopping": .notPoint("relaxed only"),
+    "MarkingShared.slowdown": .notPoint("a test knob"),
+    "MarkingShared.machThread": .notPoint("telemetry"),
+    "MarkingShared.rootScanStats": .notPoint("counters"),
+    "ShellBridge.stopsForDebugger": .notPoint("the host's setting"),
+    "ShellBridge.failAllocations": .notPoint("a test knob of the host"),
+    "ShellVM.closed": .notPoint("the host's"),
+]
+
+/// The declarations of `text`: "Type.field" and whether it is declared
+/// `VMWord` (else `Atomic`). A stored property is a `let` or `var` at four
+/// spaces inside a type declared at the left margin; comments and strings
+/// are removed first.
+func coreWordDeclarations(_ text: String) -> [(key: String, vmWord: Bool)] {
+    var out: [(String, Bool)] = []
+    var current: String? = nil
+    var inBlockComment = false
+    for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        var line = String(raw)
+        if inBlockComment {
+            guard let e = line.range(of: "*/") else { continue }
+            line = String(line[e.upperBound...])
+            inBlockComment = false
+        }
+        if let s = line.range(of: "/*") {
+            if let e = line.range(of: "*/", range: s.upperBound..<line.endIndex) { line.removeSubrange(s.lowerBound..<e.upperBound) } else {
+                line = String(line[..<s.lowerBound]); inBlockComment = true
+            }
+        }
+        if let c = line.range(of: "//") { line = String(line[..<c.lowerBound]) }
+        line = line.replacing(/"(?:\\.|[^"\\])*"/, with: "\"\"")
+        if let f = line.first, f != " " && f != "#" && f != "}" {
+            let t = line.firstMatch(of: /^(?:@\w+ |public |package |private |fileprivate |internal |final )*(?:struct|class|enum|actor) (\w+)/)
+            current = t.map { String($0.1) }
+            continue
+        }
+        guard let type = current,
+              let m = line.firstMatch(of: /^    (?:public |package |private |fileprivate |internal |nonisolated\(unsafe\) )*(?:let|var) (\w+)(.*)$/)
+        else { continue }
+        let rest = String(m.2)
+        let vm = rest.contains("VMWord<"), at = rest.contains("Atomic<") || rest.contains("= Atomic(")
+        if vm || at { out.append(("\(type).\(m.1)", vm)) }
+    }
+    return out
+}
+
+/// The table's problems over `decls`.
+func coreWordProblems(_ decls: [(key: String, vmWord: Bool)], table: [String: CoreWordRow]) -> [String] {
+    var problems: [String] = []
+    for d in decls {
+        switch table[d.key] {
+        case nil: problems.append("\(d.key): no row")
+        case .point: if !d.vmWord { problems.append("\(d.key): taken but declared Atomic") }
+        case .notPoint: if d.vmWord { problems.append("\(d.key): declared VMWord but not taken") }
+        }
+    }
+    let keys = Set(decls.map(\.key))
+    for k in table.keys where !keys.contains(k) { problems.append("\(k): a row with no such declaration") }
+    return problems.sorted()
+}
+
+@Suite struct CoreWordRuleTests {
+    @Test func everyCoreAtomicHasARow() throws {
+        var decls: [(key: String, vmWord: Bool)] = []
+        let base = seededRepo + "/Sources/KajoVM"
+        var files = 0
+        for rel in FileManager.default.enumerator(atPath: base)?.compactMap({ $0 as? String }) ?? []
+        where rel.hasSuffix(".swift") && !rel.hasPrefix("Platform/") && rel != "ObjectMemory/HeapAtomics.swift"
+            && rel != "Workers/VMWords.swift" {
+            files += 1
+            decls += coreWordDeclarations(try String(contentsOfFile: base + "/" + rel, encoding: .utf8))
+        }
+        let problems = coreWordProblems(decls, table: coreWordTable)
+        print("core-words files=\(files) declarations=\(decls.count) points=\(decls.filter(\.vmWord).count) problems=\(problems.count)")
+        #expect(decls.count > 50)
+        for p in problems { Issue.record("\(p)") }
+    }
+
+    /// Each form the scan must find, and what it must not.
+    @Test func thePlantedDeclarationsAreFound() {
+        let src = """
+        @unsafe struct A {
+            let x: UnsafeMutablePointer<Atomic<UInt64>>
+            let y = Atomic<Int>(0)
+            private let z = Atomic<Bool>(false)
+            let w: UnsafeMutablePointer<VMWord<UInt32>>
+            let v = VMWord<UInt64>(1)
+            // let c: Atomic<Int> in a comment
+            let s = "Atomic<Int> in a string"
+            func f() {
+                let local = Atomic<Int>(0)
+            }
+        }
+        final class B {
+            private let closed = Atomic<Bool>(false)
+        }
+        func g() -> UnsafeMutablePointer<Atomic<UInt32>> {
+            let p = UnsafeMutablePointer<Atomic<UInt32>>.allocate(capacity: 1)
+        }
+        """
+        let decls = coreWordDeclarations(src)
+        #expect(decls.map(\.key) == ["A.x", "A.y", "A.z", "A.w", "A.v", "B.closed"], "\(decls)")
+        let table: [String: CoreWordRow] = ["A.x": .point, "A.y": .notPoint("r"), "A.w": .notPoint("r"), "A.v": .point,
+                                            "B.closed": .notPoint("r"), "A.gone": .point]
+        #expect(coreWordProblems(decls, table: table) == [
+            "A.gone: a row with no such declaration", "A.w: declared VMWord but not taken",
+            "A.x: taken but declared Atomic", "A.z: no row",
+        ])
+    }
+}

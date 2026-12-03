@@ -23,6 +23,7 @@
 import Foundation
 import Synchronization
 import Testing
+@testable import KajoVM
 
 private let kajoVMRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().appendingPathComponent("Sources/KajoVM").path
@@ -259,6 +260,12 @@ private func coreFiles() throws -> [String] {
             let text = try String(contentsOfFile: kajoVMRoot + "/" + rel, encoding: .utf8)
             let code = text.split(separator: "\n").map { codeOnly(String($0)) }.joined(separator: "\n")
             if code.contains("assumingMemoryBound(to: Atomic<") { files.append(rel) }
+            // The VM words' seam (Workers/VMWords.swift) is never bound to
+            // memory that is used another way: a VMWord is allocated and
+            // initialized as one, or bound once to fresh memory.
+            if code.contains("assumingMemoryBound(to: VMWord<") || code.contains("assumingMemoryBound(to: SeededVMWord<") {
+                files.append(rel + " (VMWord)")
+            }
         }
         #expect(files == ["ObjectMemory/HeapAtomics.swift"], "files that bind raw memory to Atomic: \(files)")
     }
@@ -271,6 +278,13 @@ private func coreFiles() throws -> [String] {
         #expect(MemoryLayout<Atomic<UInt64>>.alignment == MemoryLayout<UInt64>.alignment)
         #expect(MemoryLayout<Atomic<UInt8>>.size == 1 && MemoryLayout<Atomic<UInt8>>.stride == 1)
         #expect(MemoryLayout<Atomic<UInt8>>.alignment == 1)
+        // A VM word has its integer's layout in both builds (the seeded
+        // build's wrapper too): the remembered words and the flag line are
+        // sized by it.
+        #expect(MemoryLayout<VMWord<UInt64>>.size == 8 && MemoryLayout<VMWord<UInt64>>.stride == 8)
+        #expect(MemoryLayout<VMWord<UInt32>>.size == 4 && MemoryLayout<VMWord<UInt32>>.stride == 4)
+        #expect(MemoryLayout<VMWord<UInt8>>.size == 1 && MemoryLayout<VMWord<Bool>>.size == 1)
+        #expect(MemoryLayout<VMWord<Int>>.alignment == MemoryLayout<Int>.alignment)
     }
 
     /// The scan itself: planted violations are found; the platform

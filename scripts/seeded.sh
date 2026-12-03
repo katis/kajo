@@ -23,7 +23,7 @@ t1=$(date +%s)
 print "seeded: build $(( t1 - t0 ))s"
 log=$scratch/seeded-tests.txt
 # Under `script` so the output is not held in blocks (AGENTS.md).
-script -q $log swift test $F --skip-build --filter 'Seeded(Toy|VM|Variant)Tests' > /dev/null
+script -q $log swift test $F --skip-build --filter 'Seeded(Toy|VM|Variant|Word)Tests' > /dev/null
 rc=$?
 t2=$(date +%s)
 grep -E '^seeded |Test run with|✘' $log
@@ -34,7 +34,7 @@ grep -q 'Test run with 0 tests' $log && { print "seeded: FAIL: no seeded test ra
 # The default build holds no symbol of the scheduler.
 swift build -c release --product kajo --scratch-path $dscratch > $dscratch.log 2>&1 || { print "seeded: FAIL: the default build"; exit 1 }
 bin=$dscratch/release/kajo
-n=$(nm -a $bin | grep -cE '[Ss]eeded(Thread|Scheduler|MutexState|CondState|HeapWord|HeapByte|Point|Strategy|Options|Outcome)|6Seeded|seeded(ThreadMain|Refuses|Caller|Now|Key)')
+n=$(nm -a $bin | grep -cE '[Ss]eeded(Thread|Scheduler|MutexState|CondState|HeapWord|HeapByte|VMWord|Point|Strategy|Options|Outcome)|6Seeded|seeded(ThreadMain|Refuses|Caller|Now|Key)')
 t3=$(date +%s)
 print "seeded: default kajo $(nm -a $bin | wc -l | tr -d ' ') symbols, $n of the seeded scheduler ($(( t3 - t2 ))s)"
 [[ $n == 0 ]] || { print "seeded: FAIL: the default kajo names the seeded scheduler"; exit 1 }

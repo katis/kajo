@@ -12,11 +12,21 @@ import Testing
 
 enum SeededVariant: String, CaseIterable, Sendable {
     case stopReleasedAsParked, publishBeforeClearing, internNoSecondLookup, youngDeletionBarrier, hazardRule, enterZero
+    // docs/modules/seeded-points.md, part 5: on the taken VM words
+    case secondHandshake, handshakeStackScan
+
+    /// The run's options: the default, or the VM words' points off for a
+    /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
+    static var options: SeededOptions {
+        var o = SeededOptions()
+        if ProcessInfo.processInfo.environment["KAJO_SEEDED_WORD_POINTS"] == "off" { o.vmWordPoints = false }
+        return o
+    }
 
     /// One run of the scenario with the switch broken or at its rule value.
     /// `numbers["failed"]` is 1 when the existing check fails.
     func run(seed: UInt64, broken: Bool) -> SeededOutcome<SeededVMResult> {
-        Seeded.run(seed: seed) { () -> SeededVMResult in
+        Seeded.run(seed: seed, options: Self.options) { () -> SeededVMResult in
             var r = SeededVMResult()
             do { try self.body(broken: broken, &r) } catch { r.failures.append("runtime: \(error)") }
             return r
@@ -163,6 +173,50 @@ enum SeededVariant: String, CaseIterable, Sendable {
             relocator.join()
             r.numbers["failed"] = state.freedUnder ? 1 : 0
             seededStop(rt, verifyHeap: !state.freedUnder, &r)
+        case .secondHandshake:
+            // YoungCollectionTests.withoutTheSecondHandshakeTheDeletionRecordIsNeverSeen:
+            // youngDeletionBarrier's scenario with the drain round left out
+            // (its test runs the thief from a collector hook at H1).
+            let rt = try youngRuntime(.offload) { $0.young.testSwitches.secondHandshake = !broken }
+            let sem = rt.semaphore(global: 10)
+            rt.spawn("mkP")
+            _ = rt.vm.runOneSlice(worker: 1)
+            let thief = rt.spawn("steal")
+            let collector = toySpawn { rt.vm.collectYoung(worker: 1) }
+            let worker2 = toySpawn { _ = rt.vm.runOneSlice(worker: 2) }
+            collector.join()
+            worker2.join()
+            let f = rt.image.om.counters.verifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            if f == 0 {
+                rt.vm.signal(sem)
+                _ = rt.vm.runOneSlice(worker: 2)
+                if rt.vm.result(of: thief) != int(42) { r.failures.append("thief answered \(rt.vm.result(of: thief))") }
+            }
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .handshakeStackScan:
+            // YoungCollectionTests.withoutTheHandshakeStackScanTheValueIsLost:
+            // worker 2 (a helper thread) runs a Process that takes Y off
+            // global 8 and spins holding it while another helper collects
+            // nursery 1 (its test waits until Y is taken before collecting).
+            let rt = try youngRuntime(.offload) { $0.young.testSwitches.handshakeStackScan = !broken }
+            rt.spawn("mkY")
+            _ = rt.vm.runOneSlice(worker: 1)
+            let p = rt.spawn("spinHolding")
+            let worker2 = toySpawn { _ = rt.vm.runOneSlice(worker: 2) }
+            let collector = toySpawn { rt.vm.collectYoung(worker: 1) }
+            collector.join()
+            let f = rt.image.om.counters.verifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            // Lost: the Process would send to a freed entry; it is
+            // terminated at its next budget check instead.
+            if f > 0 { rt.vm.terminate(p) } else { rt.vm.setGlobalNow(11, int(1)) }
+            worker2.join()
+            var slices = 0
+            while rt.vm.liveProcessCount > 0 && slices < 1000 { _ = rt.vm.runOneSlice(worker: 2); slices += 1 }
+            if rt.vm.liveProcessCount > 0 { r.failures.append("Process still live") }
+            if f == 0 && rt.vm.result(of: p) != int(42) { r.failures.append("answered \(rt.vm.result(of: p))") }
+            seededStop(rt, verifyHeap: f == 0, &r)
         }
     }
 }
