@@ -210,3 +210,63 @@ Build the recommended option; bring the decisions back.
 3. Is the stop check a piece of the Swift tier's Linux gate (a few seconds
    more)? Recommended: yes; a check that runs only weekly would have let
    this fault stand a week.
+
+## As built
+
+Written as the work went, by the build agent (Opus 5.5), on 4bd7e17 and
+after. Every file named below is under `~/kajo-scratch/linux-small-faults/`
+unless it is a repository path. The toolchain on PATH is swiftly's
+swift.org 6.4.2, `clang` the same toolchain's (`env.txt`); the container
+is `swift:6.4.2` (image a8c602b8b0a5) in the mini's Docker 29.8.2.
+
+### Part 1: the probes (before any fix)
+
+Containers through `scripts/lx.sh` (named `kajo-linux-lsf-*`, `--rm
+--network none`, under `gtimeout`, the tree read-only at `/src`, a build
+directory of the scratch at `/build`). The starting commit's `kajo` was
+built from a `git archive` of 4bd7e17 (`work/start-src`, built into
+`work/lx-start`, `part1/start-build.txt`).
+
+1. **The fault reproduces** on the starting commit
+   (`part1/kprobe-start.txt`, script `work/kprobe.sh`): a target on a Unix
+   socket and on `tcp:0` answers an evaluate (`7`), then is alive 22 s
+   after SIGTERM and 22 s after SIGINT, each of the four cases, and the
+   socket file is left; SIGKILL ends it.
+2. **A signal source fires for an ignored signal on Linux**
+   (`part1/probe1-linux.txt`, `probe1b-linux.txt`, `probe1c-linux.txt`;
+   `work/probe/sigprobe.swift`): with the action ignore, blocked, a
+   handler that does nothing, or blocked after a thread exists; with a
+   Foundation thread or a `pthread_create` thread made before the source;
+   the signal sent by the process itself or by another process: 32 of 32
+   fired. Starting position 1 is wrong.
+3. **In `kajo` the handler never runs** (`part1/kprobe-trace2.txt`, a
+   trace build of `work/trace-src`): no `handler ran` line in any case,
+   while a second SIGTERM source made later on a serial queue fired and a
+   global-queue block ran. `/proc/<pid>/status` after the signal: SIGINT
+   and SIGTERM caught (`SigCgt 00000001000044fa`, libdispatch's own
+   handler in place of the ignore), not pending, not blocked in the VM's
+   threads (`SigBlk 0`), blocked in libdispatch's workers. The signal
+   reaches the process; nothing listens for it.
+4. **The cause is the sources' lifetime** (`part1/kprobe-minimal.txt`,
+   the two one-line variants in `work/variants/`): the starting code with
+   `target.run()` inside `withExtendedLifetime(sources)` (and the `_ =
+   sources` line gone) ends on all four cases with status 0 in 2 to 104
+   ms, the handler and the close both run (`part1/kprobe-variants.txt`'s
+   trace: `handler ran`, `stop returned`, `run returned`, `close begins`,
+   `close returned`) and the socket file is removed; the starting code
+   with the sources on a serial queue of their own instead of the global
+   queue still fails all four. `_ = sources` after `run()` does not keep
+   the array alive in an optimized build: the optimizer may end a
+   value's lifetime at its last real use, and the sources are released
+   as soon as they are resumed.
+5. **A resumed source whose last reference is dropped never fires, on
+   both systems** (`part1/probe3-mac.txt`, `part1/probe3-linux.txt`;
+   `work/probe/dropprobe.swift`): kept, it fires; dropped, it does not
+   in 6 s, on Darwin and on Linux alike. That the Mac's `kajo` ends on
+   SIGTERM is the Mac's code generation keeping the array alive, not a
+   guarantee; the same line is a latent fault there.
+
+So `target.stop()` is sound (it returns, `run` returns, the close runs).
+The fault is one line, the same on both systems; the fix is
+`withExtendedLifetime`, which changes the Mac's code too (open question
+1: the smallest fix, and the Mac's test is the evidence).
