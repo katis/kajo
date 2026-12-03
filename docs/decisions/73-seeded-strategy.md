@@ -109,3 +109,14 @@ the points on are 4 (`stopReleasedAsParked`), 1, 1, 1, 57 (`hazardRule`),
 
 None of this record's. The brief carries two (the variants' budget; the
 hit-counting probe kept in the test file), each with a recommendation.
+
+## Since, 2026-12-04
+
+The change is built: `75-seeded-walk.md`. Its part 1 checked the walk at
+0.9 on seeds 2001 to 4000 under a rule written first (373 failing seeds of
+2000 for `stopReleasedAsParked` against 2 under the walk at 0.5; the
+smallest count 30, `hazardRule`), and the main session read seeds 4001 to
+6000 with the committed hit count (388 against 4; the smallest 33). The
+seeded build's default walk keeps the token 0.9 (76aa44c) and the gate's
+seeds were found again (cd0cea8): all seven variants are inside the
+200-seed budget, `stopReleasedAsParked` at seed 4.

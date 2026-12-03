@@ -721,3 +721,18 @@ as they are understood.
   it with others. A strict timer is not held back past its leeway.
 - **Wake-ups** (of a row): how many times the system woke the process in
   the row's window (`ru_idle_wkups` and `ru_int_wkups`).
+
+## The seeded walk (2026-12-03)
+
+- **Walk** (random walk): the seeded scheduler's strategy. At each
+  scheduling point the running thread keeps the run token with the
+  probability `keep` (0.9 by default), and otherwise the seed chooses
+  another thread that can run.
+- **Hand-over**: the run token passing from one thread to another. It is
+  a real signal and a wait, so a run's time follows its hand-overs.
+- **Hits of N**: of N seeds of a broken variant, how many fail the
+  variant's own check. The rate a strategy is judged by; a first failing
+  seed is one draw of it.
+- **Gate seeds**: the three seeds at which the gate `seeded` holds a found
+  variant: its first failing seed and the two before it (1 to 3 when the
+  first is 1).
