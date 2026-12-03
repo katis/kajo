@@ -312,3 +312,17 @@ test's wait for a thread of the pool; the new test's own waits read under
    (the power experiment's counters). Recommended: yes, measured first
    and decided by that rule; not started.
 2. Decision 66's question is still open (the A/B's arms interleaved).
+
+## The owner's answer, 2026-12-03
+
+The main session listed six questions of the night in its report of
+2026-12-03 and asked whether it takes the recommended option on each. The
+owner: "Yes, as recommended".
+
+1. A Delay's timer is made strict as a module of its own: the core tier,
+   the `delays` rows before and after on the Mac and the devices, the
+   wake-ups counted, and a rule written first that weighs the lateness
+   removed against the wake-ups added. The rule decides whether the strict
+   timer stays. A brief follows.
+2. Decision 66's question was answered the same day (the interleaved
+   measurement is made).

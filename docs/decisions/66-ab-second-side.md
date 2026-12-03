@@ -106,3 +106,14 @@ What the rows say besides:
    measuring follow-up when the machine is free, before any change to
    `ab.sh`. Until then the 8-worker rows are read with the instructions
    ratio and the code compared, as now.
+
+## The owner's answer, 2026-12-03
+
+The main session listed six questions of the night in its report of
+2026-12-03 and asked whether it takes the recommended option on each. The
+owner: "Yes, as recommended".
+
+1. The second measurement is made: the arms interleaved run by run, each
+   build in both positions, under a rule written first, before any change
+   to `scripts/ab.sh`. It is a measuring follow-up of the main session's
+   and a record of its own.

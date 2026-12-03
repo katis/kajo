@@ -2080,7 +2080,13 @@ rules). Read the record of an area before changing the area. Until
  - `docs/decisions/70-seeded-points.md`: Points on the VM's own words in the seeded build: ten words declared `VMWord` (an `Atomic` in the default build, the code equal byte for byte) are scheduling points, `enterZero` is still not found and cannot be (its fault is store buffering, which no schedule of one thread at a time shows; decision 62's reason corrected), `countReleasedAsParked` moved from seed 47 to 1571, the new points found nothing the old ones missed, two more variants in the gate, a table test for every `Atomic` of the core
  - `docs/decisions/71-offload-test-order.md`: The Linux gate's thin test given its order: the young verifier runs once after each drain of the collector's queue, not once per collection, so two collections opened one after the other can share one run and a wait for two never holds (85 of 2000 probe rounds on Linux, 1 of 2000 on the Mac; the test itself 3 of 100 on Linux before, 0 of 100 after); the test opens its second collection after the first one's verifier run
 
-Awaiting the owner: nothing that blocks. The offloaded-collection test's
+Awaiting the owner: nothing that blocks. The six questions of the night of
+2026-12-02 (decisions 66, 68, 69 and 70) were answered on 2026-12-03 ("Yes,
+as recommended", appended to each record). What they leave to build: the
+A/B's interleaved measurement, a strict timer for a Delay and the seeded
+strategy's measurement, each a row of `docs/PLAN.md`. Open from that night:
+decision 69's question 2 (the kernel image's stale bytes and the 36
+warnings as a small core module), which was not among the six. The offloaded-collection test's
 order (`71-offload-test-order.md`, built 2026-12-03 by the main session
 while the owner was away, outside the list it had named) asks nothing; the
 owner may reverse it (one test's order, no product code). Not met there:
@@ -2089,26 +2095,22 @@ single issue at the same wait; that run was not seen with its counters);
 why Linux shows the order 85 times as often as the Mac is not established.
 Not run on the change: the core tier (the Swift tier `failed=0` in 3669 s on 98b4a27; the Linux plain VM piece three times by hand, 0 failed). Found and not briefed: `GenerationalTests`' shared-objects
 test reads `verifierRuns >= 2` once with no wait. The seeded points
-(`70-seeded-points.md`, built 2026-12-03 while the owner was away) ask four
-things: do the VM words' points stay on by default in the seeded build
-(built: on; recommended on for now); is a strategy that does not weaken
-with the number of points measured for the seeded scheduler before any
-module adds points (recommended yes, measured first; not started); does
-the scheduler model a store buffer for the three faults it cannot reach
-(recommended no: the models find all three); is the Linux gate's thin test
-`anOffloadedCollectionFindsACrossNurseryHolder` given its order (recommended
-yes, a test's change: the second collection after the first one's verifier
-run; built the same day as decision 71, above). Not met there:
+(`70-seeded-points.md`, built 2026-12-03 while the owner was away) had their
+four questions answered as recommended on 2026-12-03 (appended there): the
+VM words' points stay on by default in the seeded build; a strategy that
+does not weaken with the number of points is measured before any module
+adds points; the scheduler models no store buffer; the thin test's order
+was built as decision 71. Not met there:
 `enterZero` is not found and cannot be by a point; `countReleasedAsParked`
 is found only outside the 200-seed budget (the gate holds it at seeds 1569
 to 1571); the module's first tier run failed the `linux` gate on one test that is not the module's (1 of 12 kept runs of the piece; the second run, under a rule written first, `failed=0`); the first run's `swift-test-load` took 576 s against 361 and 367 s, cause not established. Not verified: why that seed moved;
 the seeded build for iOS and Linux; the store-buffering claim outside the
 models' configurations. Found and not briefed: seven lock-free words with
 no model step and no test switch. The Linux small faults
-(`69-linux-small-faults.md`, built 2026-12-03 while the owner was away) ask
-one thing: is a serving `kajo` on TCP on the Mac sent a signal by a test,
-which needs a way to serve TCP on the loopback interface without Bonjour
-(recommended: not now; the Linux piece runs TCP in every tier)? Built as
+(`69-linux-small-faults.md`, built 2026-12-03 while the owner was away) had
+their question 1 answered as recommended on 2026-12-03 (appended there): no
+test sends a signal to a `kajo` that serves TCP on the Mac for now; the
+Linux piece runs TCP in every tier. Built as
 recommended there, and the owner may reverse each: one line for both
 systems; a loaded Linux piece with fewer than twelve loops alive fails;
 `stop` in every tier's Linux gate; the switch `KAJO_LINUX_DROP_LOOPS` kept
@@ -2119,10 +2121,10 @@ the sources alive; a `kajo` built by Xcode's toolchain; the weekly run's
 Linux gate with `stop` (first on 2026-12-07). Left of decision 63's five
 and not briefed: the kernel image's stale bytes; the 36 warnings. The Delay row (`68-delay-row.md`,
 built 2026-12-03 while the owner was away, on the answer of 2026-12-02)
-asks one thing: is a Delay's timer made strict, as a module of its own (a
-line in a core file, measured before and after by the new row, with a rule
-written first that weighs the lateness removed against the wake-ups added;
-recommended yes, measured first; not started)? Built as recommended there,
+had its question answered as recommended on 2026-12-03 (appended there): a
+Delay's timer is made strict as a module of its own, measured before and
+after by the new row under a rule written first that weighs the lateness
+removed against the wake-ups added. Built as recommended there,
 and the owner may reverse each: the part `delays` in every matrix, two
 `--bar` columns. Not met there: one wait of the project test was THIN in
 the tier's loaded sanitizer gate (251 s of 300 against 116 to 156 s in 27
@@ -2141,9 +2143,9 @@ did not hold: no matrix row fired a Delay or carried the lateness counter;
 built 2026-12-03, `68-delay-row.md`); the
 A/B's second side measured (`66-ab-second-side.md`); a gate's own script
 owes that gate, for every script (`67-gate-scripts.md`). The A/B's second
-side asks one thing: is the measurement that would decide its cause made
-(the arms interleaved run by run, each build in both positions;
-recommended yes, small, before any change to `scripts/ab.sh`)? Not decided
+side had its question answered as recommended on 2026-12-03 (appended to
+`66-ab-second-side.md`): the arms are measured interleaved run by run, each
+build in both positions, before any change to `scripts/ab.sh`. Not decided
 there: the cause. Not verified in decision 67: a recipe changed in the
 `justfile` owes nothing of its own (the first gate the rule added to a
 Swift tier, `matrix-mac`, ran and passed in the Delay row's).

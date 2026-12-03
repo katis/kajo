@@ -281,3 +281,15 @@ failure path without an edit of the script, as `KAJO_ARC_PLANT` is for
    core file) and the 36 warnings of `KajoVM` on Linux. Neither is
    briefed. Recommended: the stale bytes as a small core module when a
    core-tier run is next owed for another reason; the warnings with it.
+
+## The owner's answer, 2026-12-03
+
+The main session listed six questions of the night in its report of
+2026-12-03 and asked whether it takes the recommended option on each. The
+owner: "Yes, as recommended".
+
+1. No test sends a signal to a `kajo` that serves TCP on the Mac for now.
+   The Linux piece runs TCP in every tier.
+
+Question 2 (the kernel image's stale bytes and the 36 warnings) was not
+among the six and stays open.

@@ -381,3 +381,18 @@ the Mac with two collections and one verifier run; the new order none),
 the unchanged test failed 3 of 100 runs on Linux with the tier's own
 issue and the changed one 0 of 100, and the test now opens its second
 collection after the first one's verifier run (98b4a27).
+
+## The owner's answer, 2026-12-03
+
+The main session listed six questions of the night in its report of
+2026-12-03 and asked whether it takes the recommended option on each. The
+owner: "Yes, as recommended".
+
+1. The VM words' points stay on by default in the seeded build.
+2. A strategy that does not weaken with the number of points is measured
+   for the seeded scheduler before any module adds points: the eight
+   variants under the random walk and under the new strategy with one
+   budget, a rule written first. A brief follows.
+3. The scheduler models no store buffer. The models find the three faults
+   it cannot reach.
+4. Built before the answer, as decision 71.
