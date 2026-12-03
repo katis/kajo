@@ -194,8 +194,10 @@ import Synchronization
 /// A Delay's one-shot timer source (forms `strict` and `percent`,
 /// docs/modules/strict-delay-timer.md). The life cell holds it from arming
 /// until it fired; its deinit cancels it, so a source nobody holds never
-/// fires late, and counts it freed.
-final class DelayTimerSource: Sendable {
+/// fires late, and counts it freed. Unchecked: Linux's Dispatch does not
+/// mark `DispatchSourceTimer` `Sendable` (the Mac's does); the source is set
+/// once at the making and libdispatch's `cancel` is safe from any thread.
+@safe final class DelayTimerSource: @unchecked Sendable {
     let source: DispatchSourceTimer
     let life: VMLife
 
