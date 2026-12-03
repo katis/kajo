@@ -339,10 +339,10 @@ the core declared as an `Atomic` or a `VMWord` (outside `Platform/`,
 `HeapAtomics.swift` and the seam itself), `.point` or `.notPoint(reason)`;
 a declaration with no row, a taken word declared `Atomic`, a word not
 taken declared `VMWord` and a row with no declaration each fail. It reads
-120 files, 58 declarations, 16 of them `VMWord` (the ten words and the
-six fields that carry the same memory: `RelocationShared.epoch` and
-`hazardsHeld`, `Scavenger.rem`, `MarkingShared.barrier`,
-`InterpreterState.safepointFlag`, and the two hazard slots counted apart);
+120 files, 58 declarations, 16 of them `VMWord` (the ten words in eleven
+declarations, the two hazard slots apart, and five fields that carry the
+same memory: `RelocationShared.epoch` and `hazardsHeld`, `Scavenger.rem`,
+`MarkingShared.barrier`, `InterpreterState.safepointFlag`);
 "core-words files=120 declarations=58 points=16 problems=0". The planted
 test has each form (a pointer, an inline `Atomic`, a `private` one, a
 `VMWord` pointer and inline, a comment, a string, a local in a function, a
@@ -442,3 +442,235 @@ than with the heap words' points alone (oneWorker 5525 to 6107,
 eightWorkers 8101 to 10 011, backgroundCollection 8392 to 10 334,
 markingAlwaysOn 5616 to 6331, relocateEveryLiveBlock 5030 to 6466), at most
 0.003 s a run more.
+
+### Part 6 and the gate
+
+`scripts/seeded.sh` run alone twice before the tier: from an empty scratch
+path (`part7/seeded-cold.txt`: the seeded build 114 s; its suites did not
+run because `script` had no terminal on a background shell's stdin, a
+fault of the hand run, not of the gate, which the tier runs with stdin
+from /dev/null) and again on that build with stdin from /dev/null
+(`part7/seeded-warm.txt`): suites 63 s (16 tests in 4 suites, the 14 of
+before and `SeededWordTests`' two; decision 62's alone run: 53 s), the
+default `kajo` and its symbols 56 s, "47153 symbols, 0 of the seeded
+scheduler"; the seeded `kajo` names 1568 of them, 274 `SeededVMWord`
+(`part7/symbol-positive-control.txt`; decision 62: 1256). Cold, the gate
+is about 114 + 63 + 56 = 233 s against the bound's 436.
+The random programs at the gate's size (20 programs times 10 schedules, 23
+configurations) agree with their model in every run with the VM words'
+points on; `stopEveryPoll` the longest at 61.0 s (decision 62: 51.3 s).
+
+Checks before the tier (`part7/`): the release `kajo`'s code sections
+of 2252ae3 and a7a2cff (the last code commit) equal on both toolchains,
+PATH's (1 853 876 bytes) and Xcode's (1 867 440 bytes)
+(`part7/text-final-path.txt`, `text-final-xcode.txt`); the debug build's
+`kajo` differs only in `YoungShared.uninstall`, the teardown line, and the
+two helpers of its array's type (5 of 19 731 symbols change size,
+`part7/text-debug-functions.txt`); `just arc-check` passes, "names: 162 of
+162 found (157 symbols of 147 functions, 15 of 15 atomics probes)"; `just
+ios-check` 0 errors and 0 warnings; `just linux build` rc=0, 36
+`KajoVM` warnings (incremental, the known 36); `scripts/check-tier-test.sh`
+219 checks, ok; `SeededRuleTests`, `CoreWordRuleTests` and
+`PlatformRuleTests` under ThreadSanitizer beside twelve `yes` loops, 12 of
+12 alive at the end: 10 tests in 3 suites passed, 0 reports
+(`part7/tsan-rules.txt`).
+
+### The gates
+
+`scripts/check-tier.sh --dry-run origin/master` on 881731b: "tier: core",
+22 gates, chosen by 16 of 24 files (`part7/check-dryrun.txt`).
+`KAJO_CHECK_OUT=~/kajo-scratch/seeded-points/check just check origin/master`
+on 881731b (05:36 to 07:57; its code is a7a2cff's): `check/gates.log`, every
+line on 881731b, every gate `leftover=0`, last line "check-tier done core
+failed=1 8467s" (the last core tier, 6973f18: 8000 s). Times against
+6973f18's: check-tier-test 32 s (not in that run), clean-build 32 (20),
+swift-test-load 576 (367), tsan-load 2874 (2676), ios-check 19 (19),
+arc-check 7 (61; its build was warm from the hand run of the same code, and
+it found 162 of 162 names), seeded 121 (218; warm likewise), golden 76
+(77), native-golden 163 (164), native-kernel-test 92 (91), native-cc 40
+(41), test-release 204 (197), model-check 36 (35), soak 61 (60), fuzz 668
+(669; kasm 2 052 109 runs, snapshot 3 167 117, syntax 760 450, protocol
+1 832 420, each `build=ok`), apps 144 (131), kernel-test 132 (132), linux
+775 (755) **rc=1**, new-check 282 (279), ab 335 (336), matrix-mac 866
+(807), matrix-iphone 932 (864).
+
+The failed gate. `linux`'s plain VM piece failed one test,
+`YoungCollectionTests.anOffloadedCollectionFindsACrossNurseryHolder`:
+"Expectation failed: eventually(120) { rt.vm.youngCounters.verifierRuns >=
+2 }" (`check/linux-logs/vm-tests.vm.log`); the loaded piece passed. The
+test waits 120 s for the young collector thread's verifier stop after two
+offloaded collections; the Linux module saw it fail in both of its
+single-process runs (`docs/modules/linux.md`, part 4) and pass in the
+shard layout since. Counted under a rule written first
+(`linux-count/rule.txt`, 07:58:59): each commit's own `scripts/linux.sh`
+from a `git archive` tree, `build` then `vm-tests` three times each,
+interleaved: 0 of 3 on 2252ae3 and 0 of 3 on 881731b, no other test
+failed (`linux-count/runs.txt`; the pieces took 319 to 1000 s against
+the tier's 326). The tier's failure is not reproduced; nothing in the
+counts gives it to this module or clears it, and the tier was not run
+again. `docker ps -a --filter name=kajo-linux` is empty.
+
+The test gates: the shards ran 508, 3, 2, 180 and 39 tests in both loaded
+gates, all passed, 0 sanitizer reports (`check/bundles/`). swift-test-load
+took 576 s against 367: its four side-by-side shards each took about 1.5
+times their time in the last three core tiers (the VM shard 455 s against
+298 to 301, the random programs' 482 against 327 to 331, the resumed ones'
+476 against 312 to 319, the compiler's 458 against 287 to 292), the random
+and resumed shards hold no test of this module, and the tools shard, run
+alone after them, took its usual 32 s. The VM shard has this module's two
+rule tests (4 s together in a release build, 7 s under the sanitizer and
+load). The debug build's code differs only in the teardown line (above).
+Reading, not established: the machine was slower in that phase (the
+Linux pieces later varied 319 to 1000 s the same way). `margins.md`: one
+row THIN, `relocation.runKernel.true.stw`, 791 of 900 s in tsan-load
+(five earlier tiers, foundations to the Delay row: 338 to 704) and 104 of
+180 s in swift-test-load (45 to 62), in the same side-by-side phase.
+
+The matrices' bar columns (`part7/bar-mac.txt`, `bar-iphone.txt`) beside
+the Delay row's (`~/kajo-scratch/delay-row/check/matrix-mac`,
+`~/kajo-scratch/delay-row/matrix-iphone`, 159 rows each): Mac, 159 rows:
+launches failed 0 (0), checksums not ok 0 (0), rows missing frames 6 (6),
+frames missed 3596 (3594; 3579 the hog rows), fallbacks 0 (0),
+unjustified 0, stalls 675 longest 24.25 ms (689, 20.96), sweep stops 0,
+young on the main thread 0, host's nursery 0, main flips 715 (714), main
+waits 0, Delays fired 12 721 (12 699), late at 10 ms 10 timer / 13
+Process (9 / 13), at 100 ms 0 / 0, longest stop 12.10 ms scavenge
+(11.89), longest wait for a safepoint 0.60 ms (0.39). iPhone, 159 rows:
+launches failed 0 (0), checksums 0 (0), rows missing frames 5 (6), frames
+missed 3584 (3587), fallbacks 0, unjustified 0, stalls 0, main flips 366
+(366), main waits 0, Delays fired 12 701 (12 709), late at 10 ms 16 / 49
+(13 / 20), at 100 ms 0 / 0, longest stop 16.60 ms scavenge (18.22),
+longest wait for a safepoint 9.32 ms scavenge marker/poll (6.24); the
+scenario rows ran at thermal "serious", the golden rows at "nominal" and
+"fair". The iPad is not in the tier.
+
+### Starting positions, answered
+
+1. A point before each non-relaxed operation in `epochEnter` and
+   `epochWake` finds `enterZero`: wrong. No point finds it: its fault is
+   store buffering (the relocation model under sequential consistency,
+   part 1), and with every epoch-word operation a point it is not found in
+   200 seeds (part 3). Decision 62's reason for the miss was wrong too.
+2. One seam for a named list of words: right. `VMWord` is `Atomic` in the
+   default build and a wrapper with points in the seeded build; the list is
+   kept by `CoreWordRuleTests`, whose broken variant (a taken word declared
+   `Atomic`) compiles and is caught only by the test.
+3. Counters are never points: right; 16 counter and telemetry fields are
+   rows of the table that say so.
+4. The default build stays identical: right. The release `kajo`'s code
+   sections are equal on 2252ae3 and on the last code commit with both
+   toolchains, and `just arc-check` finds 162 of 162 names.
+5. With the epoch words as points `enterZero` is found within 200 seeds:
+   wrong (1).
+6. The five are still found, at new seeds: wrong for one. Four are found
+   at new seeds; `countReleasedAsParked` is not found in 200 seeds with the
+   new points and first fails at seed 1571 in a wider search by hand.
+7. The gate stays under twice 218 s: right. 121 s in the tier with its
+   build warm, about 233 s from an empty scratch path.
+8. More points find more: wrong. `secondHandshake` and
+   `handshakeStackScan`, both on taken words, are found, and both are found
+   without the new points as well (seeds 4 and 2).
+
+### The bar
+
+Not met first.
+
+7. Not met. The core tier ran on 881731b in one log, the iPhone's rows in
+   it (`matrix-iphone` rc=0), and failed one gate: `linux`, on
+   `YoungCollectionTests.anOffloadedCollectionFindsACrossNurseryHolder`
+   in the plain VM piece, a test that is not this module's and failed on
+   Linux before (the Linux module, part 4). Counted on both commits under
+   a rule written first: 0 of 3 on 2252ae3, 0 of 3 on 881731b. The tier
+   was not run again.
+1. Not met. `enterZero` is not found in 200 seeds with the epoch words as
+   points, and cannot be by any point: the relocation model under
+   sequential consistency explores every interleaving of its steps without
+   the 0 and finds no violation (part 1). No replay line exists.
+2. Not met under the rule. `countReleasedAsParked` is not found in the
+   rule's 200 seeds with the VM words' points on; a wider search by hand
+   finds it at seed 1571 (replayed ten of ten), and the gate holds it at
+   seeds 1569 to 1571. The other four are found again.
+3. Met. Code sections equal byte for byte on both toolchains (part 2,
+   part 6); `just arc-check` passes with 162 of 162 names found.
+4. Met. `seeded` passed in the tier in 121 s (its seeded build warm from
+   the hand runs of the same code) against the bound of 436 s; from an
+   empty scratch path its parts add to about 233 s (build 114 s, suites
+   63 s, the default check 56 s). The suites took 63 s against decision
+   62's 53 s: the word points cost 10 to 29 percent more steps a random
+   program and 2.2 times in the smallest VM, `SeededWordTests` adds about
+   0.6 s of runs.
+5. Met. The default `kajo` holds 0 symbols of the scheduler (the gate's
+   check, its positive control 1568); `SeededRuleTests` and the new
+   `CoreWordRuleTests` pass, with planted cases for the new form.
+6. Met. The code being equal, the A/B's rows need no reading: the two A/B
+   binaries' code sections (2 513 896 bytes each) differ in 8 bytes, four
+   immediates each 35 less in the head, the length difference of the two
+   source paths (66 and 31 characters; decision 62's pattern), and the
+   rows (one worker 0.992 to 1.010, eight workers 0.949 to 1.087,
+   instructions 0.998 to 1.002, checksums the same) are the runs' spread.
+8. Met. The random programs at the gate's size, every configuration, agree
+   with their model with the VM words' points on (in the tier's gate and
+   in the hand run).
+
+### Deviations
+
+- Part 1 asked the compiler through a shadow type, not through a
+  typecheck with imports removed; the shadow also names each operation's
+  ordering, which a grep could not.
+- Five fields carry the same memory as a taken word
+  (`RelocationShared.epoch` and `hazardsHeld`, `Scavenger.rem`,
+  `MarkingShared.barrier`, `InterpreterState.safepointFlag`) and the flag
+  line's parameters do too; they are declared `VMWord` with the word.
+- One core line changed shape (the young flags' teardown through raw
+  pointers); the code sections stayed equal.
+- `countReleasedAsParked`'s gate seeds come from a search outside the
+  rule's budget (`KAJO_SEEDED_BUDGET`, by hand); the rule's verdict for it
+  is "not found".
+- `SeededOutcome` counts steps by kind (`kinds`, `count(_:)`), which the
+  option test needed.
+- The first hand run of `scripts/seeded.sh` had a socket on stdin and
+  `script` refused it ("tcgetattr/ioctl: Operation not supported on
+  socket"; the gate failed as it should, "no test ran"); the second ran
+  with stdin from /dev/null, as the tier does.
+- The tier ran on 881731b, whose code is a7a2cff's (only this doc and the
+  seeded scheduler's after it).
+
+### Not done, and found
+
+- Not done: the seeded build for iOS or Linux, the native engine under
+  seeds (not in this module). The brief's by-hand variant (the epoch
+  words' points left out, the enterZero search finding nothing) has no
+  meaning once it finds nothing with them in.
+- Stopped adding early, by the prompt's rule: bar items 1 and 2 were
+  known not met by 05:20 (part 1's model run, the first search), and no
+  more work within the rule could meet them; the tree was brought to the
+  tier as it stood.
+- Not verified: why the new points push `countReleasedAsParked` from seed
+  47 to 1571 (the reading in part 4 is not measured); the iPad (not in the
+  tier).
+- Found, not this module's: seven words carry lock-free protocols with no
+  model step and no test switch (`externalHead`'s push and drain, the
+  parallel scavenge's `inCopy`, `idle` and `poolCount`, `roundSerial`,
+  `done`, `attention`): no broken variant argues from their order, so the
+  rule did not take them. `scripts/seeded.sh` run with a socket on stdin
+  fails as "no test ran"; the tier's run of it passed.
+
+### Open questions, with what was built
+
+1. A seam or a point call at each site? Built: the seam (`VMWord`); the
+   default build is identical.
+2. Which words? Built: the rule's ten (part 1).
+3. Does `enterZero` join the gate's variants? Not built: it is not found
+   and cannot be by a point. Recommended: no; the relocation model stays
+   its instrument, as for `quiescentWakeZero` and `arrayCopyOrdering`.
+4. New: do the VM words' points stay on by default in the seeded build?
+   They found no variant the heap words' points missed, cost 10 to 29
+   percent more steps in the random programs (2.2 times in the smallest
+   VM), and pushed `countReleasedAsParked`'s first seed from 47 to 1571.
+   Built: on, as the rule said. Recommended: keep them on; the default
+   build pays nothing, the gate stays under its bound, and every random
+   program now runs through the orders the models argue from. The other
+   choice is one option line.
+5. New: should the seeded scheduler model a store buffer for the three
+   faults it cannot reach? Recommended: no, an idea row at most; the
+   relocation and young models already find all three.
