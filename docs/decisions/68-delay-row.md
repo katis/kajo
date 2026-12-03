@@ -326,3 +326,12 @@ owner: "Yes, as recommended".
    timer stays. A brief follows.
 2. Decision 66's question was answered the same day (the interleaved
    measurement is made).
+
+## Since, 2026-12-03
+
+Question 1 is built and measured: `74-strict-delay-timer.md`. Three forms
+of a Delay's timer ran in one binary on the Mac, the iPhone and the iPad
+under a rule written first. A strict timer is 0.03 to 0.19 ms late, but a
+timer source for each Delay cost the iPad's workers a quarter more CPU,
+and the rule kept the present form. Every row now carries the process's
+wake-ups.

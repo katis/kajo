@@ -708,3 +708,16 @@ as they are understood.
   collector thread runs every collection queued for it. What follows a
   collection (the triggers, the young verifier when due) runs once after
   a drain, not once per collection.
+
+## The strict Delay timer (2026-12-03)
+
+- **Timer form**: how a VM arms a Delay's timer, a value of its
+  configuration: `now` (`asyncAfter`, the default), `strict` (a one-shot
+  timer source with the strict flag and no leeway) or `percent` (the same
+  with a leeway of a hundredth of the wait).
+- **Source form**: `strict` or `percent`, the two forms that make a timer
+  source for each Delay.
+- **Leeway**: the time by which the system may fire a timer late to join
+  it with others. A strict timer is not held back past its leeway.
+- **Wake-ups** (of a row): how many times the system woke the process in
+  the row's window (`ru_idle_wkups` and `ru_int_wkups`).
