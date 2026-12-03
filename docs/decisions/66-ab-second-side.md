@@ -117,3 +117,12 @@ owner: "Yes, as recommended".
    build in both positions, under a rule written first, before any change
    to `scripts/ab.sh`. It is a measuring follow-up of the main session's
    and a record of its own.
+
+## Since, 2026-12-03
+
+The second measurement was made the same afternoon:
+`72-ab-interleaved.md`. Four arms (AB, BA, AA, BB) over two builds of one
+commit, ten runs, the arms' order rotated each run. No arm showed the
+pattern and none inverted it. By the rule written first it does not
+follow the build or the position; it is recorded as following the time.
+`scripts/ab.sh` is not changed.
