@@ -1,0 +1,29 @@
+--- a/Sources/kajo/main.swift
++++ b/Sources/kajo/main.swift
+@@ -344,6 +344,26 @@
+     defer { image.close() }
+     let infos = image.nativeMethodInfos()
+     let t1 = Date()
++    // Experiment (experiments/cranelift-backend): the method facts and the
++    // layout constants as text, for a generator in another language.
++    if let dumpPath = ProcessInfo.processInfo.environment["KAJO_AOT_DUMP"] {
++        var d = ""
++        for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
++        d += "const LAYOUT_HASH0 \(NativeLayout.hash.0)\nconst LAYOUT_HASH1 \(NativeLayout.hash.1)\n"
++        d += "const NILV \(image.nilOop)\nconst TRUEV \(image.trueOop)\nconst FALSEV \(image.falseOop)\n"
++        d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
++        d += "const MAGIC \(nativeModuleMagic)\n"
++        for m in infos {
++            let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
++            d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
++            d += "lits" + m.literals.map { " \($0)" }.joined() + "\n"
++            for i in m.instructions {
++                d += "ins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
++            }
++            d += "end\n"
++        }
++        do { try d.write(toFile: dumpPath, atomically: true, encoding: .utf8) } catch { fail("kajo aot: cannot write \(dumpPath)", 1) }
++    }
+     let o = AOTGenerator.generate(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, options: options)
+     let t2 = Date()
+     do {
