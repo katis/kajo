@@ -443,3 +443,122 @@ activation's room check: recursion of 20 000 through a send and a block
 under both producers, the stack grown (`theStackGrowsUnderBothProducersThroughSendsAndBlocks`).
 A slot write past a shrunk receiver is the VM's (`exec`); its read is the
 test's.
+
+### Step 1: measured (the Mac), built nothing
+
+Every number below is from `~/kajo-scratch/cranelift-part-3/step1/`:
+`spread.txt` (seven arms, five launches each, 21:56 to 22:08),
+`bounds.txt` (twelve arms, three launches each), `levers.txt` (eight
+arms, three launches each), their `*-table.txt`, `instructions.txt`,
+`size/sizes-1.txt`, `bounds-check.txt` (single launches while the bounds
+were being shaped) and `bounds-lib.rs` (the uncommitted bounds' crate, the
+switches read from `KAJO_LOWER_X`). One kernel a launch, 1 worker, the
+arms' order rotated each run, every launch's run line kept; every kernel
+read one checksum in every launch of every arm. System work ran beside it
+on one to two cores (`*-beside-start.txt`, `*-beside-end.txt`:
+`spotlightknowledged` and `mediaanalysisd`, load 3 to 8).
+
+**1. The spread.** C against itself (the same module launched as a second
+arm) 0.988 to 1.026 by the medians of five; K against itself 0.982 to
+1.016. In the bounds run, `Kx` (the bounds' crate with no switch on: the
+same code but for one unused shared function, so every later function
+sits elsewhere) read 0.964 to 1.010 against K: the effective spread of a
+median of three there is 0.036, and the choice below reads every cost
+against it.
+
+**2. Where the instructions are** (`instructions.txt`, medians of five; K
+the lowering with every method, C clang `-O2` with every method):
+
+| Kernel | K instr / C instr | K cycles / C | K ms / C | What the difference is made of (from the disassembly, `step1/dis/`) |
+|---|--:|--:|--:|---|
+| `arith` | 1.333 | 1.184 | 1.226 | 55 instructions an iteration against 42: each comparison followed by a conditional jump is compared twice (the lowering selects true or false, the jump compares that with both), the poll's two tests are joined by `orr` of two `cset` (12 instructions against 7), each overflow test is `adds; cset vs; tst; b.ne` against `adds; b.vc` (Cranelift's lowering of `sadd_overflow` and `brif`), a multiply by a constant is `mul; smulh` against `smulh` |
+| `ivars` | 1.095 | 1.155 | 1.142 | the same, and more cycles per instruction: the frame header pointer moves between x4 and a callee-saved register around the slow paths |
+| `storeheavy` | 1.426 | 1.216 | 1.215 | each store's post-store check is `cmp; cset; and; cmp; cset; orr; tst; b.ne` against `tbnz; cmp; b.ne`, its guard loads the read-only and bytes mask as a two-instruction constant |
+| `floats` | 1.189 | 1.218 | 1.216 | every float operation is the VM's special send; the lowering's slow path flushes, tail-calls a shared function and continues in the cold function, clang's calls and stays |
+| `st-closures` | 1.166 | 1.479 | 1.483 | `i \\ 7` is a special send with no inline path; after it the lowering continues through the cold function's jump table, every iteration |
+| `walk` | 1.066 | 0.991 | 0.991 | nothing to read: K is faster than C by the cycles |
+
+**3. Bounds** (`bounds-table.txt`, `levers-table.txt`; each against K,
+the committed lowering of step 0, every method; size on the kernel image's
+module, `size/sizes-1.txt`):
+
+| Bound | What | Kernel it is for | Others | Text, every method / subset |
+|---|---|---|---|---|
+| `floatknown` + no fit check | the ceiling | `floats` 0.222 | 0.96 to 1.01 | - |
+| `floatknown` | the float path (below) | `floats` 0.233 (437 ms; I 1868, C 1537) | 0.962 to 1.015 | +0.06 % / +0.04 % |
+| the float path on every arithmetic, after the integer test fails (three shapes: `Bf`, `Bfb`, `Bfn`) | | `floats` 0.24 to 0.34 | `arith` 1.20 to 1.24, `ivars` +1.3 billion instructions | - |
+| `hotexec` | a hot function after every instruction the VM runs | `st-closures` 0.980 | 0.975 to 1.015 | +4.0 % / - |
+| `hotspecial` | a hot function after the five special sends with no inline path (`/`, `//`, `\\`, `at:put:`, `size`) | `st-closures` 0.739 | 0.969 to 1.032 (`arith`, its instructions equal to K's) | +3.0 % / +4.6 % |
+| `cmpjump` | a comparison followed by a conditional jump compares and branches once | `arith` 0.920, `st-sends` 0.925, `st-closures` 0.919 | 0.942 to 1.032 (`closures`, 0.5 % fewer instructions) | -0.3 % / -0.7 % |
+| `poll2` | the poll's two tests as two branches | `sends` 0.958 | 0.958 to 1.032 (`closures`) | -2.1 % / - |
+| `jumpbool` | the non-Boolean test left out after a comparison | nothing past 0.989 | 0.97 to 1.01 | - |
+| `store2` | the post-store check's two tests as two branches | `storeheavy` 0.890, `st-ivars` 0.920, `ivars` 0.929 | 0.983 to 1.035 (`closures`, 0.8 % fewer instructions) | -0.3 % / -0.4 % |
+| `sendhelper` | a send is one tail call of a shared helper (subset) | text 2.31 MB against 4.63 | geomean 1.085, `fib` 1.496, `st-sends` 1.268 | - / -50.2 % |
+| `sendhelper2` | the same with the probe in the helper, not a second tail call | text 2.31 MB | `fib` 1.45, `st-sends` 1.23 (single launches) | - / -50.2 % |
+| `speed_and_size` | Cranelift's optimization level, alone and with the helper | | | byte for byte the `speed` module's text |
+
+**4. `walk` on the iPhone**: one block, below (added after this choice was
+committed; the choice is the Mac's, as the rule says).
+
+**5. The starting positions:**
+
+1. *An inline SmallFloat path takes `floats` under the interpreter's
+   time.* Held, in one form only: `floats` 437 ms against the
+   interpreter's 1868 and clang's 1537. A path on every arithmetic, tried
+   after the SmallInteger test fails, cost `arith` 20 to 24 percent and
+   `ivars` 1.3 billion instructions however it was shaped (merged result,
+   cold block, branches instead of selects): Cranelift's register
+   allocation moves the frame pointer to a callee-saved register and
+   hoists the path's constants. The form that holds takes the path where
+   the instruction before (by falling through, no jump into the
+   operation) pushed a SmallFloat literal or was itself given the path,
+   and leaves every other arithmetic's code as it was, byte for byte.
+2. *`st-closures`' cost is the continuation after an instruction the VM
+   runs.* Wrong as stated: a hot function after every such instruction
+   moved `st-closures` by 2 percent. The cost is the continuation after a
+   special send with no inline path (`\\` in the loop): a hot function
+   after those five sends takes it to 0.739 for 3.0 to 4.6 percent of
+   text, under the 18 percent of the unlimited form.
+3. *The difference is instructions the lowering emits.* Held in part. The
+   comparison tested twice, the poll's and the post-store check's joined
+   conditions and the constant mask are the lowering's; the overflow test's
+   four instructions and the multiply are Cranelift's code for the same
+   operation and are not changed here.
+4. *`walk`'s loss on the iPhone has one cause.* See item 4.
+5. *A send helper and `speed_and_size` bring the module within 1.15 of
+   P's text for at most 4 percent of speed.* Wrong: `speed_and_size`
+   changes no byte of text, and the helper alone takes the kernel image's
+   subset module to 2.31 MB (1.006 of P's 2.29 MB) for 8.5 percent of speed
+   by the geometric mean and 49.6 percent on `fib`. A second form, the
+   probe inside the helper, saved 3 percent of that.
+6. *Cranelift cannot set an optimization level for one function.* True of
+   the module's flags (one `TargetIsa`), and moot: the size level changes
+   nothing. A form exists that was not tried: compile a function with a
+   second `TargetIsa` and hand its bytes to `define_function_bytes`.
+
+### The choice (written before step 2's first commit)
+
+By the rule, each cost read against the bounds run's own control (0.036,
+`Kx` above; the base against itself by medians of five read 0.026):
+
+- **Built:** the float path (`floats` 0.233, others inside the spread,
+  text +0.06 percent); the hot function after the five special sends with
+  no inline path (`st-closures` 0.739, `arith` 1.032 with equal
+  instructions, text +4.6 percent on the subset module); the comparison
+  and its conditional jump as one branch (`arith` 0.920, `closures` 1.032
+  with fewer instructions, text -0.7 percent); the post-store check as two
+  branches (`storeheavy` 0.890, `closures` 1.035 with fewer instructions,
+  text -0.4 percent). Each is an option of the lowering, on in its
+  product configuration and in `--full`.
+- **Not built:** the poll as two branches (best kernel 4.2 percent, under
+  5); the non-Boolean test left out (nothing); a hot function after every
+  instruction the VM runs (2 percent); the send helper in either form
+  (8.5 percent by the geometric mean, 49.6 on `fib`, against 2 and 5);
+  `speed_and_size` (no size). So **no size lever passes**: the lowering's
+  product module stays about twice P's text, and the size clause of the
+  verdict is expected to read "does not stand".
+- Read against the base's own spread of five (0.026) instead, three of the
+  four built changes would fail the clause "no other kernel past the
+  spread" by 0.6 to 0.9 points on one kernel each, each with fewer or the
+  same instructions. That reading is not the one taken; it is said here
+  so that the owner can take the other.
