@@ -104,3 +104,13 @@ By the rule: "fits".
    It is a measurement, it decides whether answer 2 of decision 78 stands
    on the phones, and the core module's brief and model can be written
    while it runs.
+
+## The owner's answers
+
+2026-12-07: "go with your recommendations for the questions and proceed".
+
+1. The tier runs in development images only, macOS first.
+2. The Linux gate gets the Rust library cross-built on the Mac and mounted
+   into the existing container; tried first in the Release module's part 1.
+3. The Release module's part 1, the device rows alone, is next; the core
+   module's brief and model are written beside it.

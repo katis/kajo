@@ -2255,20 +2255,17 @@ rules). Read the record of an area before changing the area. Until
 
 Awaiting the owner: nothing that blocks. Cranelift in the process
 (`79-cranelift-in-process.md`, built and measured 2026-12-07 by the main
-session on decision 78's answer 4; by its rule "fits") asks three things:
-where the tier that compiles while an image runs may run, which the owner
-left until this experiment (recommended: development images only, macOS
-first; `kajo` grows by 3.5 MB and a hardened app needs the one entitlement
-`allow-jit`); how the Linux gate gets the Rust library once `kajo` holds
-the lowering (recommended: cross-built on the Mac and mounted, tried in the
-Release module's part 1); and which module is briefed next (recommended:
-the Release module's part 1, the device rows alone, with the core module's
-brief and model written beside it). Decided there by the main session,
-reversible: memory mapped for JIT use and the `allow-jit` entitlement. Not
-met there: nothing binds while workers run; cranelift-jit as it is does not
-run under the hardened runtime; arm64 macOS only; no gate over the code;
-`kajo`'s size without the library is another build's; the iOS shell was
-not built from the patched tree. The Cranelift experiment
+session on decision 78's answer 4; by its rule "fits") had its three
+questions answered as recommended on 2026-12-07 (appended there): the tier
+that compiles while an image runs serves development images only, macOS
+first; the Linux gate gets the Rust library cross-built on the Mac and
+mounted; the Release module's part 1, the device rows alone, is next, with
+the core module's brief and model beside it. Decided there by the main
+session, reversible: memory mapped for JIT use and the `allow-jit`
+entitlement. Not met there: nothing binds while workers run; cranelift-jit
+as it is does not run under the hardened runtime; arm64 macOS only; no gate
+over the code; `kajo`'s size without the library is another build's; the
+iOS shell was not built from the patched tree. The Cranelift experiment
 (`78-cranelift-backend.md`, built and measured 2026-12-07 by the main
 session at the owner's word, who then said "The results sound good, we
 can proceed with Cranelift") had three of its four questions answered on
@@ -2277,8 +2274,8 @@ is to be emitted with Cranelift too and the C generator retired (a module
 of its own, the device rows its part 1); the gates run cargo and may fetch
 crates from the lock file; the next step is a second experiment with no
 core change (the lowering in the `kajo` process, its code in executable
-memory; built as decision 79). Open: where the tier that compiles while an
-image runs may run (now decision 79's question 1). Not met there: by the
+memory; built as decision 79, where the last question was answered:
+development images only, macOS first). Not met there: by the
 letter of the rule the speed clause reads "not a candidate" on `floats` at
 1.004 of the interpreter, inside the spread; no dynamic tier was built;
 arm64 macOS only; ThreadSanitizer cannot see the code and no gate ran over
