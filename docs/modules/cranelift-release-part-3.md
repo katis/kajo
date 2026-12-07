@@ -710,3 +710,54 @@ The default producer: `kajo aot` without `--producer` writes, from the
 kernel image (product and `--full`) and from the `floats` kernel, the same
 files byte for byte as the starting commit's `kajo`
 (`~/kajo-scratch/cranelift-part-3/startbuild/c-identical.txt`).
+
+### Step 4: the devices, and the verdict
+
+**The verdict reads "does not stand" on both devices** for the pair that
+ships (K product over P), both times on one kernel, `walk`, slower than
+the interpreter by more than s; the size clause reads "does not stand" too
+(2.09 of P's text). The full pair stands on the iPad and does not stand on
+the iPhone, again on `walk` alone. Nothing was added after the rows were
+read.
+
+Rows: `~/kajo-scratch/cranelift-part-3/device/rows-iphone.txt` (23:26 to
+23:34) and `rows-ipad.txt` (23:34 to 23:45), tables `verdict-iphone.txt`
+and `verdict-ipad.txt` (`table-p3.py`), `walk-final-*.txt` (every `walk`
+launch with its clock and counters). One bundle per device from c49a765's
+tree with the device patch (`device/apply.py`, never committed): I, P, C
+`--full`, K product (`native=cranelift`), K `--full` (`craneliftfull`), P
+again; twelve kernels, one a launch, 1 worker, three runs with the order
+rotated. Every launch gave a row; every K and Kf launch bound and answered
+the interpreter's checksum and sends.
+
+| Clause | iPhone 13 Pro | iPad Pro |
+|---|---|---|
+| 1. Correct | holds | holds |
+| 2. Speed, the pair that ships (K over P) | geomean 0.887, none above 1.325; `walk` 1.078 of I (s 0.025): **does not stand** | geomean 0.901, none above 1.32; `walk` 1.077 of I (s 0.020): **does not stand** |
+| 2. Speed, the full pair (Kf over C) | geomean 0.919; `walk` 1.051 of I: **does not stand** | geomean 0.904, `walk` 0.899 of I: **stands** |
+| 3. Thermal | every arm alike: 9 nominal, 8 fair, 19 serious launches of 36 (the block started nominal, the phone ran hot from the fourth kernel of the first run on) | every launch nominal |
+| 5. Size | 2.087 of P's text (kernel image), 2.086 (the Sample's): **does not stand** | the same module |
+
+What `walk` shows, per launch (`walk-final-*.txt`):
+
+- **iPhone.** K's three launches take 11.54 to 11.64 billion cycles,
+  P's 11.58 to 11.74 and the interpreter's 11.28 to 11.37: K is P's
+  (0.992 by the medians) and 2 to 3 percent more cycles than the
+  interpreter; the native arms run their P core at 2.78 to 2.94 GHz, the
+  interpreter at 2.95 to 3.03. What ships today fails the same clause by
+  the same margin (P over I 1.087). That is step 1's item 4 again: the
+  core's clock under the native code's higher IPC, in both producers.
+- **iPad.** The clock is 2.49 GHz in every launch. K's first launch took
+  12.53 billion cycles (5044 ms, 0.933 of the interpreter's median), its
+  second and third 14.51 and 14.48 billion at the same instruction count
+  (5835 and 5823 ms); C's first launch shows the same second mode (14.13
+  billion against 12.20, 5680 against 4904 ms). A launch of `walk` on the
+  iPad lands in one of two modes 16 percent apart at equal instructions,
+  for either producer; the median of three put K in the slow one. Part
+  1's iPad block saw the same kernel move 0.99 to 1.15 in one arm.
+
+Every other kernel: K product within 0.87 to 1.17 of P on the iPhone
+(`arith` 1.172, `storeheavy` 1.077) and 0.87 to 1.12 on the iPad
+(`storeheavy` 1.118, `arith` 1.079); `floats` 0.219 and 0.266 of P (0.190
+and 0.250 of the interpreter); `st:closures` 1.060 and 1.035 of P (part
+1: 1.34 of clang on the iPhone).
