@@ -96,3 +96,11 @@ stands with the device rows known: Release code is emitted with Cranelift
 and the C generator is retired, at about 4 percent on the iPad and 11 on
 the iPhone behind clang at the same configuration, with `floats` slower
 than interpreted until the lowering changes. Questions 2 and 3 are open.
+
+## Corrected (decision 81, 2026-12-07)
+
+"`st:closures` is an iPhone result" is wrong. The Mac shows 1.39 to 1.51
+of the C producer's time on the same kernel (the native golden gate's
+runs in part 2); the first experiment's Mac rows did not hold the
+Smalltalk kernels. It is the iPad that does not show it. The device rows
+themselves stand.

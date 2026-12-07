@@ -12,7 +12,8 @@ rows alone.
 Part 1 was built by the main session, as the two experiments were
 (decision 80). Part 2 is briefed below and is built by the main session
 too: the owner, 2026-12-07, to this brief's first question (a build agent
-was recommended): "you". Parts 3 to 5 are named and get
+was recommended): "you". Part 2 is built (decision 81; "Part 2 as
+built" at the end, with the tier's result). Parts 3 to 5 are named and get
 their own brief before anyone builds them.
 
 ## What it is
@@ -107,7 +108,7 @@ Also in part 1, after the rows: the Rust library cross-built on the Mac
 for Linux and linked in the Linux gate's container (decision 79's answer
 2). Reported as tried or not tried, with what failed.
 
-### Part 2: the lowering in the repository, beside the C generator (briefed here; next)
+### Part 2: the lowering in the repository, beside the C generator (built; "Part 2 as built" at the end)
 
 The owner, 2026-12-07, with part 1's rows known: "go with cranelift for
 release" (decision 80). Part 2 puts the Rust lowering into the product as
@@ -465,4 +466,64 @@ Tests of a new engine cannot fail on the starting commit, which has none.
 - The lowering was checked by its results against the C generator's, not
   read line against line a second time.
 - x86-64 is refused, not built.
-- The tier's result is below, once it has run.
+- Not a rate: the lowering's tests under the loaded sanitizer ran once.
+
+### The tier (072d016)
+
+`just check` chose the core tier from 24 files and ran its 22 gates on
+072d016, the final code commit, in 8939 s: `failed=0`, every gate
+`rc=0` and `leftover=0` (`~/kajo-scratch/cranelift-release/check/gates.log`;
+swift.org 6.4.2 first on PATH). The last core tier before it is the
+seeded walk's (e2e0037, 8116 s).
+
+| Gate | Result | Before, s | Now, s |
+|---|---|--:|--:|
+| `check-tier-test` | 226 checks | - | 32 |
+| `swift-test-load` | 746 tests in five phases (521 VM, 180, 39, 4, 2), no issue | 433 | 509 |
+| `tsan-load` | the same 746, 0 sanitizer reports; two tests left to the weekly run as before | 2796 | 2810 |
+| `arc-check` | 162 of 162 names; each of the 157 symbols has the instruction count it had on e2e0037 (its build was warm from the run by hand) | 46 | 7 |
+| `seeded` | 17 tests, the default `kajo` holds no symbol of the scheduler | 178 | 200 |
+| `native-golden` | twelve kernels in four configurations, the oracle on both lowered ones | 162 | 284 |
+| `native-kernel-test` | 271 and 332 tests in each of the four | 92 | 156 |
+| `native-cc` | the C files for the Mac and iOS with 0 warnings; the lowering's object for each, linked | 40 | 57 |
+| `test-release` | 521 tests, `verify=all` | 179 | 173 |
+| `soak` | six random-program tests, the lowering's among them | 64 | 168 |
+| `fuzz` | "libFuzzer build: ok" four times; 2.05, 3.22, 0.77 and 1.78 million runs, no crash | 646 | 625 |
+| `linux` | six pieces; `golden` 22 kernels, 10 of them lowered; 526 VM tests plain and beside 12 of 12 loops, `findings_skipped=2` | 695 | 1086 |
+| `new-check` | every app row `lowering=0` | 278 | 277 |
+| `ab` against 75fb9cb | 1 worker 0.997 to 1.004, instructions 1.000 on every row, checksums the same | 335 | 334 |
+| `matrix-mac` | 159 rows, no launch failed, no checksum wrong, 0 fallbacks | 847 | 863 |
+| `matrix-iphone` | 159 rows, no launch failed, no checksum wrong, 0 fallbacks | 911 | 936 |
+
+`clean-build`, `ios-check`, `golden`, `model-check`, `apps` and
+`kernel-test` passed at their earlier times.
+
+What the tier's own files add:
+
+- **The lowering's tests under the loaded sanitizer**: the seven
+  `LoweringTests` and the random programs' 23 configurations passed
+  (`bundles/tsan-load.vm.txt`, `tsan-load.random.txt`).
+- **The A/B at 8 workers** read 0.976 to 1.050 (`fib` 1.050 with
+  instructions at 1.001), inside what one commit against itself reads
+  there (decisions 66 and 72). The module's one core line is a function
+  nothing in a hot path calls.
+- **The lowering against the C producer on the Mac, from the golden
+  gate's single runs**: 1.15 by the geometric mean of twelve kernels with
+  every method (1.01 to 1.42), 1.10 with the subset against the
+  product's module (0.92 to 1.51). `st-closures` is the largest in both
+  (1.42 and 1.51), `floats` 1.26 and 1.21 and level with the interpreter
+  (1.02 and 1.01). One run each, so a reading, not a row.
+- **What the new tests cost**: the Linux gate's VM pieces went from 267
+  and 292 s to 452 and 494 s (526 tests against 517), its `golden` from 30
+  to 73 s, the soak from 64 to 168 s, the native gates from 294 to 497 s
+  together, `swift-test-load` from 433 to 509 s. The loaded sanitizer gate
+  is level (2810 against 2796 s). In all the tier is about 14 minutes
+  longer. Why the nine tests cost the Linux pieces three minutes each and
+  the Mac's sanitizer gate nothing was not looked for.
+- **The margins table**: no row THIN or PAST.
+- **The iPhone's matrix ran at "serious" throughout** (the phone had run
+  the device rows that afternoon). Its ring rows under the stop-the-world
+  oracle missed 4, 3 and 32 frames of 1200, where the two tiers before
+  read 1 to 6 a row; the longest stop was a 22.7 ms scavenge. The VM's
+  code did not change and the shells load nothing of the lowering. Seen
+  once, in the oracle mode, on a hot phone; not repeated.
