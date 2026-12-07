@@ -214,3 +214,13 @@ an oracle-mode storm row of the iPhone's `mainload` part.
    Recommended: not now. It is held at known seeds and the search names
    the day they move; the question comes back when a module next adds
    points.
+
+## The owner's answer, 2026-12-07
+
+The main session reported the module on 2026-12-04 and asked whether it
+takes the recommended options on the open questions of decisions 74 and
+75. The owner, on 2026-12-07: "Yes, as recommended".
+
+1. The walk at 0.9 stays the seeded build's default.
+2. `hazardRule` gets no new scenario now. It is held at its known seeds;
+   the question comes back when a module next adds points.

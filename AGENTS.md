@@ -2168,15 +2168,22 @@ rules). Read the record of an area before changing the area. Until
  - `docs/decisions/74-strict-delay-timer.md`: A strict timer for a Delay, measured: three forms of the timer behind one configuration value (`now`, `strict`, `percent`), run on the Mac, the iPhone and the iPad under a rule written first; a strict timer is 0.03 to 0.19 ms late where the present one is 4.1 to 4.3 ms late at 100 ms and 0.6 s late at 10 s, but a timer source for each Delay cost the iPad's workers a quarter more CPU and the rule kept the present form; the process's wake-ups in every row; the default unchanged
  - `docs/decisions/75-seeded-walk.md`: The seeded scheduler's walk keeps the token nine times in ten: the seeded build's default is `randomWalk(keep: 0.9)` after a check on seeds 2001 to 4000 under a rule written first (`countReleasedAsParked` found in 373 seeds of 2000 against 2 under the walk at 0.5; 388 against 4 on the main session's seeds 4001 to 6000); the gate's seeds found again, all seven variants inside the 200-seed budget; the search counts hits and the hit count is a test by hand; `hazardRule` still in 24 to 33 seeds of 2000; the default `kajo` equal byte for byte
 
-Awaiting the owner: nothing that blocks. The seeded walk
+Awaiting the owner: nothing that blocks. The weekly run of 2026-12-07
+(df1a695, `~/kajo-weekly/2026-12-07/`) failed two gates on one test each.
+Neither is read for its cause, neither is briefed, and neither is in code
+the last modules changed: `test-release` on
+`aLookupNeverReadsASymbolBeforeItIsWhole` (its broken variant
+`internPublishBeforeFill` showed no lookup of an unfilled Symbol in that
+run: 0, against 1568 or more in the 198 other kept runs that print the
+count) and `tsan-load` on `fragmentationIsToldFromAFullHeap` (with
+relocation off the heap did not fall back: one stall of 16.9 s, 0
+fallbacks). Each is its first failure in the kept runs; a build agent
+that starts before they are read is told so. The seeded walk
 (`75-seeded-walk.md`, built 2026-12-03 under the owner's answer of the same
-day to decision 70's question 2 and verified 2026-12-04; the owner may
-reverse it: one line and one table of seeds) asks two things: does the walk
-at 0.9 stay the seeded build's default (recommended yes: three ranges of
-2000 seeds agree and `countReleasedAsParked` is back inside the gate's
-budget, at seed 4); is `hazardRule` given a scenario that reaches its fault
-more often (recommended not now: it is held at known seeds and the search
-names the day they move)? Built as recommended there: the gate's budget
+day to decision 70's question 2 and verified 2026-12-04) had its two
+questions answered as recommended on 2026-12-07 (appended there): the walk
+at 0.9 stays the seeded build's default; `hazardRule` gets no new scenario
+now. Built as recommended there: the gate's budget
 stays 200 seeds; the hit count is a test behind `KAJO_SEEDED_HITS`. Not met
 there: nothing of the bar; the walk at 0.9 finds three variants 5 to 18
 percent less often and `internNoSecondLookup` in 95 seeds of 100, all far
@@ -2186,14 +2193,12 @@ steps a second; the seeded build for iOS and Linux; `swift-test-load` took
 and not briefed: `youngDeletionBarrier` and `secondHandshake` give equal
 counts in a 200-seed search. The strict Delay timer
 (`74-strict-delay-timer.md`, built and measured 2026-12-03 on the owner's
-answer of the same day; the rule kept the present form) asks three things:
-does the present form stay the default (recommended yes, as the rule
-says); do the two source forms stay in the product as a configuration
-value that no program chooses (recommended yes, until a later timer module
-is measured against them in one binary); is one strict timer for the
-process, armed again for the earliest pending Delay, the next module
-(recommended not now: an idea row; the owner may want it sooner, a 10 s
-Delay is 0.6 s late)? Not met there: a Delay is as late as before; two of
+answer of the same day; the rule kept the present form) had its three
+questions answered as recommended on 2026-12-07 (appended there): the
+present form stays the default; the two source forms stay in the product
+as a configuration value that no program chooses; one strict timer for the
+process is not the next module (an idea row of `docs/PLAN.md`). Not met
+there: a Delay is as late as before; two of
 the six failed clauses (the Mac's idle energy) measure nothing a form can
 change; the iPad's cost is not explained and its energy's size is not
 established. Not verified: the source forms on Linux; whether `VMConfig`'s

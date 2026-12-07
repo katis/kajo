@@ -305,3 +305,16 @@ Fuzz: four targets, "libFuzzer build: ok", 0.76 to 3.0 million runs in
    needs a Delay on time, and its first part would be to measure what a
    Delay's worker CPU is made of. The owner may want it sooner for the
    long Delays (0.6 s late at 10 s).
+
+## The owner's answer, 2026-12-07
+
+The main session reported the module on 2026-12-04 and asked whether it
+takes the recommended options on the open questions of decisions 74 and
+75. The owner, on 2026-12-07: "Yes, as recommended".
+
+1. The present form (`now`) stays the default.
+2. The two source forms stay in the product as a configuration value that
+   no program chooses, until a later timer module is measured against
+   them in one binary.
+3. One strict timer for the process is not the next module. It stays a
+   row of `docs/PLAN.md` as an idea.
