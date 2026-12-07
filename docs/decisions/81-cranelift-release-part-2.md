@@ -133,3 +133,16 @@ is the iPad that does not show it.
    session again? Recommended: a build agent, with the main session
    verifying. Part 2 showed the main session can build a part in a day;
    it also showed that nobody then verifies the builder.
+
+## The owner's answers
+
+2026-12-07, after question 2 was explained: "go with recommended for all
+for now".
+
+1. Part 1's device rule is the bar for part 5: the C generator is not
+   removed until the rule reads "stands" on both devices after part 3.
+2. The Release module's part 3 is briefed next, before the tier's core
+   module.
+3. A read-only reviewer reads `lower/src/lib.rs` before part 3 builds on
+   it.
+4. A build agent builds part 3 and the main session verifies it.

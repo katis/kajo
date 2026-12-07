@@ -97,6 +97,11 @@ and the C generator is retired, at about 4 percent on the iPad and 11 on
 the iPhone behind clang at the same configuration, with `floats` slower
 than interpreted until the lowering changes. Questions 2 and 3 are open.
 
+2026-12-07, with decision 81's questions ("go with recommended for all for
+now"): question 2 as recommended, this record's rule is the bar for
+retiring the C generator. Question 3 is superseded by decision 81's answer
+2: the Release module's part 3 is briefed before the tier's core module.
+
 ## Corrected (decision 81, 2026-12-07)
 
 "`st:closures` is an iPhone result" is wrong. The Mac shows 1.39 to 1.51

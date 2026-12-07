@@ -2312,14 +2312,13 @@ rules). Read the record of an area before changing the area. Until
 
 Awaiting the owner: nothing that blocks. The Release module's part 2
 (`81-cranelift-release-part-2.md`, built 2026-12-07 by the main session at
-the owner's "you"; the core tier `failed=0` on 072d016) asks four things:
-is part 1's device rule the bar for removing the C generator (decision
-80's question 2; recommended yes, read again after part 3 with "stands"
-required); is part 3 (the slow paths and the size levers in the lowering)
-briefed next, before the tier's core module (recommended yes; decision
-80's question 3 recommended the core module, before the owner chose
-Cranelift for Release); does a read-only reviewer read `lower/src/lib.rs`
-first (recommended yes); who builds part 3 (recommended a build agent).
+the owner's "you"; the core tier `failed=0` on 072d016) had its four
+questions answered as recommended on 2026-12-07 (appended there): part
+1's device rule is the bar for removing the C generator, read again
+after part 3 with "stands" required; part 3 (the slow paths and the size
+levers in the lowering) is briefed next, before the tier's core module; a
+read-only reviewer reads `lower/src/lib.rs` first; a build agent builds
+part 3.
 Decided there by the main session, reversible: the lowering as a dynamic
 library loaded when asked (the brief said linked), the facts as text, the
 toolchain pinned to Rust 1.100.1, Cranelift's verifier on by default, the
@@ -2337,9 +2336,9 @@ measured 2026-12-07 by the main session on decision 79's answer 3) had its
 first question answered on 2026-12-07, against the recommendation (appended
 there): "go with cranelift for release", with the device rows known (by
 the rule written first the speed does not stand on the iPhone or the iPad).
-Open there: is that rule the bar for retiring the C generator (recommended
-yes); is the tier's core module briefed next, its model first (recommended
-yes). The Release module's part 2 is briefed since (`docs/modules/cranelift-release.md`:
+Its other two were answered with decision 81's (appended there): that
+rule is the bar for retiring the C generator; the tier's core module waits
+for the Release module's part 3. The Release module's part 2 is briefed since (`docs/modules/cranelift-release.md`:
 the lowering in the repository as a second producer, both gated); the owner
 on who builds it, against the recommendation of a build agent: "you" (the
 main session). It asked whether the Rust toolchain is pinned in the
