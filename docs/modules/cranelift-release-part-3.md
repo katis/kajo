@@ -674,3 +674,39 @@ rule chose none (step 1). The product module's text, printed by
 Also built in step 2: `scripts/lower-build.sh` makes the directory its log
 goes to (a fresh checkout has no `.build`; found building the device
 tree).
+
+### The Mac bar (c49a765, the product configuration)
+
+`~/kajo-scratch/cranelift-part-3/bar/mac-bar.txt` and `mac-bar-table.txt`:
+six arms (I, P, P again, C, K product `Kp`, K `--full` `Kf`), five
+launches each, the order rotated, 23:09 to 23:17, every kernel one
+checksum in every launch. P against itself: 0.987 to 1.023, so s = 0.020.
+
+| Kernel | I ms | P ms | C ms | Kp ms | Kf ms | Kp / P | Kf / C | Kp / I |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `arith` | 1828.7 | 192.4 | 189.1 | 219.4 | 216.6 | 1.140 | 1.145 | 0.120 |
+| `fib` | 1394.1 | 479.7 | 403.5 | 413.3 | 413.1 | 0.862 | 1.024 | 0.296 |
+| `sends` | 1688.5 | 960.8 | 899.6 | 945.2 | 942.3 | 0.984 | 1.047 | 0.560 |
+| `alloc` | 2895.4 | 2171.1 | 2117.5 | 2150.5 | 2147.5 | 0.991 | 1.014 | 0.743 |
+| `ivars` | 1812.6 | 413.5 | 414.2 | 440.3 | 445.3 | 1.065 | 1.075 | 0.243 |
+| `walk` | 3590.7 | 3395.2 | 3313.6 | 3381.5 | 3297.9 | 0.996 | 0.995 | 0.942 |
+| `storeheavy` | 2106.1 | 594.7 | 592.0 | 626.3 | 638.6 | 1.053 | 1.079 | 0.297 |
+| `closures` | 3144.1 | 1655.8 | 1502.0 | 1655.8 | 1649.1 | 1.000 | 1.098 | 0.527 |
+| `floats` | 1853.4 | 1537.1 | 1551.5 | 432.2 | 443.5 | 0.281 | 0.286 | 0.233 |
+| `st-sends` | 1410.8 | 303.0 | 296.3 | 297.6 | 298.0 | 0.982 | 1.006 | 0.211 |
+| `st-ivars` | 1816.4 | 409.3 | 407.7 | 442.9 | 438.8 | 1.082 | 1.076 | 0.244 |
+| `st-closures` | 3202.2 | 1291.6 | 1283.7 | 1398.2 | 1400.3 | 1.083 | 1.091 | 0.437 |
+| geometric mean | | | | | | **0.915** | **0.949** | |
+
+Against the bar: `floats` 0.233 of the interpreter (bar: not slower than
+it by more than s); `st-closures` 1.083 of P and 1.091 of C (bar: at most
+1.32); the geometric mean 0.915 of P and 0.949 of C (bar: at most 1.15);
+the kernels at or under 1.05 in part 2 (step 1's K over C: `fib` 1.023,
+`alloc` 1.004, `walk` 0.991) read 1.024, 1.014 and 0.995 (bar: at most
+1.07). Every item is met. Golden at 8 workers: right under every
+configuration (`step2-native-golden.txt`).
+
+The default producer: `kajo aot` without `--producer` writes, from the
+kernel image (product and `--full`) and from the `floats` kernel, the same
+files byte for byte as the starting commit's `kajo`
+(`~/kajo-scratch/cranelift-part-3/startbuild/c-identical.txt`).
