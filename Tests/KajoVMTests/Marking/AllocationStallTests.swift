@@ -263,6 +263,15 @@ private let fullHeapMiB = underThreadSanitizer ? 3 : 12
         }
     }
     let on = try headless(ringFiles(ringIters), young: "offload", heapMiB: 16, slowdown: 16, reloc: "on")
+    // On every run, pass or fail, from the values the expectations read
+    // (docs/decisions/76-weekly-1207-failures.md: under the sanitizer the
+    // ring runs 150 000 iterations and falls back once where 400 000 fall
+    // back five times; a passing run used to say nothing of how near it was).
+    func counts(_ r: StallRun) -> String {
+        "fallbacks=\(Int(r.n("fallbacks"))) stalls=\(Int(r.n("stalls"))) cycles=\(Int(r.n("cycles")))"
+            + " unjustified=\(Int(r.n("unjustifiedFallbacks")))"
+    }
+    print("stall-diag fragmentation iters=\(ringIters) off: \(counts(off)) on: \(counts(on))")
     #expect(on.checksum == ringReference, "\(on.failure ?? "") \(on.summary)")
     #expect(on.n("fallbacks") == 0 && on.n("unjustifiedFallbacks") == 0, "\(on.summary)")
     #expect(off.n("fallbacks") >= 1, "relocation off did not fall back: \(off.summary)")

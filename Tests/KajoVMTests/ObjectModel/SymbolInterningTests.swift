@@ -368,17 +368,32 @@ method UndefinedObject lookup: temps=0 prim=135
   push_nil
   return_top
 end
-; nil countFound: aString times: n -- how many lookups found a Symbol
-method UndefinedObject countFound:times: temps=2
+; nil countFound: aString arrivals: a index: i done: d ceiling: c -- marks
+; slot i of a (it has arrived), then looks aString up until slot 1 of d is
+; set (the insert is over). Answers how many lookups found a Symbol and
+; leaves the lookups it made in slot i of a. A reader that makes c lookups
+; with d still unset answers -1 - found: the hang's end, a failed check.
+method UndefinedObject countFound:arrivals:index:done:ceiling: temps=3
   push_int 0
-  store_temp 3
+  store_temp 5
   push_int 0
-  store_temp 2
-top:
-  push_temp 2
+  store_temp 6
   push_temp 1
+  push_temp 2
+  push_int 1
+  send at:put: 2
+  pop
+top:
+  push_temp 3
+  push_int 1
+  send at: 1
+  push_nil
+  identical
+  jump_if_false over
+  push_temp 6
+  push_temp 4
   lt
-  jump_if_false done
+  jump_if_false ceiling
   push_nil
   push_temp 0
   send lookup: 1
@@ -387,28 +402,106 @@ top:
   jump_if_false hit
   jump next
 hit:
+  push_temp 5
+  push_int 1
+  add
+  store_temp 5
+next:
+  push_temp 6
+  push_int 1
+  add
+  store_temp 6
+  jump top
+over:
+  push_temp 5
+  store_temp 7
+  jump out
+ceiling:
+  push_int 0
+  push_temp 5
+  sub
+  push_int 1
+  sub
+  store_temp 7
+out:
+  push_temp 1
+  push_temp 2
+  push_temp 6
+  send at:put: 2
+  pop
+  push_temp 7
+  return_top
+end
+; nil internAll: strings after: a thenMark: d -- spins until every slot of a
+; is marked (every reader has arrived), interns the strings, then sets slot
+; 1 of d (the insert is over)
+method UndefinedObject internAll:after:thenMark: temps=1
+again:
+  push_int 1
+  store_temp 3
+check:
+  push_temp 3
+  push_temp 1
+  size
+  gt
+  jump_if_true go
+  push_temp 1
+  push_temp 3
+  send at: 1
+  push_nil
+  identical
+  jump_if_true again
   push_temp 3
   push_int 1
   add
   store_temp 3
-next:
+  jump check
+go:
+  push_nil
+  push_temp 0
+  send internAll: 1
   push_temp 2
   push_int 1
-  add
-  store_temp 2
-  jump top
-done:
-  push_temp 3
+  push_int 1
+  send at:put: 2
+  pop
   return_top
 end
 """
+
+/// What the six readers of one round read.
+private struct LookupRound {
+    /// Lookups of six NUL bytes that answered a Symbol.
+    let found: Int64
+    /// Lookups the readers made, all of them across the insert.
+    let lookups: Int64
+    /// Readers that reached their ceiling with the insert not over.
+    let atCeiling: Int
+}
+
+private func environmentInt(_ name: String) -> Int64? {
+    guard let v = getenv(name) else { return nil }
+    return Int64(String(cString: v))
+}
 
 /// Rule 2: a lookup never reads a Symbol that is not whole. Readers look up
 /// six NUL bytes, which no Symbol has, in the bucket where a seventh
 /// Process inserts six other bytes. In the broken variant the insert stores
 /// the Symbol before filling it and waits 20 ms between: a lock-free lookup
 /// compares the zero fill and answers a Symbol for bytes nobody interned.
-private func lookupsDuringAnInsert(publishBeforeFill: Bool) throws -> Int64 {
+///
+/// The order is the test's (docs/decisions/76-weekly-1207-failures.md: the
+/// readers used to make a fixed 300 000 lookups, 12 ms in a release build,
+/// of which the test slept 5 before it spawned the inserter; a late
+/// inserter found no reader looking). Each reader marks its arrival and
+/// looks up until the inserter says its insert is over; the inserter waits
+/// for every reader's mark first. So every reader's loop begins before the
+/// insert and ends after it, whatever the build's speed and the load.
+/// `KAJO_INTERN_LOOKUP_DELAY_US`, by hand: a sleep before the inserter is
+/// spawned, the condition under which the old helper read 0 (200 000: 10
+/// rounds of 10). `KAJO_INTERN_LOOKUP_CEILING`, by hand: the readers'
+/// ceiling (1000 must fail the test with the ceiling's message).
+private func lookupsDuringAnInsert(publishBeforeFill: Bool) throws -> LookupRound {
     let rt = try Runtime(lookupCountSrc, background: 7, heapBlocks: 4096, configure: { c in
         c.testSwitches.internPublishBeforeFill = publishBeforeFill
         c.testSwitches.internPauseUs = 20_000
@@ -419,24 +512,63 @@ private func lookupsDuringAnInsert(publishBeforeFill: Bool) throws -> Int64 {
     while bucket(Array(String(format: "q%05d", i).utf8)) != bucket(zeros) { i += 1 }
     let name = String(format: "q%05d", i)
     let z = rt.vm.newString(String(decoding: zeros, as: UTF8.self))
-    let readers = (0..<6).map { _ in rt.spawn("countFound:times:", [z, int(underThreadSanitizer ? 50_000 : 300_000)]) }
-    usleep(5_000)
-    let inserter = rt.spawn("internAll:", [rt.vm.newStringArray([name])])
-    rt.waitAllTerminated(600)
-    let found = readers.map { rt.result($0) }.reduce(0, +)
-    for p in readers + [inserter] { rt.vm.release(p) }
+    let readerCount = 6
+    let arrivals = rt.vm.newArray(readerCount)
+    let done = rt.vm.newArray(1)
+    // A hang's end, not a size, and under the wait's 600 s in each build: a
+    // lookup takes 40 ns in a release build (16 s for the ceiling) and 30
+    // microseconds in a checked one (30 s), where a round needs about a
+    // hundred lookups a reader.
+    let ceiling = environmentInt("KAJO_INTERN_LOOKUP_CEILING") ?? (checkedBuild || underThreadSanitizer ? 1_000_000 : 400_000_000)
+    let readers = (0..<readerCount).map { r in
+        rt.spawn("countFound:arrivals:index:done:ceiling:", [z, arrivals, int(Int64(r + 1)), done, int(ceiling)])
+    }
+    if let delay = environmentInt("KAJO_INTERN_LOOKUP_DELAY_US"), delay > 0 { usleep(UInt32(truncatingIfNeeded: delay)) }
+    let inserter = rt.spawn("internAll:after:thenMark:", [rt.vm.newStringArray([name]), arrivals, done])
+    // A wait that ran out, or a reader with no answer, is a failed check
+    // already recorded: nothing is summed from it.
+    let ended = rt.waitAllTerminated(600)
+    let answers = ended ? readers.map { rt.result($0) } : []
+    if !ended || answers.contains(Int64.min) {
+        rt.stop(verifyHeap: false)
+        return LookupRound(found: 0, lookups: 0, atCeiling: readerCount)
+    }
+    let lookups = rt.vm.inspect { om in (0..<readerCount).map { om.load(arrivals, $0).smallIntegerValue } }.reduce(0, +)
+    let atCeiling = answers.filter { $0 < 0 }.count
+    let found = answers.map { $0 < 0 ? -1 - $0 : $0 }.reduce(0, +)
+    if atCeiling > 0 {
+        Issue.record("\(atCeiling) of \(readerCount) readers made \(ceiling) lookups and the insert was not over (publishBeforeFill \(publishBeforeFill))")
+    }
+    for p in readers + [inserter, arrivals, done] { rt.vm.release(p) }
     rt.stop(verifyHeap: !publishBeforeFill)
-    return found
+    return LookupRound(found: found, lookups: lookups, atCeiling: atCeiling)
 }
 
 @Test func aLookupNeverReadsASymbolBeforeItIsWhole() throws {
-    #expect(try lookupsDuringAnInsert(publishBeforeFill: false) == 0)
+    let whole = try lookupsDuringAnInsert(publishBeforeFill: false)
+    #expect(whole.found == 0)
+    #expect(whole.lookups > 0, "no reader looked across the insert")
+    print("intern-lookup variant=whole found=\(whole.found) lookups=\(whole.lookups) atCeiling=\(whole.atCeiling)")
     // The broken variant is a data race by construction (bytes written
     // while readers compare them): skipped under the sanitizer only.
     if !underThreadSanitizer {
-        let found = try lookupsDuringAnInsert(publishBeforeFill: true)
-        #expect(found > 0)
-        print("broken variant internPublishBeforeFill: \(found) lookups of six NUL bytes answered a Symbol")
+        let broken = try lookupsDuringAnInsert(publishBeforeFill: true)
+        #expect(broken.found > 0)
+        print("broken variant internPublishBeforeFill: \(broken.found) lookups of six NUL bytes answered a Symbol"
+              + " (of \(broken.lookups) across the insert)")
+    }
+}
+
+/// By hand (`KAJO_INTERN_LOOKUP_ROUNDS=<n>`, with `KAJO_INTERN_LOOKUP_DELAY_US`):
+/// the broken variant n times, a line a round. The evidence of the order's
+/// fix: found is above 0 at every delay.
+@Test(.enabled(if: environmentInt("KAJO_INTERN_LOOKUP_ROUNDS") != nil))
+func theBrokenInsertIsSeenWhateverTheDelayByHand() throws {
+    for round in 1...Int(environmentInt("KAJO_INTERN_LOOKUP_ROUNDS") ?? 1) {
+        let r = try lookupsDuringAnInsert(publishBeforeFill: true)
+        print("intern-lookup round=\(round) delay_us=\(environmentInt("KAJO_INTERN_LOOKUP_DELAY_US") ?? 0) found=\(r.found)"
+              + " lookups=\(r.lookups) atCeiling=\(r.atCeiling)")
+        #expect(r.found > 0 && r.atCeiling == 0)
     }
 }
 
