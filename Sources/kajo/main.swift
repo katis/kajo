@@ -87,6 +87,8 @@ by KAJO_LOWER_LIB or under .build/lower/release) and no C: link it into a
 dylib or a static library as the C files' objects are. The subset rule
 applies; the other levers are the C generator's. --target names what the
 object is for (this machine by default; arm64-apple-ios18.0 for a device).
+Cranelift's own verifier checks every function it is given (--no-lower-verify
+turns it off).
 A method whose bytecodes changed since runs interpreted.
 
 seal: loads an image (every loader check), marks it a release image and
@@ -306,7 +308,7 @@ func loadNative(_ path: String) -> NativeModule {
 func runAOT(_ args: [String]) {
     var out: String? = nil
     var paths: [String] = []
-    let options: AOTOptions
+    var options: AOTOptions
     let rest: [String]
     switch AOTOptions.parse(args) {
     case .success(let (o, r)):
@@ -319,6 +321,7 @@ func runAOT(_ args: [String]) {
     // lowering, --target <triple> (this machine's by default).
     var producer = NativeProducer.c
     var triple = AOTLowering.hostTriple
+    var lowerVerify = true
     var i = 0
     while i < rest.count {
         if rest[i] == "-o" {
@@ -333,6 +336,8 @@ func runAOT(_ args: [String]) {
             i += 1
             guard i < rest.count else { fail(usage) }
             triple = rest[i]
+        } else if rest[i] == "--no-lower-verify" {
+            lowerVerify = false
         } else if rest[i].hasPrefix("-") {
             fail("unknown option \(rest[i])\n\(usage)")
         } else {
@@ -341,6 +346,7 @@ func runAOT(_ args: [String]) {
         i += 1
     }
     guard let dir = out, !paths.isEmpty else { fail(usage) }
+    options.lowerVerify = lowerVerify
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
     for p in paths {

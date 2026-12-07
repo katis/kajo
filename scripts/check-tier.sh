@@ -20,7 +20,9 @@
 #   core       Sources/KajoVM/{ObjectMemory,Interpreter,Loader,Workers,Processes,
 #              Nursery,Marking,Relocation,YoungCollection,ObjectModel,Native,
 #              Platform}/ (Platform since foundations: the core's OS calls),
-#              Sources/KajoAOT/ (AOT 1: the native engine and its generator);
+#              Sources/KajoAOT/ (AOT 1: the native engine and its generator),
+#              lower/ (the Release module's part 2: the lowering, the second
+#              producer of native code, a Rust crate);
 #              every gate but plain swift-test (gate speed: the owner's
 #              decision of 2026-11-13, the Swift tier and the weekly keep it)
 #              and plain tsan (check time, 2026-11-25: one sanitizer gate a
@@ -65,6 +67,7 @@ classify() {
   case $1 in
     Sources/KajoVM/(ObjectMemory|Interpreter|Loader|Workers|Processes|Nursery|Marking|Relocation|YoungCollection|ObjectModel|Native|Platform)/*) print core ;;
     Sources/KajoAOT/*) print core ;;
+    lower/*) print core ;;
     kernel/*|tools/*|types/*|apps/Shared/smalltalk/*) print smalltalk ;;
     # Tests' Markdown files are fixtures read byte for byte (the perf
     # report's, the app project's): before *.md (the review fixes, part 2).
@@ -93,6 +96,9 @@ script_owes() {
     scripts/check-hot-path-arc.sh) print arc-check ;;
     scripts/golden.sh) print golden ;;
     scripts/native-check.sh) print native-golden native-kernel-test native-cc ;;
+    # The lowering's build (the Release module's part 2): what it builds is
+    # what the three native gates' lowered configurations run.
+    scripts/lower-build.sh) print native-golden native-kernel-test native-cc ;;
     scripts/seeded.sh) print seeded ;;
     scripts/(ab.sh|ab-table.py)) print ab ;;
     # shell-matrix.sh and shell-report.py also run in the device rows; the

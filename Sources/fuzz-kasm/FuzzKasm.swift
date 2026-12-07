@@ -11,7 +11,24 @@ func generateAll(_ image: Image) {
     // AOT 2: the default is the product's subset, which may leave every
     // method of a small image to the interpreter (excluded, not declined).
     precondition(o.methods + o.declined.count + o.excluded == image.nativeMethodInfos().count)
+    // The Release module's part 2 (docs/modules/cranelift-release.md): the
+    // second producer over the same image, when its library is built
+    // (scripts/lower-build.sh): every method lowered or declined, never a
+    // refusal of what the loader took and never a trap.
+    guard let library = fuzzLowering else { return }
+    let infos = image.nativeMethodInfos()
+    var all = AOTOptions()
+    all.subset = nil
+    switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, options: all,
+                              to: fuzzLoweredObject, library: library) {
+    case .success(let r): precondition(r.methods + r.declined == infos.count)
+    case .failure(let e): fatalError("the lowering refused a loaded image: \(e)")
+    }
 }
+
+/// The lowering's library, when there is one, and the file its object goes to.
+let fuzzLowering = fuzzAOT ? AOTLowering.libraryPath() : nil
+let fuzzLoweredObject = "/tmp/kajo-fuzz-lowered-\(getpid()).o"
 
 /// libFuzzer target for the kasm loader (`just fuzz kasm <seconds>`). Built
 /// with `-sanitize=fuzzer -DKAJO_LIBFUZZER`, libFuzzer supplies main and

@@ -86,6 +86,9 @@ symbols() { for m in KajoDev KajoAppDevelopment KajoCompiler KajoShellCore KajoA
 strs() {
   for s in _kajo-dev._tcp kajo-pairing-token; do print -n "$s=$(strings -a $1 | grep -c -- $s) "; done
   print -n "DNSServiceRegister=$(nm -u $1 2>/dev/null | grep -c _DNSServiceRegister) "
+  # The Release module's part 2 (docs/modules/cranelift-release.md): no app
+  # holds anything of the lowering (lower/, a tool's library).
+  print -n "lowering=$(strings -a $1 | grep -c -i -e kajo_lower -e cranelift) "
 }
 plistkeys() { plutil -p $1 | grep -cE "NSBonjourServices|NSLocalNetworkUsageDescription" }
 # Types 2 (docs/modules/types-2.md): the type checker's classes and the
@@ -107,10 +110,10 @@ check() {
   local bytes=$(stat -f %z $bin) imgbytes=$(stat -f %z $img)
   print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}plist_keys=$pk image_refuses_to_serve=$rf"
   if [[ $want == release ]]; then
-    [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
+    [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
       || { print "$tag: FAILED the release checks"; fail=1; }
   else
-    [[ $sy != *"KajoDev=0 "* && $sy != *"KajoAppDevelopment=0 "* && $sy == *"KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $st != *"DNSServiceRegister=0 "* && $ty != *"checker_classes=0 "* && $ty != *"signature_text=0 "* && $pk == 2 && $rf == 0 ]] \
+    [[ $sy != *"KajoDev=0 "* && $sy != *"KajoAppDevelopment=0 "* && $sy == *"KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $st != *"DNSServiceRegister=0 "* && $st == *"lowering=0 "* && $ty != *"checker_classes=0 "* && $ty != *"signature_text=0 "* && $pk == 2 && $rf == 0 ]] \
       || { print "$tag: FAILED the debug checks"; fail=1; }
   fi
 }

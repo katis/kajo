@@ -65,6 +65,8 @@ rm -rf $scratch
 expect core - Sources/KajoVM/Interpreter/Interpreter.swift
 expect core - Sources/KajoVM/Native/NativeInterface.swift
 expect core - Sources/KajoAOT/Generator.swift docs/modules/aot.md
+expect core - lower/src/lib.rs
+expect core - lower/Cargo.lock docs/modules/cranelift-release.md
 expect core - Sources/KajoVM/Loader/Image.swift Sources/KajoDev/Client.swift kernel/Object.class.st
 expect core - Sources/KajoVM/Platform/Locks.swift
 for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Relocation YoungCollection ObjectModel Native Platform; do
@@ -108,6 +110,7 @@ sw="clean-build swift-test tsan-load kernel-test linux apps new-check"
 check_gates "$sw arc-check" scripts/check-hot-path-arc.sh
 check_gates "$sw golden" scripts/golden.sh
 check_gates "$sw native-golden native-kernel-test native-cc" scripts/native-check.sh
+check_gates "$sw native-golden native-kernel-test native-cc" scripts/lower-build.sh
 check_gates "check-tier-test $sw seeded" scripts/seeded.sh
 check_gates "$sw ab" scripts/ab.sh
 check_gates "$sw ab" scripts/ab-table.py
@@ -244,13 +247,20 @@ esac
 exit 0
 STANDIN
 chmod +x $sd/docker
-STANDIN_RUNS=$sd/runs1 PATH=$sd:$PATH KAJO_LINUX_OUT=$sd/out KAJO_TEST_SIZE=full gtimeout 60 $root/scripts/linux.sh golden > $sd/out1.txt 2>&1
+STANDIN_RUNS=$sd/runs1 PATH=$sd:$PATH KAJO_LOWER_BUILD=true KAJO_LINUX_OUT=$sd/out KAJO_TEST_SIZE=full gtimeout 60 $root/scripts/linux.sh golden > $sd/out1.txt 2>&1
 n=$((n + 1)); grep -q -- '-e KAJO_TEST_SIZE=full ' $sd/runs1 2>/dev/null \
   || { print "FAIL: KAJO_TEST_SIZE=full did not reach the container: $(cat $sd/runs1 2>/dev/null)"; fail=1 }
-STANDIN_RUNS=$sd/runs2 PATH=$sd:$PATH KAJO_LINUX_OUT=$sd/out KAJO_TEST_SIZE= KAJO_LINUX_DROP_LOOPS= FOO_NOT_PASSED=1 gtimeout 60 $root/scripts/linux.sh golden > $sd/out2.txt 2>&1
+STANDIN_RUNS=$sd/runs2 PATH=$sd:$PATH KAJO_LOWER_BUILD=true KAJO_LINUX_OUT=$sd/out KAJO_TEST_SIZE= KAJO_LINUX_DROP_LOOPS= FOO_NOT_PASSED=1 gtimeout 60 $root/scripts/linux.sh golden > $sd/out2.txt 2>&1
 n=$((n + 1)); [[ -s $sd/runs2 ]] && ! grep -q -- ' -e ' $sd/runs2 \
   || { print "FAIL: the container got an environment the caller did not set: $(cat $sd/runs2 2>/dev/null)"; fail=1 }
-STANDIN_RUNS=$sd/runs3 PATH=$sd:$PATH KAJO_LINUX_OUT=$sd/out KAJO_LINUX_DROP_LOOPS=3 gtimeout 60 $root/scripts/linux.sh vm-tests-load > $sd/out3.txt 2>&1
+STANDIN_RUNS=$sd/runs3 PATH=$sd:$PATH KAJO_LOWER_BUILD=true KAJO_LINUX_OUT=$sd/out KAJO_LINUX_DROP_LOOPS=3 gtimeout 60 $root/scripts/linux.sh vm-tests-load > $sd/out3.txt 2>&1
+# The Release module's part 2: a lowering that does not build for Linux
+# fails the gate with a line before any container starts.
+STANDIN_RUNS=$sd/runs4 PATH=$sd:$PATH KAJO_LOWER_BUILD=false KAJO_LINUX_OUT=$sd/out gtimeout 60 $root/scripts/linux.sh golden > $sd/out4.txt 2>&1; lrc=$?
+n=$((n + 1)); [[ $lrc == 1 && ! -s $sd/runs4 ]] && grep -q "linux: FAILED the lowering's library was not built for Linux" $sd/out4.txt \
+  || { print "FAIL: the linux gate with no lowering answered rc=$lrc: $(cat $sd/out4.txt)"; fail=1 }
+n=$((n + 1)); grep -q 'export KAJO_LOWER_LIB=\$L/libkajo_lower.so' $root/scripts/linux-inside.sh && grep -q 'kajo aot --producer cranelift' $root/scripts/linux-inside.sh \
+  || { print "FAIL: scripts/linux-inside.sh does not run kernels under the lowering"; fail=1 }
 n=$((n + 1)); grep -q -- '-e KAJO_LINUX_DROP_LOOPS=3 ' $sd/runs3 2>/dev/null \
   || { print "FAIL: KAJO_LINUX_DROP_LOOPS did not reach the container: $(cat $sd/runs3 2>/dev/null)"; fail=1 }
 rm -rf $sd

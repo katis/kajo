@@ -28,7 +28,9 @@ case ${1:-host} in
     print "lower-build: $(cargo --version | cut -d' ' -f1-2) $lib $(stat -f %z $lib 2>/dev/null || stat -c %s $lib) bytes in $(( SECONDS - t0 ))s" ;;
   linux)
     cargo build --release --locked --target-dir $out > $out.log 2>&1 || { tail -20 $out.log; print "lower-build: FAILED ($out.log)"; exit 1 }
-    cargo build --release --locked --lib --target aarch64-unknown-linux-gnu --target-dir $out > $out-linux.log 2>&1 \
+    # Only the static library: the dynamic one would need a linker for
+    # Linux here; scripts/linux-inside.sh links it in the container.
+    cargo rustc --release --locked --lib --crate-type staticlib --target aarch64-unknown-linux-gnu --target-dir $out > $out-linux.log 2>&1 \
       || { tail -20 $out-linux.log; print "lower-build: FAILED linux ($out-linux.log)"; exit 1 }
     print "lower-build: linux $out/aarch64-unknown-linux-gnu/release/libkajo_lower.a in $(( SECONDS - t0 ))s" ;;
   test)

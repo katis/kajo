@@ -1680,3 +1680,54 @@ pub unsafe extern "C" fn kajo_lower_object(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The lowering itself is tested from Swift, where an image's facts and
+    // a VM to run the code are (Tests/KajoVMTests/Native/LoweringTests.swift,
+    // the random programs, scripts/native-check.sh). Here: what the reader
+    // refuses and how the slow paths' word is packed.
+
+    #[test]
+    fn facts_of_another_version_are_refused() {
+        assert!(read_facts("kajo-facts 2\n").err().unwrap().contains("version 2"));
+        assert!(read_facts("const A 1\n").err().unwrap().contains("version line"));
+        assert!(read_facts("").err().unwrap().contains("version line"));
+    }
+
+    #[test]
+    fn a_method_without_its_end_is_refused() {
+        let text = "kajo-facts 1\nmethod 0 0 0 1 0 0 0 4 1 2 0 0 m\nlits\n";
+        assert!(read_facts(text).err().unwrap().contains("truncated"));
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_is_refused() {
+        assert!(read_facts("kajo-facts 1\nins x\n").err().unwrap().contains("does not parse"));
+        assert!(read_facts("kajo-facts 1\nconst A\n").err().unwrap().contains("does not parse"));
+        assert!(read_facts("kajo-facts 1\nnonsense\n").err().unwrap().contains("does not parse"));
+    }
+
+    #[test]
+    fn facts_without_a_layout_constant_are_refused() {
+        assert!(read_facts("kajo-facts 1\nconst MAGIC 1\n").err().unwrap().contains("no constant"));
+    }
+
+    #[test]
+    fn the_packed_word_keeps_its_four_fields() {
+        let w = wpack(0xab_cdef, 4096, 4095, 0x1fff) as u64;
+        assert_eq!(w & 0xff_ffff, 0xab_cdef);
+        assert_eq!((w >> 24) & 0x1fff, 4096);
+        assert_eq!((w >> 37) & 0x1fff, 4095);
+        assert_eq!(w >> 50, 0x1fff);
+    }
+
+    #[test]
+    fn a_target_that_is_not_arm64_is_refused() {
+        assert!(target("x86_64-apple-darwin", 0).err().unwrap().contains("arm64"));
+        assert!(target("aarch64-apple-darwin", LOWER_VERIFY).is_ok());
+        assert!(target("arm64-apple-ios18.0", 0).is_ok());
+    }
+}

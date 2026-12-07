@@ -18,6 +18,18 @@
 # and in AOT 1's full one (`kajo aot --full`, -O2). NATIVE_CONFIGS=product
 # or NATIVE_CONFIGS=full runs one.
 #
+# Since the Release module's part 2 (docs/modules/cranelift-release.md) each
+# mode also runs for the second producer, the lowering (`kajo aot --producer
+# cranelift`, lower/, built here by scripts/lower-build.sh): `lowered` with
+# every method and `lowered-subset` with the product's subset. Its object is
+# linked by the compiler driver; no C is compiled. `golden` holds the oracle
+# the C producer is until part 5: for every kernel the lowering's module
+# makes the native sends the C producer's makes in the same configuration,
+# and at 8 workers its checksum and send count are the interpreter's. `cc`
+# for the lowering is an object for macOS arm64 and one for iOS arm64 that
+# the linker takes, exporting the descriptor, with Cranelift's verifier on
+# (the lowering's default).
+#
 # Work goes to a temporary directory, removed at the end. Exit 1 on any
 # failure.
 set -uo pipefail
@@ -25,6 +37,8 @@ cd "$(dirname "$0")/.."
 what=${1:?golden|kernel-test|cc}
 swift build -c release --product kajo >/dev/null || exit 2
 kajo=$(swift build -c release --product kajo --show-bin-path)/kajo
+scripts/lower-build.sh || exit 2
+export KAJO_LOWER_LIB=$PWD/.build/lower/release/libkajo_lower.dylib
 tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
 k=Tests/KajoVMTests/Fixtures/kernels
@@ -32,11 +46,13 @@ fail=0
 
 # The configuration being checked: its generator options and C flag.
 PRODUCT_CFLAGS=-O2
-aotflags=() cflags=-O2
+aotflags=() cflags=-O2 producer=c every=0
+typeset -A nsends
 # module <dir> <inputs...>: generate into <dir> and compile <dir>/m.dylib.
 module() {
   local d=$1; shift
   $kajo aot $aotflags "$@" -o $d > $d.gen.txt || return 1
+  if [[ $producer == cranelift ]]; then clang -shared -o $d/m.dylib $d/kajo_native.o; return; fi
   (cd $d && ls kajo_native_*.c | xargs -P 8 -I{} clang $cflags -fPIC -c {} -o {}.o && clang -shared -o m.dylib *.o) || return 1
 }
 field() { print -- "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1 }
@@ -47,16 +63,19 @@ field() { print -- "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1 }
 # boundok <run line> <generation output>
 boundok() {
   local b=$(field "$1" nativeBound) n=$(field "$1" nativeMethods) g=$(field "$1" nativeGenerated) x=$(field "$(cat $2)" excluded)
-  if [[ $config == full ]]; then [[ -n $b && $b == $n ]]; else [[ -n $b && $b -ge $g && $(( n - b )) -le ${x:-0} ]]; fi
+  if (( every )); then [[ -n $b && $b == $n ]]; else [[ -n $b && $b -ge $g && $(( n - b )) -le ${x:-0} ]]; fi
 }
 
-for config in ${=NATIVE_CONFIGS:-product full}; do
+for config in ${=NATIVE_CONFIGS:-product full lowered-subset lowered}; do
 case $config in
-product) aotflags=() cflags=$PRODUCT_CFLAGS ;;
-full) aotflags=(--full) cflags=-O2 ;;
-*) print "native-check: NATIVE_CONFIGS takes product and full"; exit 2 ;;
+product) aotflags=() cflags=$PRODUCT_CFLAGS producer=c every=0 against= ;;
+full) aotflags=(--full) cflags=-O2 producer=c every=1 against= ;;
+lowered-subset) aotflags=(--producer cranelift) cflags=- producer=cranelift every=0 against=product ;;
+lowered) aotflags=(--producer cranelift --full) cflags=- producer=cranelift every=1 against=full ;;
+*) print "native-check: NATIVE_CONFIGS takes product, full, lowered-subset and lowered"; exit 2 ;;
 esac
-print "configuration $config: kajo aot ${aotflags[*]:-(defaults)}, clang $cflags"
+if [[ $producer == cranelift ]]; then print "configuration $config: kajo aot ${aotflags[*]}, the linker only"
+else print "configuration $config: kajo aot ${aotflags[*]:-(defaults)}, clang $cflags"; fi
 rm -rf $tmp; mkdir -p $tmp
 case $what in
 golden)
@@ -65,8 +84,22 @@ golden)
     module $tmp/$name $k/prelude.kasm $k/lib.kasm $k/$name.kasm || { print "$name FAIL generate or compile"; fail=1; continue; }
     a=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 1)
     b=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 1 --native $tmp/$name/m.dylib)
-    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $(field $b nativeSends) != 0 ]] && boundok "$b" $tmp/$name.gen.txt; then
-      printf '%-10s ok   %s  sends %s  interpreter %8s ms  native %8s ms\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms)
+    nsends[${config}/${name}]=$(field $b nativeSends)
+    oracle=1 note=
+    if [[ -n $against && -n ${nsends[${against}/${name}]:-} ]]; then
+      [[ ${nsends[${against}/${name}]} == ${nsends[${config}/${name}]} ]] || oracle=0
+      note="  native sends as $against's"
+    fi
+    if [[ $config == lowered ]]; then
+      a8=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 8)
+      b8=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 8 --native $tmp/$name/m.dylib)
+      [[ -n $(field $a8 checksum) && $(field $a8 checksum) == $(field $b8 checksum) && $(field $a8 sends) == $(field $b8 sends) ]] || oracle=0
+      note="$note  8 workers as interpreted"
+    fi
+    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $(field $b nativeSends) != 0 && $oracle == 1 ]] && boundok "$b" $tmp/$name.gen.txt; then
+      printf '%-10s ok   %s  sends %s  interpreter %8s ms  native %8s ms%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) "$note"
+    elif [[ $oracle == 0 ]]; then
+      printf '%-10s FAIL the oracle: native sends %s against %s of %s; 8 workers checksum %s against %s\n' $name "${nsends[${config}/${name}]}" "${nsends[${against}/${name}]:-}" "$against" "$(field ${b8:-x} checksum)" "$(field ${a8:-x} checksum)"; fail=1
     else
       printf '%-10s FAIL checksum %s want %s, sends %s against %s, bound %s of %s\n' $name "$(field $b checksum)" $want "$(field $b sends)" "$(field $a sends)" "$(field $b nativeBound)" "$(field $b nativeMethods)"; fail=1
     fi
@@ -77,8 +110,16 @@ golden)
     module $tmp/st-$name $tmp/$name.img || { print "st-$name FAIL generate or compile"; fail=1; continue; }
     a=$($kajo run $tmp/$name.img --workers 1)
     b=$($kajo run $tmp/$name.img --workers 1 --native $tmp/st-$name/m.dylib)
-    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) ]] && boundok "$b" $tmp/st-$name.gen.txt; then
-      printf 'st-%-7s ok   %s  sends %s  interpreter %8s ms  native %8s ms\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms)
+    nsends[${config}/st-${name}]=$(field $b nativeSends)
+    oracle=1 note=
+    if [[ -n $against && -n ${nsends[${against}/st-${name}]:-} ]]; then
+      [[ ${nsends[${against}/st-${name}]} == ${nsends[${config}/st-${name}]} ]] || oracle=0
+      note="  native sends as $against's"
+    fi
+    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $oracle == 1 ]] && boundok "$b" $tmp/st-$name.gen.txt; then
+      printf 'st-%-7s ok   %s  sends %s  interpreter %8s ms  native %8s ms%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) "$note"
+    elif [[ $oracle == 0 ]]; then
+      printf 'st-%-7s FAIL the oracle: native sends %s against %s of %s\n' $name "${nsends[${config}/st-${name}]}" "${nsends[${against}/st-${name}]:-}" "$against"; fail=1
     else
       printf 'st-%-7s FAIL checksum %s want %s, sends %s against %s\n' $name "$(field $b checksum)" $want "$(field $b sends)" "$(field $a sends)"; fail=1
     fi
@@ -93,13 +134,25 @@ kernel-test)
     n=$(sed -n 's/.*"nativeMethods":"\([0-9]*\)".*/\1/p' $tmp/$img.err); bound=$(sed -n 's/.*"nativeBound":"\([0-9]*\)".*/\1/p' $tmp/$img.err)
     declined=$(sed -n 's/.*"nativeDeclined":"\([0-9]*\)".*/\1/p' $tmp/$img.err)
     gen=$(sed -n 's/.*"nativeGenerated":"\([0-9]*\)".*/\1/p' $tmp/$img.err); x=$(field "$(cat $tmp/$img.gen.txt)" excluded)
-    if [[ $config == full ]]; then okb=$(( n == bound )); else okb=$(( bound >= gen && n - bound <= ${x:-0} )); fi
+    if (( every )); then okb=$(( n == bound )); else okb=$(( bound >= gen && n - bound <= ${x:-0} )); fi
     if (( rc == 0 && okb )) && [[ -n $n && $declined == 0 ]]; then
       print "$img ok: every test passed, $bound of $n methods bound ($gen generated, ${x:-0} left to the interpreter by the subset), $declined declined"
     else print "$img FAIL: rc $rc, bound $bound of $n, generated $gen, excluded ${x:-0}, declined $declined"; fail=1; fi
   done ;;
 cc)
   $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
+  if [[ $producer == cranelift ]]; then
+    # The lowering: an object a target's linker takes, the descriptor exported.
+    for target in mac ios; do
+      triple=aarch64-apple-darwin cc=(clang); [[ $target == ios ]] && triple=arm64-apple-ios18.0 cc=(xcrun --sdk iphoneos clang -target arm64-apple-ios18.0)
+      if $kajo aot $aotflags --target $triple $tmp/kernel.img -o $tmp/$target > $tmp/$target.gen.txt 2> $tmp/$target.err \
+         && $cc -shared -o $tmp/$target/m.dylib $tmp/$target/kajo_native.o 2>> $tmp/$target.err \
+         && nm -gU $tmp/$target/m.dylib | grep -q ' _kajo_native_module$' && [[ $(field "$(cat $tmp/$target.gen.txt)" declined) == 0 ]]; then
+        print "$target ok: 1 object for $triple, linked, the descriptor exported, $(field "$(cat $tmp/$target.gen.txt)" methods) methods, $(wc -c < $tmp/$target/kajo_native.o | tr -d ' ') object bytes"
+      else print "$target FAIL: no linked module for $triple"; head -5 $tmp/$target.err; fail=1; fi
+    done
+    continue
+  fi
   $kajo aot $aotflags $tmp/kernel.img -o $tmp/c || exit 2
   for target in mac ios; do
     cc=(clang); [[ $target == ios ]] && cc=(xcrun --sdk iphoneos clang -target arm64-apple-ios18.0)

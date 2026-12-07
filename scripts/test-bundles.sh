@@ -39,6 +39,10 @@ shards=("vm:--filter KajoVMTests --skip randomPrograms" "random:--filter randomP
         "resume:--filter randomProgramsResume" "compiler:--filter KajoCompilerTests --skip $tools")
 later=("tools:--filter $tools")
 t0=$(date +%s)
+# The Release module's part 2 (docs/modules/cranelift-release.md): the
+# lowering's library, which the lowering's tests and the random programs
+# under it load. Not under a stand-in swift (scripts/check-tier-test.sh).
+[[ -n ${KAJO_SWIFT:-} ]] || ${0:A:h}/lower-build.sh || exit 1
 ${=KAJO_SWIFT:-swift} build --build-tests "$@"
 rc=$?
 print "test-bundles: build rc=$rc $(( $(date +%s) - t0 ))s"

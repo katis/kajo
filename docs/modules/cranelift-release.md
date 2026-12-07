@@ -308,3 +308,161 @@ and 1.04 (iPad) to 1.11 (iPhone) of clang's time over twelve kernels, but
 slower than the interpreter on `floats` on both and 1.34 of clang's on
 `st:closures` on the iPhone. The Linux trial worked. The later parts wait
 for the owner's answer to that record's first question.
+
+## Part 2 as built (2026-12-07, the main session)
+
+Starting commit 75fb9cb. Rust 1.100.1 (pinned), Cranelift 0.138.1,
+swift.org 6.4.2, Apple clang 21.0.0. Work files in
+`~/kajo-scratch/cranelift-release/`.
+
+### Step 1: the five starting positions
+
+| Position | Measured | Held? |
+|---|---|---|
+| A linker setting with a path relative to the package links `kajo` | links from the package root and from another directory with `--package-path` (`step1/a-link.txt`) | yes, and not used: see the first deviation |
+| The byte block costs less than the text's 19 ms | not built; the text costs 18 ms to read and about 40 ms to write of 5.4 s for the kernel image, 1 percent (`step1/bcd-verifier-facts.txt`) | moot |
+| Cranelift's verifier costs under a tenth of the lowering | 5.42 s with it and 3.33 s without for the kernel image's 3554 methods, three runs each: 39 percent | **no** |
+| The cross-built library goes through `scripts/linux.sh` | yes, as a static library only: the crate's dynamic form needs a Linux linker the Mac lacks (the first run of the gate failed on it) | yes, with that change |
+| `cargo build` adds about 40 s to a clean build and nothing warm | 37 s cold, 0 to 2 s warm | yes |
+
+The verifier was on, as Cranelift's default, in every number of the three
+experiments. Without it the lowering takes 0.94 ms a method on the kernel
+image, not 1.52. It stays on by default here (`kajo aot --no-lower-verify`
+turns it off), because it is one of the checks that stand where the
+sanitized compile of C stood.
+
+### Deviations from the brief, each the main session's and reversible
+
+1. **The lowering is a dynamic library loaded when asked, not a library
+   linked by the manifest.** The relative linker setting works, but every
+   build of a target that links `KajoAOT` would then need cargo to have
+   run first: 62 call sites of `swift build`, `swift test` and `swift run`
+   in 19 scripts, the iOS shell's image phase (a clean PATH with no cargo)
+   and the Linux container among them, and `scripts/ab.sh` builds each
+   side in its own copy. Loaded at run time, no build of the package
+   changes and no binary holds the crate; a missing library is a refusal
+   with a line. `KAJO_LOWER_LIB` names it, else it is found beside the
+   executable or in `.build/lower/release/`.
+2. **The facts cross as text with a version line, not a byte block.** One
+   percent of the lowering's time, and a person can read it.
+3. **Positions b and c were measured with the product code**, after step
+   2, because the experiments' method dumps had been removed.
+4. **`kajo aot --producer cranelift` takes the subset rule and none of
+   the C generator's other levers** (`--hot`, the send helper, the shared
+   tails, cold functions for size). They are part 3's.
+5. **The random programs run under the lowering as a test of every gate**
+   (`randomProgramsAgreeWithTheirModelUnderTheLowering`), not only under
+   `KAJO_NATIVE_PRODUCER`.
+
+### What was built
+
+- `lower/`: the crate `kajo-lower` (`src/lib.rs`, 1733 lines with its six
+  unit tests; `Cargo.lock`, 45 crates; `rust-toolchain.toml`). One entry,
+  `kajo_lower_object(facts, len, triple, flags, out_path, report, message,
+  message_len)`, and `kajo_lower_abi()`. The facts' reader refuses another
+  version, a line that does not parse, a method without its `end` and a
+  missing layout constant; a target that is not arm64 or that Cranelift
+  does not know is refused; a panic is caught and answered as a failure.
+- `scripts/lower-build.sh` (`host`, `linux`, `test`): the one place cargo
+  is called, into `.build/lower/`.
+- `Sources/KajoAOT/Lowering.swift`: `NativeProducer`, `AOTLowering`
+  (`facts`, `flags`, `object`, `libraryPath`, `hostTriple`),
+  `LoweringReport`, `LoweringError`. `AOTOptions` gained `lowerVerify`,
+  `brokenLowerWrongFlush` and `brokenLowerWrongReload`.
+  `Sources/KajoVM/Native/NativeBinding.swift` gained
+  `nativeLibrarySymbol`, the one core line of the module.
+- `kajo aot --producer c|cranelift [--target <triple>]
+  [--no-lower-verify]`: with `cranelift`, one file `kajo_native.o` and the
+  line `producer=cranelift target= options= methods= groups= declined=
+  excluded= resumePoints= functions= bytes= readMs= factsMs= lowerMs=
+  generateMs=`.
+- The tests: `NativeTest.producer` (`KAJO_NATIVE_PRODUCER`),
+  `producerOverride` (a test's own), `lowered(for:)`, `lowerLibrary`;
+  `Tests/KajoVMTests/Native/LoweringTests.swift`; the random programs'
+  third test with tallies of its own.
+- `scripts/native-check.sh`: the configurations `lowered-subset` and
+  `lowered` beside `product` and `full`, the oracle in `golden`, an
+  object for the Mac and for iOS in `cc`.
+- The Linux gate: `scripts/linux.sh` cross-builds the static library into
+  the gate's build directory (`KAJO_LOWER_BUILD` a stand-in for its test);
+  `scripts/linux-inside.sh` links the shared library in the container,
+  exports `KAJO_LOWER_LIB` and runs ten kernels under the lowering in
+  `golden`.
+- `scripts/test-bundles.sh`, `just test` and `just test-release` build the
+  library first. `scripts/check-tier.sh`: `lower/` a core directory, a row
+  for `lower-build.sh` (the three native gates).
+  `scripts/check-tier-test.sh`: 226 checks. `scripts/new-check.sh`: no
+  app's binary holds a string of the crate. `fuzz-kasm` under
+  `KAJO_FUZZ_AOT=1` lowers every image an input loads. `docs/PROCESS.md`:
+  cargo's fetch as the one exception.
+
+### Tests
+
+`LoweringTests`, seven, all passing (`swift test --filter`, 1.8 s):
+
+| Test | What it shows |
+|---|---|
+| the two producers and the interpreter agree | three programs: the answer, the send count, and the two modules' native sends |
+| a send the lowering does not count | broken variant: fewer sends counted than the whole lowering's |
+| an operand left out of the frame at a poll | broken variant: 9000 is not answered under `preemptEveryPoll` |
+| a slow path that flushes the wrong operands | broken variant: `17 // 5` answers 1 (`7 // 7`) |
+| an entry that reloads the wrong operands | broken variant: 40 answers 27 (`7 + 20`) |
+| the descriptor at the mirrors' offsets | magic, version, layout hash, the three oops, every group's hash, order and code length, every resume entry |
+| what the lowering refuses | another version, no version line, a truncated text, a line that does not parse, a target that is not arm64, a target unknown to Cranelift, a panic inside the library, a library that does not load |
+
+Each broken variant fails its check with a value the variant defines.
+Tests of a new engine cannot fail on the starting commit, which has none.
+
+- The random programs under the lowering: 23 configurations, ten seeds
+  each by hand in 17 s, none failing; a hundred seeds a configuration in
+  the gates.
+- By hand, `KAJO_NATIVE_PRODUCER=cranelift KAJO_NATIVE_HARNESS=1
+  KAJO_NATIVE_RUNTIME=1 swift test`: 527 tests in 8 suites passed in 836 s
+  and 219 in 41 suites in 101 s, no issue recorded
+  (`suite-native-lowered.txt`). Every harness and runtime test of the VM
+  suite ran on the lowering's modules.
+- By hand, `KAJO_FUZZ_AOT=1 scripts/fuzz.sh kasm 120` with the library:
+  "libFuzzer build: ok", 92 992 runs in 121 s, no crash and no refusal
+  (`fuzz-aot-1.txt`).
+- The crate's own six unit tests: `scripts/lower-build.sh test`.
+
+### The native gates on both producers (by hand, before the tier)
+
+- `golden` (`native-golden-1.txt`): the twelve kernels in four
+  configurations, every checksum and send count right. The oracle: the
+  lowering's module makes exactly the C producer's native sends in the
+  same configuration, for every kernel, in the full and in the subset
+  configuration; at 8 workers its checksum and send count are the
+  interpreter's. 4 min 41 s for the four.
+- `kernel-test` (`native-kernel-test-1.txt`): the kernel's 271 tests and
+  the tools' 332 pass under each; the lowering binds what the C producer
+  binds (3554 of 3554 and 4490 of 4490 with every method; 1583 of 3554 and
+  1881 of 4490 with the subset), none declined.
+- `cc` (`native-cc-1.txt`): an object for `aarch64-apple-darwin` and one
+  for `arm64-apple-ios18.0`, linked, the descriptor exported. The kernel
+  image's object: 14.95 MB with every method (the C files' objects 18.06
+  MB), 5.87 MB with the subset (the C files' 4.35 MB).
+- The Linux gate, pieces `build golden vm-tests` (`linux-1.txt`): ten
+  kernels under the lowering in the container, each the published
+  checksum; 526 VM tests, none failed, the lowering's among them.
+
+### Found, and not this part's
+
+- `st-closures` under the lowering takes 1.39 of clang's time on the Mac
+  too (1828 against 1317 ms, one run each in the golden gate). Decision 80
+  called it an iPhone result; the Mac's rows of the first experiment did
+  not hold the Smalltalk kernels. It is the iPad that does not show it.
+- With the subset the lowering's module for the kernel image is 1.35
+  times the C producer's (5.87 against 4.35 MB of objects): part 3 starts
+  from there, not from 5 times.
+
+### Not done, not verified
+
+- Nothing ships: the default producer is the C generator, and no app, no
+  generated project and no release script uses the lowering.
+- ThreadSanitizer cannot see the lowering's code. What stands in its
+  place is listed above under "What replaces the sanitized compile".
+- The lowering was checked by its results against the C generator's, not
+  read line against line a second time.
+- x86-64 is refused, not built.
+- The tier's result is below, once it has run.

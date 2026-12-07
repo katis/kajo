@@ -13,6 +13,20 @@ kajo=$B/rel/out/Products/Release-linux-aarch64/kajo
 [ -x "$kajo" ] || kajo=$(swift build -c release --product kajo --scratch-path $B/rel --show-bin-path 2>/dev/null)/kajo
 end() { echo "linux-piece $piece rc=$1 s=$(( $(date +%s) - start )) $2"; exit $1; }
 
+# The Release module's part 2 (docs/modules/cranelift-release.md): the
+# lowering's library, cross-built on the Mac as a static library
+# (scripts/linux.sh puts it in /build/lower), made a shared library here
+# with the container's linker. `kajo aot --producer cranelift` and the
+# tests find it by KAJO_LOWER_LIB.
+L=$B/lower
+if [ -f $L/libkajo_lower.a ]; then
+  if [ ! -f $L/libkajo_lower.so ] || [ $L/libkajo_lower.a -nt $L/libkajo_lower.so ]; then
+    clang -shared -o $L/libkajo_lower.so -Wl,--whole-archive $L/libkajo_lower.a -Wl,--no-whole-archive \
+      -lgcc_s -lutil -lrt -lpthread -lm -ldl > $L/link.log 2>&1 || end 1 "the lowering's library did not link ($L/link.log)"
+  fi
+  export KAJO_LOWER_LIB=$L/libkajo_lower.so
+fi
+
 case $piece in
 build)
   # kajo and the VM tests, release, warnings counted by file.
@@ -47,7 +61,29 @@ golden)
     if [ "$got" = "$want" ]; then printf 'st-%-6s ok   %s  %8s ms\n' $name $got $ms
     else printf 'st-%-6s FAIL got %s want %s\n' $name "$got" $want; fail=1; failed="$failed st-$name"; fi
   done
-  end $fail "kernels=$n${failed:+ FAILED:$failed}"
+  # The Release module's part 2: the nine kasm kernels and one Smalltalk
+  # kernel under the lowering's module (an object for this machine, made
+  # a shared library by the linker), each the published checksum and the
+  # interpreter's send count.
+  lowered=0
+  if [ -n "${KAJO_LOWER_LIB:-}" ]; then
+    f() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1; }
+    for pair in $kasm sends-st; do
+      name=${pair%%:*} want=${pair#*:}; n=$((n + 1)); lowered=$((lowered + 1))
+      d=$B/golden-lowered/$name; rm -rf $d; mkdir -p $d
+      if [ "$name" = sends-st ]; then
+        src=$B/golden-img/sends.img; want=$(echo "$st" | tr ' ' '\n' | sed -n 's/^sends://p')
+      else src="$k/prelude.kasm $k/lib.kasm $k/$name.kasm"; fi
+      i=$($kajo run $src --workers 1)
+      if $kajo aot --producer cranelift --full $src -o $d > $d.gen.txt 2>&1 && clang -shared -o $d/m.so $d/kajo_native.o > $d.link.txt 2>&1; then
+        j=$($kajo run $src --workers 1 --native $d/m.so 2>&1)
+      else j="checksum=none $(tail -1 $d.gen.txt)"; fi
+      if [ "$(f "$j" checksum)" = "$want" ] && [ "$(f "$j" sends)" = "$(f "$i" sends)" ] && [ "$(f "$j" nativeBound)" = "$(f "$j" nativeMethods)" ] && [ -n "$(f "$j" nativeBound)" ]; then
+        printf 'lowered %-9s ok   %s  %8s ms (interpreted %s)\n' $name "$(f "$j" checksum)" "$(f "$j" ms)" "$(f "$i" ms)"
+      else printf 'lowered %-9s FAIL got %s want %s, sends %s against %s: %s\n' $name "$(f "$j" checksum)" $want "$(f "$j" sends)" "$(f "$i" sends)" "$(echo "$j" | cut -c1-200)"; fail=1; failed="$failed lowered-$name"; fi
+    done
+  fi
+  end $fail "kernels=$n lowered=$lowered${failed:+ FAILED:$failed}"
   ;;
 kernel-test)
   # The kernel image and its SUnit tests at verify=all; the count must

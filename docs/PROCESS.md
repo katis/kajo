@@ -124,6 +124,12 @@ The machine and the owner's things:
   change. No `sudo`. Nothing downloaded or installed (no Homebrew, no
   Xcode components). Never answer or dismiss a prompt: a gate waiting on
   one is reported as blocked.
+  One exception, since the Release module's part 2
+  (`docs/modules/cranelift-release.md`; the owner's decision 78, answer
+  3): `scripts/lower-build.sh`, the one place cargo is called, lets cargo
+  fetch the crates `lower/Cargo.lock` names when its cache lacks them and
+  rustup the toolchain `lower/rust-toolchain.toml` pins. A gate that calls
+  it can need the network once; nothing else may.
 - Secrets never enter a file, an argument, a log quote, a doc or a
   commit. Notarization only through the keychain profile named by
   `KAJO_NOTARY_PROFILE`; creating that profile and the signing
@@ -160,7 +166,9 @@ Running things:
   Long runs go to the background and the harness's notice ends the wait.
 - PATH has swiftly's swift.org toolchain first; a gate run records its
   PATH. Say which toolchain in the doc.
-- zsh: `status`, `path` and `argv` are reserved; quote globs and `==`.
+- zsh: `status`, `path` and `argv` are reserved; quote globs and `==`;
+  brace a variable that a colon follows (`${config}:st`, since `$config:s`
+  is a modifier).
   Always absolute paths; the shell's working directory resets.
 - Python over data that is not ours runs with `-I`.
 - A changed gate script is run once on its own before the gate run. A

@@ -45,6 +45,21 @@ if ! gtimeout 30 docker image inspect $image --format '{{.Id}}' > $out/image.txt
 fi
 print "linux: docker $ver, image $image $(cut -c1-19 $out/image.txt), pieces: $pieces"
 
+# The Release module's part 2 (docs/modules/cranelift-release.md): the
+# lowering's library for the container, which holds no Rust and has no
+# network. It is cross-built here as a static library (that needs no
+# linker for Linux) into the build directory; scripts/linux-inside.sh makes
+# the shared library of it with the container's own linker. KAJO_LOWER_BUILD
+# names the build script (scripts/check-tier-test.sh gives a stand-in).
+if ${=KAJO_LOWER_BUILD:-$root/scripts/lower-build.sh} linux > $out/lower-build.txt 2>&1; then
+  mkdir -p $build/lower
+  a=$root/.build/lower/aarch64-unknown-linux-gnu/release/libkajo_lower.a
+  [[ ! -f $a ]] || cmp -s $a $build/lower/libkajo_lower.a || cp $a $build/lower/libkajo_lower.a
+else
+  print "linux: FAILED the lowering's library was not built for Linux ($out/lower-build.txt): $(tail -1 $out/lower-build.txt)"
+  exit 1
+fi
+
 # The Mac's count of the kernel's SUnit tests, for kernel-test.
 macTests() {
   swift build -c release --product kajo > $out/mac-build.txt 2>&1 || return 1
