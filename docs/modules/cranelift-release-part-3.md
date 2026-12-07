@@ -1,0 +1,363 @@
+# Release with Cranelift, part 3: the slow paths and the product's configuration in the lowering
+
+## Status
+
+Brief, 2026-12-07, by the main session. The owner the same day, to
+decision 81's four questions: "go with recommended for all for now". So:
+part 3 is briefed next, before the tier's core module; a build agent
+builds it and the main session verifies; a read-only reviewer reads the
+lowering first; and decision 80's device rule is the bar for removing the
+C generator ("stands" on both devices).
+
+This is part 3 of `docs/modules/cranelift-release.md`. Parts 1 and 2 are
+built (decisions 80 and 81). Parts 4 and 5 get their own briefs. Below,
+"step" is a step of this part and "part" a part of the module.
+
+## What it is
+
+Part 2 put the Cranelift lowering (`lower/`) in the repository as a second
+producer beside the C generator. It is correct and it is not yet good
+enough to ship: on the devices it is slower than the interpreter on one
+kind of code, much slower than clang on another, and it has one of the C
+generator's four size levers.
+
+Part 3 makes the lowering's code what an app could ship. It changes the
+lowering's code shape where a measurement says to, gives the lowering a
+product configuration, and reads the devices again with the rule that was
+written before part 1's rows. It changes no default: `kajo aot` without
+`--producer` is still the C generator.
+
+## What is known (check these before building on them)
+
+All at 1 worker unless said. K is the lowering, C the C generator with
+clang `-O2`, P the C generator's product configuration (what ships), I
+interpreted.
+
+- **The devices, part 1** (decision 80, 9e539f1, `--full` both):
+  K over C by the geometric mean of twelve kernels 1.105 and 1.118 on the
+  iPhone 13 Pro, 1.044 on the iPad Pro. By the rule: "does not stand" on
+  both. What fails it:
+  - `floats`: K over I 1.081, 1.083 (iPhone), 1.088 (iPad). C over I is
+    0.88 to 0.93.
+  - `walk` on the iPhone: K over I 1.055 and 1.044. P over I is 1.077
+    there, so what ships today fails the same clause. C over I is 0.98.
+  - `st:closures` on the iPhone: K over C 1.339 and 1.370.
+- **The Mac, part 2's golden gate, one run each** (072d016): K over C
+  1.15 by the geometric mean with every method (`arith` 1.28, `floats`
+  1.26, `storeheavy` 1.19, `st-ivars` 1.19, `ivars` 1.16, `st-closures`
+  1.42); with the subset against P 1.10 (`st-closures` 1.51, `storeheavy`
+  1.26, `floats` 1.21, `arith` 1.18). `floats` is level with the
+  interpreter (1.02, 1.01).
+- **One arm tried after part 1's rows** (`KAJO_LOWER_HOT=special,exec` in
+  the second experiment's crate, not in `lower/`): a hot function after
+  every special send and every instruction the VM runs took `st:closures`
+  on the iPhone from 1.37 to 1.12, moved `floats` by 3 percent, made
+  `walk` on the iPad worse in its one block (0.99 to 1.15) and added 18
+  percent of text.
+- **Size** (072d016, the kernel image, object bytes): K 14.95 MB with
+  every method (C 18.06); K 5.87 MB with the subset (C 4.35). Text bytes
+  in a device bundle, part 1: P 2.30 MB, C 13.92, K 11.80. The Sample's
+  module is 2.59 MB under P (AOT 2), at 0.962 of the full configuration's
+  speed.
+- **The lowering's shape** ("Part 2 as built"): six-word functions in
+  Cranelift's tail convention, no ordinary call in a hot function, slow
+  paths that flush the operands to the frame and tail-call one of twelve
+  shared functions, which continue through the resume table. The C
+  generator's shape under Cranelift was 3.8 times slower (decision 78).
+- **The lowering's options today**: the subset, Cranelift's verifier on
+  or off, four broken variants. Cranelift's `opt_level` is `speed`. It
+  has no `--hot`, no send helper, no shared tails, no cold functions for
+  size.
+- **Cranelift's verifier** is 39 percent of the lowering's time and is on
+  by default.
+- **The interpreter's SmallFloat path** (`smallFloatArith` in
+  `ObjectModel/Numbers.swift`, `smallFloatSpecial`, `floatPrimitiveQuick`)
+  answers a SmallFloat operation before any register save. It took
+  `floats` to 0.43 of its earlier time in the interpreter. Generated code
+  has no such path in either producer: every float operation is the VM's
+  special send.
+- **The random programs have no float step** (read 2026-12-07:
+  `Tests/KajoVMTests/Workers/RandomPrograms.swift` names no float). The
+  only float code any native test runs is the `floats` kernel.
+- **The review** of the lowering by a second reader
+  (`docs/reviews/2026-12-07/lowering.md`): no fault found in the code
+  generation; eight findings around it, of which two matter most. The
+  object lacks the section an app finds its module by (F1; the gates
+  only ever loaded a dylib). And the inline store, the most delicate
+  path, is reached by no test that stresses it (F2; the random programs
+  store only through `at:put:`, which the VM runs). They are step 0.
+
+## Starting positions (to be measured in step 1; say where one was wrong)
+
+1. An inline SmallFloat path in the lowering (two tag tests, the four
+   operations and the six comparisons on the decoded doubles, the result
+   encoded when it fits, the slow path otherwise) takes `floats` under the
+   interpreter's time on the Mac.
+2. `st-closures`' cost on the Mac is the same as on the iPhone: the code
+   after an instruction the VM runs continues in the cold function, whose
+   entry is a jump through a table. A hot function after such an
+   instruction, limited to the instructions that need it, closes it for
+   less than the 18 percent of text the unlimited form cost.
+3. The 1.16 to 1.28 on `arith`, `ivars` and `storeheavy` is instructions
+   the lowering emits and clang does not (a tag test done twice, an
+   overflow test as a compare after the add, a barrier sequence that is
+   longer), not Cranelift's code for the same instructions. Count the
+   instructions of one loop iteration in both.
+4. `walk`'s loss to the interpreter on the iPhone has one cause in both
+   producers (P is 1.077 of I there): instructions under an outstanding
+   miss, where the phone's core overlaps little.
+5. A send helper and Cranelift's `speed_and_size` bring the kernel
+   image's module, with the subset, to within 1.15 of P's text for at
+   most 4 percent of speed.
+6. Cranelift cannot set an optimization level for one function, so "cold
+   functions for size" has no form in the lowering.
+
+## The rule, written before the numbers
+
+Copy this section with its time into the scratch directory and commit
+this brief before any number of step 1 is read. The thresholds are the
+main session's; the owner may move them. A clause is no tighter than the
+spread of the base against itself, which step 1 measures first.
+
+**Choosing what to build (the Mac, step 1).** For each candidate change,
+a bound from a build that is not committed:
+
+- A speed change is built if its bound takes a named kernel at least 5
+  percent toward its target and costs no other kernel more than the
+  spread and the kernel image's module at most 10 percent of text.
+- A size lever is built if it takes at least 5 percent of the module's
+  text for at most 2 percent of speed by the geometric mean and no kernel
+  more than 5 percent. Levers are priced one at a time and then together.
+- A candidate that meets neither is not built and is said, with its
+  numbers.
+
+**The verdict (the devices, step 4)** is decision 80's rule, its
+thresholds unchanged:
+
+1. Correct first, as there.
+2. Speed, per device, K over C by the medians, with s the half-width of C
+   against itself (at least 0.02): "stands" if the geometric mean is at
+   most 1.15 and no kernel is above 1.30 + s; "does not stand" if the
+   geometric mean is above 1.25 or K is slower than I on some kernel by
+   more than s; "near" otherwise.
+3. Thermal: between blocks the device is waited back to nominal (a bound
+   of 20 minutes; if it does not come, the block's state is said), and
+   every arm's rows by thermal state are tabulated.
+4. **The pair that is judged is the pair that ships**: K in the
+   lowering's product configuration against P. The full pair (K `--full`
+   against C `--full`) is run in the same bundle and reported with the
+   same clauses, as the module's part 1 ran them. (Open question 1.)
+5. Size: "stands" if the lowering's product module is at most 1.15 of
+   P's text bytes on the kernel image and on the Sample's image; "near"
+   up to 1.35; "does not stand" above.
+
+No arm is added for the verdict after its rows are read. An arm added
+afterwards is labelled so and decides nothing.
+
+## Parts
+
+The steps of this part. Step 1 measures and builds nothing else.
+
+### Step 0: the review's findings
+
+`docs/reviews/2026-12-07/lowering.md` (one reader, read-only, 2026-12-07,
+at 24625bf): eight findings, and "nothing serious in the code generation
+itself": every opcode, every exit's flush and every entry's reload match
+the C generator. The main session checked each finding's lines against
+the code; they are as the report says. For each: the test first, failing
+on the starting commit where it can, then the fix. Their commits come
+before any change of shape, so that step 1 measures a lowering that is
+right.
+
+| Finding | What to do here |
+|---|---|
+| F1: the object has no `__DATA_CONST,__kajo_native` section and nothing keeps its descriptor alive, so an app that links it would find no module | Emit the section with a pointer to the descriptor. `native-cc`'s lowered rows count the section in the object (`otool -l`) and fail on 0. Then measure, do not guess: link the object into a small executable with `-dead_strip` and say whether the descriptor and the code survive, and what keeps them if not (a section attribute `cranelift-object` can set, or a linker option the module's part 4 will pass). Part 4 builds on that sentence. |
+| F2: no test drives the lowering's inline store through its conflict, barrier and remember paths, and no broken variant touches the store | First count: a counter of each of the three paths under the lowering on the golden kernels and the kernel's tests, so "never reached" is a number. Then the random programs get a step that stores through an accessor (`store_ivar`) and one through a block writing an outer temp (`store_tv_slot`), in every configuration, for all three engines. A broken variant with a plain store in place of the atomic one, and one that leaves out the remember, each failing a verifier there (or, if it is a data race by construction, skipped under the sanitizer and run by hand, said so). The other unforced paths the finding lists (the block activation's fallback, the overflow path from a native send, `fail` for a non-Boolean jump, an instruction with `ext`, the primitive activation's fallback frame): a test each under both producers, or the reason one cannot be written. |
+| F3: a method past 2^24 bytes of code panics the whole module or packs a wrong pc; a resume pc with no traced depth panics | The lowering declines such a method with a reason, as it declines `max_stack > 4096`; a facts text at the limit and one past it are the test; `wpack` has a unit test at each field's limit. The C generator is not changed. |
+| F4: `libraryPath` resolves "beside the executable" from `argv[0]`, which is the current directory when `kajo` is run from PATH, and then tries the current directory's `.build` | Resolve the executable's real path (the platform module has the call or gets it), drop the current-directory candidate, and test with a planted file. |
+| F5: the lowering accepts and ignores every generator option but the subset | An option the lowering does not implement is refused with a line, by `kajo aot` and by the tests' `KAJO_AOT_OPTIONS`. As step 2 builds an option it leaves the refused list. |
+| F6: no gate checks the instructions of the post-store check | `native-cc`'s lowered rows disassemble one method with a `store_ivar` and assert the atomic store and the atomic load of the state word (`stlr`, `ldar`), as `just arc-check` does for the Swift probes. |
+| F7: a fall-through to a pc with no block becomes a trap at run time | Refused when the module is made. |
+| F8: an empty facts text hands a null pointer across the boundary | Guarded on both sides; a row in the refusals' test. |
+
+If a finding turns out wrong, one sentence saying why, with the line.
+
+### Step 1: measure, and build nothing else
+
+On the Mac, with patches that are not committed (the cheating builds are
+never committed):
+
+1. **The spread.** C against itself and K against itself, interleaved,
+   five launches each, every launch printed with the fastest beside the
+   median, cycles and instructions from the run line.
+2. **Where the instructions are.** For `arith`, `ivars`, `storeheavy`,
+   `floats`, `st-closures` and `walk`: the hot loop's instructions per
+   iteration in K and in C from the disassembly, and
+   `workerInstructions` and `workerCycles` per send or per iteration for
+   both. A table: kernel, K's count, C's count, what the difference is
+   made of.
+3. **Bounds.** One build each, the kernels and the kernel image's text:
+   - `floats` with the float operations inline and no check of the
+     result (wrong for some values; a ceiling, not a candidate);
+   - a hot function after every instruction the VM runs, and after only
+     the ones the table of item 2 names;
+   - each instruction-count difference of item 2 removed where a
+     one-day patch can;
+   - the send helper; `speed_and_size`; both.
+4. **`walk` on the iPhone.** One block on the phone: I, P, C and K with
+   the subset, `walk` only, five runs with the order rotated, cycles and
+   instructions on each line. It answers position 4 or says it could not.
+5. Each starting position: held or not, with its file.
+
+Then the choice by the rule, written into this doc before step 2 starts.
+
+### Step 2: the changes the rule chose
+
+Expected, if the positions hold: the inline SmallFloat path; the
+continuation after VM-run instructions; the instruction-count fixes; the
+size levers that passed. Each is an option of the lowering (a flag bit,
+named in `AOTOptions` and on `kajo aot`'s line), so that the gates can
+run with it off and a broken variant can leave out its check.
+
+The SmallFloat path follows the interpreter's (`smallFloatArith`): the
+same operands accepted, the same results, the same cases left to the slow
+path. Where it and the interpreter could differ (a NaN, an infinity, a
+result that does not fit a SmallFloat, negative zero, a mixed integer and
+float operand, a division by zero), the test below decides, not a
+reading.
+
+### Step 3: the lowering's product configuration
+
+`kajo aot --producer cranelift` with no other option is the
+configuration the rule chose, as `kajo aot` with no option is the C
+generator's. `--full` stays every method with no lever. The options'
+line (`options=`) names what was on.
+
+### Step 4: the devices
+
+The iPhone 13 Pro and the iPad Pro, arms in one bundle so the rows
+interleave: I, P, C `--full`, K product, K `--full`, P again (the base
+against itself). Twelve kernels, one kernel a launch, 1 worker, three
+runs with the order rotated, cycles and instructions and the thermal
+state on every line. `experiments/cranelift-device/rows.sh` and
+`table.py` are the starting point; the modules now come from `kajo aot
+--producer cranelift --target arm64-apple-ios18.0`. The shells' choice of
+a module by name is still an uncommitted patch in a scratch copy of the
+tree (the module's part 4 makes it product); its diff is kept in the
+scratch directory.
+
+Then the rule's five clauses, read once, per device.
+
+## Tests
+
+Before the code where possible. Tests of new code cannot fail on the
+starting commit; their evidence is the broken variants.
+
+- **A float sweep**: every float operation and comparison of the
+  SmallFloat path over a seeded set of operand pairs that holds the edge
+  values (zeros of both signs, the largest and smallest SmallFloat, the
+  first values that do not fit, infinities, NaN, small integers mixed
+  with floats, a zero divisor), run interpreted, under the C producer and
+  under the lowering: the three answers are the same object for
+  immediates and equal bytes for boxed Floats, and an error is the same
+  error.
+- **Broken variants** for the SmallFloat path, each failing the sweep
+  with a value the variant defines: the result's fit not checked; an
+  operand's tag not checked.
+- **A broken variant for each new continuation shape**: the operands not
+  reloaded on entry (the module's part 2 has `brokenLowerWrongReload`; say whether it
+  covers the new entries or a new one is needed).
+- **The random programs get a float step**, for all three engines'
+  tests, if a float step keeps their model exact; if it cannot, say why
+  and leave the sweep as the float test.
+- **The oracle** as in the module's part 2: the lowering's native sends are the C
+  producer's in the same configuration. If a change makes them differ by
+  design, the oracle compares what still must be equal and the doc says
+  what it gave up.
+- **Each new option off and on**: the kernels' checksums and send counts
+  the same, in the golden gate.
+- **Size**: the kernel image's and the Sample image's module text under
+  each configuration, printed by `native-cc`.
+- The whole VM suite on the lowering by hand, as the module's part 2 ran it
+  (`KAJO_NATIVE_PRODUCER=cranelift KAJO_NATIVE_HARNESS=1
+  KAJO_NATIVE_RUNTIME=1`).
+- A new suite is run once under the sanitizer with a dozen busy loops
+  before the tier meets it, and timed at the gate's size.
+
+## The bar
+
+- Step 0: every finding of the review answered as its row says; the
+  store paths' counts before and after the new random-program steps.
+- Step 1's tables and bounds, each with its file; the rule's copy with a
+  time before the first number; each starting position held or not.
+- The choice written before step 2's first commit.
+- On the Mac, product configuration, interleaved launches: `floats` not
+  slower than interpreted by more than the spread; `st-closures` at most
+  1.30 + s of the C producer's; the geometric mean of twelve kernels at
+  most 1.15; no kernel that was at or under 1.05 in the module's part 2 above 1.05 +
+  s. Golden at 8 workers right.
+- The float sweep, the broken variants, the oracle, the kernel's 271 and
+  the tools' 332 tests under every configuration.
+- The verdict: the rule's five clauses read for both devices. **"Stands"
+  on both is the target. If it reads "near" or "does not stand", that is
+  said first in the hand-back with the kernels named**, and nothing is
+  added to change it.
+- The default producer unchanged: a module made without `--producer` is
+  byte for byte the starting commit's; the aligned A/B shows the
+  interpreter unchanged.
+- `just check` on the final code commit, the core tier. The gate times
+  against `~/kajo-scratch/cranelift-release/check/gates.log`, the new
+  tests' cost said.
+- One quoted run of every option and mode this part adds.
+
+## Rules of the house that bind here
+
+- `docs/PROCESS.md` in full: its constraints, its git rules, one thing
+  measuring at a time, work files in `~/kajo-scratch/cranelift-part-3/`.
+- Devices only through the repository's scripts, never while a gate or a
+  measurement runs on the mini. A signing prompt is the owner's: report
+  it as blocking, do not answer it.
+- A bound before a build; a rule before its numbers; a clause no tighter
+  than the spread; arms interleaved; every launch printed.
+- Read the disassembly before naming a cause, and check an explanation
+  on the machine that showed the cost.
+- `scripts/lower-build.sh` is the one place cargo is called. No new
+  crate: a change to `lower/Cargo.toml` or `Cargo.lock` is a question for
+  the owner, not a commit.
+- Cheating builds and the device patch are never committed.
+- `AGENTS.md` and `docs/PLAN.md` are the main session's.
+
+## Not in this part
+
+The generated project, the shells' image phase and the dmg (part 4). Any
+change of default, and removing the C generator (part 5). A SmallFloat
+path in the C generator. The interpreter. The tier that compiles while
+an image runs. x86-64. 8-worker rows on a device and the scenario matrix
+beyond what the tier runs.
+
+## Deliverables
+
+The review's fixes with their tests; step 1's tables, bounds and choice;
+the changes; the lowering's product configuration; the tests; the device
+rows and the verdict; this doc's "As built"; a hand-back map (commits,
+each number with its file, `gates.log`, deviations, not done, found and
+not this part's, open questions with recommendations, processes checked
+dead, the devices' state).
+
+## Open questions
+
+Decisions only; build the recommended option where one is given.
+
+1. Which pair does the device rule judge: the pair that ships (the
+   lowering's product configuration against P) or the full pair, as the
+   module's part 1 ran? Recommended: the pair that ships, with the full pair run and
+   shown beside it. Part 5 removes what ships, so that is what the bar is
+   about.
+2. `walk` on the iPhone: what ships today is slower than interpreted
+   there (P over I 1.077), so the clause "K slower than I" can fail for a
+   reason that is not the lowering's. Recommended: the clause stays as
+   written. Step 1 finds the cause first; if the lowering then matches or
+   beats P there and still fails the clause, the question comes back to
+   the owner with the cause.
+3. The size clause's thresholds (1.15 "stands", 1.35 "near") are new
+   here. Recommended: as written.

@@ -13,7 +13,9 @@ Part 1 was built by the main session, as the two experiments were
 (decision 80). Part 2 is briefed below and is built by the main session
 too: the owner, 2026-12-07, to this brief's first question (a build agent
 was recommended): "you". Part 2 is built (decision 81; "Part 2 as
-built" at the end, with the tier's result). Parts 3 to 5 are named and get
+built" at the end, with the tier's result). Part 3 is briefed in a file
+of its own, `cranelift-release-part-3.md`, and is a build agent's (the
+owner, 2026-12-07, decision 81's answers). Parts 4 and 5 are named and get
 their own brief before anyone builds them.
 
 ## What it is
@@ -185,7 +187,10 @@ place, all in the gates:
 
 Part 5 removes the first of these. That cost is named in its brief.
 
-### Part 3: the product's configuration, and the slow paths (not briefed)
+### Part 3: the product's configuration, and the slow paths (briefed: `cranelift-release-part-3.md`)
+
+The brief is `docs/modules/cranelift-release-part-3.md` (2026-12-07, after
+the owner's answers to decision 81). What this section said before it:
 
 The subset through the lowering (free: the rule is Swift's), the send
 helper, the hot forms, Cranelift's `speed_and_size`; the continuation
