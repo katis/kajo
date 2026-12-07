@@ -736,3 +736,15 @@ as they are understood.
 - **Gate seeds**: the three seeds at which the gate `seeded` holds a found
   variant: its first failing seed and the two before it (1 to 3 when the
   first is 1).
+
+## Thin tests (2026-12-07)
+
+- **Thin test**: a test that asserts something was seen and leaves it to
+  the machine whether it is. It passes while the machine happens to make
+  the order, and fails with no fault in the product.
+- **Arrivals**: an Array in which each racing Process marks its own slot
+  before it begins. A Process that needs the others to be running waits
+  until every slot is marked.
+- **Ceiling**: a bound on a loop that ends when another Process says so.
+  It turns a hang into a failed check; it is sized under the wait above
+  it at the slowest build's speed.

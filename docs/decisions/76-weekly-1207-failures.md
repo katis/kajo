@@ -134,3 +134,19 @@ tier. Neither touches a product file.
    pass) and its size second, measured under the sanitizer build?
    Recommended: yes, in the same small module as question 1, with the
    size decided by a rule written before the counts.
+
+## The owner's answer, 2026-12-07
+
+The owner asked what the proposed fixes gain. The main session answered,
+and withdrew one part of its recommendation: a new sanitizer size for the
+fragmentation test gains nothing, because the test's claim is tested at
+400 000 iterations in every gate but the sanitizer's. The owner: "Ok, do
+the fixes you think are necessary".
+
+1. The symbol test is fixed as proposed.
+2. The fragmentation test gets its summary on a pass. Its size is not
+   changed (the main session's choice; the owner may reverse it).
+
+Built the same day: `77-thin-tests-1207.md`. The tier's loaded sanitizer
+run, the first with the summary on a pass, read one fallback at 150 000
+iterations, as the release probe here had read.
