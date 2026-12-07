@@ -127,3 +127,31 @@ call in a hot function, the slow paths in shared functions.
    memory at start, in place of the dylib; the build shape tried in both
    configurations), then a core module for binding while workers run, with
    its model first.
+
+## The owner's answers
+
+2026-12-07, asked as four questions with the recommendation first in each:
+
+1. Where the tier runs: "Decide after experiment 2". Open until the second
+   experiment shows the binary size and what the hardened runtime asks.
+2. The producers: "Cranelift for Release too". Against the recommendation
+   (keep both for now). The C generator is to be retired and Release code
+   emitted with Cranelift: one lowering beside the interpreter. What this
+   costs is known from this record and is the owner's to weigh: about 10
+   percent on the Mac's kernels against clang (not measured on a device),
+   no ThreadSanitizer over generated code (`native-cc` compiles the
+   generated C sanitized today), and AOT 2's size levers (the subset, the
+   send helper, cold functions for size) to be built again in the
+   lowering. It is a module of its own after the second experiment, with
+   the device rows as its part 1; `docs/PLAN.md` has its row.
+3. Rust in the build: "Cargo run by the gates". Against the recommendation
+   (a prebuilt static library). The gates call cargo and fetch crates from
+   the lock file when the cache is empty, so a gate can need the network;
+   `docs/PROCESS.md`'s "nothing downloaded" gets that exception when the
+   first gate does so, not before.
+4. The next step: the second experiment, as recommended.
+
+Found while recording the answers, not decided: with answer 2 the `kajo`
+tool itself links the lowering, so every build of `kajo` needs the Rust
+library, the Linux gate's among them. The container `swift:6.4.2` holds no
+Rust and runs with no network; the second experiment says what that needs.

@@ -2239,20 +2239,21 @@ rules). Read the record of an area before changing the area. Until
 Awaiting the owner: nothing that blocks. The Cranelift experiment
 (`78-cranelift-backend.md`, built and measured 2026-12-07 by the main
 session at the owner's word, who then said "The results sound good, we
-can proceed with Cranelift") asks four things: does the tier that compiles
-while an image runs serve development images only, macOS first (recommended
-yes; a sealed Release image keeps `kajo aot` and clang everywhere); do both
-producers stay, the C generator for Release and the Cranelift lowering for
-the tier (recommended yes for now); does Rust enter the build as a static
-library from locked crates that no Release app and no iOS product links
-(recommended yes); is the next step a second experiment with no core
-change, the lowering in the process and its code in executable memory,
-before a core module for binding while workers run (recommended yes). Not
-met there: by the letter of the rule the speed clause reads "not a
-candidate" on `floats` at 1.004 of the interpreter, inside the spread; no
-dynamic tier was built; arm64 macOS only; ThreadSanitizer cannot see the code and no gate ran over it. Found and not
-briefed: a foreign-function interface written as Kajo only, and a
-speculative optimizer above the bytecode, both discussed and not decided.
+can proceed with Cranelift") had three of its four questions answered on
+2026-12-07 (appended there), two against the recommendation: Release code
+is to be emitted with Cranelift too and the C generator retired (a module
+of its own, the device rows its part 1); the gates run cargo and may fetch
+crates from the lock file; the next step is a second experiment with no
+core change (the lowering in the `kajo` process, its code in executable
+memory). Open: where the tier that compiles while an image runs may run
+(the owner: decide after the second experiment). Not met there: by the
+letter of the rule the speed clause reads "not a candidate" on `floats` at
+1.004 of the interpreter, inside the spread; no dynamic tier was built;
+arm64 macOS only; ThreadSanitizer cannot see the code and no gate ran over
+it. Found and not decided: with Cranelift for Release the `kajo` tool links
+the lowering, and the Linux gate's container holds no Rust and has no
+network; a foreign-function interface written as Kajo only and a
+speculative optimizer above the bytecode were discussed and not decided.
 The weekly run's two thin tests
 (`77-thin-tests-1207.md`, built 2026-12-07 by the main session on the
 owner's "Ok, do the fixes you think are necessary", after the weekly run
