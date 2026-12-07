@@ -22,7 +22,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo seal <in.img> <out.img>
        kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
-       kajo aot <file.kasm>...|<image.img> -o <dir>
+       kajo aot <file.kasm>...|<image.img> -o <dir> [--producer c|cranelift] [--target <triple>]
        kajo run ... --native <module.dylib>
        kajo version
 \(clientUsage)
@@ -81,7 +81,12 @@ excluded.txt), sends through one shared helper, the cold functions for size.
 --full is AOT 1's: every method, every send inline. The levers one by one:
 --hot all|entry-loops|entry|none, --[no-]send-helper, --[no-]shared-tails,
 --[no-]cold-minsize, --subset loops|callees[,no-accessors][,max=<bytes>],
---no-subset.
+--no-subset. --producer cranelift writes one object file, <dir>/kajo_native.o,
+with the lowering's library (lower/, built by scripts/lower-build.sh, found
+by KAJO_LOWER_LIB or under .build/lower/release) and no C: link it into a
+dylib or a static library as the C files' objects are. The subset rule
+applies; the other levers are the C generator's. --target names what the
+object is for (this machine by default; arm64-apple-ios18.0 for a device).
 A method whose bytecodes changed since runs interpreted.
 
 seal: loads an image (every loader check), marks it a release image and
@@ -309,12 +314,25 @@ func runAOT(_ args: [String]) {
         rest = r
     case .failure(let why): fail("kajo aot: \(why.reason)\n\(usage)")
     }
+    // The Release module's part 2 (docs/modules/cranelift-release.md):
+    // --producer c|cranelift (c: the C files, the default) and, for the
+    // lowering, --target <triple> (this machine's by default).
+    var producer = NativeProducer.c
+    var triple = AOTLowering.hostTriple
     var i = 0
     while i < rest.count {
         if rest[i] == "-o" {
             i += 1
             guard i < rest.count else { fail(usage) }
             out = rest[i]
+        } else if rest[i] == "--producer" {
+            i += 1
+            guard i < rest.count, let p = NativeProducer(rawValue: rest[i]) else { fail("kajo aot: --producer is c or cranelift\n\(usage)") }
+            producer = p
+        } else if rest[i] == "--target" {
+            i += 1
+            guard i < rest.count else { fail(usage) }
+            triple = rest[i]
         } else if rest[i].hasPrefix("-") {
             fail("unknown option \(rest[i])\n\(usage)")
         } else {
@@ -344,6 +362,29 @@ func runAOT(_ args: [String]) {
     defer { image.close() }
     let infos = image.nativeMethodInfos()
     let t1 = Date()
+    if producer == .cranelift {
+        do {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        } catch {
+            fail("kajo aot: cannot create \(dir)", 1)
+        }
+        let object = (dir as NSString).appendingPathComponent("kajo_native.o")
+        switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,
+                                  options: options, triple: triple, to: object) {
+        case .failure(let e): fail("kajo aot: \(e)", 1)
+        case .success(let r):
+            if !r.excludedNames.isEmpty {
+                let path = (dir as NSString).appendingPathComponent("excluded.txt")
+                guard FileManager.default.createFile(atPath: path, contents: Data((r.excludedNames.joined(separator: "\n") + "\n").utf8)) else {
+                    fail("kajo aot: cannot write \(path)", 1)
+                }
+            }
+            let rule = Array(options.arguments.drop { $0 != "--subset" })
+            let subset = rule.isEmpty ? ["--no-subset"] : rule
+            print("\(dir): 1 file: producer=cranelift target=\(triple) options=\(subset.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000))")
+        }
+        return
+    }
     let o = AOTGenerator.generate(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, options: options)
     let t2 = Date()
     do {

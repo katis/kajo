@@ -242,3 +242,15 @@ extension ObjectMemory {
         unsafe (t + Int(truncatingIfNeeded: o.raw)).storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
     }
 }
+
+/// The address of `symbol` in the library at `path`, opened for the
+/// process's life: the lowering's library, which `kajo aot --producer
+/// cranelift` loads when asked (Sources/KajoAOT/Lowering.swift,
+/// docs/modules/cranelift-release.md).
+package func nativeLibrarySymbol(_ path: String, _ symbol: String) -> Result<UnsafeRawPointer, NativeBindError> {
+    switch unsafe NativeLoading.open(path, symbol: symbol) {
+    case .success(let p): return unsafe .success(p)
+    case .failure(.cannotOpen(let why)): return unsafe .failure(.cannotLoad(why))
+    case .failure(.noSymbol): return unsafe .failure(.cannotLoad("\(path): no \(symbol)"))
+    }
+}

@@ -578,13 +578,19 @@ let randomScavenges = ScavengeTally()
 /// first to end emptied the other's sum: the native's slowedMarker read 0 in
 /// one loaded sanitizer run in four while its seeds stalled.
 let randomScavengesNative = ScavengeTally()
+/// The Release module's part 2 (docs/modules/cranelift-release.md): the
+/// same programs under the lowering's modules run beside the two above, so
+/// they have a tally of their own, for the same reason.
+let randomScavengesLowered = ScavengeTally()
+/// Whether this task's native modules are the lowering's.
+var randomLowering: Bool { NativeTest.producerOverride == .cranelift }
 
 /// Run one program under one configuration: its answer, or nil after
 /// recording why not.
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? randomScavengesNative : randomScavenges
+    let tally = native ? (randomLowering ? randomScavengesLowered : randomScavengesNative) : randomScavenges
     let root = rt.spawn("root")
     if config == .offloadCollection {
         // The shell's part: main turns until everything has terminated.
@@ -620,7 +626,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
         let n = rt.vm.nativeCounters
         #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
-        randomNative.add(config, n)
+        (randomLowering ? randomLowered : randomNative).add(config, n)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
     // while a verifier saw a missed object).
@@ -755,6 +761,7 @@ final class NativeTally: @unchecked Sendable {
     func take(_ k: RandomConfig) -> NativeCounters { lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }; return c[k.rawValue] ?? NativeCounters() }
 }
 let randomNative = NativeTally()
+let randomLowered = NativeTally()
 
 /// AOT 1 (docs/modules/aot.md, Tests): the same programs under the native
 /// engine in every configuration, each image's methods generated, compiled
@@ -763,6 +770,21 @@ let randomNative = NativeTally()
 /// engine switches).
 @Test(arguments: RandomConfig.allCases)
 func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
+    try nativeRandomPrograms(config, counters: randomNative, scavenges: randomScavengesNative, label: "native")
+}
+
+/// The Release module's part 2 (docs/modules/cranelift-release.md, Tests):
+/// the same programs, seeds and configurations with each image's methods
+/// lowered by the second producer.
+@Test(arguments: RandomConfig.allCases)
+func randomProgramsAgreeWithTheirModelUnderTheLowering(_ config: RandomConfig) throws {
+    try NativeTest.$producerOverride.withValue(.cranelift) {
+        try nativeRandomPrograms(config, counters: randomLowered, scavenges: randomScavengesLowered, label: "lowered")
+    }
+}
+
+func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeTally, scavenges randomScavengesNative: ScavengeTally,
+                          label: String) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
     // Each seed's image is generated and compiled: the soak's thousand
@@ -771,13 +793,13 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
     let n = Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? min(randomSeedCount(config), 100)
     _ = randomNative.take(config)
     let before = randomScavengesNative.take(config)
-    if config == .slowedMarker { print("stall-diag random slowedMarker start native=true value=\(before) at=\(now() / 1_000_000)") }
+    if config == .slowedMarker { print("stall-diag random slowedMarker start \(label)=true value=\(before) at=\(now() / 1_000_000)") }
     for s in 0..<UInt64(n) {
         let p = randomProgram(randomSeedBase &+ s)
         let v = try runRandom(p, config, native: true)
         if v != p.expected {
             failed.append(p.seed)
-            Issue.record("seed \(p.seed) \(config) native: answered \(String(describing: v)), the model \(p.expected)")
+            Issue.record("seed \(p.seed) \(config) \(label): answered \(String(describing: v)), the model \(p.expected)")
             if failed.count > 3 { break }
         }
     }
@@ -785,10 +807,10 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
     // Allocation stalls: the slowed marker's stalls over the seeds, natively too.
     if config == .slowedMarker {
         let taken = randomScavengesNative.take(config)
-        print("stall-diag random slowedMarker take native=true value=\(taken) at=\(now() / 1_000_000)")
+        print("stall-diag random slowedMarker take \(label)=true value=\(taken) at=\(now() / 1_000_000)")
         #expect(taken > 0)
     }
-    print("random programs \(config) native: \(n) seeds from \(randomSeedBase), failing \(failed), \(c.named.map { "\($0.name)=\($0.value)" }.joined(separator: " "))")
+    print("random programs \(config) \(label): \(n) seeds from \(randomSeedBase), failing \(failed), \(c.named.map { "\($0.name)=\($0.value)" }.joined(separator: " "))")
     #expect(c.nativeSends > 0 && c.nativeReturns > 0)
     #expect(failed.isEmpty, "failing seeds: \(failed)")
 }

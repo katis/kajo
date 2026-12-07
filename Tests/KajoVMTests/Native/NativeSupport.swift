@@ -37,8 +37,68 @@ enum NativeTest {
                               falseOop: image.falseObject.raw, options: options)
     }
 
+    /// The Release module's part 2 (docs/modules/cranelift-release.md):
+    /// the producer `module(for:)` uses, the C generator unless
+    /// `KAJO_NATIVE_PRODUCER=cranelift` names the lowering.
+    static let producer: NativeProducer = {
+        guard let v = ProcessInfo.processInfo.environment["KAJO_NATIVE_PRODUCER"] else { return .c }
+        guard let p = NativeProducer(rawValue: v) else { fatalError("KAJO_NATIVE_PRODUCER: c or cranelift, not \(v)") }
+        return p
+    }()
+
+    /// A test's own choice of producer for the modules made on its task
+    /// (the random programs under the lowering, beside the same programs
+    /// under the C generator's modules in one process).
+    @TaskLocal static var producerOverride: NativeProducer?
+
+    /// The lowering's library: this checkout's `.build/lower/release/`
+    /// (scripts/lower-build.sh puts it there), or what `AOTLowering` finds.
+    static let lowerLibrary: String? = {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        let p = root.appendingPathComponent(".build/lower/release/\(AOTLowering.libraryName)").path
+        return FileManager.default.fileExists(atPath: p) ? p : AOTLowering.libraryPath()
+    }()
+
+    /// The lowering's module for an image's methods: one object file from
+    /// the library, made a dylib by the compiler driver as a linker (no C
+    /// is compiled) and loaded. A test that finds no library fails.
+    static func lowered(for image: Image, options: AOTOptions = NativeTest.options) throws -> NativeModule {
+        let infos = image.nativeMethodInfos()
+        let (nilOop, trueOop, falseOop) = (image.nilObject.raw, image.trueObject.raw, image.falseObject.raw)
+        let text = AOTLowering.facts(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop)
+        let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(options)) \(options.arguments.joined(separator: " "))".utf8))
+        let key = "lowered-\(h.0)-\(h.1)"
+        if let m = cache.withLock({ $0[key] }) { return m }
+        guard let library = lowerLibrary else {
+            throw CompileError(description: "the lowering's library is not built: scripts/lower-build.sh")
+        }
+        guard let cc = clang else { throw CompileError(description: "no clang on PATH (the linker's driver)") }
+        let n = counter.add(1, ordering: .relaxed).newValue
+        let object = directory.appendingPathComponent("kajo-lowered-\(n).o")
+        let lib = directory.appendingPathComponent("kajo-lowered-\(n).dylib")
+        defer {
+            try? FileManager.default.removeItem(at: object)
+            try? FileManager.default.removeItem(at: lib)
+        }
+        if case .failure(let e) = AOTLowering.object(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, options: options,
+                                                    to: object.path, library: library) {
+            throw CompileError(description: "\(e)")
+        }
+        let (status, output) = run(cc, ["-shared", "-o", lib.path, object.path])
+        guard status == 0 else { throw CompileError(description: "the link failed (\(status)): \(output.prefix(2000))") }
+        switch NativeModule.load(dylib: lib.path) {
+        case .success(let m):
+            cache.withLock { $0[key] = m }
+            return m
+        case .failure(let e): throw CompileError(description: "\(e)")
+        }
+    }
+
     /// The compiled module for an image's methods.
-    static func module(for image: Image, options: AOTOptions = NativeTest.options) throws -> NativeModule {
+    static func module(for image: Image, options: AOTOptions = NativeTest.options,
+                       producer: NativeProducer = NativeTest.producerOverride ?? NativeTest.producer) throws -> NativeModule {
+        if producer == .cranelift { return try lowered(for: image, options: options) }
         let out = source(for: image, options: options)
         let h = nativeDigest(Array(out.source.utf8))
         let key = "\(h.0)-\(h.1)"

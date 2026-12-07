@@ -66,6 +66,15 @@ package struct AOTOptions: Sendable {
     /// each a hot resume function.
     package var inlineClosures = true
     package var brokenNoFlushAtPoll = false
+    /// The Release module's part 2 (docs/modules/cranelift-release.md): the
+    /// lowering's own switches (`AOTLowering.flags`). Cranelift's verifier,
+    /// and two broken variants of the lowering's shape (tests only): a
+    /// special send's slow path that flushes the SmallInteger 7 for every
+    /// operand, and a function entry that takes 7 for every operand below
+    /// the top.
+    package var lowerVerify = true
+    package var brokenLowerWrongFlush = false
+    package var brokenLowerWrongReload = false
     /// AOT 2 (docs/modules/aot-product.md), part 1's size levers.
     /// Which pcs get a hot resume function (lever b): every one AOT 1
     /// chose, the entry and backward-jump targets, the entry alone, or

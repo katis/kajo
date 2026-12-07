@@ -1,0 +1,194 @@
+import Foundation
+import KajoVM
+
+// The Release module's part 2 (docs/modules/cranelift-release.md): the
+// second producer of native code. The lowering is a Rust library over
+// Cranelift (`lower/`), built by `scripts/lower-build.sh` and loaded here
+// when `kajo aot --producer cranelift` or a test asks for it; no target
+// links it, so no build of the package needs cargo. This file writes what
+// it reads (the facts: the layout constants and every method's
+// `NativeMethodInfo`, as text) and calls its one entry.
+
+/// Which producer writes a module's native code.
+package enum NativeProducer: String, Sendable, CaseIterable {
+    /// `AOTGenerator`: C, compiled by clang (AOT 1 and 2).
+    case c
+    /// The lowering: one object file, no C compiler.
+    case cranelift
+}
+
+package struct LoweringError: Error, CustomStringConvertible, Equatable {
+    package let reason: String
+    package var description: String { reason }
+}
+
+/// What the lowering reports for one module.
+package struct LoweringReport: Sendable {
+    package var methods = 0
+    package var groups = 0
+    package var declined = 0
+    package var resumePoints = 0
+    package var functions = 0
+    package var objectBytes = 0
+    package var readMs = 0.0
+    package var lowerMs = 0.0
+    /// Methods a subset rule left out (they run interpreted), and their names.
+    package var excluded = 0
+    package var excludedNames: [String] = []
+}
+
+package enum AOTLowering {
+    /// The facts' format version (`lower/src/lib.rs`, `FACTS_VERSION`).
+    package static let factsVersion = 1
+    /// The interface's version (`LOWER_ABI`): the entry's arguments and the
+    /// report's shape. A library of another is refused.
+    package static let abi: UInt32 = 1
+
+    /// The library's file name on this system.
+    package static var libraryName: String {
+        #if os(Linux)
+        "libkajo_lower.so"
+        #else
+        "libkajo_lower.dylib"
+        #endif
+    }
+
+    /// The target the lowering writes for when none is named: this machine.
+    package static var hostTriple: String {
+        #if os(Linux)
+        "aarch64-unknown-linux-gnu"
+        #else
+        "aarch64-apple-darwin"
+        #endif
+    }
+
+    /// Where the library is: `KAJO_LOWER_LIB`, else beside the running
+    /// executable, else `.build/lower/release/` of the build directory the
+    /// executable is in or of the current directory (where
+    /// `scripts/lower-build.sh` puts it). nil when none of them holds it.
+    package static func libraryPath(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                    executable: String = CommandLine.arguments.first ?? "") -> String? {
+        let fm = FileManager.default
+        if let p = environment["KAJO_LOWER_LIB"], !p.isEmpty { return fm.fileExists(atPath: p) ? p : nil }
+        var candidates: [String] = []
+        let exe = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+        candidates.append(exe.deletingLastPathComponent().appendingPathComponent(libraryName).path)
+        var dir = exe.deletingLastPathComponent()
+        while dir.path != "/" && !dir.path.isEmpty {
+            if dir.lastPathComponent == ".build" {
+                candidates.append(dir.appendingPathComponent("lower/release/\(libraryName)").path)
+                break
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        candidates.append(fm.currentDirectoryPath + "/.build/lower/release/\(libraryName)")
+        return candidates.first { fm.fileExists(atPath: $0) }
+    }
+
+    /// The facts as the lowering reads them: a version line, the layout
+    /// constants (so the layout hash stays this side's), the three oops the
+    /// code folds, the opcodes it tells apart by number, and every method
+    /// with its literals and plain instructions.
+    package static func facts(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64) -> String {
+        var d = "kajo-facts \(factsVersion)\n"
+        d.reserveCapacity(infos.count * 700)
+        for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
+        d += "const LAYOUT_HASH0 \(NativeLayout.hash.0)\nconst LAYOUT_HASH1 \(NativeLayout.hash.1)\n"
+        d += "const NILV \(nilOop)\nconst TRUEV \(trueOop)\nconst FALSEV \(falseOop)\n"
+        d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
+        d += "const MAGIC \(nativeModuleMagic)\n"
+        for m in infos {
+            let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
+            d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
+            d += "lits" + m.literals.map { " \($0)" }.joined() + "\n"
+            for i in m.instructions {
+                d += "ins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
+            }
+            d += "end\n"
+        }
+        return d
+    }
+
+    /// The lowering's flags for `options` (`LOWER_*` in `lower/src/lib.rs`).
+    package static func flags(_ options: AOTOptions) -> UInt64 {
+        var f: UInt64 = 0
+        if options.lowerVerify { f |= 1 }
+        if options.brokenNoSendCount { f |= 2 }
+        if options.brokenNoFlushAtPoll { f |= 4 }
+        if options.brokenLowerWrongFlush { f |= 8 }
+        if options.brokenLowerWrongReload { f |= 16 }
+        return f
+    }
+
+    /// The methods of `infos` (the subset rule of `options` applied, as the
+    /// C generator applies it) lowered for `triple` into the object file
+    /// at `path`, by the library at `library` or the one `libraryPath`
+    /// finds.
+    package static func object(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
+                               options: AOTOptions = AOTOptions(), triple: String = hostTriple, to path: String,
+                               library: String? = nil) -> Result<LoweringReport, LoweringError> {
+        let chosen = options.subset.map { $0.select(infos) } ?? infos
+        var excludedNames: [String] = []
+        if chosen.count < infos.count {
+            let kept = Set(chosen.map(\.oop))
+            excludedNames = infos.filter { !kept.contains($0.oop) }.map(\.name).sorted()
+        }
+        let text = facts(chosen, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop)
+        switch object(facts: Array(text.utf8), flags: flags(options), triple: triple, to: path, library: library) {
+        case .success(var r):
+            r.excluded = infos.count - chosen.count
+            r.excludedNames = excludedNames
+            return .success(r)
+        case .failure(let e): return .failure(e)
+        }
+    }
+
+    /// The facts' bytes lowered into the object file at `path` (the tests'
+    /// seam: a text of another version, a truncated one).
+    package static func object(facts: [UInt8], flags: UInt64, triple: String = hostTriple, to path: String,
+                               library: String? = nil) -> Result<LoweringReport, LoweringError> {
+        guard let lib = library ?? libraryPath() else {
+            return .failure(LoweringError(reason: "the lowering's library \(libraryName) is not built (scripts/lower-build.sh) or KAJO_LOWER_LIB does not name it"))
+        }
+        typealias AbiFn = @convention(c) () -> UInt32
+        typealias ObjectFn = @convention(c) (UnsafePointer<UInt8>, Int, UnsafePointer<CChar>, UInt64, UnsafePointer<CChar>,
+                                             UnsafeMutableRawPointer, UnsafeMutablePointer<UInt8>, Int) -> Int32
+        let abiAt: UnsafeRawPointer, objectAt: UnsafeRawPointer
+        switch unsafe (nativeLibrarySymbol(lib, "kajo_lower_abi"), nativeLibrarySymbol(lib, "kajo_lower_object")) {
+        case (.success(let a), .success(let o)):
+            unsafe abiAt = a
+            unsafe objectAt = o
+        case (.failure(let e), _), (_, .failure(let e)):
+            return .failure(LoweringError(reason: "the lowering's library does not load: \(e)"))
+        }
+        let got = unsafe unsafeBitCast(abiAt, to: AbiFn.self)()
+        guard got == abi else {
+            return .failure(LoweringError(reason: "the lowering's library \(lib) has interface \(got), this kajo speaks \(abi)"))
+        }
+        let lower = unsafe unsafeBitCast(objectAt, to: ObjectFn.self)
+        // KajoLowerReport: six 64-bit counts, then two doubles.
+        let report = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8)
+        let message = UnsafeMutablePointer<UInt8>.allocate(capacity: 512)
+        defer {
+            unsafe report.deallocate()
+            unsafe message.deallocate()
+        }
+        unsafe report.initializeMemory(as: UInt8.self, repeating: 0, count: 64)
+        unsafe message.initialize(repeating: 0, count: 512)
+        let rc = facts.withUnsafeBufferPointer { text in
+            triple.withCString { t in
+                path.withCString { p in
+                    unsafe lower(text.baseAddress.unsafelyUnwrapped, text.count, t, flags, p, report, message, 512)
+                }
+            }
+        }
+        guard rc == 0 else {
+            let why = unsafe String(cString: message)
+            return .failure(LoweringError(reason: why.isEmpty ? "the lowering answered \(rc)" : why))
+        }
+        func count(_ i: Int) -> Int { Int(unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }
+        func ms(_ i: Int) -> Double { unsafe report.load(fromByteOffset: i * 8, as: Double.self) }
+        return .success(LoweringReport(methods: count(0), groups: count(1), declined: count(2), resumePoints: count(3),
+                                       functions: count(4), objectBytes: count(5), readMs: ms(6), lowerMs: ms(7)))
+    }
+}
