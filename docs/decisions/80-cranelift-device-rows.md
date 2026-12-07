@@ -87,3 +87,12 @@ Nothing new. The rule's verdict is recorded as it reads; whether decision
 3. The tier's core module (binding while workers run, development images
    on macOS): briefed next, with its model first? Recommended: yes. It
    does not depend on question 1.
+
+## The owner's answers
+
+2026-12-07, question 1: "go with cranelift for release". Against the
+recommendation (keep clang for Release for now). Decision 78's answer 2
+stands with the device rows known: Release code is emitted with Cranelift
+and the C generator is retired, at about 4 percent on the iPad and 11 on
+the iPhone behind clang at the same configuration, with `floats` slower
+than interpreted until the lowering changes. Questions 2 and 3 are open.

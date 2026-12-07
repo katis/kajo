@@ -2274,21 +2274,18 @@ rules). Read the record of an area before changing the area. Until
 
 Awaiting the owner: nothing that blocks. Cranelift's code on the devices
 (`80-cranelift-device-rows.md`, the Release module's part 1, built and
-measured 2026-12-07 by the main session on decision 79's answer 3) asks
-three things: does "Cranelift for Release too" (decision 78's answer 2)
-stand, when by the rule written first the speed does not stand on the
-iPhone or the iPad (recommended: keep clang for Release for now, build the
-lowering's slow-path shape and an inline SmallFloat path for the tier
-first, read the devices again with the same rule); if it goes on
-regardless, is that rule the bar for retiring the C generator (recommended
+measured 2026-12-07 by the main session on decision 79's answer 3) had its
+first question answered on 2026-12-07, against the recommendation (appended
+there): "go with cranelift for release", with the device rows known (by
+the rule written first the speed does not stand on the iPhone or the iPad).
+Open there: is that rule the bar for retiring the C generator (recommended
 yes); is the tier's core module briefed next, its model first (recommended
-yes; it does not depend on the first). Not met there: no 8-worker row, no
-scenario matrix; the iPhone at "serious" for a third to two thirds of its
-rows, every arm alike; the lowering has none of the product's size levers;
-the devices are left with the experiment's shell installed. Found and not
-briefed: an inline SmallFloat path in generated code; the product's own
-module is slower than the interpreter on `walk` on the iPhone (1.077).
-Cranelift in the process
+yes). Not met there: no 8-worker row, no scenario matrix; the iPhone at
+"serious" for a third to two thirds of its rows, every arm alike; the
+lowering has none of the product's size levers; the devices are left with
+the experiment's shell installed. Found and not briefed: an inline
+SmallFloat path in generated code; the product's own module is slower than
+the interpreter on `walk` on the iPhone (1.077). Cranelift in the process
 (`79-cranelift-in-process.md`, built and measured 2026-12-07 by the main
 session on decision 78's answer 4; by its rule "fits") had its three
 questions answered as recommended on 2026-12-07 (appended there): the tier
