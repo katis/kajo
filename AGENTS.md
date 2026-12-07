@@ -2281,9 +2281,10 @@ the rule written first the speed does not stand on the iPhone or the iPad).
 Open there: is that rule the bar for retiring the C generator (recommended
 yes); is the tier's core module briefed next, its model first (recommended
 yes). The Release module's part 2 is briefed since (`docs/modules/cranelift-release.md`:
-the lowering in the repository as a second producer, both gated) and asks
-who builds it (recommended: a build agent, as `docs/PROCESS.md` has it) and
-whether the Rust toolchain is pinned in the repository (recommended yes).
+the lowering in the repository as a second producer, both gated); the owner
+on who builds it, against the recommendation of a build agent: "you" (the
+main session). It asks whether the Rust toolchain is pinned in the
+repository (recommended yes).
 Not met there: no 8-worker row, no scenario matrix; the iPhone at
 "serious" for a third to two thirds of its rows, every arm alike; the
 lowering has none of the product's size levers; the devices are left with

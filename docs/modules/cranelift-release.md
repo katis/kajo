@@ -10,7 +10,9 @@ The recommendation taken there: this module's part 1 first, the device
 rows alone.
 
 Part 1 was built by the main session, as the two experiments were
-(decision 80). Part 2 is briefed below. Parts 3 to 5 are named and get
+(decision 80). Part 2 is briefed below and is built by the main session
+too: the owner, 2026-12-07, to this brief's first question (a build agent
+was recommended): "you". Parts 3 to 5 are named and get
 their own brief before anyone builds them.
 
 ## What it is
