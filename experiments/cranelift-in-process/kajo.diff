@@ -1,0 +1,123 @@
+--- a/Package.swift
++++ b/Package.swift
+@@ -90,7 +90,8 @@
+         .executableTarget(
+             name: "kajo",
+             dependencies: ["KajoVM", "KajoCompiler", "KajoDev", "KajoGenerator", "KajoAOT"],
+-            swiftSettings: [.strictMemorySafety()]
++            swiftSettings: [.strictMemorySafety()],
++            linkerSettings: [.unsafeFlags(["-LKAJO_CRANELIFT_LIB_DIR"]), .linkedLibrary("kajo_cranelift")]
+         ),
+         // libFuzzer targets for the kasm and snapshot loaders (`just fuzz`).
+         // Built plainly they replay a corpus and mutate it.
+--- a/Sources/kajo/main.swift
++++ b/Sources/kajo/main.swift
+@@ -105,6 +105,7 @@
+ case "version", "--version":
+     print("kajo \(KajoVM.version)")
+ case "run":
++    var nativeJIT = false
+     var options = Headless.Options()
+     var paths: [String] = []
+     var protocolSocket: String? = nil
+@@ -163,6 +164,7 @@
+         case "--protocol": protocolSocket = value()
+         case "--name": serviceName = value()
+         case "--native": options.native = loadNative(value())
++        case "--native-jit": nativeJIT = true
+         case let a where a.hasPrefix("--"): fail("unknown option \(a)\n\(usage)")
+         default: paths.append(args[i])
+         }
+@@ -187,6 +189,7 @@
+         guard let text = String(data: data, encoding: .utf8) else { fail("cannot read \(p)") }
+         files.append((p, text))
+     }
++    if nativeJIT { options.native = jitNative(files: files, image: imageBytes) }
+     // The Transcript on stderr, a line per event.
+     options.events = { line in
+         if let t = transcriptText(ofLine: line) { FileHandle.standardError.write((t + "\n").data(using: .utf8)!) }
+@@ -289,6 +292,58 @@
+     fail(usage)
+ }
+ 
++
++// Experiment (experiments/cranelift-in-process): the method facts and the
++// layout constants as text, for a producer in another language.
++func nativeDump(_ image: Image, _ infos: [NativeMethodInfo]) -> String {
++    var d = ""
++    for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
++    d += "const LAYOUT_HASH0 \(NativeLayout.hash.0)\nconst LAYOUT_HASH1 \(NativeLayout.hash.1)\n"
++    d += "const NILV \(image.nilOop)\nconst TRUEV \(image.trueOop)\nconst FALSEV \(image.falseOop)\n"
++    d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
++    d += "const MAGIC \(nativeModuleMagic)\n"
++    for m in infos {
++        let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
++        d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
++        d += "lits" + m.literals.map { " \($0)" }.joined() + "\n"
++        for i in m.instructions {
++            d += "ins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
++        }
++        d += "end\n"
++    }
++    return d
++}
++
++/// The Rust library's entry (experiments/cranelift-in-process/jit): the
++/// dump's text compiled into memory this process maps; the descriptor.
++@_silgen_name("kajo_cranelift_jit")
++func kajo_cranelift_jit(_ text: UnsafePointer<UInt8>, _ len: Int, _ report: UnsafeMutableRawPointer) -> UnsafeRawPointer?
++
++/// `--native-jit`: the image's methods compiled in this process and bound
++/// as a dylib's module is. The image is loaded once more for the facts.
++func jitNative(files: [(path: String, text: String)], image bytes: [UInt8]?) -> NativeModule {
++    let t0 = Date()
++    let image: Image
++    switch Headless.imageForNative(files: files, image: bytes) {
++    case .success(let im): image = im
++    case .failure(let f): fail("kajo: \(f)", 1)
++    }
++    let text = Array(nativeDump(image, image.nativeMethodInfos()).utf8)
++    image.close()
++    let t1 = Date()
++    let report = UnsafeMutableRawPointer.allocate(byteCount: 56, alignment: 8)
++    defer { unsafe report.deallocate() }
++    guard let d = unsafe text.withUnsafeBufferPointer({ unsafe kajo_cranelift_jit($0.baseAddress!, $0.count, report) }) else {
++        fail("kajo: the lowering failed", 1)
++    }
++    let t2 = Date()
++    func u(_ i: Int) -> UInt64 { unsafe report.load(fromByteOffset: i * 8, as: UInt64.self) }
++    func f(_ i: Int) -> String { String(format: "%.2f", unsafe report.load(fromByteOffset: i * 8, as: Double.self)) }
++    let line = "native-jit: methods=\(u(0)) groups=\(u(1)) declined=\(u(2)) functions=\(u(3)) dumpBytes=\(text.count) factsMs=\(String(format: "%.2f", t1.timeIntervalSince(t0) * 1000)) readMs=\(f(4)) lowerMs=\(f(5)) finalizeMs=\(f(6)) callMs=\(String(format: "%.2f", t2.timeIntervalSince(t1) * 1000))\n"
++    FileHandle.standardError.write(line.data(using: .utf8)!)
++    return unsafe NativeModule(descriptor: d)
++}
++
+ /// AOT 1: `--native <dylib>`.
+ func loadNative(_ path: String) -> NativeModule {
+     switch NativeModule.load(dylib: path) {
+--- a/Sources/kajo/Test.swift
++++ b/Sources/kajo/Test.swift
+@@ -11,6 +11,7 @@
+     var junit: String? = nil
+     var listing = false
+     var options = Headless.Options()
++    var nativeJIT = false
+     var i = 0
+     func value() -> String {
+         i += 1
+@@ -34,6 +35,7 @@
+         case "--delay-timer": options.delayTimer = value()
+         case "--sources": options.sourcesDirectory = value()
+         case "--native": options.native = loadNative(value())
++        case "--native-jit": nativeJIT = true
+         // The third review's small fixes, item 1: the heap verifiers at
+         // every pause (off by default here, above).
+         case "--verify": options.verify = .all
+@@ -61,6 +63,7 @@
+         }
+     }
+     let collector = EventCollector()
++    if nativeJIT { options.native = jitNative(files: [], image: bytes) }
+     let outcome = Headless.test(image: bytes, arguments: arguments, options: options) { collector.add($0) }
+     let events = collector.events
+     let report = TestReport(events)

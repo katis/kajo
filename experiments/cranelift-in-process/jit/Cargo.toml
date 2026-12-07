@@ -1,0 +1,25 @@
+[package]
+name = "kajo-cranelift-jit"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# An experiment (../DESIGN.md): evidence, not production code.
+[lib]
+name = "kajo_cranelift"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "kajo-cranelift-lower"
+path = "src/main.rs"
+
+[dependencies]
+cranelift-codegen = "=0.138.1"
+cranelift-frontend = "=0.138.1"
+cranelift-module = "=0.138.1"
+cranelift-object = "=0.138.1"
+cranelift-jit = "=0.138.1"
+libc = "0.2"
+
+[profile.release]
+debug = false
