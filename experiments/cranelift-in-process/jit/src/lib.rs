@@ -99,6 +99,10 @@ pub struct K {
     /// An arm added after the first numbers (RESULTS.md): a hot function
     /// also after every special send, so its slow path continues in one.
     hot_special: bool,
+    /// The same after an instruction the VM runs (`exec`): KAJO_LOWER_HOT
+    /// names `special`, `exec` or both (docs/modules/cranelift-release.md,
+    /// part 1, after the rows).
+    hot_exec: bool,
     w_countdown: i64, w_flag: i64, flag_barrier_word: i64, w_sends: i64, w_cache: i64, w_stackbase: i64,
     w_stackend: i64, w_table: i64, w_heap: i64, w_ntab: i64, w_vt: i64, w_out_fp: i64, w_out_hdr: i64,
     w_out_v: i64, w_out_pc: i64, w_nsends: i64, w_nreturns: i64, cache_entries: i64, cache_stride: i64,
@@ -134,7 +138,8 @@ impl K {
             f_caller_hdr: g("FRAME_CALLER_HDR"), f_context: g("FRAME_CONTEXT"), hw: g("FRAME_HEADER_WORDS"),
             empty_context: g("EMPTY_CONTEXT"), nilv: g("NILV"), truev: g("TRUEV"), falsev: g("FALSEV"),
             op_add: g("OP_ADD"), op_notnil: g("OP_NOTNIL"), op_value: g("OP_VALUE"),
-            hot_special: false,
+            hot_special: std::env::var("KAJO_LOWER_HOT").is_ok_and(|v| v.contains("special")),
+            hot_exec: std::env::var("KAJO_LOWER_HOT").is_ok_and(|v| v.contains("exec")),
             m,
         }
     }
@@ -212,6 +217,9 @@ impl Plan {
                 if kk.hot_special && i.raw >= kk.op_add && i.raw <= kk.op_notnil { hot.insert(next); }
             }
             if matches!(i.op, Op::Value | Op::Value1 | Op::Value2) && has_next { hot.insert(next); }
+            if kk.hot_exec && has_next && matches!(i.op, Op::PushClosure | Op::PushNewArray | Op::ClassOf | Op::PushThisContext | Op::SendSuper) {
+                hot.insert(next);
+            }
             if i.is_jump {
                 let t = next + i.a;
                 if i.a < 0 && m.at.contains_key(&t) {
@@ -1348,7 +1356,9 @@ pub fn target(opt: &str, pic: bool) -> OwnedTargetIsa {
     fb.set("opt_level", opt).unwrap();
     fb.set("is_pic", if pic { "true" } else { "false" }).unwrap();
     fb.set("preserve_frame_pointers", "false").unwrap();
-    isa::lookup_by_name("aarch64-apple-darwin").unwrap().finish(settings::Flags::new(fb)).unwrap()
+    // The host: this Mac, or the Linux gate's container (docs/modules/cranelift-release.md, part 1).
+    let triple = if cfg!(target_os = "linux") { "aarch64-unknown-linux-gnu" } else { "aarch64-apple-darwin" };
+    isa::lookup_by_name(triple).unwrap().finish(settings::Flags::new(fb)).unwrap()
 }
 
 /// Every method of the dump into `module`, with the tables and the descriptor.
@@ -1551,9 +1561,11 @@ pub unsafe extern "C" fn kajo_cranelift_jit(text: *const u8, len: usize, report:
         let (k, methods) = read_dump(text);
         let t1 = Instant::now();
         let opt = std::env::var("KAJO_CRANELIFT_OPT").unwrap_or("speed".into());
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
         let mut builder = cranelift_jit::JITBuilder::with_isa(target(&opt, false), default_libcall_names());
         // KAJO_CRANELIFT_MEMORY=mapjit: memory mapped for JIT use, which the
         // hardened runtime allows with the `allow-jit` entitlement.
+        #[cfg(target_os = "macos")]
         if std::env::var("KAJO_CRANELIFT_MEMORY").as_deref() == Ok("mapjit") {
             builder.memory_provider(Box::new(MapJit::new(256 << 20).expect("memory mapped for JIT use")));
         }
@@ -1587,6 +1599,7 @@ pub unsafe extern "C" fn kajo_cranelift_jit(text: *const u8, len: usize, report:
 /// the region writable and made executable for it again at `finalize`;
 /// data in ordinary memory. cranelift-jit's own provider maps plain memory
 /// and protects it, which the hardened runtime refuses.
+#[cfg(target_os = "macos")]
 struct MapJit {
     code: *mut u8,
     len: usize,
@@ -1597,12 +1610,15 @@ struct MapJit {
     writing: bool,
 }
 
+#[cfg(target_os = "macos")]
 unsafe impl Send for MapJit {}
 
+#[cfg(target_os = "macos")]
 extern "C" {
     fn sys_icache_invalidate(start: *mut libc::c_void, len: usize);
 }
 
+#[cfg(target_os = "macos")]
 impl MapJit {
     fn new(reserve: usize) -> std::io::Result<MapJit> {
         let p = unsafe {
@@ -1620,6 +1636,7 @@ impl MapJit {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl cranelift_jit::JITMemoryProvider for MapJit {
     fn allocate(&mut self, size: usize, align: u64, kind: cranelift_jit::JITMemoryKind) -> std::io::Result<*mut u8> {
         let align = (align as usize).max(16);
