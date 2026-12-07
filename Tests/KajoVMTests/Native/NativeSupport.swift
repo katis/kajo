@@ -76,7 +76,7 @@ enum NativeTest {
         let infos = image.nativeMethodInfos()
         let (nilOop, trueOop, falseOop) = (image.nilObject.raw, image.trueObject.raw, image.falseObject.raw)
         let text = AOTLowering.facts(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop)
-        let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(options)) \(options.arguments.joined(separator: " "))".utf8))
+        let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(options)) \(options.loweringArguments.joined(separator: " "))".utf8))
         let key = "lowered-\(h.0)-\(h.1)"
         if let m = cache.withLock({ $0[key] }) { return m }
         if let v = ProcessInfo.processInfo.environment["KAJO_AOT_OPTIONS"],

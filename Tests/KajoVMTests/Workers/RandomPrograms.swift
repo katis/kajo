@@ -39,6 +39,10 @@ private enum ModelValue { case none, int(Int64), object(Int) }
 /// paths' counts before and after).
 let randomStorePercent = Int(ProcessInfo.processInfo.environment["KAJO_RANDOM_STORES"] ?? "") ?? 15
 
+/// Part 3, step 2: the float steps' chance per step in percent
+/// (`KAJO_RANDOM_FLOATS`; 0 gives every seed its program without them).
+let randomFloatPercent = Int(ProcessInfo.processInfo.environment["KAJO_RANDOM_FLOATS"] ?? "") ?? 10
+
 /// Generate the program for `seed`. Every task Array has 8 slots.
 func randomProgram(_ seed: UInt64) -> RandomProgram {
     var rng = SeededRandom(seed)
@@ -47,6 +51,10 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
     // temp (`store_tv_slot`) come from a stream of their own, so every
     // seed's program keeps the steps it had and gains these between them.
     var stores = SeededRandom(seed ^ 0x5354_4F52_4553)
+    // Part 3, step 2: float arithmetic and a float comparison (the
+    // lowering's SmallFloat path beside a SmallFloat literal), from a
+    // stream of their own too. The model computes the same IEEE operations.
+    var floats = SeededRandom(seed ^ 0x464C_4F41_5453)
     let k = 2 + rng.below(5)
     var objects: [[ModelValue]] = []
     var published: [Int?] = Array(repeating: nil, count: k)
@@ -109,6 +117,23 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
                     out += ["push_temp 3", "push_closure \(b) 1", value, "value1", "pop",
                             "push_temp 1", "push_nil", "push_temp 3", "push_int 1", "send at: 1", "send sum: 1", "add",
                             "store_temp 1", "push_nil", "store_temp 3"]
+                }
+            }
+            if floats.chance(randomFloatPercent) {
+                let v = Int64(floats.below(201) - 100)
+                let fs: [Double] = [0.25, 1.5, -2.75, 0.999, 3.0, -0.5]
+                let f = fs[floats.below(fs.count)], g = fs[floats.below(fs.count)]
+                if floats.chance(50) {
+                    // acc += (v * f + g) truncated
+                    acc &+= Int64(Double(v) * f + g)
+                    out += ["push_temp 1", "push_int \(v)", "push_lit \(f)", "mul", "push_lit \(g)", "add", "send truncated 0", "add",
+                            "store_temp 1"]
+                } else {
+                    // acc += 1 when v * f < g
+                    let skip = label()
+                    if Double(v) * f < g { acc &+= 1 }
+                    out += ["push_int \(v)", "push_lit \(f)", "mul", "push_lit \(g)", "lt", "jump_if_false \(skip)",
+                            "push_temp 1", "push_int 1", "add", "store_temp 1", "\(skip):"]
                 }
             }
             if waitsLeft > 0 && rng.chance(25) {
@@ -292,6 +317,8 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
 /// 8 slots of an Array. Module 8: `nil nlr: v` answers v by a non-local
 /// return from a block evaluated by `apply:`.
 private let sumSource = """
+method SmallFloat truncated temps=0 prim=70
+end
 class RCell Object 2
 method RCell rset: temps=0
   push_temp 0
@@ -1057,23 +1084,6 @@ func brokenLoweredStore(_ config: RandomConfig, _ broken: AOTOptions, seeds: Int
     return (nil, "-", total)
 }
 
-/// Broken variant: the lowering's young barrier with its remember left
-/// out. Under the background workers' young collections (the young
-/// verifier after each drain) a task's cell, made by the root in another
-/// nursery, is named holding a young object of the task's nursery
-/// unremembered, at the first seed in every run by hand alone.
-@Test func aLoweredStoreWithoutItsRememberFailsTheYoungVerifier() throws {
-    var o = NativeTest.options
-    o.brokenLowerNoRemember = true
-    let (seed, report, c) = try brokenLoweredStore(.backgroundCollection, o, seeds: 20)
-    print("broken variant brokenLowerNoRemember backgroundCollection: seed \(String(describing: seed)) \(report.prefix(300)) nativeRemembers=\(c.remembers)")
-    // The young verifier's first report names the holder unremembered, or
-    // (when a collection came first, as under the suite's load) the young
-    // object it freed under the holder ("reachable entry N is free").
-    #expect(seed != nil && report.contains("young verifier"), "the broken variant passed 20 seeds: \(report.prefix(300))")
-    #expect(c.remembers == 0)
-}
-
 /// Broken variants of the lowering's inline store, by hand
 /// (`KAJO_BROKEN_LOWER_STORE=no-remember|plain-store`,
 /// `KAJO_BROKEN_LOWER_CONFIG=<configuration>`, eightWorkers by default):
@@ -1081,8 +1091,11 @@ func brokenLoweredStore(_ config: RandomConfig, _ broken: AOTOptions, seeds: Int
 /// left out leaves a young object named by a holder of another nursery
 /// unremembered; its scavenge frees the object under the holder, and the
 /// next collection traps on the free entry ("marking a reference to a
-/// free entry") before any verifier reports, so the variant cannot live in
-/// the suite (scripts/broken-variants.sh runs it). The plain store is a
+/// free entry") before any verifier reports; under the background workers'
+/// collections (`KAJO_BROKEN_LOWER_CONFIG=backgroundCollection`) the young
+/// verifier names the unremembered holder first when the run is alone, and
+/// the trap came first once in the suite's load, so the variant cannot live
+/// in the suite: a trap ends the test process. The plain store is a
 /// data race with the relocator by construction, which no seed was
 /// expected to show; `native-cc` checks the instructions instead.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_BROKEN_LOWER_STORE"] != nil))

@@ -17,6 +17,8 @@ set -uo pipefail
 root=${0:A:h:h}
 out=${KAJO_LOWER_TARGET_DIR:-$root/.build/lower}
 export PATH=$HOME/.cargo/bin:$PATH
+# Part 3: a fresh checkout has no .build, where the log goes.
+mkdir -p ${out:h}
 command -v cargo > /dev/null || { print "lower-build: FAILED no cargo on PATH or in ~/.cargo/bin"; exit 1 }
 cd $root/lower
 t0=$SECONDS

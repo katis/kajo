@@ -23,6 +23,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--producer c|cranelift] [--target <triple>]
+                [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] (cranelift)
        kajo run ... --native <module.dylib>
        kajo version
 \(clientUsage)
@@ -347,6 +348,9 @@ func runAOT(_ args: [String]) {
     }
     guard let dir = out, !paths.isEmpty else { fail(usage) }
     if producer == .cranelift, let why = AOTLowering.refusal(arguments: args) { fail("kajo aot: \(why)") }
+    if producer == .c, let a = args.first(where: { AOTLowering.loweringOnlyOptions.contains($0) }) {
+        fail("kajo aot: \(a) is the lowering's (--producer cranelift); the C generator does not implement it")
+    }
     options.lowerVerify = lowerVerify
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
@@ -387,9 +391,7 @@ func runAOT(_ args: [String]) {
                     fail("kajo aot: cannot write \(path)", 1)
                 }
             }
-            let rule = Array(options.arguments.drop { $0 != "--subset" })
-            let subset = rule.isEmpty ? ["--no-subset"] : rule
-            print("\(dir): 1 file: producer=cranelift target=\(triple) options=\(subset.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000))")
+            print("\(dir): 1 file: producer=cranelift target=\(triple) options=\(options.loweringArguments.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000))")
         }
         return
     }

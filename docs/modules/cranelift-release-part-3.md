@@ -420,13 +420,17 @@ reads it back into the task's sum. Interpreted, under the C producer and
 under the lowering, 100 seeds a configuration: no seed failing.
 
 **The broken variants.** `brokenLowerNoRemember` fails the young verifier
-in `backgroundCollection` at the first seed ("entry 1798 (young in 4) names
-young @... (nursery ...) in slot 0, and is not remembered for it"; under the
-suite's load once "reachable entry N is free", the object freed under its
-holder). In `eightWorkers` it traps instead, before any verifier reports:
-"KajoVM/Collector.swift:211: Assertion failed: marking a reference to a
-free entry" (`step0/broken-no-remember-1.txt`), so the suite runs it in
-`backgroundCollection`. `brokenLowerPlainStore` was not found in 100 seeds
+in `backgroundCollection` at the first seed when run alone ("entry 1798
+(young in 4) names young @... (nursery ...) in slot 0, and is not
+remembered for it"). In `eightWorkers` it traps before any verifier
+reports: "KajoVM/Collector.swift:211: Assertion failed: marking a reference
+to a free entry" (`step0/broken-no-remember-1.txt`). It was a suite test in
+`backgroundCollection` at the step 0 commit; in step 2's run of the random
+programs beside the other suites it trapped there too
+(`step2-random-1.txt`) and took the test process with it, so it is by hand
+only since step 2 (`KAJO_BROKEN_LOWER_STORE=no-remember
+KAJO_BROKEN_LOWER_CONFIG=backgroundCollection`, test
+`aLoweredStoreWithABrokenVariantByHand`). `brokenLowerPlainStore` was not found in 100 seeds
 of `relocateEveryLiveBlock` (`step0/broken-plain-store-reloc.txt`): it is a
 race with the relocator by construction, and no conflict happens there at
 all. What catches it is `native-cc`'s instruction check and
@@ -497,8 +501,29 @@ module, `size/sizes-1.txt`):
 | `sendhelper2` | the same with the probe in the helper, not a second tail call | text 2.31 MB | `fib` 1.45, `st-sends` 1.23 (single launches) | - / -50.2 % |
 | `speed_and_size` | Cranelift's optimization level, alone and with the helper | | | byte for byte the `speed` module's text |
 
-**4. `walk` on the iPhone**: one block, below (added after this choice was
-committed; the choice is the Mac's, as the rule says).
+**4. `walk` on the iPhone** (`~/kajo-scratch/cranelift-part-3/device/walk-iphone.txt`,
+`walk-iphone-table.txt`; 22:48 to 22:49, after the choice was committed;
+the choice is the Mac's, as the rule says). One block on the iPhone 13 Pro
+from the step 0 commit's tree with the device patch: I, P, C (every
+method, clang) and K (the lowering with the subset), five runs, the order
+rotated, every launch at "nominal", every launch bound and right.
+
+| Arm | ms (median) | ms / I | instructions / I | cycles / I | P-core clock, GHz |
+|---|--:|--:|--:|--:|---|
+| I | 3642.5 | 1 | 1 | 1 | 3.12 to 3.23 |
+| P | 3957.4 | 1.086 | 1.180 | 1.011 | 2.92 to 3.06 |
+| C | 3668.7 | 1.007 | 1.128 | 0.961 | 2.95 to 3.04 |
+| K | 4005.9 | 1.100 | 1.243 | 1.029 | 2.92 to 3.04 |
+
+Position 4 does not hold as written. All three native arms run 18 to 24
+percent more instructions at a higher IPC (2.7 to 2.9 against 2.4) and the
+phone runs their P core 5 to 8 percent slower than the interpreter's (2.9
+to 3.06 GHz against 3.1 to 3.2). By cycles P is 1.011 and K 1.029 of the
+interpreter and C 0.961; by time the clock adds about 7 percent to each.
+So the loss has one cause in both producers, but it is the core's clock
+under the native code's higher IPC, not instructions stalled under a miss.
+Whether that clock is a power limit or the regime the AGENTS.md lessons
+describe was not established from one block.
 
 **5. The starting positions:**
 
@@ -562,3 +587,90 @@ By the rule, each cost read against the bounds run's own control (0.036,
   spread" by 0.6 to 0.9 points on one kernel each, each with fewer or the
   same instructions. That reading is not the one taken; it is said here
   so that the owner can take the other.
+
+### Step 2: the changes the rule chose
+
+Four switches of the lowering (`lower/src/lib.rs`, flags 128 to 1024; on
+the Swift side `AOTOptions.lowerFloatPath`, `lowerHotSpecial`,
+`lowerFuseCompare`, `lowerSplitStoreCheck`, each `true` by default and in
+`--full`), each with a `--no-` option of `kajo aot --producer cranelift`
+(`AOTLowering.loweringOnlyOptions`; the C generator refuses them):
+
+- **The float path** (`--no-float-path`). An arithmetic (`+ - * /`) or a
+  comparison takes it in place of the SmallInteger path when the
+  instruction it falls through from pushed a SmallFloat literal, or was
+  itself given the path, and no jump enters it (`Plan.float_pc`, from the
+  bytecode, so it holds however the code is entered). Each operand that is
+  not the literal is tested: a SmallFloat is decoded, a SmallInteger
+  converted (`Double(_:)`'s rounding), anything else goes to the special
+  send's slow path, as `smallFloatArith` leaves to its caller. A division
+  by zero and a result that does not fit a SmallFloat go to the slow path;
+  nothing is boxed inline. Every other arithmetic's code is the plain
+  lowering's, byte for byte (the reason, in step 1, position 1).
+- **The hot function after a special send with no inline path**
+  (`--no-hot-special`): after `/`, `//`, `\\`, `at:put:` and `size` the
+  code continues in a hot function, not through the cold function's table.
+- **A comparison and its conditional jump as one branch**
+  (`--no-fuse-compare`): the comparison branches for the jump that follows
+  it; the jump's own block stays for every other way in (the cold
+  function's table, a resume after the comparison's slow path), so no
+  entry of the plan changes. In the float path too.
+- **The post-store check as two branches** (`--no-split-store-check`):
+  the relocating bit, then the state word's comparison, each its own
+  branch to the conflict's half.
+
+`kajo aot --producer cranelift`'s line names them
+(`options=--float-path_--hot-special_--fuse-compare_--split-store-check_--subset_callees`).
+
+**Tests** (`Tests/KajoVMTests/Native/FloatPathTests.swift` and the rest):
+
+- `theLoweringsSmallFloatPathAnswersAsTheInterpreter`, the float sweep:
+  ten operations, sixteen SmallFloat literals (zeros of both signs, 1e76
+  and 1e-76 at the range's edges, 1e30 so that products leave it), 52
+  operands (the literals, random SmallFloats, boxed Floats of 1e300,
+  1e-300, the infinities, NaN and 1e78 made right before each send,
+  SmallIntegers to the extremes and past 2^53), each operation both with
+  the literal known and with both operands tested: 33 000 answers
+  interpreted, under the C producer and under the lowering, the same
+  immediate, the same boxed bits or the same error every time
+  (`step2-tests-1.txt`).
+- The broken variants `brokenLowerFloatNoFit` (1e76 times the literal
+  1e30 answers a SmallFloat, "sf 3887011972258665279", where the others
+  box 1e106) and `brokenLowerFloatNoTag` (3 plus the literal 1.0 answers
+  1.0's bits, not 4.0).
+- `theHotFunctionAfterASpecialSendReloadsItsOperands`: part 2's
+  `brokenLowerWrongReload` covers the new entries (`20 + (17 \\ 5)`
+  answers 9, 7 + 2, where the cold function's entry would have given 14).
+  No new variant was needed.
+- The random programs gained a float step (its own stream, 10 percent a
+  step, `KAJO_RANDOM_FLOATS`): `(v * f + g) truncated` and `v * f < g`
+  with SmallFloat literals, the model the same IEEE operations; all 23
+  configurations, 30 seeds each, interpreted, under the C producer and
+  under the lowering: no seed failing (`step2-random-2.txt`).
+- The oracle: in `native-golden` the lowering's native sends are the C
+  producer's in every configuration, `lowered-plain` (the four switches
+  off) included; at 8 workers the lowered checksums and send counts are
+  the interpreter's.
+- Each switch off and on: the configuration `lowered-plain` of
+  `scripts/native-check.sh` in all three native gates (`step2-native-*.txt`:
+  golden, kernel-test 271 and 332 under all five configurations, cc).
+
+### Step 3: the lowering's product configuration
+
+`kajo aot --producer cranelift` with no option is the subset rule
+(`--subset callees`, the C product's) with the four switches on; `--full`
+is every method with the four switches on. No size lever is in either: the
+rule chose none (step 1). The product module's text, printed by
+`native-cc` (`step2-native-cc.txt`):
+
+| Configuration | Kernel image, text bytes | Sample app's release image |
+|---|--:|--:|
+| P (the C product) | 2 291 296 | 2 292 348 |
+| C (`--full`, clang) | 13 907 500 | 13 932 224 |
+| K product (`--producer cranelift`) | 4 780 880 (2.087 of P) | 4 781 124 (2.086) |
+| K `--full` | 12 072 108 | 12 098 116 |
+| K `--full`, the four switches off | 11 795 116 | 11 820 892 |
+
+Also built in step 2: `scripts/lower-build.sh` makes the directory its log
+goes to (a fresh checkout has no `.build`; found building the device
+tree).

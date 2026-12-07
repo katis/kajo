@@ -80,6 +80,21 @@ package struct AOTOptions: Sendable {
     /// barrier with the remember left out (tests only).
     package var brokenLowerPlainStore = false
     package var brokenLowerNoRemember = false
+    /// Part 3, step 2 (docs/modules/cranelift-release-part-3.md, the
+    /// choice): the lowering's code shapes, on by default and in `--full`
+    /// (they are not size levers): the SmallFloat path (`--no-float-path`),
+    /// a hot function after the special sends with no inline path
+    /// (`--no-hot-special`), a comparison and its conditional jump as one
+    /// branch (`--no-fuse-compare`), the post-store check as two branches
+    /// (`--no-split-store-check`). The C generator has none of them and
+    /// `kajo aot` refuses them for it. And the float path's two broken
+    /// variants (tests only).
+    package var lowerFloatPath = true
+    package var lowerHotSpecial = true
+    package var lowerFuseCompare = true
+    package var lowerSplitStoreCheck = true
+    package var brokenLowerFloatNoFit = false
+    package var brokenLowerFloatNoTag = false
     /// AOT 2 (docs/modules/aot-product.md), part 1's size levers.
     /// Which pcs get a hot resume function (lever b): every one AOT 1
     /// chose, the entry and backward-jump targets, the entry alone, or
@@ -161,6 +176,14 @@ extension AOTOptions {
             case "--return-marker": o.returnByLookup = false
             case "--no-inline-stores": o.inlineStores = false
             case "--no-inline-closures": o.inlineClosures = false
+            case "--float-path": o.lowerFloatPath = true
+            case "--no-float-path": o.lowerFloatPath = false
+            case "--hot-special": o.lowerHotSpecial = true
+            case "--no-hot-special": o.lowerHotSpecial = false
+            case "--fuse-compare": o.lowerFuseCompare = true
+            case "--no-fuse-compare": o.lowerFuseCompare = false
+            case "--split-store-check": o.lowerSplitStoreCheck = true
+            case "--no-split-store-check": o.lowerSplitStoreCheck = false
             default: rest.append(a)
             }
             i += 1
@@ -175,6 +198,22 @@ extension AOTOptions {
         if let r = subset {
             a += ["--subset", (r.callees ? ["callees"] : ["loops"]) .joined() + (r.noAccessors ? ",no-accessors" : "") + (r.maxBytes == .max ? "" : ",max=\(r.maxBytes)")]
         }
+        return a
+    }
+
+    /// Part 3: the lowering's options as `kajo aot --producer cranelift`
+    /// arguments (its `options=` and the tests' cache keys): what it takes,
+    /// on or off, and the subset rule or `--no-subset`.
+    package var loweringArguments: [String] {
+        var a = [lowerFloatPath ? "--float-path" : "--no-float-path", lowerHotSpecial ? "--hot-special" : "--no-hot-special",
+                 lowerFuseCompare ? "--fuse-compare" : "--no-fuse-compare",
+                 lowerSplitStoreCheck ? "--split-store-check" : "--no-split-store-check"]
+        if let r = subset {
+            a += ["--subset", (r.callees ? ["callees"] : ["loops"]).joined() + (r.noAccessors ? ",no-accessors" : "") + (r.maxBytes == .max ? "" : ",max=\(r.maxBytes)")]
+        } else {
+            a.append("--no-subset")
+        }
+        if !lowerVerify { a.append("--no-lower-verify") }
         return a
     }
 }

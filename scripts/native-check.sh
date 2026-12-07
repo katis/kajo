@@ -39,8 +39,8 @@ swift build -c release --product kajo >/dev/null || exit 2
 kajo=$(swift build -c release --product kajo --show-bin-path)/kajo
 scripts/lower-build.sh || exit 2
 export KAJO_LOWER_LIB=$PWD/.build/lower/release/libkajo_lower.dylib
-tmp=$(mktemp -d)
-trap 'rm -rf $tmp' EXIT
+tmp=$(mktemp -d); tmp0=$tmp
+trap 'rm -rf $tmp0' EXIT
 k=Tests/KajoVMTests/Fixtures/kernels
 fail=0
 
@@ -66,17 +66,33 @@ boundok() {
   if (( every )); then [[ -n $b && $b == $n ]]; else [[ -n $b && $b -ge $g && $(( n - b )) -le ${x:-0} ]]; fi
 }
 
-for config in ${=NATIVE_CONFIGS:-product full lowered-subset lowered}; do
+# Part 3 (docs/modules/cranelift-release-part-3.md): `lowered-plain` is the
+# lowering with every method and none of step 2's code shapes (the float
+# path, the hot function after a special send, the fused comparison, the
+# split post-store check), its native sends the full configuration's like
+# the others; `cc` prints each configuration's text bytes for the kernel
+# image and for the Sample app's release image (kajo new into the
+# temporary directory, a stand-in checkout naming this tree's kernel).
+text() { size -m $1 2>/dev/null | sed -n 's/.*Section (__TEXT, __text): \([0-9]*\).*/\1/p' }
+sample_image() {
+  [[ -f $tmp/../sample.img ]] && return 0
+  local w=$tmp/../sample; rm -rf $w; mkdir -p $w/ck/Prebuilt/bin
+  touch $w/ck/Prebuilt/Package.swift; ln -s $kajo $w/ck/Prebuilt/bin/kajo; ln -s $PWD/kernel $w/ck/kernel
+  (cd $w && $kajo new Sample --bundle-id dev.katajamaki.kajo.sample --kajo $w/ck > new.log 2>&1) \
+    && $kajo build-image -o $tmp/../sample.img --release kernel $w/Sample/src > /dev/null
+}
+for config in ${=NATIVE_CONFIGS:-product full lowered-subset lowered lowered-plain}; do
 case $config in
 product) aotflags=() cflags=$PRODUCT_CFLAGS producer=c every=0 against= ;;
 full) aotflags=(--full) cflags=-O2 producer=c every=1 against= ;;
 lowered-subset) aotflags=(--producer cranelift) cflags=- producer=cranelift every=0 against=product ;;
 lowered) aotflags=(--producer cranelift --full) cflags=- producer=cranelift every=1 against=full ;;
-*) print "native-check: NATIVE_CONFIGS takes product, full, lowered-subset and lowered"; exit 2 ;;
+lowered-plain) aotflags=(--producer cranelift --full --no-float-path --no-hot-special --no-fuse-compare --no-split-store-check) cflags=- producer=cranelift every=1 against=full ;;
+*) print "native-check: NATIVE_CONFIGS takes product, full, lowered-subset, lowered and lowered-plain"; exit 2 ;;
 esac
 if [[ $producer == cranelift ]]; then print "configuration $config: kajo aot ${aotflags[*]}, the linker only"
 else print "configuration $config: kajo aot ${aotflags[*]:-(defaults)}, clang $cflags"; fi
-rm -rf $tmp; mkdir -p $tmp
+tmp=$tmp0/c; rm -rf $tmp; mkdir -p $tmp
 case $what in
 golden)
   for pair in arith:372800000 fib:24682992 sends:1066666666666668 alloc:41950911 ivars:36383626 walk:9016009025388544 storeheavy:512000 closures:210210000 floats:7499750000; do
@@ -178,6 +194,9 @@ cc)
       if (( stores > 0 && pairs == stores )); then print "$target ok: $stores atomic stores, each a stlr followed by the ldar of the post-store check"
       else print "$target FAIL: $stores stlr, $pairs followed by an ldar"; fail=1; fi
     done
+    if sample_image && $kajo aot $aotflags $tmp/../sample.img -o $tmp/sample > /dev/null 2>&1; then
+      print "size $config: kernel image $(text $tmp/mac/kajo_native.o) text bytes, Sample image $(text $tmp/sample/kajo_native.o)"
+    else print "size $config: FAIL no Sample image or module"; fail=1; fi
     continue
   fi
   $kajo aot $aotflags $tmp/kernel.img -o $tmp/c || exit 2
@@ -186,9 +205,14 @@ cc)
     (cd $tmp/c && ls kajo_native_*.c | xargs -P 8 -I{} $cc $cflags -Wall -Wextra -Werror -c {} -o {}.$target.o 2>> ../$target.warnings) || true
     w=$(grep -c 'warning:\|error:' $tmp/$target.warnings 2>/dev/null)
     objs=$(ls $tmp/c/*.$target.o 2>/dev/null | wc -l | tr -d ' '); files=$(ls $tmp/c/kajo_native_*.c | wc -l | tr -d ' ')
-    if [[ ${w:-0} == 0 && $objs == $files ]]; then print "$target ok: $files files, 0 warnings, $(cat $tmp/c/*.$target.o | wc -c | tr -d ' ') object bytes"
+    if [[ ${w:-0} == 0 && $objs == $files ]]; then print "$target ok: $files files, 0 warnings, $(cat $tmp/c/*.$target.o | wc -c | tr -d ' ') object bytes, $(t=0; for f in $tmp/c/*.$target.o; do t=$(( t + $(text $f) )); done; print $t) text bytes"
     else print "$target FAIL: $objs of $files compiled, ${w:-0} warnings or errors"; head -20 $tmp/$target.warnings; fail=1; fi
-  done ;;
+  done
+  if sample_image && $kajo aot $aotflags $tmp/../sample.img -o $tmp/sample > /dev/null 2>&1 \
+     && (cd $tmp/sample && ls kajo_native_*.c | xargs -P 8 -I{} clang $cflags -fPIC -c {} -o {}.o); then
+    t=0; for f in $tmp/sample/*.o; do t=$(( t + $(text $f) )); done
+    print "size $config: kernel image $(t=0; for f in $tmp/c/*.mac.o; do t=$(( t + $(text $f) )); done; print $t) text bytes, Sample image $t"
+  else print "size $config: FAIL no Sample image or module"; fail=1; fi ;;
 *) print "native-check: golden, kernel-test or cc"; exit 2 ;;
 esac
 done

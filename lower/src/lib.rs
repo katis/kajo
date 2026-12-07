@@ -26,7 +26,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
 
-use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     types, AbiParam, Block, FuncRef, InstBuilder, JumpTableData, MemFlagsData, SigRef, Signature, Value,
 };
@@ -55,6 +55,23 @@ pub const LOWER_BROKEN_WRONG_RELOAD: u64 = 16;
 /// remember left out.
 pub const LOWER_BROKEN_PLAIN_STORE: u64 = 32;
 pub const LOWER_BROKEN_NO_REMEMBER: u64 = 64;
+/// Part 3, step 2 (docs/modules/cranelift-release-part-3.md, the choice):
+/// the code shapes step 1's rule chose, each a switch so that the gates can
+/// run without it. The SmallFloat path where a SmallFloat literal or
+/// another float-path operation comes just before an arithmetic or a
+/// comparison; a hot function after the special sends with no inline path
+/// (`/`, `//`, `\\`, `at:put:`, `size`); a comparison and the conditional
+/// jump after it as one branch; the post-store check's two tests as two
+/// branches.
+pub const LOWER_FLOAT_PATH: u64 = 128;
+pub const LOWER_HOT_SPECIAL: u64 = 256;
+pub const LOWER_FUSE_COMPARE: u64 = 512;
+pub const LOWER_SPLIT_STORE_CHECK: u64 = 1024;
+/// The float path's broken variants (tests only): a result encoded with no
+/// test that it fits a SmallFloat, and an operand decoded as a SmallFloat
+/// with no test of its tag.
+pub const LOWER_BROKEN_FLOAT_NO_FIT: u64 = 2048;
+pub const LOWER_BROKEN_FLOAT_NO_TAG: u64 = 4096;
 
 // MARK: the dump
 
@@ -240,6 +257,12 @@ struct Plan {
     hot: Vec<i64>,
     resume: Vec<i64>,
     first_resume: usize,
+    /// The pcs a jump goes to.
+    jumped_into: BTreeSet<i64>,
+}
+
+fn is_float_op(op: Op) -> bool {
+    matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Lt | Op::Gt | Op::Le | Op::Ge | Op::Eq | Op::Ne)
 }
 
 fn activates(i: &Ins, k: &K) -> bool {
@@ -268,6 +291,13 @@ fn plan_sets(m: &Method, kk: &K) -> (BTreeSet<i64>, BTreeSet<i64>) {
             }
             if activates(i, kk) && has_next { resume.insert(next); }
             if matches!(i.op, Op::Value | Op::Value1 | Op::Value2) && has_next { hot.insert(next); }
+            // Step 2: the code after a special send with no inline path
+            // continues in a hot function, not through the cold one's table.
+            if kk.flags & LOWER_HOT_SPECIAL != 0 && has_next && !i.extended
+                && matches!(i.op, Op::Div | Op::IntDiv | Op::Mod | Op::AtPut | Op::Size)
+                && m.ins[m.at[&next]].depth >= 0 {
+                hot.insert(next);
+            }
             if i.is_jump {
                 let t = next + i.a;
                 if i.a < 0 && m.at.contains_key(&t) {
@@ -302,7 +332,8 @@ fn decline_reason(m: &Method, kk: &K) -> Option<String> {
 impl Plan {
     fn new(k: usize, m: Method, first_resume: usize, kk: &K) -> Plan {
         let (hot, resume) = plan_sets(&m, kk);
-        Plan { k, m, hot: hot.into_iter().collect(), resume: resume.into_iter().collect(), first_resume }
+        let jumped_into = m.ins.iter().filter(|i| i.is_jump).map(|i| i.offset + i.length + i.a).collect();
+        Plan { k, m, hot: hot.into_iter().collect(), resume: resume.into_iter().collect(), first_resume, jumped_into }
     }
     fn depth_at(&self, pc: i64) -> Option<i64> {
         let d = self.m.ins[*self.m.at.get(&pc)?].depth;
@@ -312,6 +343,24 @@ impl Plan {
         self.resume.iter().position(|&p| p == pc).map(|i| self.first_resume + i)
     }
     fn is_hot(&self, pc: i64) -> bool { self.hot.contains(&pc) }
+    /// Step 2: the float path at `pc`. Some(true) when the operation (an
+    /// arithmetic or a comparison) follows, by falling through and with no
+    /// jump into it, an instruction that pushed a SmallFloat literal (the
+    /// second operand is then known); Some(false) when it follows an
+    /// operation given the float path (both operands are tested). The
+    /// choice is the bytecode's, so it holds however the code is entered.
+    fn float_pc(&self, pc: i64) -> Option<bool> {
+        let m = &self.m;
+        let i = &m.ins[*m.at.get(&pc)?];
+        if !is_float_op(i.op) || i.depth < 2 || i.extended { return None; }
+        if self.jumped_into.contains(&pc) { return None; }
+        let prev = m.ins.iter().find(|j| j.offset + j.length == pc && j.depth >= 0 && !j.is_jump)?;
+        if prev.op == Op::PushLit && !prev.extended && m.lits.get(prev.a as usize).is_some_and(|l| l & 3 == 2) {
+            return Some(true);
+        }
+        if is_float_op(prev.op) && self.float_pc(prev.offset).is_some() { return Some(false); }
+        None
+    }
     /// The pcs a hot function at `entry` runs (Emitter.region).
     fn region(&self, entry: i64) -> BTreeSet<i64> {
         let mut seen = BTreeSet::new();
@@ -554,6 +603,88 @@ impl<'a> F<'a> {
         self.b.switch_to_block(done);
         self.b.block_params(done)[0]
     }
+    // MARK: step 2's float path (smallFloatArith in ObjectModel/Numbers.swift)
+
+    /// A SmallFloat's double (`SmallFloat.decode`).
+    fn float_decode(&mut self, v: Value) -> Value {
+        let x = self.b.ins().ushr_imm(v, 2);
+        let small = self.b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, x, 1);
+        let xo = self.b.ins().iadd_imm(x, 768i64 << 53);
+        let r = self.b.ins().select(small, x, xo);
+        let bits = self.b.ins().rotr_imm(r, 1);
+        self.b.ins().bitcast(types::F64, MemFlagsData::new(), bits)
+    }
+    /// A double as a SmallFloat (`SmallFloat.encode`): whether it fits,
+    /// and the encoding.
+    fn float_encode(&mut self, r: Value) -> (Value, Value) {
+        let bits = self.b.ins().bitcast(I, MemFlagsData::new(), r);
+        let rr = self.b.ins().rotl_imm(bits, 1);
+        let x = self.b.ins().iadd_imm(rr, -(768i64 << 53));
+        let x4 = self.b.ins().ishl_imm(x, 2);
+        let e1 = self.b.ins().bor_imm(x4, 2);
+        if self.k.flags & LOWER_BROKEN_FLOAT_NO_FIT != 0 {
+            let t = self.c(1);
+            return (t, e1);
+        }
+        let x2 = self.b.ins().iadd_imm(x, -2);
+        let in1 = self.b.ins().icmp_imm(IntCC::UnsignedLessThan, x2, (1i64 << 62) - 2);
+        let rr4 = self.b.ins().ishl_imm(rr, 2);
+        let e2 = self.b.ins().bor_imm(rr4, 2);
+        let in2 = self.b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, rr, 1);
+        let fits = self.b.ins().bor(in1, in2);
+        let enc = self.b.ins().select(in1, e1, e2);
+        (fits, enc)
+    }
+    /// An operand as a double: a SmallFloat decoded, a SmallInteger
+    /// converted (as `Double(_:)` does), anything else `slow`.
+    fn to_f64(&mut self, v: Value, slow: Block) -> Value {
+        if self.k.flags & LOWER_BROKEN_FLOAT_NO_TAG != 0 { return self.float_decode(v); }
+        let join = self.b.create_block();
+        self.b.append_block_param(join, types::F64);
+        let fb = self.b.create_block();
+        let ib = self.b.create_block();
+        let t = self.b.ins().band_imm(v, 3);
+        let isf = self.b.ins().icmp_imm(IntCC::Equal, t, 2);
+        self.b.ins().brif(isf, fb, &[], ib, &[]);
+        self.b.switch_to_block(ib);
+        let iv = self.b.ins().band_imm(v, 1);
+        self.guard(iv, slow);
+        let sv = self.b.ins().sshr_imm(v, 1);
+        let c = self.b.ins().fcvt_from_sint(types::F64, sv);
+        self.b.ins().jump(join, &[c.into()]);
+        self.b.switch_to_block(fb);
+        let dd = self.float_decode(v);
+        self.b.ins().jump(join, &[dd.into()]);
+        self.b.switch_to_block(join);
+        self.b.block_params(join)[0]
+    }
+    /// Step 2: the instruction at `next` is a conditional jump the
+    /// comparison before it can branch for (the jump's own block stays, for
+    /// the ways into it other than falling through).
+    fn fusible(&self, bd: &Body, next: i64, d: i64) -> bool {
+        if self.k.flags & LOWER_FUSE_COMPARE == 0 { return false; }
+        let p = bd.p;
+        let Some(&ix) = p.m.at.get(&next) else { return false };
+        let nx = &p.m.ins[ix];
+        matches!(nx.op, Op::JumpIfTrue | Op::JumpIfFalse) && !nx.extended && nx.depth == d - 1
+            && bd.blk.contains_key(&(next + nx.length))
+    }
+    /// The conditional jump at `next`, taken by the comparison's own
+    /// branch on `c` (true: the left operand compared true). Ends the block.
+    fn branch_for(&mut self, bd: &Body, next: i64, d: i64, c: Value) {
+        let nx = &bd.p.m.ins[bd.p.m.at[&next]];
+        let tk = self.b.create_block();
+        let nt = self.b.create_block();
+        if nx.op == Op::JumpIfTrue { self.b.ins().brif(c, tk, &[], nt, &[]); } else { self.b.ins().brif(c, nt, &[], tk, &[]); }
+        let tg = next + nx.length + nx.a;
+        self.b.switch_to_block(tk);
+        if nx.a < 0 { self.poll(bd, tg, d - 2); }
+        self.go_to(bd, tg, d - 2, nx.a < 0);
+        self.b.switch_to_block(nt);
+        let after = next + nx.length;
+        self.b.ins().jump(bd.blk[&after], &[]);
+    }
+
     fn cold(&mut self) -> Block {
         let x = self.b.create_block();
         self.b.set_cold_block(x);
@@ -699,17 +830,31 @@ impl<'a> F<'a> {
             self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
         }
         let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
-        let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
-        let rel = self.b.ins().band_imm(e1, k.relocating_bit);
-        let relnz = self.b.ins().icmp_imm(IntCC::NotEqual, rel, 0);
-        let bad = self.b.ins().bor(ne, relnz);
         let sc = self.cold();
-        self.guard_not(bad, sc);
-        self.in_cold(sc, |me| {
-            me.flush(bd, dn);
-            let wv = me.c(w);
-            me.tail(me.ids.sh.store_conflict, me.fp, me.hdr, o, v, wv);
-        });
+        if k.flags & LOWER_SPLIT_STORE_CHECK != 0 {
+            // Step 2: the two tests as two branches (a joined condition is
+            // two `cset`, an `orr` and a `tst` in Cranelift's code).
+            let rel = self.b.ins().band_imm(e1, k.relocating_bit);
+            self.guard_not(rel, sc);
+            self.in_cold(sc, |me| {
+                me.flush(bd, dn);
+                let wv = me.c(w);
+                me.tail(me.ids.sh.store_conflict, me.fp, me.hdr, o, v, wv);
+            });
+            let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
+            self.guard_not(ne, sc);
+        } else {
+            let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
+            let rel = self.b.ins().band_imm(e1, k.relocating_bit);
+            let relnz = self.b.ins().icmp_imm(IntCC::NotEqual, rel, 0);
+            let bad = self.b.ins().bor(ne, relnz);
+            self.guard_not(bad, sc);
+            self.in_cold(sc, |me| {
+                me.flush(bd, dn);
+                let wv = me.c(w);
+                me.tail(me.ids.sh.store_conflict, me.fp, me.hdr, o, v, wv);
+            });
+        }
         // The young barrier.
         let after = self.b.create_block();
         let refb = self.b.create_block();
@@ -843,7 +988,51 @@ impl<'a> F<'a> {
         let d = i.depth;
         let next = i.offset + i.length;
         let mut ended = false;
+        let fpath = if k.flags & LOWER_FLOAT_PATH != 0 { p.float_pc(i.offset) } else { None };
         match i.op {
+            // Step 2: the float path, in place of the SmallInteger path.
+            _ if fpath.is_some() => {
+                let a = self.x(bd, d - 2);
+                let b = self.x(bd, d - 1);
+                let slow = self.cold();
+                self.in_cold(slow, |me| me.special(bd, i, d));
+                let x = self.to_f64(a, slow);
+                let y = if fpath == Some(true) { self.float_decode(b) } else { self.to_f64(b, slow) };
+                match i.op {
+                    Op::Add | Op::Sub | Op::Mul | Op::Div => {
+                        let r = match i.op {
+                            Op::Add => self.b.ins().fadd(x, y),
+                            Op::Sub => self.b.ins().fsub(x, y),
+                            Op::Mul => self.b.ins().fmul(x, y),
+                            _ => {
+                                let zero = self.b.ins().f64const(0.0);
+                                let yz = self.b.ins().fcmp(FloatCC::Equal, y, zero);
+                                self.guard_not(yz, slow);
+                                self.b.ins().fdiv(x, y)
+                            }
+                        };
+                        let (fits, enc) = self.float_encode(r);
+                        self.guard(fits, slow);
+                        self.setx(bd, d - 2, enc);
+                    }
+                    _ => {
+                        let fcc = match i.op {
+                            Op::Lt => FloatCC::LessThan, Op::Gt => FloatCC::GreaterThan,
+                            Op::Le => FloatCC::LessThanOrEqual, Op::Ge => FloatCC::GreaterThanOrEqual,
+                            Op::Eq => FloatCC::Equal, _ => FloatCC::NotEqual,
+                        };
+                        let fc = self.b.ins().fcmp(fcc, x, y);
+                        if self.fusible(bd, next, d) {
+                            self.branch_for(bd, next, d, fc);
+                            ended = true;
+                        } else {
+                            let (tv, fv) = (self.c(k.truev), self.c(k.falsev));
+                            let r = self.b.ins().select(fc, tv, fv);
+                            self.setx(bd, d - 2, r);
+                        }
+                    }
+                }
+            }
             Op::PushTemp => { let v = self.ld(self.fp, (1 + i.a) * 8); self.setx(bd, d, v); }
             Op::PushLit => { let v = self.c(p.m.lits[i.a as usize] as i64); self.setx(bd, d, v); }
             Op::PushSelf => { let v = self.ld(self.fp, 0); self.setx(bd, d, v); }
@@ -922,9 +1111,14 @@ impl<'a> F<'a> {
                     Op::Eq => IntCC::Equal, _ => IntCC::NotEqual,
                 };
                 let c = self.b.ins().icmp(cc, a, b);
-                let (tv, fv) = (self.c(k.truev), self.c(k.falsev));
-                let r = self.b.ins().select(c, tv, fv);
-                self.setx(bd, d - 2, r);
+                if self.fusible(bd, next, d) {
+                    self.branch_for(bd, next, d, c);
+                    ended = true;
+                } else {
+                    let (tv, fv) = (self.c(k.truev), self.c(k.falsev));
+                    let r = self.b.ins().select(c, tv, fv);
+                    self.setx(bd, d - 2, r);
+                }
             }
             Op::Identical | Op::NotIdentical => {
                 let a = self.x(bd, d - 2);

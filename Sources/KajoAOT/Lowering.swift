@@ -127,11 +127,18 @@ package enum AOTLowering {
         "--no-cold-minsize", "--return-marker", "--no-inline-stores", "--no-inline-closures",
     ]
 
+    /// Part 3: the options only the lowering implements, which `kajo aot`
+    /// refuses for the C generator.
+    package static let loweringOnlyOptions: [String] = [
+        "--float-path", "--no-float-path", "--hot-special", "--no-hot-special", "--fuse-compare", "--no-fuse-compare",
+        "--split-store-check", "--no-split-store-check",
+    ]
+
     /// The refusal of the first argument the lowering does not implement,
     /// or nil.
     package static func refusal(arguments: [String]) -> String? {
         guard let a = arguments.first(where: { unimplementedOptions.contains($0) }) else { return nil }
-        return "the lowering (--producer cranelift) does not implement \(a); it takes --full, --subset, --no-subset, --target and --no-lower-verify"
+        return "the lowering (--producer cranelift) does not implement \(a); it takes --full, --subset, --no-subset, --[no-]float-path, --[no-]hot-special, --[no-]fuse-compare, --[no-]split-store-check, --target and --no-lower-verify"
     }
 
     /// The lowering's flags for `options` (`LOWER_*` in `lower/src/lib.rs`).
@@ -144,6 +151,12 @@ package enum AOTLowering {
         if options.brokenLowerWrongReload { f |= 16 }
         if options.brokenLowerPlainStore { f |= 32 }
         if options.brokenLowerNoRemember { f |= 64 }
+        if options.lowerFloatPath { f |= 128 }
+        if options.lowerHotSpecial { f |= 256 }
+        if options.lowerFuseCompare { f |= 512 }
+        if options.lowerSplitStoreCheck { f |= 1024 }
+        if options.brokenLowerFloatNoFit { f |= 2048 }
+        if options.brokenLowerFloatNoTag { f |= 4096 }
         return f
     }
 
