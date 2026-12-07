@@ -186,3 +186,291 @@ private func answer(_ src: String, _ selector: String, _ argument: Int64, module
     #expect(refusal(text, library: "/nonexistent/libkajo_lower.dylib").contains("does not load"))
     #expect(AOTLowering.libraryPath(environment: ["KAJO_LOWER_LIB": "/nonexistent/lib"], executable: "/bin/ls") == nil)
 }
+
+// Part 3, step 0 (docs/modules/cranelift-release-part-3.md): the review's
+// findings (docs/reviews/2026-12-07/lowering.md), each test written before
+// its fix and run on the starting commit first.
+
+/// A program's facts and the library, for the tests that add methods to
+/// them by hand.
+private func baseFacts() throws -> (text: String, library: String) {
+    let rt = try Runtime(twoSendsProgram, background: 1, start: false, native: false)
+    defer { rt.stop(verifyHeap: false) }
+    let library = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
+    return (AOTLowering.facts(rt.image.nativeMethodInfos(), nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
+                              falseOop: rt.image.falseObject.raw), library)
+}
+
+/// `ins` lines in the facts' form for an opcode at a pc.
+private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0, depth: Int) -> String {
+    "ins \(op.rawValue) \(op.mnemonic) \(pc) \(length) \(a) \(b) 0 \(depth) \(op.isJump ? 1 : 0) \(op.specialArgc)\n"
+}
+
+/// Review F3: a method the slow paths' word cannot hold (code past 2^24
+/// bytes, a send whose next pc reaches bit 32 of its word) and a resume
+/// point with no traced depth are declined with a reason, as the C
+/// generator declines; the module is made. On the starting commit the
+/// first panicked inside the library ("the lowering failed") and the
+/// second packed a wrong pc with no refusal.
+@Test func theLoweringDeclinesWhatItCannotPack() throws {
+    let (text, library) = try baseFacts()
+    let big = 1 << 24
+    var t = text
+    // (a) a special send past 2^24: wpack's pc.
+    t += "method 0 0 0 2 0 0 0 \(big + 16) 901 1 0 0 pastSpecial\nlits\n" + ins(.pushInt, 0, 2, a: 1, depth: 0)
+        + ins(.pushInt, big, 2, a: 2, depth: 1) + ins(.add, big + 2, 1, depth: 2) + ins(.returnTop, big + 3, 1, depth: 1) + "end\n"
+    // (b) only a send past 2^24: `next << 8` into the resume index.
+    t += "method 0 0 0 1 0 0 0 \(big + 16) 902 1 0 0 pastSend\nlits 0\n" + ins(.pushNil, 0, 1, depth: 0)
+        + ins(.send, big, 3, a: 0, b: 0, depth: 1) + ins(.returnTop, big + 3, 1, depth: 1) + "end\n"
+    // (c) a send whose next pc has no traced depth.
+    t += "method 0 0 0 1 0 0 0 4 903 1 0 0 untraced\nlits 0\n" + ins(.pushNil, 0, 1, depth: 0)
+        + ins(.send, 1, 2, a: 0, b: 0, depth: 1) + ins(.returnTop, 3, 1, depth: -1) + "end\n"
+    let out = NativeTest.directory.appendingPathComponent("declined-\(getpid()).o").path
+    defer { try? FileManager.default.removeItem(atPath: out) }
+    let whole = AOTLowering.object(facts: Array(text.utf8), flags: 1, to: out, library: library)
+    let r = AOTLowering.object(facts: Array(t.utf8), flags: 1, to: out, library: library)
+    switch (whole, r) {
+    case (.success(let w), .success(let d)):
+        #expect(d.declined == w.declined + 3 && d.methods == w.methods, "declined \(d.declined) of \(w.declined)")
+        let reasons = d.declinedReasons.joined(separator: "; ")
+        #expect(reasons.contains("pastSpecial: \(big + 16) bytes of code"), "\(reasons)")
+        #expect(reasons.contains("pastSend: \(big + 16) bytes of code"), "\(reasons)")
+        #expect(reasons.contains("untraced: a resume point at pc 3 with no traced depth"), "\(reasons)")
+    case (_, .failure(let e)): Issue.record("the module was not made: \(e)")
+    case (.failure(let e), _): Issue.record("the base facts did not lower: \(e)")
+    }
+}
+
+/// Review F7: an instruction that falls through to a pc with no block is
+/// refused when the module is made, not a trap when a program reaches it.
+/// Review F8: an empty text is a refusal on both sides of the boundary.
+@Test func theLoweringRefusesAFallThroughAndAnEmptyText() throws {
+    let (text, library) = try baseFacts()
+    let out = NativeTest.directory.appendingPathComponent("fallthrough-\(getpid()).o").path
+    defer { try? FileManager.default.removeItem(atPath: out) }
+    let t = text + "method 0 0 0 1 0 0 0 2 904 1 0 0 fallsOff\nlits\n" + ins(.pushNil, 0, 1, depth: 0) + "end\n"
+    switch AOTLowering.object(facts: Array(t.utf8), flags: 1, to: out, library: library) {
+    case .success: Issue.record("a fall-through to no instruction was lowered")
+    case .failure(let e): #expect(e.reason.contains("falls through to pc 1"), "\(e.reason)")
+    }
+    if ProcessInfo.processInfo.environment["KAJO_REVIEW_F8_BEFORE"] == nil {
+        switch AOTLowering.object(facts: [], flags: 1, to: out, library: library) {
+        case .success: Issue.record("an empty text was lowered")
+        case .failure(let e): #expect(e.reason.contains("version line"), "\(e.reason)")
+        }
+    }
+}
+
+/// Review F4: the library is found by the executable's real path, never
+/// by the current directory. A relative name (how a shell passes `kajo`
+/// run from PATH) finds nothing, even with a library under the current
+/// directory's `.build` (this checkout's, built by scripts/lower-build.sh,
+/// where `swift test` runs); an executable beside a planted library finds
+/// that one, and so does one in a `.build` tree.
+@Test func theLibraryIsFoundBesideTheExecutableAndNeverByTheCurrentDirectory() throws {
+    let cwdLibrary = FileManager.default.currentDirectoryPath + "/.build/lower/release/\(AOTLowering.libraryName)"
+    print("review-F4 cwd library exists=\(FileManager.default.fileExists(atPath: cwdLibrary))")
+    #expect(AOTLowering.libraryPath(environment: [:], executable: "kajo") == nil)
+    #expect(AOTLowering.libraryPath(environment: [:], executable: "./kajo") == nil)
+    let dir = NativeTest.directory.appendingPathComponent("planted-\(getpid())")
+    let bin = dir.appendingPathComponent("bin"), build = dir.appendingPathComponent(".build/release")
+    let lowered = dir.appendingPathComponent(".build/lower/release")
+    for d in [bin, build, lowered] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    defer { try? FileManager.default.removeItem(at: dir) }
+    FileManager.default.createFile(atPath: bin.appendingPathComponent(AOTLowering.libraryName).path, contents: Data())
+    FileManager.default.createFile(atPath: lowered.appendingPathComponent(AOTLowering.libraryName).path, contents: Data())
+    #expect(AOTLowering.libraryPath(environment: [:], executable: bin.appendingPathComponent("kajo").path)
+            == bin.appendingPathComponent(AOTLowering.libraryName).path)
+    #expect(AOTLowering.libraryPath(environment: [:], executable: build.appendingPathComponent("kajo").path)
+            == lowered.appendingPathComponent(AOTLowering.libraryName).path)
+}
+
+/// Review F5: the C generator's options the lowering does not implement
+/// are refused with a line, `--full` and the subset rule are taken.
+@Test func theLoweringRefusesTheOptionsItDoesNotImplement() {
+    for a in AOTLowering.unimplementedOptions {
+        let why = AOTLowering.refusal(arguments: ["--full", a, "x"])
+        #expect(why?.contains("does not implement \(a)") == true, "\(a): \(String(describing: why))")
+    }
+    #expect(AOTLowering.refusal(arguments: ["--full", "--subset", "callees", "--no-subset", "--no-lower-verify"]) == nil)
+}
+
+/// Review F2's other paths that no test forced under the lowering, each
+/// run interpreted, under the C producer and under the lowering, the same
+/// answer or the same error from all three: a non-Boolean jump and a slot
+/// read and a slot write past a shrunk receiver (`fail`), a primitive that
+/// fails into its method's body (the primitive activation's frame), an
+/// extended push and an extended send (`ext`), a block activated with the
+/// wrong argument count (the block activation's fallback).
+@Test func theSlowPathsNoTestForcedAgreeUnderBothProducers() throws {
+    var lits = ""
+    for i in 0..<300 { lits += "  push_lit \(1000 + i)\n  pop\n" }
+    let src = """
+    class P Object 3
+    class Q Object 1
+    method UndefinedObject notBoolean temps=0
+      push_int 3
+      jump_if_true yes
+      push_int 1
+      return_top
+    yes:
+      push_int 2
+      return_top
+    end
+    method P shrinkAndRead temps=0
+      push_self
+      push_lit @Q
+      send basicNew 0
+      send become: 1
+      pop
+      push_ivar 2
+      return_top
+    end
+    method UndefinedObject read temps=0
+      push_lit @P
+      send basicNew 0
+      send shrinkAndRead 0
+      return_top
+    end
+    method UndefinedObject gat: temps=0 prim=14
+      push_int 99
+      return_top
+    end
+    method UndefinedObject primFails temps=0
+      push_nil
+      push_int 0
+      send gat: 1
+      push_nil
+      push_int 1
+      send gat: 1
+      pop
+      return_top
+    end
+    method UndefinedObject id: temps=0
+      push_temp 0
+      return_top
+    end
+    method UndefinedObject extended temps=0
+    \(lits)  push_nil
+      push_lit 1299
+      send id: 1
+      return_top
+    end
+    method BlockClosure value temps=0
+      push_int 55
+      return_top
+    end
+    method UndefinedObject wrongCount temps=0
+      push_closure one 0
+      value
+      return_top
+    block one args=1 copied=0 temps=0
+      push_temp 0
+      block_return
+    end
+    """
+    let cases: [(String, String)] = [("notBoolean", "mustBeBoolean"), ("read", "invalidSlotAccess"), ("primFails", "99"),
+                                     ("extended", "1299"), ("wrongCount", "55")]
+    for producer in [nil, NativeProducer.c, .cranelift] {
+        let h = try Harness(src)
+        defer { h.destroy() }
+        if let producer {
+            let r = h.interpreter.bind(native: try NativeTest.module(for: h.image, producer: producer))
+            #expect(r.refused == nil && r.bound == r.methods, "\(producer): \(r)")
+        }
+        for (selector, want) in cases {
+            let got: String
+            switch h.run(selector, []) {
+            case .success(let v): got = v.isSmallInteger ? "\(v.smallIntegerValue)" : "\(v)"
+            case .failure(let e): got = "\(e.kind)"
+            }
+            #expect(got == want, "\(selector) under \(producer.map { "\($0)" } ?? "the interpreter"): \(got)")
+        }
+        if producer != nil { #expect(h.interpreter.nativeCounters.nativeSends > 0) }
+    }
+}
+
+/// The activation's overflow path from a native send and the block
+/// activation's room check: recursion through a send and a block, deep
+/// enough that the stack grows under native frames, under both producers.
+@Test func theStackGrowsUnderBothProducersThroughSendsAndBlocks() throws {
+    let src = """
+    method UndefinedObject down: temps=0
+      push_temp 0
+      push_int 0
+      eq
+      jump_if_false more
+      push_int 0
+      return_top
+    more:
+      push_nil
+      push_closure step 1
+      push_temp 0
+      push_int 1
+      sub
+      value1
+      push_int 1
+      add
+      return_top
+    block step args=1 copied=1 temps=0
+      push_temp 1
+      push_temp 0
+      send down: 1
+      block_return
+    end
+    """
+    for producer in [NativeProducer.c, .cranelift] {
+        try NativeTest.$producerOverride.withValue(producer) {
+            let rt = try Runtime(src, background: 1, native: true)
+            let p = rt.spawn("down:", [Oop(smallInteger: 20000)])
+            #expect(rt.waitAllTerminated())
+            #expect(rt.result(p) == 20000, "\(producer)")
+            #expect(rt.vm.counters.stackGrowths > 0 && rt.vm.nativeCounters.nativeSends > 10000, "\(producer): \(rt.vm.counters.stackGrowths) growths")
+            rt.stop()
+        }
+    }
+}
+
+/// Review F6 beside `native-cc`'s check: the inline store is an `stlr`
+/// (Cranelift's seq_cst store on arm64) and its broken variant, a plain
+/// store, has none. Counted on the object's words (arm64's encodings, any
+/// registers), so it reads the same on Linux.
+@Test func theInlineStoreIsAReleaseStoreAndItsBrokenVariantIsNot() throws {
+    let src = """
+    class Cell Object 2
+    method Cell put: temps=0
+      push_temp 0
+      store_ivar 1
+      push_self
+      return_top
+    end
+    """
+    let rt = try Runtime(src, background: 1, start: false, native: false)
+    defer { rt.stop(verifyHeap: false) }
+    let library = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
+    func words(_ options: AOTOptions) throws -> (stlr: Int, ldar: Int) {
+        let out = NativeTest.directory.appendingPathComponent("stlr-\(getpid())-\(options.brokenLowerPlainStore).o").path
+        defer { try? FileManager.default.removeItem(atPath: out) }
+        let infos = rt.image.nativeMethodInfos()
+        if case .failure(let e) = AOTLowering.object(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
+                                                    falseOop: rt.image.falseObject.raw, options: options, to: out, library: library) {
+            throw NativeTest.CompileError(description: "\(e)")
+        }
+        let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: out)))
+        var stlr = 0, ldar = 0
+        for i in stride(from: 0, to: bytes.count - 3, by: 4) {
+            let w = UInt32(bytes[i]) | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2]) << 16 | UInt32(bytes[i + 3]) << 24
+            if w & 0xFFFF_FC00 == 0xC89F_FC00 { stlr += 1 }
+            if w & 0xFFFF_FC00 == 0xC8DF_FC00 { ldar += 1 }
+        }
+        return (stlr, ldar)
+    }
+    var o = NativeTest.options
+    o.subset = nil
+    let whole = try words(o)
+    o.brokenLowerPlainStore = true
+    let broken = try words(o)
+    print("lowering stores: stlr=\(whole.stlr) ldar=\(whole.ldar); plain-store variant stlr=\(broken.stlr) ldar=\(broken.ldar)")
+    #expect(whole.stlr > 0 && whole.ldar >= whole.stlr)
+    #expect(broken.stlr == 0 && broken.ldar == whole.ldar)
+}

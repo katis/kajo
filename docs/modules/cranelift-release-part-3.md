@@ -361,3 +361,85 @@ Decisions only; build the recommended option where one is given.
    the owner with the cause.
 3. The size clause's thresholds (1.15 "stands", 1.35 "near") are new
    here. Recommended: as written.
+
+## As built (2026-12-07, the build agent)
+
+Starting commit 0237640. Rust 1.100.1 (pinned), Cranelift 0.138.1,
+swift.org 6.4.2 first on PATH, Apple clang 21.0.0. Work files in
+`~/kajo-scratch/cranelift-part-3/`. The rule's copy:
+`rule.txt`, `rule-time.txt` (21:25:29, before any number of step 1).
+
+### Step 0: the review's findings
+
+Each test was run before its fix (`step0/before-f3-f4-f7.txt`: the three
+failing, F3 with the library's own panic "the lowering failed: assertion
+failed: pc < (1 << 24) ...", F4 answering this checkout's
+`.build/lower/release/libkajo_lower.dylib` for the executable "kajo", F7
+lowering the fall-through). F8's empty text was not run before its fix: on
+the starting commit it is `unsafelyUnwrapped` of nil, a trap in the debug
+test build.
+
+| Finding | What was done | Test |
+|---|---|---|
+| F1 | The object holds `kajo_native_ref`, a pointer to the descriptor in `__DATA_CONST,__kajo_native` (Mach-O targets), marked used (`N_NO_DEAD_STRIP`), as the C's `used, section(...)` is. Measured (`step0/f1/`): an executable that names nothing of the module, linked with `-dead_strip`, keeps the section and all 109 functions (51568 text bytes of the object's 51660, the rest alignment), and reads the descriptor through `getsectiondata` (magic, 20 groups, 91 resume points). A C control with the same section and no `used` loses section and data under `-dead_strip`; with `used` keeps both. So the used symbol keeps the module; part 4 needs no linker option for it. `native-cc`'s lowered rows count the section in the object and in such an executable, and fail on 0 | `native-cc` (`step0/native-cc-2.txt`) |
+| F2 | Counters of the three out-of-line halves (`nativeStoreBarriers`, `nativeStoreConflicts`, `nativeRemembers`, on the run line and in `kajo test`'s summary). The random programs gained store steps (below). Broken variants `brokenLowerNoRemember` and `brokenLowerPlainStore` | `aLoweredStoreWithoutItsRememberFailsTheYoungVerifier`, `aLoweredStoreWithABrokenVariantByHand`, `theSlowPathsNoTestForcedAgreeUnderBothProducers`, `theStackGrowsUnderBothProducersThroughSendsAndBlocks` |
+| F3 | The lowering declines, with a reason, a method of 2^24 bytes of code or more and a method with a hot or resume pc that has no traced depth (`decline_reason`; the declines reach `kajo aot`'s stderr as "declined: name: reason", as the C generator's do). The C generator is not changed | `theLoweringDeclinesWhatItCannotPack`; the crate's `the_packed_word_at_each_fields_limit` |
+| F4 | `libraryPath` takes the process's own path (`Bundle.main.executablePath`), refuses a relative one, and has no current-directory candidate | `theLibraryIsFoundBesideTheExecutableAndNeverByTheCurrentDirectory` |
+| F5 | `kajo aot --producer cranelift` and the tests' `KAJO_AOT_OPTIONS` under the lowering refuse `--hot`, `--[no-]send-helper`, `--[no-]shared-tails`, `--[no-]cold-minsize`, `--return-marker`, `--no-inline-stores` and `--no-inline-closures` with a line (`AOTLowering.unimplementedOptions`) | `theLoweringRefusesTheOptionsItDoesNotImplement` |
+| F6 | `native-cc`'s lowered rows disassemble the kernel image's object and require each `stlr` to be followed by an `ldar` within six instructions in the order they run (an unconditional branch followed). Read before writing the check: of 1901 `stlr` in the full module, 1899 are followed at once by the `ldar`; one has a `mov` between and one a `b` to the next block | `native-cc` (878 and 1901 pairs, `step0/native-cc-2.txt`); `theInlineStoreIsAReleaseStoreAndItsBrokenVariantIsNot` (8 `stlr`, the plain-store variant 0) |
+| F7 | A fall-through to a pc with no block is a panic when the module is made, answered 2 with the method and pcs | `theLoweringRefusesAFallThroughAndAnEmptyText` |
+| F8 | Swift passes a pointer that is not null for an empty text; Rust takes no slice of a null pointer | the same test, refused "do not start with their version line" |
+
+**The store paths, counted** (`step0/random-lowered-stores0.txt` and
+`stores15.txt`, 100 seeds a configuration under the lowering;
+`step0/store-counts.txt`):
+
+- Before the new steps (`KAJO_RANDOM_STORES=0` gives every seed its old
+  program): 0 calls of each of the three halves in all 23 configurations.
+- After: `store_barriers` 42 to 2075 calls a configuration where a marking
+  cycle or the barrier stress runs (0 where none can), `remember` 128 to 757
+  in every configuration with a nursery (0 under `markingAlwaysOn` and
+  `youngBarrierAlwaysOn`, where the barriers' path takes every store),
+  `store_conflict` 0 in all 23, `relocateEveryLiveBlock` included.
+- The golden kernels at 1 and 8 workers: `alloc` 24 004 and 24.7 million
+  barrier calls, `walk` 21 731 and 168 080 remembers, every other kernel 0.
+  The kernel's 271 tests: 108 502 remembers; the tools' 332: 110 920; no
+  barrier call and no conflict in either.
+- So the conflict half is still reached by nothing. Forcing it needs a
+  relocation of the holder between the store and its check; no test switch
+  does that today, and none was added here.
+
+**The store steps.** Each step draws from a stream of its own
+(`seed ^ "STORES"`), so every seed keeps its old program and gains steps
+between its old ones (15 percent a step, `KAJO_RANDOM_STORES`). A step
+stores an integer, the current object or a new Array, either through a
+`RCell` accessor (`store_ivar`, the task's cell made by the root, so in
+another nursery or old) or through a block writing an outer temp vector
+(`store_tv_slot`, the vector scavenged first a third of the time), and
+reads it back into the task's sum. Interpreted, under the C producer and
+under the lowering, 100 seeds a configuration: no seed failing.
+
+**The broken variants.** `brokenLowerNoRemember` fails the young verifier
+in `backgroundCollection` at the first seed ("entry 1798 (young in 4) names
+young @... (nursery ...) in slot 0, and is not remembered for it"; under the
+suite's load once "reachable entry N is free", the object freed under its
+holder). In `eightWorkers` it traps instead, before any verifier reports:
+"KajoVM/Collector.swift:211: Assertion failed: marking a reference to a
+free entry" (`step0/broken-no-remember-1.txt`), so the suite runs it in
+`backgroundCollection`. `brokenLowerPlainStore` was not found in 100 seeds
+of `relocateEveryLiveBlock` (`step0/broken-plain-store-reloc.txt`): it is a
+race with the relocator by construction, and no conflict happens there at
+all. What catches it is `native-cc`'s instruction check and
+`theInlineStoreIsAReleaseStoreAndItsBrokenVariantIsNot`.
+
+**The other paths of F2** (`theSlowPathsNoTestForcedAgreeUnderBothProducers`,
+interpreted, C and lowered, one image each): a non-Boolean jump
+(`mustBeBoolean`), a slot read past a receiver shrunk by `become:`
+(`invalidSlotAccess`), a primitive that fails into its method (99), an
+extended push and an extended send past literal 255 (1299), a block
+activated with the wrong argument count (the fallback, then a full send to
+`BlockClosure>>value`: 55). The activation's overflow and the block
+activation's room check: recursion of 20 000 through a send and a block
+under both producers, the stack grown (`theStackGrowsUnderBothProducersThroughSendsAndBlocks`).
+A slot write past a shrunk receiver is the VM's (`exec`); its read is the
+test's.

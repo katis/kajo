@@ -346,6 +346,7 @@ func runAOT(_ args: [String]) {
         i += 1
     }
     guard let dir = out, !paths.isEmpty else { fail(usage) }
+    if producer == .cranelift, let why = AOTLowering.refusal(arguments: args) { fail("kajo aot: \(why)") }
     options.lowerVerify = lowerVerify
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
@@ -379,6 +380,7 @@ func runAOT(_ args: [String]) {
                                   options: options, triple: triple, to: object) {
         case .failure(let e): fail("kajo aot: \(e)", 1)
         case .success(let r):
+            for d in r.declinedReasons { FileHandle.standardError.write("declined: \(d)\n".data(using: .utf8)!) }
             if !r.excludedNames.isEmpty {
                 let path = (dir as NSString).appendingPathComponent("excluded.txt")
                 guard FileManager.default.createFile(atPath: path, contents: Data((r.excludedNames.joined(separator: "\n") + "\n").utf8)) else {

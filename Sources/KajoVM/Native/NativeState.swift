@@ -40,19 +40,28 @@ struct NativeCounters: Sendable, Equatable {
     /// Continuations into another frame or method a slow path answered and
     /// native code tail-called (a cold resume at a pc).
     var resumes: UInt64 = 0
+    /// Part 3, step 0 (review F2): the inline store's three out-of-line
+    /// halves, counted so that "never reached" is a number: the store
+    /// through the barriers while the flag word is set, the post-store
+    /// check's conflict, the young barrier's remember.
+    var storeBarriers: UInt64 = 0
+    var storeConflicts: UInt64 = 0
+    var remembers: UInt64 = 0
 
     mutating func add(_ x: NativeCounters) {
         entries &+= x.entries; toInterpreterUnbound &+= x.toInterpreterUnbound
         toInterpreterStepping &+= x.toInterpreterStepping; toNativeAtPoll &+= x.toNativeAtPoll
         toNativeAtReturn &+= x.toNativeAtReturn; markersSet &+= x.markersSet; nativeSends &+= x.nativeSends
         nativeReturns &+= x.nativeReturns; slowCalls &+= x.slowCalls; resumes &+= x.resumes
+        storeBarriers &+= x.storeBarriers; storeConflicts &+= x.storeConflicts; remembers &+= x.remembers
     }
 
     var named: [(name: String, value: UInt64)] {
         [("nativeEntries", entries), ("toInterpreterUnbound", toInterpreterUnbound),
          ("toInterpreterStepping", toInterpreterStepping), ("toNativeAtPoll", toNativeAtPoll),
          ("toNativeAtReturn", toNativeAtReturn), ("nativeMarkersSet", markersSet), ("nativeSends", nativeSends),
-         ("nativeReturns", nativeReturns), ("nativeSlowCalls", slowCalls), ("nativeResumes", resumes)]
+         ("nativeReturns", nativeReturns), ("nativeSlowCalls", slowCalls), ("nativeResumes", resumes),
+         ("nativeStoreBarriers", storeBarriers), ("nativeStoreConflicts", storeConflicts), ("nativeRemembers", remembers)]
     }
 }
 

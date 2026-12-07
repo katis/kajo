@@ -35,6 +35,9 @@ package struct LoweringReport: Sendable {
     /// Methods a subset rule left out (they run interpreted), and their names.
     package var excluded = 0
     package var excludedNames: [String] = []
+    /// Part 3, step 0 (review F3): "name: reason" for each method the
+    /// lowering declined.
+    package var declinedReasons: [String] = []
 }
 
 package enum AOTLowering {
@@ -64,12 +67,18 @@ package enum AOTLowering {
 
     /// Where the library is: `KAJO_LOWER_LIB`, else beside the running
     /// executable, else `.build/lower/release/` of the build directory the
-    /// executable is in or of the current directory (where
-    /// `scripts/lower-build.sh` puts it). nil when none of them holds it.
+    /// executable is in (where `scripts/lower-build.sh` puts it). nil when
+    /// none of them holds it. Part 3, step 0 (review F4): the executable is
+    /// the process's own real path, not `argv[0]` (a shell passes `kajo`
+    /// run from PATH as a relative name, which resolved against the
+    /// current directory), a relative path names nothing, and the current
+    /// directory is never a candidate: no directory's contents decide what
+    /// code `kajo` runs.
     package static func libraryPath(environment: [String: String] = ProcessInfo.processInfo.environment,
-                                    executable: String = CommandLine.arguments.first ?? "") -> String? {
+                                    executable: String? = Bundle.main.executablePath) -> String? {
         let fm = FileManager.default
         if let p = environment["KAJO_LOWER_LIB"], !p.isEmpty { return fm.fileExists(atPath: p) ? p : nil }
+        guard let executable, executable.hasPrefix("/") else { return nil }
         var candidates: [String] = []
         let exe = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
         candidates.append(exe.deletingLastPathComponent().appendingPathComponent(libraryName).path)
@@ -81,7 +90,6 @@ package enum AOTLowering {
             }
             dir = dir.deletingLastPathComponent()
         }
-        candidates.append(fm.currentDirectoryPath + "/.build/lower/release/\(libraryName)")
         return candidates.first { fm.fileExists(atPath: $0) }
     }
 
@@ -109,6 +117,23 @@ package enum AOTLowering {
         return d
     }
 
+    /// Part 3, step 0 (review F5): the C generator's options the lowering
+    /// does not implement. They were accepted and ignored, so a run named
+    /// one configuration and ran another; now `kajo aot --producer
+    /// cranelift` and the tests' `KAJO_AOT_OPTIONS` refuse each with a
+    /// line. An option leaves this list when the lowering builds it.
+    package static let unimplementedOptions: [String] = [
+        "--hot", "--send-helper", "--no-send-helper", "--shared-tails", "--no-shared-tails", "--cold-minsize",
+        "--no-cold-minsize", "--return-marker", "--no-inline-stores", "--no-inline-closures",
+    ]
+
+    /// The refusal of the first argument the lowering does not implement,
+    /// or nil.
+    package static func refusal(arguments: [String]) -> String? {
+        guard let a = arguments.first(where: { unimplementedOptions.contains($0) }) else { return nil }
+        return "the lowering (--producer cranelift) does not implement \(a); it takes --full, --subset, --no-subset, --target and --no-lower-verify"
+    }
+
     /// The lowering's flags for `options` (`LOWER_*` in `lower/src/lib.rs`).
     package static func flags(_ options: AOTOptions) -> UInt64 {
         var f: UInt64 = 0
@@ -117,6 +142,8 @@ package enum AOTLowering {
         if options.brokenNoFlushAtPoll { f |= 4 }
         if options.brokenLowerWrongFlush { f |= 8 }
         if options.brokenLowerWrongReload { f |= 16 }
+        if options.brokenLowerPlainStore { f |= 32 }
+        if options.brokenLowerNoRemember { f |= 64 }
         return f
     }
 
@@ -168,17 +195,20 @@ package enum AOTLowering {
         let lower = unsafe unsafeBitCast(objectAt, to: ObjectFn.self)
         // KajoLowerReport: six 64-bit counts, then two doubles.
         let report = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8)
-        let message = UnsafeMutablePointer<UInt8>.allocate(capacity: 512)
+        let message = UnsafeMutablePointer<UInt8>.allocate(capacity: 8192)
         defer {
             unsafe report.deallocate()
             unsafe message.deallocate()
         }
         unsafe report.initializeMemory(as: UInt8.self, repeating: 0, count: 64)
-        unsafe message.initialize(repeating: 0, count: 512)
-        let rc = facts.withUnsafeBufferPointer { text in
+        unsafe message.initialize(repeating: 0, count: 8192)
+        // Review F8: an empty array has no base address; the library gets a
+        // pointer that is not null with no bytes, and refuses the text.
+        let bytes = facts.isEmpty ? [UInt8(0)] : facts
+        let rc = bytes.withUnsafeBufferPointer { text in
             triple.withCString { t in
                 path.withCString { p in
-                    unsafe lower(text.baseAddress.unsafelyUnwrapped, text.count, t, flags, p, report, message, 512)
+                    unsafe lower(text.baseAddress.unsafelyUnwrapped, facts.count, t, flags, p, report, message, 8192)
                 }
             }
         }
@@ -188,7 +218,10 @@ package enum AOTLowering {
         }
         func count(_ i: Int) -> Int { Int(unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }
         func ms(_ i: Int) -> Double { unsafe report.load(fromByteOffset: i * 8, as: Double.self) }
+        // On success the message holds the declines, one a line.
+        let declines = unsafe String(cString: message).split(separator: "\n").map(String.init)
         return .success(LoweringReport(methods: count(0), groups: count(1), declined: count(2), resumePoints: count(3),
-                                       functions: count(4), objectBytes: count(5), readMs: ms(6), lowerMs: ms(7)))
+                                       functions: count(4), objectBytes: count(5), readMs: ms(6), lowerMs: ms(7),
+                                       declinedReasons: declines))
     }
 }

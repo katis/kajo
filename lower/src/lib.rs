@@ -50,6 +50,11 @@ pub const LOWER_BROKEN_NO_SEND_COUNT: u64 = 2;
 pub const LOWER_BROKEN_NO_FLUSH_AT_POLL: u64 = 4;
 pub const LOWER_BROKEN_WRONG_FLUSH: u64 = 8;
 pub const LOWER_BROKEN_WRONG_RELOAD: u64 = 16;
+/// Part 3, step 0 (review F2): the inline store as a plain store, not the
+/// post-store check's seq_cst one; and the young barrier with its
+/// remember left out.
+pub const LOWER_BROKEN_PLAIN_STORE: u64 = 32;
+pub const LOWER_BROKEN_NO_REMEMBER: u64 = 64;
 
 // MARK: the dump
 
@@ -104,6 +109,7 @@ pub struct Method {
     h0: u64,
     h1: u64,
     is_block: bool,
+    name: String,
     lits: Vec<u64>,
     ins: Vec<Ins>,
     at: HashMap<i64, usize>,
@@ -200,6 +206,7 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
                 cur = Some(Method {
                     argc: n(2)?, temps: n(3)?, max_stack: n(4)?, primitive: n(6)?, copied: n(7)?, code_len: n(8)?,
                     h0: u(9)?, h1: u(10)?, is_block: f.get(11) == Some(&"1"),
+                    name: f.get(13).unwrap_or(&"?").to_string(),
                     lits: vec![], ins: vec![], at: HashMap::new(),
                 });
             }
@@ -243,8 +250,9 @@ fn activates(i: &Ins, k: &K) -> bool {
     }
 }
 
-impl Plan {
-    fn new(k: usize, m: Method, first_resume: usize, kk: &K) -> Plan {
+/// The pcs that get a hot function and the pcs a frame can resume at
+/// (MethodPlan's `hot` and `resume`).
+fn plan_sets(m: &Method, kk: &K) -> (BTreeSet<i64>, BTreeSet<i64>) {
         let mut hot = BTreeSet::new();
         let mut resume = BTreeSet::new();
         if !m.ins.is_empty() {
@@ -268,6 +276,32 @@ impl Plan {
                 }
             }
         }
+        (hot, resume)
+}
+
+/// Why the lowering declines a method (review F3): what it cannot pack or
+/// plan is a decline with a reason, as the C generator declines, never a
+/// failure of the whole module or a word packed wrong. The slow paths'
+/// word holds a pc in 24 bits (`wpack`) and a send's word `next << 8`.
+pub const CODE_LIMIT: i64 = 1 << 24;
+
+fn decline_reason(m: &Method, kk: &K) -> Option<String> {
+    if m.ins.is_empty() && m.primitive == 0 { return Some("no bytecodes".into()); }
+    if m.max_stack > 4096 { return Some("stack deeper than 4096".into()); }
+    if m.code_len >= CODE_LIMIT || m.code_len < 0 {
+        return Some(format!("{} bytes of code, not under 2^24", m.code_len));
+    }
+    let (hot, resume) = plan_sets(m, kk);
+    for pc in hot.iter().chain(resume.iter()) {
+        let traced = m.at.get(pc).map(|&ix| m.ins[ix].depth >= 0).unwrap_or(false);
+        if !traced { return Some(format!("a resume point at pc {pc} with no traced depth")); }
+    }
+    None
+}
+
+impl Plan {
+    fn new(k: usize, m: Method, first_resume: usize, kk: &K) -> Plan {
+        let (hot, resume) = plan_sets(&m, kk);
         Plan { k, m, hot: hot.into_iter().collect(), resume: resume.into_iter().collect(), first_resume }
     }
     fn depth_at(&self, pc: i64) -> Option<i64> {
@@ -659,7 +693,11 @@ impl<'a> F<'a> {
         let heap = self.ld(self.s, k.w_heap);
         let body = self.b.ins().iadd(heap, e1);
         let addr = self.b.ins().iadd_imm(body, 8 + slot * 8);
-        self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        if k.flags & LOWER_BROKEN_PLAIN_STORE != 0 {
+            self.st(v, addr, 0);
+        } else {
+            self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        }
         let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
         let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
         let rel = self.b.ins().band_imm(e1, k.relocating_bit);
@@ -689,9 +727,13 @@ impl<'a> F<'a> {
         let m = self.b.ins().band_imm(xr, k.nursery_mask);
         self.b.ins().brif(m, rm, &[], after, &[]);
         self.b.switch_to_block(rm);
-        self.flush(bd, dn);
-        let wv = self.c(w);
-        self.tail(self.ids.sh.remember, self.fp, self.hdr, o, hv, wv);
+        if k.flags & LOWER_BROKEN_NO_REMEMBER != 0 {
+            self.b.ins().jump(after, &[]);
+        } else {
+            self.flush(bd, dn);
+            let wv = self.c(w);
+            self.tail(self.ids.sh.remember, self.fp, self.hdr, o, hv, wv);
+        }
         self.b.switch_to_block(after);
     }
     /// A return (FunctionBody.ret, by lookup). Ends the block.
@@ -971,7 +1013,11 @@ impl<'a> F<'a> {
         if !ended {
             match bd.blk.get(&next) {
                 Some(nb) => { self.b.ins().jump(*nb, &[]); }
-                None => { self.b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(1)); }
+                // Review F7: a planning bug is found when the module is
+                // made (a panic, caught and answered 2), not as a trap
+                // when a program reaches the path.
+                None => panic!("method {}: the instruction at pc {} falls through to pc {next}, which has no block",
+                               p.m.name, i.offset),
             }
         }
     }
@@ -1394,6 +1440,8 @@ pub struct Lowered {
     pub declined: usize,
     pub resume_points: usize,
     pub functions: usize,
+    /// "name: reason" for each method declined (review F3).
+    pub reasons: Vec<String>,
 }
 
 /// The code generator for `triple` (for example `aarch64-apple-darwin`,
@@ -1423,10 +1471,12 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     // The groups (AOTGenerator.generate): one per content hash, sorted.
     let total = methods.len();
     let mut declined = 0;
+    let mut reasons = Vec::new();
     let mut groups: HashMap<(u64, u64), Method> = HashMap::new();
     for m in methods {
-        if (m.ins.is_empty() && m.primitive == 0) || m.max_stack > 4096 {
+        if let Some(why) = decline_reason(&m, &k) {
             declined += 1;
+            reasons.push(format!("{}: {why}", m.name));
             continue;
         }
         groups.entry((m.h0, m.h1)).or_insert(m);
@@ -1583,7 +1633,24 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     mdesc.write_function_addr(88, ge);
     module.define_data(module_data, &mdesc).unwrap();
 
-    Lowered { module_data, methods: total - declined, groups: g.plans.len(), declined, resume_points: next_resume, functions }
+    // Review F1: the C generator's `kajo_native_ref`. An app finds a module
+    // linked into it by this section of its main image
+    // (`NativeModule.linkedInMainImage`), and the symbol marked used
+    // (N_NO_DEAD_STRIP on Mach-O) keeps the pointer, and through it the
+    // descriptor and every function it names, under `-dead_strip`.
+    let apple = format!("{}", module.isa().triple()).contains("apple");
+    let ref_data = module.declare_data("kajo_native_ref", Linkage::Local, false, false).unwrap();
+    let mut rdesc = DataDescription::new();
+    rdesc.define(vec![0u8; 8].into_boxed_slice());
+    rdesc.set_align(8);
+    rdesc.set_used(true);
+    if apple { rdesc.set_custom_section("__DATA_CONST,__kajo_native"); }
+    let rm = module.declare_data_in_data(module_data, &mut rdesc);
+    rdesc.write_data_addr(0, rm, 0);
+    module.define_data(ref_data, &rdesc).unwrap();
+
+    Lowered { module_data, methods: total - declined, groups: g.plans.len(), declined, resume_points: next_resume, functions,
+              reasons }
 }
 
 
@@ -1605,6 +1672,11 @@ pub struct KajoLowerReport {
 
 /// The facts' text lowered to one object file's bytes for `triple`.
 pub fn object(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8>, KajoLowerReport), String> {
+    object_declining(facts, triple, flags).map(|(o, r, _)| (o, r))
+}
+
+/// `object`, with the reason for each method declined.
+pub fn object_declining(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8>, KajoLowerReport, Vec<String>), String> {
     let t0 = Instant::now();
     let (mut k, methods) = read_facts(facts)?;
     k.flags = flags;
@@ -1619,7 +1691,7 @@ pub fn object(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8>, KajoLow
         resume_points: l.resume_points as u64, functions: l.functions as u64, object_bytes: bytes.len() as u64,
         read_ms: (t1 - t0).as_secs_f64() * 1e3, lower_ms: t1.elapsed().as_secs_f64() * 1e3,
     };
-    Ok((bytes, report))
+    Ok((bytes, report, l.reasons))
 }
 
 /// The interface's version: `kajo_lower_object`'s arguments and
@@ -1652,19 +1724,23 @@ pub unsafe extern "C" fn kajo_lower_object(
     facts: *const u8, len: usize, triple: *const std::ffi::c_char, flags: u64, out_path: *const std::ffi::c_char,
     report: *mut KajoLowerReport, message: *mut u8, message_len: usize,
 ) -> i32 {
-    let bytes = unsafe { std::slice::from_raw_parts(facts, len) };
+    // Review F8: an empty text may come with a null pointer, which
+    // `from_raw_parts` does not allow even for no bytes.
+    let bytes: &[u8] = if facts.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(facts, len) } };
     let triple = unsafe { std::ffi::CStr::from_ptr(triple) }.to_string_lossy().into_owned();
     let path = unsafe { std::ffi::CStr::from_ptr(out_path) }.to_string_lossy().into_owned();
-    let made = std::panic::catch_unwind(|| -> Result<KajoLowerReport, String> {
+    let made = std::panic::catch_unwind(|| -> Result<(KajoLowerReport, Vec<String>), String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "the facts are not UTF-8".to_string())?;
-        let (object, report) = object(text, &triple, flags)?;
+        let (object, report, reasons) = object_declining(text, &triple, flags)?;
         std::fs::write(&path, &object).map_err(|e| format!("cannot write {path}: {e}"))?;
-        Ok(report)
+        Ok((report, reasons))
     });
     match made {
-        Ok(Ok(r)) => {
+        Ok(Ok((r, reasons))) => {
             unsafe { *report = r };
-            say(message, message_len, "");
+            // On success the message holds the declines, one a line
+            // ("name: reason"), as many as fit.
+            say(message, message_len, &reasons.join("\n"));
             0
         }
         Ok(Err(why)) => {
@@ -1722,6 +1798,22 @@ mod tests {
         assert_eq!((w >> 24) & 0x1fff, 4096);
         assert_eq!((w >> 37) & 0x1fff, 4095);
         assert_eq!(w >> 50, 0x1fff);
+    }
+
+    /// Review F3: each field at its limit packs; one past it is the
+    /// panic `lower_all` never reaches, since a method that could need it
+    /// is declined first (`decline_reason`).
+    #[test]
+    fn the_packed_word_at_each_fields_limit() {
+        let (p, d, x) = ((1i64 << 24) - 1, (1i64 << 13) - 1, (1i64 << 14) - 1);
+        let w = wpack(p, d, d, x) as u64;
+        assert_eq!((w & 0xff_ffff, (w >> 24) & 0x1fff, (w >> 37) & 0x1fff, w >> 50), (p as u64, d as u64, d as u64, x as u64));
+        let past = |f: fn() -> i64| std::panic::catch_unwind(f).is_err();
+        assert!(past(|| wpack(1 << 24, 0, 0, 0)));
+        assert!(past(|| wpack(0, 1 << 13, 0, 0)));
+        assert!(past(|| wpack(0, 0, 1 << 13, 0)));
+        assert!(past(|| wpack(0, 0, 0, 1 << 14)));
+        assert!(past(|| wpack(-1, 0, 0, 0)));
     }
 
     #[test]

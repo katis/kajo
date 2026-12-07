@@ -9,6 +9,7 @@
 
 import Foundation
 import Testing
+import KajoAOT
 @testable import KajoVM
 
 /// xorshift64*: the generator's only source of choice.
@@ -33,9 +34,19 @@ struct RandomProgram {
 
 private enum ModelValue { case none, int(Int64), object(Int) }
 
+/// The store steps' chance per step in percent (`KAJO_RANDOM_STORES`; 0
+/// gives every seed the program it had before part 3, for the store
+/// paths' counts before and after).
+let randomStorePercent = Int(ProcessInfo.processInfo.environment["KAJO_RANDOM_STORES"] ?? "") ?? 15
+
 /// Generate the program for `seed`. Every task Array has 8 slots.
 func randomProgram(_ seed: UInt64) -> RandomProgram {
     var rng = SeededRandom(seed)
+    // Part 3 of the Release module, step 0 (review F2): the stores through
+    // an accessor (`store_ivar`) and through a block that writes an outer
+    // temp (`store_tv_slot`) come from a stream of their own, so every
+    // seed's program keeps the steps it had and gains these between them.
+    var stores = SeededRandom(seed ^ 0x5354_4F52_4553)
     let k = 2 + rng.below(5)
     var objects: [[ModelValue]] = []
     var published: [Int?] = Array(repeating: nil, count: k)
@@ -68,6 +79,38 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
         var waitsLeft = waits
         var current = currents[i]
         for _ in 0..<n {
+            if stores.chance(randomStorePercent) {
+                // The value: an integer, the current object, or a new Array
+                // (young, its holder made by the root or promoted).
+                let v = Int64(stores.below(201) - 100)
+                let kind = stores.below(3)
+                let value: String, add: Int64
+                switch (kind, current) {
+                case (1, let c?): value = "push_temp 2"; add = sumTree(c)
+                case (2, _): value = "push_lit @Array\n  push_int 8\n  send new: 1"; add = 0
+                default: value = "push_int \(v)"; add = v
+                }
+                acc &+= add
+                if stores.chance(50) {
+                    // The task's cell, made by the root (another nursery, or
+                    // old): ivar 0 or 1 through its accessor, read back.
+                    let slot = stores.below(2)
+                    out += ["push_nil", "push_int 14", "send globalAt: 1", "push_int \(i + 1)", "send at: 1", "store_temp 3",
+                            "push_temp 3", value, "send \(slot == 0 ? "rset:" : "sset:") 1", "pop",
+                            "push_temp 1", "push_nil", "push_temp 3", "send \(slot == 0 ? "rget" : "sget") 0", "send sum: 1", "add",
+                            "store_temp 1", "push_nil", "store_temp 3"]
+                } else {
+                    // A temp vector a block writes, scavenged first a third of
+                    // the time (so the holder may be old or a survivor).
+                    let b = "b\(blocks[i].count)"
+                    blocks[i].append("block \(b) args=1 copied=1 temps=0\n  push_temp 0\n  store_tv_slot 0 1\n  push_nil\n  block_return")
+                    out += ["push_new_array 1", "store_temp 3"]
+                    if stores.chance(33) { out += ["push_nil", "send scavenge 0", "pop"] }
+                    out += ["push_temp 3", "push_closure \(b) 1", value, "value1", "pop",
+                            "push_temp 1", "push_nil", "push_temp 3", "push_int 1", "send at: 1", "send sum: 1", "add",
+                            "store_temp 1", "push_nil", "store_temp 3"]
+                }
+            }
             if waitsLeft > 0 && rng.chance(25) {
                 out += ["push_nil", "push_int 11", "send globalAt: 1", "push_int \(i + 1)", "send at: 1", "send wait 0", "pop"]
                 waitsLeft -= 1
@@ -213,7 +256,12 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
     var root = ["push_nil", "push_int 10", "push_lit @Array", "push_int \(k)", "send new: 1", "send globalAt:put: 2", "pop",
                 "push_nil", "push_int 11", "push_lit @Array", "push_int \(k)", "send new: 1", "send globalAt:put: 2", "pop",
                 "push_nil", "push_int 12", "push_lit @Array", "push_int \(k)", "send new: 1", "send globalAt:put: 2", "pop",
-                "push_nil", "push_int 13", "push_lit @Array", "push_int \(k)", "send new: 1", "send globalAt:put: 2", "pop"]
+                "push_nil", "push_int 13", "push_lit @Array", "push_int \(k)", "send new: 1", "send globalAt:put: 2", "pop",
+                "push_nil", "push_int 14", "push_lit @Array", "push_int \(k)", "send new: 1", "send globalAt:put: 2", "pop"]
+    for i in 0..<k {
+        root += ["push_nil", "push_int 14", "send globalAt: 1", "push_int \(i + 1)", "push_lit @RCell", "send basicNew 0",
+                 "send at:put: 2", "pop"]
+    }
     for i in 0..<k {
         root += ["push_nil", "push_int 11", "send globalAt: 1", "push_int \(i + 1)", "push_nil", "send newSemaphore 0",
                  "send at:put: 2", "pop",
@@ -244,6 +292,27 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
 /// 8 slots of an Array. Module 8: `nil nlr: v` answers v by a non-local
 /// return from a block evaluated by `apply:`.
 private let sumSource = """
+class RCell Object 2
+method RCell rset: temps=0
+  push_temp 0
+  store_ivar 0
+  push_self
+  return_top
+end
+method RCell sset: temps=0
+  push_temp 0
+  store_ivar 1
+  push_self
+  return_top
+end
+method RCell rget temps=0
+  push_ivar 0
+  return_top
+end
+method RCell sget temps=0
+  push_ivar 1
+  return_top
+end
 method String asSymbol temps=0 prim=129
   push_lit @Array
   push_int 1
@@ -957,4 +1026,78 @@ func randomProgramsResumeAcrossEngines(_ mode: SnapshotMode, _ savedNatively: Bo
     print("random programs resumed across engines \(mode) saved \(savedNatively ? "natively" : "interpreted"): \(count) seeds, \(saves) saved, failing \(failed)")
     #expect(saves * 2 > count, "only \(saves) of \(count) seeds saved")
     #expect(failed.isEmpty, "failing seeds: \(failed)")
+}
+
+/// Part 3 of the Release module, step 0 (docs/modules/cranelift-release-part-3.md,
+/// review F2): the lowering's inline store with a broken variant, over the
+/// random programs' seeds in one configuration, until a seed's run records
+/// a verifier failure or a wrong answer (at most `seeds`). Answers the seed
+/// found, the first verifier report and the store paths' counts.
+func brokenLoweredStore(_ config: RandomConfig, _ broken: AOTOptions, seeds: Int) throws -> (seed: UInt64?, report: String, counters: NativeCounters) {
+    var total = NativeCounters()
+    for s in 0..<UInt64(seeds) {
+        let p = randomProgram(randomSeedBase &+ s)
+        let (failures, report, answer, c) = try NativeTest.$producerOverride.withValue(.cranelift) {
+            try NativeTest.$optionsOverride.withValue(broken) {
+                let rt = try config.runtime(p, native: true)
+                let root = rt.spawn("root")
+                _ = rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "random.brokenStore.\(config)")
+                let v = rt.vm.result(of: root)
+                let r = (rt.image.om.counters.verifierFailures, rt.image.om.verifierReports.first ?? "-",
+                         v.isSmallInteger ? v.smallIntegerValue : nil, rt.vm.nativeCounters)
+                rt.stop(verifyHeap: false)
+                return r
+            }
+        }
+        total.add(c)
+        if failures > 0 || answer != p.expected {
+            return (p.seed, "failures=\(failures) answer=\(String(describing: answer)) model=\(p.expected) \(report)", total)
+        }
+    }
+    return (nil, "-", total)
+}
+
+/// Broken variant: the lowering's young barrier with its remember left
+/// out. Under the background workers' young collections (the young
+/// verifier after each drain) a task's cell, made by the root in another
+/// nursery, is named holding a young object of the task's nursery
+/// unremembered, at the first seed in every run by hand alone.
+@Test func aLoweredStoreWithoutItsRememberFailsTheYoungVerifier() throws {
+    var o = NativeTest.options
+    o.brokenLowerNoRemember = true
+    let (seed, report, c) = try brokenLoweredStore(.backgroundCollection, o, seeds: 20)
+    print("broken variant brokenLowerNoRemember backgroundCollection: seed \(String(describing: seed)) \(report.prefix(300)) nativeRemembers=\(c.remembers)")
+    // The young verifier's first report names the holder unremembered, or
+    // (when a collection came first, as under the suite's load) the young
+    // object it freed under the holder ("reachable entry N is free").
+    #expect(seed != nil && report.contains("young verifier"), "the broken variant passed 20 seeds: \(report.prefix(300))")
+    #expect(c.remembers == 0)
+}
+
+/// Broken variants of the lowering's inline store, by hand
+/// (`KAJO_BROKEN_LOWER_STORE=no-remember|plain-store`,
+/// `KAJO_BROKEN_LOWER_CONFIG=<configuration>`, eightWorkers by default):
+/// the random programs under the variant until a seed fails. The remember
+/// left out leaves a young object named by a holder of another nursery
+/// unremembered; its scavenge frees the object under the holder, and the
+/// next collection traps on the free entry ("marking a reference to a
+/// free entry") before any verifier reports, so the variant cannot live in
+/// the suite (scripts/broken-variants.sh runs it). The plain store is a
+/// data race with the relocator by construction, which no seed was
+/// expected to show; `native-cc` checks the instructions instead.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_BROKEN_LOWER_STORE"] != nil))
+func aLoweredStoreWithABrokenVariantByHand() throws {
+    let env = ProcessInfo.processInfo.environment
+    let which = env["KAJO_BROKEN_LOWER_STORE"] ?? ""
+    let config = RandomConfig(rawValue: env["KAJO_BROKEN_LOWER_CONFIG"] ?? "eightWorkers") ?? .eightWorkers
+    var o = NativeTest.options
+    switch which {
+    case "no-remember": o.brokenLowerNoRemember = true
+    case "plain-store": o.brokenLowerPlainStore = true
+    default: Issue.record("KAJO_BROKEN_LOWER_STORE: no-remember or plain-store, not \(which)"); return
+    }
+    let seeds = Int(env["KAJO_SEEDS"] ?? "") ?? 100
+    let (seed, report, c) = try brokenLoweredStore(config, o, seeds: seeds)
+    print("broken variant \(which) \(config): seed \(String(describing: seed)) \(report) nativeStoreBarriers=\(c.storeBarriers) nativeStoreConflicts=\(c.storeConflicts) nativeRemembers=\(c.remembers)")
+    #expect(seed != nil, "the broken variant passed \(seeds) seeds")
 }

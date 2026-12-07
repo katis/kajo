@@ -25,7 +25,11 @@ enum NativeTest {
         var base = AOTOptions()
         base.subset = nil
         guard let v = ProcessInfo.processInfo.environment["KAJO_AOT_OPTIONS"] else { return base }
-        switch AOTOptions.parse(v.split(separator: " ").map(String.init), base: base) {
+        let args = v.split(separator: " ").map(String.init)
+        // Part 3, step 0 (review F5): the lowering refuses what it does not
+        // implement, so a run never reads as a configuration it did not run.
+        if producer == .cranelift, let why = AOTLowering.refusal(arguments: args) { fatalError("KAJO_AOT_OPTIONS: \(why)") }
+        switch AOTOptions.parse(args, base: base) {
         case .success(let (o, rest)) where rest.isEmpty: return o
         default: fatalError("KAJO_AOT_OPTIONS: not kajo aot's options: \(v)")
         }
@@ -51,6 +55,11 @@ enum NativeTest {
     /// under the C generator's modules in one process).
     @TaskLocal static var producerOverride: NativeProducer?
 
+    /// Part 3, step 0 (docs/modules/cranelift-release-part-3.md): a test's
+    /// own options for the modules `module(for:)` makes on its task (the
+    /// random programs under a broken variant of the lowering's store).
+    @TaskLocal static var optionsOverride: AOTOptions?
+
     /// The lowering's library: this checkout's `.build/lower/release/`
     /// (scripts/lower-build.sh puts it there), or what `AOTLowering` finds.
     static let lowerLibrary: String? = {
@@ -70,6 +79,10 @@ enum NativeTest {
         let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(options)) \(options.arguments.joined(separator: " "))".utf8))
         let key = "lowered-\(h.0)-\(h.1)"
         if let m = cache.withLock({ $0[key] }) { return m }
+        if let v = ProcessInfo.processInfo.environment["KAJO_AOT_OPTIONS"],
+           let why = AOTLowering.refusal(arguments: v.split(separator: " ").map(String.init)) {
+            throw CompileError(description: "KAJO_AOT_OPTIONS: \(why)")
+        }
         guard let library = lowerLibrary else {
             throw CompileError(description: "the lowering's library is not built: scripts/lower-build.sh")
         }
@@ -98,6 +111,7 @@ enum NativeTest {
     /// The compiled module for an image's methods.
     static func module(for image: Image, options: AOTOptions = NativeTest.options,
                        producer: NativeProducer = NativeTest.producerOverride ?? NativeTest.producer) throws -> NativeModule {
+        let options = optionsOverride ?? options
         if producer == .cranelift { return try lowered(for: image, options: options) }
         let out = source(for: image, options: options)
         let h = nativeDigest(Array(out.source.utf8))

@@ -143,6 +143,12 @@ cc)
   $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
   if [[ $producer == cranelift ]]; then
     # The lowering: an object a target's linker takes, the descriptor exported.
+    # Part 3, step 0 (docs/modules/cranelift-release-part-3.md): review F1,
+    # the object holds the section an app finds its module by
+    # (__DATA_CONST,__kajo_native) and an executable linked with
+    # -dead_strip that names nothing of the module keeps the section and
+    # the code; review F6, every atomic store of the inline store is a
+    # `stlr` followed at once by the `ldar` of the post-store check.
     for target in mac ios; do
       triple=aarch64-apple-darwin cc=(clang); [[ $target == ios ]] && triple=arm64-apple-ios18.0 cc=(xcrun --sdk iphoneos clang -target arm64-apple-ios18.0)
       if $kajo aot $aotflags --target $triple $tmp/kernel.img -o $tmp/$target > $tmp/$target.gen.txt 2> $tmp/$target.err \
@@ -150,6 +156,27 @@ cc)
          && nm -gU $tmp/$target/m.dylib | grep -q ' _kajo_native_module$' && [[ $(field "$(cat $tmp/$target.gen.txt)" declined) == 0 ]]; then
         print "$target ok: 1 object for $triple, linked, the descriptor exported, $(field "$(cat $tmp/$target.gen.txt)" methods) methods, $(wc -c < $tmp/$target/kajo_native.o | tr -d ' ') object bytes"
       else print "$target FAIL: no linked module for $triple"; head -5 $tmp/$target.err; fail=1; fi
+      o=$tmp/$target/kajo_native.o
+      sections=$(otool -l $o | grep -c 'sectname __kajo_native')
+      print 'int main(void) { return 0; }' > $tmp/$target/main.c
+      $cc -O2 -dead_strip -o $tmp/$target/app $tmp/$target/main.c $o 2>> $tmp/$target.err
+      kept=$(otool -l $tmp/$target/app 2>/dev/null | grep -c 'sectname __kajo_native')
+      text_o=$(size -m $o | sed -n 's/.*Section (__TEXT, __text): \([0-9]*\).*/\1/p'); text_a=$(size -m $tmp/$target/app 2>/dev/null | sed -n 's/.*Section __text: \([0-9]*\).*/\1/p')
+      if [[ $sections == 1 && $kept == 1 && -n $text_a ]] && (( text_a * 100 >= text_o * 99 )); then
+        print "$target ok: the section __kajo_native in the object and in an executable linked with -dead_strip, text $text_a of the object's $text_o bytes kept"
+      else print "$target FAIL: section in the object $sections, in the dead-stripped executable $kept, text ${text_a:-none} of $text_o"; fail=1; fi
+      # The ldar comes within six instructions of the stlr in the order they
+      # run (an unconditional branch followed; a register move between the
+      # two in two places of the kernel image).
+      otool -tV $o | awk '{ op[NR] = $2; arg[NR] = $3; at[$1] = NR }
+        END { for (i = 1; i <= NR; i++) if (op[i] == "stlr") { stores++; j = i + 1
+                for (k = 0; k < 6 && j <= NR; k++) {
+                  if (op[j] == "ldar") { pairs++; break }
+                  if (op[j] == "b") { x = sprintf("%16s", substr(arg[j], 3)); gsub(/ /, "0", x); j = at[x]; if (!j) break; continue }
+                  j++ } }
+              print stores + 0, pairs + 0 }' | read stores pairs
+      if (( stores > 0 && pairs == stores )); then print "$target ok: $stores atomic stores, each a stlr followed by the ldar of the post-store check"
+      else print "$target FAIL: $stores stlr, $pairs followed by an ldar"; fail=1; fi
     done
     continue
   fi

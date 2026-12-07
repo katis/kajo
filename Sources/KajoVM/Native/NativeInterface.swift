@@ -312,15 +312,21 @@ func nativeOverflow(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
 /// conflict (which stores again), the young barrier's remember. No frame
 /// changes; nothing native code holds is affected.
 func nativeStoreBarriers(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ i: UInt64, _ v: UInt64, _ site: UInt64) {
-    unsafe storeWithBarriers(nState(w), o, Int(i), v, UInt8(truncatingIfNeeded: site))
+    let s = unsafe nState(w)
+    unsafe workerOf(s).pointee.native.counters.storeBarriers &+= 1
+    unsafe storeWithBarriers(s, o, Int(i), v, UInt8(truncatingIfNeeded: site))
 }
 
 func nativeStoreConflict(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ i: UInt64, _ v: UInt64, _ site: UInt64) {
-    unsafe storeConflict(nState(w), o, Int(i), v, UInt8(truncatingIfNeeded: site))
+    let s = unsafe nState(w)
+    unsafe workerOf(s).pointee.native.counters.storeConflicts &+= 1
+    unsafe storeConflict(s, o, Int(i), v, UInt8(truncatingIfNeeded: site))
 }
 
 func nativeRemember(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ hv: UInt64, _ site: UInt64) {
-    unsafe rememberSlow(nState(w), Oop(raw: o), hv, UInt8(truncatingIfNeeded: site))
+    let s = unsafe nState(w)
+    unsafe workerOf(s).pointee.native.counters.remembers &+= 1
+    unsafe rememberSlow(s, Oop(raw: o), hv, UInt8(truncatingIfNeeded: site))
 }
 
 /// The interface table the generated code calls through, in the order its

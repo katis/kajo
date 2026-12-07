@@ -75,6 +75,11 @@ package struct AOTOptions: Sendable {
     package var lowerVerify = true
     package var brokenLowerWrongFlush = false
     package var brokenLowerWrongReload = false
+    /// Part 3, step 0 (docs/modules/cranelift-release-part-3.md, review
+    /// F2): the lowering's inline store as a plain store, and its young
+    /// barrier with the remember left out (tests only).
+    package var brokenLowerPlainStore = false
+    package var brokenLowerNoRemember = false
     /// AOT 2 (docs/modules/aot-product.md), part 1's size levers.
     /// Which pcs get a hot resume function (lever b): every one AOT 1
     /// chose, the entry and backward-jump targets, the entry alone, or
