@@ -139,3 +139,13 @@ image runs (its own module, for development images on macOS).
 ## Open questions
 
 None before part 1. Part 1's record asks what its rows raise.
+
+## Part 1 as built (2026-12-07)
+
+`experiments/cranelift-device/RESULTS.md`; the record is
+`docs/decisions/80-cranelift-device-rows.md`. By the rule's clause 2 the
+speed "does not stand" on the iPhone and on the iPad: correct everywhere
+and 1.04 (iPad) to 1.11 (iPhone) of clang's time over twelve kernels, but
+slower than the interpreter on `floats` on both and 1.34 of clang's on
+`st:closures` on the iPhone. The Linux trial worked. The later parts wait
+for the owner's answer to that record's first question.
