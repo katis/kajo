@@ -114,6 +114,12 @@ public enum Headless {
         public var stopsForDebugger = false
         /// AOT 1: the compiled module to bind (`kajo run --native`).
         public var native: NativeModule? = nil
+        /// The native tier's core, part 2: more units (`--native` given
+        /// again), and their groups bound one at a time while workers run
+        /// (`--bind-late`), `bindLateUs` microseconds apart (`--bind-late-us`).
+        public var nativeUnits: [NativeModule] = []
+        public var bindLate = false
+        public var bindLateUs = 0
         /// A strict timer for a Delay (docs/modules/strict-delay-timer.md):
         /// `now`, `strict` or `percent` (`--delay-timer`, the shells'
         /// `delaytimer=`), the name of a `DelayTimerForm`.
@@ -328,6 +334,10 @@ public enum Headless {
         vc.young.stress = YoungStress(parsing: options.youngStress)
         vc.sourcesDirectory = options.sourcesDirectory
         vc.native = options.native
+        vc.nativeUnits = options.nativeUnits
+        vc.nativeBindLate = options.bindLate
+        vc.nativePublishIntervalUs = options.bindLateUs
+        if options.bindLate && options.native == nil { return .failure(.unsupported("--bind-late: needs --native")) }
         guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
         vc.delayTimer = form
         guard options.logCapacity >= 1 else { return .failure(.unsupported("log capacity: at least 1")) }
@@ -503,14 +513,24 @@ extension Headless {
         guard let r = vm.nativeReport, let module = vm.config.native else { return [] }
         var out: [(String, String)] = [
             ("nativeRefused", r.refused.map { $0.replacingOccurrences(of: " ", with: "_") } ?? "-"),
-            ("nativeMethods", "\(r.methods)"), ("nativeBound", "\(r.bound)"), ("nativeGroups", "\(r.groupsUsed)"),
+            ("nativeMethods", "\(r.methods)"), ("nativeBound", "\(vm.nativeBoundCount)"), ("nativeGroups", "\(r.groupsUsed)"),
             ("nativeUnboundNoMatch", "\(r.unboundNoMatch)"), ("nativeUnboundUnreadable", "\(r.unboundUnreadable)"),
-            ("nativeGenerated", "\(module.methodsGenerated)"), ("nativeDeclined", "\(module.methodsDeclined)"),
+            ("nativeGenerated", "\(([module] + vm.config.nativeUnits).reduce(0) { $0 + $1.methodsGenerated })"),
+            ("nativeDeclined", "\(([module] + vm.config.nativeUnits).reduce(0) { $0 + $1.methodsDeclined })"),
             ("nativeBindMs", unsafe String(format: "%.3f", Double(r.bindNs) / 1e6)),
         ]
         let c = vm.nativeCounters
         out += c.named.map { ($0.name, "\($0.value)") }
         out.append(("vmSends", "\(vm.interpreterCounters.sends &- c.nativeSends)"))
+        // The native tier's core, part 2: units and late binding.
+        let v = vm.counters
+        out += [("nativeUnits", "\(vm.nativeUnitCount)"), ("nativeBindLate", vm.config.nativeBindLate ? "1" : "0"),
+                ("nativeRequests", "\(r.requests)"),
+                ("nativeUnitsRegistered", "\(v[.nativeUnitsRegistered])"), ("nativeGroupsPublished", "\(v[.nativeGroupsPublished])"),
+                ("nativeRequestsDropped", "\(v[.nativeRequestsDropped])"), ("nativeHashCompared", "\(v[.nativeHashCompared])"),
+                ("nativePublishedWhileRunning", "\(v[.nativePublishedWhileRunning])"),
+                ("nativePublicationStops", "\(v[.nativePublicationStops])"), ("nativeCrossUnitReturns", "\(vm.nativeCrossUnitReturns)"),
+                ("nativeVerifies", "\(v[.nativeVerifies])"), ("nativeVerifierFailures", "\(v[.nativeVerifierFailures])")]
         return out
     }
 }

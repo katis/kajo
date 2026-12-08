@@ -151,10 +151,14 @@ package enum AOTLowering {
     /// constants (so the layout hash stays this side's), the three oops the
     /// code folds, the opcodes it tells apart by number, and every method
     /// with its literals and plain instructions.
-    package static func facts(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64) -> String {
+    package static func facts(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
+                              resumeBase: Int = 0, unit: Int = 0) -> String {
         var d = "kajo-facts \(factsVersion)\n"
         d.reserveCapacity(infos.count * 700)
         for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
+        // The native tier's core, part 2: the unit's first index of the one
+        // resume table and its number (not layout: not in the hash).
+        d += "const RESUME_BASE \(resumeBase)\nconst UNIT \(unit)\n"
         d += "const LAYOUT_HASH0 \(NativeLayout.hash.0)\nconst LAYOUT_HASH1 \(NativeLayout.hash.1)\n"
         d += "const NILV \(nilOop)\nconst TRUEV \(trueOop)\nconst FALSEV \(falseOop)\n"
         d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
@@ -191,6 +195,7 @@ package enum AOTLowering {
         if options.brokenLowerHelperNoCount { f |= 16384 }
         if options.lowerStoreTable { f |= 32768 }
         if options.brokenLowerNoConflict { f |= 65536 }
+        if options.lowerCountUnitReturns { f |= 131072 }
         return f
     }
 
@@ -215,6 +220,36 @@ package enum AOTLowering {
             return .success(r)
         case .failure(let e): return .failure(e)
         }
+    }
+
+    /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
+    /// the methods of `infos` (the subset rule applied) split into
+    /// `options.units` units by their hash (equal content in one unit), each
+    /// lowered in turn into its own object with the range of the one resume
+    /// table that follows the previous unit's: unit 0 at `object0`'s path,
+    /// unit u at `<directory>/kajo_native.<u>.o`. Answers each unit's path
+    /// and report, unit 0 first.
+    package static func units(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
+                              options: AOTOptions, triple: String = hostTriple, directory: String,
+                              library: String? = nil) -> Result<[(path: String, report: LoweringReport)], LoweringError> {
+        let chosen = options.subset.map { $0.select(infos) } ?? infos
+        let n = max(1, options.units)
+        var parts = [[NativeMethodInfo]](repeating: [], count: n)
+        for m in chosen { parts[Int(m.hash.0 % UInt64(n))].append(m) }
+        var out: [(String, LoweringReport)] = []
+        var base = 0
+        for u in 0..<n {
+            let path = (directory as NSString).appendingPathComponent(u == 0 ? "kajo_native.o" : "kajo_native.\(u).o")
+            let text = facts(parts[u], nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, resumeBase: base, unit: u)
+            switch object(facts: Array(text.utf8), flags: flags(options), triple: triple, to: path, library: library) {
+            case .failure(let e): return .failure(LoweringError(reason: "unit \(u): \(e)"))
+            case .success(var r):
+                if u == 0 { r.excluded = infos.count - chosen.count }
+                base += r.resumePoints
+                out.append((path, r))
+            }
+        }
+        return .success(out)
     }
 
     /// The facts' bytes lowered into the object file at `path` (the tests'

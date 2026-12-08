@@ -402,6 +402,14 @@ enum Counter: Int, CaseIterable {
     /// collections the main worker ran itself while the collector thread
     /// runs (the main-thread verifier; 0 but in the broken variant).
     case youngOnMainFailures
+    /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
+    /// units whose resume entries the publisher wrote, groups published,
+    /// requests dropped (the hash compared again did not match),
+    /// publications that compared a hash, publications made while another
+    /// participant was inside the VM, stops the publisher requested (0: no
+    /// publication takes a stop), the native verifier's runs and failures.
+    case nativeUnitsRegistered, nativeGroupsPublished, nativeRequestsDropped, nativeHashCompared
+    case nativePublishedWhileRunning, nativePublicationStops, nativeVerifies, nativeVerifierFailures
 }
 
 /// A snapshot of the counters.

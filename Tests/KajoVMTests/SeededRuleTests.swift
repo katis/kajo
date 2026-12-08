@@ -122,6 +122,10 @@ let coreWordTable: [String: CoreWordRow] = [
     "NurseryShared.rem": .point, "Scavenger.rem": .point,
     "MarkingShared.barrier": .point, "MarkingShared.rootScans": .point,
     "InterpreterState.safepointFlag": .point,
+    // The native tier's core, part 2: the units registered (the broken
+    // order `publishLineBeforeUnit` acts on it; docs/models/native-tier.md's
+    // `write unit`).
+    "NativeUnitsShared.live": .point,
     // not taken
     "VMState.externalHead": .notPoint("no model, no switch"),
     "VMState.counters": .notPoint("counters"),
@@ -165,6 +169,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "ShellBridge.stopsForDebugger": .notPoint("the host's setting"),
     "ShellBridge.failAllocations": .notPoint("a test knob of the host"),
     "ShellVM.closed": .notPoint("the host's"),
+    "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
 ]
 
 /// The declarations of `text`: "Type.field" and whether it is declared

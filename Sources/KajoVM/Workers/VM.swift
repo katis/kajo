@@ -34,8 +34,11 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         let flag = unsafe makeFlagLine()
         let workers = UnsafeMutablePointer<WorkerPointer>.allocate(capacity: workerCount)
         precondition(MemoryLayout<WorkerShared>.size <= 128, "a worker's shared words fit one line")
-        let shared = UnsafeMutableRawPointer.allocate(byteCount: 128 * (workerCount + 2), alignment: 128)
-        for i in 0..<(workerCount + 2) {
+        // The participants outside the worker table: module 5's marker
+        // (workerCount), module 7's young collector (+ 1) and the native
+        // tier's publisher (+ 2, docs/modules/native-tier-core.md part 2).
+        let shared = UnsafeMutableRawPointer.allocate(byteCount: 128 * (workerCount + 3), alignment: 128)
+        for i in 0..<(workerCount + 3) {
             unsafe (shared + 128 * i).bindMemory(to: WorkerShared.self, capacity: 1).initialize(to: WorkerShared())
         }
         let counters = UnsafeMutablePointer<Atomic<UInt64>>.allocate(capacity: Counter.allCases.count)
@@ -57,8 +60,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe state = raw.bindMemory(to: VMState.self, capacity: 1)
         unsafe state.initialize(to: VMState(
             om: om, image: image, config: config, nilObject: image.nilObject, workers: workers, workerCount: workerCount,
-            flag: flag, safepoint: lined(SafepointState(stops: stops, parts: .allocate(capacity: workerCount + 2),
-                                                        inside: flags(workerCount + 2), blocking: flags(workerCount + 2))),
+            flag: flag, safepoint: lined(SafepointState(stops: stops, parts: .allocate(capacity: workerCount + 3),
+                                                        inside: flags(workerCount + 3), blocking: flags(workerCount + 3))),
             safepointLock: makeMutex(), safepointCond: makeCond(),
             sched: lined(SchedulerState(hopLatencies: RecordRing(capacity: config.logCapacity))), queues: queues, records: records, schedLock: makeMutex(), schedCond: makeCond(),
             doneCond: makeCond(), externalHead: lined(Atomic<UInt>(0)), pending: lined(PendingState()),
@@ -74,14 +77,22 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         }
         // AOT 1: bind the native module before anything runs or allocates
         // (the image is as loaded: nothing young).
+        // The native tier's core, part 2: several units, bound now or one
+        // group at a time while workers run (requests held by pending roots).
         if let module = config.native {
-            let (b, report) = unsafe bindNative(image, module)
+            let (b, report) = unsafe bindNative(image, [module] + config.nativeUnits, late: config.nativeBindLate,
+                                                vm: state, requestOrder: config.nativeRequestOrder)
             nativeReport = report
             if let b = unsafe b {
                 let p = UnsafeMutablePointer<NativeBinding>.allocate(capacity: 1)
                 unsafe p.initialize(to: b)
                 unsafe state.pointee.native = p
                 for i in 0..<workerCount { unsafe attachNative(workers[i], p) }
+                if let ps = unsafe p.pointee.publisher {
+                    unsafe ps.pointee.worker = Worker.make(image: image, vm: state, index: workerCount + 2, isMain: false,
+                                                           flag: flag, pollEvery: config.pollEvery, seed: seed)
+                    unsafe ps.pointee.intervalUs = config.nativePublishIntervalUs
+                }
             }
         }
         unsafe NurseryShared.install(state)
@@ -101,6 +112,42 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
 
     /// AOT 1: what binding the native module did (nil: none was given).
     private(set) var nativeReport: NativeBindReport? = nil
+
+    /// The native tier's core, part 2: publish the next request's group on
+    /// this thread, as the publisher (no publisher thread runs: a VM with
+    /// late binding and `nativePublisherThread` off, or not started). Never
+    /// from a worker or inside `host`.
+    @discardableResult
+    func publishNativeNext() -> NativePublishOutcome { unsafe publishNext(state) }
+
+    /// The test hook at the publisher's points (set before it publishes).
+    func setNativePublishHook(_ hook: NativePublishHook) {
+        guard let ps = unsafe state.pointee.native?.pointee.publisher else { return }
+        unsafe ps.pointee.hook = hook
+    }
+
+    /// Whether a stop is requested now (the safepoint mutex taken): a test's
+    /// hook waits on it to know a stop waits for the publisher.
+    var stopRequestedNow: Bool {
+        unsafe state.pointee.safepointLock.lock()
+        let r = unsafe state.pointee.safepoint.pointee.requested
+        unsafe state.pointee.safepointLock.unlock()
+        return r
+    }
+
+    /// Requests made, and the bound list's length (read when nothing
+    /// publishes: after `shutdown`, or on the publishing thread).
+    var nativeRequests: Int { unsafe state.pointee.native?.pointee.publisher?.pointee.requests.count ?? 0 }
+    var nativeBoundCount: Int { unsafe state.pointee.native?.pointee.bound.pointee.entries.count ?? 0 }
+    var nativeUnitCount: Int { unsafe state.pointee.native?.pointee.unitCount ?? 0 }
+
+    /// Generated returns into a caller of another unit, summed over the
+    /// workers (counted by units made with `LOWER_COUNT_UNIT_RETURNS`).
+    var nativeCrossUnitReturns: UInt64 {
+        var n: UInt64 = 0
+        for i in unsafe 0..<state.pointee.workerCount { n &+= unsafe state.worker(i).pointee.nativeTier.crossUnitReturns }
+        return n
+    }
 
     /// AOT 1: the native engine's counters, summed over the workers.
     var nativeCounters: NativeCounters {
@@ -163,11 +210,13 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             unsafe w.pointee.thread = t
         }
         unsafe startYoungCollector(state)
+        if config.nativeBindLate && config.nativePublisherThread { unsafe startPublisherThread(state) }
     }
 
     /// Stop and join the background workers (each finishes its slice).
     /// Processes stay as they are.
     func shutdown() {
+        unsafe stopPublisherThread(state)
         unsafe state.pointee.schedLock.lock()
         unsafe state.pointee.sched.pointee.shutdown = true
         unsafe state.pointee.schedCond.broadcast()
@@ -212,6 +261,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             end.undeliveredSignals += 1
         }
         if let b = unsafe s.native {
+            if let w = unsafe b.pointee.publisher?.pointee.worker { unsafe Worker.destroy(w) }
             unsafe unbindNative(image, b.pointee)
             unsafe b.deinitialize(count: 1)
             unsafe b.deallocate()
@@ -222,7 +272,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe NurseryShared.uninstall(state)
         for i in unsafe 0..<s.workerCount { unsafe Worker.destroy(s.workers[i]) }
         unsafe s.workers.deallocate()
-        for i in unsafe 0..<(s.workerCount + 2) {
+        for i in unsafe 0..<(s.workerCount + 3) {
             unsafe (s.workerShared + 128 * i).assumingMemoryBound(to: WorkerShared.self).deinitialize(count: 1)
         }
         unsafe s.workerShared.deallocate()
@@ -517,6 +567,25 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// asked) every root outside it.
     func withWorldStopped(roots: Bool, _ body: (ObjectMemory, [Oop]) -> Void) {
         unsafe host { w in _ = unsafe stopWorld(state, w, retry: true) { stop in body(image.om, roots ? stop.roots() : []) } }
+    }
+
+    /// The native tier's core, part 2: forward methods as the redefine
+    /// primitive does (its `becomeForward`, then the pending roots), in a
+    /// host stop. For the tests of a publication that a forward overtakes;
+    /// no frame may run a method of `from` (the running-frame rule is the
+    /// primitive's, not this seam's). Answers whether it forwarded.
+    @discardableResult
+    func forwardMethods(_ from: [Oop], to: [Oop]) -> Bool {
+        var ok = false
+        withWorldStopped {
+            do {
+                var none: [Oop] = []
+                try image.om.becomeForward(from, to: to, extraRoots: &none)
+                unsafe forwardPendingRoots(state, from: from, to: to)
+                ok = true
+            } catch { ok = false }
+        }
+        return ok
     }
 
     /// Read the heap from the host: with the world stopped.

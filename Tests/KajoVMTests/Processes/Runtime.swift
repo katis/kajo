@@ -21,7 +21,7 @@ final class Runtime {
          pollEvery: Int = 64, start: Bool = true, stress: StressFlags = [], verify: VerificationLevel = .all, pinsForGood: Bool = true,
          configure: (inout VMConfig) -> Void = { _ in }, switches: TestSwitches = TestSwitches(),
          before: (Image) -> Void = { _ in }, after: (Image) -> Void = { _ in }, native: Bool = nativeRuntimes,
-         module: NativeModule? = nil) throws {
+         module: NativeModule? = nil, units: ((Image) throws -> [NativeModule])? = nil) throws {
         var vc = VMConfig()
         vc.backgroundWorkers = background
         vc.sliceNs = UInt64(sliceMs * 1e6)
@@ -51,6 +51,12 @@ final class Runtime {
         after(image)
         // AOT 1: the native engine over this very image (its oops folded).
         if let module { vc.native = module } else if native { vc.native = try NativeTest.module(for: image) }
+        // The native tier's core, part 2: units over this very image.
+        if let units {
+            let ms = try units(image)
+            vc.native = ms.first
+            vc.nativeUnits = Array(ms.dropFirst())
+        }
         vm = VM(image: image, config: vc)
         if start { vm.start() }
     }

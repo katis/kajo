@@ -69,6 +69,13 @@ import Synchronization
 //    - byte bodies (`LongBytes.swift`'s polled fill and move, the String
 //      primitives through `bytesBase`): no collector reads a byte body's
 //      contents, and large objects never move.
+//    - the native method-to-native table's lines (the native tier's core,
+//      part 2): plain stores at a bind at start, before any worker runs
+//      (`bindNative`); everywhere else they are atomics (the publisher's
+//      releasing stores, the readers' acquiring loads in `nativeGroup`, the
+//      unbind's relaxed stores in a stop), and generated code reads them
+//      with plain loads it orders by address dependency
+//      (docs/models/native-tier.md).
 //    A new plain access to a slot, a state word, a header word or a mark
 //    byte names its case here, in the same commit.
 #if !KAJO_SEEDED

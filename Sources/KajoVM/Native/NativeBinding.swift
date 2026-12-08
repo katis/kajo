@@ -11,10 +11,24 @@
 //         u64 resumeCount; const KResume *resume;      72, 80
 //         void (*enter)(KS*, KF*, u64 *fp, u64 *hdr, u64 v, u64 pc);   88
 //         u64 methodsGenerated, methodsDeclined;       96, 104
+//         u64 resumeBase, unit;                        112, 120 (version 2)
 //     };
 //     struct KGroup  { u64 h0, h1; KF *activate; KF *cold;
-//                      const int32_t *rx; const int16_t *depth; u64 codeLen; };   56 bytes
+//                      const int32_t *rx; const int16_t *depth; u64 codeLen;
+//                      u64 unit; };                                               64 bytes
 //     struct KResume { KF *fn; uint32_t pc, depth; };                             16 bytes
+//
+// The native tier's core, part 2 (docs/modules/native-tier-core.md): a
+// module is a unit, one batch of compiled groups whose resume points are
+// the range `[resumeBase, resumeBase + resumeCount)` of the one resume table
+// of the process. Its `rx` tables hold indexes of that table, and the
+// generated code reads the table's address from the worker (`W_RESUME`), so
+// a callee in one unit returns into a caller in another. The VM copies a
+// unit's `KResume` entries into its range before any of its groups becomes
+// findable. Several units bind in one VM (`VMConfig.nativeUnits`), at start
+// or one group at a time while workers run (`VMConfig.nativeBindLate`,
+// Native/NativeUnits.swift); the first is the trampoline unit, whose
+// `kajo_enter` the driver calls for every unit and which is never retired.
 //
 // At bind every CompiledMethod of the image (block methods included) is
 // hashed (`nativeMethodHash`) and looked up; a match fills the method's
@@ -31,12 +45,17 @@ package enum ModuleOffset {
     package static let magic = 0, version = 8, layout0 = 16, layout1 = 24, nilOop = 32, trueOop = 40, falseOop = 48
     package static let groupCount = 56, groups = 64, resumeCount = 72, resume = 80, enter = 88
     package static let generated = 96, declined = 104
-    package static let size = 112
+    /// The native tier's core, part 2: the unit's first index of the one
+    /// resume table and its number (the lowering's `RESUME_BASE`, `UNIT`).
+    package static let resumeBase = 112, unit = 120
+    package static let size = 128
 }
 
 package enum GroupOffset {
     package static let h0 = 0, h1 = 8, activate = 16, cold = 24, rx = 32, depth = 40, codeLen = 48
-    package static let stride = 56
+    /// The native tier's core, part 2: the unit the group was made in.
+    package static let unit = 56
+    package static let stride = 64
 }
 
 package enum ResumeOffset {
@@ -80,6 +99,12 @@ package enum ResumeOffset {
     /// How many methods the generator wrote and declined (its report).
     public var methodsGenerated: UInt64 { word(ModuleOffset.generated) }
     public var methodsDeclined: UInt64 { word(ModuleOffset.declined) }
+
+    /// The native tier's core, part 2: the unit's range of the one resume
+    /// table and its number.
+    var resumeBase: Int { Int(truncatingIfNeeded: word(ModuleOffset.resumeBase)) }
+    var resumeCount: Int { Int(truncatingIfNeeded: word(ModuleOffset.resumeCount)) }
+    var unitNumber: UInt64 { word(ModuleOffset.unit) }
 }
 
 public enum NativeBindError: Error, Equatable, CustomStringConvertible, Sendable {
@@ -107,19 +132,41 @@ public struct NativeBindReport: Sendable, Equatable {
     /// share one).
     public var groupsUsed = 0
     public var bindNs: UInt64 = 0
+    /// The native tier's core, part 2: requests made for late binding (each
+    /// a method whose hash a unit has, held by a pending root).
+    public var requests = 0
     /// Set when the module was refused whole (nothing bound).
     public var refused: String? = nil
 }
 
-/// The VM's binding, in raw memory beside the VM state.
+/// The VM's binding, in raw memory beside the VM state. Nothing in it
+/// changes after the bind but `report` (the host's, read after the
+/// publisher ended); what late binding changes lives in sub-states of its
+/// own (`bound`, `shared`, `publisher`; Native/NativeUnits.swift), one per
+/// writer, so no two threads write one struct (AGENTS.md).
 @unsafe struct NativeBinding {
+    /// Unit 0 (the trampoline unit).
     let module: NativeModule
+    /// Every unit, unit 0 first (`unitCount` of them).
+    let units: UnsafeMutablePointer<NativeUnit>
+    let unitCount: Int
     let table: UnsafeMutableRawPointer
     let tableBytes: Int
+    /// The one resume table of the process, reserved once, never moved.
+    let resume: UnsafeMutableRawPointer
+    let resumeBytes: Int
+    /// The driver's trampoline: unit 0's `kajo_enter`.
+    let enter: UnsafeRawPointer
     let vt: UnsafeMutablePointer<UnsafeRawPointer?>
     var report: NativeBindReport
-    /// The bound methods' roots, removed when the binding goes.
+    /// The bound methods' roots of a bind at start, removed when the
+    /// binding goes.
     var roots: [RootHandle]
+    /// The units registered (their resume entries written), the bound list
+    /// and, with late binding, the publisher's own state.
+    let shared: UnsafeMutablePointer<NativeUnitsShared>
+    let bound: UnsafeMutablePointer<NativeBoundList>
+    let publisher: UnsafeMutablePointer<NativePublisher>?
 }
 
 typealias NativeEnter = @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutablePointer<UInt64>,
@@ -140,6 +187,9 @@ extension NativeModule {
             return "it was generated for an image whose nil, true or false differ"
         }
         if unsafe pointer(ModuleOffset.enter) == nil { return "no entry trampoline" }
+        if resumeBase < 0 || resumeCount < 0 || resumeBase > nativeResumeCapacity - resumeCount {
+            return "its resume range \(resumeBase) + \(resumeCount) is outside the table's \(nativeResumeCapacity) entries"
+        }
         return nil
     }
 
@@ -161,74 +211,157 @@ extension NativeModule {
     }
 }
 
-/// Bind `module` to the image's methods: the VM's (before any worker
-/// starts, nothing young) or a standalone interpreter's. Answers the
-/// binding, or nil with the refusal in the report.
-func bindNative(_ image: Image, _ module: NativeModule) -> (NativeBinding?, NativeBindReport) {
+/// The one resume table's entries: reserved for this many (16 bytes each,
+/// 64 MiB of address space, touched only where units write).
+let nativeResumeCapacity = 1 << 22
+
+/// Bind `units` (unit 0 first) to the image's methods: the VM's (before
+/// any worker starts, nothing young) or a standalone interpreter's.
+/// Answers the binding, or nil with the refusal in the report. With `late`
+/// (the native tier's core, part 2) nothing is bound here: unit 0's resume
+/// entries are written (it holds the trampoline), every method whose hash a
+/// unit has becomes a request held by a pending root of `vm`, and the
+/// publisher binds them one group at a time while workers run
+/// (Native/NativeUnits.swift). Without it every unit is registered and
+/// every match bound now, its method a root, as AOT 1 did for one module.
+func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm: VMPointer? = nil,
+                requestOrder: NativeRequestOrder = .roundRobin) -> (NativeBinding?, NativeBindReport) {
     let t0 = Clock.uptimeNs()
     var report = NativeBindReport()
-    if let r = module.refusal(image: image) {
-        report.refused = r
+    precondition(!units.isEmpty, "a binding has a unit")
+    precondition(!late || vm != nil, "late binding needs the VM's pending roots")
+    for (u, module) in units.enumerated() {
+        if let r = module.refusal(image: image) {
+            report.refused = units.count == 1 ? r : "unit \(u): \(r)"
+            return (nil, report)
+        }
+    }
+    // The units' ranges of the one table are disjoint.
+    let byBase = units.enumerated().sorted { $0.element.resumeBase < $1.element.resumeBase }
+    for k in 1..<max(1, byBase.count) where byBase[k - 1].element.resumeBase + byBase[k - 1].element.resumeCount > byBase[k].element.resumeBase {
+        report.refused = "the resume ranges of units \(byBase[k - 1].offset) and \(byBase[k].offset) overlap"
         return (nil, report)
     }
     let om = image.om
     let bytes = Int(om.entryCapacity) * 16
+    let resumeBytes = nativeResumeCapacity * ResumeOffset.stride
     guard let table = unsafe try? VirtualMemory.reserve(bytes) else {
         report.refused = "cannot reserve the method table"
         return (nil, report)
     }
+    guard let resume = unsafe try? VirtualMemory.reserve(resumeBytes) else {
+        unsafe VirtualMemory.release(table, bytes)
+        report.refused = "cannot reserve the resume table"
+        return (nil, report)
+    }
+    let unitTable = UnsafeMutablePointer<NativeUnit>.allocate(capacity: units.count)
+    for (u, module) in units.enumerated() {
+        unsafe (unitTable + u).initialize(to: NativeUnit(module: module, base: module.resumeBase, count: module.resumeCount,
+                                                         groups: module.pointer(ModuleOffset.groups), groupCount: module.groupCount))
+    }
+    let shared = UnsafeMutablePointer<NativeUnitsShared>.allocate(capacity: 1)
+    unsafe shared.initialize(to: NativeUnitsShared())
+    // Unit 0 holds the trampoline: registered now, before any worker runs,
+    // and never retired. Bound at start, every unit is.
+    for u in 0..<(late ? 1 : units.count) { unsafe writeUnitEntries(unitTable + u, resume) }
+    unsafe shared.pointee.live.store(late ? 1 : units.count, ordering: .releasing)
     var methods: [Oop] = []
     var classes = [Bool](repeating: false, count: Int(WellKnown.method) + 1)
     classes[Int(WellKnown.method)] = true
     om.walkInstances(of: classes) { methods.append($0); return true }
     var used = Set<UInt>()
     var roots: [RootHandle] = []
+    let bound = UnsafeMutablePointer<NativeBoundList>.allocate(capacity: 1)
+    unsafe bound.initialize(to: NativeBoundList())
+    var requests: [[NativeRequest]] = Array(repeating: [], count: units.count)
     for m in methods {
         report.methods += 1
         guard let h = nativeMethodHash(om, m) else {
             report.unboundUnreadable += 1
             continue
         }
-        guard let g = unsafe module.group(hash: h) else {
+        var found: (Int, UnsafeRawPointer)? = nil
+        for u in 0..<units.count {
+            if let g = unsafe units[u].group(hash: h) { found = unsafe (u, g); break }
+        }
+        guard let (u, g) = unsafe found else {
             report.unboundNoMatch += 1
+            continue
+        }
+        if late {
+            let handle = unsafe registerPending(vm.unsafelyUnwrapped, m)
+            precondition(handle >= 0, "the pending-root table holds every request (VMConfig.pendingCapacity)")
+            unsafe requests[u].append(NativeRequest(handle: handle, unit: u, group: UInt(bitPattern: g)))
+            report.requests += 1
             continue
         }
         let line = unsafe table + Int(truncatingIfNeeded: m.raw)
         unsafe line.storeBytes(of: g.load(fromByteOffset: GroupOffset.activate, as: UInt64.self), as: UInt64.self)
         unsafe line.storeBytes(of: UInt64(UInt(bitPattern: g)), toByteOffset: 8, as: UInt64.self)
         roots.append(om.addRoot(m))
+        // Hashed just now: the verifier at every stop need not again.
+        unsafe bound.pointee.entries.append(NativeBound(oop: m.raw, group: UInt(bitPattern: g), handle: -1, verified: true))
         used.insert(UInt(bitPattern: g))
         report.bound += 1
     }
     report.groupsUsed = used.count
+    var publisher: UnsafeMutablePointer<NativePublisher>? = nil
+    if late {
+        let p = UnsafeMutablePointer<NativePublisher>.allocate(capacity: 1)
+        unsafe p.initialize(to: NativePublisher(requests: requestOrder.arrange(requests)))
+        unsafe publisher = p
+    }
     unsafe om.gc.pointee.nativeTable = table
     report.bindNs = Clock.uptimeNs() &- t0
     let vt = unsafe makeNativeInterface()
-    return (unsafe NativeBinding(module: module, table: table, tableBytes: bytes, vt: vt, report: report, roots: roots), report)
+    let enter = unsafe units[0].pointer(ModuleOffset.enter).unsafelyUnwrapped
+    return (unsafe NativeBinding(module: units[0], units: unitTable, unitCount: units.count, table: table, tableBytes: bytes,
+                                 resume: resume, resumeBytes: resumeBytes, enter: enter, vt: vt, report: report, roots: roots,
+                                 shared: shared, bound: bound, publisher: publisher), report)
 }
 
 /// A worker runs the binding's native code from now on.
 func attachNative(_ w: WorkerPointer, _ b: UnsafeMutablePointer<NativeBinding>) {
     unsafe w.pointee.native.table = b.pointee.table
     unsafe w.pointee.native.vt = UnsafeRawPointer(b.pointee.vt)
-    unsafe w.pointee.native.module = b.pointee.module.descriptor
+    unsafe w.pointee.native.resume = b.pointee.resume
+    unsafe w.pointee.nativeTier.enter = b.pointee.enter
 }
 
-/// Release a binding: its roots, its table, its interface table. The
+/// Release a binding: its roots, its tables, its interface table. The
 /// workers are gone or no longer run (the VM's end, a standalone
-/// interpreter's destroy).
+/// interpreter's destroy). Requests and late-bound methods hold pending
+/// roots, which go with the VM's pending table.
 func unbindNative(_ image: Image, _ b: NativeBinding) {
     let om = image.om
     for r in unsafe b.roots { om.removeRoot(r) }
     if unsafe om.gc.pointee.nativeTable == b.table { unsafe om.gc.pointee.nativeTable = nil }
     unsafe VirtualMemory.release(b.table, b.tableBytes)
+    unsafe VirtualMemory.release(b.resume, b.resumeBytes)
     unsafe b.vt.deallocate()
+    unsafe b.units.deinitialize(count: b.unitCount)
+    unsafe b.units.deallocate()
+    unsafe b.shared.deinitialize(count: 1)
+    unsafe b.shared.deallocate()
+    unsafe b.bound.deinitialize(count: 1)
+    unsafe b.bound.deallocate()
+    if let p = unsafe b.publisher {
+        unsafe p.deinitialize(count: 1)
+        unsafe p.deallocate()
+    }
 }
 
 /// The binding's line of the method-to-native table for `method`, or nil.
+/// The native tier's core, part 2: an acquiring load, paired with the
+/// publisher's releasing store of the group (Native/NativeUnits.swift), so
+/// the group record, its unit's resume entries and the line's `activate`
+/// that this thread reads next are the published ones (for
+/// ThreadSanitizer as for the memory model; the generated code relies on
+/// the address dependency instead, docs/models/native-tier.md).
 @inline(__always)
 func nativeGroup(_ table: UnsafeMutableRawPointer, _ method: UInt64) -> UnsafeRawPointer? {
-    unsafe (table + Int(truncatingIfNeeded: method)).load(fromByteOffset: 8, as: UnsafeRawPointer?.self)
+    let v = unsafe atomicWord(table + Int(truncatingIfNeeded: method) + 8).pointee.load(ordering: .acquiring)
+    return unsafe UnsafeRawPointer(bitPattern: UInt(v))
 }
 
 extension ObjectMemory {
@@ -236,10 +369,17 @@ extension ObjectMemory {
     /// line in the method-to-native table goes with it (a reshape forwards
     /// a class's methods to their recompiled versions; the running-frame
     /// rule keeps them off every stack). World stopped.
+    ///
+    /// The native tier's core, part 2: relaxed atomic stores (the world is
+    /// stopped; the lines are atomics everywhere else), `activate` first.
+    /// Nothing empties a line outside a stop: the publisher's line stores
+    /// happen before every stop's work through the safepoint mutex it
+    /// leaves by (docs/modules/native-tier-core.md, part 1, item 3). Part 3
+    /// puts the unit's count of live groups here.
     func unbindNative(_ o: Oop) {
         guard let t = unsafe gc.pointee.nativeTable else { return }
-        unsafe (t + Int(truncatingIfNeeded: o.raw)).storeBytes(of: 0, as: UInt64.self)
-        unsafe (t + Int(truncatingIfNeeded: o.raw)).storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
+        unsafe atomicWord(t + Int(truncatingIfNeeded: o.raw)).pointee.store(0, ordering: .relaxed)
+        unsafe atomicWord(t + Int(truncatingIfNeeded: o.raw) + 8).pointee.store(0, ordering: .relaxed)
     }
 }
 

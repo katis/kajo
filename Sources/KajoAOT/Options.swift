@@ -57,6 +57,14 @@ package struct AOTOptions: Sendable {
     /// interpreted (not declined: excluded). The product's configuration
     /// is the methods with a loop and what they send to.
     package var subset: AOTSubset? = AOTSubset(callees: true)
+    /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
+    /// the methods lowered into this many units (`--units`), split by hash,
+    /// each an object with its own range of the one resume table
+    /// (`kajo_native.o`, `kajo_native.1.o`, ...); and every return counting
+    /// those that cross units (`--count-unit-returns`, the lowering's
+    /// `LOWER_COUNT_UNIT_RETURNS`: the test vehicle's, never the product's).
+    package var units = 1
+    package var lowerCountUnitReturns = false
     package init() {}
 }
 
@@ -111,6 +119,12 @@ extension AOTOptions {
             case "--no-split-store-check": o.lowerSplitStoreCheck = false
             case "--cold-send-helper": o.lowerColdSendHelper = true
             case "--no-cold-send-helper": o.lowerColdSendHelper = false
+            case "--units":
+                guard let v = value(), let n = Int(v), (1...64).contains(n) else {
+                    return .failure(AOTOptionError(reason: "--units takes 1 to 64"))
+                }
+                o.units = n
+            case "--count-unit-returns": o.lowerCountUnitReturns = true
             default: rest.append(a)
             }
             i += 1
@@ -152,6 +166,8 @@ extension AOTOptions {
             a.append("--no-subset")
         }
         if !lowerVerify { a.append("--no-lower-verify") }
+        if units > 1 { a += ["--units", "\(units)"] }
+        if lowerCountUnitReturns { a.append("--count-unit-returns") }
         return a
     }
 }

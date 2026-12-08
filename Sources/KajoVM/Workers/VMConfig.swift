@@ -54,6 +54,19 @@ struct VMConfig: Sendable {
     /// AOT 1: the compiled module to bind at start (docs/modules/aot.md);
     /// nil runs every method in the interpreter.
     var native: NativeModule? = nil
+    /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
+    /// more units after `native` (unit 0, the trampoline unit), each a
+    /// module with its own range of the one resume table.
+    var nativeUnits: [NativeModule] = []
+    /// Bind the units' groups one at a time while workers run (the test
+    /// vehicle, `kajo run --bind-late`) instead of at start: every match
+    /// is a request, published by `publishNativeNext` or by the publisher
+    /// thread (`nativePublisherThread`, started by `VM.start`) every
+    /// `nativePublishIntervalUs` microseconds.
+    var nativeBindLate = false
+    var nativePublisherThread = true
+    var nativePublishIntervalUs = 0
+    var nativeRequestOrder = NativeRequestOrder.roundRobin
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -262,6 +275,19 @@ struct VMTestSwitches: Sendable {
     /// again, as before the module; with every global queue full the Delay
     /// does not fire.
     var delaysOnGlobalQueue = false
+    /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
+    /// the publication's broken variants. With no hash comparison, a
+    /// request whose method a forwarding stop replaced binds the old
+    /// method's code to the new method (the verifier at the next stop: a
+    /// group of another hash). Outside participation, a forwarding stop
+    /// between the comparison and the line stores frees the method under
+    /// the publisher, which then writes the line of a free entry (the
+    /// verifier: an entry that holds no method). The unit's entries
+    /// written after the line (not complete when findable): a stop between
+    /// the two finds a line whose group belongs to no registered unit.
+    var publishWithoutRecheck = false
+    var publishOutsideParticipation = false
+    var publishLineBeforeUnit = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

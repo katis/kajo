@@ -12,12 +12,17 @@
 //   plain instructions with the verifier's traced depth before each.
 
 /// The interface's version: the descriptor's and the vtable's shape. A
-/// module of another version is refused whole.
-package let nativeFormatVersion: UInt64 = 1
+/// module of another version is refused whole. 2 since the native tier's
+/// core, part 2 (docs/modules/native-tier-core.md): the descriptor ends
+/// with its unit's resume base and number, a group record with its unit.
+package let nativeFormatVersion: UInt64 = 2
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
-/// frame's context word (or a Context's marker field): resume the caller at
-/// the module's resume table entry `index`. 1 to 3 are `FrameMarker`'s.
+/// frame's context word (or a Context's marker field): the caller resumes
+/// natively. `index` is an index of the one resume table; nothing reads it
+/// (the driver finds the resume point through the frame's method again),
+/// and the verifier at every stop checks it names a registered unit's range
+/// (the native tier's core, part 2). 1 to 3 are `FrameMarker`'s.
 package let nativeMarkerBase = 4
 
 /// The descriptor's magic word: "KAJONATV" little-endian.
@@ -43,6 +48,11 @@ package enum NativeLayout {
             ("W_HEAP", off(\Worker.interp.om.heapBase)),
             ("W_NTAB", nativeAt + UInt64(unsafe MemoryLayout<NativeWorkerState>.offset(of: \NativeWorkerState.table)!)),
             ("W_VT", nativeAt + UInt64(unsafe MemoryLayout<NativeWorkerState>.offset(of: \NativeWorkerState.vt)!)),
+            // The native tier's core, part 2: the one resume table's address
+            // (part 1's position 3, arm W) and the count of returns that
+            // crossed units (the lowering's `LOWER_COUNT_UNIT_RETURNS`).
+            ("W_RESUME", nativeAt + UInt64(unsafe MemoryLayout<NativeWorkerState>.offset(of: \NativeWorkerState.resume)!)),
+            ("W_NCROSS", off(\Worker.nativeTier.crossUnitReturns)),
             ("W_OUT_FP", outAt + UInt64(unsafe MemoryLayout<NativeOut>.offset(of: \NativeOut.fp)!)),
             ("W_OUT_HDR", outAt + UInt64(unsafe MemoryLayout<NativeOut>.offset(of: \NativeOut.hdr)!)),
             ("W_OUT_V", outAt + UInt64(unsafe MemoryLayout<NativeOut>.offset(of: \NativeOut.v)!)),

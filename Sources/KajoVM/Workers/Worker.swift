@@ -76,6 +76,10 @@ enum LeaveReason: UInt8, Sendable {
     /// `native`, so no offset the interpreter or a native module reads
     /// moves.
     var floatPath = FloatPathCounters()
+    /// The native tier's core, part 2: the trampoline and the count of
+    /// returns that crossed units (Native/NativeState.swift). Last, so no
+    /// offset the interpreter or a native module reads moves.
+    var nativeTier = unsafe NativeTierWorker()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

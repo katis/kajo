@@ -24,7 +24,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
-       kajo run ... --native <module.dylib>
+       kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo version
 \(clientUsage)
 
@@ -93,7 +93,15 @@ writes <dir>/kajo_native.o.stores: a row per store range of each function
 with its purpose (1 the Process's frame, 2 the worker's state, 3 the heap),
 which native-cc checks the object's stores against. Since the Release
 module's part 5 it is the one producer; the options of the other one and
---producer are refused with a line.
+--producer are refused with a line. --units <n> (the native tier's
+core, part 2) splits the methods by hash into n units, each its own object
+(kajo_native.o, kajo_native.1.o, ...) with its own range of the one resume
+table; give each dylib to `run --native` in order (the first holds the
+trampoline), with --bind-late to bind their groups one at a time while the
+program runs (--bind-late-us the microseconds between two). With
+--count-unit-returns every generated return counts the returns into a
+caller of another unit (nativeCrossUnitReturns on the run line): the test
+vehicle's, never the product's.
 A method whose bytecodes changed since runs interpreted.
 
 seal: loads an image (every loader check), marks it a release image and
@@ -174,7 +182,11 @@ case "run":
         case "--sources": options.sourcesDirectory = value()
         case "--protocol": protocolSocket = value()
         case "--name": serviceName = value()
-        case "--native": options.native = loadNative(value())
+        case "--native":
+            // The native tier's core, part 2: given again, another unit.
+            if options.native == nil { options.native = loadNative(value()) } else { options.nativeUnits.append(loadNative(value())) }
+        case "--bind-late": options.bindLate = true
+        case "--bind-late-us": options.bindLateUs = Int(value()) ?? 0
         case let a where a.hasPrefix("--"): fail("unknown option \(a)\n\(usage)")
         default: paths.append(args[i])
         }
@@ -371,6 +383,22 @@ func runAOT(_ args: [String]) {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     } catch {
         fail("kajo aot: cannot create \(dir)", 1)
+    }
+    // The native tier's core, part 2: several units, one object each.
+    if options.units > 1 {
+        switch AOTLowering.units(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,
+                                 options: options, triple: triple, directory: dir) {
+        case .failure(let e): fail("kajo aot: \(e)", 1)
+        case .success(let us):
+            for (u, (path, r)) in us.enumerated() {
+                for d in r.declinedReasons { FileHandle.standardError.write("declined: \(d)\n".data(using: .utf8)!) }
+                print("\(path): unit \(u) of \(us.count): target=\(triple) options=\(options.loweringArguments.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) lowerMs=\((r.lowerMs * 10).rounded() / 10) lowering=\(r.from)")
+            }
+            let total = us.reduce(0) { $0 + $1.report.methods }, excluded = us[0].report.excluded
+            let declined = us.reduce(0) { $0 + $1.report.declined }
+            print("\(dir): \(us.count) files: target=\(triple) methods=\(total) declined=\(declined) excluded=\(excluded) units=\(us.count) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000))")
+        }
+        return
     }
     let object = (dir as NSString).appendingPathComponent("kajo_native.o")
     switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,

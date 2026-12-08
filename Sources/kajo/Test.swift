@@ -33,7 +33,11 @@ func runTests(_ args: [String]) -> Never {
         // A strict timer for a Delay (docs/modules/strict-delay-timer.md).
         case "--delay-timer": options.delayTimer = value()
         case "--sources": options.sourcesDirectory = value()
-        case "--native": options.native = loadNative(value())
+        case "--native":
+            // The native tier's core, part 2: given again, another unit.
+            if options.native == nil { options.native = loadNative(value()) } else { options.nativeUnits.append(loadNative(value())) }
+        case "--bind-late": options.bindLate = true
+        case "--bind-late-us": options.bindLateUs = Int(value()) ?? 0
         // The third review's small fixes, item 1: the heap verifiers at
         // every pause (off by default here, above).
         case "--verify": options.verify = .all

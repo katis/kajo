@@ -171,6 +171,8 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
         if unsafe waitForCollectionsLocked(vm, w) { break }
     }
     let tr = nanoseconds()
+    // The native tier's core, part 2: no publication takes a stop.
+    if unsafe w.pointee.index == vm.pointee.workerCount &+ 2 { unsafe vm.count(.nativePublicationStops) }
     unsafe sp.pointee.requested = true
     unsafe sp.pointee.stopper = w.pointee.index
     unsafe sp.pointee.lastParker = -1
@@ -202,6 +204,8 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     if unsafe vm.pointee.config.verifyStops {
         unsafe verifySchedule(vm)
         unsafe verifyInternLockFreeAtStop(vm)
+        // The native tier's core, part 2: the bound lines and the markers.
+        unsafe verifyNativeAtStop(vm)
     }
     if unsafe vm.pointee.config.verifySymbols { unsafe verifySymbolTableAfterInserts(vm) }
     // A full collection fired ephemerons: signal the finalization

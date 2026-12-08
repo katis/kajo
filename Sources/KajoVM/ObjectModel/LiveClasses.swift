@@ -627,6 +627,9 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
         do { try om.becomeForward(forwardFrom, to: forwardTo, extraRoots: &keep) } catch {
             preconditionFailure("redefine: forwarding the replaced methods failed after every check: \(error)")
         }
+        // The native tier's core, part 2: a late-binding request or a
+        // late-bound method holds a pending root; it follows the forward.
+        if let vm = unsafe workerOf(m.state).pointee.vm { unsafe forwardPendingRoots(vm, from: forwardFrom, to: forwardTo) }
     }
     om.commitReshape(&plan)
     for sc in shapes {

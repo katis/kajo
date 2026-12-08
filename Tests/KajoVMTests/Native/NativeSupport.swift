@@ -85,6 +85,50 @@ enum NativeTest {
         }
     }
 
+    /// The native tier's core, part 2 (docs/modules/native-tier-core.md): an
+    /// image's methods lowered into `units` units (`kajo aot --units`), each
+    /// linked and loaded, unit 0 first; with `countReturns` the returns that
+    /// cross units are counted (`--count-unit-returns`).
+    static func units(for image: Image, units: Int, countReturns: Bool = true,
+                      options: AOTOptions = NativeTest.options) throws -> [NativeModule] {
+        var o = optionsOverride ?? options
+        o.units = units
+        o.lowerCountUnitReturns = countReturns
+        let infos = image.nativeMethodInfos()
+        let (nilOop, trueOop, falseOop) = (image.nilObject.raw, image.trueObject.raw, image.falseObject.raw)
+        let text = AOTLowering.facts(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop)
+        let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(o)) \(o.loweringArguments.joined(separator: " "))".utf8))
+        let key = "units-\(h.0)-\(h.1)"
+        if let ms = unitCache.withLock({ $0[key] }) { return ms }
+        guard let library = lowerLibrary else {
+            throw CompileError(description: "the lowering's library is not built: scripts/lower-build.sh")
+        }
+        guard let cc = clang else { throw CompileError(description: "no clang on PATH (the linker's driver)") }
+        let n = counter.add(1, ordering: .relaxed).newValue
+        let dir = directory.appendingPathComponent("kajo-units-\(n)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let made: [(path: String, report: LoweringReport)]
+        switch AOTLowering.units(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, options: o,
+                                 directory: dir.path, library: library) {
+        case .success(let us): made = us
+        case .failure(let e): throw CompileError(description: "\(e)")
+        }
+        var modules: [NativeModule] = []
+        for (u, m) in made.enumerated() {
+            let lib = dir.appendingPathComponent("unit-\(u).dylib")
+            let (status, output) = run(cc, ["-shared", "-o", lib.path, m.path])
+            guard status == 0 else { throw CompileError(description: "the link failed (\(status)): \(output.prefix(2000))") }
+            switch NativeModule.load(dylib: lib.path) {
+            case .success(let mod): modules.append(mod)
+            case .failure(let e): throw CompileError(description: "\(e)")
+            }
+        }
+        unitCache.withLock { $0[key] = modules }
+        return modules
+    }
+    private static let unitCache = Mutex<[String: [NativeModule]]>([:])
+
     /// The module for an image's methods: the lowering's, made with the
     /// options a test set on its task (`optionsOverride`) or `options`.
     static func module(for image: Image, options: AOTOptions = NativeTest.options) throws -> NativeModule {

@@ -59,8 +59,9 @@ func nativeResume(_ s: StatePointer, _ r: Regs) -> (fn: UnsafeRawPointer, pc: UI
     let rx = unsafe g.load(fromByteOffset: GroupOffset.rx, as: UnsafePointer<Int32>.self)
     let i = unsafe rx[pc]
     if i >= 0 {
-        let resume = unsafe w.pointee.native.module.unsafelyUnwrapped.load(fromByteOffset: ModuleOffset.resume, as: UnsafeRawPointer.self)
-        let e = unsafe resume + Int(i) * ResumeOffset.stride
+        // The native tier's core, part 2: the one resume table (`i` is an
+        // index of it, in the range of the group's unit).
+        let e = unsafe w.pointee.native.resume.unsafelyUnwrapped + Int(i) * ResumeOffset.stride
         return unsafe (e.load(fromByteOffset: ResumeOffset.fn, as: UnsafeRawPointer.self),
                        UInt64(e.load(fromByteOffset: ResumeOffset.pc, as: UInt32.self)))
     }
@@ -377,9 +378,9 @@ func drive(_ s: StatePointer, _ start: Regs) {
     unsafe w.pointee.native.switchToNative = false
     while unsafe s.pointee.exit == .running {
         if unsafe !nativeStepping(s), let (fn, pc) = unsafe nativeResume(s, r) {
-            let enter = unsafe unsafeBitCast(w.pointee.native.module.unsafelyUnwrapped.load(fromByteOffset: ModuleOffset.enter,
-                                                                                              as: UnsafeRawPointer.self),
-                                             to: NativeEnter.self)
+            // The native tier's core, part 2: the trampoline unit's
+            // `kajo_enter`, whichever unit `fn` is in.
+            let enter = unsafe unsafeBitCast(w.pointee.nativeTier.enter.unsafelyUnwrapped, to: NativeEnter.self)
             unsafe w.pointee.native.counters.entries &+= 1
             unsafe w.pointee.native.inNative = 1
             unsafe enter(UnsafeMutableRawPointer(s), fn, r.fp, r.hdr, r.sp.pointee, pc)

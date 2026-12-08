@@ -67,13 +67,16 @@ struct NativeCounters: Sendable, Equatable {
 
 /// The worker's native state. `table` is the VM's method-to-native table
 /// (nil: no module bound, the driver only interprets); `vt` the interface
-/// table the generated code calls the VM through; `resume` the bound
-/// module's resume table. The generated code reads `table`, `vt`, `out` and
-/// the native send counter.
+/// table the generated code calls the VM through; `resume` the one resume
+/// table of the process (the native tier's core, part 2: every unit's range
+/// of it, read by the generated return, a primitive method's activation,
+/// `k_block_fallback` and `nativeResume`; in the slot the module's
+/// descriptor had, so no other field moves). The generated code reads
+/// `table`, `vt`, `resume`, `out` and the native send counter.
 @unsafe struct NativeWorkerState {
     var table: UnsafeMutableRawPointer? = nil
     var vt: UnsafeRawPointer? = nil
-    var module: UnsafeRawPointer? = nil
+    var resume: UnsafeMutableRawPointer? = nil
     var out = unsafe NativeOut()
     /// 1 while native code runs on this worker (the interpreter's
     /// `pollSlow` decides a switch only when it is 0).
@@ -82,4 +85,16 @@ struct NativeCounters: Sendable, Equatable {
     /// native code at the saved registers.
     var switchToNative = false
     var counters = NativeCounters()
+}
+
+/// The native tier's core, part 2 (docs/modules/native-tier-core.md): what
+/// a worker carries for units, after `Worker.floatPath` so that no offset
+/// the interpreter or a module reads moves. `enter` is the driver's
+/// trampoline (`kajo_enter` of the trampoline unit, unit 0, which is never
+/// retired); `crossUnitReturns` the generated returns into a caller of
+/// another unit, counted only by units made with the lowering's
+/// `LOWER_COUNT_UNIT_RETURNS` (the test vehicle's).
+@unsafe struct NativeTierWorker {
+    var enter: UnsafeRawPointer? = nil
+    var crossUnitReturns: UInt64 = 0
 }

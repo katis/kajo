@@ -39,6 +39,14 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 const I: types::Type = types::I64;
 
+/// The descriptor's and the group record's shapes (`ModuleOffset`,
+/// `GroupOffset` in Sources/KajoVM/Native/NativeBinding.swift). The native
+/// tier's core, part 2 (interface version 2): the descriptor ends with the
+/// unit's resume base and its unit number, the group record with its unit.
+const MODULE_SIZE: usize = 128;
+const GROUP_STRIDE: usize = 64;
+const GROUP_UNIT: i64 = 56;
+
 /// `kajo_lower_object`'s flags. The first turns Cranelift's verifier on;
 /// the others are the tests' broken variants (docs/modules/cranelift-release.md,
 /// Tests): a send that does not count, a backward jump's poll with the
@@ -93,6 +101,12 @@ pub const LOWER_BROKEN_HELPER_NO_COUNT: u64 = 16384;
 /// without its post-store check.
 pub const LOWER_STORE_TABLE: u64 = 32768;
 pub const LOWER_BROKEN_NO_CONFLICT: u64 = 65536;
+/// The native tier's core, part 2 (docs/modules/native-tier-core.md): a
+/// generated return counts, in the worker's `W_NCROSS`, the returns into a
+/// caller whose group belongs to another unit (the group record's unit word
+/// against the facts' `UNIT`). The test vehicle's units are made with it so
+/// that "a return crossed units" is a number; the product's code is not.
+pub const LOWER_COUNT_UNIT_RETURNS: u64 = 131072;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -198,6 +212,11 @@ pub struct K {
     /// The size part, step 0: the worker's count of the inline SmallFloat
     /// path's answers (`FloatPathCounters.nativeFloatAnswers`).
     w_nfloats: i64,
+    /// The native tier's core, part 2: the one resume table's address in the
+    /// worker's state (part 1's position 3, arm W), and the worker's count of
+    /// returns that crossed units (`LOWER_COUNT_UNIT_RETURNS`).
+    w_resume: i64,
+    w_ncross: i64,
 }
 
 impl K {
@@ -234,6 +253,7 @@ impl K {
             empty_context: g("EMPTY_CONTEXT"), nilv: g("NILV"), truev: g("TRUEV"), falsev: g("FALSEV"),
             op_add: g("OP_ADD"), op_notnil: g("OP_NOTNIL"), op_value: g("OP_VALUE"),
             w_nfloats: g("W_NFLOATS"),
+            w_resume: g("W_RESUME"), w_ncross: g("W_NCROSS"),
             flags: 0,
             m,
         };
@@ -969,6 +989,14 @@ impl<'a> F<'a> {
         let g = self.ld(line, 8);
         self.guard(g, slow);
         let rx = self.ld(g, 32);
+        if k.flags & LOWER_COUNT_UNIT_RETURNS != 0 {
+            let u = self.ld(g, GROUP_UNIT);
+            let ne = self.b.ins().icmp_imm(IntCC::NotEqual, u, k.raw("UNIT") as i64);
+            let one = self.b.ins().uextend(I, ne);
+            let c = self.ld(self.s, k.w_ncross);
+            let c1 = self.b.ins().iadd(c, one);
+            self.st(c1, self.s, k.w_ncross);
+        }
         let cpx = self.ld(self.hdr, k.f_caller_pc * 8);
         let cpc = self.b.ins().sshr_imm(cpx, 1);
         let cpo = self.b.ins().ishl_imm(cpc, 2);
@@ -987,10 +1015,14 @@ impl<'a> F<'a> {
         let z = self.c(0);
         self.tail_ind(f, cf, ch, v, pc, z);
     }
-    /// The resume table's entry `index`: its function and pc.
+    /// The resume table's entry `index`: its function and pc. The native
+    /// tier's core, part 2: the one resume table of the process, its address
+    /// one load from the worker's state (`W_RESUME`, part 1's position 3), so
+    /// a callee in one unit returns into a caller in another; `index` is an
+    /// index of that table (the unit's range starts at the facts'
+    /// `RESUME_BASE`).
     fn resume_entry(&mut self, index: Value) -> (Value, Value) {
-        let gv = self.module.declare_data_in_func(self.ids.resume, self.b.func);
-        let tab = self.b.ins().symbol_value(I, gv);
+        let tab = self.ld(self.s, self.k.w_resume);
         let off = self.b.ins().ishl_imm(index, 4);
         let e = self.b.ins().iadd(tab, off);
         let f = self.ld(e, 0);
@@ -1812,7 +1844,11 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     let mut sorted: Vec<Method> = groups.into_values().collect();
     sorted.sort_by_key(|m| (m.h0, m.h1));
     let mut plans = Vec::new();
-    let mut next_resume = 0;
+    // The native tier's core, part 2: this unit's range of the one resume
+    // table starts at `RESUME_BASE` (0 for a module alone).
+    let resume_base = k.raw("RESUME_BASE") as usize;
+    let unit = k.raw("UNIT");
+    let mut next_resume = resume_base;
     for (i, m) in sorted.into_iter().enumerate() {
         let p = Plan::new(i, m, next_resume, &k);
         next_resume += p.resume.len();
@@ -1878,11 +1914,12 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
 
     // The tables and the descriptor (Emitter.tables).
     let mut desc = DataDescription::new();
-    let mut bytes = vec![0u8; next_resume.max(1) * 16];
+    let resume_count = next_resume - resume_base;
+    let mut bytes = vec![0u8; resume_count.max(1) * 16];
     let mut relocs = Vec::new();
     for p in &g.plans {
         for (i, &pc) in p.resume.iter().enumerate() {
-            let at = (p.first_resume + i) * 16;
+            let at = (p.first_resume + i - resume_base) * 16;
             put32(&mut bytes, at + 8, pc as u32);
             put32(&mut bytes, at + 12, p.depth_at(pc).unwrap() as u32);
             relocs.push((at, if p.is_hot(pc) { ids.hot[p.k][&pc] } else { ids.cold[p.k] }));
@@ -1898,7 +1935,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
 
     let group_data = module.declare_data("kajo_groups", Linkage::Local, false, false).unwrap();
     let mut gdesc = DataDescription::new();
-    let mut gbytes = vec![0u8; g.plans.len().max(1) * 56];
+    let mut gbytes = vec![0u8; g.plans.len().max(1) * GROUP_STRIDE];
     let mut tables = Vec::new();
     for p in &g.plans {
         let n = p.m.code_len.max(1) as usize;
@@ -1919,10 +1956,11 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         d2.define(dp.into_boxed_slice());
         d2.set_align(2);
         module.define_data(dpid, &d2).unwrap();
-        let at = p.k * 56;
+        let at = p.k * GROUP_STRIDE;
         put64(&mut gbytes, at, p.m.h0);
         put64(&mut gbytes, at + 8, p.m.h1);
         put64(&mut gbytes, at + 48, p.m.code_len as u64);
+        put64(&mut gbytes, at + GROUP_UNIT as usize, unit);
         tables.push((at, rxid, dpid));
     }
     gdesc.define(gbytes.into_boxed_slice());
@@ -1941,7 +1979,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
 
     let module_data = module.declare_data("kajo_native_module", Linkage::Export, false, false).unwrap();
     let mut mdesc = DataDescription::new();
-    let mut mb = vec![0u8; 112];
+    let mut mb = vec![0u8; MODULE_SIZE];
     put64(&mut mb, 0, g.k.raw("MAGIC"));
     put64(&mut mb, 8, g.k.raw("FORMAT_VERSION"));
     put64(&mut mb, 16, g.k.raw("LAYOUT_HASH0"));
@@ -1950,9 +1988,11 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     put64(&mut mb, 40, g.k.truev as u64);
     put64(&mut mb, 48, g.k.falsev as u64);
     put64(&mut mb, 56, g.plans.len() as u64);
-    put64(&mut mb, 72, next_resume as u64);
+    put64(&mut mb, 72, resume_count as u64);
     put64(&mut mb, 96, (total - declined) as u64);
     put64(&mut mb, 104, declined as u64);
+    put64(&mut mb, 112, resume_base as u64);
+    put64(&mut mb, 120, unit);
     mdesc.define(mb.into_boxed_slice());
     mdesc.set_align(8);
     let gg = module.declare_data_in_data(group_data, &mut mdesc);
@@ -1980,7 +2020,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     module.define_data(ref_data, &rdesc).unwrap();
 
     let stores = STORES.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    Lowered { module_data, methods: total - declined, groups: g.plans.len(), declined, resume_points: next_resume, functions,
+    Lowered { module_data, methods: total - declined, groups: g.plans.len(), declined, resume_points: resume_count, functions,
               reasons, stores }
 }
 

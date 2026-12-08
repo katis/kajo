@@ -25,7 +25,7 @@ import Synchronization
     /// interpreter (the tests run module 2's suites through it).
     @discardableResult
     func bind(native module: NativeModule) -> NativeBindReport {
-        let (b, report) = unsafe bindNative(image, module)
+        let (b, report) = unsafe bindNative(image, [module])
         if let b = unsafe b {
             let p = UnsafeMutablePointer<NativeBinding>.allocate(capacity: 1)
             unsafe p.initialize(to: b)
