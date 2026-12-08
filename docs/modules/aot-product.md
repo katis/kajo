@@ -1,5 +1,7 @@
 # AOT 2: the product
 
+*Status, 2026-12-08:* the C generator this module describes was removed in the Release module's part 5 (`docs/modules/cranelift-release-part-5.md`); the lowering over Cranelift is the one producer of native code since. The text below is not rewritten.
+
 Status: part 1 measured and parts 2 to 4 built 2026-11-15 (see As built); briefed 2026-11-15 (the owner's "let's do AOT 2 after interning"
 of the same day; the choices of 2026-11-11: C as the generator's output,
 Xcode's clang on Apple platforms, Zig only when a non-Apple target

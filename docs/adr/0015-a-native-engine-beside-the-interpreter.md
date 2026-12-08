@@ -104,3 +104,21 @@ by default in a generated project's Release build since then (the owner's
 answer of 2026-11-15 to AOT 2's first question): `KAJO_NATIVE: YES` unless
 `kajo new --no-native`, and a failed native step stops the Release build
 with a line naming `KAJO_NATIVE=NO`. The text above is not rewritten.
+
+## Built (the Release module, part 5)
+
+`docs/modules/cranelift-release-part-5.md`, 2026-12-08. The C generator is
+removed (the owner's decision of 2026-12-08, against no clause): `kajo aot`
+lowers every module with the lowering over Cranelift (`lower/`, decisions
+78 to 84), one object file, no C compiler, and refuses `--producer` and the
+C generator's options with a line naming `KAJO_NATIVE=NO`. The engine this
+record decided is unchanged: the same descriptor, binding by content, the
+VM's own slow paths. `W_NFLOATS` joined the layout constants, so every
+module made before is refused at bind. Lost with the C generator and not
+replaced: a ThreadSanitizer view of generated code's own loads and stores
+(the tests compiled the C with `-fsanitize=thread`), a second
+implementation whose native sends the lowering's were compared with (a
+fixture of the counts both agreed on stands in its place), and the C
+compiler's warnings over generated code (Cranelift's verifier on every
+function stands there).
+

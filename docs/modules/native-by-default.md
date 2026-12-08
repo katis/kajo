@@ -1,5 +1,7 @@
 # Native code on by default in a Release build (a follow-up of AOT 2)
 
+*Status, 2026-12-08:* the C generator this module describes was removed in the Release module's part 5 (`docs/modules/cranelift-release-part-5.md`); the lowering over Cranelift is the one producer of native code since. The text below is not rewritten.
+
 ## Status
 
 Briefed 2026-11-15, not built. The owner's answer of 2026-11-15 to AOT 2's

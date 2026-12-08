@@ -575,3 +575,19 @@ broken variant: 69 for the table, against the clause's 80 (the probe of
 step 1 was 31 lines with no Swift and no flag). `native-golden` (180 s) and
 `native-kernel-test` (97 s) rc 0 on this step, `check-tier-test` 230
 checks, ok (`step5/`).
+
+### Step 6: the layout constant and the docs
+
+`W_NFLOATS` (the worker's `nativeFloatAnswers`) is one of
+`NativeLayout.constants`, so the layout hash covers it; the facts carry it
+from the constants and no longer on a line of their own.
+`theLayoutHashCoversTheFloatCounter` (NativeLayoutTests) checks the
+constant is the field's offset, once, and that moving it moves the hash.
+A module lowered by the flip commit's `kajo` and bound by this one
+(`step6/stale-module.txt`): `nativeRefused=its_layout_hash_is_not_this_VM's_build
+nativeBound=0`, the kernel's checksum interpreted; the same kernel lowered
+here binds 35 methods and answers 120 000 000 floats inline. Every module
+made before this commit is refused the same way; `new-check`'s stale row
+is read in the gates below. ADR 0015 has a "Built" note; `aot.md`,
+`aot-product.md` and `native-by-default.md` a status line each;
+`docs/CONTEXT.md` names no C generator.

@@ -24,7 +24,7 @@ package let nativeMarkerBase = 4
 package let nativeModuleMagic: UInt64 = 0x5654_414E_4F4A_414B
 
 package enum NativeLayout {
-    /// Every constant the generated prelude defines, in a fixed order.
+    /// Every layout constant the lowering's facts carry, in a fixed order.
     package static let constants: [(name: String, value: UInt64)] = {
         func off(_ k: PartialKeyPath<Worker>) -> UInt64 { UInt64(unsafe MemoryLayout<Worker>.offset(of: k)!) }
         let nativeAt = unsafe off(\Worker.native)
@@ -74,6 +74,7 @@ package enum NativeLayout {
             ("CLOSURE_RECEIVER", UInt64(ClosureLayout.receiver)),
             ("CLOSURE_SIZE", UInt64(ClosureLayout.size)),
             ("W_CLOSURE_ACTIVATIONS", off(\Worker.interp.counters.closureActivations)),
+            ("W_NFLOATS", off(\Worker.floatPath.nativeFloatAnswers)),
             ("FRAME_METHOD", UInt64(Frame.method)),
             ("FRAME_CALLER_PC", UInt64(Frame.callerPC)),
             ("FRAME_CALLER_FP", UInt64(Frame.callerFP)),
@@ -89,14 +90,10 @@ package enum NativeLayout {
 
     /// The size part, step 0 (docs/modules/cranelift-release-size.md): the
     /// worker's word the lowering's inline SmallFloat path bumps
-    /// (`FloatPathCounters.nativeFloatAnswers`), handed to the lowering in
-    /// its facts as `W_NFLOATS`. Not among `constants`: those are the C
-    /// generator's prelude and their hash is in every C module, which this
-    /// part leaves byte for byte as it was. So the layout hash does not
-    /// cover this offset; it lies after every hashed field of the worker
-    /// (`floatPath` follows `native`), and a change of the worker that
-    /// moves it without moving a hashed field is not refused at bind. Part
-    /// 5, which removes the C generator, can move it into `constants`.
+    /// (`FloatPathCounters.nativeFloatAnswers`), `W_NFLOATS` in its facts.
+    /// Among `constants` since the Release module's part 5
+    /// (docs/modules/cranelift-release-part-5.md), so the layout hash covers
+    /// it and every module made before is refused at bind.
     package static var floatAnswersOffset: UInt64 {
         unsafe UInt64(MemoryLayout<Worker>.offset(of: \Worker.floatPath.nativeFloatAnswers)!)
     }

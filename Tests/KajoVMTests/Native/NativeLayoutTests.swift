@@ -24,3 +24,16 @@ import KajoAOT
     moved[i].value += 1
     #expect(NativeLayout.hash(of: moved) != NativeLayout.hash)
 }
+
+/// Part 5 (docs/modules/cranelift-release-part-5.md): the float counter's
+/// offset (`W_NFLOATS`) is a layout constant, the worker's own field's
+/// offset, and the hash covers it.
+@Test func theLayoutHashCoversTheFloatCounter() throws {
+    let c = NativeLayout.constants
+    let i = try #require(c.firstIndex { $0.name == "W_NFLOATS" })
+    #expect(c[i].value == NativeLayout.floatAnswersOffset)
+    #expect(c.filter { $0.name == "W_NFLOATS" }.count == 1)
+    var moved = c
+    moved[i].value += 8
+    #expect(NativeLayout.hash(of: moved) != NativeLayout.hash)
+}

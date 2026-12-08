@@ -1,5 +1,7 @@
 # AOT 1: the native engine
 
+*Status, 2026-12-08:* the C generator this module describes was removed in the Release module's part 5 (`docs/modules/cranelift-release-part-5.md`); the lowering over Cranelift is the one producer of native code since. The text below is not rewritten.
+
 Briefed 2026-11-11. The owner's decision of the same day, after a design
 discussion: start the ahead-of-time compilation of the sealed Release
 image (`docs/PLAN.md`'s row, set aside on 2026-11-08), generating C, with

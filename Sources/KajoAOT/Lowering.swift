@@ -159,7 +159,6 @@ package enum AOTLowering {
         d += "const NILV \(nilOop)\nconst TRUEV \(trueOop)\nconst FALSEV \(falseOop)\n"
         d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
         d += "const MAGIC \(nativeModuleMagic)\n"
-        d += "const W_NFLOATS \(NativeLayout.floatAnswersOffset)\n"
         for m in infos {
             let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
             d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
