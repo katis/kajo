@@ -566,3 +566,97 @@ By the rule's text, read the strict way:
   helper that does not count its send) reads 10, and the same variant with
   the helper off 20. The existing `brokenNoSendCount` covers the helper
   too (it leaves the count out there as well).
+
+### The verdict on size, by the rule's text
+
+**Does not stand, on both images.** The lowering's product module is
+3 460 428 bytes of text on the kernel image, 1.510 of P's 2 291 296, and
+3 460 600 on the Sample's, 1.510 of 2 292 348 (2.087 and 2.086 before this
+part). "Near" needs 1.35, "stands" 1.15.
+
+### Step 4: the Mac bar and the devices
+
+**The Mac** (`~/kajo-scratch/cranelift-size/bar/mac-bar.txt`,
+`mac-bar-table.txt`; 09:24 to 09:44 on the step 3 commit f61c73d's build):
+seven arms, five launches each, one kernel a launch, 1 worker, the order
+rotated, every kernel one checksum in every launch of every arm. I
+interpreted, P the C product, Kb f68f9a1's lowering product (the base), Kb2
+the base again (the control), Ka this part's product, and two frontier arms
+labelled so (they decide nothing): F135 (`coldsend3` with `rethelper`) and
+F115 (`sendhelper3`), both from step 1's bounds crate. The control read
+0.964 to 1.030: **s = 0.036**.
+
+| Kernel | I ms | P ms | Kb ms | Ka ms | Ka / Kb | Ka / P | F135 / Kb | F115 / Kb |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `arith` | 1817.7 | 188.6 | 211.5 | 216.8 | 1.037 | 1.161 | 1.021 | 0.999 |
+| `fib` | 1392.3 | 467.2 | 404.3 | 406.2 | 1.017 | 0.888 | 1.054 | 1.164 |
+| `sends` | 1670.7 | 944.3 | 941.2 | 943.6 | 1.002 | 0.988 | 1.037 | 1.044 |
+| `alloc` | 2900.6 | 2170.6 | 2138.5 | 2132.8 | 0.998 | 0.983 | 1.004 | 1.035 |
+| `ivars` | 1812.9 | 405.3 | 435.9 | 433.4 | 0.999 | 1.060 | 1.004 | 1.009 |
+| `walk` | 3579.5 | 3353.5 | 3378.1 | 3359.9 | 0.993 | 1.003 | 0.998 | 1.015 |
+| `storeheavy` | 2103.8 | 589.1 | 623.8 | 627.4 | 0.991 | 1.053 | 1.008 | 0.993 |
+| `closures` | 3240.6 | 1666.4 | 1641.3 | 1653.5 | 0.999 | 0.994 | 0.997 | 0.975 |
+| `floats` | 1861.2 | 1531.2 | 434.1 | 433.9 | 0.996 | 0.283 | 1.023 | 0.993 |
+| `st-sends` | 1390.6 | 300.4 | 301.2 | 294.5 | 0.972 | 0.982 | 1.005 | 1.034 |
+| `st-ivars` | 1805.7 | 410.8 | 430.9 | 432.9 | 1.017 | 1.056 | 1.012 | 1.019 |
+| `st-closures` | 3190.1 | 1270.9 | 1382.9 | 1399.7 | 1.007 | 1.096 | 1.014 | 1.009 |
+| geomean | | | | | **1.002** | 0.918 | 1.015 | 1.023 |
+
+(The I, P, Kb and Ka columns are medians of five; Kb's median is the ratio's
+base.) The built set inside the "together" clause: geomean 1.002 (at most
+1.04), worst `arith` 1.037 (at most 1.08 + s = 1.116; cycles 1.007,
+instructions 1.000). Golden at 1 and 8 workers with Ka's modules: every
+kernel the interpreter's checksum and sends (`bar/golden-1-8.txt`).
+
+**The frontier** (for the owner; nothing built for it; prices are the
+labelled arms of the Mac run against Kb):
+
+| Reaches | Configuration | Kernel image text | of P | geomean | worst kernels |
+|---|---|--:|--:|--:|---|
+| (built) | `--cold-send-helper` | 3 460 428 | 1.510 | 1.002 | `arith` 1.037 (placement) |
+| 1.35 | the cold send helper and a return helper everywhere (`coldsend3`, `rethelper`) | 3 031 936 | 1.323 | 1.015 | `fib` 1.054, `sends` 1.037 |
+| 1.15 | the send helper everywhere, with no ordinary call (`sendhelper3`) | 2 374 276 | 1.036 | 1.023 | `fib` 1.164, `sends` 1.044, `alloc` 1.035, `st-sends` 1.034 |
+
+In step 1's run the same two read 1.012 and 1.023 by the geomean for
+`rethelper` alone and `sendhelper3`, `fib` 1.075 and 1.188.
+
+**The devices** (`device/rows-iphone.txt`, `rows-ipad.txt`, tables
+`table-iphone.txt`, `table-ipad.txt` from `device/table.py`). One bundle
+per device from f61c73d's tree with the device patch (`device/apply.py`,
+never committed): I, P (`native=1`), Kb (`native=before`, f68f9a1's
+library), Kb2 (the same again, the control), Ka (`native=cranelift`);
+twelve kernels, 1 worker, five runs, the order rotated, every launch
+printed with its thermal state, cycles and P-core clock. Every launch gave
+a row, bound its module and answered the interpreter's checksum (and its
+sends for the lowering's arms).
+
+| Clause | iPhone 13 Pro (08:26 to 08:38) | iPad Pro (08:40 to 08:55) |
+|---|---|---|
+| s (Kb2 / Kb) | 0.984 to 1.020: 0.020 | 0.996 to 1.010: 0.020 (the floor) |
+| Ka / Kb, geomean (at most 1.02) | 1.000: holds | 1.001: holds |
+| worst kernel (at most 1.05 + s) | `arith` 1.020: holds | `sends` 1.007: holds |
+| together (1.04, 1.08 + s) | holds | holds |
+| Ka / P, geomean | 0.888 | 0.887 |
+| thermal | started nominal; 78 nominal, 69 fair, 153 serious launches of 300, every arm alike (the rotation) | 300 of 300 nominal |
+
+Ka against Kb per kernel: the iPhone 0.981 (`st:closures`) to 1.020
+(`arith`), cycles 0.986 to 1.014; the iPad 0.996 to 1.007, cycles 0.997 to
+1.007. `walk` against I: the iPhone 1.080 (Kb 1.097, P 1.081), the iPad
+0.933; on the iPad every `walk` launch of every arm sat in one mode this
+block (12.50 to 12.90 billion cycles for the native arms, 2.49 GHz in every
+launch), so the two modes part 3 saw did not show. The lever passes the
+speed clauses on both devices; open question 1 does not arise.
+
+Both devices were left with the repository's own shell (`device/restore.txt`:
+`scripts/device.sh build` from the working tree at f61c73d, no
+`KAJO_SHELL_AOT`); the iPad no longer holds part 3's patched shell.
+
+### Also checked
+
+- The C producer's output is the starting commit's byte for byte:
+  `kajo aot` without `--producer` from the kernel image (product, 10 files;
+  `--full`, 21 files) and from the `floats` kernel (4 files), f68f9a1's
+  `kajo` against f61c73d's (`step3/c-identical.txt`).
+- The new tests once under the sanitizer with twelve busy loops
+  (`step3/tsan12.txt`): 3 tests passed, no sanitizer report, 12 of 12 loops
+  alive at the end.
