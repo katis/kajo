@@ -1,30 +1,15 @@
 import KajoVM
 
-// What the producers of native code share (the Release module's part 5,
-// docs/modules/cranelift-release-part-5.md, step 4): `kajo aot`'s options
-// with their parsing, and the subset rule (AOT 2's lever f). Moved here
-// from Generator.swift unchanged.
+// `kajo aot`'s options and the subset rule (AOT 2's lever f), what the
+// lowering is told (the Release module, docs/modules/cranelift-release.md;
+// since its part 5, docs/modules/cranelift-release-part-5.md, the one
+// producer of native code).
 
-/// Generator variants kept for measurement (docs/modules/aot.md, part 1:
-/// the return candidates).
 package struct AOTOptions: Sendable {
-    /// Native returns find the caller's resume function by a lookup (the
-    /// caller's method, its group, the group's resume index at the caller
-    /// pc; the default, part 1's measurement), or by a marker the native
-    /// caller writes in the callee's context word (`--return-marker`).
-    package var returnByLookup = true
-    /// Groups per C file.
-    package var groupsPerFile = 150
     /// Broken variants (tests only, docs/modules/aot.md): a send that does
     /// not bump `counters.sends`; a backward jump's poll with the operands
-    /// left in C locals.
+    /// left out of the frame.
     package var brokenNoSendCount = false
-    /// Part 3, step 1: `store_ivar` and the temp-vector slots inline.
-    package var inlineStores = true
-    /// Part 3, step 2: a closure's `value`, `value:`, `value:value:`
-    /// activated natively (a block group's activation), and the pc after
-    /// each a hot resume function.
-    package var inlineClosures = true
     package var brokenNoFlushAtPoll = false
     /// The Release module's part 2 (docs/modules/cranelift-release.md): the
     /// lowering's own switches (`AOTLowering.flags`). Cranelift's verifier,
@@ -46,8 +31,7 @@ package struct AOTOptions: Sendable {
     /// a hot function after the special sends with no inline path
     /// (`--no-hot-special`), a comparison and its conditional jump as one
     /// branch (`--no-fuse-compare`), the post-store check as two branches
-    /// (`--no-split-store-check`). The C generator has none of them and
-    /// `kajo aot` refuses them for it. And the float path's two broken
+    /// (`--no-split-store-check`). And the float path's two broken
     /// variants (tests only).
     package var lowerFloatPath = true
     package var lowerHotSpecial = true
@@ -57,46 +41,27 @@ package struct AOTOptions: Sendable {
     package var brokenLowerFloatNoTag = false
     /// The size part (docs/modules/cranelift-release-size.md): a send in a
     /// lowered cold function is one tail call of a shared helper
-    /// (`--no-cold-send-helper`). A size lever: on in the lowering's product
+    /// (`--no-cold-send-helper`). A size lever: on in the product's
     /// configuration, off under `--full`. And its broken variant (tests
     /// only): the helper does not count the send.
     package var lowerColdSendHelper = true
     package var brokenLowerHelperNoCount = false
-    /// AOT 2 (docs/modules/aot-product.md), part 1's size levers.
-    /// Which pcs get a hot resume function (lever b): every one AOT 1
-    /// chose, the entry and backward-jump targets, the entry alone, or
-    /// none (the cold function is entered at every pc).
-    package var hot: HotForm = .all
-    // AOT 2's defaults are the product's configuration, part 1's rule's
-    // choice (docs/modules/aot-product.md): the send helper, the cold
-    // functions for size and the subset of loops and their callees.
-    // `--full` is AOT 1's configuration.
-    /// Lever c: a send is one tail call of a shared helper (the poll, the
-    /// count, the cache probe, the native activation or the VM's send).
-    package var sendHelper = true
-    /// Lever d: every slow path's continuation (`KOUT`, `KGO`'s tail) is
-    /// one tail call of a shared helper.
-    package var sharedTails = false
-    /// Lever f: only the methods the rule names are generated; the rest
-    /// run interpreted (not declined: `AOTOutput.excluded`).
+    /// Lever f: only the methods the rule names are lowered; the rest run
+    /// interpreted (not declined: excluded). The product's configuration
+    /// is the methods with a loop and what they send to.
     package var subset: AOTSubset? = AOTSubset(callees: true)
-    /// Lever a, per function: the cold functions
-    /// compiled for size (`minsize, cold`), the hot ones and
-    /// the activations at the file's flag.
-    package var coldMinsize = true
     package init() {}
 }
 
 extension AOTOptions {
     /// `kajo aot`'s options (and the tests' `KAJO_AOT_OPTIONS`), applied in
-    /// order to `base`: `--full` (AOT 1's configuration: every hot
-    /// function, sends and tails inline, every method), `--hot
-    /// all|entry-loops|entry|none`, `--send-helper` and `--no-send-helper`,
-    /// `--shared-tails` and `--no-shared-tails`, `--subset
-    /// loops|callees[,no-accessors][,max=<bytes>]` and `--no-subset`, and
-    /// AOT 1's measurement switches `--return-marker`, `--no-inline-stores`,
-    /// `--no-inline-closures`. Answers the options and the arguments left
-    /// over, or the reason an option is wrong.
+    /// order to `base`: `--full` (every method, the cold send helper off),
+    /// `--subset loops|callees[,no-accessors][,max=<bytes>]` and
+    /// `--no-subset`, and the lowering's `--[no-]float-path`,
+    /// `--[no-]hot-special`, `--[no-]fuse-compare`,
+    /// `--[no-]split-store-check`, `--[no-]cold-send-helper`. An option of
+    /// the producer part 5 removed is refused with `removedRefusal`. Answers the options and the arguments left over,
+    /// or the reason an option is wrong.
     package static func parse(_ args: [String], base: AOTOptions = AOTOptions()) -> Result<(AOTOptions, [String]), AOTOptionError> {
         var o = base
         var rest: [String] = []
@@ -107,24 +72,12 @@ extension AOTOptions {
                 i += 1
                 return i < args.count ? args[i] : nil
             }
+            if let why = removedRefusal(a) { return .failure(AOTOptionError(reason: why)) }
             switch a {
             case "--full":
-                o.hot = .all
-                o.sendHelper = false
-                o.sharedTails = false
                 o.subset = nil
-                o.coldMinsize = false
                 o.lowerColdSendHelper = false
-            case "--hot":
-                guard let v = value(), let h = HotForm(rawValue: v) else { return .failure(AOTOptionError(reason: "--hot takes all, entry-loops, entry or none")) }
-                o.hot = h
-            case "--send-helper": o.sendHelper = true
-            case "--no-send-helper": o.sendHelper = false
-            case "--shared-tails": o.sharedTails = true
-            case "--no-shared-tails": o.sharedTails = false
             case "--no-subset": o.subset = nil
-            case "--cold-minsize": o.coldMinsize = true
-            case "--no-cold-minsize": o.coldMinsize = false
             case "--subset":
                 guard let v = value() else { return .failure(AOTOptionError(reason: "--subset takes loops or callees[,no-accessors][,max=<bytes>]")) }
                 var r = AOTSubset()
@@ -141,9 +94,6 @@ extension AOTOptions {
                     }
                 }
                 o.subset = r
-            case "--return-marker": o.returnByLookup = false
-            case "--no-inline-stores": o.inlineStores = false
-            case "--no-inline-closures": o.inlineClosures = false
             case "--float-path": o.lowerFloatPath = true
             case "--no-float-path": o.lowerFloatPath = false
             case "--hot-special": o.lowerHotSpecial = true
@@ -161,19 +111,29 @@ extension AOTOptions {
         return .success((o, rest))
     }
 
-    /// The options as `kajo aot` arguments (the cache keys and the reports).
-    package var arguments: [String] {
-        var a = ["--hot", hot.rawValue, sendHelper ? "--send-helper" : "--no-send-helper",
-                 sharedTails ? "--shared-tails" : "--no-shared-tails", coldMinsize ? "--cold-minsize" : "--no-cold-minsize"]
-        if let r = subset {
-            a += ["--subset", (r.callees ? ["callees"] : ["loops"]) .joined() + (r.noAccessors ? ",no-accessors" : "") + (r.maxBytes == .max ? "" : ",max=\(r.maxBytes)")]
+    /// The options of AOT 1 and 2 that only the removed producer had; part 5
+    /// removed it. A project generated between AOT 2 and part 4 has a
+    /// `scripts/build-native.sh` that passes some of them.
+    package static let removedOptions: [String] = [
+        "--hot", "--send-helper", "--no-send-helper", "--shared-tails", "--no-shared-tails", "--cold-minsize",
+        "--no-cold-minsize", "--return-marker", "--no-inline-stores", "--no-inline-closures",
+    ]
+
+    /// The refusal of `--producer` and of an option of the removed
+    /// producer, or nil: the line names the two ways on (the script a newer
+    /// checkout's `kajo new` writes, or `KAJO_NATIVE=NO`).
+    package static func removedRefusal(_ a: String) -> String? {
+        let fix = "a project's scripts/build-native.sh that passes it was written by an older kajo new: generate the project again with this checkout's kajo new for the current script, or set KAJO_NATIVE=NO (in project.yml, or on the xcodebuild line) to build the app interpreted"
+        if a == "--producer" {
+            return "--producer is gone: kajo aot has one producer, the lowering, which writes kajo_native.o; " + fix
         }
-        return a
+        guard removedOptions.contains(a) else { return nil }
+        return "\(a) was an option of the C generator, which is gone (docs/modules/cranelift-release-part-5.md); " + fix
     }
 
-    /// Part 3: the lowering's options as `kajo aot --producer cranelift`
-    /// arguments (its `options=` and the tests' cache keys): what it takes,
-    /// on or off, and the subset rule or `--no-subset`.
+    /// The options as `kajo aot` arguments (its `options=` and the tests'
+    /// cache keys): what the lowering takes, on or off, and the subset rule
+    /// or `--no-subset`.
     package var loweringArguments: [String] {
         var a = [lowerFloatPath ? "--float-path" : "--no-float-path", lowerHotSpecial ? "--hot-special" : "--no-hot-special",
                  lowerFuseCompare ? "--fuse-compare" : "--no-fuse-compare",
@@ -192,10 +152,6 @@ extension AOTOptions {
 package struct AOTOptionError: Error, CustomStringConvertible {
     package let reason: String
     package var description: String { reason }
-}
-
-package enum HotForm: String, Sendable, CaseIterable {
-    case all, entryLoops = "entry-loops", entry, none
 }
 
 /// Lever f's static rules. A method is kept when it has a backward jump

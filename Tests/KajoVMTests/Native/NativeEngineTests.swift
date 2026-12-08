@@ -3,9 +3,10 @@ import Testing
 import KajoAOT
 @testable import KajoVM
 
-// AOT 1 (docs/modules/aot.md, Tests): the engine switches, the binding and
-// the broken variants. The whole interpreter suite also runs natively
-// (KAJO_NATIVE_HARNESS=1, KAJO_NATIVE_RUNTIME=1).
+// AOT 1 (docs/modules/aot.md, Tests): the engine switches and the binding,
+// on the lowering's modules since the Release module's part 5 (the broken
+// variants are in LoweringTests). The whole interpreter suite also runs
+// natively (KAJO_NATIVE_HARNESS=1, KAJO_NATIVE_RUNTIME=1).
 
 /// Two versions of one program: `callee:` and `outer` differ in their
 /// bytecodes only (the same literals, so every other method and every oop
@@ -63,16 +64,48 @@ func switchProgram(_ version: Int) -> String {
     """
 }
 
-/// The module generated from `src` loaded the way `Runtime` loads it.
-func moduleGenerated(from src: String, options: AOTOptions = NativeTest.options, edit: (String) -> String = { $0 }) throws -> NativeModule {
+/// The lowering's module for `src`'s methods with the facts edited before
+/// they are lowered (the descriptor's version and layout hash come from
+/// them), linked and loaded the way `NativeTest.lowered` does.
+func moduleLowered(from src: String, editingFacts edit: (String) -> String) throws -> NativeModule {
     let rt = try Runtime(src, background: 1, start: false, native: false)
-    let out = NativeTest.source(for: rt.image, options: options)
-    rt.stop(verifyHeap: false)
-    return try NativeTest.compile(edit(out.source), name: "kajo-native-generated")
+    defer { rt.stop(verifyHeap: false) }
+    let image = rt.image
+    let text = edit(AOTLowering.facts(image.nativeMethodInfos(), nilOop: image.nilObject.raw, trueOop: image.trueObject.raw,
+                                      falseOop: image.falseObject.raw))
+    let library = try #require(NativeTest.lowerLibrary, "the lowering's library is not built: scripts/lower-build.sh")
+    let cc = try #require(NativeTest.clang, "no clang on PATH (the linker's driver)")
+    let base = NativeTest.directory.appendingPathComponent("kajo-edited-\(UInt64.random(in: 0...UInt64.max))")
+    let object = base.path + ".o", lib = base.path + ".dylib"
+    defer {
+        try? FileManager.default.removeItem(atPath: object)
+        try? FileManager.default.removeItem(atPath: lib)
+    }
+    if case .failure(let e) = AOTLowering.object(facts: Array(text.utf8), flags: AOTLowering.flags(NativeTest.options),
+                                                to: object, library: library) {
+        throw NativeTest.CompileError(description: "\(e)")
+    }
+    let (status, output) = NativeTest.run(cc, ["-shared", "-o", lib, object])
+    guard status == 0 else { throw NativeTest.CompileError(description: "the link failed (\(status)): \(output.prefix(2000))") }
+    switch NativeModule.load(dylib: lib) {
+    case .success(let m): return m
+    case .failure(let e): throw NativeTest.CompileError(description: "\(e)")
+    }
+}
+
+/// A facts line `const <name> <value>` with its value changed by `f`.
+func editingConstant(_ name: String, _ f: @escaping (UInt64) -> UInt64) -> (String) -> String {
+    { text in
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let w = line.split(separator: " ")
+            guard w.count == 3, w[0] == "const", w[1] == name, let v = UInt64(w[2]) else { return String(line) }
+            return "const \(name) \(f(v))"
+        }.joined(separator: "\n")
+    }
 }
 
 @Test func anUnboundCalleeRunsInterpretedAndItsReturnSwitchesBack() throws {
-    let module = try moduleGenerated(from: switchProgram(1))
+    let module = try moduleLowered(from: switchProgram(1))
     let rt = try Runtime(switchProgram(2), background: 1, native: false, module: module)
     let p = rt.spawn("root")
     #expect(rt.waitAllTerminated())
@@ -89,7 +122,7 @@ func moduleGenerated(from src: String, options: AOTOptions = NativeTest.options,
 }
 
 @Test func aMethodWhoseBytecodesChangedIsNotBoundAndAnswersRight() throws {
-    let module = try moduleGenerated(from: switchProgram(1))
+    let module = try moduleLowered(from: switchProgram(1))
     let rt = try Runtime(switchProgram(2), background: 1, native: false, module: module)
     let p = rt.spawn("callee:", [Oop(smallInteger: 40)])
     #expect(rt.waitAllTerminated())
@@ -98,9 +131,9 @@ func moduleGenerated(from src: String, options: AOTOptions = NativeTest.options,
 }
 
 @Test func aModuleOfAnotherVersionOrLayoutIsRefusedWhole() throws {
-    for (what, edit) in [("interface version", { (s: String) in s.replacingOccurrences(of: "FORMAT_VERSION, LAYOUT_HASH0, LAYOUT_HASH1", with: "FORMAT_VERSION + 1, LAYOUT_HASH0, LAYOUT_HASH1") }),
-                         ("layout hash", { (s: String) in s.replacingOccurrences(of: "FORMAT_VERSION, LAYOUT_HASH0, LAYOUT_HASH1", with: "FORMAT_VERSION, LAYOUT_HASH0 ^ 1, LAYOUT_HASH1") })] {
-        let module = try moduleGenerated(from: switchProgram(1), edit: edit)
+    for (what, edit) in [("interface version", editingConstant("FORMAT_VERSION") { $0 + 1 }),
+                         ("layout hash", editingConstant("LAYOUT_HASH0") { $0 ^ 1 })] {
+        let module = try moduleLowered(from: switchProgram(1), editingFacts: edit)
         let rt = try Runtime(switchProgram(1), background: 1, native: false, module: module)
         let r = try #require(rt.vm.nativeReport)
         #expect(r.refused?.contains(what) == true && r.bound == 0, "\(r)")
@@ -139,27 +172,6 @@ func moduleGenerated(from src: String, options: AOTOptions = NativeTest.options,
         return s
     }
     #expect(try sends(true) == sends(false))
-}
-
-/// A broken variant as a test switch: a generator that does not bump the
-/// send count. The drift detector above sees it.
-@Test func aSendNotCountedIsSeenByTheDriftDetector() throws {
-    var o = NativeTest.options
-    o.brokenNoSendCount = true
-    let broken = try moduleGenerated(from: switchProgram(1), options: o)
-    let rt = try Runtime(switchProgram(1), background: 1, native: false, module: broken)
-    let p = rt.spawn("root")
-    #expect(rt.waitAllTerminated())
-    let a = rt.vm.interpreterCounters.sends
-    #expect(rt.result(p) == 200_006)
-    rt.stop()
-    let ok = try Runtime(switchProgram(1), background: 1, native: false)
-    let q = ok.spawn("root")
-    #expect(ok.waitAllTerminated())
-    let b = ok.vm.interpreterCounters.sends
-    #expect(ok.result(q) == 200_006)
-    ok.stop()
-    #expect(a < b, "the uncounted sends: \(a) against \(b)")
 }
 
 /// An accumulator held in an operand slot across backward jumps whose
@@ -204,29 +216,6 @@ end
     #expect(rt.result(p) == 9000)
     #expect(rt.vm.counters.preemptions > 100 && rt.vm.nativeCounters.entries > 100)
     rt.stop()
-}
-
-/// The broken variant: no flush before a backward jump's poll. A preempted
-/// Process resumes from the frame's stale slot and answers wrong.
-@Test func anOperandLeftInALocalAcrossAPollIsLost() throws {
-    var o = NativeTest.options
-    o.brokenNoFlushAtPoll = true
-    let broken = try moduleGenerated(from: operandAcrossPolls, options: o)
-    let rt = try Runtime(operandAcrossPolls, background: 1, configure: { $0.stress = .preemptEveryPoll }, native: false, module: broken)
-    let p = rt.spawn("acc:", [Oop(smallInteger: 3000)])
-    #expect(rt.waitAllTerminated())
-    #expect(rt.vm.result(of: p) != Oop(smallInteger: 9000), "the broken variant went unnoticed")
-    rt.stop()
-}
-
-/// Every opcode of bytecode set v1 has an emitter in the generator (inline,
-/// a special send's slow path, or the VM's own out-of-line code), fused
-/// ones through their plain parts, and the interpreter suite's methods use
-/// each plain opcode (run natively under KAJO_NATIVE_HARNESS).
-@Test func theGeneratorHasNoGap() {
-    for op in Opcode.allCases {
-        #expect(AOTGenerator.emitter(for: op.base) != nil, "\(op)")
-    }
 }
 
 /// The deepest stack with a `doesNotUnderstand:` at the top slot, an

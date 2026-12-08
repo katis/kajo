@@ -1,6 +1,6 @@
 // AOT 1 (docs/modules/aot.md): what the generator and the binding share.
 //
-// - The layout constants the generated C is compiled against: offsets of
+// - The layout constants native code is generated against: offsets of
 //   the worker's fields the native code reads (computed here from the Swift
 //   declarations, never written by hand), the header and tag masks, the
 //   well-known class indices, the frame layout, the cache geometry. Their

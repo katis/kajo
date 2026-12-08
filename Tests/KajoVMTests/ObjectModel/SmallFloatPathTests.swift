@@ -112,11 +112,10 @@ private func describe(_ h: Harness, _ r: Result<Oop, VMError>) -> String {
 /// `BigInt` is a Swift array; every special send of it is the path's.
 /// The size part, step 0 (docs/modules/cranelift-release-size.md): the
 /// counter read is the one of the engine that took the path. Under the
-/// lowering's harness (`KAJO_NATIVE_PRODUCER=cranelift
-/// KAJO_NATIVE_HARNESS=1`) the three operations are the lowering's inline
-/// float path, which bumps `nativeFloatAnswers` and never the
-/// interpreter's `smallFloatAnswers`; interpreted and under the C producer
-/// the VM's special send answers all three.
+/// native harness (`KAJO_NATIVE_HARNESS=1`) the three operations are the
+/// lowering's inline float path, which bumps `nativeFloatAnswers` and
+/// never the interpreter's `smallFloatAnswers`; interpreted the VM's
+/// special send answers all three.
 @Test func theSmallFloatPathAllocatesNothing() throws {
     let h = try omHarness(pathSrc)
     defer { h.destroy() }
@@ -125,7 +124,7 @@ private func describe(_ h: Harness, _ r: Result<Oop, VMError>) -> String {
     let v = try h.run("floats:", [n]).get()
     #expect(v.isSmallFloat)
     let c = h.interpreter.counters, f = h.interpreter.floatPath
-    let inline = nativeHarness && NativeTest.producer == .cranelift && NativeTest.options.lowerFloatPath
+    let inline = nativeHarness && NativeTest.options.lowerFloatPath
     print("small-float path: allocations \(h.om.counters.allocations - allocations) largeArithCalls \(f.largeArithCalls) smallFloatAnswers \(f.smallFloatAnswers) nativeFloatAnswers \(f.nativeFloatAnswers) floatsBoxed \(c.floatsBoxed) engine \(inline ? "the lowering's inline path" : "the VM's special send")")
     #expect(h.om.counters.allocations == allocations)
     #expect(f.largeArithCalls == 0)

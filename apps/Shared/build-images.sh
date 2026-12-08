@@ -68,13 +68,10 @@ done
 # kernels), which the shells bind with the launch argument native=1. The
 # default build is unchanged. Since the Release module's part 4
 # (docs/modules/cranelift-release-part-4.md) the module is the lowering's
-# (kajo aot --producer cranelift; the library built by
-# scripts/lower-build.sh, which kajo finds under .build/lower/release),
-# one object for the platform being built (the Mac, an iOS device or the
-# simulator, from Xcode's triple variables), made into the dylib by the
-# linker alone. While the C generator exists the same switch also makes
-# its module as <image>.c.native.dylib, which native=c binds, so one bundle
-# holds both arms. iOS: each dylib signed with the build's identity (a
+# (kajo aot; the library built by scripts/lower-build.sh, which kajo finds
+# under .build/lower/release), one object for the platform being built
+# (the Mac, an iOS device or the simulator, from Xcode's triple
+# variables), made into the dylib by the linker alone. iOS: each dylib signed with the build's identity (a
 # dylib dlopen'ed from the bundle must be signed by the app's team).
 if [[ ${KAJO_SHELL_AOT:-} == 1 ]]; then
   $clean $root/scripts/lower-build.sh host > $dst/../lower-build.log 2>&1 || { cat $dst/../lower-build.log; exit 1; }
@@ -91,15 +88,9 @@ if [[ ${KAJO_SHELL_AOT:-} == 1 ]]; then
   sign() { if [[ $platform != mac && -n ${EXPANDED_CODE_SIGN_IDENTITY:-} ]]; then /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" $1; fi }
   native() {  # native <name> <output dylib> <kajo aot inputs...>
     local name=$1 lib=$2; shift 2
-    $kajo aot --producer cranelift --target $triple "$@" -o $gen/$name > /dev/null
+    $kajo aot --target $triple "$@" -o $gen/$name > /dev/null
     $link -install_name @rpath/$(basename $lib) -o $lib $gen/$name/kajo_native.o
     sign $lib
-    # The C generator's module of the same inputs (native=c), until part 5.
-    local c=${lib%.native.dylib}.c.native.dylib
-    $kajo aot --producer c "$@" -o $gen/$name-c > /dev/null
-    (cd $gen/$name-c && ls kajo_native_*.c | xargs -P 8 -I{} xcrun --sdk $sdk clang -target $triple -O2 -fPIC -c {} -o {}.o \
-      && $link -install_name @rpath/$(basename $c) -o $c *.o)
-    sign $c
   }
   for img in $dst/*.img; do native $(basename $img .img) $img.native.dylib $img; done
   for k in arith fib sends alloc ivars walk storeheavy closures floats; do

@@ -63,7 +63,7 @@ native-golden:
 native-kernel-test:
     scripts/native-check.sh kernel-test
 
-# AOT 1: the kernel image's generated C at -O2 for macOS and iOS arm64, 0 warnings under -Wall -Wextra
+# The kernel image's lowered object for macOS and iOS arm64: linked, the section kept, the stores by purpose, the size ceiling
 native-cc:
     scripts/native-check.sh cc
 

@@ -20,7 +20,7 @@ struct Harness {
         interpreter = Interpreter(image: image)
         stack = Stack(words: stackWords)
         // AOT 1: KAJO_NATIVE_HARNESS=1 runs every harness test under the
-        // native engine (the generated C of this very image).
+        // native engine (the lowering's module of this very image).
         if nativeHarness {
             let r = interpreter.bind(native: try NativeTest.module(for: image))
             if r.refused != nil || r.bound != r.methods { Issue.record("native harness: \(r)") }

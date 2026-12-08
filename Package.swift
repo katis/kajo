@@ -77,9 +77,10 @@ let package = Package(
             dependencies: ["KajoVM"],
             swiftSettings: [.strictMemorySafety()]
         ),
-        // AOT 1: the native engine's generator (`kajo aot`): an image's
-        // methods to C. Only the `kajo` tool and the tests link it; no app
-        // carries it (docs/modules/aot.md).
+        // AOT 1: the native engine's producer (`kajo aot`): since the
+        // Release module's part 5 the lowering's Swift side (the facts, the
+        // options, the library's entry). Only the `kajo` tool and the tests
+        // link it; no app carries it (docs/modules/aot.md).
         .target(
             name: "KajoAOT",
             dependencies: ["KajoVM"],

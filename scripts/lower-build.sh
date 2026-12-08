@@ -1,8 +1,8 @@
 #!/bin/zsh
 # The Release module's part 2 (docs/modules/cranelift-release.md): the one
 # place cargo is called. Builds the lowering (lower/, a Rust crate over
-# Cranelift) into .build/lower/, where `kajo aot --producer cranelift` and
-# the tests find its library (Sources/KajoAOT/Lowering.swift).
+# Cranelift) into .build/lower/, where `kajo aot` and the tests
+# find its library (Sources/KajoAOT/Lowering.swift).
 #
 #   scripts/lower-build.sh            the host's library (release, --locked)
 #   scripts/lower-build.sh linux      also the static library for the Linux

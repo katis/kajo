@@ -1,14 +1,14 @@
 // Kajo's native engine, the lowering (docs/modules/cranelift-release.md,
 // part 2; ADR 0015): an image's methods to machine code with Cranelift.
 //
-// `kajo aot --producer cranelift` hands this library the method facts
-// (`NativeMethodInfo`) and the layout constants as text and gets one object
-// file back that holds what the C generator's module holds: per group an
+// `kajo aot` hands this library the method facts (`NativeMethodInfo`) and
+// the layout constants as text and gets one object file back that holds
+// the module (since part 5 the only producer's): per group an
 // activation, a hot function per resume point and a cold function entered
 // at any pc, the resume and group tables, and the descriptor
 // `kajo_native_module` (Sources/KajoVM/Native/NativeBinding.swift). It
-// follows Sources/KajoAOT/Generator.swift rule for rule, in the shape
-// Cranelift needs (experiments/cranelift-backend/RESULTS.md):
+// followed AOT 1's generator rule for rule (docs/modules/aot.md), in the
+// shape Cranelift needs (experiments/cranelift-backend/RESULTS.md):
 //
 //  - a function takes six words (s, fp, hdr, a, b, c) in the tail convention;
 //  - a hot function holds no ordinary call: a slow path flushes the operands
@@ -18,8 +18,8 @@
 // The convention between a module's functions is the module's own: the VM
 // enters through the descriptor's `enter` and gets functions back only from
 // the module's tables. A change to a slow path, a frame word, a barrier or
-// the bytecode set is made here as it is made in the C generator; the
-// layout hash catches offsets, not semantics.
+// the bytecode set is made here; the layout hash catches offsets, not
+// semantics.
 
 #![allow(deprecated)] // the `_imm` builders: one width here, so no extension to choose
 
@@ -323,7 +323,7 @@ fn plan_sets(m: &Method, kk: &K) -> (BTreeSet<i64>, BTreeSet<i64>) {
 }
 
 /// Why the lowering declines a method (review F3): what it cannot pack or
-/// plan is a decline with a reason, as the C generator declines, never a
+/// plan is a decline with a reason, as AOT 1 declined, never a
 /// failure of the whole module or a word packed wrong. The slow paths'
 /// word holds a pc in 24 bits (`wpack`) and a send's word `next << 8`.
 pub const CODE_LIMIT: i64 = 1 << 24;
@@ -1741,7 +1741,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     let mut ksig = Signature::new(CallConv::Tail);
     for _ in 0..6 { ksig.params.push(AbiParam::new(I)); }
 
-    // The groups (AOTGenerator.generate): one per content hash, sorted.
+    // The groups (AOT 1's rule): one per content hash, sorted.
     let total = methods.len();
     let mut declined = 0;
     let mut reasons = Vec::new();
@@ -1907,7 +1907,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     mdesc.write_function_addr(88, ge);
     module.define_data(module_data, &mdesc).unwrap();
 
-    // Review F1: the C generator's `kajo_native_ref`. An app finds a module
+    // Review F1: AOT 2's `kajo_native_ref`. An app finds a module
     // linked into it by this section of its main image
     // (`NativeModule.linkedInMainImage`), and the symbol marked used
     // (N_NO_DEAD_STRIP on Mach-O) keeps the pointer, and through it the

@@ -20,8 +20,9 @@
 #   core       Sources/KajoVM/{ObjectMemory,Interpreter,Loader,Workers,Processes,
 #              Nursery,Marking,Relocation,YoungCollection,ObjectModel,Native,
 #              Platform}/ (Platform since foundations: the core's OS calls),
-#              Sources/KajoAOT/ (AOT 1: the native engine and its generator),
-#              lower/ (the Release module's part 2: the lowering, the second
+#              Sources/KajoAOT/ (AOT 1: the native engine's producer, the
+#              lowering's Swift side since the Release module's part 5),
+#              lower/ (the Release module's part 2: the lowering, the
 #              producer of native code, a Rust crate);
 #              every gate but plain swift-test (gate speed: the owner's
 #              decision of 2026-11-13, the Swift tier and the weekly keep it)

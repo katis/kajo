@@ -64,7 +64,7 @@ done
 rm -rf $scratch
 expect core - Sources/KajoVM/Interpreter/Interpreter.swift
 expect core - Sources/KajoVM/Native/NativeInterface.swift
-expect core - Sources/KajoAOT/Generator.swift docs/modules/aot.md
+expect core - Sources/KajoAOT/Options.swift docs/modules/aot.md
 expect core - lower/src/lib.rs
 expect core - lower/Cargo.lock docs/modules/cranelift-release.md
 expect core - Sources/KajoVM/Loader/Image.swift Sources/KajoDev/Client.swift kernel/Object.class.st
@@ -260,7 +260,7 @@ STANDIN_RUNS=$sd/runs3 PATH=$sd:$PATH KAJO_LOWER_BUILD=true KAJO_LINUX_OUT=$sd/o
 STANDIN_RUNS=$sd/runs4 PATH=$sd:$PATH KAJO_LOWER_BUILD=false KAJO_LINUX_OUT=$sd/out gtimeout 60 $root/scripts/linux.sh golden > $sd/out4.txt 2>&1; lrc=$?
 n=$((n + 1)); [[ $lrc == 1 && ! -s $sd/runs4 ]] && grep -q "linux: FAILED the lowering's library was not built for Linux" $sd/out4.txt \
   || { print "FAIL: the linux gate with no lowering answered rc=$lrc: $(cat $sd/out4.txt)"; fail=1 }
-n=$((n + 1)); grep -q 'export KAJO_LOWER_LIB=\$L/libkajo_lower.so' $root/scripts/linux-inside.sh && grep -q 'kajo aot --producer cranelift' $root/scripts/linux-inside.sh \
+n=$((n + 1)); grep -q 'export KAJO_LOWER_LIB=\$L/libkajo_lower.so' $root/scripts/linux-inside.sh && grep -q 'kajo aot --full' $root/scripts/linux-inside.sh \
   || { print "FAIL: scripts/linux-inside.sh does not run kernels under the lowering"; fail=1 }
 n=$((n + 1)); grep -q -- '-e KAJO_LINUX_DROP_LOOPS=3 ' $sd/runs3 2>/dev/null \
   || { print "FAIL: KAJO_LINUX_DROP_LOOPS did not reach the container: $(cat $sd/runs3 2>/dev/null)"; fail=1 }

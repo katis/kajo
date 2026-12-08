@@ -1,21 +1,15 @@
 import Foundation
 import KajoVM
 
-// The Release module's part 2 (docs/modules/cranelift-release.md): the
-// second producer of native code. The lowering is a Rust library over
-// Cranelift (`lower/`), built by `scripts/lower-build.sh` and loaded here
-// when `kajo aot --producer cranelift` or a test asks for it; no target
-// links it, so no build of the package needs cargo. This file writes what
-// it reads (the facts: the layout constants and every method's
-// `NativeMethodInfo`, as text) and calls its one entry.
-
-/// Which producer writes a module's native code.
-package enum NativeProducer: String, Sendable, CaseIterable {
-    /// `AOTGenerator`: C, compiled by clang (AOT 1 and 2).
-    case c
-    /// The lowering: one object file, no C compiler.
-    case cranelift
-}
+// The Release module (docs/modules/cranelift-release.md): the producer of
+// native code. The lowering is a Rust library over Cranelift (`lower/`),
+// built by `scripts/lower-build.sh` and loaded here when `kajo aot` or a
+// test asks for it (or linked into the distributed `kajo`, part 4); no
+// target of the package links it, so no build of the package needs cargo.
+// This file writes what it reads (the facts: the layout constants and
+// every method's `NativeMethodInfo`, as text) and calls its one entry.
+// Since part 5 (docs/modules/cranelift-release-part-5.md) it is the only
+// producer.
 
 package struct LoweringError: Error, CustomStringConvertible, Equatable {
     package let reason: String
@@ -178,30 +172,6 @@ package enum AOTLowering {
         return d
     }
 
-    /// Part 3, step 0 (review F5): the C generator's options the lowering
-    /// does not implement. They were accepted and ignored, so a run named
-    /// one configuration and ran another; now `kajo aot --producer
-    /// cranelift` and the tests' `KAJO_AOT_OPTIONS` refuse each with a
-    /// line. An option leaves this list when the lowering builds it.
-    package static let unimplementedOptions: [String] = [
-        "--hot", "--send-helper", "--no-send-helper", "--shared-tails", "--no-shared-tails", "--cold-minsize",
-        "--no-cold-minsize", "--return-marker", "--no-inline-stores", "--no-inline-closures",
-    ]
-
-    /// Part 3: the options only the lowering implements, which `kajo aot`
-    /// refuses for the C generator.
-    package static let loweringOnlyOptions: [String] = [
-        "--float-path", "--no-float-path", "--hot-special", "--no-hot-special", "--fuse-compare", "--no-fuse-compare",
-        "--split-store-check", "--no-split-store-check", "--cold-send-helper", "--no-cold-send-helper",
-    ]
-
-    /// The refusal of the first argument the lowering does not implement,
-    /// or nil.
-    package static func refusal(arguments: [String]) -> String? {
-        guard let a = arguments.first(where: { unimplementedOptions.contains($0) }) else { return nil }
-        return "the lowering (--producer cranelift) does not implement \(a); it takes --full, --subset, --no-subset, --[no-]float-path, --[no-]hot-special, --[no-]fuse-compare, --[no-]split-store-check, --[no-]cold-send-helper, --target and --no-lower-verify"
-    }
-
     /// The lowering's flags for `options` (`LOWER_*` in `lower/src/lib.rs`).
     package static func flags(_ options: AOTOptions) -> UInt64 {
         var f: UInt64 = 0
@@ -223,8 +193,8 @@ package enum AOTLowering {
         return f
     }
 
-    /// The methods of `infos` (the subset rule of `options` applied, as the
-    /// C generator applies it) lowered for `triple` into the object file
+    /// The methods of `infos` (the subset rule of `options` applied)
+    /// lowered for `triple` into the object file
     /// at `path`, by the library at `library` or the one `libraryPath`
     /// finds.
     package static func object(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,

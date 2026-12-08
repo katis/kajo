@@ -254,10 +254,10 @@ func scratchDirectory(_ tag: String) -> String {
     // the native phase makes the module with the lowering, one object per
     // architecture for the triple Xcode's variables compose, archived by
     // libtool. No C compiler and no C file: the script names neither, nor
-    // any of the C generator's options.
+    // any option of the producer part 5 removed.
     @Test func theNativePhaseLowersWithNoCompilerAndNoC() throws {
         let script = try #require(try generated(fixtureSpec).first { $0.path == "scripts/build-native.sh" }).text
-        #expect(script.contains("aot --producer cranelift --target $a-apple-$osver$suffix"))
+        #expect(script.contains("aot --target $a-apple-$osver$suffix") && !script.contains("--producer"))
         #expect(script.contains("libtool -static"))
         for word in ["clang", ".c ", ".c\"", "kajo_native_*", "-O2", "--cold-minsize", "--send-helper", "xargs"] {
             #expect(!script.contains(word), "the native phase names \(word)")

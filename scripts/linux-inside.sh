@@ -16,8 +16,8 @@ end() { echo "linux-piece $piece rc=$1 s=$(( $(date +%s) - start )) $2"; exit $1
 # The Release module's part 2 (docs/modules/cranelift-release.md): the
 # lowering's library, cross-built on the Mac as a static library
 # (scripts/linux.sh puts it in /build/lower), made a shared library here
-# with the container's linker. `kajo aot --producer cranelift` and the
-# tests find it by KAJO_LOWER_LIB.
+# with the container's linker. `kajo aot` and the tests find it by
+# KAJO_LOWER_LIB.
 L=$B/lower
 if [ -f $L/libkajo_lower.a ]; then
   if [ ! -f $L/libkajo_lower.so ] || [ $L/libkajo_lower.a -nt $L/libkajo_lower.so ]; then
@@ -75,7 +75,7 @@ golden)
         src=$B/golden-img/sends.img; want=$(echo "$st" | tr ' ' '\n' | sed -n 's/^sends://p')
       else src="$k/prelude.kasm $k/lib.kasm $k/$name.kasm"; fi
       i=$($kajo run $src --workers 1)
-      if $kajo aot --producer cranelift --full $src -o $d > $d.gen.txt 2>&1 && clang -shared -o $d/m.so $d/kajo_native.o > $d.link.txt 2>&1; then
+      if $kajo aot --full $src -o $d > $d.gen.txt 2>&1 && clang -shared -o $d/m.so $d/kajo_native.o > $d.link.txt 2>&1; then
         j=$($kajo run $src --workers 1 --native $d/m.so 2>&1)
       else j="checksum=none $(tail -1 $d.gen.txt)"; fi
       # Part 5 (docs/modules/cranelift-release-part-5.md): the native sends
@@ -167,10 +167,8 @@ vm-tests|vm-tests-load|tsan|tsan-load)
   # into the container by scripts/linux.sh when the caller set it, and
   # printed in the end line (test_size=); no VM test reads it today
   # (docs/modules/linux-small-faults.md).
-  # Native test modules are cached under /build (the repository is
-  # read-only here). The rows of Tests/KajoVMTests/LinuxRows.swift are
-  # skipped with "not on Linux"; their count is printed.
-  export KAJO_NATIVE_CACHE=$B/native-test-cache
+  # The rows of Tests/KajoVMTests/LinuxRows.swift are skipped with "not
+  # on Linux"; their count is printed.
   scratch=$B/debug san=""
   if [ $piece = tsan ] || [ $piece = tsan-load ]; then
     scratch=$B/tsan san=--sanitize=thread

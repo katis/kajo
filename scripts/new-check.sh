@@ -193,7 +193,7 @@ cfiles=$(find $proj/.build/kajo -name '*.c' | wc -l | tr -d ' ')
 inscript=$(grep -c -e clang -e '\.c\b' $proj/scripts/build-native.sh)
 entries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(abi|object)$')
 rm -rf $work/support && mkdir -p $work/support && ditto $ck $work/support/copied
-copied=$(env -u KAJO_LOWER_LIB $work/support/copied/Prebuilt/bin/kajo aot --producer cranelift $proj/.build/kajo/app-release.img -o $work/support/lowered 2>&1 | grep -o 'lowering=[a-z]*')
+copied=$(env -u KAJO_LOWER_LIB $work/support/copied/Prebuilt/bin/kajo aot $proj/.build/kajo/app-release.img -o $work/support/lowered 2>&1 | grep -o 'lowering=[a-z]*')
 print "macos-release: c_files=$cfiles clang_or_c_in_script=$inscript kajo_lowering_entries=$entries copied_checkout_${copied:-lowering=none}"
 [[ $cfiles == 0 && $inscript == 0 && $entries == 2 && $copied == lowering=linked ]] \
   || { print "macos-release: FAILED the phase is not the lowering's alone, or the checkout's kajo does not have it linked in"; fail=1; }

@@ -4,11 +4,10 @@ import KajoAOT
 @testable import KajoVM
 
 // The Release module's part 2 (docs/modules/cranelift-release.md, Tests):
-// the lowering, the second producer of native code. Tests of a new engine
-// cannot fail on the starting commit, which has none; their evidence is
-// the broken variants below, each failing a named check with a value the
-// variant defines. The rest of the native suite runs under the lowering
-// with KAJO_NATIVE_PRODUCER=cranelift.
+// the lowering, the producer of native code (the only one since part 5).
+// Tests of a new engine cannot fail on the starting commit, which has none;
+// their evidence is the broken variants below, each failing a named check
+// with a value the variant defines.
 
 /// The lowering's module for a program's methods.
 func moduleLowered(from src: String, options: AOTOptions = NativeTest.options) throws -> NativeModule {
@@ -57,19 +56,20 @@ private func answer(_ src: String, _ selector: String, _ argument: Int64, module
     return r
 }
 
-/// The two producers and the interpreter agree: the answer and the send
-/// count, and the two modules' native sends (the oracle the C producer is
-/// until the module's part 5).
-@Test func theLoweringsModuleAgreesWithTheCGeneratorsAndTheInterpreter() throws {
-    let cases: [(String, String, Int64, Int64)] = [(twoSendsProgram, "two:", 20, 40), (quotientProgram, "q:", 17, 3),
-                                                   (operandAcrossPolls, "acc:", 3000, 9000)]
-    for (src, selector, argument, want) in cases {
+/// The lowering and the interpreter agree: the answer and the send count;
+/// and the lowering's native sends are the counts both producers agreed on
+/// while there were two (the oracle until part 5,
+/// docs/modules/cranelift-release-part-5.md, held as numbers).
+@Test func theLoweringsModuleAgreesWithTheInterpreter() throws {
+    let cases: [(String, String, Int64, Int64, UInt64?)] = [(twoSendsProgram, "two:", 20, 40, 2), (quotientProgram, "q:", 17, 3, 0),
+                                                             (operandAcrossPolls, "acc:", 3000, 9000, 1)]
+    for (src, selector, argument, want, nativeSends) in cases {
         let i = try answer(src, selector, argument, module: nil)
-        let c = try answer(src, selector, argument, module: try moduleGenerated(from: src))
         let k = try answer(src, selector, argument, module: try moduleLowered(from: src))
-        #expect(i.result == want && c.result == want && k.result == want, "\(selector): \(String(describing: k.result))")
-        #expect(k.sends == i.sends && c.sends == i.sends, "\(selector): sends \(i.sends) \(c.sends) \(k.sends)")
-        #expect(k.nativeSends == c.nativeSends, "\(selector): native sends \(c.nativeSends) against \(k.nativeSends)")
+        print("lowering agrees \(selector): answer \(String(describing: k.result)) sends \(k.sends) of \(i.sends) native sends \(k.nativeSends)")
+        #expect(i.result == want && k.result == want, "\(selector): \(String(describing: k.result))")
+        #expect(k.sends == i.sends, "\(selector): sends \(i.sends) \(k.sends)")
+        #expect(k.nativeSends == nativeSends, "\(selector): native sends \(k.nativeSends), held \(String(describing: nativeSends))")
     }
 }
 
@@ -118,8 +118,8 @@ private func answer(_ src: String, _ selector: String, _ argument: Int64, module
 }
 
 /// The descriptor the object holds, read at the Swift mirrors' offsets
-/// (the C generator's file asserts them at compile time; nothing compiles
-/// the lowering's output, so it is read back).
+/// (nothing compiles the lowering's output against the mirrors, so it is
+/// read back).
 @Test func theLoweringsDescriptorIsAtTheMirrorsOffsets() throws {
     let rt = try Runtime(twoSendsProgram, background: 1, start: false, native: false)
     defer { rt.stop(verifyHeap: false) }
@@ -355,24 +355,31 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
     #expect(!AOTLowering.isLinkedIn)
 }
 
-/// Review F5: the C generator's options the lowering does not implement
-/// are refused with a line, `--full` and the subset rule are taken.
-@Test func theLoweringRefusesTheOptionsItDoesNotImplement() {
-    for a in AOTLowering.unimplementedOptions {
-        let why = AOTLowering.refusal(arguments: ["--full", a, "x"])
-        #expect(why?.contains("does not implement \(a)") == true, "\(a): \(String(describing: why))")
+/// Part 5 (docs/modules/cranelift-release-part-5.md): the removed
+/// producer's options and `--producer` are refused, each with a line
+/// that names the two ways on; `--full` and the subset rule are taken.
+@Test func theRemovedOptionsAndTheProducerAreRefused() {
+    for a in AOTOptions.removedOptions + ["--producer"] {
+        guard case .failure(let e) = AOTOptions.parse(["--full", a, "x"]) else {
+            Issue.record("\(a) was taken")
+            continue
+        }
+        #expect(e.reason.hasPrefix(a == "--producer" ? "--producer is gone: kajo aot has one producer" : "\(a) was an option of"), "\(a): \(e)")
+        #expect(e.reason.contains("KAJO_NATIVE=NO") && e.reason.contains("kajo new"), "\(a): \(e)")
     }
-    #expect(AOTLowering.refusal(arguments: ["--full", "--subset", "callees", "--no-subset", "--no-lower-verify"]) == nil)
+    if case .success(let (_, rest)) = AOTOptions.parse(["--full", "--subset", "callees", "--no-subset", "--no-lower-verify"]) {
+        #expect(rest == ["--no-lower-verify"])
+    } else { Issue.record("the lowering's own options were refused") }
 }
 
 /// Review F2's other paths that no test forced under the lowering, each
-/// run interpreted, under the C producer and under the lowering, the same
-/// answer or the same error from all three: a non-Boolean jump and a slot
+/// run interpreted and under the lowering, the same answer or the same
+/// error from both (the other producer's arm went in part 5): a non-Boolean jump and a slot
 /// read and a slot write past a shrunk receiver (`fail`), a primitive that
 /// fails into its method's body (the primitive activation's frame), an
 /// extended push and an extended send (`ext`), a block activated with the
 /// wrong argument count (the block activation's fallback).
-@Test func theSlowPathsNoTestForcedAgreeUnderBothProducers() throws {
+@Test func theSlowPathsNoTestForcedAgreeNatively() throws {
     var lits = ""
     for i in 0..<300 { lits += "  push_lit \(1000 + i)\n  pop\n" }
     let src = """
@@ -441,12 +448,12 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
     """
     let cases: [(String, String)] = [("notBoolean", "mustBeBoolean"), ("read", "invalidSlotAccess"), ("primFails", "99"),
                                      ("extended", "1299"), ("wrongCount", "55")]
-    for producer in [nil, NativeProducer.c, .cranelift] {
+    for native in [false, true] {
         let h = try Harness(src)
         defer { h.destroy() }
-        if let producer {
-            let r = h.interpreter.bind(native: try NativeTest.module(for: h.image, producer: producer))
-            #expect(r.refused == nil && r.bound == r.methods, "\(producer): \(r)")
+        if native {
+            let r = h.interpreter.bind(native: try NativeTest.module(for: h.image))
+            #expect(r.refused == nil && r.bound == r.methods, "\(r)")
         }
         for (selector, want) in cases {
             let got: String
@@ -454,16 +461,16 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
             case .success(let v): got = v.isSmallInteger ? "\(v.smallIntegerValue)" : "\(v)"
             case .failure(let e): got = "\(e.kind)"
             }
-            #expect(got == want, "\(selector) under \(producer.map { "\($0)" } ?? "the interpreter"): \(got)")
+            #expect(got == want, "\(selector) \(native ? "natively" : "interpreted"): \(got)")
         }
-        if producer != nil { #expect(h.interpreter.nativeCounters.nativeSends > 0) }
+        if native { #expect(h.interpreter.nativeCounters.nativeSends > 0) }
     }
 }
 
 /// The activation's overflow path from a native send and the block
 /// activation's room check: recursion through a send and a block, deep
-/// enough that the stack grows under native frames, under both producers.
-@Test func theStackGrowsUnderBothProducersThroughSendsAndBlocks() throws {
+/// enough that the stack grows under native frames.
+@Test func theStackGrowsUnderNativeFramesThroughSendsAndBlocks() throws {
     let src = """
     method UndefinedObject down: temps=0
       push_temp 0
@@ -489,16 +496,12 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
       block_return
     end
     """
-    for producer in [NativeProducer.c, .cranelift] {
-        try NativeTest.$producerOverride.withValue(producer) {
-            let rt = try Runtime(src, background: 1, native: true)
-            let p = rt.spawn("down:", [Oop(smallInteger: 20000)])
-            #expect(rt.waitAllTerminated())
-            #expect(rt.result(p) == 20000, "\(producer)")
-            #expect(rt.vm.counters.stackGrowths > 0 && rt.vm.nativeCounters.nativeSends > 10000, "\(producer): \(rt.vm.counters.stackGrowths) growths")
-            rt.stop()
-        }
-    }
+    let rt = try Runtime(src, background: 1, native: true)
+    let p = rt.spawn("down:", [Oop(smallInteger: 20000)])
+    #expect(rt.waitAllTerminated())
+    #expect(rt.result(p) == 20000)
+    #expect(rt.vm.counters.stackGrowths > 0 && rt.vm.nativeCounters.nativeSends > 10000, "\(rt.vm.counters.stackGrowths) growths")
+    rt.stop()
 }
 
 /// Review F6 beside `native-cc`'s check: the inline store is an `stlr`

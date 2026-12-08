@@ -674,19 +674,13 @@ let randomScavenges = ScavengeTally()
 /// first to end emptied the other's sum: the native's slowedMarker read 0 in
 /// one loaded sanitizer run in four while its seeds stalled.
 let randomScavengesNative = ScavengeTally()
-/// The Release module's part 2 (docs/modules/cranelift-release.md): the
-/// same programs under the lowering's modules run beside the two above, so
-/// they have a tally of their own, for the same reason.
-let randomScavengesLowered = ScavengeTally()
-/// Whether this task's native modules are the lowering's.
-var randomLowering: Bool { NativeTest.producerOverride == .cranelift }
 
 /// Run one program under one configuration: its answer, or nil after
 /// recording why not.
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (randomLowering ? randomScavengesLowered : randomScavengesNative) : randomScavenges
+    let tally = native ? randomScavengesNative : randomScavenges
     let root = rt.spawn("root")
     if config == .offloadCollection {
         // The shell's part: main turns until everything has terminated.
@@ -722,7 +716,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
         let n = rt.vm.nativeCounters
         #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
-        (randomLowering ? randomLowered : randomNative).add(config, n)
+        randomNative.add(config, n)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
     // while a verifier saw a missed object).
@@ -857,11 +851,11 @@ final class NativeTally: @unchecked Sendable {
     func take(_ k: RandomConfig) -> NativeCounters { lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }; return c[k.rawValue] ?? NativeCounters() }
 }
 let randomNative = NativeTally()
-let randomLowered = NativeTally()
 
 /// AOT 1 (docs/modules/aot.md, Tests): the same programs under the native
-/// engine in every configuration, each image's methods generated, compiled
-/// and bound: every answer is the model's, and the engine ran (sends made
+/// engine in every configuration, each image's methods lowered, linked and
+/// bound (since the Release module's part 5 the lowering is the one
+/// producer, and the test of the same programs under it alone went): every answer is the model's, and the engine ran (sends made
 /// natively, and in the configurations that preempt, stop or step, the
 /// engine switches).
 @Test(arguments: RandomConfig.allCases)
@@ -869,21 +863,11 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
     try nativeRandomPrograms(config, counters: randomNative, scavenges: randomScavengesNative, label: "native")
 }
 
-/// The Release module's part 2 (docs/modules/cranelift-release.md, Tests):
-/// the same programs, seeds and configurations with each image's methods
-/// lowered by the second producer.
-@Test(arguments: RandomConfig.allCases)
-func randomProgramsAgreeWithTheirModelUnderTheLowering(_ config: RandomConfig) throws {
-    try NativeTest.$producerOverride.withValue(.cranelift) {
-        try nativeRandomPrograms(config, counters: randomLowered, scavenges: randomScavengesLowered, label: "lowered")
-    }
-}
-
 func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeTally, scavenges randomScavengesNative: ScavengeTally,
                           label: String) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
-    // Each seed's image is generated and compiled: the soak's thousand
+    // Each seed's image is lowered and linked: the soak's thousand
     // seeds stay the interpreter's, the native engine runs at most a hundred
     // per configuration (KAJO_NATIVE_SEEDS overrides).
     let n = Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? min(randomSeedCount(config), 100)
@@ -1064,17 +1048,15 @@ func brokenLoweredStore(_ config: RandomConfig, _ broken: AOTOptions, seeds: Int
     var total = NativeCounters()
     for s in 0..<UInt64(seeds) {
         let p = randomProgram(randomSeedBase &+ s)
-        let (failures, report, answer, c) = try NativeTest.$producerOverride.withValue(.cranelift) {
-            try NativeTest.$optionsOverride.withValue(broken) {
-                let rt = try config.runtime(p, native: true)
-                let root = rt.spawn("root")
-                _ = rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "random.brokenStore.\(config)")
-                let v = rt.vm.result(of: root)
-                let r = (rt.image.om.counters.verifierFailures, rt.image.om.verifierReports.first ?? "-",
-                         v.isSmallInteger ? v.smallIntegerValue : nil, rt.vm.nativeCounters)
-                rt.stop(verifyHeap: false)
-                return r
-            }
+        let (failures, report, answer, c) = try NativeTest.$optionsOverride.withValue(broken) {
+            let rt = try config.runtime(p, native: true)
+            let root = rt.spawn("root")
+            _ = rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "random.brokenStore.\(config)")
+            let v = rt.vm.result(of: root)
+            let r = (rt.image.om.counters.verifierFailures, rt.image.om.verifierReports.first ?? "-",
+                     v.isSmallInteger ? v.smallIntegerValue : nil, rt.vm.nativeCounters)
+            rt.stop(verifyHeap: false)
+            return r
         }
         total.add(c)
         if failures > 0 || answer != p.expected {

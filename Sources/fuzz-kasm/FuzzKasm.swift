@@ -2,19 +2,15 @@ import Darwin
 import KajoAOT
 import KajoVM
 
-/// AOT 1 (open question 2): KAJO_FUZZ_AOT=1 runs the generator over every
-/// image an input loads: it emits or declines, never traps.
+/// AOT 1 (open question 2): KAJO_FUZZ_AOT=1 runs the native engine's
+/// producer over every image an input loads; since the Release module's
+/// part 5 (docs/modules/cranelift-release-part-5.md) that is the lowering
+/// alone, when its library is built (scripts/lower-build.sh): every method
+/// lowered or declined, never a refusal of what the loader took and never
+/// a trap.
 let fuzzAOT = unsafe getenv("KAJO_FUZZ_AOT") != nil
 
 func generateAll(_ image: Image) {
-    let o = AOTGenerator.generate(image.nativeMethodInfos(), nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop)
-    // AOT 2: the default is the product's subset, which may leave every
-    // method of a small image to the interpreter (excluded, not declined).
-    precondition(o.methods + o.declined.count + o.excluded == image.nativeMethodInfos().count)
-    // The Release module's part 2 (docs/modules/cranelift-release.md): the
-    // second producer over the same image, when its library is built
-    // (scripts/lower-build.sh): every method lowered or declined, never a
-    // refusal of what the loader took and never a trap.
     guard let library = fuzzLowering else { return }
     let infos = image.nativeMethodInfos()
     var all = AOTOptions()
@@ -27,7 +23,15 @@ func generateAll(_ image: Image) {
 }
 
 /// The lowering's library, when there is one, and the file its object goes to.
-let fuzzLowering = fuzzAOT ? AOTLowering.libraryPath() : nil
+/// With the lowering the one producer, KAJO_FUZZ_AOT=1 with no library would run
+/// nothing, so it stops at once and says so.
+let fuzzLowering: String? = {
+    guard fuzzAOT else { return nil }
+    guard let l = AOTLowering.libraryPath() else {
+        fatalError("KAJO_FUZZ_AOT=1: \(AOTLowering.notFound())")
+    }
+    return l
+}()
 let fuzzLoweredObject = "/tmp/kajo-fuzz-lowered-\(getpid()).o"
 
 /// libFuzzer target for the kasm loader (`just fuzz kasm <seconds>`). Built

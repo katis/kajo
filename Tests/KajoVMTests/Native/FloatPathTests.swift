@@ -5,7 +5,7 @@ import KajoAOT
 
 // Part 3 of the Release module, step 2 (docs/modules/cranelift-release-part-3.md,
 // Tests): the lowering's inline SmallFloat path against the interpreter's
-// (`smallFloatArith`) and the C producer's module, which has none.
+// (`smallFloatArith`) and the lowering with `--no-float-path`.
 
 private let sweepOps = ["add", "sub", "mul", "div", "lt", "gt", "le", "ge", "eq", "ne"]
 
@@ -80,15 +80,13 @@ func sweepDescribe(_ h: Harness, _ r: Result<Oop, VMError>) -> String {
 }
 
 /// Every answer of the sweep under one engine: interpreted (nil), or with
-/// a module of the given producer and options bound.
-func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.options) throws -> [String] {
+/// the lowering's module of the given options bound.
+func sweepAnswers(_ options: AOTOptions?) throws -> [String] {
     let h = try Harness(sweepSource)
     defer { h.destroy() }
-    if let producer {
-        let m = producer == .cranelift ? try NativeTest.lowered(for: h.image, options: options)
-            : try NativeTest.module(for: h.image, options: options, producer: .c)
-        let r = h.interpreter.bind(native: m)
-        #expect(r.refused == nil && r.bound == r.methods, "\(producer): \(r)")
+    if let options {
+        let r = h.interpreter.bind(native: try NativeTest.lowered(for: h.image, options: options))
+        #expect(r.refused == nil && r.bound == r.methods, "\(r)")
     }
     let operands = sweepOperandList()
     func oop(_ o: SweepOperand) -> Oop {
@@ -113,14 +111,16 @@ func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.
 }
 
 /// The float sweep: every operation and comparison of the lowering's
-/// SmallFloat path over the operand table, interpreted, under the C
-/// producer and under the lowering: the same answer (the same immediate,
-/// a boxed Float of the same bits, the same error) every time.
+/// SmallFloat path over the operand table, interpreted, under the lowering
+/// with no float path and under the lowering: the same answer (the same
+/// immediate, a boxed Float of the same bits, the same error) every time.
 @Test func theLoweringsSmallFloatPathAnswersAsTheInterpreter() throws {
+    var plain = NativeTest.options
+    plain.lowerFloatPath = false
     let i = try sweepAnswers(nil)
-    let c = try sweepAnswers(.c)
-    let k = try sweepAnswers(.cranelift)
-    let differ = zip(i, zip(c, k)).filter { $0.0 != $0.1.0 || $0.0 != $0.1.1 }.map { "\($0.0) | C \($0.1.0) | K \($0.1.1)" }
+    let c = try sweepAnswers(plain)
+    let k = try sweepAnswers(NativeTest.options)
+    let differ = zip(i, zip(c, k)).filter { $0.0 != $0.1.0 || $0.0 != $0.1.1 }.map { "\($0.0) | no float path \($0.1.0) | K \($0.1.1)" }
     print("float sweep: \(i.count) answers, \(differ.count) differ")
     #expect(i.count == c.count && i.count == k.count)
     #expect(differ.isEmpty, "\(differ.prefix(10).joined(separator: "\n"))")
@@ -128,7 +128,7 @@ func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.
 
 /// Broken variant: a result encoded with no test that it fits. 1e76 times
 /// the literal 1e30 is 1e106, past the SmallFloat range: the interpreter
-/// and the C producer answer a boxed Float of its bits, the variant a
+/// answers a boxed Float of its bits, the variant a
 /// SmallFloat made of the wrong exponent.
 @Test func aFloatResultEncodedWithoutItsFitTestAnswersWrong() throws {
     var o = NativeTest.options
@@ -190,8 +190,8 @@ func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.
 /// lowering's inline float path counts its answers in the worker's
 /// `nativeFloatAnswers`, so that a run says which engine answered. The
 /// floats kernel's step (`x * 0.999 + (i * 0.25)`) a thousand times:
-/// interpreted, under the C producer and under the lowering with
-/// `--no-float-path`, the VM's special send answers all 3000 operations;
+/// interpreted and under the lowering with `--no-float-path`, the VM's
+/// special send answers all 3000 operations;
 /// under the lowering the inline path answers all of them and the VM none.
 @Test func theInlineFloatPathCountsItsAnswers() throws {
     let src = """
@@ -225,16 +225,14 @@ func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.
     """ + runOf(" push_int 0\n return_top")
     let n: Int64 = 1000
     var answers: [String] = []
-    for (name, producer, floatPath) in [("interpreted", nil, true), ("C", NativeProducer.c, true),
-                                        ("lowered --no-float-path", .cranelift, false), ("lowered", .cranelift, true)] as [(String, NativeProducer?, Bool)] {
+    for (name, lowered, floatPath) in [("interpreted", false, true), ("lowered --no-float-path", true, false),
+                                       ("lowered", true, true)] {
         let h = try Harness(src)
         defer { h.destroy() }
-        if let producer {
+        if lowered {
             var o = NativeTest.options
             o.lowerFloatPath = floatPath
-            let m = producer == .cranelift ? try NativeTest.lowered(for: h.image, options: o)
-                : try NativeTest.module(for: h.image, options: o, producer: .c)
-            let r = h.interpreter.bind(native: m)
+            let r = h.interpreter.bind(native: try NativeTest.lowered(for: h.image, options: o))
             #expect(r.refused == nil && r.bound == r.methods, "\(name): \(r)")
         }
         let v = try h.run("floats:", [n]).get()
@@ -242,8 +240,8 @@ func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.
         let f = h.interpreter.floatPath
         // Under the lowering's harness the Harness binds a lowered module
         // itself, so "interpreted" is the harness's engine there.
-        let harnessInline = nativeHarness && NativeTest.producer == .cranelift && NativeTest.options.lowerFloatPath
-        let inline = producer == nil ? harnessInline : producer == .cranelift && floatPath
+        let harnessInline = nativeHarness && NativeTest.options.lowerFloatPath
+        let inline = lowered ? floatPath : harnessInline
         print("float-path count \(name): smallFloatAnswers=\(f.smallFloatAnswers) nativeFloatAnswers=\(f.nativeFloatAnswers) answer=\(answers.last!)")
         #expect(f.smallFloatAnswers == (inline ? 0 : UInt64(3 * n)), "\(name)")
         #expect(f.nativeFloatAnswers == (inline ? UInt64(3 * n) : 0), "\(name)")

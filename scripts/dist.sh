@@ -11,8 +11,8 @@
 #      no references/, no fuzz seeds) as Kajo-<version>/
 #   2. Prebuilt/bin/kajo: `swift build -c release` of the checkout's CLI,
 #      with the lowering (lower/, the checkout's own crate, built by its
-#      scripts/lower-build.sh) linked in, so that `kajo aot --producer
-#      cranelift` needs no library beside it (the Release module's part 4,
+#      scripts/lower-build.sh) linked in, so that `kajo aot` needs no
+#      library beside it (the Release module's part 4,
 #      docs/modules/cranelift-release-part-4.md: a hardened kajo signed ad
 #      hoc cannot load a library of another signature)
 #   3. Prebuilt/*.xcframework: one static framework per module a generated
@@ -362,10 +362,10 @@ log "bundled kajo test: exit=$rc $(tail -1 $out/kajo-test.txt)"
 # The Release module's part 4: the bundled kajo lowers (the lowering linked
 # into it), and so does the checkout's kajo copied as the app copies it to
 # Application Support (here a scratch support directory).
-gtimeout 300 $k aot --producer cranelift --target arm64-apple-ios18.0 $work/kernel.img -o $work/lowered-helpers > $out/kajo-lower.txt 2>&1
+gtimeout 300 $k aot --target arm64-apple-ios18.0 $work/kernel.img -o $work/lowered-helpers > $out/kajo-lower.txt 2>&1
 log "bundled kajo lowers: exit=$? $(grep -o 'methods=[0-9]* .*declined=[0-9]*\|lowering=.*' $out/kajo-lower.txt | tr '\n' ' ')"
 rm -rf $work/support && mkdir -p $work/support && ditto $app/Contents/Resources/Kajo-$version $work/support/$version
-gtimeout 300 $work/support/$version/Prebuilt/bin/kajo aot --producer cranelift $work/kernel.img -o $work/lowered-support >> $out/kajo-lower.txt 2>&1
+gtimeout 300 $work/support/$version/Prebuilt/bin/kajo aot $work/kernel.img -o $work/lowered-support >> $out/kajo-lower.txt 2>&1
 log "the copied checkout's kajo lowers: exit=$? $(tail -1 $out/kajo-lower.txt | grep -o 'lowering=.*')"
 # Sizes.
 {

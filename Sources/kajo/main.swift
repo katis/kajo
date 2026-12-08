@@ -22,7 +22,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo seal <in.img> <out.img>
        kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
-       kajo aot <file.kasm>...|<image.img> -o <dir> [--producer cranelift|c] [--target <triple>]
+       kajo aot <file.kasm>...|<image.img> -o <dir> [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib>
        kajo version
@@ -73,27 +73,24 @@ changed in the project, or with KAJO_NATIVE=NO on an xcodebuild line,
 without generating the project again.
 
 aot (AOT 1, AOT 2, the Release module): reads an image (or the kasm files
-`run` would load) and lowers its methods into one object file (below,
---producer cranelift, the default since the Release module's part 5).
---producer c writes the native engine's C to <dir> (kajo_native.h and the kajo_native_*.c
-files); compile them with clang into a dylib and pass it to `run --native`
-(or `test --native`), or into a static library an app links. The defaults
-are the product's configuration (AOT 2, compile at -O2): methods with a loop
-and the methods they send to (the rest run interpreted, named in
-excluded.txt), sends through one shared helper, the cold functions for size.
---full is AOT 1's: every method, every send inline. The levers one by one:
---hot all|entry-loops|entry|none, --[no-]send-helper, --[no-]shared-tails,
---[no-]cold-minsize, --subset loops|callees[,no-accessors][,max=<bytes>],
---no-subset. --producer cranelift writes one object file, <dir>/kajo_native.o,
-with the lowering (linked into the distributed kajo; else its library
-from lower/, built by scripts/lower-build.sh, found by KAJO_LOWER_LIB, beside
-kajo or under .build/lower/release) and no C: link it into a dylib or a
-static library as the C files' objects are. The subset rule applies; the
-other levers are the C generator's. --target names what the object is for,
-as clang spells it (this machine by default; arm64-apple-macos15.0,
-arm64-apple-ios18.0 for a device, arm64-apple-ios18.0-simulator).
-Cranelift's own verifier checks every function it is given (--no-lower-verify
-turns it off).
+`run` would load) and lowers its methods into one object file,
+<dir>/kajo_native.o, with the lowering (linked into the distributed kajo;
+else its library from lower/, built by scripts/lower-build.sh, found by
+KAJO_LOWER_LIB, beside kajo or under .build/lower/release). Link the object
+into a dylib and pass it to `run --native` (or `test --native`), or into a
+static library an app links. The defaults are the product's configuration:
+methods with a loop and the methods they send to (the rest run
+interpreted, named in excluded.txt), a send in a cold function through one
+shared helper. --full: every method, every send inline. --subset
+loops|callees[,no-accessors][,max=<bytes>], --no-subset; the code shapes
+--[no-]float-path, --[no-]hot-special, --[no-]fuse-compare,
+--[no-]split-store-check, and --[no-]cold-send-helper. --target names what
+the object is for, as clang spells it (this machine by default;
+arm64-apple-macos15.0, arm64-apple-ios18.0 for a device,
+arm64-apple-ios18.0-simulator). Cranelift's own verifier checks every
+function it is given (--no-lower-verify turns it off). Since the Release
+module's part 5 it is the one producer; the options of the other one and
+--producer are refused with a line.
 A method whose bytecodes changed since runs interpreted.
 
 seal: loads an image (every loader check), marks it a release image and
@@ -309,7 +306,9 @@ func loadNative(_ path: String) -> NativeModule {
     }
 }
 
-/// AOT 1: `kajo aot <inputs> -o <dir>`.
+/// AOT 1: `kajo aot <inputs> -o <dir>`; since the Release module's part 5
+/// (docs/modules/cranelift-release-part-5.md) the lowering is its one
+/// producer.
 func runAOT(_ args: [String]) {
     var out: String? = nil
     var paths: [String] = []
@@ -319,32 +318,21 @@ func runAOT(_ args: [String]) {
     case .success(let (o, r)):
         options = o
         rest = r
-    case .failure(let why): fail("kajo aot: \(why.reason)\n\(usage)")
+    case .failure(let why): fail("kajo aot: \(why.reason)")
     }
-    // The Release module's part 2 (docs/modules/cranelift-release.md):
-    // --producer cranelift|c (cranelift: the lowering's object, the
-    // default since part 5, docs/modules/cranelift-release-part-5.md; c:
-    // the C files) and, for the lowering, --target <triple> (this
-    // machine's by default).
-    var producer = NativeProducer.cranelift
     var triple = AOTLowering.hostTriple
-    var lowerVerify = true
     var i = 0
     while i < rest.count {
         if rest[i] == "-o" {
             i += 1
             guard i < rest.count else { fail(usage) }
             out = rest[i]
-        } else if rest[i] == "--producer" {
-            i += 1
-            guard i < rest.count, let p = NativeProducer(rawValue: rest[i]) else { fail("kajo aot: --producer is c or cranelift\n\(usage)") }
-            producer = p
         } else if rest[i] == "--target" {
             i += 1
             guard i < rest.count else { fail(usage) }
             triple = rest[i]
         } else if rest[i] == "--no-lower-verify" {
-            lowerVerify = false
+            options.lowerVerify = false
         } else if rest[i].hasPrefix("-") {
             fail("unknown option \(rest[i])\n\(usage)")
         } else {
@@ -353,11 +341,6 @@ func runAOT(_ args: [String]) {
         i += 1
     }
     guard let dir = out, !paths.isEmpty else { fail(usage) }
-    if producer == .cranelift, let why = AOTLowering.refusal(arguments: args) { fail("kajo aot: \(why)") }
-    if producer == .c, let a = args.first(where: { AOTLowering.loweringOnlyOptions.contains($0) }) {
-        fail("kajo aot: \(a) is the lowering's (--producer cranelift); the C generator does not implement it")
-    }
-    options.lowerVerify = lowerVerify
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
     for p in paths {
@@ -379,48 +362,25 @@ func runAOT(_ args: [String]) {
     defer { image.close() }
     let infos = image.nativeMethodInfos()
     let t1 = Date()
-    if producer == .cranelift {
-        do {
-            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        } catch {
-            fail("kajo aot: cannot create \(dir)", 1)
-        }
-        let object = (dir as NSString).appendingPathComponent("kajo_native.o")
-        switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,
-                                  options: options, triple: triple, to: object) {
-        case .failure(let e): fail("kajo aot: \(e)", 1)
-        case .success(let r):
-            for d in r.declinedReasons { FileHandle.standardError.write("declined: \(d)\n".data(using: .utf8)!) }
-            if !r.excludedNames.isEmpty {
-                let path = (dir as NSString).appendingPathComponent("excluded.txt")
-                guard FileManager.default.createFile(atPath: path, contents: Data((r.excludedNames.joined(separator: "\n") + "\n").utf8)) else {
-                    fail("kajo aot: cannot write \(path)", 1)
-                }
-            }
-            print("\(dir): 1 file: producer=cranelift target=\(triple) options=\(options.loweringArguments.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000)) lowering=\(r.from)")
-        }
-        return
-    }
-    let o = AOTGenerator.generate(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, options: options)
-    let t2 = Date()
     do {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     } catch {
         fail("kajo aot: cannot create \(dir)", 1)
     }
-    for f in o.files {
-        let path = (dir as NSString).appendingPathComponent(f.name)
-        guard FileManager.default.createFile(atPath: path, contents: Data(f.text.utf8)) else { fail("kajo aot: cannot write \(path)", 1) }
-    }
-    if !o.excludedNames.isEmpty {
-        let path = (dir as NSString).appendingPathComponent("excluded.txt")
-        guard FileManager.default.createFile(atPath: path, contents: Data((o.excludedNames.joined(separator: "\n") + "\n").utf8)) else {
-            fail("kajo aot: cannot write \(path)", 1)
+    let object = (dir as NSString).appendingPathComponent("kajo_native.o")
+    switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,
+                              options: options, triple: triple, to: object) {
+    case .failure(let e): fail("kajo aot: \(e)", 1)
+    case .success(let r):
+        for d in r.declinedReasons { FileHandle.standardError.write("declined: \(d)\n".data(using: .utf8)!) }
+        if !r.excludedNames.isEmpty {
+            let path = (dir as NSString).appendingPathComponent("excluded.txt")
+            guard FileManager.default.createFile(atPath: path, contents: Data((r.excludedNames.joined(separator: "\n") + "\n").utf8)) else {
+                fail("kajo aot: cannot write \(path)", 1)
+            }
         }
+        print("\(dir): 1 file: target=\(triple) options=\(options.loweringArguments.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000)) lowering=\(r.from)")
     }
-    let path = "\(dir): \(o.files.count) files"
-    for d in o.declined { FileHandle.standardError.write("declined: \(d.name): \(d.reason)\n".data(using: .utf8)!) }
-    print("\(path): options=\(options.arguments.joined(separator: "_")) methods=\(o.methods) groups=\(o.groups) declined=\(o.declined.count) excluded=\(o.excluded) resumePoints=\(o.resumePoints) bytes=\(o.source.utf8.count) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) generateMs=\(Int(t2.timeIntervalSince(t1) * 1000))")
 }
 
 /// `kajo run <image> --protocol <socket>`: serve until SIGINT or SIGTERM.

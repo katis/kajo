@@ -200,5 +200,5 @@ final class TestThread: @unchecked Sendable {
 }
 
 /// AOT 1: KAJO_NATIVE_RUNTIME=1 runs every Runtime test under the native
-/// engine (each test image's own generated C).
+/// engine (each test image's own lowered module).
 let nativeRuntimes = ProcessInfo.processInfo.environment["KAJO_NATIVE_RUNTIME"] != nil

@@ -47,9 +47,6 @@ let linuxFindings: [String: LinuxFinding] = [
     "MainThreadTests.aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond": LinuxFinding(
         what: "in the whole VM suite a main turn's CPU past its 1 ms budget reads 0.55 ms against the 0.2 ms bound (3 runs of 3), alone 0.04 to 0.06 ms (3 of 3 pass); cause not established",
         output: "~/kajo-scratch/linux/part4/vmtests-2.txt, vmtests-3.txt, gate-empty-1's vm-tests.vm.log, alone.txt"),
-    "NativeCacheTests.twoThreadsCompilingOneSourceBothGetAModule": LinuxFinding(
-        what: "beside twelve busy loops, one cache of two over one directory compiled a source twice (misses 3 hits 5) and left three modules for two sources; 1 of 2 loaded runs, 0 of 5 quiet ones; cause not established",
-        output: "~/kajo-scratch/linux/part7/vm-tests-load.vm.log (gate-alone.txt)"),
 ]
 
 /// One row: what Linux lacks, and the Darwin name the test reads.

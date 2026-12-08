@@ -446,3 +446,91 @@ FAIL the fixture: no line for lowered-subset walk in .../planted-sends.txt`.
 The Linux gate's `build golden` (`step2/linux-golden.txt`, rc 0): its ten
 lowered kernels "native sends ... as the fixture". `check-tier-test`: 228
 checks, ok (`step2/check-tier-test.txt`).
+
+### Step 3: the flip (0124a98)
+
+`kajo aot` lowers by default (`--producer c` still wrote the C files) and
+`NativeTest.producer` is the lowering (`KAJO_NATIVE_PRODUCER=c` the C
+generator); `scripts/native-check.sh`'s `product` and `full` and the
+shells' `native=c` named `--producer c`. Run by hand on that commit
+(`step3/`): `native-golden` rc 0 in 395 s (all five configurations, the
+fixture and the oracle), `native-kernel-test` rc 0 in 191 s, `native-cc`
+rc 0 in 132 s (the C files 0 warnings for the Mac and iOS, the lowering's
+section, `stlr` pairs and size ceiling); the native suites, 47 tests, plain
+(`native-plain.txt`, 331.9 s) and under the sanitizer (`native-tsan.txt`,
+0 reports): all passed. The native random programs ran under the
+lowering in both `randomProgramsAgreeWithTheirModelNatively` and
+`...UnderTheLowering` there.
+
+### Step 4: the shared code moved (c9bb461), then the removal
+
+The move: `AOTOptions`, its parsing and the subset rule went from
+`Generator.swift` to `Sources/KajoAOT/Options.swift` unchanged, the C-only
+fields with them (they leave in the removal; removing them in the move
+would have changed what `kajo aot` accepts). The release `kajo`'s text
+moved from 1 892 464 to 1 892 372 bytes: 32 functions differ, 18 of them
+in `KajoAOT` and 14 merged stdlib specializations (`Tm`) that KajoAOT's
+code uses (`step4/4a-symbols.txt`); `theOptionsParseAndRefuse`,
+`everyLeverAnswersWhatTheInterpreterAnswers` and
+`theLoweringRefusesTheOptionsItDoesNotImplement` passed on it.
+
+The removal (what goes, what comes in its place):
+
+- `Sources/KajoAOT/Generator.swift` (`AOTGenerator`, `AOTOutput`,
+  `MethodPlan`, `Emitter`, `FunctionBody`, `HotForm`); in
+  `Sources/KajoAOT/Lowering.swift` `NativeProducer`,
+  `unimplementedOptions`, `loweringOnlyOptions` and `refusal`; in
+  `AOTOptions` the fields `returnByLookup`, `groupsPerFile`,
+  `inlineStores`, `inlineClosures`, `hot`, `sendHelper`, `sharedTails`,
+  `coldMinsize` and `arguments`. `brokenNoSendCount` and
+  `brokenNoFlushAtPoll` stay (the lowering's flags 2 and 4).
+- `kajo aot` has no `--producer`. `AOTOptions.parse` refuses `--producer`
+  (any value) and the ten options only the C generator had
+  (`AOTOptions.removedOptions`) with one line each that names a newer
+  checkout's `kajo new` and `KAJO_NATIVE=NO`, exit 2
+  (`step4/refusals.txt`). Its line no longer has `producer=`.
+- `KAJO_FUZZ_AOT=1` runs the lowering alone and stops at once with the
+  lowering's "not found" line when its library is not built (it would
+  otherwise run nothing).
+- The shells: `<image>.c.native.dylib` and `native=c` go; any value of
+  `native=` but `1` and `0` prints `native=refused native=<v>: native=1
+  binds <image>.native.dylib`.
+- The tests: `NativeTest.source`, `producer`, `producerOverride`,
+  `compile`, `compileFile`, `KAJO_NATIVE_PRODUCER`; `NativeCache.swift`,
+  `NativeCacheTests.swift`, `KAJO_NATIVE_CACHE` and
+  `.build/native-test-cache` (question 6), with the Linux finding row
+  `NativeCacheTests.twoThreadsCompilingOneSourceBothGetAModule`; the
+  tests step 1's table sends away (section 4 there). `moduleGenerated`
+  is gone; `moduleLowered(from:editingFacts:)` lowers facts edited before
+  the lowering (the version and layout-hash refusal test).
+  `theLoweringsModuleAgreesWithTheInterpreter` holds the three programs'
+  native sends as the numbers both producers agreed on (2, 0 and 1).
+  Renamed: `theSlowPathsNoTestForcedAgreeNatively`,
+  `theStackGrowsUnderNativeFramesThroughSendsAndBlocks`,
+  `theRemovedOptionsAndTheProducerAreRefused`.
+- The gates: `scripts/native-check.sh` runs `lowered-subset`, `lowered`
+  and `lowered-plain` (the gates and the configurations keep their names,
+  question 5), with no oracle and no C half of `cc`; the fixture lost its
+  `product` and `full` rows (36 lines). `scripts/linux-inside.sh`,
+  `scripts/dist.sh`, `scripts/new-check.sh`, the template and its fixture,
+  `apps/Shared/build-images.sh` no longer name `--producer`;
+  `scripts/check-tier-test.sh` reads `kajo aot --full` in the Linux
+  script and classifies `Sources/KajoAOT/Options.swift`. The template's
+  comment on a library beside `kajo` was corrected (`KAJO_LOWER_LIB` is
+  used first, one beside `kajo` only by a `kajo` without the lowering).
+
+An old script against the new `kajo` (`step4/old-script.txt`): the
+fixture's `scripts/build-native.sh` as 4fac14e had it, in a Sample made by
+`kajo new` over a stand-in checkout of this tree, run by hand for
+`macosx arm64 macos15.0`: `kajo aot: --cold-minsize was an option of the C
+generator, which is gone (...); ... set KAJO_NATIVE=NO ...`, then the
+script's own `error: the native module was not built: kajo aot failed.
+Set KAJO_NATIVE=NO ...`, rc 1.
+
+After the removal: the native suites, 38 tests (47 less the nine removed:
+the two C broken-variant tests, `theGeneratorHasNoGap`,
+`theGeneratedCodeNamesTheBarrierWordAndAssertsTheMirrors`, the four cache
+tests, `randomProgramsAgreeWithTheirModelUnderTheLowering`), passed in
+197.9 s (`step4/native-plain.txt`); the project, distribution and Linux
+rows tests passed (`step4/project-tests.txt`); `check-tier-test` 228
+checks, ok.

@@ -1,7 +1,7 @@
 // AOT 1 (docs/modules/aot.md, rule 10): binding a compiled module to an
 // image by content.
 //
-// A module is one descriptor the generated C defines (`kajo_native_module`):
+// A module is one descriptor its object defines (`kajo_native_module`):
 //
 //     struct KModule {                        offset
 //         u64 magic, version;                 0, 8
@@ -251,8 +251,8 @@ package func nativeMainImageSymbol(_ symbol: String) -> UnsafeRawPointer? {
 }
 
 /// The address of `symbol` in the library at `path`, opened for the
-/// process's life: the lowering's library, which `kajo aot --producer
-/// cranelift` loads when asked (Sources/KajoAOT/Lowering.swift,
+/// process's life: the lowering's library, which `kajo aot` loads when
+/// asked and nothing links (Sources/KajoAOT/Lowering.swift,
 /// docs/modules/cranelift-release.md).
 package func nativeLibrarySymbol(_ path: String, _ symbol: String) -> Result<UnsafeRawPointer, NativeBindError> {
     switch unsafe NativeLoading.open(path, symbol: symbol) {
