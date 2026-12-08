@@ -2558,7 +2558,10 @@ Next, in the owner's order: the native tier's core module, then the
 iPhone's speed on `walk`. The tier's core module is briefed
 (`docs/modules/native-tier-core.md`, binding and unbinding while
 workers run, with an ahead-of-time module bound group by group as its
-test vehicle), not with an agent. Its model is written and run by the
+test vehicle); its part 1 (the model against the code, and measurements;
+nothing is built) is with a build agent since 2026-12-08
+(`~/kajo-scratch/native-tier-core/`), and parts 2 and 3 start after it
+is verified. Its model is written and run by the
 main session (`docs/models/native-tier.md`,
 `models/Sources/NativeTierModel/`, 11 tests in 5 s, in `just
 model-check`): six claims hold in three configurations under the

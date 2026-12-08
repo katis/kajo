@@ -2,13 +2,19 @@
 
 Brief, 2026-12-08, by the main session, written beside the Release
 module's size part (the owner, 2026-12-08, on decision 82's fourth
-question: "Agree on the others"). Not with a build agent: the Release
-module's parts 4 and 5 go first. Its model is written and run
+question: "Agree on the others"). The Release module's parts 4 and 5
+went first and are built (decisions 84 and 85): the lowering over
+Cranelift is the one producer of native code and the C generator is
+gone. Part 1 goes to a build agent alone, since 2026-12-08: it measures
+and builds nothing, and open question 1 leans on its numbers. Parts 2
+and 3 start after part 1 is verified. Its model is written and run
 (`docs/models/native-tier.md`, `models/Sources/NativeTierModel/`): every
 claim holds in three configurations and each rule off finds its claim.
 What the model found is in that doc's "Results" and changes four things
 here, marked "(the model)" below. The facts it builds on were collected
-at f68f9a1 (`~/kajo-scratch/cranelift-tier/facts.md`).
+at f68f9a1 (`~/kajo-scratch/cranelift-tier/facts.md`), before the size
+part added the shared function `k_send` and before part 5; part 1 checks
+each one at its starting commit.
 
 ## Status
 
@@ -151,8 +157,9 @@ resume range and (in the next module) its code memory are reused only
 after every worker has parked once more, an epoch as module 6 has them.
 The epoch covers the worker a stop found inside one of the unit's shared
 functions: it holds if no path from a wrapper's return to the function's
-last instruction polls. Part 1 reads the thirteen shared functions for
-that and writes the list down.
+last instruction polls. Part 1 reads the lowering's shared functions for
+that (the `k_` functions of `lower/src/lib.rs`: thirteen when the facts
+were collected, `k_send` since) and writes the list down.
 
 ## Starting positions (to be measured in part 1; say where one was wrong)
 
@@ -161,7 +168,7 @@ that and writes the list down.
    it under the store-buffer memory model, and shows a violation for the
    stores in the other order.
 2. A reader's later loads are ordered after its first by address
-   dependency in the code both producers emit and in `nativeResume`.
+   dependency in the code the lowering emits and in `nativeResume`.
    Read the generated return's instructions to check it.
 3. One resume table for all units costs a generated return nothing: the
    table's address is a constant of the process or one load from the
@@ -197,18 +204,19 @@ that and writes the list down.
 - The model exists (`models/Sources/NativeTierModel/`, its tests,
   `docs/models/native-tier.md`). Part 1 writes the model-step table
   against the code it will write, reads what leaving participation
-  executes (a full fence, or one is added) and the thirteen shared
+  executes (a full fence, or one is added) and the lowering's shared
   functions (no poll between a wrapper's return and the function's end),
   and changes the model in the same commit as any change to the protocol.
 - Counting builds, not committed: starting positions 3 to 6.
-- The generated return's and send's instructions, both producers, read
-  for position 2.
+- The generated return's and send's instructions, in each of the
+  lowering's three gate configurations, read for position 2.
 - A rule written first for position 3's two forms.
 
 ### Part 2: units and publication
 
 The resume table and the unit registry; the group record's resume
-indexes as global ones; publication as above; the method epoch; the
+indexes as global ones; publication as above (no method epoch, unless
+part 1 overturns positions 7 and 8); the
 bound list; `kajo run --native <module> --bind-late` (the test vehicle:
 the module's groups are published one at a time by a publisher thread
 while the program runs); counters on the run line (groups published,
