@@ -23,7 +23,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--producer c|cranelift] [--target <triple>]
-                [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] (cranelift)
+                [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib>
        kajo version
 \(clientUsage)

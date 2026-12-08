@@ -534,3 +534,35 @@ By the rule's text, read the strict way:
   decide nothing): to 1.35 the cheapest measured configuration is
   `coldsend3` with `rethelper` (1.323); to 1.15, `sendhelper3` (1.036,
   every send through the helper).
+
+### Step 3: the lever the rule chose
+
+- **`--cold-send-helper`** (`--no-cold-send-helper`; `LOWER_COLD_SEND_HELPER`
+  in `lower/src/lib.rs`, `AOTOptions.lowerColdSendHelper`): a send in a cold
+  function is one tail call of the shared `k_send` with the selector and two
+  packed words, as constants after the operands' flush. `k_send` is the
+  poll, the count, the receiver's class, the cache probe, the native
+  activation's tail call; the poll's slow half tail-calls `k_poll_send` and a
+  miss or a method with no native code `k_send_rest`, so it holds no
+  ordinary call and saves no register. Hot functions keep their sends
+  inline. On in the lowering's product configuration, off under `--full`
+  (as `--cold-minsize`, its C counterpart, is); `--full --cold-send-helper`
+  turns it on there. `k_send` is defined only when the switch is on, so
+  `--no-cold-send-helper` is step 0's module byte for byte (4 781 184).
+- **The product module** (`step1/size/step3-sizes.txt`): 3 460 428 bytes on
+  the kernel image (1.510 of P's 2 291 296), 3 460 600 on the Sample's
+  (1.510 of 2 292 348); `--full` 12 073 092, `--full --cold-send-helper`
+  8 310 020.
+- **The ceiling**: `native-check.sh cc` fails when `lowered-subset`'s text
+  passes 3 529 637 (kernel image) or 3 529 812 (the Sample's), the measured
+  text and 2 percent (`step3/native-cc-subset.txt`: "size lowered-subset
+  ok"; with a ceiling of 3 000 000 by hand, `step3/native-cc-ceiling-broken.txt`:
+  "size lowered-subset FAIL: 3460428 of the kernel image's ceiling 3000000",
+  rc 1).
+- **The test**: `theColdSendHelperCountsItsSendsAndItsBrokenVariantDoesNot`
+  (`LoweringTests.swift`): a send that runs in a cold function, interpreted,
+  with the helper and without it, 20 sends in ten runs each; the broken
+  variant `brokenLowerHelperNoCount` (`LOWER_BROKEN_HELPER_NO_COUNT`, a
+  helper that does not count its send) reads 10, and the same variant with
+  the helper off 20. The existing `brokenNoSendCount` covers the helper
+  too (it leaves the count out there as well).

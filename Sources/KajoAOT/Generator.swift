@@ -95,6 +95,13 @@ package struct AOTOptions: Sendable {
     package var lowerSplitStoreCheck = true
     package var brokenLowerFloatNoFit = false
     package var brokenLowerFloatNoTag = false
+    /// The size part (docs/modules/cranelift-release-size.md): a send in a
+    /// lowered cold function is one tail call of a shared helper
+    /// (`--no-cold-send-helper`). A size lever: on in the lowering's product
+    /// configuration, off under `--full`. And its broken variant (tests
+    /// only): the helper does not count the send.
+    package var lowerColdSendHelper = true
+    package var brokenLowerHelperNoCount = false
     /// AOT 2 (docs/modules/aot-product.md), part 1's size levers.
     /// Which pcs get a hot resume function (lever b): every one AOT 1
     /// chose, the entry and backward-jump targets, the entry alone, or
@@ -147,6 +154,7 @@ extension AOTOptions {
                 o.sharedTails = false
                 o.subset = nil
                 o.coldMinsize = false
+                o.lowerColdSendHelper = false
             case "--hot":
                 guard let v = value(), let h = HotForm(rawValue: v) else { return .failure(AOTOptionError(reason: "--hot takes all, entry-loops, entry or none")) }
                 o.hot = h
@@ -184,6 +192,8 @@ extension AOTOptions {
             case "--no-fuse-compare": o.lowerFuseCompare = false
             case "--split-store-check": o.lowerSplitStoreCheck = true
             case "--no-split-store-check": o.lowerSplitStoreCheck = false
+            case "--cold-send-helper": o.lowerColdSendHelper = true
+            case "--no-cold-send-helper": o.lowerColdSendHelper = false
             default: rest.append(a)
             }
             i += 1
@@ -207,7 +217,8 @@ extension AOTOptions {
     package var loweringArguments: [String] {
         var a = [lowerFloatPath ? "--float-path" : "--no-float-path", lowerHotSpecial ? "--hot-special" : "--no-hot-special",
                  lowerFuseCompare ? "--fuse-compare" : "--no-fuse-compare",
-                 lowerSplitStoreCheck ? "--split-store-check" : "--no-split-store-check"]
+                 lowerSplitStoreCheck ? "--split-store-check" : "--no-split-store-check",
+                 lowerColdSendHelper ? "--cold-send-helper" : "--no-cold-send-helper"]
         if let r = subset {
             a += ["--subset", (r.callees ? ["callees"] : ["loops"]).joined() + (r.noAccessors ? ",no-accessors" : "") + (r.maxBytes == .max ? "" : ",max=\(r.maxBytes)")]
         } else {

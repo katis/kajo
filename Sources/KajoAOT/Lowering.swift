@@ -132,14 +132,14 @@ package enum AOTLowering {
     /// refuses for the C generator.
     package static let loweringOnlyOptions: [String] = [
         "--float-path", "--no-float-path", "--hot-special", "--no-hot-special", "--fuse-compare", "--no-fuse-compare",
-        "--split-store-check", "--no-split-store-check",
+        "--split-store-check", "--no-split-store-check", "--cold-send-helper", "--no-cold-send-helper",
     ]
 
     /// The refusal of the first argument the lowering does not implement,
     /// or nil.
     package static func refusal(arguments: [String]) -> String? {
         guard let a = arguments.first(where: { unimplementedOptions.contains($0) }) else { return nil }
-        return "the lowering (--producer cranelift) does not implement \(a); it takes --full, --subset, --no-subset, --[no-]float-path, --[no-]hot-special, --[no-]fuse-compare, --[no-]split-store-check, --target and --no-lower-verify"
+        return "the lowering (--producer cranelift) does not implement \(a); it takes --full, --subset, --no-subset, --[no-]float-path, --[no-]hot-special, --[no-]fuse-compare, --[no-]split-store-check, --[no-]cold-send-helper, --target and --no-lower-verify"
     }
 
     /// The lowering's flags for `options` (`LOWER_*` in `lower/src/lib.rs`).
@@ -158,6 +158,8 @@ package enum AOTLowering {
         if options.lowerSplitStoreCheck { f |= 1024 }
         if options.brokenLowerFloatNoFit { f |= 2048 }
         if options.brokenLowerFloatNoTag { f |= 4096 }
+        if options.lowerColdSendHelper { f |= 8192 }
+        if options.brokenLowerHelperNoCount { f |= 16384 }
         return f
     }
 

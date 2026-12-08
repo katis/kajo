@@ -474,3 +474,60 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
     #expect(whole.stlr > 0 && whole.ldar >= whole.stlr)
     #expect(broken.stlr == 0 && broken.ldar == whole.ldar)
 }
+
+/// The size part (docs/modules/cranelift-release-size.md): a send in a cold
+/// function is one tail call of the shared `k_send`. With the hot function
+/// after a special send turned off, the code after `\\` continues in the
+/// cold function and its first send goes through the helper; the second
+/// send, after the first one's return, is in a hot function. Interpreted,
+/// with the helper and without it, every run answers 2 and counts the same
+/// sends; the helper's broken variant (`brokenLowerHelperNoCount`, a helper
+/// that does not count its send) reads one send fewer a run, and the same
+/// variant with the helper off changes nothing, so the send it loses is the
+/// helper's.
+@Test func theColdSendHelperCountsItsSendsAndItsBrokenVariantDoesNot() throws {
+    let src = """
+    method UndefinedObject one temps=0
+      push_int 1
+      return_top
+    end
+    method UndefinedObject r: temps=0
+      push_temp 0
+      push_int 5
+      mod
+      pop
+      push_self
+      send one 0
+      push_self
+      send one 0
+      add
+      return_top
+    end
+    """ + runOf(" push_int 0\n return_top")
+    let runs = 10
+    func sends(_ lowered: (helper: Bool, broken: Bool)?) throws -> (UInt64, [Int64]) {
+        let h = try Harness(src)
+        defer { h.destroy() }
+        if let lowered {
+            var o = NativeTest.options
+            o.lowerHotSpecial = false
+            o.lowerColdSendHelper = lowered.helper
+            o.brokenLowerHelperNoCount = lowered.broken
+            let r = h.interpreter.bind(native: try NativeTest.lowered(for: h.image, options: o))
+            #expect(r.refused == nil && r.bound == r.methods, "\(r)")
+        }
+        let before = h.interpreter.counters.sends
+        var answers: [Int64] = []
+        for _ in 0..<runs { answers.append(try h.value("r:", [17])) }
+        return (h.interpreter.counters.sends - before, answers)
+    }
+    let (interpreted, ia) = try sends(nil)
+    let (helper, ha) = try sends((true, false))
+    let (inline, na) = try sends((false, false))
+    let (broken, ba) = try sends((true, true))
+    let (brokenOff, boa) = try sends((false, true))
+    print("cold send helper: sends interpreted \(interpreted), helper \(helper), inline \(inline), broken variant \(broken), broken variant with the helper off \(brokenOff)")
+    #expect(Set(ia + ha + na + ba + boa) == [2])
+    #expect(helper == interpreted && inline == interpreted && brokenOff == interpreted)
+    #expect(broken == interpreted - UInt64(runs), "the broken variant counts \(broken) of \(interpreted)")
+}

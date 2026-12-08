@@ -73,6 +73,12 @@ boundok() {
 # the others; `cc` prints each configuration's text bytes for the kernel
 # image and for the Sample app's release image (kajo new into the
 # temporary directory, a stand-in checkout naming this tree's kernel).
+# Since the size part (docs/modules/cranelift-release-size.md) `cc` fails
+# when `lowered-subset`'s text passes a ceiling written below (the measured
+# text and 2 percent) on either image; KAJO_SIZE_CEILING_KERNEL and
+# KAJO_SIZE_CEILING_SAMPLE set another for a run by hand. `lowered-subset`
+# has the cold functions' send helper on, `lowered` and `lowered-plain`
+# off (`--full`).
 text() { size -m $1 2>/dev/null | sed -n 's/.*Section (__TEXT, __text): \([0-9]*\).*/\1/p' }
 sample_image() {
   [[ -f $tmp/../sample.img ]] && return 0
@@ -195,7 +201,18 @@ cc)
       else print "$target FAIL: $stores stlr, $pairs followed by an ldar"; fail=1; fi
     done
     if sample_image && $kajo aot $aotflags $tmp/../sample.img -o $tmp/sample > /dev/null 2>&1; then
-      print "size $config: kernel image $(text $tmp/mac/kajo_native.o) text bytes, Sample image $(text $tmp/sample/kajo_native.o)"
+      tk=$(text $tmp/mac/kajo_native.o) ts=$(text $tmp/sample/kajo_native.o)
+      print "size $config: kernel image $tk text bytes, Sample image $ts"
+      # The size part (docs/modules/cranelift-release-size.md, open question
+      # 2): the lowering's product module may not grow past a ceiling, the
+      # text measured on 2026-12-08 (3 460 428 and 3 460 600 bytes) and 2
+      # percent. A change that makes it larger moves the ceiling in the
+      # same commit and says why.
+      if [[ $config == lowered-subset ]]; then
+        ck=${KAJO_SIZE_CEILING_KERNEL:-3529637} cs=${KAJO_SIZE_CEILING_SAMPLE:-3529812}
+        if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
+        else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
+      fi
     else print "size $config: FAIL no Sample image or module"; fail=1; fi
     continue
   fi

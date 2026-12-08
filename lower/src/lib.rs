@@ -72,6 +72,15 @@ pub const LOWER_SPLIT_STORE_CHECK: u64 = 1024;
 /// with no test of its tag.
 pub const LOWER_BROKEN_FLOAT_NO_FIT: u64 = 2048;
 pub const LOWER_BROKEN_FLOAT_NO_TAG: u64 = 4096;
+/// The size part (docs/modules/cranelift-release-size.md, the choice): a
+/// send in a cold function is one tail call of the shared `k_send` (the
+/// poll, the count, the probe and the native activation; a miss and a
+/// method with no native code tail-call `k_send_rest`). `k_send` holds no
+/// ordinary call, so it saves no register. Hot functions keep their sends
+/// inline. And its broken variant (tests only): `k_send` that does not
+/// count the send.
+pub const LOWER_COLD_SEND_HELPER: u64 = 8192;
+pub const LOWER_BROKEN_HELPER_NO_COUNT: u64 = 16384;
 
 // MARK: the dump
 
@@ -397,6 +406,8 @@ struct Shared {
     send_rest: FuncId, poll_send: FuncId, ret_slow: FuncId, overflow: FuncId, block_fallback: FuncId,
     special: FuncId, exec: FuncId, fail: FuncId, poll_jump: FuncId, store_barriers: FuncId,
     store_conflict: FuncId, remember: FuncId,
+    /// The size part: the cold functions' send helper (`LOWER_COLD_SEND_HELPER`).
+    send: Option<FuncId>,
 }
 
 struct Ids {
@@ -949,6 +960,13 @@ impl<'a> F<'a> {
         let bw = next << 8 | i.length;
         let cw = ri << 32 | d << 8 | argc;
         self.flush(bd, d);
+        if bd.is_cold {
+            if let Some(helper) = self.ids.sh.send {
+                let (a, b, c) = (self.c(sel), self.c(bw), self.c(cw));
+                self.tail(helper, self.fp, self.hdr, a, b, c);
+                return;
+            }
+        }
         let due = self.due();
         let pollb = self.cold();
         self.guard_not(due, pollb);
@@ -1348,6 +1366,61 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
         if k.flags & LOWER_BROKEN_NO_SEND_COUNT == 0 { f.incr(k.w_sends); }
         f.tail(ids.sh.send_rest, f.fp, f.hdr, a, b, c);
     });
+    // The size part: the cold functions' send helper. a the selector, b
+    // next << 8 | length, c resume << 32 | d << 8 | argc (send_rest's
+    // words). The poll's slow half, a miss and a method with no native
+    // code tail-call their functions, so it holds no ordinary call.
+    if let Some(helper) = ids.sh.send {
+        def!(helper, |f, a, b, c| {
+            let due = f.due();
+            let pollb = f.b.create_block();
+            let go = f.b.create_block();
+            f.b.set_cold_block(pollb);
+            f.b.ins().brif(due, pollb, &[], go, &[]);
+            f.b.switch_to_block(pollb);
+            f.tail(ids.sh.poll_send, f.fp, f.hdr, a, b, c);
+            f.b.switch_to_block(go);
+            if k.flags & (LOWER_BROKEN_NO_SEND_COUNT | LOWER_BROKEN_HELPER_NO_COUNT) == 0 { f.incr(k.w_sends); }
+            let argc = f.b.ins().band_imm(c, 255);
+            let d0 = f.b.ins().ushr_imm(c, 8);
+            let d = f.b.ins().band_imm(d0, (1 << 24) - 1);
+            let sp = sp_at(&mut f, d);
+            let ao = f.b.ins().ishl_imm(argc, 3);
+            let rp = f.b.ins().isub(sp, ao);
+            let rcv = f.ld(rp, 0);
+            let cls = f.classof(rcv);
+            let cache = f.ld(f.s, k.w_cache);
+            let s4 = f.b.ins().ushr_imm(a, 4);
+            let mixed = f.b.ins().bxor(s4, cls);
+            let idx = f.b.ins().band_imm(mixed, k.cache_entries - 1);
+            let off = f.b.ins().imul_imm(idx, k.cache_stride);
+            let e = f.b.ins().iadd(cache, off);
+            let ecls = f.ld(e, k.cache_cls);
+            let esel = f.ld(e, k.cache_sel);
+            let c1 = f.b.ins().icmp(IntCC::Equal, ecls, cls);
+            let c2 = f.b.ins().icmp(IntCC::Equal, esel, a);
+            let hit = f.b.ins().band(c1, c2);
+            let rest = f.b.create_block();
+            f.b.set_cold_block(rest);
+            let hb = f.b.create_block();
+            f.b.ins().brif(hit, hb, &[], rest, &[]);
+            f.b.switch_to_block(rest);
+            f.tail(ids.sh.send_rest, f.fp, f.hdr, a, b, c);
+            f.b.switch_to_block(hb);
+            let m = f.ld(e, k.cache_method);
+            let ntab = f.ld(f.s, k.w_ntab);
+            let line = f.b.ins().iadd(ntab, m);
+            let act = f.ld(line, 0);
+            let nb = f.b.create_block();
+            f.b.ins().brif(act, nb, &[], rest, &[]);
+            f.b.switch_to_block(nb);
+            f.incr(k.w_nsends);
+            let ri = f.b.ins().ushr_imm(c, 32);
+            let rhi = f.b.ins().ishl_imm(ri, 32);
+            let c6 = f.b.ins().bor(rhi, b);
+            f.tail_ind(act, rp, f.hdr, f.fp, m, c6);
+        });
+    }
     // The send after its poll and its count: the probe, the lookup, the
     // native activation or the VM's send.
     def!(ids.sh.send_rest, |f, a, b, c| {
@@ -1703,6 +1776,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         poll_jump: local(module, "k_poll_jump".into()),
         store_barriers: local(module, "k_store_barriers".into()),
         store_conflict: local(module, "k_store_conflict".into()), remember: local(module, "k_remember".into()),
+        send: if g.k.flags & LOWER_COLD_SEND_HELPER != 0 { Some(local(module, "k_send".into())) } else { None },
     };
     let mut ids = Ids { act: vec![], hot: vec![], cold: vec![], sh,
                         resume: module.declare_data("kajo_resume", Linkage::Local, false, false).unwrap() };
@@ -1716,7 +1790,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
 
     let mut ctx = Context::new();
     let mut fctx = FunctionBuilderContext::new();
-    let mut functions = 12;
+    let mut functions = if ids.sh.send.is_some() { 13 } else { 12 };
     define_shared(module, &g, &ids, &mut ctx, &mut fctx);
     for p in &g.plans {
         define_activation(module, &g, &ids, p, &mut ctx, &mut fctx);
