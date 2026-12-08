@@ -225,3 +225,12 @@ in the launches that land in the slow mode; a product module about twice
 today's until the size part changes it; and with the C generator go the
 oracle of the lowering's native sends and `native-cc`'s sanitized compile
 of generated C. Part 5's brief says what stands in their place.
+
+2026-12-08, later the same day, to the main session's question whether
+the removal of the old generator still goes ahead if the size part cannot
+bring the module near today's size: "Remove anyway". So the second
+reading above is the owner's answer: the size part's result is reported
+and does not hold part 5 back. The first reading (the ten-launch `walk`
+rows move to the later iPhone work) was not answered and stays a reading.
+Recorded with the size part's record (decision 83), because a build
+agent's unverified commits sat on master when the answer came.

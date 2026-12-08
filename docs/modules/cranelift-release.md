@@ -199,11 +199,14 @@ on the Mac, then on the devices with decision 80's rule unchanged. The
 Sample's module is 2.59 MB today at 0.962 of the full configuration's
 speed.
 
-### The size part (briefed: `cranelift-release-size.md`)
+### The size part (built: `cranelift-release-size.md`, decision 83)
 
 The owner, 2026-12-08 (decision 82's answers): a part of its own before
 part 5. What the product module's text is made of, and the levers a rule
-written first lets through.
+written first lets through. Built the same day: one lever passed
+(`--cold-send-helper`), the product module is 1.51 of the C product's
+text (2.09 before) at the same speed, and by the rule's text that "does
+not stand". The owner: "Remove anyway"; it does not hold part 5.
 
 ### Part 4: the generated project and the distribution (not briefed)
 

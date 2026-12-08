@@ -16,7 +16,8 @@ work is done. Agree on the others." So:
 
 The main session's reading of the answer, said so that the owner can
 correct it: this part's result is reported, and it does not hold part 5
-back.
+back. (The owner, later the same day: "Remove anyway". Built: "As built"
+below; recorded as decision 83.)
 
 Below, "step" is a step of this part and "part" a part of the module.
 
