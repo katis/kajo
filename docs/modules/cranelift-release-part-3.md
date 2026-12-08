@@ -13,6 +13,11 @@ This is part 3 of `docs/modules/cranelift-release.md`. Parts 1 and 2 are
 built (decisions 80 and 81). Parts 4 and 5 get their own briefs. Below,
 "step" is a step of this part and "part" a part of the module.
 
+Built 2026-12-07 and 08 by a build agent ("As built" below) and verified
+by the main session from its files; the record is
+`docs/decisions/82-cranelift-release-part-3.md`, which says first what is
+not met: the device rule reads "does not stand" on `walk` and on size.
+
 ## What it is
 
 Part 2 put the Cranelift lowering (`lower/`) in the repository as a second

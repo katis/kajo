@@ -187,7 +187,7 @@ place, all in the gates:
 
 Part 5 removes the first of these. That cost is named in its brief.
 
-### Part 3: the product's configuration, and the slow paths (briefed: `cranelift-release-part-3.md`)
+### Part 3: the product's configuration, and the slow paths (built: `cranelift-release-part-3.md`, decision 82)
 
 The brief is `docs/modules/cranelift-release-part-3.md` (2026-12-07, after
 the owner's answers to decision 81). What this section said before it:
