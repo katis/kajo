@@ -106,8 +106,8 @@ sample_image() {
 }
 for config in ${=NATIVE_CONFIGS:-product full lowered-subset lowered lowered-plain}; do
 case $config in
-product) aotflags=() cflags=$PRODUCT_CFLAGS producer=c every=0 against= ;;
-full) aotflags=(--full) cflags=-O2 producer=c every=1 against= ;;
+product) aotflags=(--producer c) cflags=$PRODUCT_CFLAGS producer=c every=0 against= ;;
+full) aotflags=(--producer c --full) cflags=-O2 producer=c every=1 against= ;;
 lowered-subset) aotflags=(--producer cranelift) cflags=- producer=cranelift every=0 against=product ;;
 lowered) aotflags=(--producer cranelift --full) cflags=- producer=cranelift every=1 against=full ;;
 lowered-plain) aotflags=(--producer cranelift --full --no-float-path --no-hot-special --no-fuse-compare --no-split-store-check) cflags=- producer=cranelift every=1 against=full ;;

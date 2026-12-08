@@ -96,7 +96,7 @@ if [[ ${KAJO_SHELL_AOT:-} == 1 ]]; then
     sign $lib
     # The C generator's module of the same inputs (native=c), until part 5.
     local c=${lib%.native.dylib}.c.native.dylib
-    $kajo aot "$@" -o $gen/$name-c > /dev/null
+    $kajo aot --producer c "$@" -o $gen/$name-c > /dev/null
     (cd $gen/$name-c && ls kajo_native_*.c | xargs -P 8 -I{} xcrun --sdk $sdk clang -target $triple -O2 -fPIC -c {} -o {}.o \
       && $link -install_name @rpath/$(basename $c) -o $c *.o)
     sign $c

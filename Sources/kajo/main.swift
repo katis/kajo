@@ -22,7 +22,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo seal <in.img> <out.img>
        kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
-       kajo aot <file.kasm>...|<image.img> -o <dir> [--producer c|cranelift] [--target <triple>]
+       kajo aot <file.kasm>...|<image.img> -o <dir> [--producer cranelift|c] [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib>
        kajo version
@@ -72,8 +72,10 @@ run interpreted (--native, the default, is accepted). The setting can be
 changed in the project, or with KAJO_NATIVE=NO on an xcodebuild line,
 without generating the project again.
 
-aot (AOT 1, AOT 2): reads an image (or the kasm files `run` would load) and
-writes the native engine's C to <dir> (kajo_native.h and the kajo_native_*.c
+aot (AOT 1, AOT 2, the Release module): reads an image (or the kasm files
+`run` would load) and lowers its methods into one object file (below,
+--producer cranelift, the default since the Release module's part 5).
+--producer c writes the native engine's C to <dir> (kajo_native.h and the kajo_native_*.c
 files); compile them with clang into a dylib and pass it to `run --native`
 (or `test --native`), or into a static library an app links. The defaults
 are the product's configuration (AOT 2, compile at -O2): methods with a loop
@@ -320,9 +322,11 @@ func runAOT(_ args: [String]) {
     case .failure(let why): fail("kajo aot: \(why.reason)\n\(usage)")
     }
     // The Release module's part 2 (docs/modules/cranelift-release.md):
-    // --producer c|cranelift (c: the C files, the default) and, for the
-    // lowering, --target <triple> (this machine's by default).
-    var producer = NativeProducer.c
+    // --producer cranelift|c (cranelift: the lowering's object, the
+    // default since part 5, docs/modules/cranelift-release-part-5.md; c:
+    // the C files) and, for the lowering, --target <triple> (this
+    // machine's by default).
+    var producer = NativeProducer.cranelift
     var triple = AOTLowering.hostTriple
     var lowerVerify = true
     var i = 0

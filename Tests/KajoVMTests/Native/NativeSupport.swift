@@ -42,10 +42,11 @@ enum NativeTest {
     }
 
     /// The Release module's part 2 (docs/modules/cranelift-release.md):
-    /// the producer `module(for:)` uses, the C generator unless
-    /// `KAJO_NATIVE_PRODUCER=cranelift` names the lowering.
+    /// the producer `module(for:)` uses: the lowering (since part 5,
+    /// docs/modules/cranelift-release-part-5.md) unless
+    /// `KAJO_NATIVE_PRODUCER=c` names the C generator.
     static let producer: NativeProducer = {
-        guard let v = ProcessInfo.processInfo.environment["KAJO_NATIVE_PRODUCER"] else { return .c }
+        guard let v = ProcessInfo.processInfo.environment["KAJO_NATIVE_PRODUCER"] else { return .cranelift }
         guard let p = NativeProducer(rawValue: v) else { fatalError("KAJO_NATIVE_PRODUCER: c or cranelift, not \(v)") }
         return p
     }()
