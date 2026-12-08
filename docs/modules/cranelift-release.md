@@ -217,7 +217,7 @@ Built 2026-12-08: the lowering is linked into the distributed `kajo`,
 the object's platform comes from the triple, and the rule's three
 clauses are met on the Mac, the iPhone and the iPad.
 
-### Part 5: the default flips and the C generator goes (not briefed)
+### Part 5: the default flips and the C generator goes (briefed: `cranelift-release-part-5.md`)
 
 `Sources/KajoAOT/Generator.swift`'s emitter, `native-cc`'s compile of C
 and the tests' clang path removed; ADR 0015's "Built" note. The bar was
