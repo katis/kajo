@@ -285,6 +285,76 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
             == lowered.appendingPathComponent(AOTLowering.libraryName).path)
 }
 
+/// The Release module's part 4 (docs/modules/cranelift-release-part-4.md):
+/// `--target` is read as clang and Xcode spell a triple, and the object
+/// names the platform the triple names; a triple whose system the lowering
+/// does not know is a refusal with a line.
+@Test func theTargetIsReadAsClangSpellsItAndTheObjectNamesItsPlatform() throws {
+    #expect(AOTLowering.loweringTriple("arm64-apple-macos15.0") == "arm64-apple-macosx15.0")
+    #expect(AOTLowering.loweringTriple("arm64-apple-macosx15.0") == "arm64-apple-macosx15.0")
+    #expect(AOTLowering.loweringTriple("arm64-apple-ios18.0-simulator") == "arm64-apple-ios18.0-sim")
+    #expect(AOTLowering.loweringTriple("arm64-apple-ios18.0") == "arm64-apple-ios18.0")
+    #expect(AOTLowering.loweringTriple("aarch64-apple-darwin") == "aarch64-apple-darwin")
+    #expect(AOTLowering.loweringTriple("aarch64-unknown-linux-gnu") == "aarch64-unknown-linux-gnu")
+    #expect(AOTLowering.loweringTriple("simulator") == "simulator")
+    let (text, library) = try baseFacts()
+    // LC_BUILD_VERSION's platform (1 macOS, 2 iOS, 7 the iOS simulator)
+    // read from the object's load commands.
+    func platform(_ triple: String) throws -> UInt32? {
+        let path = NativeTest.directory.appendingPathComponent("platform-\(getpid())-\(triple).o").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        guard case .success = AOTLowering.object(facts: Array(text.utf8), flags: 0, triple: triple, to: path, library: library) else { return nil }
+        let d = try #require(FileManager.default.contents(atPath: path))
+        let b = [UInt8](d)
+        func u32(_ o: Int) -> UInt32 { UInt32(b[o]) | UInt32(b[o + 1]) << 8 | UInt32(b[o + 2]) << 16 | UInt32(b[o + 3]) << 24 }
+        var at = 32
+        for _ in 0..<Int(u32(16)) {
+            if u32(at) == 0x32 { return u32(at + 8) }  // LC_BUILD_VERSION
+            at += Int(u32(at + 4))
+        }
+        return 0
+    }
+    #expect(try platform("arm64-apple-macos15.0") == 1)
+    #expect(try platform("arm64-apple-ios18.0") == 2)
+    #expect(try platform("arm64-apple-ios18.0-simulator") == 7)
+    #expect(try platform("arm64-apple-tvos18.0-simulator") == 8, "a triple Cranelift knows and Kajo has no product for still lowers")
+    let path = NativeTest.directory.appendingPathComponent("platform-\(getpid())-bad.o").path
+    guard case .failure(let e) = AOTLowering.object(facts: Array(text.utf8), flags: 0, triple: "arm64-apple-nosuchos1.0", to: path, library: library) else {
+        Issue.record("an unknown system lowered"); return
+    }
+    #expect(e.reason.contains("no code generator for arm64-apple-nosuchos1.0"), "\(e.reason)")
+}
+
+/// The Release module's part 4: where `kajo aot` finds the lowering, in
+/// order: the library `KAJO_LOWER_LIB` names, the lowering linked into the
+/// executable, the library beside it or in its `.build`; when none, the
+/// refusal names every place it looked (an installed `kajo` reached
+/// through a symbolic link names the link's target's directory).
+@Test func theLoweringIsFoundLinkedInOrBesideAndItsRefusalNamesWhereItLooked() throws {
+    let dir = NativeTest.directory.appendingPathComponent("entry-\(getpid())")
+    let bin = dir.appendingPathComponent("Kajo.app/Contents/Helpers"), links = dir.appendingPathComponent("usr-local-bin")
+    for d in [bin, links] { try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let exe = bin.appendingPathComponent("kajo").path, link = links.appendingPathComponent("kajo").path
+    FileManager.default.createFile(atPath: exe, contents: Data())
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: exe)
+    let beside = bin.appendingPathComponent(AOTLowering.libraryName).path
+    #expect(AOTLowering.entry(environment: [:], executable: link, linked: false) == nil)
+    let why = AOTLowering.notFound(environment: [:], executable: link)
+    print("part4 refusal: \(why)")
+    #expect(why.contains("not linked into this kajo") && why.contains(beside) && !why.contains(links.path))
+    #expect(AOTLowering.entry(environment: [:], executable: link, linked: true) == .linked)
+    FileManager.default.createFile(atPath: beside, contents: Data())
+    #expect(AOTLowering.entry(environment: [:], executable: link, linked: false) == .library(beside))
+    #expect(AOTLowering.entry(environment: [:], executable: link, linked: true) == .linked, "linked in comes before a library beside")
+    #expect(AOTLowering.entry(environment: ["KAJO_LOWER_LIB": beside], executable: link, linked: true) == .library(beside),
+            "KAJO_LOWER_LIB comes first")
+    #expect(AOTLowering.entry(environment: ["KAJO_LOWER_LIB": "/nonexistent/lib"], executable: link, linked: true) == nil)
+    #expect(AOTLowering.notFound(environment: ["KAJO_LOWER_LIB": "/nonexistent/lib"], executable: link).contains("/nonexistent/lib"))
+    // The test bundle links nothing of the lowering.
+    #expect(!AOTLowering.isLinkedIn)
+}
+
 /// Review F5: the C generator's options the lowering does not implement
 /// are refused with a line, `--full` and the subset rule are taken.
 @Test func theLoweringRefusesTheOptionsItDoesNotImplement() {

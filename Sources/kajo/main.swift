@@ -83,11 +83,13 @@ excluded.txt), sends through one shared helper, the cold functions for size.
 --hot all|entry-loops|entry|none, --[no-]send-helper, --[no-]shared-tails,
 --[no-]cold-minsize, --subset loops|callees[,no-accessors][,max=<bytes>],
 --no-subset. --producer cranelift writes one object file, <dir>/kajo_native.o,
-with the lowering's library (lower/, built by scripts/lower-build.sh, found
-by KAJO_LOWER_LIB or under .build/lower/release) and no C: link it into a
-dylib or a static library as the C files' objects are. The subset rule
-applies; the other levers are the C generator's. --target names what the
-object is for (this machine by default; arm64-apple-ios18.0 for a device).
+with the lowering (linked into the distributed kajo; else its library
+from lower/, built by scripts/lower-build.sh, found by KAJO_LOWER_LIB, beside
+kajo or under .build/lower/release) and no C: link it into a dylib or a
+static library as the C files' objects are. The subset rule applies; the
+other levers are the C generator's. --target names what the object is for,
+as clang spells it (this machine by default; arm64-apple-macos15.0,
+arm64-apple-ios18.0 for a device, arm64-apple-ios18.0-simulator).
 Cranelift's own verifier checks every function it is given (--no-lower-verify
 turns it off).
 A method whose bytecodes changed since runs interpreted.
@@ -391,7 +393,7 @@ func runAOT(_ args: [String]) {
                     fail("kajo aot: cannot write \(path)", 1)
                 }
             }
-            print("\(dir): 1 file: producer=cranelift target=\(triple) options=\(options.loweringArguments.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000))")
+            print("\(dir): 1 file: producer=cranelift target=\(triple) options=\(options.loweringArguments.joined(separator: "_")) methods=\(r.methods) groups=\(r.groups) declined=\(r.declined) excluded=\(r.excluded) resumePoints=\(r.resumePoints) functions=\(r.functions) bytes=\(r.objectBytes) readMs=\(Int(t1.timeIntervalSince(t0) * 1000)) factsMs=\((r.readMs * 10).rounded() / 10) lowerMs=\((r.lowerMs * 10).rounded() / 10) generateMs=\(Int(Date().timeIntervalSince(t1) * 1000)) lowering=\(r.from)")
         }
         return
     }

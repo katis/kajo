@@ -243,6 +243,13 @@ extension ObjectMemory {
     }
 }
 
+/// The address of `symbol` in the process's main executable, nil when it
+/// exports none: the lowering linked into the distributed `kajo` (the
+/// Release module's part 4, docs/modules/cranelift-release-part-4.md).
+package func nativeMainImageSymbol(_ symbol: String) -> UnsafeRawPointer? {
+    unsafe NativeLoading.mainImageSymbol(symbol)
+}
+
 /// The address of `symbol` in the library at `path`, opened for the
 /// process's life: the lowering's library, which `kajo aot --producer
 /// cranelift` loads when asked (Sources/KajoAOT/Lowering.swift,

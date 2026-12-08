@@ -38,6 +38,17 @@ package struct LoweringReport: Sendable {
     /// Part 3, step 0 (review F3): "name: reason" for each method the
     /// lowering declined.
     package var declinedReasons: [String] = []
+    /// The Release module's part 4: where the lowering was found,
+    /// `linked` (in this executable) or `library`.
+    package var from = ""
+}
+
+/// Where `kajo` finds the lowering (the Release module's part 4).
+package enum LoweringEntry: Equatable, Sendable {
+    /// Linked into the running executable (the distributed `kajo`).
+    case linked
+    /// A library at this path.
+    case library(String)
 }
 
 package enum AOTLowering {
@@ -65,6 +76,67 @@ package enum AOTLowering {
         #endif
     }
 
+    /// The Release module's part 4 (docs/modules/cranelift-release-part-4.md):
+    /// the triple the lowering reads for `triple` as clang and Xcode spell it
+    /// (`arm64-apple-macos15.0`, `arm64-apple-ios18.0-simulator`). Cranelift
+    /// reads target-lexicon's names, which write the object's platform:
+    /// `macos<v>` is `macosx<v>` and the environment `-simulator` is `-sim`.
+    /// Every other triple is handed on as it is.
+    package static func loweringTriple(_ triple: String) -> String {
+        var parts = triple.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        if parts.count >= 3, parts[2].hasPrefix("macos"), !parts[2].hasPrefix("macosx") {
+            parts[2] = "macosx" + parts[2].dropFirst("macos".count)
+        }
+        if parts.count >= 4, parts.last == "simulator" { parts[parts.count - 1] = "sim" }
+        return parts.joined(separator: "-")
+    }
+
+    /// The paths `libraryPath` tries after `KAJO_LOWER_LIB`, in order: beside
+    /// the executable's real path, then `.build/lower/release/` of the build
+    /// directory it is in. None for an executable that is not an absolute
+    /// path.
+    package static func libraryCandidates(executable: String? = Bundle.main.executablePath) -> [String] {
+        guard let executable, executable.hasPrefix("/") else { return [] }
+        var candidates: [String] = []
+        let exe = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
+        candidates.append(exe.deletingLastPathComponent().appendingPathComponent(libraryName).path)
+        var dir = exe.deletingLastPathComponent()
+        while dir.path != "/" && !dir.path.isEmpty {
+            if dir.lastPathComponent == ".build" {
+                candidates.append(dir.appendingPathComponent("lower/release/\(libraryName)").path)
+                break
+            }
+            dir = dir.deletingLastPathComponent()
+        }
+        return candidates
+    }
+
+    /// Whether the lowering's two entries are linked into the running
+    /// executable (the distributed `kajo`, scripts/dist.sh).
+    package static var isLinkedIn: Bool {
+        unsafe nativeMainImageSymbol("kajo_lower_abi") != nil && nativeMainImageSymbol("kajo_lower_object") != nil
+    }
+
+    /// Where the lowering is: the library `KAJO_LOWER_LIB` names when it is
+    /// set, else the lowering linked into this executable, else the library
+    /// `libraryPath` finds; nil when none, with the reason `notFound` gives.
+    package static func entry(environment: [String: String] = ProcessInfo.processInfo.environment,
+                              executable: String? = Bundle.main.executablePath, linked: Bool = isLinkedIn) -> LoweringEntry? {
+        if let p = environment["KAJO_LOWER_LIB"], !p.isEmpty { return FileManager.default.fileExists(atPath: p) ? .library(p) : nil }
+        if linked { return .linked }
+        return libraryPath(environment: environment, executable: executable).map { .library($0) }
+    }
+
+    /// Why `entry` found nothing: every place it looked.
+    package static func notFound(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                 executable: String? = Bundle.main.executablePath) -> String {
+        if let p = environment["KAJO_LOWER_LIB"], !p.isEmpty { return "KAJO_LOWER_LIB names \(p), which does not exist" }
+        let looked = libraryCandidates(executable: executable)
+        return "the lowering is not linked into this kajo and its library \(libraryName) is not "
+            + (looked.isEmpty ? "found (the executable's path is not absolute)" : "at " + looked.joined(separator: " or "))
+            + " (scripts/lower-build.sh builds it; KAJO_LOWER_LIB names another)"
+    }
+
     /// Where the library is: `KAJO_LOWER_LIB`, else beside the running
     /// executable, else `.build/lower/release/` of the build directory the
     /// executable is in (where `scripts/lower-build.sh` puts it). nil when
@@ -78,19 +150,7 @@ package enum AOTLowering {
                                     executable: String? = Bundle.main.executablePath) -> String? {
         let fm = FileManager.default
         if let p = environment["KAJO_LOWER_LIB"], !p.isEmpty { return fm.fileExists(atPath: p) ? p : nil }
-        guard let executable, executable.hasPrefix("/") else { return nil }
-        var candidates: [String] = []
-        let exe = URL(fileURLWithPath: executable).resolvingSymlinksInPath()
-        candidates.append(exe.deletingLastPathComponent().appendingPathComponent(libraryName).path)
-        var dir = exe.deletingLastPathComponent()
-        while dir.path != "/" && !dir.path.isEmpty {
-            if dir.lastPathComponent == ".build" {
-                candidates.append(dir.appendingPathComponent("lower/release/\(libraryName)").path)
-                break
-            }
-            dir = dir.deletingLastPathComponent()
-        }
-        return candidates.first { fm.fileExists(atPath: $0) }
+        return libraryCandidates(executable: executable).first { fm.fileExists(atPath: $0) }
     }
 
     /// The facts as the lowering reads them: a version line, the layout
@@ -187,27 +247,41 @@ package enum AOTLowering {
     }
 
     /// The facts' bytes lowered into the object file at `path` (the tests'
-    /// seam: a text of another version, a truncated one).
+    /// seam: a text of another version, a truncated one). `triple` is read
+    /// as clang spells it (`loweringTriple`).
     package static func object(facts: [UInt8], flags: UInt64, triple: String = hostTriple, to path: String,
                                library: String? = nil) -> Result<LoweringReport, LoweringError> {
-        guard let lib = library ?? libraryPath() else {
-            return .failure(LoweringError(reason: "the lowering's library \(libraryName) is not built (scripts/lower-build.sh) or KAJO_LOWER_LIB does not name it"))
+        guard let found = library.map({ LoweringEntry.library($0) }) ?? entry() else {
+            return .failure(LoweringError(reason: notFound()))
         }
         typealias AbiFn = @convention(c) () -> UInt32
         typealias ObjectFn = @convention(c) (UnsafePointer<UInt8>, Int, UnsafePointer<CChar>, UInt64, UnsafePointer<CChar>,
                                              UnsafeMutableRawPointer, UnsafeMutablePointer<UInt8>, Int) -> Int32
         let abiAt: UnsafeRawPointer, objectAt: UnsafeRawPointer
-        switch unsafe (nativeLibrarySymbol(lib, "kajo_lower_abi"), nativeLibrarySymbol(lib, "kajo_lower_object")) {
-        case (.success(let a), .success(let o)):
+        let lib: String
+        switch found {
+        case .linked:
+            lib = "this kajo"
+            guard let a = unsafe nativeMainImageSymbol("kajo_lower_abi"), let o = unsafe nativeMainImageSymbol("kajo_lower_object") else {
+                return .failure(LoweringError(reason: "the lowering linked into this kajo lacks its entries"))
+            }
             unsafe abiAt = a
             unsafe objectAt = o
-        case (.failure(let e), _), (_, .failure(let e)):
-            return .failure(LoweringError(reason: "the lowering's library does not load: \(e)"))
+        case .library(let l):
+            lib = l
+            switch unsafe (nativeLibrarySymbol(l, "kajo_lower_abi"), nativeLibrarySymbol(l, "kajo_lower_object")) {
+            case (.success(let a), .success(let o)):
+                unsafe abiAt = a
+                unsafe objectAt = o
+            case (.failure(let e), _), (_, .failure(let e)):
+                return .failure(LoweringError(reason: "the lowering's library does not load: \(e)"))
+            }
         }
         let got = unsafe unsafeBitCast(abiAt, to: AbiFn.self)()
         guard got == abi else {
-            return .failure(LoweringError(reason: "the lowering's library \(lib) has interface \(got), this kajo speaks \(abi)"))
+            return .failure(LoweringError(reason: "the lowering \(found == .linked ? "linked into this kajo" : "library " + lib) has interface \(got), this kajo speaks \(abi)"))
         }
+        let triple = loweringTriple(triple)
         let lower = unsafe unsafeBitCast(objectAt, to: ObjectFn.self)
         // KajoLowerReport: six 64-bit counts, then two doubles.
         let report = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8)
@@ -238,6 +312,6 @@ package enum AOTLowering {
         let declines = unsafe String(cString: message).split(separator: "\n").map(String.init)
         return .success(LoweringReport(methods: count(0), groups: count(1), declined: count(2), resumePoints: count(3),
                                        functions: count(4), objectBytes: count(5), readMs: ms(6), lowerMs: ms(7),
-                                       declinedReasons: declines))
+                                       declinedReasons: declines, from: found == .linked ? "linked" : "library"))
     }
 }

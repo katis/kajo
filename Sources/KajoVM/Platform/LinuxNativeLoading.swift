@@ -17,6 +17,13 @@ enum NativeLoading {
         return unsafe .success(UnsafeRawPointer(d))
     }
 
+    /// The address of `symbol` in the main executable, nil when it exports
+    /// none (`dlopen(NULL)` is the main program).
+    static func mainImageSymbol(_ symbol: String) -> UnsafeRawPointer? {
+        guard let h = unsafe dlopen(nil, RTLD_NOW) else { return nil }
+        return unsafe UnsafeRawPointer(dlsym(h, symbol))
+    }
+
     /// The main executable's section `segment,section`: none on Linux.
     static func mainImageSection(_ segment: String, _ section: String) -> (UnsafeRawPointer, UInt)? { nil }
 }

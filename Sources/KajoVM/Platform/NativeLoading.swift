@@ -16,6 +16,14 @@ enum NativeLoading {
         return unsafe .success(UnsafeRawPointer(d))
     }
 
+    /// The address of `symbol` in the process's main executable, nil when
+    /// it exports none (the Release module's part 4: the lowering linked
+    /// into the distributed `kajo`).
+    static func mainImageSymbol(_ symbol: String) -> UnsafeRawPointer? {
+        // RTLD_MAIN_ONLY: the main executable alone.
+        unsafe UnsafeRawPointer(dlsym(UnsafeMutableRawPointer(bitPattern: -5), symbol))
+    }
+
     /// The contents of section `segment,section` of the process's main
     /// executable and its size in bytes, nil when it has none.
     static func mainImageSection(_ segment: String, _ section: String) -> (UnsafeRawPointer, UInt)? {
