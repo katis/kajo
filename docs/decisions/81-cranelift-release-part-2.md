@@ -146,3 +146,7 @@ for now".
 3. A read-only reviewer reads `lower/src/lib.rs` before part 3 builds on
    it.
 4. A build agent builds part 3 and the main session verifies it.
+
+2026-12-08, answer 1 replaced (decision 82's answers): "just remove the
+old code generator, and we can work on the iPhone speed when the other
+work is done." The device rule is no longer the bar for part 5.

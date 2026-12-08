@@ -199,6 +199,12 @@ on the Mac, then on the devices with decision 80's rule unchanged. The
 Sample's module is 2.59 MB today at 0.962 of the full configuration's
 speed.
 
+### The size part (briefed: `cranelift-release-size.md`)
+
+The owner, 2026-12-08 (decision 82's answers): a part of its own before
+part 5. What the product module's text is made of, and the levers a rule
+written first lets through.
+
 ### Part 4: the generated project and the distribution (not briefed)
 
 `scripts/build-native.sh` in a generated project calling
@@ -208,8 +214,13 @@ speed.
 ### Part 5: the default flips and the C generator goes (not briefed)
 
 `Sources/KajoAOT/Generator.swift`'s emitter, `native-cc`'s compile of C
-and the tests' clang path removed; ADR 0015's "Built" note. What the bar
-for it is, is decision 80's question 2.
+and the tests' clang path removed; ADR 0015's "Built" note. The bar was
+decision 80's device rule (decision 81's answer 1) until the owner's
+answer of 2026-12-08 to decision 82: "just remove the old code generator,
+and we can work on the iPhone speed when the other work is done." The C
+generator is removed without that rule. Its brief says what stands in
+place of the oracle (the C producer's native sends) and of `native-cc`'s
+sanitized compile of generated C.
 
 ## Tests
 

@@ -109,3 +109,10 @@ of the C producer's time on the same kernel (the native golden gate's
 runs in part 2); the first experiment's Mac rows did not hold the
 Smalltalk kernels. It is the iPad that does not show it. The device rows
 themselves stand.
+
+## Replaced (decision 82's answers, 2026-12-08)
+
+Question 2's answer (this record's rule is the bar for retiring the C
+generator) is replaced by the owner: the C generator is removed without
+it, and the iPhone's speed is later work. The rows and the rule's reading
+of them stand as measured.

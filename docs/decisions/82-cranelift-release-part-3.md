@@ -192,3 +192,36 @@ again.
 4. **What is built next.** Recommended: the `walk` rows first (an hour,
    the main session), then the size part by a build agent, with the main
    session writing the tier's core module's brief and model beside it.
+
+## The owner's answers
+
+2026-12-08, after question 1 was explained in plainer terms: "I'm making a
+decision here, just remove the old code generator, and we can work on the
+iPhone speed when the other work is done. Agree on the others."
+
+1. The `walk` clause: neither option. The C generator is removed, and the
+   device rule is no longer the bar for removing it. This replaces
+   decision 81's answer 1 and decision 80's answer to its question 2. The
+   iPhone's speed (`walk`: the core's clock under native code) is worked
+   on after the other work is done.
+2. Size: as recommended. A part of its own before part 5
+   (`docs/modules/cranelift-release-size.md`).
+3. The three changes the rule's text would reject: kept.
+4. Next: the size part by a build agent, with the main session writing
+   the tier's core module's brief and model beside it; then parts 4 and
+   5.
+
+The main session's readings of the answer, which the owner may correct:
+
+- The ten-launch `walk` rows were recommended as the reading under a
+  changed rule. With the rule no longer the bar they decide nothing now.
+  They move to the later work on the iPhone's speed.
+- The size part's result is reported. It does not hold part 5 back unless
+  the owner says so.
+
+What the answer costs, as known today: Release code that is slower than
+interpreted on `walk` on the iPhone (as what ships is) and, on the iPad,
+in the launches that land in the slow mode; a product module about twice
+today's until the size part changes it; and with the C generator go the
+oracle of the lowering's native sends and `native-cc`'s sanitized compile
+of generated C. Part 5's brief says what stands in their place.

@@ -2383,17 +2383,20 @@ rules). Read the record of an area before changing the area. Until
 Awaiting the owner: nothing that blocks. The Release module's part 3
 (`82-cranelift-release-part-3.md`, built 2026-12-07 and 08 by a build
 agent, verified by the main session; the core tier `failed=0` on 5a4749b,
-code c49a765) asks four things. The `walk` clause: it is failed on the
-iPhone by what ships today and on the iPad by a draw between two launch
-modes (recommended: the clause binds only where the C product is not
-also slower than interpreted, and `walk` is run again on both devices
-with ten launches an arm under that rule written first). Size: the
-product module is 2.09 of the C product's text (recommended: a part of
-its own before part 5; the other answer is to accept it and move the
-threshold). The three changes the rule's text would reject (recommended:
-keep them, `closures` pays about 3 percent). What is built next
-(recommended: the `walk` rows, then the size part by a build agent, the
-tier's core module's brief and model written beside it). Not met there:
+code c49a765) had its four questions answered on 2026-12-08 (appended
+there), the first against both options: "I'm making a decision here, just
+remove the old code generator, and we can work on the iPhone speed when
+the other work is done. Agree on the others." So the C generator is
+removed and the device rule is no longer the bar for it (decision 81's
+answer 1 and decision 80's answer to its question 2 are replaced); the
+iPhone's speed on `walk` is later work; a size part goes first
+(`docs/modules/cranelift-release-size.md`, briefed 2026-12-08 and with a
+build agent), then the module's parts 4 and 5; the three changes the
+rule's text would reject are kept; the tier's core module's brief and
+model are written by the main session beside the size part. The main
+session's readings of the answer, which the owner may correct: the
+ten-launch `walk` rows move to the later iPhone work, and the size
+part's result does not hold part 5 back. Not met there:
 the device rule reads "does not stand" on both devices, on `walk` alone
 and on size; the conflict half of the inline store is reached by no
 test; the float path is taken only beside a float literal; the whole VM
