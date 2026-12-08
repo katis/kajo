@@ -577,7 +577,7 @@ part). "Near" needs 1.35, "stands" 1.15.
 ### Step 4: the Mac bar and the devices
 
 **The Mac** (`~/kajo-scratch/cranelift-size/bar/mac-bar.txt`,
-`mac-bar-table.txt`; 08:07 to 08:21 on the step 3 commit f61c73d's build):
+`mac-bar-table.txt`; 08:12 to 08:21 on the step 3 commit f61c73d's build):
 seven arms, five launches each, one kernel a launch, 1 worker, the order
 rotated, every kernel one checksum in every launch of every arm. I
 interpreted, P the C product, Kb f68f9a1's lowering product (the base), Kb2
@@ -660,3 +660,125 @@ Both devices were left with the repository's own shell (`device/restore.txt`:
 - The new tests once under the sanitizer with twelve busy loops
   (`step3/tsan12.txt`): 3 tests passed, no sanitizer report, 12 of 12 loops
   alive at the end.
+
+- The whole VM suite on the lowering by hand on f61c73d
+  (`KAJO_NATIVE_PRODUCER=cranelift KAJO_NATIVE_HARNESS=1
+  KAJO_NATIVE_RUNTIME=1 swift test --filter KajoVMTests`,
+  `step3/suite-native-lowered.txt`): "Test run with 541 tests in 8 suites
+  passed after 1227.059 seconds", rc 0. Part 3's one failure there
+  (`theSmallFloatPathAllocatesNothing`) is step 0's.
+- One run of each thing this part adds: `nativeFloatAnswers=120000000` on
+  `floats`' run line (step 0); `kajo aot --producer cranelift` with no
+  option, `--no-cold-send-helper`, `--full` and `--full --cold-send-helper`
+  (`step1/size/step3-sizes.txt`, each line's `options=`); the ceiling's
+  pass and, with `KAJO_SIZE_CEILING_KERNEL=3000000`, its failure (step 3);
+  `brokenLowerHelperNoCount` in its test ("broken variant 10" of 20).
+
+### The tier (e83c093; the code is f61c73d's, the later commits doc only)
+
+`just check` chose the core tier from 13 files and ran its 21 gates in
+10 105 s: **`failed=1`**, `swift-test-load` (rc 1), every other gate rc 0,
+every gate `leftover=0` (`~/kajo-scratch/cranelift-size/check/gates.log`;
+swift.org 6.4.2 first on PATH, `check/env.txt`).
+
+**The failure** is one test of the tools shard,
+`ProjectDirectoryTests.eachTargetWritesOnlyIntoItsOwnDirectory`:
+`projectListing(db.path)` read `["Planted.class.st"]`, the reply of the
+`FakeTarget` of `aConnectThatNamesADirectoryIsRefusedAndNothingIsWritten`,
+which ran beside it, written into target b's directory
+(`check/bundles/swift-test-load.tools.txt`). Counted under a rule written
+first (`thin/rule.txt`, `rule-time.txt`): `swift test --filter
+ProjectDirectoryTests` 40 times on each commit, interleaved, under twelve
+loops (12 of 12 alive at the end; `thin/counts.txt`). **Head 2 of 40, the
+starting commit f68f9a1 1 of 40** (its failure the same test, target a's
+directory). By the rule: present before this part, not the module's. The
+reading of the cause, not shown: a reply that reaches another test's host
+is a connection's descriptor or socket shared between two tests running in
+one process (the shape of decision 60); decision 56 recorded this test
+failing once. The tier was not run again for it.
+
+Against the last tier (`~/kajo-scratch/cranelift-part-3/check/gates.log`,
+5a4749b, 10 688 s): `swift-test-load` 877 to 690 s and `linux` 2217 to
+1832 s (the native test cache warm: the random programs' modules were made
+in part 3's run), `soak` 171 to 160, `apps` 143 to 132, `test-release` 192
+to 201; every other gate within 2 percent. The new tests cost seconds.
+`native-cc` prints "size lowered-subset ok: under the ceilings 3529637 and
+3529812". The aligned A/B against f68f9a1: 1 worker 0.983 to 1.004,
+instructions 1.000 on every kernel; 8 workers 0.962 to 1.047 with
+instructions 0.999 to 1.003 (the second side's pattern of decisions 66 and
+72): the interpreter unchanged. The margins table: no row THIN or PAST.
+Fuzzers: "libFuzzer build: ok" four times, 2.06, 3.10, 0.76 and 1.84
+million runs. The Linux gate 1832 s of its 3600 s bound, 540 tests a VM
+piece, `findings_skipped=2`, `loops_alive=12/12`. Both matrices: rc 0.
+
+### Deviations from the brief, each reversible
+
+1. **The lever is a send helper in the cold functions, not a general
+   "minsize" for them**, and its switch is a lowering name
+   (`--cold-send-helper`), not the C generator's `--cold-minsize`: the two
+   do different things. Like `--cold-minsize` it is off under `--full`,
+   unlike part 3's switches.
+2. **The levers were built over the step 0 commit and measured against
+   f68f9a1's module**, as the rule names the base. Step 0's counter is in
+   every lever's arm (`floats` instructions 1.073); its cost was bounded on
+   its own first.
+3. **`W_NFLOATS` is outside the layout hash** (step 0): a constant inside it
+   would have changed every C module.
+4. **"Each lever off and on in the golden gate"** is read as the gate's
+   existing configurations: `lowered-subset` has the helper on, `lowered`
+   and `lowered-plain` (`--full`) off; no configuration was added. The
+   helper with every method (`--full --cold-send-helper`) is made in this
+   doc's size line and by no gate.
+5. **The frontier's arms come from step 1's bounds crate**, not from
+   switches of the committed lowering; they are labelled in the Mac run and
+   decided nothing.
+6. **The first `scripts/device.sh build` for the iPhone answered rc 1 with
+   no error line** (`device/build-iphone.txt`); `xcodebuild` run alone with
+   the same arguments then built in 120 s (`device/xcodebuild-iphone.log`)
+   and `device.sh build` installed. Not looked into.
+
+### Not done, not verified
+
+- **The verdict is "does not stand"**: 1.510 of P on both images. The
+  rule built one lever; 1.35 and 1.15 are reached only by configurations
+  the rule did not let through (the frontier).
+- `rethelper` failed its kernel clause by 0.003 on `fib`; the other
+  reading is in the choice.
+- The cold function's jump table and entry blocks (9.0 percent) were not
+  bounded: a smaller table changes what the VM reads.
+- The tier's one failure is not this part's (counted); its cause is a
+  reading.
+- The per-pc tables' bytes (data, not text) were not measured here.
+- The iPhone block ran at "serious" for 153 of its 300 launches, every arm
+  alike.
+- Linux and x86-64: the helper is not measured there (the Linux gate's
+  tests run it).
+
+### Found, and not this part's
+
+- `ProjectDirectoryTests.eachTargetWritesOnlyIntoItsOwnDirectory` fails
+  under load on both commits (2 of 40 and 1 of 40): one test's
+  `FakeTarget` reply reaches another test's host.
+- The aarch64 code of the lowering spends 13 percent of the product's text
+  in tail-call instructions with their argument moves and 15 percent in
+  constants and address arithmetic the optimizer places; a helper's
+  callee-saved registers are saved and restored on its fast path whenever
+  it holds any ordinary call (Cranelift has no shrink-wrapping).
+
+### Open questions
+
+1. **Is the frontier's 1.35 configuration worth its price?** The cold send
+   helper with a return helper everywhere: 1.323 of P, 1.5 percent by the
+   geomean, `fib` 5.4 percent on the Mac (1.075 in step 1). Recommended: no
+   change now; read the return helper again on the devices before it is
+   considered, since its cost is on `fib`, where the iPhone's clock already
+   costs native code.
+2. **Is the 1.15 configuration worth its price?** Every send through the
+   helper: 1.036 of P, 2.3 percent by the geomean, `fib` 16 to 19 percent.
+   Recommended: no; the owner's speed work on the iPhone comes first, and
+   `fib` is the kernel that would pay.
+3. **`native-cc`'s ceiling** (built as recommended, the brief's question 2):
+   recorded at the measured text and 2 percent; a lever that grows the
+   module moves it in the same commit. Recommended: keep.
+4. **`W_NFLOATS` into the layout constants when part 5 removes the C
+   generator.** Recommended: yes, in part 5.
