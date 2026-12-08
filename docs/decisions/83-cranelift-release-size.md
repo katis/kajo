@@ -232,3 +232,15 @@ Nothing here holds part 5 back (the owner, 2026-12-08: "Remove anyway").
 3. Does `native-cc`'s ceiling stay? Recommended: yes.
 4. Does `W_NFLOATS` move into the layout constants when part 5 removes
    the C generator? Recommended: yes, in part 5's brief.
+
+## The owner's answers
+
+2026-12-08, to question 1 as the main session put it (a shared helper
+for returns would bring the module from 1.51 to 1.32 of the old size for
+about 1.5 percent of speed on average and 5 to 7 percent on `fib`;
+should it be built?): "not now". The return helper is not built. It is
+decided again with the later work on the iPhone's speed, where sends and
+`fib` are measured anyway. Questions 2 to 4 were not put to the owner in
+that message and stay open with their recommendations. Recorded with
+part 4's record (decision 84), because a build agent's unverified
+commits sat on master when the answer came.

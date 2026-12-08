@@ -16,6 +16,9 @@ A build agent builds it and the main session verifies.
 Below, "step" is a step of this part and "part" a part of the module
 (`docs/modules/cranelift-release.md`).
 
+Built 2026-12-08 ("As built" below) and recorded as decision 84
+(`docs/decisions/84-cranelift-release-part-4.md`).
+
 ## What it is
 
 Three places make native modules for something a person runs:
