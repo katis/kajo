@@ -322,3 +322,102 @@ Decisions only; build the recommended option where one is given.
    past 20 ms: said first, with the rows. Nothing is held by it (the
    owner: "Remove anyway" covers size; speed of the launch is asked
    again if it fails).
+
+## As built
+
+Built 2026-12-08 by a build agent from the starting commit 4fac14e (tree
+clean). The rule above was copied to
+`~/kajo-scratch/cranelift-part-4/rule.txt` at 12:41:07 (`rule-time.txt`),
+before step 1's first file. Work files are in
+`~/kajo-scratch/cranelift-part-4/`; step 1's are in `step1/` (its
+`README.txt` names each). Toolchain: swift.org 6.4.2 (swiftly) first on
+PATH, Xcode 27.2, cargo 1.100.1.
+
+### Step 1: the probes
+
+Run on a checkout of 4fac14e's tree made by `scripts/dist.sh checkout`
+(`builds/ck-start`) and a Sample it generated.
+
+1. **The three objects** (`step1/probe1-objects.txt`). Cranelift's object
+   backend writes `LC_BUILD_VERSION` from the triple: `arm64-apple-ios18.0`
+   gives platform IOS minos 18.0, `arm64-apple-ios18.0-sim` IOSSIMULATOR
+   18.0, `arm64-apple-macosx15.0` and `aarch64-apple-darwin` MACOS (minos
+   15.0 and 0.0). Each object archived with `libtool -static` and linked
+   with `-force_load` by the platform's SDK linked with no message; each
+   linked executable holds the section `__kajo_native` and
+   `_kajo_native_module`, and `vtool` names its platform. **Xcode's
+   spellings are refused**: target-lexicon reads `macos15.0`
+   (`UnrecognizedOperatingSystem`) and the suffix `-simulator`
+   (`UnrecognizedEnvironment`) as no triple; it knows `macosx` and `sim`.
+   The facts.md line "the lowering's object names no platform" was wrong:
+   cranelift-object 0.138.1 sets it (`macho_build_version`). Starting
+   position 1 **held** for the build version and **failed** for the
+   spelling.
+2. **Signing** (`step1/probe2-*.txt`). A copy of the checkout's release
+   `kajo` and of `libkajo_lower.dylib`, each signed `--force --options
+   runtime --timestamp=none` as `dist.sh` signs, in one directory:
+   - ad hoc (`-`): `kajo aot --producer cranelift` fails, dyld: "mapping
+     process and mapped file (non-platform) have different Team IDs";
+   - the Developer ID Application identity (the one `dist.sh` picks):
+     loads and lowers, from the directory and through a symbolic link;
+   - the Apple Development identity (`dist.sh`'s fallback): loads and
+     lowers.
+   No keychain prompt came; `codesign` answered at once each time.
+   Starting position 2 **held** for both identities `dist.sh` chooses
+   itself and **failed** ad hoc, which `dist.sh` reaches when
+   `KAJO_SIGN_IDENTITY=-` is set.
+3. **What Xcode passes** (`step1/probe3.txt`): `PLATFORM_NAME` macosx,
+   iphoneos, iphonesimulator; `ARCHS` arm64 in all three;
+   `LLVM_TARGET_TRIPLE_OS_VERSION` macos15.0, ios18.0, ios18.0;
+   `LLVM_TARGET_TRIPLE_SUFFIX` empty, empty, `-simulator`. Starting position
+   5 **held**: the script has what a triple needs and the lowering needs
+   no SDK (the triple needs the two spellings of probe 1 mapped).
+4. **The C producer today** (`step1/probe4-phase-c.txt`,
+   `probe4-mac-launch.txt`): the phase from clean 3.93 to 3.96 s (five
+   runs), unchanged 0.114 to 0.118 s; the Mac's first frame median 251.5
+   ms off and 260.5 ms with the C module (+9.0), ten launches a side in
+   blocks off, C, C, off, every launch at thermal state 1 ("fair"), bind
+   5.5 to 6.0 ms. The devices' C side is measured in step 4's blocks.
+5. Added: **the lowering linked into a release `kajo`**
+   (`step1/probe5-build.log`): `swift build -c release --product kajo
+   -Xlinker -force_load -Xlinker libkajo_lower.a -Xlinker -u -Xlinker
+   _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object` links with no
+   warning, exports both entries, and `kajo` is 7 685 976 bytes against
+   the plain release build's 3 883 608.
+
+Starting position 6 (`libtool` and `-force_load` are the whole link) held
+in probe 1 by hand and is read in step 4's builds. Positions 3 and 4 are
+step 4's.
+
+### Step 2: the choice
+
+- **The dmg's shape: the lowering linked into the distributed `kajo`.**
+  The signing clause asks position 2 in every signing mode `dist.sh` has.
+  Ad hoc fails, and `dist.sh` signs ad hoc when `KAJO_SIGN_IDENTITY=-`.
+  The stricter reading counts that mode. The other reading (only the
+  identities `dist.sh` picks by itself: Developer ID and Apple
+  Development, both of which load the library) would have shipped the
+  library beside `kajo`. So `dist.sh` (and `dist.sh checkout`) builds the
+  lowering's static library through `scripts/lower-build.sh` and links it
+  into `Prebuilt/bin/kajo` with `-force_load` and the two `-u` entries;
+  the package's default `kajo` build is unchanged. `AOTLowering` looks for
+  the two entries in the main executable (`dlsym` on the main image)
+  after `KAJO_LOWER_LIB` and before the library beside the executable.
+  No library ships and no entitlement is added.
+- **How the object gets its platform: from the triple, by Cranelift**, as
+  probe 1 showed. `kajo aot --target` takes clang's spellings and hands
+  the lowering target-lexicon's: `macos<v>` becomes `macosx<v>` and a
+  trailing `-simulator` becomes `-sim` (Swift, `AOTLowering`); nothing in
+  `lower/` changes. The generated script passes `$arch-apple-$osver$suffix`
+  as Xcode gives it, the same triple its clang line used.
+- **`new-check`'s stale module, without C**: the module of the last
+  build's library with one bit of its layout hash flipped. The descriptor
+  starts with the magic `KAJONATV` (once in each object and archive of
+  probe 1), and the hash's first word is 16 bytes after it; a short Python
+  step flips its lowest bit in the archive and the row stamps the library
+  as whole, as before.
+- **The shells**: the lowering's object for `PLATFORM_NAME`'s triple
+  (device or simulator), made into the dylib by `clang -dynamiclib` used
+  as the linker driver only (no source), signed as before; `native=1`
+  binds it. With the C generator still here, the same switch makes the C
+  module as `<image>.c.native.dylib`, which `native=c` binds.
