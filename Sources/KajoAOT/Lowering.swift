@@ -190,6 +190,8 @@ package enum AOTLowering {
         if options.brokenLowerFloatNoTag { f |= 4096 }
         if options.lowerColdSendHelper { f |= 8192 }
         if options.brokenLowerHelperNoCount { f |= 16384 }
+        if options.lowerStoreTable { f |= 32768 }
+        if options.brokenLowerNoConflict { f |= 65536 }
         return f
     }
 

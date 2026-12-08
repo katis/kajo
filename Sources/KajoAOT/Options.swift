@@ -46,6 +46,13 @@ package struct AOTOptions: Sendable {
     /// only): the helper does not count the send.
     package var lowerColdSendHelper = true
     package var brokenLowerHelperNoCount = false
+    /// Part 5 (docs/modules/cranelift-release-part-5.md): the store table
+    /// beside the object (`kajo aot --store-table` writes
+    /// `kajo_native.o.stores`, which `native-cc` reads), and the inline
+    /// store without its post-store check (tests only: the conflict half's
+    /// broken variant).
+    package var lowerStoreTable = false
+    package var brokenLowerNoConflict = false
     /// Lever f: only the methods the rule names are lowered; the rest run
     /// interpreted (not declined: excluded). The product's configuration
     /// is the methods with a loop and what they send to.

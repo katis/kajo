@@ -173,7 +173,7 @@ cc)
   # `stlr` followed at once by the `ldar` of the post-store check.
   for target in mac ios; do
     triple=aarch64-apple-darwin cc=(clang); [[ $target == ios ]] && triple=arm64-apple-ios18.0 cc=(xcrun --sdk iphoneos clang -target arm64-apple-ios18.0)
-    if $kajo aot $aotflags --target $triple $tmp/kernel.img -o $tmp/$target > $tmp/$target.gen.txt 2> $tmp/$target.err \
+    if $kajo aot $aotflags --store-table --target $triple $tmp/kernel.img -o $tmp/$target > $tmp/$target.gen.txt 2> $tmp/$target.err \
        && $cc -shared -o $tmp/$target/m.dylib $tmp/$target/kajo_native.o 2>> $tmp/$target.err \
        && nm -gU $tmp/$target/m.dylib | grep -q ' _kajo_native_module$' && [[ $(field "$(cat $tmp/$target.gen.txt)" declined) == 0 ]]; then
       print "$target ok: 1 object for $triple, linked, the descriptor exported, $(field "$(cat $tmp/$target.gen.txt)" methods) methods, $(wc -c < $tmp/$target/kajo_native.o | tr -d ' ') object bytes"
@@ -199,6 +199,16 @@ cc)
             print stores + 0, pairs + 0 }' | read stores pairs
     if (( stores > 0 && pairs == stores )); then print "$target ok: $stores atomic stores, each a stlr followed by the ldar of the post-store check"
     else print "$target FAIL: $stores stlr, $pairs followed by an ldar"; fail=1; fi
+    # Part 5 (docs/modules/cranelift-release-part-5.md): the store table.
+    # Every store instruction of the object has a row naming its purpose or
+    # has sp as its base, and every heap store is a stlr
+    # (scripts/store-check.awk).
+    sc=$(otool -tV $o | awk -f scripts/store-check.awk $o.stores - 2>&1)
+    sl=$(print -r -- "$sc" | tail -1)
+    if [[ -s $o.stores && $sl == stores=* && $(field "$sl" stores) -gt 0 && $(field "$sl" norow) == 0 && $(field "$sl" plainheap) == 0 && $(field "$sl" heap) == $stores ]] \
+       && ! print -r -- "$sc" | grep -q '^FAIL'; then
+      print "$target ok: the store table, $sl, every heap store a stlr, none without a row"
+    else print "$target FAIL: the store table: $sl"; print -r -- "$sc" | grep '^FAIL' | head -5; fail=1; fi
   done
   if sample_image && $kajo aot $aotflags $tmp/../sample.img -o $tmp/sample > /dev/null 2>&1; then
     tk=$(text $tmp/mac/kajo_native.o) ts=$(text $tmp/sample/kajo_native.o)

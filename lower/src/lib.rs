@@ -81,6 +81,45 @@ pub const LOWER_BROKEN_FLOAT_NO_TAG: u64 = 4096;
 /// count the send.
 pub const LOWER_COLD_SEND_HELPER: u64 = 8192;
 pub const LOWER_BROKEN_HELPER_NO_COUNT: u64 = 16384;
+/// Part 5 (docs/modules/cranelift-release-part-5.md): the store table.
+/// Every store the lowering builds carries a source location naming its
+/// purpose (`STORE_FRAME` the Process's frame through fp, hdr or a new
+/// frame's header; `STORE_WORKER` the worker's own state through s;
+/// `STORE_HEAP` the inline store's atomic store); with this flag the
+/// object's file gets a companion `<path>.stores`, a row per store range
+/// of each compiled function (symbol, start, end, purpose), which
+/// `native-cc` checks every store instruction of the object against. And
+/// the conflict half's broken variant (tests only): the inline store
+/// without its post-store check.
+pub const LOWER_STORE_TABLE: u64 = 32768;
+pub const LOWER_BROKEN_NO_CONFLICT: u64 = 65536;
+/// The purposes, 1000 apart: a source location is kept relative to the
+/// function's first one, and a difference of -1 would read as none.
+pub const STORE_FRAME: u32 = 1000;
+pub const STORE_WORKER: u32 = 2000;
+pub const STORE_HEAP: u32 = 3000;
+
+thread_local! {
+    /// The store table of the module being lowered on this thread.
+    static STORES: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// The store ranges of the function `id` just compiled into `ctx`, as rows
+/// of the table, when `flags` asks for it.
+fn record_stores(module: &dyn Module, id: FuncId, ctx: &Context, flags: u64) {
+    if flags & LOWER_STORE_TABLE == 0 { return; }
+    let name = module.declarations().get_function_decl(id).name.clone().unwrap_or_default();
+    let base = ctx.func.params.base_srcloc();
+    let Some(cc) = ctx.compiled_code() else { return };
+    STORES.with(|s| {
+        let mut s = s.borrow_mut();
+        for m in cc.buffer.get_srclocs_sorted() {
+            let loc = if m.loc.is_rel() { m.loc.relocate(base) } else { m.loc.as_abs() };
+            if loc.is_default() { continue; }
+            s.push_str(&format!("{name} {} {} {}\n", m.start, m.end, loc.bits() / 1000));
+        }
+    });
+}
 
 // MARK: the dump
 
@@ -469,7 +508,10 @@ impl<'a> F<'a> {
         self.b.ins().load(I, MemFlagsData::trusted(), base, off as i32)
     }
     fn st(&mut self, v: Value, base: Value, off: i64) {
+        let p = if base == self.s { STORE_WORKER } else { STORE_FRAME };
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(p));
         self.b.ins().store(MemFlagsData::trusted(), v, base, off as i32);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
     }
     fn ld32(&mut self, base: Value, off: i64) -> Value {
         self.b.ins().load(types::I32, MemFlagsData::trusted(), base, off as i32)
@@ -839,14 +881,21 @@ impl<'a> F<'a> {
         let heap = self.ld(self.s, k.w_heap);
         let body = self.b.ins().iadd(heap, e1);
         let addr = self.b.ins().iadd_imm(body, 8 + slot * 8);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(STORE_HEAP));
         if k.flags & LOWER_BROKEN_PLAIN_STORE != 0 {
-            self.st(v, addr, 0);
+            self.b.ins().store(MemFlagsData::trusted(), v, addr, 0);
         } else {
             self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
         }
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
         let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
         let sc = self.cold();
-        if k.flags & LOWER_SPLIT_STORE_CHECK != 0 {
+        if k.flags & LOWER_BROKEN_NO_CONFLICT != 0 {
+            // Part 5's broken variant: the check left out; the cold block
+            // is left empty and unreachable.
+            let _ = e2;
+            self.in_cold(sc, |me| { me.b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(3)); });
+        } else if k.flags & LOWER_SPLIT_STORE_CHECK != 0 {
             // Step 2: the two tests as two branches (a joined condition is
             // two `cset`, an `orr` and a `tst` in Cranelift's code).
             let rel = self.b.ins().band_imm(e1, k.relocating_bit);
@@ -1319,6 +1368,7 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
             $body
             finish($f, g);
             module.define_function($id, ctx).unwrap();
+            record_stores(module, $id, ctx, g.k.flags);
             module.clear_context(ctx);
         }};
     }
@@ -1600,6 +1650,7 @@ fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx:
     }
     finish(f, g);
     module.define_function(ids.act[p.k], ctx).unwrap();
+    record_stores(module, ids.act[p.k], ctx, g.k.flags);
     module.clear_context(ctx);
 }
 
@@ -1699,6 +1750,7 @@ fn define_body(
         if std::env::var("KAJO_LOWER_IR").is_ok() { eprintln!("{}", ctx.func.display()); }
         panic!("group {} entry {:?}: {e:?}", p.k, entry);
     }
+    record_stores(module, id, ctx, g.k.flags);
     module.clear_context(ctx);
 }
 
@@ -1715,6 +1767,8 @@ pub struct Lowered {
     pub functions: usize,
     /// "name: reason" for each method declined (review F3).
     pub reasons: Vec<String>,
+    /// The store table (`LOWER_STORE_TABLE`), empty without the flag.
+    pub stores: String,
 }
 
 /// The code generator for `triple` (for example `aarch64-apple-darwin`,
@@ -1738,6 +1792,7 @@ pub fn target(triple: &str, flags: u64) -> Result<OwnedTargetIsa, String> {
 
 /// Every method of the facts into `module`, with the tables and the descriptor.
 pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered {
+    STORES.with(|s| s.borrow_mut().clear());
     let mut ksig = Signature::new(CallConv::Tail);
     for _ in 0..6 { ksig.params.push(AbiParam::new(I)); }
 
@@ -1818,6 +1873,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         b.finalize(g.frontend);
     }
     module.define_function(enter, &mut ctx).unwrap();
+    record_stores(module, enter, &ctx, g.k.flags);
     module.clear_context(&mut ctx);
 
     // The tables and the descriptor (Emitter.tables).
@@ -1923,8 +1979,9 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     rdesc.write_data_addr(0, rm, 0);
     module.define_data(ref_data, &rdesc).unwrap();
 
+    let stores = STORES.with(|s| std::mem::take(&mut *s.borrow_mut()));
     Lowered { module_data, methods: total - declined, groups: g.plans.len(), declined, resume_points: next_resume, functions,
-              reasons }
+              reasons, stores }
 }
 
 
@@ -1946,11 +2003,11 @@ pub struct KajoLowerReport {
 
 /// The facts' text lowered to one object file's bytes for `triple`.
 pub fn object(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8>, KajoLowerReport), String> {
-    object_declining(facts, triple, flags).map(|(o, r, _)| (o, r))
+    object_declining(facts, triple, flags).map(|(o, r, _, _)| (o, r))
 }
 
-/// `object`, with the reason for each method declined.
-pub fn object_declining(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8>, KajoLowerReport, Vec<String>), String> {
+/// `object`, with the reason for each method declined and the store table.
+pub fn object_declining(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8>, KajoLowerReport, Vec<String>, String), String> {
     let t0 = Instant::now();
     let (mut k, methods) = read_facts(facts)?;
     k.flags = flags;
@@ -1965,7 +2022,7 @@ pub fn object_declining(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8
         resume_points: l.resume_points as u64, functions: l.functions as u64, object_bytes: bytes.len() as u64,
         read_ms: (t1 - t0).as_secs_f64() * 1e3, lower_ms: t1.elapsed().as_secs_f64() * 1e3,
     };
-    Ok((bytes, report, l.reasons))
+    Ok((bytes, report, l.reasons, l.stores))
 }
 
 /// The interface's version: `kajo_lower_object`'s arguments and
@@ -2005,8 +2062,11 @@ pub unsafe extern "C" fn kajo_lower_object(
     let path = unsafe { std::ffi::CStr::from_ptr(out_path) }.to_string_lossy().into_owned();
     let made = std::panic::catch_unwind(|| -> Result<(KajoLowerReport, Vec<String>), String> {
         let text = std::str::from_utf8(bytes).map_err(|_| "the facts are not UTF-8".to_string())?;
-        let (object, report, reasons) = object_declining(text, &triple, flags)?;
+        let (object, report, reasons, stores) = object_declining(text, &triple, flags)?;
         std::fs::write(&path, &object).map_err(|e| format!("cannot write {path}: {e}"))?;
+        if flags & LOWER_STORE_TABLE != 0 {
+            std::fs::write(format!("{path}.stores"), stores.as_bytes()).map_err(|e| format!("cannot write {path}.stores: {e}"))?;
+        }
         Ok((report, reasons))
     });
     match made {

@@ -88,7 +88,10 @@ loops|callees[,no-accessors][,max=<bytes>], --no-subset; the code shapes
 the object is for, as clang spells it (this machine by default;
 arm64-apple-macos15.0, arm64-apple-ios18.0 for a device,
 arm64-apple-ios18.0-simulator). Cranelift's own verifier checks every
-function it is given (--no-lower-verify turns it off). Since the Release
+function it is given (--no-lower-verify turns it off). --store-table also
+writes <dir>/kajo_native.o.stores: a row per store range of each function
+with its purpose (1 the Process's frame, 2 the worker's state, 3 the heap),
+which native-cc checks the object's stores against. Since the Release
 module's part 5 it is the one producer; the options of the other one and
 --producer are refused with a line.
 A method whose bytecodes changed since runs interpreted.
@@ -333,6 +336,8 @@ func runAOT(_ args: [String]) {
             triple = rest[i]
         } else if rest[i] == "--no-lower-verify" {
             options.lowerVerify = false
+        } else if rest[i] == "--store-table" {
+            options.lowerStoreTable = true
         } else if rest[i].hasPrefix("-") {
             fail("unknown option \(rest[i])\n\(usage)")
         } else {

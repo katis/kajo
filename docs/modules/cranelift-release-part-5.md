@@ -534,3 +534,44 @@ tests, `randomProgramsAgreeWithTheirModelUnderTheLowering`), passed in
 197.9 s (`step4/native-plain.txt`); the project, distribution and Linux
 rows tests passed (`step4/project-tests.txt`); `check-tier-test` 228
 checks, ok.
+
+### Step 5: what replaces the nets
+
+- **The store table** (`lower/src/lib.rs`: `LOWER_STORE_TABLE`, 32768;
+  `STORE_FRAME`, `STORE_WORKER`, `STORE_HEAP`; `record_stores`; `kajo aot
+  --store-table`, `AOTOptions.lowerStoreTable`). Every store the lowering
+  builds carries a source location naming its purpose; with the flag the
+  object gets `kajo_native.o.stores`, a row per store range of each
+  compiled function. `scripts/store-check.awk` (its row in
+  `scripts/check-tier.sh` owes `native-cc`) reads it beside `otool -tV`
+  of the object: a store with sp as its base is the machine stack, every
+  other store needs a row, every heap store must be a `stlr`, and
+  `native-cc` adds that the heap stores are as many as the `stlr`s it
+  pairs with an `ldar`. The source locations change no code: the kernel
+  image's object with the table on is the object without it, byte for
+  byte (`cmp`). `native-cc` on this step (`step5/native-cc.txt`, rc 0, 183
+  s): `lowered-subset` for the Mac and iOS `stores=62848 stack=369
+  frame=45654 worker=15933 heap=892 norow=0 plainheap=0`; `lowered`
+  188 829 stores, 1925 heap; `lowered-plain` 182 774, 1901 heap; none
+  without a row. Its broken variant, `LOWER_BROKEN_PLAIN_STORE`, in
+  `theStoreTableNamesEveryStoreAndAPlainHeapStoreFails` (LoweringTests; a
+  row of `linuxRows`: the container has no `otool`): `FAIL heap store not
+  a stlr: kn_R19_0+84: 0000000000005290 str x6, [x1, #0x10]` and
+  `plainheap=8`. What the table cannot see: a load of a word a relocator
+  may write is a relaxed atomic load, the same `ldr` as a plain one; that
+  rests on the lowering's source being read.
+- **The conflict half** (`aLoweredStoreIntoARelocatingObjectTakesTheConflictsSlowPath`,
+  LoweringTests): the relocation tests' step functions hold `kept(0)`
+  RELOCATING after its copy, `setPair:` runs natively on worker 1 and
+  spins until the switch 20 ms later: `x=7 y=8 nativeStoreConflicts=1
+  storesRedone=1`. Its broken variant, `LOWER_BROKEN_NO_CONFLICT` (65536,
+  `AOTOptions.brokenLowerNoConflict`, tests only: the post-store check
+  left out): `x=20 y=@1 nativeStoreConflicts=0` (both stores went to the
+  old body), failing "the store into the old body went unnoticed".
+
+The store table's product code: 81 lines added under `lower/` and
+`Sources/` in this step, comments included, of which 12 are the conflict's
+broken variant: 69 for the table, against the clause's 80 (the probe of
+step 1 was 31 lines with no Swift and no flag). `native-golden` (180 s) and
+`native-kernel-test` (97 s) rc 0 on this step, `check-tier-test` 230
+checks, ok (`step5/`).

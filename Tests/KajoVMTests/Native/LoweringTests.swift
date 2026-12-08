@@ -604,3 +604,136 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
     #expect(helper == interpreted && inline == interpreted && brokenOff == interpreted)
     #expect(broken == interpreted - UInt64(runs), "the broken variant counts \(broken) of \(interpreted)")
 }
+
+/// Part 5 (docs/modules/cranelift-release-part-5.md), the store table: the
+/// lowering names each store's purpose and `scripts/store-check.awk`, the
+/// check `native-cc` runs, finds a row for every store of the object and a
+/// stlr for every heap store. Its broken variant, the inline store as a
+/// plain store, fails the check with a line that names the store.
+@Test(.notOnLinux("LoweringTests.theStoreTableNamesEveryStoreAndAPlainHeapStoreFails"))
+func theStoreTableNamesEveryStoreAndAPlainHeapStoreFails() throws {
+    let src = """
+    class Cell Object 2
+    method Cell put: temps=0
+      push_temp 0
+      store_ivar 1
+      push_self
+      return_top
+    end
+    """
+    let rt = try Runtime(src, background: 1, start: false, native: false)
+    defer { rt.stop(verifyHeap: false) }
+    let library = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
+    var root = URL(fileURLWithPath: #filePath)
+    for _ in 0..<4 { root.deleteLastPathComponent() }
+    let awk = root.appendingPathComponent("scripts/store-check.awk").path
+    func check(_ options: AOTOptions) throws -> [String] {
+        let out = NativeTest.directory.appendingPathComponent("stores-\(getpid())-\(options.brokenLowerPlainStore).o").path
+        defer {
+            try? FileManager.default.removeItem(atPath: out)
+            try? FileManager.default.removeItem(atPath: out + ".stores")
+            try? FileManager.default.removeItem(atPath: out + ".s")
+        }
+        let infos = rt.image.nativeMethodInfos()
+        if case .failure(let e) = AOTLowering.object(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
+                                                    falseOop: rt.image.falseObject.raw, options: options, to: out, library: library) {
+            throw NativeTest.CompileError(description: "\(e)")
+        }
+        let (rc, dis) = NativeTest.run("/usr/bin/otool", ["-tV", out])
+        #expect(rc == 0)
+        try dis.write(toFile: out + ".s", atomically: true, encoding: .utf8)
+        let (arc, lines) = NativeTest.run("/usr/bin/awk", ["-f", awk, out + ".stores", out + ".s"])
+        #expect(arc == 0)
+        return lines.split(separator: "\n").map(String.init)
+    }
+    var o = NativeTest.options
+    o.subset = nil
+    o.lowerStoreTable = true
+    let whole = try check(o)
+    o.brokenLowerPlainStore = true
+    let broken = try check(o)
+    print("store table: \(whole.last ?? "-"); plain-store variant: \(broken.last ?? "-") \(broken.first ?? "-")")
+    #expect(whole.count == 1 && whole[0].hasPrefix("stores=") && whole[0].contains(" norow=0 plainheap=0") && !whole[0].contains(" heap=0 "),
+            "\(whole)")
+    #expect(broken.contains { $0.hasPrefix("FAIL heap store not a stlr: kn_") && $0.contains("\tstr\t") }, "\(broken)")
+    #expect(broken.last?.contains(" plainheap=0") == false, "\(broken)")
+}
+
+/// The relocation tests' program and `setPair:`, which stores 7 and 8 into
+/// its argument with `x:y:` (two `store_ivar`).
+let conflictSrc = relocSrc + """
+method UndefinedObject setPair: temps=0
+  push_temp 0
+  push_int 7
+  push_int 8
+  send x:y: 2
+  pop
+  push_int 0
+  return_top
+end
+"""
+
+/// One `setPair:` on `kept(0)` run natively on worker 1 while the test
+/// holds that object RELOCATING (the relocation tests' step functions, its
+/// copy made), and the switch published 20 ms later. Answers the two slots
+/// after, the lowering's conflicts and the stores the VM redid.
+func storeIvarNativelyDuringRelocating(_ options: AOTOptions = NativeTest.options) throws -> (x: Oop, y: Oop, conflicts: UInt64, redone: UInt64) {
+    let module = try moduleLowered(from: conflictSrc, options: options)
+    let rt = try Runtime(conflictSrc, background: 1, heapBlocks: 2048, start: false, configure: { c in
+        c.nursery.bytes = 1 << 20
+        c.nursery.age = 1
+        c.marking.markerThread = false
+        c.relocation.testSwitches.manualRelocation = true
+    }, native: false, module: module)
+    rt.sparseCycle()
+    let a = rt.kept(0)
+    let p = rt.spawn("setPair:", [a])
+    guard let step = rt.vm.stepBegin(a) else {
+        Issue.record("the CAS failed")
+        rt.stop()
+        return (.none, .none, 0, 0)
+    }
+    rt.vm.stepCopy(step)
+    let vm = rt.vm
+    let done = Flag()
+    let t = TestThread {
+        while vm.liveProcessCount > 0 { _ = vm.runOneSlice(worker: 1) }
+        done.set()
+    }
+    if !options.brokenLowerNoConflict {
+        // Nothing may stop the world while the step holds `a` RELOCATING;
+        // the store spins in the conflict's slow path until the switch.
+        usleep(20_000)
+        #expect(!done.isSet)
+    } else {
+        t.join()
+    }
+    rt.vm.stepSwitch(step)
+    if !options.brokenLowerNoConflict { t.join() }
+    #expect(rt.result(p) == 0)
+    vm.release(p)
+    let r = (rt.image.om.load(a, 0), rt.image.om.load(a, 1), vm.nativeCounters.storeConflicts,
+             vm.mutatorRelocationCounters(1).storesRedone)
+    rt.noFailures()
+    rt.stop()
+    return r
+}
+
+/// Part 5 (docs/modules/cranelift-release-part-5.md), the conflict half of
+/// the lowering's inline store (decision 82: reached by no test): a native
+/// `store_ivar` into an object the relocator holds RELOCATING after its
+/// copy fails its post-store check, waits in the slow path for the switch
+/// and lands in the new body. The broken variant (the check left out)
+/// stores into the old body; the slot reads as before the store.
+@Test func aLoweredStoreIntoARelocatingObjectTakesTheConflictsSlowPath() throws {
+    let whole = try storeIvarNativelyDuringRelocating()
+    print("conflict half: x=\(whole.x) y=\(whole.y) nativeStoreConflicts=\(whole.conflicts) storesRedone=\(whole.redone)")
+    #expect(whole.x == Oop(smallInteger: 7) && whole.y == Oop(smallInteger: 8))
+    #expect(whole.conflicts == 1 && whole.redone == 1, "conflicts \(whole.conflicts) redone \(whole.redone)")
+    var o = NativeTest.options
+    o.brokenLowerNoConflict = true
+    let broken = try storeIvarNativelyDuringRelocating(o)
+    print("conflict half, broken variant (no post-store check): x=\(broken.x) y=\(broken.y) nativeStoreConflicts=\(broken.conflicts) storesRedone=\(broken.redone)")
+    #expect(broken.conflicts == 0)
+    #expect(broken.x != Oop(smallInteger: 7), "the store into the old body went unnoticed: x=\(broken.x)")
+}
