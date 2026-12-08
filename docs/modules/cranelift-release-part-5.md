@@ -16,6 +16,9 @@ A build agent builds it and the main session verifies.
 Below, "step" is a step of this part and "part" a part of the module
 (`docs/modules/cranelift-release.md`).
 
+Built 2026-12-08 ("As built" below) and recorded as decision 85
+(`docs/decisions/85-cranelift-release-part-5.md`).
+
 ## What it is
 
 After this part Kajo has one producer of native code. `kajo aot` lowers
@@ -641,9 +644,10 @@ is read in the gates below. ADR 0015 has a "Built" note; `aot.md`,
   `kajo` of 2f8d8dc and of 52760e5, each built from a `git archive` into
   scratch paths of equal length, disassembled with `otool -tV` and compared
   function by function with addresses, page numbers, call targets and a
-  page offset of 0 masked: 14 functions outside the two differ.
+  page offset of 0 masked: 15 functions outside the two differ (the main
+  session's count from the file; 14 as first written).
   `NativeLayout.constants`' initializer (`W_NFLOATS`, the hash moves),
-  and 13 that the removal of `KajoAOT`'s code reshaped: twelve stdlib
+  and 14 that the removal of `KajoAOT`'s code reshaped: twelve stdlib
   generic specializations and one outlined copy of `NativeMethodInfo` that
   were merged with the generator's copies (`Tm` thunks in one binary,
   whole functions in the other), and the `[Character]` witness accessor.

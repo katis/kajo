@@ -108,7 +108,7 @@ with a line naming `KAJO_NATIVE=NO`. The text above is not rewritten.
 ## Built (the Release module, part 5)
 
 `docs/modules/cranelift-release-part-5.md`, 2026-12-08. The C generator is
-removed (the owner's decision of 2026-12-08, against no clause): `kajo aot`
+removed (the owner's decision of 2026-12-08): `kajo aot`
 lowers every module with the lowering over Cranelift (`lower/`, decisions
 78 to 84), one object file, no C compiler, and refuses `--producer` and the
 C generator's options with a line naming `KAJO_NATIVE=NO`. The engine this

@@ -249,3 +249,13 @@ was slower, so nothing had to be said first.
 2. Does a Swift test run the `kajo` that `dist.sh` builds? Recommended:
    no. It needs a built checkout; `new-check` runs that `kajo` in every
    tier that has the gate.
+
+## The owner's answers
+
+2026-12-08, to question 1 as the main session put it with its two
+choices (keep the lowering linked into the distributed `kajo`, or ship
+the library beside it): "go with recommended". The distributed `kajo`
+keeps the lowering linked in, as built. Question 2 was not put to the
+owner in that message and stays open with its recommendation. Recorded
+with part 5's record (decision 85), because a build agent's unverified
+commits sat on master when the answer came.
