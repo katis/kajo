@@ -439,7 +439,7 @@ send's continuation enters a cold function: `fib` 79 875 945 cold against
 **3. The bounds** (`size/sizes-1.txt`, `bounds.txt`, `bounds-table.txt`;
 `patches/bounds.py`, the switches read from `KAJO_LOWER_X`). The base is
 f68f9a1's lowering (`builds/base-lower`), the levers are built over the
-step 0 commit. One run, 09:00 to 09:18, eight arms, five launches each, one
+step 0 commit. One run, 07:57 to 08:05, eight arms, five launches each, one
 kernel a launch, 1 worker, the order rotated, every launch printed, each
 kernel one checksum in every launch of every arm. The control arm (the
 base's modules again) read 0.978 to 1.019: **s = 0.022**. `Kx` is the
@@ -577,7 +577,7 @@ part). "Near" needs 1.35, "stands" 1.15.
 ### Step 4: the Mac bar and the devices
 
 **The Mac** (`~/kajo-scratch/cranelift-size/bar/mac-bar.txt`,
-`mac-bar-table.txt`; 09:24 to 09:44 on the step 3 commit f61c73d's build):
+`mac-bar-table.txt`; 08:07 to 08:21 on the step 3 commit f61c73d's build):
 seven arms, five launches each, one kernel a launch, 1 worker, the order
 rotated, every kernel one checksum in every launch of every arm. I
 interpreted, P the C product, Kb f68f9a1's lowering product (the base), Kb2
@@ -643,7 +643,7 @@ Ka against Kb per kernel: the iPhone 0.981 (`st:closures`) to 1.020
 (`arith`), cycles 0.986 to 1.014; the iPad 0.996 to 1.007, cycles 0.997 to
 1.007. `walk` against I: the iPhone 1.080 (Kb 1.097, P 1.081), the iPad
 0.933; on the iPad every `walk` launch of every arm sat in one mode this
-block (12.50 to 12.90 billion cycles for the native arms, 2.49 GHz in every
+block (12.50 to 13.07 billion cycles for the native arms, 2.49 GHz in every
 launch), so the two modes part 3 saw did not show. The lever passes the
 speed clauses on both devices; open question 1 does not arise.
 
