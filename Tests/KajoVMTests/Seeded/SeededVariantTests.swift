@@ -331,6 +331,13 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     .stopReleasedAsParked: [2, 3, 4], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
     .youngDeletionBarrier: [1, 2, 3], .hazardRule: [55, 56, 57],
     .secondHandshake: [1, 2, 3], .handshakeStackScan: [1, 2, 3],
+    // The native tier's core, part 2 (docs/modules/native-tier-core.md,
+    // "Part 2 as built"; hits of 200: publishWithoutRecheck 200,
+    // publishLineBeforeUnit 13, first at seed 10). publishOutsideParticipation
+    // is not found in 1...2000 and has no row: its fault needs the whole
+    // forwarding stop to run between one publication's hash and its line
+    // store; LateBindingTests forces that order with a hook.
+    .publishWithoutRecheck: [1, 2, 3], .publishLineBeforeUnit: [8, 9, 10],
 ]
 
 @Suite struct SeededVariantTests {
