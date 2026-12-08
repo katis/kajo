@@ -63,26 +63,43 @@ for k in prelude lib arith fib sends alloc ivars walk storeheavy closures floats
   cp Tests/KajoVMTests/Fixtures/kernels/$k.kasm $dst/kasm/
 done
 # AOT 1, part 5 (docs/modules/aot.md): KAJO_SHELL_AOT=1 in the build's
-# environment compiles each bundled image's native module beside it
+# environment makes each bundled image's native module beside it
 # (<image>.native.dylib, and kasm/<kernel>.kasm.native.dylib for the golden
 # kernels), which the shells bind with the launch argument native=1. The
-# default build is unchanged. iOS: Xcode's clang for the device, each dylib
-# signed with the build's identity (a dylib dlopen'ed from the bundle must
-# be signed by the app's team).
+# default build is unchanged. Since the Release module's part 4
+# (docs/modules/cranelift-release-part-4.md) the module is the lowering's
+# (kajo aot --producer cranelift; the library built by
+# scripts/lower-build.sh, which kajo finds under .build/lower/release),
+# one object for the platform being built (the Mac, an iOS device or the
+# simulator, from Xcode's triple variables), made into the dylib by the
+# linker alone. While the C generator exists the same switch also makes
+# its module as <image>.c.native.dylib, which native=c binds, so one bundle
+# holds both arms. iOS: each dylib signed with the build's identity (a
+# dylib dlopen'ed from the bundle must be signed by the app's team).
 if [[ ${KAJO_SHELL_AOT:-} == 1 ]]; then
+  $clean $root/scripts/lower-build.sh host > $dst/../lower-build.log 2>&1 || { cat $dst/../lower-build.log; exit 1; }
+  rm -f $dst/../lower-build.log
   gen=$scratch/aot
   rm -rf $gen
   mkdir -p $gen
+  if [[ $platform == mac ]]; then
+    sdk=macosx triple=arm64-apple-${LLVM_TARGET_TRIPLE_OS_VERSION:-macos15.0}
+  else
+    sdk=${PLATFORM_NAME:-iphoneos} triple=arm64-apple-${LLVM_TARGET_TRIPLE_OS_VERSION:-ios18.0}${LLVM_TARGET_TRIPLE_SUFFIX:-}
+  fi
+  link=(xcrun --sdk $sdk clang -target $triple -dynamiclib)
+  sign() { if [[ $platform != mac && -n ${EXPANDED_CODE_SIGN_IDENTITY:-} ]]; then /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" $1; fi }
   native() {  # native <name> <output dylib> <kajo aot inputs...>
     local name=$1 lib=$2; shift 2
-    $kajo aot "$@" -o $gen/$name > /dev/null
-    if [[ $platform == mac ]]; then
-      (cd $gen/$name && ls kajo_native_*.c | xargs -P 8 -I{} $clean clang -O2 -fPIC -c {} -o {}.o && $clean clang -dynamiclib -o $lib *.o)
-    else
-      (cd $gen/$name && ls kajo_native_*.c | xargs -P 8 -I{} xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -O2 -fPIC -c {} -o {}.o \
-        && xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -dynamiclib -install_name @rpath/$(basename $lib) -o $lib *.o)
-      if [[ -n ${EXPANDED_CODE_SIGN_IDENTITY:-} ]]; then /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" $lib; fi
-    fi
+    $kajo aot --producer cranelift --target $triple "$@" -o $gen/$name > /dev/null
+    $link -install_name @rpath/$(basename $lib) -o $lib $gen/$name/kajo_native.o
+    sign $lib
+    # The C generator's module of the same inputs (native=c), until part 5.
+    local c=${lib%.native.dylib}.c.native.dylib
+    $kajo aot "$@" -o $gen/$name-c > /dev/null
+    (cd $gen/$name-c && ls kajo_native_*.c | xargs -P 8 -I{} xcrun --sdk $sdk clang -target $triple -O2 -fPIC -c {} -o {}.o \
+      && $link -install_name @rpath/$(basename $c) -o $c *.o)
+    sign $c
   }
   for img in $dst/*.img; do native $(basename $img .img) $img.native.dylib $img; done
   for k in arith fib sends alloc ivars walk storeheavy closures floats; do

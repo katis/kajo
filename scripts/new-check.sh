@@ -22,7 +22,11 @@
 # one source touched). The scratch project and its DerivedData are removed.
 # Since the native-by-default follow-up the plain Release builds carry the
 # image's native module (the project's default) and each Release product is
-# built again with KAJO_NATIVE=NO, the module's negative control.
+# built again with KAJO_NATIVE=NO, the module's negative control. Since the
+# Release module's part 4 the module is the lowering's: each Release binary
+# names its platform (vtool), the phase writes no C and the script names no
+# clang, the checkout's kajo exports the lowering's two entries, and a copy
+# of the checkout (as the Kajo app copies it) still lowers.
 #
 #   scripts/new-check.sh [outdir]      (DD overrides the DerivedData root)
 #   KAJO_CHECKOUT=<dir> scripts/new-check.sh [outdir]
@@ -149,6 +153,7 @@ build Sample-macOS Debug macos-debug-touched
 # at launch with its reason, and the app runs interpreted; a changed image
 # builds a new library and the earlier ones go (one library per platform).
 section() { otool -l $1 2>/dev/null | grep -c "sectname __kajo_native" }
+platform() { print "platform=$(vtool -show-build $1 2>/dev/null | awk '/platform/ {print $2; exit}')" }
 launch() { # <binary> <out>: run the app until it prints its native line (bounded)
   ( gtimeout 30 $1 > $2 2>&1 & ); local i=0
   while (( i < 280 )) && ! grep -q '^native=' $2 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
@@ -177,9 +182,21 @@ mac=$DD/Build/Products/Release/Sample.app/Contents
 check macos-release $mac/MacOS/Sample $mac/Info.plist $mac/Resources/kajo/app.img release
 onbytes=$(stat -f %z $macbin)
 nl=$(launch $macbin $out/launch-native.txt)
-print "macos-release: native_section=$(section $macbin) app_bytes=$(du -sk $DD/Build/Products/Release/Sample.app | cut -f1)KiB generated_in_build=$(generated macos-release) $nl"
-[[ $(section $macbin) == 1 ]] || { print "macos-release: FAILED a plain Release binary has no module section"; fail=1; }
+print "macos-release: native_section=$(section $macbin) $(platform $macbin) app_bytes=$(du -sk $DD/Build/Products/Release/Sample.app | cut -f1)KiB generated_in_build=$(generated macos-release) $nl"
+[[ $(section $macbin) == 1 && $(platform $macbin) == platform=MACOS ]] || { print "macos-release: FAILED a plain Release binary has no module section or is not for macOS"; fail=1; }
 bound macos-release $nl
+# The Release module's part 4: the phase lowers with the checkout's kajo,
+# which has the lowering linked in; no C compiler runs and no C file is
+# written (the script names neither), and a checkout copied as the Kajo app
+# copies it to Application Support still lowers.
+cfiles=$(find $proj/.build/kajo -name '*.c' | wc -l | tr -d ' ')
+inscript=$(grep -c -e clang -e '\.c\b' $proj/scripts/build-native.sh)
+entries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(abi|object)$')
+rm -rf $work/support && mkdir -p $work/support && ditto $ck $work/support/copied
+copied=$(env -u KAJO_LOWER_LIB $work/support/copied/Prebuilt/bin/kajo aot --producer cranelift $proj/.build/kajo/app-release.img -o $work/support/lowered 2>&1 | grep -o 'lowering=[a-z]*')
+print "macos-release: c_files=$cfiles clang_or_c_in_script=$inscript kajo_lowering_entries=$entries copied_checkout_${copied:-lowering=none}"
+[[ $cfiles == 0 && $inscript == 0 && $entries == 2 && $copied == lowering=linked ]] \
+  || { print "macos-release: FAILED the phase is not the lowering's alone, or the checkout's kajo does not have it linked in"; fail=1; }
 build Sample-macOS Release macos-release-again
 again=$(generated macos-release-again)
 print "macos-release-again: generated_in_build=$again"
@@ -197,12 +214,21 @@ print "macos-release-truncated: generated_in_build=$(generated macos-release-tru
 [[ $(generated macos-release-truncated) == 1 && $nl == native=bound* ]] \
   || { print "macos-release-truncated: FAILED a truncated library was not rebuilt"; fail=1; }
 # A stale library: the same module with another layout hash, stamped as
-# whole, as a library left by an earlier Kajo would be.
-rm -rf $work/stale && mkdir -p $work/stale
-$ck/Prebuilt/bin/kajo aot $proj/.build/kajo/app-release.img -o $work/stale/c > /dev/null
-sed -i '' 's/FORMAT_VERSION, LAYOUT_HASH0, LAYOUT_HASH1/FORMAT_VERSION, LAYOUT_HASH0 ^ 1, LAYOUT_HASH1/' $work/stale/c/kajo_native_tables.c
-(cd $work/stale/c && for f in kajo_native_*.c; do xcrun clang -O2 -target arm64-apple-macos15.0 -c $f -o $f.o || exit 1; done && libtool -static -o $nlib *.o) \
-  && shasum -a 256 $nlib | cut -d' ' -f1 > $ndir/stamp
+# whole, as a library left by an earlier Kajo would be. Since the Release
+# module's part 4 (docs/modules/cranelift-release-part-4.md) the lowering
+# writes no C: the lowest bit of the descriptor's first layout-hash word
+# (16 bytes after the module's magic, KAJONATV, which the archive holds
+# once) is flipped in the library itself.
+python3 -I - $nlib <<'EOF'
+import sys
+p = sys.argv[1]
+d = bytearray(open(p, "rb").read())
+n = d.count(b"KAJONATV")
+if n != 1: sys.exit(f"new-check: the magic occurs {n} times in {p}")
+d[d.index(b"KAJONATV") + 16] ^= 1
+open(p, "wb").write(d)
+EOF
+[[ $? == 0 ]] && shasum -a 256 $nlib | cut -d' ' -f1 > $ndir/stamp
 build Sample-macOS Release macos-release-stale
 nl=$(launch $macbin $out/launch-stale.txt)
 print "macos-release-stale: $nl"
@@ -226,8 +252,8 @@ build Sample-iOS Release ios-release -destination generic/platform=iOS CODE_SIGN
 ios=$DD/Build/Products/Release-iphoneos/Sample.app
 check ios-release $ios/Sample $ios/Info.plist $ios/kajo/app.img release
 ionbytes=$(stat -f %z $ios/Sample)
-print "ios-release: native_section=$(section $ios/Sample) app_bytes=$(du -sk $ios | cut -f1)KiB generated_in_build=$(generated ios-release)"
-[[ $(section $ios/Sample) == 1 ]] || { print "ios-release: FAILED no module section"; fail=1; }
+print "ios-release: native_section=$(section $ios/Sample) $(platform $ios/Sample) app_bytes=$(du -sk $ios | cut -f1)KiB generated_in_build=$(generated ios-release)"
+[[ $(section $ios/Sample) == 1 && $(platform $ios/Sample) == platform=IOS ]] || { print "ios-release: FAILED no module section, or not for an iOS device"; fail=1; }
 build Sample-iOS Release ios-release-off -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO KAJO_NATIVE=NO
 check ios-release-off $ios/Sample $ios/Info.plist $ios/kajo/app.img release
 print "ios-release-off: native_section=$(section $ios/Sample) binary_bytes=$(stat -f %z $ios/Sample) on_bytes=$ionbytes no_files=$(nofiles iphoneos) app_bytes=$(du -sk $ios | cut -f1)KiB"
@@ -235,8 +261,8 @@ print "ios-release-off: native_section=$(section $ios/Sample) binary_bytes=$(sta
 build Sample-iOS Release ios-simulator-release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 sim=$DD/Build/Products/Release-iphonesimulator/Sample.app
 snbytes=$(stat -f %z $sim/Sample)
-print "ios-simulator-release: native_section=$(section $sim/Sample) platform=$(vtool -show-build $sim/Sample 2>/dev/null | awk '/platform/ {print $2; exit}') binary_bytes=$snbytes generated_in_build=$(generated ios-simulator-release)"
-[[ $(section $sim/Sample) == 1 ]] || { print "ios-simulator-release: FAILED no module section"; fail=1; }
+print "ios-simulator-release: native_section=$(section $sim/Sample) $(platform $sim/Sample) binary_bytes=$snbytes generated_in_build=$(generated ios-simulator-release)"
+[[ $(section $sim/Sample) == 1 && $(platform $sim/Sample) == platform=IOSSIMULATOR ]] || { print "ios-simulator-release: FAILED no module section, or not for the simulator"; fail=1; }
 build Sample-iOS Release ios-simulator-release-off -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO KAJO_NATIVE=NO
 print "ios-simulator-release-off: native_section=$(section $sim/Sample) binary_bytes=$(stat -f %z $sim/Sample) on_bytes=$snbytes no_files=$(nofiles iphonesimulator)"
 [[ $(section $sim/Sample) == 0 && $(nofiles iphonesimulator) == 1 ]] || { print "ios-simulator-release-off: FAILED a KAJO_NATIVE=NO build has the section or a library"; fail=1; }

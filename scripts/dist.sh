@@ -9,7 +9,12 @@
 # Steps of a dmg build, each timed in <out>/dist.log:
 #   1. the checkout: `git archive` of the commit (no .git, no experiments/,
 #      no references/, no fuzz seeds) as Kajo-<version>/
-#   2. Prebuilt/bin/kajo: `swift build -c release` of the checkout's CLI
+#   2. Prebuilt/bin/kajo: `swift build -c release` of the checkout's CLI,
+#      with the lowering (lower/, the checkout's own crate, built by its
+#      scripts/lower-build.sh) linked in, so that `kajo aot --producer
+#      cranelift` needs no library beside it (the Release module's part 4,
+#      docs/modules/cranelift-release-part-4.md: a hardened kajo signed ad
+#      hoc cannot load a library of another signature)
 #   3. Prebuilt/*.xcframework: one static framework per module a generated
 #      app links (KajoVM, KajoApp, KajoAppDevelopment, KajoDev), macOS arm64,
 #      iOS arm64 and (since the simulator-slices follow-up,
@@ -33,7 +38,8 @@
 #      line otherwise. The script never reads a secret itself.
 #   8. checks: codesign --verify, codesign -dvvv, spctl on the app and the
 #      dmg as built and on a quarantined copy, the bundled kajo running the
-#      kernel's tests, and the size of every part
+#      kernel's tests, the bundled kajo and the checkout's kajo copied as the
+#      app copies it lowering the kernel image, and the size of every part
 #
 # KAJO_DIST_OUT is the output directory (default .build/dist/<version>);
 # KAJO_DIST_WORKTREE=1 exports the working tree, dirty or not, instead of
@@ -64,13 +70,23 @@ export_tree() {
   fi
 }
 
-# The Release CLI of checkout $1 into $1/Prebuilt/bin/kajo.
+# The Release CLI of checkout $1 into $1/Prebuilt/bin/kajo, the lowering's
+# static library (the checkout's lower/, through its scripts/lower-build.sh,
+# the one place cargo is called) linked in whole; its two entries are kept
+# and exported (-u), and the copy is checked for them.
 build_cli() {
   local ck=$1 work=$2
   mkdir -p $ck/Prebuilt/bin
-  gtimeout 3600 swift build -c release --package-path $ck --scratch-path $work/cli --product kajo > $work/cli.log 2>&1 \
+  KAJO_LOWER_TARGET_DIR=$work/lower gtimeout 3600 $ck/scripts/lower-build.sh host > $work/lower-build.log 2>&1 \
+    || { tail -20 $work/lower-build.log; return 1; }
+  local lowering=$work/lower/release/libkajo_lower.a
+  [[ -f $lowering ]] || { print "no $lowering"; return 1; }
+  local link=(-Xlinker -force_load -Xlinker $lowering -Xlinker -u -Xlinker _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object)
+  gtimeout 3600 swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link > $work/cli.log 2>&1 \
     || { tail -20 $work/cli.log; return 1; }
-  cp $(swift build -c release --package-path $ck --scratch-path $work/cli --product kajo --show-bin-path)/kajo $ck/Prebuilt/bin/kajo
+  cp $(swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link --show-bin-path)/kajo $ck/Prebuilt/bin/kajo
+  [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(abi|object)$') == 2 ]] \
+    || { print "Prebuilt/bin/kajo does not export the lowering's two entries"; return 1; }
 }
 
 # The frameworks of checkout $1 into $1/Prebuilt, and its manifest.
@@ -240,8 +256,9 @@ done_step app
 step sign
 # Inside out: every Mach-O and framework bundle first, the app last. The
 # hardened runtime on every executable; no entitlement is needed (no JIT, no
-# unsigned memory, no library validation exception: the app loads nothing
-# but its own code; serving needs none outside the App Sandbox).
+# unsigned memory, no library validation exception: the app and kajo load
+# nothing but their own code, the lowering being linked into kajo; serving
+# needs none outside the App Sandbox).
 ts=(--timestamp=none)
 [[ $distribution == 1 ]] && ts=(--timestamp)
 sign() { gtimeout 120 codesign --force --sign "$identity" $ts "$@" >> $work/sign.log 2>&1 || { tail -5 $work/sign.log; die "codesign $*"; } }
@@ -342,6 +359,14 @@ gtimeout 600 $k build-image -o $work/kernel.img $app/Contents/Resources/Kajo-$ve
   && gtimeout 900 $k test $work/kernel.img > $work/kajo-test-events.ndjson 2>> $out/kajo-test.txt
 rc=$?
 log "bundled kajo test: exit=$rc $(tail -1 $out/kajo-test.txt)"
+# The Release module's part 4: the bundled kajo lowers (the lowering linked
+# into it), and so does the checkout's kajo copied as the app copies it to
+# Application Support (here a scratch support directory).
+gtimeout 300 $k aot --producer cranelift --target arm64-apple-ios18.0 $work/kernel.img -o $work/lowered-helpers > $out/kajo-lower.txt 2>&1
+log "bundled kajo lowers: exit=$? $(grep -o 'methods=[0-9]* .*declined=[0-9]*\|lowering=.*' $out/kajo-lower.txt | tr '\n' ' ')"
+rm -rf $work/support && mkdir -p $work/support && ditto $app/Contents/Resources/Kajo-$version $work/support/$version
+gtimeout 300 $work/support/$version/Prebuilt/bin/kajo aot --producer cranelift $work/kernel.img -o $work/lowered-support >> $out/kajo-lower.txt 2>&1
+log "the copied checkout's kajo lowers: exit=$? $(tail -1 $out/kajo-lower.txt | grep -o 'lowering=.*')"
 # Sizes.
 {
   print "part bytes"

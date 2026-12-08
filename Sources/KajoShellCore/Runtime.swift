@@ -24,10 +24,17 @@ import KajoVM
 /// builds when the shell is built with KAJO_SHELL_AOT=1) is handed to the
 /// VM through the host surface (`Headless.Options.native`). Without the
 /// argument, or without the file, the image runs interpreted; a module
-/// that does not load is printed and the image runs interpreted.
+/// that does not load is printed and the image runs interpreted. Since the
+/// Release module's part 4 that module is the lowering's, and `native=c`
+/// binds the C generator's (`<image>.c.native.dylib`), built by the same
+/// switch while the C generator exists, so one bundle holds both arms.
 func shellNativeModule(for imagePath: String) -> NativeModule? {
-    guard LaunchOptions()["native"] == "1" else { return nil }
-    let path = imagePath + ".native.dylib"
+    let path: String
+    switch LaunchOptions()["native"] {
+    case "1": path = imagePath + ".native.dylib"
+    case "c": path = imagePath + ".c.native.dylib"
+    default: return nil
+    }
     guard FileManager.default.fileExists(atPath: path) else {
         print("native=refused no \((path as NSString).lastPathComponent)")
         return nil

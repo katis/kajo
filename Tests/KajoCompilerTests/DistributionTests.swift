@@ -152,6 +152,31 @@ import KajoVM
         #expect(CommandLineTool.install(cli: d + "/none", into: bin) == .failed("no kajo in the app at \(d)/none"))
     }
 
+    /// The Release module's part 4 (docs/modules/cranelift-release-part-4.md):
+    /// the distributed `kajo` has the lowering linked in, so a generated
+    /// project's native phase needs nothing beside it, in the app's Helpers
+    /// or in the checkout copied to Application Support. The linked binary
+    /// is made by scripts/dist.sh alone (a build of its own, not the
+    /// package's); this reads the script for the link and its check, and
+    /// the copy for the executable kept whole. That the copied checkout's
+    /// `kajo` lowers is new-check's `copied_checkout_lowering=linked` and
+    /// dist.sh's own check.
+    @Test func theDistributedKajoHasTheLoweringLinkedInAndTheCopyKeepsIt() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let dist = try String(contentsOf: root.appendingPathComponent("scripts/dist.sh"), encoding: .utf8)
+        #expect(dist.contains("$ck/scripts/lower-build.sh host"), "the checkout's own crate, through the one place cargo is called")
+        #expect(dist.contains("-Xlinker -force_load -Xlinker $lowering -Xlinker -u -Xlinker _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object"))
+        #expect(dist.contains("grep -cE ' _kajo_lower_(abi|object)$') == 2"))
+        #expect(!dist.contains("libkajo_lower.dylib"), "no library ships beside kajo")
+        let d = scratchDirectory("lowering-copy")
+        defer { try? fm.removeItem(atPath: d) }
+        try fakeCheckout(d + "/bundle/Kajo-0.3")
+        guard case .copied = CheckoutInstaller.install(from: d + "/bundle/Kajo-0.3", to: d + "/support/0.3") else { Issue.record("not copied"); return }
+        let copied = d + "/support/0.3/Prebuilt/bin/kajo"
+        #expect(fm.contents(atPath: copied) == fm.contents(atPath: d + "/bundle/Kajo-0.3/Prebuilt/bin/kajo"))
+        #expect(fm.isExecutableFile(atPath: copied))
+    }
+
     @Test func newAppMakesTheProjectOverTheCheckoutOrSaysWhy() throws {
         let d = scratchDirectory("newapp")
         defer { try? fm.removeItem(atPath: d) }
