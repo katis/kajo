@@ -41,6 +41,10 @@ enum NativeTest {
     /// random programs under a broken variant of the lowering's store).
     @TaskLocal static var optionsOverride: AOTOptions?
 
+    /// The native tier's core, part 2: the random programs' runtimes bind
+    /// three units late (`randomProgramsAgreeWithTheirModelBoundLate`).
+    @TaskLocal static var lateBinding = false
+
     /// The lowering's library: this checkout's `.build/lower/release/`
     /// (scripts/lower-build.sh puts it there), or what `AOTLowering` finds.
     static let lowerLibrary: String? = {

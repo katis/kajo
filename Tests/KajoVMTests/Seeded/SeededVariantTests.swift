@@ -14,6 +14,10 @@ enum SeededVariant: String, CaseIterable, Sendable {
     case stopReleasedAsParked, publishBeforeClearing, internNoSecondLookup, youngDeletionBarrier, hazardRule, enterZero
     // docs/modules/seeded-points.md, part 5: on the taken VM words
     case secondHandshake, handshakeStackScan
+    // The native tier's core, part 2 (docs/modules/native-tier-core.md):
+    // the publication's broken variants, the publisher on one thread and a
+    // forwarding stop (or two empty stops) on another
+    case publishWithoutRecheck, publishOutsideParticipation, publishLineBeforeUnit
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -198,6 +202,37 @@ enum SeededVariant: String, CaseIterable, Sendable {
                 _ = rt.vm.runOneSlice(worker: 2)
                 if rt.vm.result(of: thief) != int(42) { r.failures.append("thief answered \(rt.vm.result(of: thief))") }
             }
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .publishWithoutRecheck, .publishOutsideParticipation, .publishLineBeforeUnit:
+            // LateBindingTests' broken variants without their hooks: the
+            // ring's methods in three units bound late, one thread publishes
+            // every request while another forwards f1: to f4: (or, for the
+            // unit's order, stops the world twice); then a stop, whose
+            // verifier is the check.
+            let rt = try unitRuntime(late: true, thread: false, start: false) { s in
+                switch self {
+                case .publishWithoutRecheck: s.publishWithoutRecheck = broken
+                case .publishOutsideParticipation: s.publishOutsideParticipation = broken
+                default: s.publishLineBeforeUnit = broken
+                }
+            }
+            let a = rt.method("f1:"), b = rt.method("f4:")
+            let publisher = toySpawn { while rt.vm.publishNativeNext() != .none {} }
+            let other = toySpawn {
+                if self == .publishLineBeforeUnit {
+                    rt.vm.withWorldStopped {}
+                    rt.vm.withWorldStopped {}
+                } else {
+                    _ = rt.vm.forwardMethods([a], to: [b])
+                }
+            }
+            publisher.join()
+            other.join()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["published"] = rt.counter(.nativeGroupsPublished)
+            r.numbers["dropped"] = rt.counter(.nativeRequestsDropped)
             seededStop(rt, verifyHeap: f == 0, &r)
         case .handshakeStackScan:
             // YoungCollectionTests.withoutTheHandshakeStackScanTheValueIsLost:

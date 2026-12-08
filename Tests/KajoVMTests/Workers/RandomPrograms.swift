@@ -511,6 +511,12 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                // symbol-table verifier at every stop that
                                // follows inserts.
                                c.verifySymbols = true
+                               // The native tier's core, part 2: late binding,
+                               // the publisher thread with no pause between two.
+                               if native && NativeTest.lateBinding {
+                                   c.nativeBindLate = true
+                                   c.nativePublishIntervalUs = 0
+                               }
                                // Programs allocate tens of KiB: 512 KiB
                                // nurseries keep the promotion reserve (and
                                // with it each full collection's block walk)
@@ -579,7 +585,13 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                    _ = img.om.allocate(img.context, classIndex: WellKnown.array, slots: 62,
                                                        fill: img.nilObject, extraRoots: [])
                                }
-                           }, native: native)
+                           }, native: native && !NativeTest.lateBinding,
+                           units: native && NativeTest.lateBinding ? { img in
+                               // The native tier's core, part 2: three units,
+                               // every group bound late by the publisher
+                               // thread while the program runs.
+                               try NativeTest.units(for: img, units: 3)
+                           } : nil)
     }
 }
 
@@ -680,7 +692,7 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? randomScavengesNative : randomScavenges
+    let tally = native ? (NativeTest.lateBinding ? randomScavengesLate : randomScavengesNative) : randomScavenges
     let root = rt.spawn("root")
     if config == .offloadCollection {
         // The shell's part: main turns until everything has terminated.
@@ -712,11 +724,23 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         // a subset (AOT 2, KAJO_AOT_OPTIONS) the rest run interpreted beside
         // them and are unbound by no match, never refused.
         let r = rt.vm.nativeReport
-        let all = NativeTest.options.subset == nil ? r?.bound == r?.methods : (r?.bound ?? 0) + (r?.unboundNoMatch ?? 0) == r?.methods
-        #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
         let n = rt.vm.nativeCounters
-        #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
-        randomNative.add(config, n)
+        if NativeTest.lateBinding {
+            // Late: every match a request, the program may end before the
+            // publisher has bound any (counted over the seeds instead); no
+            // publication took a stop and the verifier saw nothing.
+            let all = (r?.requests ?? 0) + (r?.unboundNoMatch ?? 0) == r?.methods
+            #expect(r?.refused == nil && all && (r?.requests ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
+            let v = rt.vm.counters
+            #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0, "seed \(p.seed) \(config)")
+            randomLate.add(config, published: v[.nativeGroupsPublished], whileRunning: v[.nativePublishedWhileRunning],
+                           cross: rt.vm.nativeCrossUnitReturns)
+        } else {
+            let all = NativeTest.options.subset == nil ? r?.bound == r?.methods : (r?.bound ?? 0) + (r?.unboundNoMatch ?? 0) == r?.methods
+            #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
+            #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
+        }
+        (NativeTest.lateBinding ? randomLateNative : randomNative).add(config, n)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
     // while a verifier saw a missed object).
@@ -864,13 +888,13 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
 }
 
 func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeTally, scavenges randomScavengesNative: ScavengeTally,
-                          label: String) throws {
+                          label: String, seeds: Int? = nil) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
     // Each seed's image is lowered and linked: the soak's thousand
     // seeds stay the interpreter's, the native engine runs at most a hundred
     // per configuration (KAJO_NATIVE_SEEDS overrides).
-    let n = Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? min(randomSeedCount(config), 100)
+    let n = seeds ?? Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? min(randomSeedCount(config), 100)
     _ = randomNative.take(config)
     let before = randomScavengesNative.take(config)
     if config == .slowedMarker { print("stall-diag random slowedMarker start \(label)=true value=\(before) at=\(now() / 1_000_000)") }
@@ -893,6 +917,47 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     print("random programs \(config) \(label): \(n) seeds from \(randomSeedBase), failing \(failed), \(c.named.map { "\($0.name)=\($0.value)" }.joined(separator: " "))")
     #expect(c.nativeSends > 0 && c.nativeReturns > 0)
     #expect(failed.isEmpty, "failing seeds: \(failed)")
+}
+
+/// The native tier's core, part 2 (docs/modules/native-tier-core.md): what
+/// late binding did over a configuration's seeds.
+final class LateTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var c: [String: (UInt64, UInt64, UInt64)] = [:]
+    func add(_ k: RandomConfig, published: UInt64, whileRunning: UInt64, cross: UInt64) {
+        lock.lock()
+        let o = c[k.rawValue] ?? (0, 0, 0)
+        c[k.rawValue] = (o.0 + published, o.1 + whileRunning, o.2 + cross)
+        lock.unlock()
+    }
+    func take(_ k: RandomConfig) -> (published: UInt64, whileRunning: UInt64, cross: UInt64) {
+        lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }
+        let v = c[k.rawValue] ?? (0, 0, 0)
+        return (v.0, v.1, v.2)
+    }
+}
+let randomLate = LateTally()
+let randomLateNative = NativeTally()
+let randomScavengesLate = ScavengeTally()
+
+/// The native tier's core, part 2: the same programs with each image's
+/// methods in three units whose groups the publisher thread binds one at a
+/// time while the program runs, in the stress configurations: every answer
+/// is the model's, groups were published while workers ran, returns
+/// crossed units, no publication took a stop, the native verifier at
+/// every stop saw nothing. Thirty seeds a configuration
+/// (`KAJO_NATIVE_SEEDS` overrides).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelBoundLate(_ config: RandomConfig) throws {
+    _ = randomLate.take(config)
+    try NativeTest.$lateBinding.withValue(true) {
+        try nativeRandomPrograms(config, counters: randomLateNative, scavenges: randomScavengesLate, label: "late",
+                                 seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 30)
+    }
+    let t = randomLate.take(config)
+    print("random programs \(config) late: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross)")
+    #expect(t.published > 0 && t.whileRunning > 0 && t.cross > 0)
 }
 
 /// The generator is deterministic.

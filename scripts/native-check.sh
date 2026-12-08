@@ -12,6 +12,14 @@
 #                                        bound, every method bound, none
 #                                        declined; the tools' tests with the
 #                                        development image bound
+#   scripts/native-check.sh late         the native tier's core, part 2: the
+#                                        golden kernels in three units bound
+#                                        late (published one group at a time
+#                                        while the program runs) end with the
+#                                        checksum and the send count of the
+#                                        same units bound at start, at 1 and
+#                                        8 workers; and the kernel's and the
+#                                        tools' tests pass bound late
 #   scripts/native-check.sh cc           the kernel image's object for macOS
 #                                        arm64 and iOS arm64: linked, the
 #                                        descriptor exported, the section kept
@@ -43,7 +51,7 @@
 # failure.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-what=${1:?golden|kernel-test|cc}
+what=${1:?golden|kernel-test|late|cc}
 swift build -c release --product kajo >/dev/null || exit 2
 kajo=$(swift build -c release --product kajo --show-bin-path)/kajo
 scripts/lower-build.sh || exit 2
@@ -62,6 +70,37 @@ module() {
   clang -shared -o $d/m.dylib $d/kajo_native.o
 }
 field() { print -- "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1 }
+# The native tier's core, part 2: units <dir> <inputs...>: lower into three
+# units, every return counting the ones that cross units, and link
+# <dir>/u0.dylib to u2.dylib; `unitargs` the --native arguments in order.
+units() {
+  local d=$1; shift
+  $kajo aot $aotflags --units 3 --count-unit-returns "$@" -o $d > $d.gen.txt || return 1
+  clang -shared -o $d/u0.dylib $d/kajo_native.o && clang -shared -o $d/u1.dylib $d/kajo_native.1.o \
+    && clang -shared -o $d/u2.dylib $d/kajo_native.2.o || return 1
+  unitargs=(--native $d/u0.dylib --native $d/u1.dylib --native $d/u2.dylib)
+}
+# late_check <name> <want> <run args...>: bound at start and bound late at 1
+# and 8 workers; the checksum, the sends equal, every request published, no
+# publication took a stop, a return crossed units, the native verifier silent.
+late_check() {
+  local name=$1 want=$2; shift 2
+  local ok=1 msg= line=
+  for w in 1 8; do
+    local a=$($kajo run "$@" --workers $w $unitargs)
+    local b=$($kajo run "$@" --workers $w $unitargs --bind-late)
+    if [[ $(field $a checksum) != $want || $(field $b checksum) != $want || $(field $a sends) != $(field $b sends) ]]; then
+      ok=0 msg="$msg at $w workers checksum $(field $b checksum) against $(field $a checksum), sends $(field $b sends) against $(field $a sends);"
+    fi
+    if [[ $(field $b nativeGroupsPublished) != $(field $b nativeRequests) || $(field $b nativeRequests) == 0 \
+          || $(field $b nativePublicationStops) != 0 || $(field $b nativeVerifierFailures) != 0 || $(field $a nativeCrossUnitReturns) == 0 ]]; then
+      ok=0 msg="$msg at $w workers published $(field $b nativeGroupsPublished) of $(field $b nativeRequests), stops $(field $b nativePublicationStops), verifier $(field $b nativeVerifierFailures), crossings at start $(field $a nativeCrossUnitReturns);"
+    fi
+    line="$line ${w}w: late ms $(field $b ms) published $(field $b nativeGroupsPublished) while running $(field $b nativePublishedWhileRunning) crossings $(field $b nativeCrossUnitReturns)"
+  done
+  if (( ok )); then printf '%-10s ok   %s  sends as bound at start;%s\n' $name $want "$line"
+  else printf '%-10s FAIL%s\n' $name "$msg"; fail=1; fi
+}
 fixture=${KAJO_NATIVE_SENDS:-$PWD/scripts/native-sends.txt}
 # fixture_check <config> <kernel> <native sends>: fx=1 and fxline empty when
 # the fixture's line agrees; fx=0 and fxline the failure otherwise.
@@ -162,6 +201,29 @@ kernel-test)
       print "$img ok: every test passed, $bound of $n methods bound ($gen generated, ${x:-0} left to the interpreter by the subset), $declined declined"
     else print "$img FAIL: rc $rc, bound $bound of $n, generated $gen, excluded ${x:-0}, declined $declined"; fail=1; fi
   done ;;
+late)
+  for pair in arith:372800000 fib:24682992 sends:1066666666666668 alloc:41950911 ivars:36383626 walk:9016009025388544 storeheavy:512000 closures:210210000 floats:7499750000; do
+    name=${pair%%:*} want=${pair#*:}
+    units $tmp/$name $k/prelude.kasm $k/lib.kasm $k/$name.kasm || { print "$name FAIL generate or link"; fail=1; continue; }
+    late_check $name $want $k/prelude.kasm $k/lib.kasm $k/$name.kasm
+  done
+  for pair in sends:1066666666666668 ivars:36383626 closures:210210000; do
+    name=${pair%%:*} want=${pair#*:}
+    $kajo build-image -o $tmp/$name.img kernel Tests/KajoVMTests/Fixtures/smalltalk/$name >/dev/null || { print "st-$name FAIL build"; fail=1; continue; }
+    units $tmp/st-$name $tmp/$name.img || { print "st-$name FAIL generate or link"; fail=1; continue; }
+    late_check st-$name $want $tmp/$name.img
+  done
+  $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
+  $kajo build-image -o $tmp/dev.img --with tools >/dev/null || exit 2
+  for img in kernel dev; do
+    units $tmp/u-$img $tmp/$img.img || { print "$img FAIL generate or link"; fail=1; continue; }
+    $kajo test $tmp/$img.img $unitargs --bind-late > $tmp/$img.ndjson 2> $tmp/$img.err; rc=$?
+    grep -E '^kajo test:' $tmp/$img.err
+    nf() { sed -n "s/.*\"$1\":\"\([0-9]*\)\".*/\1/p" $tmp/$img.err }
+    if (( rc == 0 )) && [[ -n $(nf nativeRequests) && $(nf nativeGroupsPublished) == $(nf nativeRequests) && $(nf nativePublicationStops) == 0 && $(nf nativeVerifierFailures) == 0 ]]; then
+      print "$img ok: every test passed bound late, $(nf nativeGroupsPublished) of $(nf nativeRequests) requests published, $(nf nativePublishedWhileRunning) while running, $(nf nativeCrossUnitReturns) returns crossed units, no publication took a stop"
+    else print "$img FAIL: rc $rc, published $(nf nativeGroupsPublished) of $(nf nativeRequests), stops $(nf nativePublicationStops), verifier $(nf nativeVerifierFailures)"; fail=1; fi
+  done ;;
 cc)
   $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
   # The lowering: an object a target's linker takes, the descriptor exported.
@@ -225,7 +287,7 @@ cc)
     fi
   else print "size $config: FAIL no Sample image or module"; fail=1; fi
   ;;
-*) print "native-check: golden, kernel-test or cc"; exit 2 ;;
+*) print "native-check: golden, kernel-test, late or cc"; exit 2 ;;
 esac
 done
 exit $fail
