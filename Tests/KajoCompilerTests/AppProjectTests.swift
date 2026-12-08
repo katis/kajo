@@ -250,6 +250,24 @@ func scratchDirectory(_ tag: String) -> String {
         #expect(script.contains("Set KAJO_NATIVE=NO (in project.yml, or on the xcodebuild line)"))
     }
 
+    // The Release module's part 4 (docs/modules/cranelift-release-part-4.md):
+    // the native phase makes the module with the lowering, one object per
+    // architecture for the triple Xcode's variables compose, archived by
+    // libtool. No C compiler and no C file: the script names neither, nor
+    // any of the C generator's options.
+    @Test func theNativePhaseLowersWithNoCompilerAndNoC() throws {
+        let script = try #require(try generated(fixtureSpec).first { $0.path == "scripts/build-native.sh" }).text
+        #expect(script.contains("aot --producer cranelift --target $a-apple-$osver$suffix"))
+        #expect(script.contains("libtool -static"))
+        for word in ["clang", ".c ", ".c\"", "kajo_native_*", "-O2", "--cold-minsize", "--send-helper", "xargs"] {
+            #expect(!script.contains(word), "the native phase names \(word)")
+        }
+        #expect(Templates.nativeAOTOptions.isEmpty, "the lowering's default is its product configuration")
+        // An architecture the lowering refuses ends in the line that names
+        // the setting.
+        #expect(script.contains("die \"kajo aot failed for $a\""))
+    }
+
     // `kajo new` with no flag, `--native` and `--no-native`: the project's
     // setting read back from the written project.yml.
     @Test func kajoNewTurnsTheModuleOnUnlessToldNo() throws {
