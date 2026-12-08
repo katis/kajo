@@ -51,7 +51,7 @@ import Synchronization
     /// Whether `g` is one of this unit's group records.
     func holds(_ g: UInt) -> Bool {
         guard let first = unsafe groups.map({ UInt(bitPattern: $0) }) else { return false }
-        return g >= first && g < first + UInt(groupCount * GroupOffset.stride) && (g - first) % UInt(GroupOffset.stride) == 0
+        return unsafe g >= first && g < first + UInt(groupCount * GroupOffset.stride) && (g - first) % UInt(GroupOffset.stride) == 0
     }
 }
 
@@ -146,7 +146,7 @@ enum NativePublishPoint: Int32 {
     /// Microseconds between two publications of the publisher thread.
     var intervalUs = 0
 
-    init(requests: [NativeRequest]) { self.requests = requests }
+    init(requests: [NativeRequest]) { unsafe self.requests = requests }
 }
 
 /// Write unit `u`'s resume entries into its range of the one table (plain

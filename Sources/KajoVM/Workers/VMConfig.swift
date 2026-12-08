@@ -52,21 +52,43 @@ public enum VerificationLevel: Int, Comparable, Sendable, CaseIterable {
 /// What a VM is built with. Everything here is fixed once the VM exists.
 struct VMConfig: Sendable {
     /// AOT 1: the compiled module to bind at start (docs/modules/aot.md);
-    /// nil runs every method in the interpreter.
-    var native: NativeModule? = nil
-    /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
-    /// more units after `native` (unit 0, the trampoline unit), each a
-    /// module with its own range of the one resume table.
-    var nativeUnits: [NativeModule] = []
-    /// Bind the units' groups one at a time while workers run (the test
-    /// vehicle, `kajo run --bind-late`) instead of at start: every match
-    /// is a request, published by `publishNativeNext` or by the publisher
-    /// thread (`nativePublisherThread`, started by `VM.start`) every
-    /// `nativePublishIntervalUs` microseconds.
-    var nativeBindLate = false
-    var nativePublisherThread = true
-    var nativePublishIntervalUs = 0
-    var nativeRequestOrder = NativeRequestOrder.roundRobin
+    /// nil runs every method in the interpreter. The native tier's core,
+    /// part 2 (docs/modules/native-tier-core.md): `native` is unit 0, the
+    /// trampoline unit; `nativeUnits` more units, each a module with its own
+    /// range of the one resume table; `nativeBindLate` binds their groups
+    /// one at a time while workers run (the test vehicle, `kajo run
+    /// --bind-late`): every match is a request, published by
+    /// `publishNativeNext` or by the publisher thread
+    /// (`nativePublisherThread`, started by `VM.start`) every
+    /// `nativePublishIntervalUs` microseconds. All of it is held by one
+    /// reference (`nativeTier`) in the slot `native` had, so no field of
+    /// this struct or of `VMState` after it moves (the hot path's
+    /// functions stay the same instruction for instruction).
+    var nativeTier: NativeTierConfig? = nil
+    var native: NativeModule? {
+        get { nativeTier?.module }
+        set { nativeTier = NativeTierConfig(nativeTier, module: newValue) }
+    }
+    var nativeUnits: [NativeModule] {
+        get { nativeTier?.units ?? [] }
+        set { nativeTier = NativeTierConfig(nativeTier, units: newValue) }
+    }
+    var nativeBindLate: Bool {
+        get { nativeTier?.bindLate ?? false }
+        set { nativeTier = NativeTierConfig(nativeTier, bindLate: newValue) }
+    }
+    var nativePublisherThread: Bool {
+        get { nativeTier?.publisherThread ?? true }
+        set { nativeTier = NativeTierConfig(nativeTier, publisherThread: newValue) }
+    }
+    var nativePublishIntervalUs: Int {
+        get { nativeTier?.publishIntervalUs ?? 0 }
+        set { nativeTier = NativeTierConfig(nativeTier, publishIntervalUs: newValue) }
+    }
+    var nativeRequestOrder: NativeRequestOrder {
+        get { nativeTier?.requestOrder ?? .roundRobin }
+        set { nativeTier = NativeTierConfig(nativeTier, requestOrder: newValue) }
+    }
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -319,5 +341,26 @@ struct VMTestSwitches: Sendable {
         unsafe self.wakeMain = unsafe wakeMain
         unsafe self.stuck = unsafe stuck
         unsafe self.shell = unsafe shell
+    }
+}
+
+/// `VMConfig`'s native part (the native tier's core, part 2), immutable: a
+/// change makes a new one, so `VMConfig` stays a value.
+final class NativeTierConfig: Sendable {
+    let module: NativeModule?
+    let units: [NativeModule]
+    let bindLate: Bool
+    let publisherThread: Bool
+    let publishIntervalUs: Int
+    let requestOrder: NativeRequestOrder
+
+    init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
+         publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil) {
+        self.module = module ?? o?.module
+        self.units = units ?? o?.units ?? []
+        self.bindLate = bindLate ?? o?.bindLate ?? false
+        self.publisherThread = publisherThread ?? o?.publisherThread ?? true
+        self.publishIntervalUs = publishIntervalUs ?? o?.publishIntervalUs ?? 0
+        self.requestOrder = requestOrder ?? o?.requestOrder ?? .roundRobin
     }
 }

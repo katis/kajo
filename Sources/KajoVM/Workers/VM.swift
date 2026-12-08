@@ -120,6 +120,11 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     @discardableResult
     func publishNativeNext() -> NativePublishOutcome { unsafe publishNext(state) }
 
+    /// End the publisher thread (joined; `shutdown` does it too): a host
+    /// that reads the bound list while workers still run (`kajo test`'s
+    /// summary) ends the publication first.
+    func endNativePublication() { unsafe stopPublisherThread(state) }
+
     /// The test hook at the publisher's points (set before it publishes).
     func setNativePublishHook(_ hook: NativePublishHook) {
         guard let ps = unsafe state.pointee.native?.pointee.publisher else { return }

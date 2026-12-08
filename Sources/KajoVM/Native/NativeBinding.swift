@@ -229,7 +229,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     let t0 = Clock.uptimeNs()
     var report = NativeBindReport()
     precondition(!units.isEmpty, "a binding has a unit")
-    precondition(!late || vm != nil, "late binding needs the VM's pending roots")
+    precondition(unsafe !late || vm != nil, "late binding needs the VM's pending roots")
     for (u, module) in units.enumerated() {
         if let r = module.refusal(image: image) {
             report.refused = units.count == 1 ? r : "unit \(u): \(r)"
@@ -282,7 +282,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         }
         var found: (Int, UnsafeRawPointer)? = nil
         for u in 0..<units.count {
-            if let g = unsafe units[u].group(hash: h) { found = unsafe (u, g); break }
+            if let g = unsafe units[u].group(hash: h) { unsafe found = (u, g); break }
         }
         guard let (u, g) = unsafe found else {
             report.unboundNoMatch += 1
@@ -291,7 +291,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         if late {
             let handle = unsafe registerPending(vm.unsafelyUnwrapped, m)
             precondition(handle >= 0, "the pending-root table holds every request (VMConfig.pendingCapacity)")
-            unsafe requests[u].append(NativeRequest(handle: handle, unit: u, group: UInt(bitPattern: g)))
+            requests[u].append(NativeRequest(handle: handle, unit: u, group: UInt(bitPattern: g)))
             report.requests += 1
             continue
         }

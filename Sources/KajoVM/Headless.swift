@@ -282,7 +282,9 @@ public enum Headless {
             let ts = (Int64(st.atNs) + offsetNs) / 1000
             events(Array("{\"v\":1,\"kind\":\"gc\",\"ts\":\(ts),\"collection\":\"\(st.kind)\",\"pauseUs\":\(st.pauseNs / 1000),\"ttspUs\":\(st.timeToSafepointNs / 1000),\"slowestWorker\":\(st.slowest)\(st.words > 0 ? ",\"words\":\(st.words)" : "")}".utf8))
         }
-        // AOT 1: the native engine's summary, when a module was given.
+        // AOT 1: the native engine's summary, when a module was given (the
+        // native tier's core, part 2: after the publisher thread ended).
+        vm.endNativePublication()
         let nr = nativeRunReport(vm)
         if !nr.isEmpty {
             events(Array(("{\"v\":1,\"kind\":\"native\"," + nr.map { "\"\($0.0)\":\"\($0.1)\"" }.joined(separator: ",") + "}").utf8))

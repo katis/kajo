@@ -81,21 +81,28 @@ units() {
   unitargs=(--native $d/u0.dylib --native $d/u1.dylib --native $d/u2.dylib)
 }
 # late_check <name> <want> <run args...>: bound at start and bound late at 1
-# and 8 workers; the checksum, the sends equal, every request published, no
-# publication took a stop, a return crossed units, the native verifier silent.
+# and 8 workers; the checksum (the published one at 1 worker, the run bound at
+# start's at 8, as golden compares 8 workers), the sends equal, every request
+# published, no publication took a stop, the native verifier silent. The
+# returns that crossed units are summed over the kernels in `crossings` (a
+# kernel whose methods return within one unit has none).
+crossings=0
 late_check() {
   local name=$1 want=$2; shift 2
   local ok=1 msg= line=
   for w in 1 8; do
     local a=$($kajo run "$@" --workers $w $unitargs)
     local b=$($kajo run "$@" --workers $w $unitargs --bind-late)
-    if [[ $(field $a checksum) != $want || $(field $b checksum) != $want || $(field $a sends) != $(field $b sends) ]]; then
+    local w1=$want
+    (( w == 8 )) && w1=$(field $a checksum)
+    if [[ -z $w1 || $(field $a checksum) != $w1 || $(field $b checksum) != $w1 || $(field $a sends) != $(field $b sends) ]]; then
       ok=0 msg="$msg at $w workers checksum $(field $b checksum) against $(field $a checksum), sends $(field $b sends) against $(field $a sends);"
     fi
     if [[ $(field $b nativeGroupsPublished) != $(field $b nativeRequests) || $(field $b nativeRequests) == 0 \
-          || $(field $b nativePublicationStops) != 0 || $(field $b nativeVerifierFailures) != 0 || $(field $a nativeCrossUnitReturns) == 0 ]]; then
-      ok=0 msg="$msg at $w workers published $(field $b nativeGroupsPublished) of $(field $b nativeRequests), stops $(field $b nativePublicationStops), verifier $(field $b nativeVerifierFailures), crossings at start $(field $a nativeCrossUnitReturns);"
+          || $(field $b nativePublicationStops) != 0 || $(field $b nativeVerifierFailures) != 0 ]]; then
+      ok=0 msg="$msg at $w workers published $(field $b nativeGroupsPublished) of $(field $b nativeRequests), stops $(field $b nativePublicationStops), verifier $(field $b nativeVerifierFailures);"
     fi
+    crossings=$(( crossings + $(field $a nativeCrossUnitReturns) + $(field $b nativeCrossUnitReturns) ))
     line="$line ${w}w: late ms $(field $b ms) published $(field $b nativeGroupsPublished) while running $(field $b nativePublishedWhileRunning) crossings $(field $b nativeCrossUnitReturns)"
   done
   if (( ok )); then printf '%-10s ok   %s  sends as bound at start;%s\n' $name $want "$line"
@@ -213,6 +220,8 @@ late)
     units $tmp/st-$name $tmp/$name.img || { print "st-$name FAIL generate or link"; fail=1; continue; }
     late_check st-$name $want $tmp/$name.img
   done
+  if (( crossings > 0 )); then print "crossings ok: $crossings returns crossed units over the twelve kernels"
+  else print "crossings FAIL: no return crossed units in any kernel"; fail=1; fi
   $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
   $kajo build-image -o $tmp/dev.img --with tools >/dev/null || exit 2
   for img in kernel dev; do

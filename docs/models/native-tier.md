@@ -214,6 +214,37 @@ What the reading found that the model does not hold:
   same shape (a worker inside a retired unit's function at the stop); the
   code epoch covers both.
 
+## Part 2 of the module: the steps as built (2026-12-08)
+
+Built by the build agent of the module's part 2 from the starting commit
+5efe47d; lines at the commit that adds this section. The protocol as built
+is the model's: no step, order or switch differs, so the model's code and
+tests are unchanged and its run is the check (`cd models && swift test
+--filter NativeTier`, part 2's run in "Part 2 as built" of the module doc).
+
+| Step | As built (file:line) | Words |
+|---|---|---|
+| request | `bindNative` (`Native/NativeBinding.swift:227`): at the VM's start every method whose hash a unit has gets a pending root (`registerPending`, `:292`), held from the hash's read to its publication | a pending slot |
+| write unit | `registerUnits` (`Native/NativeUnits.swift:161`): the unit's `KResume` entries copied into its range of the one table with plain stores (`writeUnitEntries`, `:155`), then `NativeUnitsShared.live` with a releasing store (a `VMWord`); before the publisher enters | the range's entries; `live` |
+| enter | `publishNext` (`NativeUnits.swift:197`) calls `enterVM` with the publisher's own worker (index workerCount + 2, outside the worker table: no epoch word, no rounds) (`:209`) | `SafepointState.active` |
+| recheck | `nativeMethodHash` of the pending root's value, compared with the group's hash at every publication (`:215`); a mismatch leaves, releases the root and counts `nativeRequestsDropped` (`:218-219`). A forwarding stop rewrites the pending root (`forwardPendingRoots`, `Processes/External.swift:317`, called by the redefine primitive, `ObjectModel/LiveClasses.swift:632`), so the comparison sees the new method | the method's bytes |
+| publish group | a releasing store of `line.group` (`atomicWord`, `:226`) | `line.group` |
+| publish activate | a releasing store of `line.activate` (`:227`) | `line.activate` |
+| leave | the bound list gains the method, its pending root now the list's (`:229`); `leaveVM` (`:232`); no fence added | the bound list |
+| send | unchanged (generated code) | `line.activate` |
+| return | the generated return reads the table's address from the worker (`W_RESUME`; `resume_entry`, `lower/src/lib.rs:1024`), as do the primitive activation and `k_block_fallback`; `nativeResume` reads `NativeWorkerState.resume` (`Native/NativeInterface.swift:64`); Swift readers load `line.group` acquiring (`nativeGroup`, `NativeBinding.swift:362`) | `line.group`, then `rx`, then the entry |
+| poll | unchanged; with late binding the side table exists from the VM's start (part 1's position 4) | `line.group` |
+| forward stop | `becomeForward` empties both words with relaxed atomic stores (`ObjectMemory.unbindNative`, `NativeBinding.swift:379`); the pending roots follow the forward | both line words |
+| death, retire, reuse | part 3 | |
+
+The verifier at every stop (`verifyNativeAtStop`, `NativeUnits.swift:290`,
+called from `stopWorld` when the stop verifiers are on) checks claims 2, 3
+and the line's integrity on the bound list at every stop: every non-empty
+bound line names a group of a registered unit, the group its own
+publication wrote, with that group's `activate`, on an entry that holds a
+CompiledMethod whose hash is the group's; and every native marker in a
+Process's stack is an index of a registered unit's range.
+
 ## Limits, said now
 
 - The instruction cache is not modelled. Reuse of code addresses rests on
