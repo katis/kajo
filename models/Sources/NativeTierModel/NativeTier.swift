@@ -97,6 +97,14 @@ public struct Configuration: Sendable {
     /// Leaving participation is a full fence: the publisher's buffer is
     /// empty when it leaves.
     public var leaveIsAFence = true
+    /// The epoch before a range's reuse counts a worker only at a point
+    /// where no unit's code is under it: outside every wrapper (part 1 of
+    /// the module, 2026-12-08). Off: module 6's epoch as it is, stored at
+    /// every poll slow path and every park, wrappers' polls included, and
+    /// every pause frees every pending block; a retirement stop then lets
+    /// the range go at once, under a worker parked inside a wrapper that
+    /// one of the unit's functions called.
+    public var codeEpochOutsideWrappers = true
 
     public init(rounds: [Int], requests: Int) {
         self.rounds = rounds
@@ -248,7 +256,7 @@ struct Model: ExplorableModel {
 
     func retire(_ n: inout State, _ u: Int) {
         n.unitLife[u] = 2
-        n.needs = n.workers.map { $0.pc != .done }
+        n.needs = n.workers.map { $0.pc != .done && c.codeEpochOutsideWrappers }
     }
 
     func stopEnabled(_ s: State) -> Bool {

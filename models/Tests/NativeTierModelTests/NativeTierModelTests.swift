@@ -106,6 +106,16 @@ func configuration(_ name: String) -> Configuration {
         #expect(check("reuse with no epoch", c).violations[.nothingFreedIsUsed] != nil)
     }
 
+    /// Module 6's epoch as it is (stored at every poll and park, wrappers'
+    /// included; every pause frees): the stop that retires the unit frees
+    /// its range under a worker parked inside a wrapper the unit's shared
+    /// function called (part 1 of the module, 2026-12-08).
+    @Test func theCodeEpochIsTakenOutsideWrappers() {
+        var c = Configuration.publishAndForward
+        c.codeEpochOutsideWrappers = false
+        #expect(check("module 6's epoch for code", c).violations[.nothingFreedIsUsed] != nil)
+    }
+
     /// The modelling control: the model sees frames.
     @Test func aFramedMethodDoesNotDie() {
         var c = Configuration.publishAndDie

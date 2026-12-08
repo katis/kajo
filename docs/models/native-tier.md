@@ -4,7 +4,8 @@ Written and run 2026-12-08 by the main session, for
 `docs/modules/native-tier-core.md`, before any line of the module.
 `models/Sources/NativeTierModel/NativeTier.swift`,
 `models/Tests/NativeTierModelTests/` (`cd models && swift test --filter
-NativeTier`: 11 tests, 5 s). It is a model of the protocol as the brief
+NativeTier`: 11 tests, 5 s; 12 since the module's part 1 added
+`codeEpochOutsideWrappers`, 6 s). It is a model of the protocol as the brief
 proposes it; no production code exists yet, so the step table's right
 column is the proposal and the module's part 1 reads it against the code
 it writes. "Results" below says what the model found.
@@ -70,6 +71,7 @@ emptied by a stop **only while it is a participant**.
 | `weakBoundList` clears at death (off: the line survives M) | 5 |
 | `epochBeforeReuse` | 4 |
 | `deathNeedsNoFrame` (off: the death stop may free a method a frame names; a modelling control that the model sees frames) | 4 |
+| `codeEpochOutsideWrappers` (added in part 1; off: module 6's epoch, stored at every poll and park inside wrappers too, every pause freeing) | 4 |
 
 ## Configurations
 
@@ -142,6 +144,7 @@ Each rule off finds its claim broken:
 | `epochBeforeReuse` | claim 4 (a worker returns from the VM into a shared function whose range was given out) | `publishAndForward` |
 | `deathNeedsNoFrame` | claim 4 (a frame runs a freed method) | `publishAndDie` |
 | `leaveIsAFence` | claim 3; nothing under sequential consistency | `publishAndForward` |
+| `codeEpochOutsideWrappers` (added by the module's part 1) | claim 4 (the retirement stop frees the range under a worker parked inside a wrapper the unit's shared function called) | `publishAndForward` |
 
 What the model found that the brief left open:
 
@@ -168,6 +171,48 @@ What the model found that the brief left open:
    hash turns out to cost more than starting position 8 expects.
 5. **Release stores are enough** for the line; the brief said
    sequentially consistent.
+
+## Part 1 of the module: the steps against the code (2026-12-08, at d3b3f08)
+
+Read by the build agent of `docs/modules/native-tier-core.md`'s part 1.
+"Today" is the code at the starting commit; "parts 2 and 3" is what the
+module writes. Lines are at d3b3f08.
+
+| Step | Today (file:line) | Parts 2 and 3 | Words read or written |
+|---|---|---|---|
+| request | nothing: binding is `bindNative` in `VM.init` before any worker runs (`Native/NativeBinding.swift:167-208`, `Workers/VM.swift:77-86`) | a request queue; the pending root is `registerPending` / `unregisterPending` (`Processes/External.swift:279`, `:298`), held from the facts' read to `leave`; the hash is `nativeMethodHash` (`Native/NativeLayout.swift:178`) | the method's bytecodes and literals (read) |
+| write unit | the module's own tables, written by the linker or the JIT before `bindNative` (`lower/src/lib.rs:1879-1945`) | a unit registry; a range `[base, base + n)` of the one resume table reserved before the code is made; the group records (`KGroup`, 56 bytes) | the resume entries of the range and the group records (plain stores) |
+| enter | `enterVM` (`Workers/Safepoint.swift:14-36`) for workers, the young collector (`YoungCollection/Owner.swift:164`) and the marker (`Relocation/RelocationHost.swift:126`) | the publisher enters as they do, with a `Worker` of its own outside the worker table | `SafepointState.active` under the safepoint mutex; module 6's epoch word (`epochEnter`) |
+| recheck | nothing | `nativeMethodHash` again under participation, compared with the request's | the method's bytes (read) |
+| publish group | `line + 8`, a plain store in `bindNative` (`NativeBinding.swift:198`) | a release store (an atomic word or `VMWord`) | `line.group` |
+| publish activate | `line + 0`, a plain store before `group` today (`NativeBinding.swift:197`) | a release store, after `group` (a choice, not a rule) | `line.activate` |
+| leave | nothing | the bound list gains the method; `unregisterPending`; `leaveVM` (`Safepoint.swift:40-55`), whose last ordering operation is `pthread_mutex_unlock` of the safepoint mutex, a release paired with every stopper's lock of it (`stopWorld`, `Safepoint.swift:160-193`); the model's `leaveIsAFence` is that pair | the bound list; `SafepointState.active` |
+| send | the generated send's `ld(line, 0)` (`lower/src/lib.rs:1045-1053`), `k_send` (`:1460-1471`), `k_send_rest` (`:1510-1533`) | unchanged | `line.activate` |
+| return | the generated return (`lower/src/lib.rs:949-989`): the caller's `line + 8`, `rx[pc]`, then the resume entry through the module's own `kajo_resume` (`resume_entry`, `:991-1000`); `nativeResume` (`Native/NativeInterface.swift:50-68`) through `native.module + ModuleOffset.resume` | one resume table for the process, its address one load from the worker's state (`W_RESUME`, position 3); also in the primitive activation (`:1617-1631`) and `k_block_fallback` (`:1552-1568`), which index their own unit's table with the caller's index | `line.group`, then `rx`, then the entry |
+| poll | `pollSlow` (`Workers/Poll.swift:95`) calls `interpreterLeavesForNative` (`NativeInterface.swift:407-418`) when `native.table` is set, which reads the line through `nativeResume` | the table exists from the VM's start (position 4) | `line.group` |
+| calls the VM from its frame | every `vt` call of the shared functions and of the primitive activation (item 4 of the module doc) | unchanged | none of the line |
+| returns from the VM | `nativeContinue` (`NativeInterface.swift:85-108`) reads the line again through `nativeResume` for every wrapper but `nativePollSend`, `nativePollJump`, `nativeLookup` and the three store wrappers, which answer without reading it (a live frame of a method of the same unit keeps it, item 4) | unchanged | `line.group` |
+| forward stop | `becomeForward` (`ObjectMemory/Become.swift:49-115`), its only caller the redefine primitive (`ObjectModel/LiveClasses.swift:627`), empties the line (`ObjectMemory.unbindNative`, `NativeBinding.swift:239-243`, called at `Become.swift:104`) | also the unit's count of live groups; retirement at 0 | both line words, the unit's count |
+| death stop | nothing: a bound method is a root (`NativeBinding.swift:199`) | the bound list as a weak list after the weak slots in `runFinalMark` (`Marking/FinalMark.swift:154-173`), tested by `isUnmarkedSnapshotEntry` (`Marking/Marker.swift:27`) | both line words, the bound list, the unit's count |
+| retire | nothing | in the stop that empties the unit's last line | the unit's state |
+| reuse | nothing | after a code epoch: every worker has passed a point with no unit's code under it on its C stack. Not module 6's epoch (`Relocation/Epoch.swift`), which `pollSlow` and `park` store inside wrappers (`Poll.swift:23`, `Safepoint.swift:61`) and under which every pause frees (`Epoch.swift:1-10`); the switch `codeEpochOutsideWrappers` off is that epoch and finds claim 4 | a code epoch word per worker (new) |
+
+What the reading found that the model does not hold:
+
+- `kajo_enter` (`lower/src/lib.rs:1857-1875`) is the driver's trampoline,
+  called with an ordinary call from `drive` (`NativeInterface.swift:380-385`)
+  and on the worker's C stack for the whole of a native run, every wrapper
+  call included. It is unit code today. With several units it must be code
+  no retirement frees (the VM's own, or a unit kept for good), or no epoch
+  of any form covers it.
+- The model's worker calls the VM only from a frame of the method. A
+  primitive method's activation (`kn_A`, VT_INVOKE), `k_overflow` (no room
+  for the callee's frame yet) and `k_block_fallback` call the VM with no
+  frame of the method whose unit they are in; a forward or a death can then
+  retire that unit while the worker is inside the wrapper. The model's
+  `publishAndForward` allows a forward with a frame alive, so it reaches the
+  same shape (a worker inside a retired unit's function at the stop); the
+  code epoch covers both.
 
 ## Limits, said now
 
