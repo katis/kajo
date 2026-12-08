@@ -111,6 +111,7 @@ check_gates "$sw arc-check" scripts/check-hot-path-arc.sh
 check_gates "$sw golden" scripts/golden.sh
 check_gates "$sw native-golden native-kernel-test native-cc" scripts/native-check.sh
 check_gates "$sw native-golden native-kernel-test native-cc" scripts/lower-build.sh
+check_gates "$sw native-golden" scripts/native-sends.txt
 check_gates "check-tier-test $sw seeded" scripts/seeded.sh
 check_gates "$sw ab" scripts/ab.sh
 check_gates "$sw ab" scripts/ab-table.py

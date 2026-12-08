@@ -30,6 +30,14 @@
 # the linker takes, exporting the descriptor, with Cranelift's verifier on
 # (the lowering's default).
 #
+# Since the Release module's part 5 (docs/modules/cranelift-release-part-5.md)
+# `golden` also compares each kernel's native sends at 1 worker with the
+# fixture scripts/native-sends.txt (a line per configuration and kernel,
+# the counts both producers agreed on at 2f8d8dc); a kernel with no line
+# fails. KAJO_NATIVE_SENDS names another fixture for a run by hand. A
+# change of the lowering that changes a count changes the fixture in the
+# same commit and says why.
+#
 # Work goes to a temporary directory, removed at the end. Exit 1 on any
 # failure.
 set -uo pipefail
@@ -56,6 +64,15 @@ module() {
   (cd $d && ls kajo_native_*.c | xargs -P 8 -I{} clang $cflags -fPIC -c {} -o {}.o && clang -shared -o m.dylib *.o) || return 1
 }
 field() { print -- "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1 }
+fixture=${KAJO_NATIVE_SENDS:-$PWD/scripts/native-sends.txt}
+# fixture_check <config> <kernel> <native sends>: fx=1 and fxline empty when
+# the fixture's line agrees; fx=0 and fxline the failure otherwise.
+fixture_check() {
+  local want=$(awk -v c=$1 -v k=$2 '$1 == c && $2 == k { print $3 }' $fixture 2>/dev/null)
+  fx=1 fxline=
+  if [[ -z $want ]]; then fx=0 fxline="FAIL the fixture: no line for $1 $2 in $fixture"
+  elif [[ $want != $3 ]]; then fx=0 fxline="FAIL the fixture: native sends $3, the fixture's $1 $2 has $want"; fi
+}
 # Every method bound: in the full configuration all of them; in the
 # product's, every generated one (and the methods of equal content, which
 # share its group), the rest being the subset's complement (excluded= of
@@ -118,8 +135,11 @@ golden)
       [[ -n $(field $a8 checksum) && $(field $a8 checksum) == $(field $b8 checksum) && $(field $a8 sends) == $(field $b8 sends) ]] || oracle=0
       note="$note  8 workers as interpreted"
     fi
-    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $(field $b nativeSends) != 0 && $oracle == 1 ]] && boundok "$b" $tmp/$name.gen.txt; then
-      printf '%-10s ok   %s  sends %s  interpreter %8s ms  native %8s ms%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) "$note"
+    fixture_check $config $name "$(field $b nativeSends)"
+    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $(field $b nativeSends) != 0 && $oracle == 1 && $fx == 1 ]] && boundok "$b" $tmp/$name.gen.txt; then
+      printf '%-10s ok   %s  sends %s  interpreter %8s ms  native %8s ms  native sends %s as the fixture%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) $(field $b nativeSends) "$note"
+    elif [[ $fx == 0 ]]; then
+      printf '%-10s %s\n' $name "$fxline"; fail=1
     elif [[ $oracle == 0 ]]; then
       printf '%-10s FAIL the oracle: native sends %s against %s of %s; 8 workers checksum %s against %s\n' $name "${nsends[${config}/${name}]}" "${nsends[${against}/${name}]:-}" "$against" "$(field ${b8:-x} checksum)" "$(field ${a8:-x} checksum)"; fail=1
     else
@@ -138,8 +158,11 @@ golden)
       [[ ${nsends[${against}/st-${name}]} == ${nsends[${config}/st-${name}]} ]] || oracle=0
       note="  native sends as $against's"
     fi
-    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $oracle == 1 ]] && boundok "$b" $tmp/st-$name.gen.txt; then
-      printf 'st-%-7s ok   %s  sends %s  interpreter %8s ms  native %8s ms%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) "$note"
+    fixture_check $config st-$name "$(field $b nativeSends)"
+    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $oracle == 1 && $fx == 1 ]] && boundok "$b" $tmp/st-$name.gen.txt; then
+      printf 'st-%-7s ok   %s  sends %s  interpreter %8s ms  native %8s ms  native sends %s as the fixture%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) $(field $b nativeSends) "$note"
+    elif [[ $fx == 0 ]]; then
+      printf 'st-%-7s %s\n' $name "$fxline"; fail=1
     elif [[ $oracle == 0 ]]; then
       printf 'st-%-7s FAIL the oracle: native sends %s against %s of %s\n' $name "${nsends[${config}/st-${name}]}" "${nsends[${against}/st-${name}]:-}" "$against"; fail=1
     else

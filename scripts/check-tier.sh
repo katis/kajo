@@ -96,6 +96,9 @@ script_owes() {
     scripts/check-hot-path-arc.sh) print arc-check ;;
     scripts/golden.sh) print golden ;;
     scripts/native-check.sh) print native-golden native-kernel-test native-cc ;;
+    # The native sends' fixture (the Release module's part 5): what
+    # native-golden compares each kernel's native sends with.
+    scripts/native-sends.txt) print native-golden ;;
     # The lowering's build (the Release module's part 2): what it builds is
     # what the three native gates' lowered configurations run.
     scripts/lower-build.sh) print native-golden native-kernel-test native-cc ;;

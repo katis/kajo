@@ -1,0 +1,70 @@
+# The native sends of each golden kernel at 1 worker, per configuration of
+# scripts/native-check.sh: the fixture `native-golden` compares each run
+# with (docs/modules/cranelift-release-part-5.md). Each count was one number
+# in five runs of each producer on the Mac at 2f8d8dc, the C producer's
+# equal to the lowering's in the configuration it stood against (product
+# and lowered-subset, full and lowered and lowered-plain), and the Linux
+# container's `lowered` count equal for the ten kernels it lowers
+# (~/kajo-scratch/cranelift-part-5/step1/). A change of the lowering that
+# changes a count changes this file in the same commit and says why.
+# <configuration> <kernel> <native sends>
+product arith 1
+product fib 79875841
+product sends 80000009
+product alloc 125852734
+product ivars 64022
+product walk 75501583
+product storeheavy 192010
+product closures 60300001
+product floats 2
+product st-sends 39999492
+product st-ivars 32002
+product st-closures 239994
+full arith 1
+full fib 79875841
+full sends 80000009
+full alloc 125852734
+full ivars 64022
+full walk 96473107
+full storeheavy 192010
+full closures 60300001
+full floats 2
+full st-sends 40000009
+full st-ivars 32018
+full st-closures 240003
+lowered-subset arith 1
+lowered-subset fib 79875841
+lowered-subset sends 80000009
+lowered-subset alloc 125852734
+lowered-subset ivars 64022
+lowered-subset walk 75501583
+lowered-subset storeheavy 192010
+lowered-subset closures 60300001
+lowered-subset floats 2
+lowered-subset st-sends 39999492
+lowered-subset st-ivars 32002
+lowered-subset st-closures 239994
+lowered arith 1
+lowered fib 79875841
+lowered sends 80000009
+lowered alloc 125852734
+lowered ivars 64022
+lowered walk 96473107
+lowered storeheavy 192010
+lowered closures 60300001
+lowered floats 2
+lowered st-sends 40000009
+lowered st-ivars 32018
+lowered st-closures 240003
+lowered-plain arith 1
+lowered-plain fib 79875841
+lowered-plain sends 80000009
+lowered-plain alloc 125852734
+lowered-plain ivars 64022
+lowered-plain walk 96473107
+lowered-plain storeheavy 192010
+lowered-plain closures 60300001
+lowered-plain floats 2
+lowered-plain st-sends 40000009
+lowered-plain st-ivars 32018
+lowered-plain st-closures 240003

@@ -348,3 +348,101 @@ Decisions only; build the recommended option where one is given.
 6. Does the tests' disk cache of native modules stay? Recommended:
    removed if nothing compiles; kept with a new key only if step 1 shows
    the lowered modules' link time is worth it in the gates.
+
+## As built
+
+Built 2026-12-08 by a build agent from the starting commit 2f8d8dc (tree
+clean). The rule above was copied to
+`~/kajo-scratch/cranelift-part-5/rule.txt` at 17:01:12 (`rule-time.txt`),
+before step 1's first number. Work files are in
+`~/kajo-scratch/cranelift-part-5/`; step 1's tables are
+`step1/tables.md`, each with its raw file beside it. Toolchain: swift.org
+6.4.2 (swiftly) first on PATH, cargo 1.100.1.
+
+### Step 1: the bounds
+
+1. **The counts** (`step1/counts-mac.txt`, `step1/linux-1/golden.txt`,
+   `step1/linux-2/golden.txt`). Five runs of each of the five
+   configurations at 1 worker on the Mac: every one of the 60 rows gave
+   one number in all five runs, and each lowering configuration equals the
+   C configuration it stands against on all twelve kernels
+   (`lowered-subset` = `product`, `lowered` = `lowered-plain` = `full`).
+   Two runs of the Linux gate's `golden` piece gave the `lowered` count for
+   its ten kernels. The starting position held: nothing is left out.
+2. **The store table** (`step1/store-table.txt`; the probe
+   `scripts/store-table-patch.py` and `scripts/store-check.awk` there).
+   The kernel image's product object: 62 848 store instructions, 369 with
+   sp as base (prologues, spills), 45 654 to the Process's frame, 15 933 to
+   the worker's own state, 892 to the heap (892 `stlr` in the object), 0
+   without a row: three purposes and the machine stack. Made and read in
+   6.8 s (2.0 s lowering with the table on, 4.8 s `otool` and the check;
+   three runs). 31 lines added to `lower/src/lib.rs`, none in Swift. The
+   probe's first form left 6 stores in two functions without a row: a
+   source location is stored relative to the function's first one, and
+   1 - 2 is Cranelift's "no location"; the purposes are 1000 apart since.
+3. **The conflict half** (`step1/conflict-probe.diff`). Relocation stress
+   did not force it: 64 objects bumped 19.2 million times beside a
+   churning Process under every-block relocation at every cycle, every
+   copy perturbed (probability 1, up to 200 µs): `nativeStoreConflicts=0`
+   and `storesRedone=0`, interpreted as well. The relocation tests' step
+   functions do: `kept(0)` held RELOCATING after its copy, `setPair:` run
+   natively on worker 1, the switch 20 ms later: x=7 y=8
+   `nativeStoreConflicts=1 storesRedone=1`.
+4. **The tests and broken variants** (`step1/tables.md`, section 4), and
+   the script lines (`step1/script-lines.txt`: 36 lines in 8 files).
+   `brokenNoSendCount` and `brokenNoFlushAtPoll` are not the C generator's
+   alone: the lowering implements both (flags 2 and 4); they stay.
+5. **Gate times** (`step1/tables.md`, section 6): from
+   `~/kajo-scratch/cranelift-part-4/check/gates.log`. The native random
+   programs under the C producer took 590.6 and 676.5 s in part 4's two
+   test gates with every module a disk-cache hit, under the lowering 461.8
+   and 555.5 s with no disk cache (`step1/random-native-times.txt`).
+
+Facts that were wrong: `facts.md` named `brokenNoSendCount` and
+`brokenNoFlushAtPoll` C-only; the size profile's script is
+`~/kajo-scratch/cranelift-size/step1/patches/map.py`; there is no
+`GenerationalTests.swift`, and `ProcessTests` names "producer" only as a
+Smalltalk method.
+
+### Step 2: the choice
+
+- **The fixture's kernels: all twelve, in all three lowering
+  configurations** (and, while the C producer is here, its two). The
+  fixture is `scripts/native-sends.txt`, a line per configuration and
+  kernel, not beside the kernels: a file under `scripts/` has a row in
+  `scripts/check-tier.sh`, and its row says it owes `native-golden`, so a
+  change of the fixture alone runs the gate that reads it (a file under
+  `Tests/` would owe the Swift tier, which has no native gate).
+  `native-golden` fails a kernel whose count differs (the line names the
+  kernel, the count and the fixture's) or that has no line;
+  `KAJO_NATIVE_SENDS` names another fixture for a run by hand. The Linux
+  gate's `golden` piece compares its ten `lowered` counts with the same
+  file.
+- **The store table, the full form** (the clause: 6.8 s of 60, 31 lines of
+  80). The lowering gives each store a source location naming its
+  purpose and writes, when asked, a row per store range of each function;
+  `native-cc` classifies every store instruction of the kernel image's
+  object (for the Mac and for iOS) and fails on a store with no row and on
+  a heap store that is not a `stlr`. A flag of the lowering asks for the
+  table (`kajo aot --store-table` writes `kajo_native.o.stores`), so no
+  environment variable decides what the library writes.
+- **The conflict test's switch: none in the product.** The relocation
+  tests' step functions (`stepBegin`, `stepCopy`, `stepSwitch`, test
+  surface of the VM) hold the object RELOCATING; the broken variant is a
+  flag of the lowering that only a test sets (the conflict's slow path
+  left out).
+- **Question 6: the tests' disk cache goes** with the C compile: the
+  lowered random programs, with no disk cache, took less time than the C
+  ones with every module cached (step 1, 5).
+
+The fixture's commit: one run of `native-golden` in all five
+configurations (`step2/native-golden.txt`, rc 0) shows the fixture, the C
+producer and the lowering agree on all twelve kernels, the oracle's
+comparison still in it; with a fixture whose `lowered-subset fib` was
+79875842 and which lacked `lowered-subset walk`
+(`step2/native-golden-planted.txt`, rc 1): `fib FAIL the fixture: native
+sends 79875841, the fixture's lowered-subset fib has 79875842` and `walk
+FAIL the fixture: no line for lowered-subset walk in .../planted-sends.txt`.
+The Linux gate's `build golden` (`step2/linux-golden.txt`, rc 0): its ten
+lowered kernels "native sends ... as the fixture". `check-tier-test`: 228
+checks, ok (`step2/check-tier-test.txt`).

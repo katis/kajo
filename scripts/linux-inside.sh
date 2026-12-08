@@ -78,9 +78,14 @@ golden)
       if $kajo aot --producer cranelift --full $src -o $d > $d.gen.txt 2>&1 && clang -shared -o $d/m.so $d/kajo_native.o > $d.link.txt 2>&1; then
         j=$($kajo run $src --workers 1 --native $d/m.so 2>&1)
       else j="checksum=none $(tail -1 $d.gen.txt)"; fi
-      if [ "$(f "$j" checksum)" = "$want" ] && [ "$(f "$j" sends)" = "$(f "$i" sends)" ] && [ "$(f "$j" nativeBound)" = "$(f "$j" nativeMethods)" ] && [ -n "$(f "$j" nativeBound)" ]; then
-        printf 'lowered %-9s ok   %s  %8s ms (interpreted %s)\n' $name "$(f "$j" checksum)" "$(f "$j" ms)" "$(f "$i" ms)"
-      else printf 'lowered %-9s FAIL got %s want %s, sends %s against %s: %s\n' $name "$(f "$j" checksum)" $want "$(f "$j" sends)" "$(f "$i" sends)" "$(echo "$j" | cut -c1-200)"; fail=1; failed="$failed lowered-$name"; fi
+      # Part 5 (docs/modules/cranelift-release-part-5.md): the native sends
+      # are the fixture's `lowered` count, the Mac's (scripts/native-sends.txt).
+      fk=$name; [ "$name" = sends-st ] && fk=st-sends
+      fxs=$(awk -v k=$fk '$1 == "lowered" && $2 == k { print $3 }' scripts/native-sends.txt)
+      if [ "$(f "$j" checksum)" = "$want" ] && [ "$(f "$j" sends)" = "$(f "$i" sends)" ] && [ "$(f "$j" nativeBound)" = "$(f "$j" nativeMethods)" ] && [ -n "$(f "$j" nativeBound)" ] \
+         && [ -n "$fxs" ] && [ "$(f "$j" nativeSends)" = "$fxs" ]; then
+        printf 'lowered %-9s ok   %s  %8s ms (interpreted %s) native sends %s as the fixture\n' $name "$(f "$j" checksum)" "$(f "$j" ms)" "$(f "$i" ms)" "$(f "$j" nativeSends)"
+      else printf 'lowered %-9s FAIL got %s want %s, sends %s against %s, native sends %s the fixture %s: %s\n' $name "$(f "$j" checksum)" $want "$(f "$j" sends)" "$(f "$i" sends)" "$(f "$j" nativeSends)" "${fxs:-none}" "$(echo "$j" | cut -c1-200)"; fail=1; failed="$failed lowered-$name"; fi
     done
   fi
   end $fail "kernels=$n lowered=$lowered${failed:+ FAILED:$failed}"
