@@ -421,3 +421,61 @@ step 4's.
   as the linker driver only (no source), signed as before; `native=1`
   binds it. With the C generator still here, the same switch makes the C
   module as `<image>.c.native.dylib`, which `native=c` binds.
+
+### Step 3: what was built
+
+Commits d6e53f3, 8e1697f and 9fb4862, each after the choice (90bea18).
+
+- **`kajo aot` finds the lowering linked into it**
+  (`Sources/KajoAOT/Lowering.swift`): `AOTLowering.entry` answers, in
+  order, the library `KAJO_LOWER_LIB` names, the lowering linked into the
+  running executable (`isLinkedIn`: `kajo_lower_abi` and
+  `kajo_lower_object` found by `dlsym` on the main image,
+  `nativeMainImageSymbol` in `Native/NativeBinding.swift` over
+  `NativeLoading.mainImageSymbol`, Darwin and Linux), then the library
+  beside the executable's real path or in its `.build/lower/release/`
+  (`libraryCandidates`). When none, `notFound` names every path it tried;
+  for an installed `kajo` reached through `/usr/local/bin` that is the
+  link's target's directory. The `kajo aot` line ends
+  `lowering=linked|library`. `loweringTriple` reads `--target` as clang
+  and Xcode spell it (`macos<v>` to `macosx<v>`, `-simulator` to `-sim`);
+  nothing in `lower/` changed.
+- **The generated phase** (`Templates.buildNative`, the fixture):
+  `kajo aot --producer cranelift --target $a-apple-$osver$suffix` per
+  architecture, `libtool -static`, `lipo` for more than one. No clang, no
+  C, no generator options (`nativeAOTOptions` is empty; `nativeCFlags` is
+  gone). The key holds the image, `kajo`, a library the lowering would
+  come from (`KAJO_LOWER_LIB`, or one beside `kajo`), `cranelift`, the
+  options and the target. An architecture the lowering refuses ends in
+  `die "kajo aot failed for $a"`, the line that names `KAJO_NATIVE=NO`.
+- **`scripts/dist.sh`**: `build_cli` builds the checkout's own lowering
+  through its `scripts/lower-build.sh host` (into `<work>/lower`), links
+  `libkajo_lower.a` into `Prebuilt/bin/kajo` with `-force_load` and `-u`
+  for the two entries, and fails unless the copy exports both. The same
+  `kajo` goes into `Contents/Helpers/`. The signing comment says the app
+  and `kajo` load nothing but their own code. Step 8 of a dmg build adds
+  two checks: the Helpers `kajo` lowers the kernel image for an iOS
+  device, and the checkout's `kajo` copied with `ditto` into a scratch
+  support directory lowers it too.
+- **`scripts/new-check.sh`**: every Release row names its platform by
+  `vtool` and fails on the wrong one; the stale library is the last
+  build's with one bit of its layout hash flipped (Python, the magic
+  found once); `macos-release` adds `c_files`, `clang_or_c_in_script`,
+  `kajo_lowering_entries` and `copied_checkout_lowering`, the last a copy
+  of the checkout lowering the release image with nothing beside it.
+- **The shells** (`apps/Shared/build-images.sh`, `Sources/KajoShellCore/
+  Runtime.swift`): with `KAJO_SHELL_AOT=1` the phase builds the lowering
+  through `scripts/lower-build.sh`, lowers each image and kernel for
+  `arm64-apple-$LLVM_TARGET_TRIPLE_OS_VERSION$LLVM_TARGET_TRIPLE_SUFFIX`
+  (by hand: `macos15.0`, or `ios18.0` for the iOS shell; the sdk from
+  `PLATFORM_NAME`), makes `<image>.native.dylib` with `clang -dynamiclib`
+  as the linker driver, and the C module beside it as
+  `<image>.c.native.dylib` for the same triple (the simulator too, where
+  the C path compiled for a device before). `native=1` binds the first,
+  `native=c` the second.
+- Tests: `theNativePhaseLowersWithNoCompilerAndNoC` (AppProjectTests),
+  `theTargetIsReadAsClangSpellsItAndTheObjectNamesItsPlatform` and
+  `theLoweringIsFoundLinkedInOrBesideAndItsRefusalNamesWhereItLooked`
+  (LoweringTests), `theDistributedKajoHasTheLoweringLinkedInAndTheCopyKeepsIt`
+  (DistributionTests; it reads `dist.sh`, since the linked `kajo` is made
+  by `dist.sh` alone).
