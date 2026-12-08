@@ -27,5 +27,9 @@ let package = Package(
         // Symbol interning without a stop (docs/models/symbol-interning.md).
         .target(name: "SymbolInterningModel", dependencies: ["ModelKit"], swiftSettings: optimized),
         .testTarget(name: "SymbolInterningModelTests", dependencies: ["SymbolInterningModel"]),
+        // The native tier's core: publishing and unbinding native code
+        // under running workers (docs/models/native-tier.md).
+        .target(name: "NativeTierModel", dependencies: ["ModelKit"], swiftSettings: optimized),
+        .testTarget(name: "NativeTierModelTests", dependencies: ["NativeTierModel"]),
     ]
 )

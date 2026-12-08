@@ -208,7 +208,7 @@ written first lets through. Built the same day: one lever passed
 text (2.09 before) at the same speed, and by the rule's text that "does
 not stand". The owner: "Remove anyway"; it does not hold part 5.
 
-### Part 4: the generated project and the distribution (not briefed)
+### Part 4: the generated project and the distribution (briefed: `cranelift-release-part-4.md`)
 
 `scripts/build-native.sh` in a generated project calling
 `kajo aot --producer cranelift --target ...` and `libtool`, no clang;
