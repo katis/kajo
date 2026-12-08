@@ -591,3 +591,189 @@ made before this commit is refused the same way; `new-check`'s stale row
 is read in the gates below. ADR 0015 has a "Built" note; `aot.md`,
 `aot-product.md` and `native-by-default.md` a status line each;
 `docs/CONTEXT.md` names no C generator.
+
+### What the removal took away and does not replace (said first in the record)
+
+- **A sanitizer's view of generated code.** Under ThreadSanitizer the
+  tests compiled the generated C with `-fsanitize=thread`, so a race
+  between generated code and a collector thread was visible to the
+  sanitizer (it reported none in any recorded run). Cranelift's code is
+  not instrumented; the VM's slow paths it calls still are. Nothing
+  replaces this view.
+- **A second implementation.** The oracle compared the lowering's native
+  sends with an independent producer's on every run. The fixture holds
+  the counts both agreed on at 2f8d8dc; it does not disagree when the
+  bytecode set, the subset rule or the facts change, it only tells that
+  a count moved. The interpreter stays the oracle for results.
+- **The C compiler's warnings** over generated code (`-Wall -Wextra
+  -Werror`). Cranelift's verifier on every function stands there (decision
+  81: 39 percent of the lowering's time).
+- **The C generator's levers** (`--hot`, `--send-helper`, `--shared-tails`,
+  `--cold-minsize`, `--return-marker`, `--no-inline-stores`,
+  `--no-inline-closures`) and the by-hand broken variant that edited the
+  generated C's activation (fp kept across a stack growth).
+- **The tests' disk cache of native modules** (question 6).
+
+### The bar, item by item
+
+- Step 1's tables (`step1/tables.md`, the raw files beside it); the rule's
+  copy at 17:01:12, before the first number: met.
+- The choice committed before step 3's first commit (5db801b, before
+  0124a98): met.
+- No file under `Sources/`, `Tests/`, `scripts/` or `apps/` names the C
+  producer: the pattern `C generator|C producer|AOTGenerator|NativeProducer|--producer|KAJO_NATIVE_PRODUCER|producerOverride|native=c|\.c\.native|generated C|kajo_native_\*\.c|NativeCache|KAJO_NATIVE_CACHE|native-test-cache|Generator\.swift`
+  (`git grep -nE`, `step7/step7-grep.txt`) finds 9 lines, every one the refusal
+  this part adds and what checks it: `AOTOptions.removedRefusal` (4 lines,
+  its doc comment, the `--producer` case and the two messages), the help
+  line of `kajo aot` that names `--producer` as refused, and four lines of
+  the tests of the refusal and of the template (`!script.contains("--producer")`).
+  Read the strict way, the count is 9, not 0: the brief asks both for no
+  file naming the producer and for a refusal whose line says the C
+  generator is gone, and the second needs the first's words. The other
+  reading (only paths that use the producer count) gives 0. `lower/`, the
+  `justfile` and `Package.swift`: 0. No clang compile, no
+  `-fsanitize=thread` and no `xargs -P` remain under the four
+  directories. What the pattern cannot see: a comment that describes the
+  history in other words ("AOT 1's generator", "the other producer,
+  removed in part 5"), and the docs, which keep the history on purpose.
+- The default `kajo`'s code outside `KajoAOT` and `Sources/kajo/`
+  (`step7/step7-code-compare.txt`, `step7/step7-code-compare-2.txt`): the release
+  `kajo` of 2f8d8dc and of 52760e5, each built from a `git archive` into
+  scratch paths of equal length, disassembled with `otool -tV` and compared
+  function by function with addresses, page numbers, call targets and a
+  page offset of 0 masked: 14 functions outside the two differ.
+  `NativeLayout.constants`' initializer (`W_NFLOATS`, the hash moves),
+  and 13 that the removal of `KajoAOT`'s code reshaped: twelve stdlib
+  generic specializations and one outlined copy of `NativeMethodInfo` that
+  were merged with the generator's copies (`Tm` thunks in one binary,
+  whole functions in the other), and the `[Character]` witness accessor.
+  Without the masking, every function whose literals moved within a page
+  differs (`ldr x4, [x4, #X]` against `ldr x4, [x4]`).
+- `kajo`'s size: the package's release build 3 890 312 bytes at 2f8d8dc
+  and 3 762 216 at 52760e5 (the scratch trees, text 1 892 460 and
+  1 816 496); the distributed `kajo` (`scripts/dist.sh checkout`, the
+  lowering linked in) 7 578 504 at 52760e5 (`step7/step7-dist-checkout.txt`)
+  against part 4's 7 697 616 for the dmg's `Contents/Helpers/kajo` and
+  7 685 976 for its probe (both at other paths, so not comparable to the
+  byte).
+- Every option, switch and line this part adds, one quoted run each:
+  `kajo aot --store-table` (`step5/native-cc.txt`), the refusals
+  (`step4/refusals.txt`), the fixture's two failures and
+  `KAJO_NATIVE_SENDS` (`step2/native-golden-planted.txt`),
+  `LOWER_BROKEN_NO_CONFLICT` and `LOWER_BROKEN_PLAIN_STORE` with the table
+  (the two new tests' lines above), the shells' refusal of another
+  `native=` value (not run: the shells were built, `just apps` with and
+  without `KAJO_SHELL_AOT=1`, but no shell was launched with `native=c`),
+  `KAJO_FUZZ_AOT=1` (`pretier/fuzz-kasm-aot.txt`), and its stop when no
+  library is found (`step7/step7-fuzz-nolib.txt`: `Fatal error: KAJO_FUZZ_AOT=1:
+  KAJO_LOWER_LIB names /nonexistent/libkajo_lower.dylib, which does not
+  exist`, rc 133).
+- Removed: `kajo aot --producer` and the ten C options;
+  `KAJO_NATIVE_PRODUCER`, `KAJO_NATIVE_CACHE`, `.build/native-test-cache`;
+  `NativeTest.source`, `producer`, `producerOverride`, `compile`,
+  `compileFile`; `NativeCache`; `AOTGenerator`, `AOTOutput`, `HotForm`,
+  `NativeProducer`, `AOTLowering.unimplementedOptions`,
+  `loweringOnlyOptions`, `refusal`; `AOTOptions.arguments` and its eight C
+  fields; the shells' `native=c` and `<image>.c.native.dylib`;
+  `native-check.sh`'s `product` and `full`, the oracle and the C half of
+  `cc`; `NATIVE_CONFIGS`' two values; the Linux finding row of the cache
+  test; nine tests (step 4).
+
+### The gates by hand before the tier (on 52760e5, `pretier/run.log`)
+
+`native-golden` rc 0 181 s, `native-kernel-test` rc 0 97 s, `native-cc`
+rc 0 138 s, `check-tier-test` rc 0 (230 checks), `just ios-check` rc 0,
+`just arc-check` rc 0 (`names: 162 of 162 found`), `just new-check` rc 0
+293 s (`macos-release-stale: native=refused reason="its layout hash is
+not this VM's build"`, `c_files=0 clang_or_c_in_script=0`), `just apps`
+rc 0 135 s, with `KAJO_SHELL_AOT=1` rc 0 163 s (0 warnings; 16 and 14
+`.native.dylib`, 0 `.c.native.dylib`, `apps-aot-dylibs.txt`), `just fuzz
+kasm 60` with `KAJO_FUZZ_AOT=1` rc 0 (`libFuzzer build: ok`, 45 738 runs,
+the corpus replayed with the lowering at 557 runs a second), the Linux
+gate's `build golden vm-tests` rc 0 (`kernels=22 lowered=10`; `tests=536
+rows_skipped=1 findings_skipped=1 failed_tests=0`). The native suites
+under the sanitizer beside twelve loops (`pretier/native-tsan-load.txt`):
+41 tests passed, 0 reports, 12 of 12 loops alive.
+
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/cranelift-part-5/check just check` on
+52760e5, the final code commit: the core tier (chosen by
+`Sources/KajoAOT/`, `Sources/KajoVM/Loader/FuzzEntry.swift`,
+`Sources/KajoVM/Native/` and `lower/src/lib.rs`), 22 gates with
+`check-tier-test` (gate scripts changed), `check-tier done core failed=0
+8745s` (part 4's 10 095 s), every gate `leftover=0`. Toolchain: swift.org
+6.4.2 first on PATH (`check/env.txt`). Against
+`~/kajo-scratch/cranelift-part-4/check/gates.log`, the gates that changed:
+`swift-test-load` 473 s (727; the C compiles and the duplicate lowered
+random programs went), `native-golden` 184 s (341; three configurations of
+five), `native-kernel-test` 97 s (187; the same), `native-cc` 139 s (130;
+the store table's read added, the C compile gone), `linux` 886 s (1638;
+the Linux VM tests compiled C with the container's clang before),
+`tsan-load` 2844 s (2906), `arc-check` 6 s (62: its `-enable-testing`
+build was the one the by-hand run made on the same commit a few minutes
+earlier; its output is whole, `names: 162 of 162 found`); the rest within
+a few seconds. The test bundles ran 537 VM tests (532 + 3 random + 2
+resumed; 543 in part 4, less the nine removed, plus three) and 182
+compiler tests, 0 sanitizer reports; the four fuzzers `build=ok` at 0.78
+to 3.04 million runs; the Linux pieces 536 tests each, 12 of 12 loops
+alive, `kernels=22 lowered=10`, `rows_skipped=1` (the store table's test);
+no margin THIN. The aligned A/B against 2f8d8dc: 0.991 to 1.007 at one
+worker with instructions 1.000, 0.972 to 1.042 at eight with instructions
+0.996 to 1.001, checksums the same. The matrices: 159 rows each, 0
+fallbacks; frames missed in the oracle ring rows (7, 7 and 10 of 1200 on
+the Mac; 1, 5 and 36 on the iPhone, behind a 21.13 ms scavenge stop, the
+phone at "serious" for 131 of 274 thermal readings), the hog rows with the
+budget off, and one iPhone `mainload` row under `young=stw` (1 of 1200).
+
+### Not met, not done, not verified
+
+- What the removal takes away (above): the sanitizer's view of generated
+  code, a second implementation, the C compiler's warnings.
+- The bar's grep reads 9, not 0, the strict way (above: every line is the
+  refusal or its test).
+- The shells' refusal of `native=c` was built and compiled (`just apps`
+  both ways) but no shell was launched with it.
+- The distributed `kajo`'s size before is part 4's, measured at other
+  paths; no dmg was built here.
+- The Linux gate's plain VM piece printed `findings_skipped=0` in the
+  tier and 1 in the loaded piece and in the run by hand; the one finding
+  left is `MainThreadTests.aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond`;
+  why the plain count read 0 once was not read.
+- The iPhone's oracle ring row that missed 36 frames of 1200 at
+  "serious" (1 to 6 in part 4's matrices; 32 once in part 2's): not this
+  part's (no VM code changed but the layout constants), seen once.
+
+### Deviations from the brief
+
+- The C-only fields of `AOTOptions` left in the removal's commit, not in
+  the move's: removing them in the move would have changed what `kajo
+  aot` accepts, which that commit must not.
+- The fixture lives at `scripts/native-sends.txt`, not beside the kernels
+  (its row in `scripts/check-tier.sh` makes a change of it alone run
+  `native-golden`).
+- `kajo aot`'s line no longer has `producer=`; nothing read it.
+- `KAJO_FUZZ_AOT=1` with no lowering library now stops the fuzzer at once;
+  before, the C generator ran and the lowering was skipped quietly.
+- The store table's broken variant is a test (`LoweringTests`) and not a
+  by-hand switch of `native-cc`: `kajo aot` has no option for a broken
+  variant, and a test needs none.
+- `theLoweringsSmallFloatPathAnswersAsTheInterpreter` compares the
+  interpreter with the lowering with and without its float path; the C
+  module's arm had no float path either.
+
+### Open questions (decisions only)
+
+1. Is the fixture of native sends enough in place of the oracle (the
+   brief's question 1)? Recommended: yes; it says a count moved, never
+   which producer is right, and the interpreter stays the oracle for
+   answers.
+2. Does the bar's grep allow the refusal's own words (9 lines that say the
+   C generator and `--producer` are gone)? Recommended: yes; the refusal is
+   what a project from before part 4 meets, and a line that does not name
+   what is gone helps nobody.
+3. The Linux gate now skips the store table's test (a row of
+   `linuxRows`: no `otool` there). Is an ELF form of the store check worth
+   a later step? Recommended: not now; the object for Linux is lowered by
+   the same code, and the Mac's two targets are checked in every
+   `native-cc`.
