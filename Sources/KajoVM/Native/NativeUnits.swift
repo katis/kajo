@@ -133,11 +133,16 @@ enum NativePublishPoint: Int32 {
     var at: (@convention(c) (UnsafeMutableRawPointer?, Int32, UInt64) -> Void)? = nil
 }
 
-/// The publisher's own state: written only by the thread that publishes
-/// (the publisher thread, or a test's thread when there is none).
+/// The publisher's state. Written before the publisher thread starts (the
+/// worker, the interval, a test's hook) or by the host alone (`thread`);
+/// the cursor the publishing thread moves is an allocation of its own, so
+/// no two threads write one struct (ThreadSanitizer read the host's read of
+/// `thread` at shutdown against the publisher's `next += 1` as a Swift
+/// access race when both were fields here).
 @unsafe struct NativePublisher {
     let requests: [NativeRequest]
-    var next = 0
+    /// The next request: the publishing thread's alone.
+    let next: UnsafeMutablePointer<Int>
     /// Its worker: a VM participant outside the worker table (index
     /// workerCount + 2), made at `VM.init`.
     var worker: WorkerPointer? = nil
@@ -146,7 +151,11 @@ enum NativePublishPoint: Int32 {
     /// Microseconds between two publications of the publisher thread.
     var intervalUs = 0
 
-    init(requests: [NativeRequest]) { unsafe self.requests = requests }
+    init(requests: [NativeRequest]) {
+        unsafe self.requests = requests
+        unsafe next = .allocate(capacity: 1)
+        unsafe next.initialize(to: 0)
+    }
 }
 
 /// Write unit `u`'s resume entries into its range of the one table (plain
@@ -196,9 +205,9 @@ private func pendingValue(_ vm: VMPointer, _ h: Int) -> UInt64 {
 /// the one thread that publishes; never a worker, never inside the VM.
 func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher,
-          unsafe ps.pointee.next < ps.pointee.requests.count else { return .none }
-    let rq = unsafe ps.pointee.requests[ps.pointee.next]
-    unsafe ps.pointee.next += 1
+          unsafe ps.pointee.next.pointee < ps.pointee.requests.count else { return .none }
+    let rq = unsafe ps.pointee.requests[ps.pointee.next.pointee]
+    unsafe ps.pointee.next.pointee += 1
     let sw = unsafe vm.pointee.config.testSwitches
     let hook = unsafe ps.pointee.hook
     func at(_ p: NativePublishPoint, _ m: UInt64) { if let f = unsafe hook.at { unsafe f(hook.context, p.rawValue, m) } }

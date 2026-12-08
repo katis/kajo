@@ -346,6 +346,7 @@ func unbindNative(_ image: Image, _ b: NativeBinding) {
     unsafe b.bound.deinitialize(count: 1)
     unsafe b.bound.deallocate()
     if let p = unsafe b.publisher {
+        unsafe p.pointee.next.deallocate()
         unsafe p.deinitialize(count: 1)
         unsafe p.deallocate()
     }
