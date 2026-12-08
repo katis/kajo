@@ -761,3 +761,125 @@ Every other kernel: K product within 0.87 to 1.17 of P on the iPhone
 (`storeheavy` 1.118, `arith` 1.079); `floats` 0.219 and 0.266 of P (0.190
 and 0.250 of the interpreter); `st:closures` 1.060 and 1.035 of P (part
 1: 1.34 of clang on the iPhone).
+
+### Deviations from the brief, each reversible
+
+1. **The float path is not on every arithmetic.** It is taken only where
+   the instruction before is a SmallFloat literal or another float-path
+   operation; elsewhere a float operation is still the VM's special send.
+   The brief's form (after the SmallInteger test fails) cost `arith` 20 to
+   24 percent through Cranelift's register allocation, which the rule
+   forbids. A float loop over temps alone (`x * y` with neither a literal)
+   gains nothing.
+2. **The rule's cost clause was read against the bounds run's own control
+   (`Kx`, 0.036), not the base's spread of five (0.026).** Read the other
+   way, the hot function after a special send (`arith` 1.032), the fused
+   comparison (`closures` 1.032) and the split post-store check
+   (`closures` 1.035) each fail by under a point on one kernel, with equal
+   or fewer instructions there. Said in the choice before step 2.
+3. **Step 1's item 4 (`walk` on the iPhone) was measured after the choice
+   was committed.** The rule makes the choice the Mac's; the block decided
+   nothing.
+4. **The remember variant is by hand**, not in the suite: it traps (a
+   freed young object under its holder) as often as it fails the young
+   verifier, and a trap ends the test process.
+5. **`native-cc` makes the Sample's image with `kajo new` in its temporary
+   directory** against a stand-in checkout (this tree's kernel, the
+   release `kajo`), so the gate prints the Sample's text without a
+   prebuilt checkout.
+6. **The device rows' C arm is `--full` only**, as the brief listed (I, P,
+   C `--full`, K product, K `--full`, P again); the full pair's s is read
+   from P against itself, there being no C against itself in the bundle.
+
+### Not done, not verified
+
+- **The verdict is not "stands"**: `walk` on both devices (and on the
+  iPhone for the full pair too), and the size clause. Nothing was added to
+  change it.
+- No size lever: the product module is 2.09 times P's text.
+- The post-store check's conflict half is still reached by no test (0 in
+  every configuration and kernel); forcing it needs a test switch in the
+  relocator.
+- The plain-store variant is caught by `native-cc` and a test of the
+  object's words, not by any run.
+- The iPad's two `walk` modes are a reading of six launches, not a rate.
+- The iPhone block ran at "serious" for 19 of its 36 launches an arm,
+  every arm alike.
+- One loaded sanitizer run of the new suites failed `exhaustedReserve`'s
+  "taken > 0" in the interpreted random programs (1 of 3 runs on the head;
+  the same configuration alone passed 3 of 3 with and 3 of 3 without the
+  new steps, `tsan12/`); cause not established; the starting commit was
+  not counted.
+- x86-64, Linux targets of the float path: not measured (the Linux gate
+  runs the lowering's tests there).
+
+### Found, and not this part's
+
+- On the iPhone the native code's higher IPC runs the P core 5 to 8
+  percent slower than the interpreter's (`walk`, both producers, both
+  blocks). The clause "K slower than I" can fail for a reason no producer
+  can change; what ships today fails it the same way.
+- On the iPad a launch of `walk` lands in one of two modes 16 percent
+  apart at equal instructions, for either producer.
+- `scripts/lower-build.sh` failed on a fresh checkout (no `.build` for its
+  log); fixed in step 2.
+- The Linux gate's plain VM piece took 1424 s (452 before) and the loaded
+  one 590 s (493): the random programs' new steps make new programs, so
+  the native test cache (`.build/native-test-cache`) held none of their
+  modules in the first piece. The plain piece's line read
+  `findings_skipped=1` where the loaded one read 2; its log does not name
+  `MainThreadTests.aTurnOverrunsItsBudgetByAtMostAFifthOfAMillisecond` at
+  all. Not looked into further.
+
+### The tier (5a4749b; the code is c49a765's, the later commits doc only)
+
+`just check` chose the core tier from 13 files and ran its 21 gates in
+10 688 s: `failed=0`, every gate `rc=0` and `leftover=0`
+(`~/kajo-scratch/cranelift-part-3/check/gates.log`; swift.org 6.4.2 first
+on PATH, `check/env.txt`). Against the last tier
+(`~/kajo-scratch/cranelift-release/check/gates.log`, 072d016, 8939 s):
+
+| Gate | Before, s | Now, s | Note |
+|---|--:|--:|---|
+| `swift-test-load` | 509 | 877 | the random shard 468 to 832 s: the store and float steps, and new programs' native modules compiled cold |
+| `tsan-load` | 2810 | 2784 | 0 sanitizer reports in the five shards |
+| `arc-check` | 7 | 62 | 162 of 162 names (its build was cold this time) |
+| `native-golden` | 284 | 342 | a fifth configuration (`lowered-plain`) |
+| `native-kernel-test` | 156 | 188 | the same |
+| `native-cc` | 57 | 132 | the same, the Sample's image and each configuration's text |
+| `linux` | 1086 | 2217 | the VM pieces 452 and 493 to 1424 and 590 s (above) |
+| `seeded` | 200 | 218 | |
+| `test-release` | 173 | 192 | `verify=all` |
+| `fuzz` | 625 | 672 | "libFuzzer build: ok" four times; 3.16, 0.76, 1.81 and 2.08 million runs |
+| `ab` against 0237640 | 334 | 335 | 1 worker 0.993 to 1.015 (instructions 1.000); 8 workers 0.942 to 1.073 (`st-ivars` 1.073, instructions 1.001), inside what decisions 66 and 72 read there |
+| `matrix-mac`, `matrix-iphone` | 863, 936 | 867, 930 | 159 rows each, no launch failed, no checksum wrong, 0 fallbacks |
+
+The rest at their earlier times. The margins table: no row THIN or PAST.
+The new tests cost about 6 minutes of `swift-test-load` and 19 of the
+Linux gate in this run.
+
+### Open questions
+
+1. **The verdict's `walk` clause.** The lowering's product module matches
+   P on `walk` on the iPhone (0.992) and both are slower than the
+   interpreter by the core's clock, not by cycles; on the iPad the clause
+   fails on one launch mode that C shows too. Does the clause stay as
+   written (the brief's open question 2), or is `walk` read by cycles, or
+   by the fastest launch? Recommended: read it by cycles beside time on
+   both devices, and rerun the iPad's `walk` with more launches before
+   anything leans on it; the clause's threshold unchanged.
+2. **The size clause.** No lever passed the rule; the product module is
+   2.09 times P's text. Recommended: a part of its own for size (the send
+   helper costs 8.5 percent by the geometric mean and 49.6 on `fib`; the
+   next forms to bound are a helper for the slow half of a send only, and
+   cold functions compiled with a second `TargetIsa`), before part 5.
+3. **The cost clause's spread.** The choice read costs against the bounds
+   run's control (0.036). Read against the base's spread of five (0.026),
+   the fused comparison, the split post-store check and the hot function
+   after a special send would not have been built. Recommended: keep them
+   (fewer or equal instructions where the cost showed), and write the
+   control arm into the next rule.
+4. **The float path's reach.** It is taken next to a SmallFloat literal or
+   another float-path operation only. Recommended: leave it so until a
+   program with floats in temps is measured; the general form cost
+   `arith` 20 percent.
