@@ -333,3 +333,42 @@ Decisions only; build the recommended option where one is given.
 3. If the verdict is not "stands": is the frontier's cheapest
    configuration at 1.15 worth its price? This is the owner's and is
    asked with the table; nothing is built for it.
+
+## As built (2026-12-08, the build agent)
+
+Starting commit f68f9a1. Rust 1.100.1 (pinned), Cranelift 0.138.1,
+swift.org 6.4.2 first on PATH. Work files in
+`~/kajo-scratch/cranelift-size/`. The rule's copy: `rule.txt`,
+`rule-time.txt` (07:35:47, before any number of step 1).
+
+### Step 0: the native float path counts
+
+- **The failing run** (`step0/before-lowered.txt`, f68f9a1, the lowering's
+  harness): `theSmallFloatPathAllocatesNothing` "Expectation failed:
+  f.smallFloatAnswers == UInt64(3 * n)", `f.smallFloatAnswers → 0`,
+  `UInt64(3 * n) → 300000`.
+- **The bound** (`step0/bound.txt`, `bound-table.txt`): `floats`, five
+  launches an arm, the order rotated: the base module, the base again (the
+  control) and the module with a counter in the inline path. The control
+  read 1.031, so s = 0.031; the counter 1.023 by time, cycles 1.477 against
+  1.475 billion (0.1 percent), instructions 4.449 against 4.147 billion. Under
+  s: **the path counts.**
+- **Built**: `FloatPathCounters.nativeFloatAnswers`, the worker's word the
+  inline path bumps after each answer it gives (an arithmetic whose result
+  fits, a comparison), `nativeFloatAnswers` on the run line beside
+  `smallFloatAnswers`. Its offset reaches the lowering in the facts as
+  `W_NFLOATS` (`NativeLayout.floatAnswersOffset`), not among the layout
+  constants: those are the C generator's prelude and their hash is in every
+  C module, which stays byte for byte as it was. So the layout hash does not
+  cover this offset (it lies after every hashed field of the worker); part
+  5, which removes the C generator, can move it into the constants.
+- **The tests**: `theSmallFloatPathAllocatesNothing` reads the counter of
+  the engine that took the path (under the lowering's harness
+  `nativeFloatAnswers` 300000 and `smallFloatAnswers` 0; interpreted the
+  other way round), and `theInlineFloatPathCountsItsAnswers`
+  (`Tests/KajoVMTests/Native/FloatPathTests.swift`) runs the floats step a
+  thousand times interpreted, under the C producer, under the lowering with
+  `--no-float-path` (each `smallFloatAnswers=3000 nativeFloatAnswers=0`)
+  and under the lowering (`smallFloatAnswers=0 nativeFloatAnswers=3000`),
+  every answer the same. Both pass interpreted (`step0/after-interpreted.txt`)
+  and under the lowering's harness (`step0/after-lowered.txt`).

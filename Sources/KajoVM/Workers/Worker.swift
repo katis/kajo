@@ -86,6 +86,11 @@ typealias WorkerPointer = UnsafeMutablePointer<Worker>
 struct FloatPathCounters: Sendable, Equatable {
     var smallFloatAnswers: UInt64 = 0
     var largeArithCalls: UInt64 = 0
+    /// The size part, step 0 (docs/modules/cranelift-release-size.md): the
+    /// answers the lowering's inline SmallFloat path gave, bumped by native
+    /// code at `NativeLayout.floatAnswersOffset` (the facts' `W_NFLOATS`).
+    /// Last, so that no offset the interpreter or a C module reads moves.
+    var nativeFloatAnswers: UInt64 = 0
 }
 
 /// The worker an interpreter state belongs to: the same address.

@@ -147,6 +147,9 @@ pub struct K {
     w_closure_activations: i64, f_method: i64, f_caller_pc: i64, f_caller_fp: i64, f_caller_hdr: i64,
     f_context: i64, hw: i64, empty_context: i64, nilv: i64, truev: i64, falsev: i64, op_add: i64, op_notnil: i64,
     op_value: i64,
+    /// The size part, step 0: the worker's count of the inline SmallFloat
+    /// path's answers (`FloatPathCounters.nativeFloatAnswers`).
+    w_nfloats: i64,
 }
 
 impl K {
@@ -182,6 +185,7 @@ impl K {
             f_caller_hdr: g("FRAME_CALLER_HDR"), f_context: g("FRAME_CONTEXT"), hw: g("FRAME_HEADER_WORDS"),
             empty_context: g("EMPTY_CONTEXT"), nilv: g("NILV"), truev: g("TRUEV"), falsev: g("FALSEV"),
             op_add: g("OP_ADD"), op_notnil: g("OP_NOTNIL"), op_value: g("OP_VALUE"),
+            w_nfloats: g("W_NFLOATS"),
             flags: 0,
             m,
         };
@@ -1013,6 +1017,7 @@ impl<'a> F<'a> {
                         };
                         let (fits, enc) = self.float_encode(r);
                         self.guard(fits, slow);
+                        self.incr(k.w_nfloats);
                         self.setx(bd, d - 2, enc);
                     }
                     _ => {
@@ -1022,6 +1027,7 @@ impl<'a> F<'a> {
                             Op::Eq => FloatCC::Equal, _ => FloatCC::NotEqual,
                         };
                         let fc = self.b.ins().fcmp(fcc, x, y);
+                        self.incr(k.w_nfloats);
                         if self.fusible(bd, next, d) {
                             self.branch_for(bd, next, d, fc);
                             ended = true;

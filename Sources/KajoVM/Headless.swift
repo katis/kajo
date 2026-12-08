@@ -466,6 +466,8 @@ public enum Headless {
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),
+            // The size part, step 0: the lowering's inline SmallFloat path.
+            ("nativeFloatAnswers", vm.floatPathCounters.nativeFloatAnswers),
         ] + v.named.filter { ["slices", "preemptions", "stops", "schedLocks", "schedContended", "schedWaitNs",
                               "parkNs", "enterWaitNs", "stopNs", "timeToSafepointNs", "processErrors",
                               "stopperQoSRaises", "internStops", "internStopNs", "internTtspNs", "internContended", "internWaitNs",

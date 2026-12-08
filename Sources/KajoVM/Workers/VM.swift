@@ -645,6 +645,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             let x = unsafe state.worker(i).pointee.floatPath
             c.smallFloatAnswers &+= x.smallFloatAnswers
             c.largeArithCalls &+= x.largeArithCalls
+            c.nativeFloatAnswers &+= x.nativeFloatAnswers
         }
         return c
     }

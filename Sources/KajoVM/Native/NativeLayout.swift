@@ -87,6 +87,20 @@ package enum NativeLayout {
         ]
     }()
 
+    /// The size part, step 0 (docs/modules/cranelift-release-size.md): the
+    /// worker's word the lowering's inline SmallFloat path bumps
+    /// (`FloatPathCounters.nativeFloatAnswers`), handed to the lowering in
+    /// its facts as `W_NFLOATS`. Not among `constants`: those are the C
+    /// generator's prelude and their hash is in every C module, which this
+    /// part leaves byte for byte as it was. So the layout hash does not
+    /// cover this offset; it lies after every hashed field of the worker
+    /// (`floatPath` follows `native`), and a change of the worker that
+    /// moves it without moving a hashed field is not refused at bind. Part
+    /// 5, which removes the C generator, can move it into `constants`.
+    package static var floatAnswersOffset: UInt64 {
+        unsafe UInt64(MemoryLayout<Worker>.offset(of: \Worker.floatPath.nativeFloatAnswers)!)
+    }
+
     /// The layout hash: SHA-256 of the constants' names and values.
     package static let hash: (UInt64, UInt64) = hash(of: constants)
 

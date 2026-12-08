@@ -185,3 +185,68 @@ func sweepAnswers(_ producer: NativeProducer?, options: AOTOptions = NativeTest.
         #expect(v == (broken ? 9 : 22), "broken \(broken): \(v)")
     }
 }
+
+/// The size part, step 0 (docs/modules/cranelift-release-size.md): the
+/// lowering's inline float path counts its answers in the worker's
+/// `nativeFloatAnswers`, so that a run says which engine answered. The
+/// floats kernel's step (`x * 0.999 + (i * 0.25)`) a thousand times:
+/// interpreted, under the C producer and under the lowering with
+/// `--no-float-path`, the VM's special send answers all 3000 operations;
+/// under the lowering the inline path answers all of them and the VM none.
+@Test func theInlineFloatPathCountsItsAnswers() throws {
+    let src = """
+    method UndefinedObject floats: temps=2
+      push_lit 1.0
+      store_temp 1
+      push_int 0
+      store_temp 2
+    loop:
+      push_temp 2
+      push_temp 0
+      lt
+      jump_if_false done
+      push_temp 1
+      push_lit 0.999
+      mul
+      push_temp 2
+      push_lit 0.25
+      mul
+      add
+      store_temp 1
+      push_temp 2
+      push_int 1
+      add
+      store_temp 2
+      jump loop
+    done:
+      push_temp 1
+      return_top
+    end
+    """ + runOf(" push_int 0\n return_top")
+    let n: Int64 = 1000
+    var answers: [String] = []
+    for (name, producer, floatPath) in [("interpreted", nil, true), ("C", NativeProducer.c, true),
+                                        ("lowered --no-float-path", .cranelift, false), ("lowered", .cranelift, true)] as [(String, NativeProducer?, Bool)] {
+        let h = try Harness(src)
+        defer { h.destroy() }
+        if let producer {
+            var o = NativeTest.options
+            o.lowerFloatPath = floatPath
+            let m = producer == .cranelift ? try NativeTest.lowered(for: h.image, options: o)
+                : try NativeTest.module(for: h.image, options: o, producer: .c)
+            let r = h.interpreter.bind(native: m)
+            #expect(r.refused == nil && r.bound == r.methods, "\(name): \(r)")
+        }
+        let v = try h.run("floats:", [n]).get()
+        answers.append(sweepDescribe(h, .success(v)))
+        let f = h.interpreter.floatPath
+        // Under the lowering's harness the Harness binds a lowered module
+        // itself, so "interpreted" is the harness's engine there.
+        let harnessInline = nativeHarness && NativeTest.producer == .cranelift && NativeTest.options.lowerFloatPath
+        let inline = producer == nil ? harnessInline : producer == .cranelift && floatPath
+        print("float-path count \(name): smallFloatAnswers=\(f.smallFloatAnswers) nativeFloatAnswers=\(f.nativeFloatAnswers) answer=\(answers.last!)")
+        #expect(f.smallFloatAnswers == (inline ? 0 : UInt64(3 * n)), "\(name)")
+        #expect(f.nativeFloatAnswers == (inline ? UInt64(3 * n) : 0), "\(name)")
+    }
+    #expect(Set(answers).count == 1, "\(answers)")
+}
