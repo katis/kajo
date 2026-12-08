@@ -5,9 +5,10 @@ module's size part (the owner, 2026-12-08, on decision 82's fourth
 question: "Agree on the others"). The Release module's parts 4 and 5
 went first and are built (decisions 84 and 85): the lowering over
 Cranelift is the one producer of native code and the C generator is
-gone. Part 1 goes to a build agent alone, since 2026-12-08: it measures
-and builds nothing, and open question 1 leans on its numbers. Parts 2
-and 3 start after part 1 is verified. Its model is written and run
+gone. Part 1 is done (2026-12-08, decision 86, "Part 1 as measured"
+below): it measured and built nothing, and it changed four things in the
+protocol, marked "(part 1)" below. Part 2 goes to a build agent next and
+part 3 after it. Its model is written and run
 (`docs/models/native-tier.md`, `models/Sources/NativeTierModel/`): every
 claim holds in three configurations and each rule off finds its claim.
 What the model found is in that doc's "Results" and changes four things
@@ -113,7 +114,11 @@ which indexes the table of its own module with the caller's `rx`, and by
 `nativeResume`, which reads the one module's table; a callee in one unit
 returns into a caller in another. A marker needs nothing of it (a flag,
 above). An ahead-of-time module has base 0 and is alone (open question
-2).
+2). (Part 1: the table has four readers, and each must use the one
+table: the generated return, a primitive method's activation,
+`k_block_fallback` and `nativeResume`. The two in the middle index their
+own module's table with the caller's index today. The table's address
+is one load from the worker's state, by position 3's rule.)
 
 **Publishing a group** (by the publisher, which is a VM participant for
 the length of the publication and no longer):
@@ -132,7 +137,10 @@ the length of the publication and no longer):
 5. The method is added to the bound list. The pending root is released.
    The publisher leaves participation with its store buffer empty. (The
    model: without that a line store can land after a stop emptied the
-   line.)
+   line. Part 1: `leaveVM`'s unlock of the safepoint mutex is enough,
+   because every stop takes that mutex before it empties a line; no
+   fence is added. Two conditions: the line stores come before
+   `leaveVM`, and nothing empties a line outside a stop.)
 
 Readers stay as they are: plain loads, each later load at an address
 computed from the value just loaded. A reader that finds `group` 0
@@ -150,16 +158,29 @@ takes the path it takes today for an unbound method.
   not in the snapshot and stays. No frame can name a dead method, so no
   worker runs its group's functions; a worker may still be in a shared
   function of the unit on behalf of another group's frame, which keeps
-  that group's method and so the unit alive.
+  that group's method and so the unit alive. (Part 1: three places run a
+  unit's code with no frame of the unit's methods: a primitive method's
+  activation inside its wrapper, `k_overflow` and `k_block_fallback`.
+  Only the code epoch below covers them.)
 
 **Freeing.** A unit with no live group is retired in that stop. Its
 resume range and (in the next module) its code memory are reused only
-after every worker has parked once more, an epoch as module 6 has them.
-The epoch covers the worker a stop found inside one of the unit's shared
-functions: it holds if no path from a wrapper's return to the function's
-last instruction polls. Part 1 reads the lowering's shared functions for
-that (the `k_` functions of `lower/src/lib.rs`: thirteen when the facts
-were collected, `k_send` since) and writes the list down.
+after a **code epoch** (part 1): every worker has passed a point where
+none of a unit's code is on its C stack. Those points are the driver
+between native entries, an interpreter poll or park with `inNative` 0,
+and `leaveVM`. It is a word of its own, not module 6's epoch: that one
+is stored at every poll slow path and every park, inside the wrappers
+native code calls, and every pause frees every pending block, so a
+worker parked twice in one wrapper call would return into freed code
+(the model's `codeEpochOutsideWrappers`).
+
+**The trampoline** (part 1). `kajo_enter`, through which the driver
+enters native code, is under every native frame for a whole native run
+and no epoch covers it. There is one, in a unit that is never retired
+(open question 4).
+
+What part 1 read of the lowering's shared functions (twelve at f68f9a1,
+thirteen with `k_send`) is the table in "Part 1 as measured", item 4.
 
 ## Starting positions (to be measured in part 1; say where one was wrong)
 
@@ -214,9 +235,11 @@ were collected, `k_send` since) and writes the list down.
 
 ### Part 2: units and publication
 
-The resume table and the unit registry; the group record's resume
-indexes as global ones; publication as above (no method epoch, unless
-part 1 overturns positions 7 and 8); the
+The resume table and the unit registry, the table's address in the
+worker's state for its four readers (part 1); one enter trampoline that
+belongs to no retirable unit; the group record's resume
+indexes as global ones; publication as above (no method epoch: part 1
+measured the hash at 1.37 µs a method); the
 bound list; `kajo run --native <module> --bind-late` (the test vehicle:
 the module's groups are published one at a time by a publisher thread
 while the program runs); counters on the run line (groups published,
@@ -228,8 +251,9 @@ point of a live unit).
 ### Part 3: unbinding and freeing
 
 Bound methods weak; the bound list in the final mark's stop; unit
-retirement and the epoch before reuse; `becomeForward` through the same
-path; a retired unit's functions replaced by a trap in the test vehicle,
+retirement and a code epoch of its own before reuse, stored only where
+none of a unit's code is under the worker (part 1); `becomeForward`
+through the same path; a retired unit's functions replaced by a trap in the test vehicle,
 so that an entry into freed code is a named failure and not a crash
 somewhere else; counters (groups unbound by cause, units retired, ranges
 reused).
@@ -243,7 +267,9 @@ reused).
   or a named check: `activate` stored before `group`; a publication with
   no hash comparison after a forwarding stop; a publication outside
   participation; a bound method kept bound after its death; a unit
-  reused with no epoch.
+  reused with no epoch; a unit reused on module 6's epoch (part 1).
+- A test that retires a primitive method's unit while a worker is inside
+  its wrapper (part 1).
 - The random programs with late binding and with a method-replacing step
   (a program that recompiles a method it is running elsewhere), in the
   stress configurations, under the interpreter's model.
@@ -285,7 +311,8 @@ table's address. x86-64.
 1. Does unbinding and freeing ship in this module or the next?
    Recommended: this one. Without it a development session leaks every
    replaced method and its code, and that session is the tier's whole
-   use.
+   use. (Part 1: about 155 KiB of code a test session; the weak walk
+   costs 3.4 µs a final mark.)
 2. May a module bound at start and units bound later exist in one
    process? Recommended: not yet. A development image has no module, and
    a Release app has no tier.
@@ -293,6 +320,10 @@ table's address. x86-64.
    stores, or a worker at its next poll? Recommended: the thread that
    compiled, if the model holds for it; a worker's poll is the fallback
    and costs a queue.
+4. Where does the driver's trampoline live (part 1)? Recommended: in one
+   unit made at start and never retired; for an ahead-of-time module,
+   the module's own. The VM's Swift cannot make a call in the lowering's
+   convention, so the VM cannot hold it itself.
 
 ## Part 1 as measured
 
@@ -324,7 +355,7 @@ each tree's `scripts/lower-build.sh`. Raw files are named relative to
    `Native/NativeInterface.swift:380-385`). No epoch covers it. Part 2 needs
    one enter trampoline that no retirement frees (the VM's own, or a unit
    kept for good).
-3. **The resume table has five readers, not two.** Besides the generated
+3. **The resume table has four readers, not two.** Besides the generated
    return and `nativeResume`, the primitive method's activation
    (`lib.rs:1617-1631`) and `k_block_fallback` (`:1552-1568`) index their
    own unit's `kajo_resume` with the *caller's* resume index, which in
@@ -563,7 +594,7 @@ decision: the models package shares no file with the root package).
 ### Recommendations for parts 2 and 3 (not edits of the brief)
 
 - Part 2: the resume table's address in `NativeWorkerState` (W) for all
-  five readers; one `enter` trampoline outside every unit; the line stores
+  four readers (five as first written; the list above has four); one `enter` trampoline outside every unit; the line stores
   before `leaveVM`, no added fence.
 - Part 3: a code epoch word of its own, stored only where no unit code is
   under the worker (finding 1), with the test switch the model now has;
