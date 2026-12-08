@@ -479,3 +479,158 @@ Commits d6e53f3, 8e1697f and 9fb4862, each after the choice (90bea18).
   (LoweringTests), `theDistributedKajoHasTheLoweringLinkedInAndTheCopyKeepsIt`
   (DistributionTests; it reads `dist.sh`, since the linked `kajo` is made
   by `dist.sh` alone).
+
+### Step 4: the rule's clauses, measured
+
+Three Sample projects, made by `kajo new` on 2026-12-08: `low` and `off`
+(`--no-native`) from a checkout of the head's tree (`builds/ck-new`,
+`dist.sh checkout`, its `kajo` with the lowering linked in), and `c` from
+the starting commit's checkout (`builds/ck-start`, the C producer's
+phase). Raw rows in `step4/`; medians by `scripts/medians.py`.
+
+**The platform clause: met.** `new-check` (`new-check-1/out.txt`): the
+six Release products from clean with 0 warnings; `macos-release
+platform=MACOS`, `ios-release platform=IOS`, `ios-simulator-release
+platform=IOSSIMULATOR`, each with the section; the Mac launch
+`native=bound methods=3559 bound=1583 unbound=1976 generated=1165
+declined=0 groups=981 bind_ms=5.665`; `c_files=0 clang_or_c_in_script=0
+kajo_lowering_entries=2 copied_checkout_lowering=linked`; the stale
+library `native=refused reason="its layout hash is not this VM's build"`;
+`lowering=0` in every product; `new-check: ok`. No linker message about a
+platform or a minimum OS in any build log.
+
+**The first-frame clause: met on all three machines.** Ten launches a
+side in blocks off, low, c, c, low, off of five, every launch with
+`kajo-launch-report kajo-frames=10`:
+
+| Machine | off | lowering | C (beside) | lowering minus off | Thermal |
+|---|--:|--:|--:|--:|---|
+| Mac mini (`step4/mac-launch.txt`) | 261.5 | 273.9 | 257.1 | +12.4 | 1 (fair) on all 30 |
+| iPhone 13 Pro (`step4/devices/iphone.txt`) | 112.4 | 117.8 | 120.8 | +5.4 | 0 (nominal) on all 30 |
+| iPad Pro (`step4/devices/ipad.txt`) | 248.3 | 256.8 | 254.8 | +8.5 | 0 (nominal) on all 30 |
+
+Medians in ms (`step4/mac-medians.txt`, `step4/devices/*-medians.txt`).
+Bind: 5.6 to 6.1 ms on the Mac, 5.7 to 6.5 on the iPhone, 9.5 to 15.6 on
+the iPad (the C module's 9.3 to 11.5 there); every lowering launch
+`native=bound ... generated=1165 declined=0`. Frames missed in the 10 s
+windows: 0 on every launch but two on one iPad `off` launch
+(`step4/frames-missed.txt`). The first launch after a build or an install
+is each side's slowest (619.8 ms off on the Mac, 1089.7 ms off on the
+iPad). The Mac read thermal state 1 throughout, the C side's arm too; in
+step 1 the same Mac block read off 251.5 and C 260.5. Starting position 4
+held.
+
+**The build-time clause: met.** The phase by hand from clean (image
+built, `.build/kajo/native` removed), five runs a side interleaved on the
+Mac (`step4/phase-mac.txt`): the lowering 2.11 to 2.25 s, the C producer
+3.92 to 4.14 s; unchanged 0.116 to 0.121 s against 0.114 to 0.120 s. For
+iOS and the simulator, three runs a side each (`step4/phase-ios.txt`):
+2.11 to 2.12 s against 3.91 to 3.93 s. A whole Mac Release build from
+clean (`step4/build-mac.txt`, one each): 7.64 s with the lowering, 9.23 s
+with the C producer, 5.84 s off. Starting position 3 held.
+
+**Sizes** (decide nothing). Release binaries as Xcode builds them
+(unsigned, `new-check-1/out.txt`): Mac 2 333 152 bytes off and 6 586 464
+with the lowering's module; iOS 2 222 560 and 6 467 608; the simulator
+2 239 928 and 6 501 704. With the C module (step 4's builds): the Mac
+5 536 944, iOS as installed 5 448 576 against 6 499 440 with the lowering
+and 2 246 112 off. The archive: 4 724 768 bytes against the C producer's
+4 504 720. The app: 13 492 KiB against 9 336 off on the Mac.
+
+**Starting position 6 held**: `libtool -static` and `-force_load` were
+the whole link in every build; no linker option was added.
+
+**The shells** (`apps/`, `shells/`): `just apps` with 0 warnings without
+and with `KAJO_SHELL_AOT=1` (both shells; with it each bundled image and
+golden kernel has `.native.dylib` and `.c.native.dylib`, IOS or MACOS by
+`vtool`, `apps/dylibs.txt`). The golden part of the matrix by hand, one
+run, on the Mac shell and on the iPhone, with `native=1` and with
+`native=c`: 36 rows each, 12 `ok=1` and 24 `ok=-1` (no checksum
+published at 2 and 6 workers), 0 `ok=0`, `native=loaded
+<kernel>.kasm.native.dylib` (and `.c.native.dylib`), the iPhone at
+nominal throughout. The iPhone's `device.sh build` answered rc 0 the
+first time here.
+
+**The round trips** (`roundtrip/`): `app-roundtrip.sh mac` and `device`
+on copies of the `low` project, 0 failures each; the Release app built
+from clean in 7.2 s (Mac) and 8.2 s (iPhone), does not serve.
+
+**The scratch dmg** (`dist/`): `scripts/dist.sh 0.0.904` into
+`builds/dist-0.0.904`, with `KAJO_SIGN_IDENTITY` the Apple Development
+identity, so `distribution=0`, `--timestamp=none` and the dmg is named
+`-unsigned-dev`; no notarization (`KAJO_NOTARY_PROFILE` unset), no tag, no
+upload. It was not signed with the Developer ID identity: that mode asks
+Apple's timestamp server and no network was used. Its checks:
+`codesign --verify --deep --strict: ok`; spctl rejects the Apple
+Development origin, as for every local build; the bundled `kajo test`
+exit 0; `bundled kajo lowers: exit=0 methods=1165 groups=981 declined=0
+lowering=linked`; `the copied checkout's kajo lowers: exit=0
+lowering=linked`; `Contents/Helpers/kajo` 7 697 616 bytes (the plain
+release `kajo` 3 883 608). Mounted read-only by hand
+(`dist/dmg-lowers.txt`): the Helpers `kajo` lowered the Sample's image
+(`lowering=linked`), so did the checkout copied out of the image into a
+scratch support directory and a symbolic link to the Helpers `kajo` (as
+`/usr/local/bin/kajo` would be); its `kajo new` over the support copy made
+a project whose Mac Release build from clean took 8 s with 0 warnings and
+launched `native=bound methods=3559 bound=1583 unbound=1976
+generated=1165 declined=0 groups=981 bind_ms=5.937`.
+
+**The broken variants** (`broken/`): a checkout whose `kajo` is the
+package's plain release build (nothing linked, nothing beside it): the
+phase prints `kajo aot: the lowering is not linked into this kajo and its
+library libkajo_lower.dylib is not at <checkout>/Prebuilt/bin/libkajo_lower.dylib
+(...)` and `error: the native module was not built: kajo aot failed for
+arm64. Set KAJO_NATIVE=NO (in project.yml, or on the xcodebuild line) to
+build the app without it; it then runs interpreted.`, rc 1. A project
+whose phase lowers for macOS while Xcode builds for an iOS device: the
+link fails with `ld: building for 'iOS', but linking in object file
+(.../libkajo_native.a[2](kajo_native.o)) built for 'macOS'`, rc 65.
+
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/cranelift-part-4/check just check` on
+a449b31, which differs from the final code commit 9fb4862 in this doc
+alone: the core tier (chosen by `Sources/KajoAOT/Lowering.swift`,
+`Native/NativeBinding.swift` and the two `Platform/` files), 21 gates,
+`check-tier done core failed=0 10095s` (the size part's 10 105 s), every
+gate `leftover=0`. Toolchain: swift.org 6.4.2 first on PATH
+(`check/env.txt`). Against `~/kajo-scratch/cranelift-size/check/gates.log`:
+`swift-test-load` 727 s (690, which failed there), `tsan-load` 2906 s
+(2772), `linux` 1638 s (1832), `new-check` 296 s (280), the rest within
+a few seconds of theirs. The test bundles ran 537 VM tests (535 there:
+this part's two) and 182 compiler tests, 0 sanitizer reports; the four
+fuzzers `build=ok` at 0.77 to 3.15 million runs; the Linux pieces 542
+tests each, 12 of 12 loops alive, `kernels=22 lowered=10`; no margin row
+THIN. The aligned A/B against 4fac14e: 0.995 to 1.008 at one worker with
+instructions 1.000, 0.961 to 1.036 at eight with instructions 0.996 to
+1.001, checksums the same. The matrices: 159 rows each, 0 fallbacks;
+frames missed only in the oracle ring rows (4 to 5 of 1200 on the Mac, 5
+and 8 on the iPhone, behind 10.6 to 16.4 ms scavenge stops) and the hog
+rows with the budget off, and one iPhone `mainload` row under `young=stw`
+(1 of 1200, a 13.88 ms scavenge stop).
+
+Run by hand before the tier: `just ios-check` (rc 0, 0 warnings), `just
+linux build` (rc 0, `kajovm_warnings=36`), `just apps` with and without
+`KAJO_SHELL_AOT=1`, `new-check` (`new-check-1/`), and the new tests under
+the sanitizer beside twelve loops (`logs/tsan-new.txt`: 3 and 19 tests
+passed, 0 reports, 12 of 12 loops alive). No gate script this part
+changed owes `check-tier-test` (the dry run's list).
+
+### Not met, not done, not verified
+
+- The distributed `kajo` is 7 697 616 bytes against 3 883 608: the
+  lowering linked in.
+- The dmg was signed with the Apple Development identity only; the
+  Developer ID signature, its timestamp and notarization were not made.
+- `DistributionTests` reads `dist.sh` for the link and checks the copy;
+  the linked `kajo` itself is tested by `new-check`'s
+  `copied_checkout_lowering` and `dist.sh`'s own checks, not by a Swift
+  test.
+- The Mac's first frames ran at thermal state 1 ("fair") on every
+  launch, all three sides alike.
+- A Release app's frames were counted in 10 s windows only; the Sample
+  runs no scenario.
+- Both devices hold the repository's own shell, installed plain at the
+  end, and the Sample (`dev.katajamaki.kajo.sample`), last installed by
+  the round trip's Release build on the iPhone and the `off` block on the
+  iPad.
