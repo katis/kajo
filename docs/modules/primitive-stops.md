@@ -270,3 +270,174 @@ Build the recommended option; decisions only.
    reserve ran out, or more seeds always? Recommended: until it ran out,
    bounded, with the count printed; it tests the same claim and costs
    time only when the edge is late.
+
+## As built
+
+Built 2026-12-09 by a build agent from the main session's prompt
+(`~/kajo-scratch/primitive-stops/prompt.md`). Starting commit 4499e31.
+Raw files are under `~/kajo-scratch/primitive-stops/` and are named
+relative to it. The rule (`rule.txt`) was written at 13:03:30, after the
+start was measured against itself (`ab-control/table.md`) and before any
+number of part 2; addendum 1 (the decoy's answer, before any of the
+forcing test's numbers) has its own time line in `rule-time.txt`.
+Toolchain: swift.org 6.4.2 first on PATH.
+
+### Part 1: allocations and collections inside a stop
+
+Every call under `Sources/KajoVM` that allocates through a fallback
+(`allocate`, `allocateBytes`), collects or compacts (`collect`, `compact`,
+`collectOldSpace`, `compactOldSpace`), forwards (`becomeForward`) or runs
+the promote-all hook (`prepareOldSpaceOperation`), with the stop it runs
+in and the roots it gives. "Holds the stop's" means the roots include
+`gatherRoots`' (every live Process's stack, the running workers'
+`receiver` and `method` registers, the result registers, the ready
+queues, the pending roots). A collection's roots also reach the
+promote-all scavenge it begins with: `collect(extraRoots:)` hands them to
+`prepareOldSpaceOperation`, whose hook scavenges from exactly those roots
+when it is given an array and from `gatherRoots` only when it is given
+nil.
+
+| site | stop | roots given | the stop's? |
+|---|---|---|---|
+| `installInDictionary` (`ObjectModel/ObjectModelPrimitives.swift` 321), primitives 97 and 98 | the install's own (`stopWorld ... { _ in work() }`) | `[cls, sel, method]` and the fill | **no** (item 1); the no-VM path the same three |
+| `replaceMethodInStop` (the same file, `VM.replaceMethods`, tests only) | a host stop | none: `tryAllocateAny`, no fallback | no collection |
+| `Machine.allocate` slow path (`Interpreter/InterpreterState.swift` 321, 322) | the allocating worker's | `stop.roots()` with `keep` | yes |
+| `Machine.collect`, `compact` (the same file, 367, 378; primitives 11 and 12; `VM.collect`) | the caller's | `$0.roots()` | yes |
+| `Poll.swift` 103 (a full collection due at a poll) | the poller's | `$0.roots()` | yes |
+| `fullCollection` (`Nursery/YoungAllocation.swift` 224, 227; scavenge, large-object, Symbol-table and entry stops) | the caller's | `stop.roots()` | yes |
+| `promoteAllForOldSpace` (the same file, 421 to 463) | the operation's | `extra ?? gatherRoots(vm, [])`, then `roots + kept` | yes when given nil; the caller's array otherwise |
+| `primMakeMethod`, `makeMethod` (`ObjectModel/LiveMethods.swift` 165, 362, 372; primitive 143) | the make's | `stop.roots() + [code, class]` | yes |
+| `inStop` users (`ObjectModel/LiveClasses.swift` 265, 475, 593, 607, 627, 718, 729, 795, 796, 807; primitives 145 to 147, 163) | the class operation's | `roots()` and the operation's own objects (`keep`) | yes |
+| `inInstanceStop` (`ObjectModel/InstancePrimitives.swift` 142 to 224; primitives 167 to 170) | the walk's | `stop.roots()` (and the first Array) | yes |
+| `saveProcesses` (`Processes/SavedProcesses.swift` 181; primitive 142) | the save's | `stop.roots()` | yes |
+| `become` (`ObjectMemory/Become.swift` 20), `reshape` (`Reshape.swift` 70), `snapshot` (`Snapshot.swift` 188) | the caller's | the hook with nil | yes |
+| `VM.forwardMethods` (`Workers/VM.swift` 723, tests only) | a host stop | `becomeForward(extraRoots: &none)`: the hook gets `[]` | **no**: the promote-all scavenge runs with no roots (the seam is not this module's; said, not shown) |
+| `Image.allocate`, `allocateBytes` (`Loader/Image.swift` 213, 231), `FuzzEntry`, `saveImage` (`Loader/ImageFile.swift` 104), `Interpreter.collect` | no stop: the image build, a fuzz input, an image saved after its VM ended, the standalone interpreter | the build's or the interpreter's | not in a stop |
+
+Starting position 1 holds for every primitive: no other allocation inside
+a stop gives fewer roots than the stop's. The table names one more site,
+the host seam `VM.forwardMethods`, whose empty array (not nil) gives its
+promote-all no roots at all; it is a test seam that the brief keeps out
+of this module ("the seam `VM.forwardMethods` and the rule it lacks"), so
+it is said and not shown.
+
+### Part 1: raw oops held across a call that can stop or park
+
+| function | value | call that can stop or park | what holds it meanwhile | used after |
+|---|---|---|---|---|
+| `send` (inline) | the method from the cache or `lookupMiss` | none between the lookup and `invoke` (the poll is before) | - | `invoke` |
+| `invoke` | the method | none before `primitiveSend` or `activate` | - | - |
+| `primitiveSend` | `method` (raw word) | `primitive(prim, m, call)`: any primitive that allocates, stops, polls or stalls (below) | **nothing**: `save` records the caller's registers, no frame of the callee exists, `frameHolding` sees no frame | the out-of-memory error's selector; with no bytecodes the error's selector; else `om.count(of: bytecodes)` and `activate` (item 2) |
+| `primitiveSend` | the receiver and arguments | the same | the stack (`regs.sp` covers them) | the result's store |
+| `activationPrimitive` | `method` | none: closure activation, `spreadArray`, `isSelectorOf` and `runsOnce` do not stop; `perform` hands over to `send` and does not come back | - | `primitiveFailure` (refuted by reading) |
+| `specialSend` | no method (decision 89) | - | - | - |
+| `superSend` | the method from the cache or `lookupMiss` | none between the lookup and `invoke` (the poll is before) | - | `invoke` |
+| `doesNotUnderstand` | `handler`, the class's `doesNotUnderstand:` method | two `m.allocate` (the Array, the Message): each can stall, park for another worker's stop or stop the world | **its class's method dictionary only** | `invoke(..., handler, ...)` (the same shape as item 2; found, not this module's: the brief keeps item 2's fix to `primitiveSend` and `activationPrimitive`) |
+| `stackOverflow` | `method` | `grown`: `growStack` mallocs under the scheduler lock, no stop | - | `activate` (decision 89: VT_OVERFLOW refuted) |
+| VT_INVOKE (`nativeInvoke`) | `method` | `invoke` → `primitiveSend` | nothing (as `primitiveSend`) | `primitiveSend`'s three paths; the test's hook after |
+| VT_SEND (`nativeSendSlow`) | `m` from `lookupMiss` | none before `invoke` | - | `invoke` → `primitiveSend` |
+| VT_DNU (`nativeDNU`) | the selector and receiver (stack, literal frame) | `doesNotUnderstand` (above) | - | - |
+| VT_OVERFLOW, VT_SPECIAL | decision 89: refuted by a test and by reading | | | |
+
+The primitives that can stop, park, poll or stall before they answer
+(so before `primitiveSend` reads its method again):
+
+- every primitive that allocates through `Machine.allocate` or
+  `allocateBytes`, whose slow path can stall for the collector
+  (`stallForCollector`), park for another worker's stop or stop the world
+  and collect: 3 and 4 (`new:`, `basicNew`), the copies, the String,
+  Symbol, LargeInteger, Float and Array answers of module 8's primitives,
+  `doesNotUnderstand`'s Message, 166 (`plainBytecodes`);
+- those that stop the world themselves: 8 (`become:`), 11 and 12, 97 and
+  98, 142 (save), 143 (make), 145 to 147 and 163 (classes), 167 to 170
+  (the instance walks); interning a Symbol at a full bucket
+  (`bucketAtLargest`: a stall, then a stop with a full collection);
+- those that poll between chunks (`byteWorkPoll`: the long byte objects'
+  copies, fills, compares and searches in `ObjectModel/LongBytes.swift`,
+  38 through `Relocation/Hazard.swift`, the slot copy in
+  `ObjectModelPrimitives.swift`), each of which fails when a stop it
+  parked in changed a length;
+- 39 (`slowPeek`, tests only), which waits in a blocking region;
+- the Process primitives (20 to 34) that suspend: they leave with
+  `exit == .suspended` and `primitiveSend` never reads the method then.
+
+### Part 1: the forcing tests on the start
+
+Commit a83385c adds the tests, one seam, one hold and the prints to the
+start; nothing else of the product changed.
+
+- **Item 1, shown.** `anObjectHeldOnlyByAStackSurvivesAnInstallWhoseAllocationCollects`
+  for 97 and 98 (`KAJO_INSTALL_ROOTS_BY_HAND=1` there), on a83385c's
+  product, which is the start's for these primitives
+  (`runs/part1/install-roots-start.txt`): both read `held=true
+  installed=true collections=2 answer=@1 error=Optional(primitiveFailed
+  #at: (receiver MethodDictionary) primitive 1 in UndefinedObject>>holder
+  at pc 43) verifierFailures=0`. The Array held only by the holder's
+  stack was freed by the dictionary allocation's collection and its entry
+  given to the new MethodDictionary.
+- **Item 2, shown, at a hook after the primitive.** No primitive both
+  stops and then fails on demand, so the seam is a test's hook in
+  `primitiveSend` between the failed primitive and the method's use
+  (hook kind 3, `primitiveFailedHookKind`, on the worker's existing
+  `nativeTier.wrapperHook`; `runs/part1/item2-seam.diff`, one load and a
+  branch on the failure path). The forcing test
+  (`Tests/KajoVMTests/Interpreter/PrimitiveMethodTests.swift`) holds
+  worker 1 there for `failing` (`prim=3` with no argument fails), replaces
+  the method in its class (`VM.replaceMethods`) and collects (`VM.collect`),
+  each a host stop the worker parks in from the hook. Then, if the method
+  was freed, it copies a decoy method (it answers 66) until a copy takes
+  the freed entry. Interpreter, 3 of 3
+  (`runs/part1/primitive-method-start-interpreter-{1,2,3}.txt`):
+  `primitive-method before release: engine=interpreter freed=true
+  landed=false tries=300`, then `KajoVM/ObjectMemory.swift:206: Assertion
+  failed` (the load of the freed entry) and the test process ended on
+  signal 5. No decoy landed in 300 copies. A reading, not shown: `refillEntries`
+  takes the sweep's runs last first, and an image method's low index sits
+  in one of the last runs to go.
+  VT_INVOKE, 3 of 3 (`runs/part1/primitive-method-start-VTInvoke-*.txt`):
+  `engine=native fired=true freed=false landed=false tries=0 parks=3
+  invokeAfter=true answer=7`. The path is reached (the VT_INVOKE wrapper's
+  own hook saw the method after `invoke`), and the method is not freed
+  because a module bound at start keeps its methods as roots (decision
+  88's answer 3). A method with no native code, or one bound late, would
+  have no such root; that was not built.
+- **Item 3, shown.** `KAJO_SERVE_HOLD_MS` (a sleep in `serveTarget` after
+  the flush, before the signals were set; `runs/part1/item3-hold.diff`)
+  and `aSignalWhileTheTargetIsHeldAfterItsTokenLineEndsInOrder` (hold 10 s,
+  60 s under the sanitizer; the signal sent after one evaluate, 14 ms
+  after the token line), 3 of 3 for each signal
+  (`runs/part1/serve-hold-start-{1,2,3}.txt`): `serve-signal SIGTERM
+  hold_ms=10000 in_hold=true status=15 reason=signal ms=0 socket_left=true`
+  and `serve-signal SIGINT hold_ms=10000 in_hold=true status=2
+  reason=signal ms=0 socket_left=true`. Starting position 5 holds.
+- **Item 4, read.** Each seed of the two configurations now prints
+  `random-exhausted config= native= seed= tasks= exhausted= kept=
+  scavenges= ycLocal= ycOffloaded= promoted= fullRun= reclaims=
+  youngAllocs= blocks= heap=` (`exhausted` is `exhaustedScavenges`: the
+  scavenges whose promotion found no block and kept objects in place).
+  Five runs a mode of the interpreter's test alone under the sanitizer
+  beside twelve busy loops (`runs/item4/part1-*.txt`, `part1-read.txt`,
+  loops alive 12 of 12): `exhaustedReserve` failed 1 of 5 and
+  `exhaustedReserveOffload` 2 of 5. Over the ten runs no seed reached the
+  edge more than twice in five: seeds 2, 4, 5, 7 and 10 each counted
+  exhausted scavenges in one or two runs and none in the others, and the
+  same seed's old space ended at 6 to 17 of its blocks from run to run
+  (seed 2 under `young=offload`: 17, 12 and less). `ycLocal` and
+  `ycOffloaded` read 0 in every seed of both modes: with no promotion
+  reserve every young collection is the stop-the-world scavenge, so the
+  two modes reach the edge the same way. The reading: a seed counts one
+  only when its promotions, however its tasks fall on the four workers'
+  24 KiB nurseries and whenever its scavenges come, need a block at a
+  moment its heap of `3 + 2 * tasks + 2` blocks has none; about one seed
+  in ten does so in a given run (10 seeds of 100 seed runs counted one), so ten seeds
+  read 0 in about a third of the runs. Starting position 6 holds: the
+  edge depends on the schedule, not on the seed.
+
+  The native twin (`randomProgramsAgreeWithTheirModelNatively`) adds the
+  same configurations' exhausted scavenges to a tally of its own and
+  never asserts it: its only tally assertion is `slowedMarker`'s. The
+  brief's "has the same assertion" was wrong. Its five runs a mode under
+  the same load (`runs/item4/part1-native-*.txt`, `part1-native-read.txt`,
+  loops 12 of 12) read the same edge: 14 seeds of 100 seed runs counted
+  one, and one run (`exhaustedReserveOffload`, run 5) read 0, which the
+  assertion, had it been there, would have failed.
