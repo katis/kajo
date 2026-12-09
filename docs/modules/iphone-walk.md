@@ -672,6 +672,13 @@ The rule is part 1's `rule.txt`, unchanged; no addendum was written.
   says what it reads. A lean form that reaches 0.763 of the control in
   instructions (0.974 of the interpreter's) was bounded and not built: it
   is a second copy of `primitiveSend`'s rules (below, "Not built").
+- **On the iPhone `walk` is still 1.5 to 2.7 percent slower than
+  interpreted, inside the rule's spread.** By D3 it is "no slower" in both
+  after-blocks of the cooled pass (1.015 and 1.027 of the interpreter in
+  median time against bounds of 1.045 and 1.080), with 0.982 and 0.984 of
+  its cycles at 0.96 of its clock; the before-blocks read 1.087 and 1.094,
+  "slower". The phone did not stay at "nominal" through any block: each
+  started there and warmed to "fair" or "serious" within it (Part 3).
 - **Step 3 is not built.** The sound early answer in `nativeContinue` does
   not gain on `walk` by the rule (0.983 of its control in time, 0.968 in
   instructions; S3 asks for both under 1 - s and 0.98), so by P1 it is not
@@ -922,3 +929,109 @@ the same token, checked first in `nativeContinue` for every wrapper. It
 would be a second reader of the token in `nativeContinue`, which is the
 path whose one extra access cost `st-closures` a quarter of its cycles on
 the real build; it would need its own real-build reading.
+
+## Part 3 as measured
+
+Measured 2026-12-09 and 10 by the same agent after the tier passed, by rule
+D1 to D5. Each block: the bundle built and installed with `KAJO_SHELL_AOT=1`
+through the tree's own `scripts/device.sh build` (before: bcd0ac4's tree;
+after: 460c397's, whose code is the final code commit's), then part 1's
+`scripts/rows.sh` (I against `native=1`, `walk`, `fib`, `sends`, ten
+launches an arm, rotated). Order before, after, after, before. Raw rows,
+builds and the block log under `part3/<device>/`; D2 and D3 by
+`part3/scripts/d3.py` (`part3/d3-*.txt`), tables by part 1's `table4.py`
+(`rows-*-table.md`).
+
+**The iPhone 13 Pro, the cooled pass** (`part3/iphone-cool/`, 00:06 to
+00:25; `blocks2.sh` probes `fib` once a minute until a launch starts at
+"nominal", then runs the block):
+
+| block | walk N/I ms | s_d (fib I) | D3 | instructions | cycles | clock | thermal at launch start |
+|---|--:|--:|---|--:|--:|--:|---|
+| 1 before | 1.087 | 0.046 | slower | 1.259 | 1.038 | 0.952 | nominal 26, fair 34 |
+| 2 after | 1.015 | 0.045 | no slower | 1.130 | 0.982 | 0.963 | nominal 14, fair 26, serious 20 |
+| 3 after | 1.027 | 0.080 | no slower | 1.130 | 0.984 | 0.960 | nominal 13, fair 21, serious 26 |
+| 4 before | 1.094 | 0.042 | slower | 1.259 | 1.038 | 0.951 | nominal 12, fair 19, serious 29 |
+
+`walk` medians: before I 3756 and 3815 ms, N 4082 and 4175; after I 3830
+and 3797, N 3886 and 3900. The clock's part: native code runs the P cluster
+at 0.95 to 0.96 of the interpreter's clock in every block, before and after;
+after the helper the cycles are under the interpreter's (0.982, 0.984), so
+what is left of `walk`'s time is the clock, not the instructions. `fib`
+N/I 0.30 to 0.31 and `sends` 0.45 to 0.46 after (0.51 before); `sends`
+gains with the helper too (its instructions 0.808 of I against 0.893).
+
+**The iPhone, the first pass** (`part3/iphone/`, 23:29 to 23:46, no wait for
+"nominal"; the phone had just run the tier's matrix): blocks 1 to 4 read
+1.090, 1.021, 1.007 and 1.062 (s_d 0.058, 0.056, 0.034, 0.133); block 4's
+interpreted `walk` spread from 4003 to 6876 ms. Kept as a row; the cooled
+pass decides.
+
+**The iPad Pro** (`part3/ipad/`, 23:47 to 00:06, every launch at "nominal"):
+
+| block | walk N/I ms | over fast mode | s_d | instructions | cycles | clock | slow-mode launches (I, N) |
+|---|--:|--:|--:|--:|--:|--:|---|
+| 1 before | 0.951 | 0.951 | 0.010 | 1.260 | 0.951 | 1.000 | 0, 1 |
+| 2 after | 0.892 | 0.891 | 0.010 | 1.130 | 0.891 | 0.996 | 0, 1 |
+| 3 after | 0.893 | 0.893 | 0.010 | 1.130 | 0.893 | 0.996 | 0, 1 |
+| 4 before | 0.954 | 0.953 | 0.010 | 1.260 | 0.952 | 1.000 | 0, 1 |
+
+D4: one N launch of `walk` a block in the slow mode (above 1.08 of the
+arm's fastest), none of I; the verdict over all ten and over the fast mode
+alone is the same. Before the helper the iPad was already faster natively;
+it gains 6 percent more.
+
+**The devices afterwards** (`part3/restore.txt`): the repository's own
+shell built and installed on both, `device.sh: built KajoShell Release in
+13s, installed dev.katajamaki.kajo.shell`, each device.
+
+### Deviations
+
+- Step 1's bound used one prototype build for every arm (as rule M1 asks:
+  the control is the same build with the lever off), and the prototype put
+  the token's refresh in the control too; the real build was then read
+  against the start, where the refresh's cost showed and was removed.
+- The bound's tests row was run again into its own file (`raw-tests.txt`):
+  the first run's relative output path lost it.
+- Part 3 has a second iPhone pass that waits for "nominal" before each
+  block (`blocks2.sh`), after the first pass ran hot.
+- No addendum to the rule was written; the real-build reading uses the
+  start's build as C and C2, the rule's own arms in every other respect.
+
+### Not done, not verified
+
+- Hl (the lean copy) and step 3 (the early answer in `nativeContinue`) are
+  not built; their real-build costs are not measured.
+- Stepping's case of the token (primitive 158) has no test of its own; the
+  kernel's and the tools' tests, which step, run natively and bound late
+  (`native-kernel-test`, `native-late`) and pass.
+- Why one load and compare of the token in `nativeContinue` cost
+  `st-closures` a quarter of its cycles at equal instructions is not
+  established (the disassembly of that build was not read).
+- No device row ran a whole block at "nominal" on the iPhone.
+
+### Found, and not this module's
+
+- `st-closures` on the Mac is sensitive to `nativeContinue`'s code shape:
+  one extra load and compare there took a quarter more cycles.
+- The iPhone warms from "nominal" to "serious" within one block of 60
+  launches (about three minutes); its clock falls from 3.2 to 2.8 GHz.
+
+### Open questions (decisions only; recommendations)
+
+1. Build the lean helper (Hl: `primitiveSend`'s success path without its
+   `restore`, its other paths shared through a split of `primitiveSend`
+   into the call and the after-part), which takes `walk` to 0.885 of the
+   start and 0.97 of the interpreter's instructions? It changes the
+   interpreter's `primitiveSend`. Recommended: yes, as a module of its own,
+   with the A/B by rule 1b, because the iPhone's remaining gap is the clock
+   and fewer instructions are the lever left in reach.
+2. Build step 3's early answer in `nativeContinue` (E: `st-closures` 0.706
+   and `closures` 0.931 of an inflated control, `walk` 0.983)? Recommended:
+   bound it again against the true start first; `nativeContinue` proved
+   sensitive to one load.
+3. The return helper (decision 83's question 1): with the helper built the
+   module is 0.4 percent smaller than the start, so a return helper's text
+   saving (1.51 to 1.32 of the C product's text in decision 83) and its
+   `fib` cost (5 to 7 percent) are as decision 83 measured them.
+   Recommended: not now; the iPhone's `walk` is within the rule's spread.
