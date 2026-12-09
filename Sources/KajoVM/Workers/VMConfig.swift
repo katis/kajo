@@ -342,6 +342,11 @@ struct NativeTierTestSwitches: Sendable {
     /// between (the verifier's check at the reuse; the forcing test's
     /// product assertion).
     var nativeReuseOneReading = false
+    /// Part 3's follow-up: no leave at a native poll (the workers are not
+    /// given the wanted epoch at the bind): a worker that never returns to
+    /// the driver of its own accord holds a retired range for good (the
+    /// native-loop test's quiet bound).
+    var nativeNoEpochLeave = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

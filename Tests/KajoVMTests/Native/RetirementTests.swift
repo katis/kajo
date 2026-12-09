@@ -607,43 +607,130 @@ func retireBetweenUnits(oneReading: Bool = false) throws -> BetweenUnitsResult {
 
 // MARK: - while workers run
 
+/// The hook of the native-loop tests, on the publisher thread: at
+/// `.serviced` for unit 1 (its range just handled), the first time the unit
+/// reads released, worker 1's code epoch word at that moment (an atomic).
+final class ReleaseOrder: @unchecked Sendable {
+    let vm: VM
+    let released = Atomic<Bool>(false)
+    let wordAtRelease = Atomic<UInt64>(0)
+    init(vm: VM) { self.vm = vm }
+    func at(_ point: Int32, _ m: UInt64) {
+        guard point == NativePublishPoint.serviced.rawValue, m == 1, !released.load(ordering: .relaxed),
+              vm.nativeUnitStates[1] == NativeUnitState.released else { return }
+        wordAtRelease.store(vm.nativeCodeEpochWord(worker: 1), ordering: .relaxed)
+        released.store(true, ordering: .releasing)
+    }
+}
+
+/// What the native-loop test reads.
+struct NativeLoopResult {
+    var native = false
+    var reused = false
+    var retiredAt: UInt64 = 0
+    var wordAtRelease: UInt64 = 0
+    var leaves: UInt64 = 0
+    var preemptions: UInt64 = 0
+    var stopS = 0.0
+    var totalS = 0.0
+    var epochWaitMaxMs = 0.0
+    var quietS = 0.0
+    var failures: UInt64 = 0
+    var reusedAtEnd: UInt64 = 0
+    var iterations: Int64 = 0
+    var line = ""
+}
+
 /// A worker in a native loop of unit 0 that does not return to the driver
 /// of its own accord (`spinUntil`: a backward jump and a primitive send,
 /// nothing interpreted; a slice of a minute): unit 1, which it does not use,
-/// retires (its lines emptied by the test's unbind), and the publisher
+/// retires (its lines emptied by the test's seam), and the publisher
 /// thread's reuse waits for the code epoch; the worker passes a point at
-/// its next native poll (`nativeEpochLeaves`), and the range is given out
-/// within the rule's bound (part3/rule.txt, item 3). (Its first form
-/// retired the ring's unit while the loop ran the ring: the loop then
-/// interpreted the unbound methods and left native code of its own accord,
-/// which the Linux gate showed.)
-@Test func aRetirementCompletesWhileAWorkerRunsANativeLoop() throws {
+/// its next native poll (`nativeEpochLeaves`), and the range is given out.
+/// Part 3's follow-up, item 5: no wall-clock bound decides. The wait for
+/// the reuse ends on the reuse or on `quiet` seconds in which worker 1's
+/// code epoch word did not change (the worker neither left native code nor
+/// entered again); the order is the assertion: when the publisher found
+/// unit 1 released, worker 1's word was past the retirement's E (it had
+/// left the code it was in at the retirement and entered again, or was
+/// outside). `noLeave`: the broken variant `nativeNoEpochLeave`.
+func nativeLoopRetirement(noLeave: Bool, quiet: Double) throws -> NativeLoopResult {
     let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", thread: true) { c in
         c.sliceNs = 60_000_000_000
+        c.nativeTestSwitches.nativeNoEpochLeave = noLeave
     }
+    let order = ReleaseOrder(vm: rt.vm)
+    var hook = unsafe NativePublishHook()
+    unsafe hook.context = Unmanaged.passUnretained(order).toOpaque()
+    unsafe hook.at = { ctx, point, m in unsafe Unmanaged<ReleaseOrder>.fromOpaque(ctx!).takeUnretainedValue().at(point, m) }
+    rt.vm.setNativePublishHook(hook)
     let p = rt.spawn("spinUntil")
-    let bound = underThreadSanitizer ? 10.0 : 1.0
     let wide = underThreadSanitizer ? 600.0 : 120.0
+    var r = NativeLoopResult()
     // Worker 1 inside native code: its code epoch word (an atomic) is not
     // quiescent.
-    let native = eventually(wide, margin: "retirement.nativeLoop.native") {
+    r.native = eventually(wide, margin: "retirement.nativeLoop.native") {
         rt.counter(.nativeGroupsPublished) == UInt64(rt.vm.nativeRequests) && rt.vm.nativeCodeEpochWord(worker: 1) != codeQuiescent
     }
-    #expect(native, "the loop never ran natively: \(rt.retireLine)")
+    r.retiredAt = rt.vm.nativeCodeEpoch
     let t0 = now()
     #expect(rt.vm.unbindNativeForTest(rt.ring(0..<3)) == 3)
-    let reused = eventually(wide) { rt.counter(.nativeRangesReused) == 1 }
-    let dt = Double(now() &- t0) / 1e9
-    printMargin("retirement.nativeLoop", .deadline, value: dt, bound: bound)
+    r.stopS = Double(now() &- t0) / 1e9
+    // The quiet wait: progress is a change of worker 1's word.
+    var last = rt.vm.nativeCodeEpochWord(worker: 1)
+    var lastChange = now()
+    while !order.released.load(ordering: .acquiring) {
+        let w = rt.vm.nativeCodeEpochWord(worker: 1)
+        if w != last { last = w; lastChange = now() }
+        if Double(now() &- lastChange) / 1e9 > quiet { break }
+        usleep(500)
+    }
+    r.reused = order.released.load(ordering: .acquiring)
+    r.totalS = Double(now() &- t0) / 1e9
+    r.quietS = Double(now() &- lastChange) / 1e9
+    r.wordAtRelease = order.wordAtRelease.load(ordering: .relaxed)
+    if r.reused {
+        printMargin("retirement.nativeLoop", .quiet, value: r.quietS, bound: quiet)
+        printMargin("retirement.nativeLoop.total", .time, value: r.totalS, bound: nil)
+    }
     rt.vm.setGlobalNow(11, Oop(smallInteger: 1))
     rt.waitAllTerminated(wide, margin: "retirement.nativeLoop.end")
-    let iterations = rt.result(p)
+    r.iterations = rt.result(p)
+    // The worker is outside native code now: the range goes at the
+    // publisher's next pass (the broken variant's only reuse).
+    _ = eventually(wide) { rt.counter(.nativeRangesReused) == 1 }
     rt.vm.shutdown()
-    print("retirement native-loop: s=\(String(format: "%.4f", dt)) bound=\(bound) leaves=\(rt.vm.nativeEpochLeaves) preemptions=\(rt.vm.counters.preemptions) iterations=\(iterations) \(rt.retireLine)")
-    #expect(reused && dt < bound)
-    #expect(rt.counter(.nativeRetiredWhileInNative) == 1 && rt.vm.nativeEpochLeaves > 0)
-    #expect(iterations > 0 && rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    r.leaves = rt.vm.nativeEpochLeaves
+    r.preemptions = rt.vm.counters.preemptions
+    r.epochWaitMaxMs = Double(rt.vm.nativeCodeEpochWaitMaxNs) / 1e6
+    r.failures = rt.nativeVerifierFailures
+    r.reusedAtEnd = rt.counter(.nativeRangesReused)
+    r.line = "retirement native-loop: noLeave=\(noLeave) reused=\(r.reused) s=\(String(format: "%.4f", r.totalS)) stopS=\(String(format: "%.4f", r.stopS)) epochWaitMaxMs=\(String(format: "%.3f", r.epochWaitMaxMs)) quietS=\(String(format: "%.4f", r.quietS)) quietBound=\(quiet) retiredAt=\(r.retiredAt) wordAtRelease=\(r.wordAtRelease) leaves=\(r.leaves) preemptions=\(r.preemptions) iterations=\(r.iterations) reusedAtEnd=\(r.reusedAtEnd) \(rt.retireLine)"
+    print(r.line)
     rt.stop(shutdown: false)
+    return r
+}
+
+/// The range is released after the worker left the code it was in at the
+/// retirement, never before, and it left at a native poll (no preemption:
+/// the slice is a minute). The time is a margin, not the assertion.
+@Test func aRetirementCompletesWhileAWorkerRunsANativeLoop() throws {
+    let r = try nativeLoopRetirement(noLeave: false, quiet: underThreadSanitizer ? 600 : 60)
+    #expect(r.native, "the loop never ran natively: \(r.line)")
+    #expect(r.reused, "no reuse, worker 1's word unchanged for \(r.quietS) s: \(r.line)")
+    #expect(r.wordAtRelease > r.retiredAt, "released while worker 1's word read \(r.wordAtRelease): \(r.line)")
+    #expect(r.leaves > 0 && r.preemptions == 0, "\(r.line)")
+    #expect(r.iterations > 0 && r.failures == 0, "\(r.line)")
+}
+
+/// The broken variant: with no leave at a native poll the worker keeps the
+/// retired range for good; the wait ends on its quiet bound with no reuse
+/// and no leave, and the range goes only once the loop ends.
+@Test func withNoLeaveAtANativePollTheRangeWaitsForTheLoopToEnd() throws {
+    let r = try nativeLoopRetirement(noLeave: true, quiet: 2)
+    #expect(r.native, "\(r.line)")
+    #expect(!r.reused && r.leaves == 0, "\(r.line)")
+    #expect(r.reusedAtEnd == 1, "\(r.line)")
 }
 
 /// The race, driven: four Processes run the ring and a native loop of

@@ -88,6 +88,11 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
                 unsafe p.initialize(to: b)
                 unsafe state.pointee.native = p
                 for i in 0..<workerCount { unsafe attachNative(workers[i], p) }
+                // Part 3's follow-up: the broken variant with no leave at a
+                // native poll (the workers do not see a reuse waiting).
+                if config.nativeTestSwitches.nativeNoEpochLeave {
+                    for i in 0..<workerCount { unsafe workers[i].pointee.nativeTier.codeEpochWanted = nil }
+                }
                 // Part 3: a forward unbinds through the bound list, and the
                 // stop-the-world mark walks it as a weak list.
                 let vmState = unsafe state
