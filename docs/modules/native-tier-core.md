@@ -615,3 +615,306 @@ decision: the models package shares no file with the root package).
   from groups of like bytecode length.
 - The machine was not quiet during items 6 and 7 (system indexing at
   about one core).
+
+## Part 2 as built
+
+By the build agent, 2026-12-08, from the starting commit 5efe47d (clean,
+nothing unpushed). Toolchain: swift.org 6.4.2 (swiftly, first on PATH),
+Rust 1.100.1 through `scripts/lower-build.sh`. Raw files are under
+`~/kajo-scratch/native-tier-core/part2/` and named relative to it. The rule
+(`rule.txt`) was written at 22:15:22 (`rule-time.txt`), before the first
+number it reads (`runs/oracle-beside.txt`, 22:26:14).
+
+### What is not met, said first
+
+- Nothing of the bar is unmet on the tier: the core tier on the final code
+  commit a8da029 read `failed=0` in 9103 s
+  (`check/gates.log`, last line `check-tier done core failed=0 9103s`;
+  part 5's took 8745 s). What follows is what the part does not do.
+
+- **`publishOutsideParticipation` is not found under seeds**: 0 hits in
+  2000 seeds (`runs/seeded-search-outside-2000.txt`). Its fault needs a
+  whole forwarding stop to run between one publication's hash and its
+  line store; the walk that keeps the token nine times in ten rarely gives
+  the forwarding thread that long a run at that one point, and when the
+  forward runs earlier the request is dropped by its comparison (the
+  correct outcome). The unit test forces the order with a hook and fails
+  1 of 1 run. The other two variants are found (below).
+- **The late-bound oracle does not join `native-golden`**, by the rule: the
+  gate took 180 s alone and `native-check.sh late` 150 s (83 percent, the
+  bound 25). It runs by hand (`NATIVE_CONFIGS=lowered
+  scripts/native-check.sh late`) and as the Swift suite's
+  `theRingBoundLateAnswersAsBoundAtStart` and the late random programs in
+  every test gate.
+- **No method-replacing step in the random programs.** The vehicle's
+  requests are fixed at the bind, from a module compiled ahead of time; a
+  method made at run time has no group in any unit, and a replaced method
+  stays bound (bound methods are roots in this part). The step waits for
+  part 3 (unbinding by death, so a replaced method's group leaves) and for
+  the next module (a compiler in the process, so a new method gets a
+  group). What part 2 does test of replacement is the forward: a forward
+  before a publication is dropped by its comparison
+  (`aRequestAForwardOvertookIsDroppedByItsComparison`), and one that lands
+  inside it waits for the publisher
+  (`aForwardWaitsForAPublicationInsideParticipation`).
+- The verifier's failures are counted (`nativeVerifierFailures`) and, under
+  `Headless`, trap with their message; the tests record and count, so the
+  quoted runs below give counts, not the message text.
+
+### What changes the protocol or the brief
+
+Nothing changes the protocol: every step is the model's, in the model's
+order (`docs/models/native-tier.md`, "Part 2 of the module: the steps as
+built"), so the model's code and tests are unchanged. Three things the
+brief left to the code:
+
+1. **A forwarding stop must rewrite the pending roots.** `becomeForward`
+   rewrote the root registry, the class table and the heap, never the
+   pending roots; a request's root would have named a freed entry after a
+   redefine. `forwardPendingRoots` (`Processes/External.swift`) runs after
+   the redefine primitive's `becomeForward` (`ObjectModel/LiveClasses.swift`)
+   and after the test seam `VM.forwardMethods`. Then the publisher hashes
+   the new method and drops the request, which is the model's step.
+2. **The verifier needs the group each publication wrote.** Without the
+   comparison, a forwarded request and the new method's own request both
+   publish into one line; whichever comes second leaves a line that hashes
+   right. The bound list keeps each publication's group and the verifier
+   fails a line that names another one.
+3. **`VMConfig` may not grow.** Its new fields first moved every later
+   field of `VMConfig` and `VMState` and 82 functions of the hot path's
+   objects differed by an offset (`runs/disasm-1/list.txt`). The units and
+   the late-binding settings now sit behind one reference
+   (`NativeTierConfig`) in the slot the module had; `runs/disasm-3/` is the
+   result (below).
+
+### How the vehicle gets its units
+
+`kajo aot --units N` (and `NativeTest.units` in the tests) splits the
+methods a configuration lowers into N units by their hash (`h0 % N`, so
+methods of equal content share a unit) and lowers them one after another
+into N objects, `kajo_native.o`, `kajo_native.1.o`, ...: unit u gets the
+facts' constants `RESUME_BASE` (the sum of the earlier units' resume points)
+and `UNIT` u, so its `rx` tables and its shared functions' packed resume
+indexes are indexes of the one table. Each object is a dylib; `kajo run`
+and `kajo test` take `--native` once per unit, unit 0 first (its
+`kajo_enter` is the trampoline), and with `--bind-late` the units' groups
+are requested at the VM's start and published one at a time by the
+publisher thread while the program runs (`--bind-late-us` microseconds
+apart, 0 by default). With `--count-unit-returns` (the lowering's
+`LOWER_COUNT_UNIT_RETURNS`, never the product's) every generated return
+compares the caller's group record's unit word with its own unit and
+counts the crossings in the worker (`W_NCROSS`); the run line's
+`nativeCrossUnitReturns` is the counter that shows a return crossed units.
+
+### What was built
+
+- **The one resume table** (`Native/NativeBinding.swift`): reserved once
+  for `nativeResumeCapacity` (2^22 entries, 64 MiB of address space),
+  never moved; each unit's `KResume` entries are copied into its range
+  before any of its groups is findable. Its address is
+  `NativeWorkerState.resume` (`W_RESUME`, in the slot the module's
+  descriptor had, so no field moves), read by all four readers: the
+  generated return, the primitive method's activation and
+  `k_block_fallback` (all through `resume_entry`, `lower/src/lib.rs`, one
+  `ldr` from the worker in place of a GOT `adrp`+`ldr`), and `nativeResume`.
+  A module's descriptor ends with its resume base and unit (interface
+  version 2), a group record with its unit (64 bytes).
+- **Units**: `NativeUnit` (module, range, groups), the count of units
+  registered `NativeUnitsShared.live` (a `VMWord`, a seeded point, a row
+  in `CoreWordRuleTests`), the ranges refused when they overlap. Unit 0 is
+  registered at the bind and is the trampoline unit (open question 4's
+  recommendation): `NativeTierWorker.enter`, a field after
+  `Worker.floatPath`, so no offset moves.
+- **Publication** (`Native/NativeUnits.swift`, `publishNext`): the steps
+  as the protocol says (the request a pending root since the bind, the
+  unit's entries and then `live`, `enterVM` by the publisher's own worker
+  at index workerCount + 2, the hash compared at every publication,
+  `line.group` then `line.activate` as releasing stores, the bound list,
+  `leaveVM`). No method epoch, no lock but the pending table's, no stop.
+  The publisher is the thread that publishes as a participant (open
+  question 3's recommendation): a thread of the VM (`VM.start`) or a test
+  calling `VM.publishNativeNext`. A module bound at start and units bound
+  later do not share a process (open question 2's recommendation: late
+  binding binds every unit late; a bind at start binds every unit at
+  start).
+- **Readers**: Swift's loads of `line.group` acquire (`nativeGroup`), the
+  unbind's stores are relaxed atomics in its stop; generated code is
+  unchanged but for the table's address.
+- **The verifier at every stop** (`verifyNativeAtStop`, from `stopWorld`
+  when the stop verifiers are on): every non-empty bound line names a group
+  of a registered unit, the group its publication wrote, with its
+  `activate`, on an entry that holds a CompiledMethod whose hash is the
+  group's (hashed once per bound method; a bind at start hashed them
+  already); every native marker in a Process's stack is an index of a
+  registered unit's range.
+- **Counters** (the run line, `kajo test`'s native event): `nativeUnits`,
+  `nativeBindLate`, `nativeRequests`, `nativeUnitsRegistered`,
+  `nativeGroupsPublished`, `nativeRequestsDropped`, `nativeHashCompared`,
+  `nativePublishedWhileRunning`, `nativePublicationStops` (counted in
+  `stopWorld` when the publisher requests one), `nativeCrossUnitReturns`,
+  `nativeVerifies`, `nativeVerifierFailures`; `nativeBound` is the bound
+  list's length.
+- **Bound methods stay roots**: a bind at start adds registry roots as
+  before; a late-bound method keeps its request's pending root.
+  `becomeForward` unbinds as before, through relaxed atomic line stores.
+
+### Seams left for part 3
+
+- `ObjectMemory.unbindNative` (`Native/NativeBinding.swift`): the unit's
+  count of live groups falls here; retirement when it reaches 0.
+- `publishNext` (`Native/NativeUnits.swift`), after the line stores: the
+  unit's count of live groups rises here.
+- `NativeBoundList` and `NativeBound.handle`: the bound list a final mark's
+  stop walks as a weak list (`runFinalMark`, after the weak slots); a dead
+  method's line emptied, its pending root released.
+- `NativeUnitsShared`: retirement state and the code epoch word go beside
+  `live`; `NativeUnit` gains its live-group count.
+- `nativeResumeCapacity` and `writeUnitEntries`: a retired range is given
+  out again only after the code epoch.
+- The driver's trampoline stays unit 0's, which is never retired.
+
+### Tests
+
+All quoted lines are in the files named.
+
+- **The model**: unchanged and run (`just model-check` by hand, rc 0,
+  `gates/model-check.txt`).
+- **`LateBindingTests`** (`Tests/KajoVMTests/Native/LateBindingTests.swift`):
+  the ring of six methods in three units. The oracle at 1 and 4 workers:
+  `late-binding ring workers=4 late=true answer=62016 sends=200664
+  nativeSends=198112 requests=56 published=56 dropped=0 units=3
+  registered=2 cross=152225 stops=0 verifies=0 failures=0`, the sends of
+  the run bound at start (`runs/late-tests-2.txt`). Publication while a
+  Process runs, the loop ending only after the counter says every request
+  is published: `late-binding while-running requests=56 published=56
+  whileRunning=56 iterations=77 nativeSends=214532 cross=164810
+  toNativeAtPoll=732`. Ranges that overlap are refused; requests and
+  late-bound methods survive collections.
+- **The broken variants**, each a test switch with its row in
+  `SwitchTableTests`, each failing the native verifier
+  (`nativeVerifierFailures`) where its correct form reads 0
+  (`runs/late-tests-1.txt`, again under the sanitizer in
+  `gates/tsan-load-new.txt`):
+  - `publishWithoutRecheck` (a forward before the publication): `recheck=true
+    dropped=1 nativeVerifierFailures=0`, `recheck=false dropped=0
+    nativeVerifierFailures=1` (a line naming a group of another hash or
+    another publication's group);
+  - `publishOutsideParticipation` (the forward lands between the comparison
+    and the line stores, forced by a hook): `outside=false ...
+    nativeVerifierFailures=0`, `outside=true ... nativeVerifierFailures=1`
+    (a line on an entry that holds no method);
+  - `publishLineBeforeUnit` (the unit's entries after the line and after
+    leaving; a stop between): `broken=false ... nativeVerifierFailures=0`,
+    `broken=true stopsAtLined=2 nativeVerifierFailures=1` (a group of no
+    registered unit).
+  - `activate` stored before `group` is **not built**: it fails no named
+    check. The model finds only claim 1 broken, which is not safety: a frame
+    that entered through `activate` and finds `group` empty at its return
+    takes the slow return and goes on interpreted, as an unbound frame
+    does, and no verifier can tell that from a publication still under way.
+- **The random programs bound late** (`randomProgramsAgreeWithTheirModelBoundLate`,
+  `Workers/RandomPrograms.swift`): thirty seeds in each of `oneWorker`,
+  `eightWorkers`, `stopEveryPoll`, `preemptEveryPoll`, `perturbed`,
+  `collectEveryAllocation`, `markingAlwaysOn` and `relocateEveryLiveBlock`,
+  three units, the publisher thread with no pause: every answer the
+  model's, no publication took a stop, the verifier silent, and per
+  configuration publications while workers ran and returns that crossed
+  units (`random programs stopEveryPoll late: published=2581
+  whileRunning=2574 cross=1373`, `runs/random-late-3.txt`). A first form
+  with 10 µs between publications let `perturbed` and
+  `relocateEveryLiveBlock` end before any native code ran
+  (`runs/random-late-2.txt`); the test drives to the edge now.
+- **The late oracle on the twelve golden kernels and the kernel's and the
+  tools' tests** (`NATIVE_CONFIGS=lowered scripts/native-check.sh late`,
+  `gates/native-late.txt`, 96 s): every kernel bound late at 1 and 8
+  workers ends with the checksum and the sends of the same units bound at
+  start (`st-closures ok 210210000 ... 8w: late ms 195.5 published 3560
+  while running 3548 crossings 59343666`), `crossings ok: 691327663
+  returns crossed units over the twelve kernels` (`arith` and `floats`
+  cross none: their methods return within a unit); `kernel ok: every test
+  passed bound late, 3554 of 3554 requests published, 3550 while running,
+  64031800 returns crossed units, no publication took a stop`, `dev ok:
+  ... 4490 of 4490`.
+- **Under ThreadSanitizer beside twelve busy loops**, the new suites once
+  (`gates/tsan-load-new.txt`): `rc=0 s=575 loops_alive_at_end=12/12
+  tsan_reports=0`, 13 tests passed. Its first run found a Swift access race
+  (the publisher's cursor and the host's read of the thread handle were
+  fields of one struct) and hung in the sanitizer's symbolizer against a
+  concurrent `dlopen` (`gates/tsan-hang-sample.txt`); the cursor has its
+  own allocation since. ThreadSanitizer sees none of the generated code.
+- **The seeded scheduler** (`Tests/KajoVMTests/Seeded/SeededVariantTests.swift`,
+  three new variants, the publisher on one thread, a forward or two empty
+  stops on another, the verifier the check): `publishWithoutRecheck` hits
+  200 of 200, `publishLineBeforeUnit` 13 of 200 (first at seed 10),
+  `publishOutsideParticipation` 0 of 2000; unbroken 0 failing of 200 each
+  (`runs/seeded-search-*.txt`). The gate holds the first two at seeds
+  1 to 3 and 8 to 10; `just seeded` rc 0 in 101 s (`gates/seeded-2.txt`;
+  its first run by hand failed at once because `script` read a socket for
+  its stdin, not the tests: `gates/seeded.txt`).
+- `SwitchTableTests` has the three rows, `CoreWordRuleTests` the rows
+  `NativeUnitsShared.live` (a point) and `NativeUnitsShared.shutdown`.
+
+### The hot path
+
+- **`interpret` is the start's instruction for instruction**:
+  `scripts/disasm-diff.sh` (in the scratch directory) builds both trees as
+  `just arc-check` does and compares every function of the objects
+  Dispatch, Send, Poll, Frames, Safepoint, Primitives, NativeInterface,
+  Special, Interpreter and Run, each disassembled alone with an `adrp`'s
+  page and the symbol annotations removed: `functions compared=399
+  same=363 differ=36 unpaired=2` (`runs/disasm-3/list.txt`). `interpret`
+  (1543 instructions), `pollSlow`, `pollAndSend`, `pollAtJump`,
+  `specialSend`, `returnSlow`, `doReturn`, `superSend`, `enterVM`,
+  `leaveVM` and `park` are the same. The 36 that differ, each by design:
+  `stopWorld` and its 26 specializations (the publisher's stop counter and
+  the native verifier), `markCaller`, `nativeResume`, `nativeContinue`,
+  `interpreterLeavesForNative` (the acquiring load of the line, the one
+  table), `drive` (the trampoline from the worker), and
+  `Interpreter.bind`, `init`, `destroy` (units). The two unpaired are
+  compiler helpers of `Interpreter.swift`.
+- `just arc-check` rc 0 (`gates/arc-check.txt`).
+- The product module: `native-golden`, `native-kernel-test` and
+  `native-cc` rc 0, `scripts/native-sends.txt` unchanged, and the
+  `lowered-subset` text 3 448 660 bytes on the kernel image (3 460 428 at
+  the size part's measure, under its ceiling of 3 529 637): one
+  instruction fewer at each resume (the table's address is one `ldr` from
+  the worker where it was a GOT `adrp` and `ldr`).
+- **The layout hash moves** (`W_RESUME` and `W_NCROSS` among the
+  constants) and the interface version is 2: a module made by the starting
+  commit's `kajo aot` is refused whole: `nativeRefused=interface_version_1,_this_VM's_is_2
+  nativeBound=0` (`runs/old-module-refused.txt`).
+- The aligned A/B: the rule's item 1b over the tier's own A/B (`check/ab/table.md`)
+  against the start measured against itself in a clone of 5efe47d just
+  before (`ab-control/table.md`; beside it, the TSan loops' load average
+  still falling from 38, no process over 26 percent of a core,
+  `runs/ab-control-beside.txt`): no row costs; two are near, `alloc` at 8
+  workers (median 1.013, fastest 1.033, instructions 1.005, the clause's
+  limit and not past it) and `ivars` at 1 (median 1.002 against a spread
+  of 0.001, fastest 1.002, instructions 1.000); `interpret` is the same
+  instruction for instruction, so both are placement
+  (`runs/ab-read.txt`).
+
+### The tier
+
+The core tier on a8da029, the final code commit
+(`check/gates.log`): every gate rc 0, `check-tier done core failed=0
+9103s`. Against part 5's (`~/kajo-scratch/cranelift-part-5/check/gates.log`):
+`swift-test-load` 616 s against 473 (the new tests: the late random
+programs and `LateBindingTests`), `tsan-load` 2789 s against 2844,
+`linux` 1027 s against 886, `soak` 253 s against 187, the rest within a
+few seconds. The fuzzers built with libFuzzer (`build=ok`, 2.0, 3.2, 0.8
+and 1.7 million runs). The matrices: the Mac's oracle ring rows
+(`young=stw`) missed 5, 2 and 5 frames of 1200 (part 5's 7, 7 and 10),
+the iPhone's 1, 5 and 8 (part 5's 1, 5 and 36), no fallback, no stop
+verifier failure; the hog rows miss by design. No new margin is thin
+(every `lateBinding.*` wait under 0.01 of its bound, `check/margins.md`).
+
+### Gates by hand before the tier
+
+On ea08156 and later code (`gates/summary.txt`): `arc-check` rc 0, the three
+native gates rc 0 (229, 97, 138 s), `native-check.sh late` rc 0 (96 s),
+`just seeded` rc 0 (101 s), `just model-check` rc 0, `just ios-check` rc 0,
+`just apps` rc 0 (141 s), `scripts/check-tier-test.sh` rc 0, the Linux gate's
+`build golden vm-tests` rc 0 (`linux-piece vm-tests rc=0 s=379 tests=547
+shards_passed=3/3 rows_skipped=1 findings_skipped=1 failed_tests=0
+tsan_reports=0`).
