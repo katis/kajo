@@ -401,7 +401,16 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // is not found in 1...2000 and has no row: its fault needs the whole
     // forwarding stop to run between one publication's hash and its line
     // store; LateBindingTests forces that order with a hook.
-    .publishWithoutRecheck: [1, 2, 3], .publishLineBeforeUnit: [8, 9, 10],
+    .publishWithoutRecheck: [1, 2, 3],
+    // The native tier's core, part 3: its new points (a unit's state, the
+    // code epoch's words) moved publishLineBeforeUnit's first failing seed
+    // from 10 to 6 (hits 10 of 200; part3/runs/seeded-search-*.txt). The
+    // new variants' hits of 200: nativeReuseWithoutCodeEpoch 80,
+    // nativeReuseOnStopEpoch 22, nativeDeathKeepsLine 200,
+    // nativeDeathBeforeBound 108, each first at seed 1.
+    .publishLineBeforeUnit: [4, 5, 6],
+    .nativeReuseWithoutCodeEpoch: [1, 2, 3], .nativeReuseOnStopEpoch: [1, 2, 3],
+    .nativeDeathKeepsLine: [1, 2, 3], .nativeDeathBeforeBound: [1, 2, 3],
 ]
 
 @Suite struct SeededVariantTests {
