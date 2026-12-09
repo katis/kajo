@@ -11,6 +11,9 @@ import Testing
 // lost), and (2) it forwarded a method whose frame is live, which the
 // redefine primitive refuses ("try again when it has left"). The seam now
 // gives the stop's roots and refuses as the primitive does.
+//
+// On 4e14405 (the tests alone) each test trapped in the load of a freed
+// entry (ObjectMemory.swift:206), alone and together, 3 of 3.
 
 private let forwardSeamSrc = """
 method UndefinedObject holder temps=1
@@ -65,7 +68,8 @@ func forwardSeamRound(which: Int) throws -> (forwarded: Bool, answer: Oop, failu
     rt.waitAllTerminated(120, margin: "forwardSeam.end.\(which)")
     let v = rt.vm.result(of: p)
     let failures = rt.image.om.counters.verifierFailures
-    let line = "forward-seam: which=\(which) held=\(held) nurseryBytes=\(young) forwarded=\(forwarded) answer=\(v) "
+    let line = "forward-seam: which=\(which) held=\(held) nurseryBytes=\(young) forwarded=\(forwarded) "
+        + "refusal=\(rt.vm.lastForwardRefusal ?? "none") answer=\(v) "
         + "error=\(String(describing: rt.vm.error(of: p))) verifierFailures=\(failures) reports=\(rt.image.om.verifierReports.prefix(2))"
     print(line)
     rt.stop(verifyHeap: false)
@@ -76,8 +80,7 @@ func forwardSeamRound(which: Int) throws -> (forwarded: Bool, answer: Oop, failu
 struct ForwardSeamTests {
     /// The promote-all scavenge the forward begins with has the stop's
     /// roots: the Array held only by the holder's stack survives.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_FORWARD_SEAM_BY_HAND"] != nil))
-    func anObjectHeldOnlyByAStackSurvivesTheSeamsForward() throws {
+    @Test func anObjectHeldOnlyByAStackSurvivesTheSeamsForward() throws {
         let r = try forwardSeamRound(which: 0)
         #expect(r.forwarded)
         #expect(r.answer == Oop(smallInteger: 42) && r.failures == 0, "the Array held only by the stack was lost: \(r.line)")
@@ -85,8 +88,7 @@ struct ForwardSeamTests {
 
     /// A method whose frame is live is refused, as the redefine primitive
     /// refuses it; the Process goes on in it and answers.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_FORWARD_SEAM_BY_HAND"] != nil))
-    func theSeamRefusesAMethodWhoseFrameIsLive() throws {
+    @Test func theSeamRefusesAMethodWhoseFrameIsLive() throws {
         let r = try forwardSeamRound(which: 1)
         #expect(!r.forwarded, "the seam forwarded a running method: \(r.line)")
         #expect(r.answer == Oop(smallInteger: 42) && r.failures == 0, "\(r.line)")

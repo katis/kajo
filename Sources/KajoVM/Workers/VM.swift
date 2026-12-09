@@ -710,23 +710,38 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     }
 
     /// The native tier's core, part 2: forward methods as the redefine
-    /// primitive does (its `becomeForward`, then the pending roots), in a
-    /// host stop. For the tests of a publication that a forward overtakes;
-    /// no frame may run a method of `from` (the running-frame rule is the
-    /// primitive's, not this seam's). Answers whether it forwarded.
+    /// primitive does (its `becomeForward` with the stop's roots, then the
+    /// pending roots), in a host stop. For the tests of a publication that a
+    /// forward overtakes. Since the iPhone's speed on `walk`, part 2, step 0
+    /// (docs/modules/iphone-walk.md), the seam keeps the primitive's two
+    /// rules it lacked: the promote-all scavenge `becomeForward` begins with
+    /// gets the stop's roots (it got none), and a method a frame runs is
+    /// refused (`processRunning`, the primitive's `runningMethod`). Answers
+    /// whether it forwarded; `lastForwardRefusal` says why not.
     @discardableResult
     func forwardMethods(_ from: [Oop], to: [Oop]) -> Bool {
         var ok = false
-        withWorldStopped {
-            do {
-                var none: [Oop] = []
-                try image.om.becomeForward(from, to: to, extraRoots: &none)
-                unsafe forwardPendingRoots(state, from: from, to: to)
-                ok = true
-            } catch { ok = false }
-        }
+        var refusal: String? = nil
+        unsafe host { w in
+            _ = unsafe stopWorld(state, w, retry: true) { stop in
+                if let (process, meth) = unsafe processRunning(machine(w), from) {
+                    refusal = "\(process) runs \(image.methodName(meth) ?? "a method"): try again when it has left"
+                    return
+                }
+                do {
+                    var roots = stop.roots()
+                    try image.om.becomeForward(from, to: to, extraRoots: &roots)
+                    unsafe forwardPendingRoots(state, from: from, to: to)
+                    ok = true
+                } catch { refusal = "\(error)" }
+            }
+        } as Void
+        lastForwardRefusal = refusal
         return ok
     }
+
+    /// Why the last `forwardMethods` did not forward (nil when it did).
+    private(set) var lastForwardRefusal: String? = nil
 
     /// Read the heap from the host: with the world stopped.
     func inspect<T>(_ body: (ObjectMemory) -> T) -> T {

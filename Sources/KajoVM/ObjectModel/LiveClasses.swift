@@ -349,6 +349,14 @@ private func runningMethod(_ m: Machine, skipping: Oop = .none, _ touched: (Oop)
     return nil
 }
 
+/// The iPhone's speed on `walk`, part 2, step 0: the redefine primitive's
+/// running-frame rule for the host seam `VM.forwardMethods` (in its stop):
+/// the first Process whose stack or worker registers hold one of `methods`.
+func processRunning(_ m: Machine, _ methods: [Oop]) -> (process: String, method: Oop)? {
+    let set = Set(methods.map(\.raw))
+    return runningMethod(m) { set.contains($0.raw) }
+}
+
 /// The method of the frame whose words hold stack index `index` (the
 /// known faults, item 5): the innermost frame whose receiver slot is at or
 /// below it, walked from (`fp`, `hdr`) through the caller links. nil when
