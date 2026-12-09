@@ -19,7 +19,19 @@
 #                                        checksum and the send count of the
 #                                        same units bound at start, at 1 and
 #                                        8 workers; and the kernel's and the
-#                                        tools' tests pass bound late
+#                                        tools' tests pass bound late. Part 3
+#                                        (docs/modules/native-tier-core.md):
+#                                        st-replace, a program that recompiles
+#                                        a ring of methods while others run it,
+#                                        bound late in units of four
+#                                        generations: its checksum the
+#                                        interpreter's, units retired and their
+#                                        ranges reused while it ran, the native
+#                                        verifier silent; and the units the
+#                                        kernel's and the tools' tests retired,
+#                                        with the text bytes of their objects.
+#                                        Run in the weekly run (one
+#                                        configuration, lowered)
 #   scripts/native-check.sh cc           the kernel image's object for macOS
 #                                        arm64 and iOS arm64: linked, the
 #                                        descriptor exported, the section kept
@@ -73,12 +85,32 @@ field() { print -- "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1 }
 # The native tier's core, part 2: units <dir> <inputs...>: lower into three
 # units, every return counting the ones that cross units, and link
 # <dir>/u0.dylib to u2.dylib; `unitargs` the --native arguments in order.
+# Part 3: `unitopts` adds kajo aot options (--generations, --unit-class);
+# every object made is linked, in its index order.
+unitopts=()
 units() {
   local d=$1; shift
-  $kajo aot $aotflags --units 3 --count-unit-returns "$@" -o $d > $d.gen.txt || return 1
-  clang -shared -o $d/u0.dylib $d/kajo_native.o && clang -shared -o $d/u1.dylib $d/kajo_native.1.o \
-    && clang -shared -o $d/u2.dylib $d/kajo_native.2.o || return 1
-  unitargs=(--native $d/u0.dylib --native $d/u1.dylib --native $d/u2.dylib)
+  $kajo aot $aotflags --units 3 --count-unit-returns $unitopts "$@" -o $d > $d.gen.txt || return 1
+  unitargs=()
+  local i=0 o
+  while true; do
+    o=$d/kajo_native.$i.o; (( i == 0 )) && o=$d/kajo_native.o
+    [[ -f $o ]] || break
+    clang -shared -o $d/u$i.dylib $o || return 1
+    unitargs+=(--native $d/u$i.dylib)
+    i=$(( i + 1 ))
+  done
+}
+# Part 3: text_bytes <dir> <unit list>: the __text bytes of those units'
+# objects (what retiring them would free, once code memory is freed).
+text_bytes() {
+  local d=$1 list=$2 sum=0 u o
+  [[ $list == - || -z $list ]] && { print 0; return }
+  for u in ${(s:,:)list}; do
+    o=$d/kajo_native.$u.o; (( u == 0 )) && o=$d/kajo_native.o
+    sum=$(( sum + $(size -m $o 2>/dev/null | awk '/Section __text/ { s += $NF } END { print s + 0 }') ))
+  done
+  print $sum
 }
 # late_check <name> <want> <run args...>: bound at start and bound late at 1
 # and 8 workers; the checksum (the published one at 1 worker, the run bound at
@@ -222,6 +254,23 @@ late)
   done
   if (( crossings > 0 )); then print "crossings ok: $crossings returns crossed units over the twelve kernels"
   else print "crossings FAIL: no return crossed units in any kernel"; fail=1; fi
+  # Part 3: st-replace, bound late in units of four generations, against
+  # the interpreter, at 1 and 8 workers.
+  $kajo build-image -o $tmp/replace.img kernel Tests/KajoVMTests/Fixtures/smalltalk/replace >/dev/null || { print "st-replace FAIL build"; fail=1; }
+  unitopts=(--generations 4 --unit-class ReplaceRing)
+  if units $tmp/st-replace $tmp/replace.img; then
+    for w in 1 8; do
+      a=$($kajo run $tmp/replace.img --workers $w)
+      b=$($kajo run $tmp/replace.img --workers $w $unitargs --bind-late)
+      if [[ -n $(field $a checksum) && $(field $a checksum) == $(field $b checksum) && $(field $b nativeUnitsRetired) -gt 0 \
+            && $(field $b nativeRangesReused) -gt 0 && $(field $b nativeVerifierFailures) == 0 && $(field $b nativePublicationStops) == 0 ]]; then
+        print "st-replace ok ${w}w: checksum $(field $b checksum) as interpreted, units ${#unitargs[@]}/2, unbound by death $(field $b nativeUnboundDeath), retired $(field $b nativeUnitsRetired) ($(field $b nativeRetiredWhileInNative) with a worker in native code), ranges reused $(field $b nativeRangesReused), requests at run time $(field $b nativeRequestsAtRunTime), epoch waits $(field $b nativeCodeEpochWaits) (longest $(field $b nativeCodeEpochWaitMaxMs) ms), leaves at a native poll $(field $b nativeEpochLeaves), ms $(field $b ms) against $(field $a ms) interpreted"
+      else
+        print "st-replace FAIL ${w}w: checksum $(field $b checksum) against $(field $a checksum), retired $(field $b nativeUnitsRetired), reused $(field $b nativeRangesReused), verifier $(field $b nativeVerifierFailures), stops $(field $b nativePublicationStops)"; fail=1
+      fi
+    done
+  else print "st-replace FAIL generate or link"; fail=1; fi
+  unitopts=()
   $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
   $kajo build-image -o $tmp/dev.img --with tools >/dev/null || exit 2
   for img in kernel dev; do
@@ -229,8 +278,9 @@ late)
     $kajo test $tmp/$img.img $unitargs --bind-late > $tmp/$img.ndjson 2> $tmp/$img.err; rc=$?
     grep -E '^kajo test:' $tmp/$img.err
     nf() { sed -n "s/.*\"$1\":\"\([0-9]*\)\".*/\1/p" $tmp/$img.err }
-    if (( rc == 0 )) && [[ -n $(nf nativeRequests) && $(nf nativeGroupsPublished) == $(nf nativeRequests) && $(nf nativePublicationStops) == 0 && $(nf nativeVerifierFailures) == 0 ]]; then
-      print "$img ok: every test passed bound late, $(nf nativeGroupsPublished) of $(nf nativeRequests) requests published, $(nf nativePublishedWhileRunning) while running, $(nf nativeCrossUnitReturns) returns crossed units, no publication took a stop"
+    nl() { sed -n "s/.*\"$1\":\"\([0-9,-]*\)\".*/\1/p" $tmp/$img.err }
+    if (( rc == 0 )) && [[ -n $(nf nativeRequests) && $(nf nativeGroupsPublished) -ge $(nf nativeRequests) && $(nf nativePublicationStops) == 0 && $(nf nativeVerifierFailures) == 0 ]]; then
+      print "$img ok: every test passed bound late, $(nf nativeGroupsPublished) published of $(nf nativeRequests) requests at the bind and $(nf nativeRequestsAtRunTime) at run time, $(nf nativePublishedWhileRunning) while running, $(nf nativeCrossUnitReturns) returns crossed units, no publication took a stop; unbound by a forward $(nf nativeUnboundForward), by death $(nf nativeUnboundDeath), units retired $(nf nativeUnitsRetired) ($(nl nativeRetiredUnitList)), their text $(text_bytes $tmp/u-$img $(nl nativeRetiredUnitList)) bytes"
     else print "$img FAIL: rc $rc, published $(nf nativeGroupsPublished) of $(nf nativeRequests), stops $(nf nativePublicationStops), verifier $(nf nativeVerifierFailures)"; fail=1; fi
   done ;;
 cc)

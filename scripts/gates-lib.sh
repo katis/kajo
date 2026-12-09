@@ -74,6 +74,13 @@ gl_spec() {
     native-golden)   spec_cmd="just native-golden" ;;
     native-kernel-test) spec_cmd="just native-kernel-test" ;;
     native-cc)       spec_cmd="just native-cc" ;;
+    # The native tier's core, part 3 (docs/modules/native-tier-core.md): the
+    # late check (the twelve kernels bound late against bound at start,
+    # st-replace's retirements and reuses, the kernel's and the tools' tests
+    # bound late) in one configuration; the weekly run's, and owed by a
+    # change to scripts/native-check.sh. No tier lists it (part 2's rule:
+    # it adds more than a quarter of native-golden's time).
+    native-late)     spec_cmd="env NATIVE_CONFIGS=lowered scripts/native-check.sh late"; spec_timeout=3600 ;;
     test-release)    spec_cmd="just test-release" ;;
     model-check)     spec_cmd="just model-check" ;;
     soak)            spec_cmd="just soak" ;;

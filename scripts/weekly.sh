@@ -46,10 +46,15 @@
 # test gate's suite printed (`kajo-test-size` lines). It runs the by-hand
 # broken variants that need no source change (`broken-variants`,
 # scripts/broken-variants.sh) and lists them in a section of their own.
+#
+# The native tier's core, part 3 (docs/modules/native-tier-core.md): the
+# late check, `native-late` (scripts/native-check.sh late in the
+# configuration lowered), runs here and in no tier but the one a change of
+# scripts/native-check.sh owes it to.
 set -uo pipefail
 root=${0:A:h:h}
 gates=(check-tier-test clean-build swift-test swift-test-load tsan tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc
-       test-release model-check soak fuzz apps kernel-test linux new-check ab broken-variants)
+       native-late test-release model-check soak fuzz apps kernel-test linux new-check ab broken-variants)
 if [[ ${1:-} == --gates ]]; then print -r -- "$gates matrix-mac devices"; exit 0; fi
 WROOT=${KAJO_WEEKLY_ROOT:-$HOME/kajo-weekly}
 QUICK=${KAJO_WEEKLY_QUICK:-0}

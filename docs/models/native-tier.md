@@ -245,6 +245,37 @@ publication wrote, with that group's `activate`, on an entry that holds a
 CompiledMethod whose hash is the group's; and every native marker in a
 Process's stack is an index of a registered unit's range.
 
+## Part 3 of the module: the steps as built (2026-12-09)
+
+Built by the build agent of the module's part 3 from the starting commit
+bf06a67. The model's code and tests are unchanged: every switch part 3
+turns into code keeps the meaning the model gives it, and one step of the
+code is below the model's grain (the last row). Its run is the check
+(`cd models && swift test --filter NativeTier`, part 3's run in "Part 3 as
+built" of the module doc).
+
+| Step or switch | As built (file, function) | Words |
+|---|---|---|
+| `weakBoundList` (the death stop empties a dead method's line) | `nativeDeathPass` (`Native/NativeRetirement.swift`): in the final mark's stop after its commit point and its weak slots (`nativeDeathsAtFinalMark`, called from `runFinalMark`, `Marking/FinalMark.swift`), by the snapshot's own test (`isUnmarkedSnapshotEntry`); and in the stop-the-world collector's mark after its weak slots (`ObjectMemory.mark`, `ObjectMemory/Collector.swift`, through `CollectorState.nativeDeaths`). A published method's pending root goes at publication (`publishNext`, `Native/NativeUnits.swift`): a late-bound method is no root. The broken variant `nativeDeathKeepsLine` is the switch off | both line words (relaxed atomic stores, world stopped), the bound list, `NativeUnitLife.groups` |
+| `deathNeedsNoFrame` (a control: no frame runs a dead method) | the death is the collector's, which marks every frame's method; with the stop verifiers on, `verifyNoFrameOfDead` walks every Process's frames after each death pass | none |
+| `epochBeforeReuse` | `serviceRetired` (the publisher): a retired unit's range is given to its next generation, or left to the trap, only when every worker's code epoch word is quiescent or past the retirement's E (`smallestCodeEpochWord`, acquiring loads). The broken variant `nativeReuseWithoutCodeEpoch` is the switch off | `NativeUnitLife.state`, the workers' words |
+| `codeEpochOutsideWrappers` | a word per worker of the table (`NativeBinding.codeEpochWords`), stored only in `drive` (`Native/NativeInterface.swift`): E (acquire) then the word (release) just before the native entry (`codeEpochEnterNative`), quiescent (release) just after it returns (`codeEpochLeaveNative`). A worker has a unit's code on its C stack exactly between the two, so the poll, the park, `enterVM` and `leaveVM` of an interpreting worker need no store (its word is quiescent there), and no wrapper stores it. The broken variant `nativeReuseOnStopEpoch` is the switch off (module 6's rule: every pause frees) | the worker's word, `NativeBinding.codeEpochNow` |
+| retire | `retireUnit`, in the stop whose unbind emptied the unit's last line (`unbindBound`): E recorded and bumped, the trap written over the unit's range of the one resume table, the state `retired`, the publisher woken. Never unit 0 (the trampoline's), never without a publisher (a bind at start) | `NativeUnitLife.state`, `retiredAt`, the range's entries |
+| reuse | `serviceRetired`: the next generation's entries written whole over the range, then its state `registered` (a releasing store), the requests that waited for the range ready again; the reuse recorded for the verifier at the next stop | the range's entries, the next unit's state |
+| a worker that never leaves native code | while a reuse waits, `codeEpochWanted` holds the retirement's E; the native poll wrappers (`nativePollJump`, `nativePollSend`) send a worker whose word is at or below it back to the driver at its next native poll (`nativeEpochWanted`), which stores its word anew and enters again | `NativeBinding.codeEpochWanted` (relaxed) |
+| the unit's state under participation (below the model's grain) | `publishNext`: after `enterVM`, the publisher reads its unit's state again and defers the request when a stop retired the unit since it chose it. The model gives each publication a unit of its own, so a publication into a unit that retired meanwhile cannot arise in it; the argument is the hash comparison's (no stop falls between the check and the line stores, the publisher being a participant). Shown by `aPublicationIntoAUnitThatRetiredMeanwhileGoesToItsNextGeneration`; no broken variant | `NativeUnitLife.state` |
+
+The model's epoch is stored at "a point outside wrappers" and its worker
+reaches such a point when its frame returns; the code's word is quiescent
+whenever the worker is outside native code, which is the same set of
+points. `enterVM`'s "0 first, then the epoch" (module 6's rule, which the
+brief named) is not needed: the relocator reads epoch words concurrently
+with a worker's entry, but a retirement happens only in a stop and a
+native entry cannot straddle one (no poll between the line's load, the
+word's store and the call), so a worker that entered before the stop
+stored its word before the stop, and the publisher, which learned of the
+retirement through the unit's state that the stop wrote, sees that word.
+
 ## Limits, said now
 
 - The instruction cache is not modelled. Reuse of code addresses rests on
