@@ -483,6 +483,61 @@ func aRangeIsNotGivenOutWhileAWorkerIsInsideItsUnitsWrapper(_ kind: NativeWrappe
     #expect(r.reusedInside == 1 && r.failures > 0)
 }
 
+// MARK: - a real death while a worker is inside a wrapper (item 2)
+
+/// Part 3's follow-up, item 2: VT_OVERFLOW holds the callee's raw method
+/// oop across `stackOverflow`, which cannot stop (`growStack` mallocs a
+/// segment and takes the scheduler lock; no poll, no park, no heap
+/// allocation), and after it the callee is in the frame the overflow
+/// activated. Worker 1 stops inside the wrapper (the hook, after the slow
+/// path: the only stop inside it); `leaf:` is replaced in its class by a
+/// copy, so nothing but that frame holds the old method, and a collection
+/// runs. The frame is a root (`gatherRoots` scans the stack to the saved
+/// sp): the old `leaf:` survives with its line, no copy of `spin:` takes
+/// its entry, and the Process answers right. (A forward cannot land there
+/// in the product: the redefine primitive refuses while a frame runs a
+/// method of the class, `frameHolding`; `VM.forwardMethods` is a seam
+/// without that rule.)
+@Test func aCalleeReplacedWhileAWorkerIsInsideVTOverflowIsHeldByItsFrame() throws {
+    let rt = try retireRuntime(units: 4, generations: 2, assign: wrapperAssign, assignKey: "wrappers", background: 1) { c in
+        c.sliceNs = 1_000_000_000
+    }
+    rt.publishAll()
+    let leaf = rt.method("leaf:")
+    let box = InsideWrapper(vm: rt.vm, kind: .overflow, target: leaf)
+    let hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+    defer { hook.deallocate() }
+    hook.initialize(to: NativeWrapperHook())
+    unsafe hook.pointee.context = Unmanaged.passUnretained(box).toOpaque()
+    unsafe hook.pointee.at = { ctx, k, m in unsafe Unmanaged<InsideWrapper>.fromOpaque(ctx!).takeUnretainedValue().at(k, m) }
+    rt.vm.setNativeWrapperHook(hook)
+    let p = rt.spawn("deep:", [Oop(smallInteger: 3000)])
+    let bound = underThreadSanitizer ? 600.0 : 120.0
+    var survived = false, landed = false, tries = 0
+    if eventually(bound, margin: "retirement.deathInside.overflow") { box.inside.load(ordering: .acquiring) } {
+        #expect(rt.vm.replaceMethods([leaf]).count == 1)
+        rt.vm.collect()
+        survived = rt.vm.inspect { om in om.isUsedReference(leaf) && om.classIndex(of: leaf) == WellKnown.method }
+        while !landed && tries < 200 {
+            tries += 1
+            guard let c = rt.vm.replaceMethods([rt.method("spin:")]).first else { break }
+            landed = c == leaf
+        }
+        box.release.store(true, ordering: .releasing)
+    } else {
+        Issue.record("the hook never fired")
+    }
+    rt.waitAllTerminated(bound, margin: "retirement.deathInside.overflow.end")
+    let answer = rt.result(p)
+    rt.vm.withWorldStopped {}
+    rt.vm.setNativeWrapperHook(nil)
+    let line = "retirement death-inside=overflow answer=\(answer) survived=\(survived) landed=\(landed) tries=\(tries) heapVerifierFailures=\(rt.image.om.counters.verifierFailures) \(rt.retireLine)"
+    print(line)
+    #expect(survived && !landed, "\(line)")
+    #expect(answer == 3000 * 3001 / 2 && rt.nativeVerifierFailures == 0 && rt.image.om.counters.verifierFailures == 0, "\(line)")
+    rt.stop()
+}
+
 extension NativeWrapperKind: CustomTestStringConvertible {
     public var testDescription: String { "\(self)" }
 }
