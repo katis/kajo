@@ -685,6 +685,8 @@ final class ScavengeTally: @unchecked Sendable {
     private var n: [String: UInt64] = [:]
     func add(_ c: RandomConfig, _ v: UInt64) { lock.lock(); n[c.rawValue, default: 0] += v; lock.unlock() }
     func take(_ c: RandomConfig) -> UInt64 { lock.lock(); defer { n[c.rawValue] = 0; lock.unlock() }; return n[c.rawValue] ?? 0 }
+    /// The sum so far, kept (the exhausted reserve's edge, below).
+    func peek(_ c: RandomConfig) -> UInt64 { lock.lock(); defer { lock.unlock() }; return n[c.rawValue] ?? 0 }
 }
 let randomScavenges = ScavengeTally()
 /// Gate reliability (docs/modules/gate-reliability.md, fault C): the native
@@ -864,6 +866,21 @@ func randomSeedCount(_ config: RandomConfig) -> Int {
 }
 let randomSeedBase = UInt64(ProcessInfo.processInfo.environment["KAJO_SEED_BASE"] ?? "") ?? 1
 
+/// What a stop inside a primitive does not see (docs/modules/
+/// primitive-stops.md, item 4): the exhausted-reserve configurations assert
+/// that a scavenge over their seeds found no block for promotion
+/// (`exhaustedScavenges` above 0). Whether a seed reaches that edge depends
+/// on how its tasks' promotions fall against its heap of a few blocks, so
+/// ten small seeds under the sanitizer can all stay short of it. These two
+/// configurations run seeds past their count while no seed has counted one,
+/// up to this bound (the plain build's hundred, or the count when it is
+/// larger; `KAJO_EXHAUSTED_SEED_BOUND` overrides), and print the seeds they
+/// took. The assertion is unchanged.
+func randomSeedBound(_ config: RandomConfig, count n: Int) -> Int {
+    guard config == .exhaustedReserve || config == .exhaustedReserveOffload else { return n }
+    return max(n, Int(ProcessInfo.processInfo.environment["KAJO_EXHAUSTED_SEED_BOUND"] ?? "") ?? 100)
+}
+
 /// A hundred seeds (KAJO_SEEDS overrides; `just soak` runs a thousand)
 /// under every configuration: each answer is the model's.
 @Test(arguments: RandomConfig.allCases)
@@ -872,8 +889,11 @@ func randomProgramsAgreeWithTheirModel(_ config: RandomConfig) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     if config == .slowedMarker { print("stall-diag random slowedMarker start native=false at=\(now() / 1_000_000)") }
     var failed: [UInt64] = []
-    for s in 0..<UInt64(randomSeedCount(config)) {
-        let p = randomProgram(randomSeedBase &+ s)
+    let count = randomSeedCount(config), bound = randomSeedBound(config, count: count)
+    var ran = 0
+    while ran < count || (ran < bound && randomScavenges.peek(config) == 0) {
+        let p = randomProgram(randomSeedBase &+ UInt64(ran))
+        ran += 1
         if ProcessInfo.processInfo.environment["KAJO_RANDOM_TRACE"] != nil { print("seed \(p.seed) \(config) starts"); fflush(stdout) }
         let v = try runRandom(p, config)
         if v != p.expected {
@@ -882,7 +902,11 @@ func randomProgramsAgreeWithTheirModel(_ config: RandomConfig) throws {
             if failed.count > 3 { break }
         }
     }
-    print("random programs \(config): \(randomSeedCount(config)) seeds from \(randomSeedBase), failing \(failed)")
+    print("random programs \(config): \(ran) seeds from \(randomSeedBase), failing \(failed)")
+    if bound > count {
+        print("random-exhausted edge config=\(config) native=false seeds=\(ran) count=\(count) bound=\(bound) tally=\(randomScavenges.peek(config))")
+        printMargin("random.exhaustedEdge.\(config).interpreter", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
+    }
     if [.tinyNurseries, .promoteAll, .cycleEveryScavenge, .markingAlwaysOn, .relocateEveryLiveBlock,
         .backgroundCollection, .offloadCollection, .roundEveryPoll, .exhaustedReserve, .exhaustedReserveOffload,
         .youngBarrierAlwaysOn, .slowedMarker].contains(config) {
@@ -926,14 +950,28 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     _ = randomNative.take(config)
     let before = randomScavengesNative.take(config)
     if config == .slowedMarker { print("stall-diag random slowedMarker start \(label)=true value=\(before) at=\(now() / 1_000_000)") }
-    for s in 0..<UInt64(n) {
-        let p = randomProgram(randomSeedBase &+ s)
+    // Item 4 (docs/modules/primitive-stops.md): the native engine's run of
+    // the exhausted-reserve configurations is driven to the same edge and
+    // asserts the same claim, only where its seeds are not given (the
+    // bound-late and replacing runs pass `seeds` and keep their own claims).
+    let edge = seeds == nil && (config == .exhaustedReserve || config == .exhaustedReserveOffload)
+    let bound = edge ? randomSeedBound(config, count: n) : n
+    var ran = 0
+    while ran < n || (ran < bound && randomScavengesNative.peek(config) == 0) {
+        let p = randomProgram(randomSeedBase &+ UInt64(ran))
+        ran += 1
         let v = try runRandom(p, config, native: true)
         if v != p.expected {
             failed.append(p.seed)
             Issue.record("seed \(p.seed) \(config) \(label): answered \(String(describing: v)), the model \(p.expected)")
             if failed.count > 3 { break }
         }
+    }
+    if edge {
+        let taken = randomScavengesNative.take(config)
+        print("random-exhausted edge config=\(config) native=true seeds=\(ran) count=\(n) bound=\(bound) tally=\(taken)")
+        printMargin("random.exhaustedEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
+        #expect(taken > 0)
     }
     let c = randomNative.take(config)
     // Allocation stalls: the slowed marker's stalls over the seeds, natively too.
@@ -942,7 +980,7 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
         print("stall-diag random slowedMarker take \(label)=true value=\(taken) at=\(now() / 1_000_000)")
         #expect(taken > 0)
     }
-    print("random programs \(config) \(label): \(n) seeds from \(randomSeedBase), failing \(failed), \(c.named.map { "\($0.name)=\($0.value)" }.joined(separator: " "))")
+    print("random programs \(config) \(label): \(ran) seeds from \(randomSeedBase), failing \(failed), \(c.named.map { "\($0.name)=\($0.value)" }.joined(separator: " "))")
     #expect(c.nativeSends > 0 && c.nativeReturns > 0)
     #expect(failed.isEmpty, "failing seeds: \(failed)")
 }
