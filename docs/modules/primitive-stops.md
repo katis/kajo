@@ -2,6 +2,12 @@
 
 ## Status
 
+Built 2026-12-09 by a build agent and verified by the main session
+(decision 90, "As built" below): the four items are fixed, each with its
+forcing test first; the core tier `failed=0` on 9dbd6f3, one test-only
+commit before the final code commit. What follows is the brief as it was
+written.
+
 Brief, 2026-12-09, by the main session while the owner was away ("Keep
 working on this, independently"). A small follow-up for what decision 89
 (the native tier's core, part 3's follow-up) showed, read and found:
