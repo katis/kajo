@@ -229,15 +229,37 @@ package enum AOTLowering {
     /// table that follows the previous unit's: unit 0 at `object0`'s path,
     /// unit u at `<directory>/kajo_native.<u>.o`. Answers each unit's path
     /// and report, unit 0 first.
+    ///
+    /// The native tier's core, part 3: with `options.generations` g above 1
+    /// every unit u from 1 up is lowered again g - 1 times, as units n,
+    /// n + 1, ... (generation k of unit u is unit n + (k - 1)(n - 1) + u -
+    /// 1): the same methods and the same range of the one table, its own
+    /// unit number, so that the VM gives it the range once the unit before
+    /// it retired. With `options.unitClasses` only the methods of those
+    /// classes (their block methods with them) are split over units 1 and
+    /// up by hash; every other method is unit 0's. `assign` (the tests)
+    /// chooses a method's unit itself, nil for the split by hash.
     package static func units(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
                               options: AOTOptions, triple: String = hostTriple, directory: String,
-                              library: String? = nil) -> Result<[(path: String, report: LoweringReport)], LoweringError> {
+                              library: String? = nil,
+                              assign: ((NativeMethodInfo) -> Int?)? = nil) -> Result<[(path: String, report: LoweringReport)], LoweringError> {
         let chosen = options.subset.map { $0.select(infos) } ?? infos
         let n = max(1, options.units)
         var parts = [[NativeMethodInfo]](repeating: [], count: n)
-        for m in chosen { parts[Int(m.hash.0 % UInt64(n))].append(m) }
+        func ofClass(_ m: NativeMethodInfo) -> Bool {
+            options.unitClasses.contains { m.name.hasPrefix($0 + ">>") || m.name.hasPrefix($0 + " class>>") || m.name == "a block of " + $0 }
+        }
+        for m in chosen {
+            if let u = assign?(m), u >= 0, u < n { parts[u].append(m); continue }
+            if !options.unitClasses.isEmpty && n > 1 {
+                parts[ofClass(m) ? 1 + Int(m.hash.0 % UInt64(n - 1)) : 0].append(m)
+                continue
+            }
+            parts[Int(m.hash.0 % UInt64(n))].append(m)
+        }
         var out: [(String, LoweringReport)] = []
         var base = 0
+        var bases: [Int] = []
         for u in 0..<n {
             let path = (directory as NSString).appendingPathComponent(u == 0 ? "kajo_native.o" : "kajo_native.\(u).o")
             let text = facts(parts[u], nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, resumeBase: base, unit: u)
@@ -245,8 +267,26 @@ package enum AOTLowering {
             case .failure(let e): return .failure(LoweringError(reason: "unit \(u): \(e)"))
             case .success(var r):
                 if u == 0 { r.excluded = infos.count - chosen.count }
+                bases.append(base)
                 base += r.resumePoints
                 out.append((path, r))
+            }
+        }
+        if options.generations > 1 && n > 1 {
+            for k in 1..<options.generations {
+                for u in 1..<n {
+                    let index = n + (k - 1) * (n - 1) + u - 1
+                    let path = (directory as NSString).appendingPathComponent("kajo_native.\(index).o")
+                    let text = facts(parts[u], nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, resumeBase: bases[u], unit: index)
+                    switch object(facts: Array(text.utf8), flags: flags(options), triple: triple, to: path, library: library) {
+                    case .failure(let e): return .failure(LoweringError(reason: "unit \(index) (generation \(k) of unit \(u)): \(e)"))
+                    case .success(let r):
+                        guard r.resumePoints == out[u].1.resumePoints else {
+                            return .failure(LoweringError(reason: "unit \(index): \(r.resumePoints) resume points, unit \(u)'s \(out[u].1.resumePoints)"))
+                        }
+                        out.append((path, r))
+                    }
+                }
             }
         }
         return .success(out)

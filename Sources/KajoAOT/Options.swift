@@ -65,6 +65,16 @@ package struct AOTOptions: Sendable {
     /// `LOWER_COUNT_UNIT_RETURNS`: the test vehicle's, never the product's).
     package var units = 1
     package var lowerCountUnitReturns = false
+    /// The native tier's core, part 3: every unit but unit 0 lowered this
+    /// many times over (`--generations`), each later generation with the
+    /// same methods and the same range of the one resume table, so that it
+    /// can take that range once the unit before it retired (the test
+    /// vehicle's reuse of a range); and the methods of the classes named
+    /// (`--unit-class`, repeatable) the only ones split over units 1 and
+    /// up, every other method in unit 0, so that a program's own methods
+    /// can leave their units whole.
+    package var generations = 1
+    package var unitClasses: [String] = []
     package init() {}
 }
 
@@ -125,6 +135,14 @@ extension AOTOptions {
                 }
                 o.units = n
             case "--count-unit-returns": o.lowerCountUnitReturns = true
+            case "--generations":
+                guard let v = value(), let n = Int(v), (1...16).contains(n) else {
+                    return .failure(AOTOptionError(reason: "--generations takes 1 to 16"))
+                }
+                o.generations = n
+            case "--unit-class":
+                guard let v = value(), !v.isEmpty else { return .failure(AOTOptionError(reason: "--unit-class takes a class name")) }
+                o.unitClasses.append(v)
             default: rest.append(a)
             }
             i += 1
@@ -168,6 +186,8 @@ extension AOTOptions {
         if !lowerVerify { a.append("--no-lower-verify") }
         if units > 1 { a += ["--units", "\(units)"] }
         if lowerCountUnitReturns { a.append("--count-unit-returns") }
+        if generations > 1 { a += ["--generations", "\(generations)"] }
+        for c in unitClasses { a += ["--unit-class", c] }
         return a
     }
 }

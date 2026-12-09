@@ -101,7 +101,12 @@ trampoline), with --bind-late to bind their groups one at a time while the
 program runs (--bind-late-us the microseconds between two). With
 --count-unit-returns every generated return counts the returns into a
 caller of another unit (nativeCrossUnitReturns on the run line): the test
-vehicle's, never the product's.
+vehicle's, never the product's. --generations <g> (part 3) lowers every
+unit but the first g - 1 more times with the same range of the table
+(files after the n units); bound late, a later generation takes its range
+once the unit before it retired and every worker's code epoch passed it.
+--unit-class <Class> (repeatable) puts the methods of the classes named,
+and only those, in units 1 and up.
 A method whose bytecodes changed since runs interpreted.
 
 seal: loads an image (every loader check), marks it a release image and
