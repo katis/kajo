@@ -760,6 +760,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
         (NativeTest.lateBinding ? randomLateNative : randomNative).add(config, n)
+        randomHelper.add(HelperTally.key(config), rt.vm.goOnCounters)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
     // while a verifier saw a missed object).
@@ -928,6 +929,28 @@ final class NativeTally: @unchecked Sendable {
 }
 let randomNative = NativeTally()
 
+/// The iPhone's speed on `walk`, part 2: the primitive helper's counters
+/// over a configuration's seeds (`NativeGoOn`), every native run's, kept
+/// apart for the three suites that run the same configurations natively
+/// (at start, bound late, replacing), which may run side by side.
+final class HelperTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var c: [String: NativeGoOn] = [:]
+    static func key(_ k: RandomConfig) -> String {
+        "\(k.rawValue)-\(NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+    }
+    func add(_ k: String, _ x: NativeGoOn) {
+        lock.lock()
+        var t = c[k, default: NativeGoOn()]
+        t.primCalls &+= x.primCalls; t.primGoOn &+= x.primGoOn; t.sendSlowPrims &+= x.sendSlowPrims
+        t.sendSlowGoOn &+= x.sendSlowGoOn; t.primAfterStop &+= x.primAfterStop; t.primOther &+= x.primOther
+        c[k] = t
+        lock.unlock()
+    }
+    func take(_ k: String) -> NativeGoOn { lock.lock(); defer { c[k] = nil; lock.unlock() }; return c[k] ?? NativeGoOn() }
+}
+let randomHelper = HelperTally()
+
 /// AOT 1 (docs/modules/aot.md, Tests): the same programs under the native
 /// engine in every configuration, each image's methods lowered, linked and
 /// bound (since the Release module's part 5 the lowering is the one
@@ -948,6 +971,7 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     // per configuration (KAJO_NATIVE_SEEDS overrides).
     let n = seeds ?? Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? min(randomSeedCount(config), 100)
     _ = randomNative.take(config)
+    _ = randomHelper.take(HelperTally.key(config))
     let before = randomScavengesNative.take(config)
     if config == .slowedMarker { print("stall-diag random slowedMarker start \(label)=true value=\(before) at=\(now() / 1_000_000)") }
     // Item 4 (docs/modules/primitive-stops.md): the native engine's run of
@@ -979,6 +1003,13 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
         #expect(taken > 0)
     }
     let c = randomNative.take(config)
+    // The iPhone's speed on `walk`, part 2: the programs reach the
+    // primitive helper (each label's runs alone take the tally: the suites
+    // that share it are serialized by configuration).
+    let h = randomHelper.take(HelperTally.key(config))
+    print("random-helper config=\(config) \(label) primCalls=\(h.primCalls) primGoOn=\(h.primGoOn) sendSlowPrims=\(h.sendSlowPrims) "
+          + "sendSlowGoOn=\(h.sendSlowGoOn) primAfterStop=\(h.primAfterStop) primOther=\(h.primOther)")
+    #expect(h.primCalls + h.sendSlowPrims > 0, "the random programs never reached the primitive helper")
     // Allocation stalls: the slowed marker's stalls over the seeds, natively too.
     if config == .slowedMarker {
         let taken = randomScavengesNative.take(config)

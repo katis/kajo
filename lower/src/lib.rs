@@ -217,6 +217,11 @@ pub struct K {
     /// returns that crossed units (`LOWER_COUNT_UNIT_RETURNS`).
     w_resume: i64,
     w_ncross: i64,
+    /// The iPhone's speed on `walk`, part 2: the activation primitives,
+    /// which keep VT_INVOKE (every other primitive method's activation is
+    /// `k_prim`).
+    act_prim_first: i64,
+    act_prim_last: i64,
 }
 
 impl K {
@@ -254,6 +259,7 @@ impl K {
             op_add: g("OP_ADD"), op_notnil: g("OP_NOTNIL"), op_value: g("OP_VALUE"),
             w_nfloats: g("W_NFLOATS"),
             w_resume: g("W_RESUME"), w_ncross: g("W_NCROSS"),
+            act_prim_first: g("ACT_PRIM_FIRST"), act_prim_last: g("ACT_PRIM_LAST"),
             flags: 0,
             m,
         };
@@ -267,7 +273,10 @@ impl K {
 
 /// The facts' format version this library reads (`kajo-facts <n>`, the
 /// text's first line; Sources/KajoAOT/Lowering.swift writes it).
-pub const FACTS_VERSION: u64 = 1;
+/// 2 since the iPhone's speed on `walk`, part 2 (docs/modules/
+/// iphone-walk.md): the activation primitives' range, and the code expects
+/// the interface's slot 14 (VT_PRIM) of a VM of interface version 3.
+pub const FACTS_VERSION: u64 = 2;
 
 /// The facts' text: the layout constants and every method. A text of
 /// another version, a line that does not parse and a method without its
@@ -467,6 +476,9 @@ struct Shared {
     store_conflict: FuncId, remember: FuncId,
     /// The size part: the cold functions' send helper (`LOWER_COLD_SEND_HELPER`).
     send: Option<FuncId>,
+    /// The iPhone's speed on `walk`, part 2: the primitive methods'
+    /// activations' shared half.
+    prim: FuncId,
 }
 
 struct Ids {
@@ -491,6 +503,9 @@ const VT_SEND_SLOW: i64 = 10;
 const VT_STORE_BARRIERS: i64 = 11;
 const VT_STORE_CONFLICT: i64 = 12;
 const VT_REMEMBER: i64 = 13;
+/// The iPhone's speed on `walk`, part 2: a primitive method's primitive
+/// (`nativePrimitive`, Sources/KajoVM/Native/NativeInterface.swift).
+const VT_PRIM: i64 = 14;
 
 /// A slow path's constants in one word: a pc, the depth before, the depth
 /// at the continuation, and one small number.
@@ -1038,6 +1053,8 @@ impl<'a> F<'a> {
         let argc = i.b;
         let sel = p.m.lits[i.a as usize] as i64;
         let ri = p.resume_index(next).unwrap_or(0) as i64;
+        // `k_prim` keeps a primitive's number above bit 54 of this word.
+        assert!(ri < 1 << 22, "a resume index past the one resume table");
         let bw = next << 8 | i.length;
         let cw = ri << 32 | d << 8 | argc;
         self.flush(bd, d);
@@ -1503,6 +1520,35 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
             f.tail_ind(act, rp, f.hdr, f.fp, m, c6);
         });
     }
+    // The iPhone's speed on `walk`, part 2: the shared half of a primitive
+    // method's activation (its primitive by the VM's `primitiveSend`, then
+    // the caller's resume point), so the activation itself holds no
+    // ordinary call. fp the top operand's address (sp), a the caller's fp,
+    // b the method | argc << 56, c resume << 32 | pc << 8 | length, with the
+    // primitive's number in bits 54 to 63.
+    def!(ids.sh.prim, |f, a, b, c| {
+        let p0 = f.b.ins().ushr_imm(c, 8);
+        let pc = f.b.ins().band_imm(p0, (1 << 24) - 1);
+        let len = f.b.ins().band_imm(c, 255);
+        let prim = f.b.ins().ushr_imm(c, 54);
+        let argc = f.b.ins().ushr_imm(b, 56);
+        let m = f.b.ins().band_imm(b, (1i64 << 56) - 1);
+        let p16 = f.b.ins().ishl_imm(prim, 16);
+        let l8 = f.b.ins().ishl_imm(len, 8);
+        let x0 = f.b.ins().bor(p16, l8);
+        let x = f.b.ins().bor(x0, argc);
+        let sp = f.fp;
+        let r = f.vt(VT_PRIM, &[f.s, pc, sp, a, f.hdr, m, x], true);
+        f.kgo(r);
+        let r0 = f.b.ins().ushr_imm(c, 32);
+        let ri = f.b.ins().band_imm(r0, (1 << 22) - 1);
+        let (fnv, rpc) = f.resume_entry(ri);
+        let ao = f.b.ins().ishl_imm(argc, 3);
+        let rp = f.b.ins().isub(sp, ao);
+        let v = f.ld(rp, 0);
+        let z = f.c(0);
+        f.tail_ind(fnv, a, f.hdr, v, rpc, z);
+    });
     // The send after its poll and its count: the probe, the lookup, the
     // native activation or the VM's send.
     def!(ids.sh.send_rest, |f, a, b, c| {
@@ -1550,6 +1596,21 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
         let l8 = f.b.ins().ishl_imm(len, 8);
         let al = f.b.ins().bor(argc, l8);
         let r = f.vt(VT_SEND_SLOW, &[f.s, next, sp, f.fp, f.hdr, a, al, m], true);
+        // The iPhone's speed on `walk`, part 2: "go on" (1) after a
+        // primitive the VM ran in this frame: the send's resume point, as a
+        // primitive method's activation takes it.
+        let gob = f.b.create_block();
+        let other = f.b.create_block();
+        f.b.set_cold_block(other);
+        let is1 = f.b.ins().icmp_imm(IntCC::Equal, r, 1);
+        f.b.ins().brif(is1, gob, &[], other, &[]);
+        f.b.switch_to_block(gob);
+        let ri = f.b.ins().ushr_imm(c, 32);
+        let (fnv, rpc) = f.resume_entry(ri);
+        let v = f.ld(rp, 0);
+        let z = f.c(0);
+        f.tail_ind(fnv, f.fp, f.hdr, v, rpc, z);
+        f.b.switch_to_block(other);
         let out = f.b.create_block();
         let back = f.b.create_block();
         f.b.ins().brif(r, out, &[], back, &[]);
@@ -1646,8 +1707,17 @@ fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx:
         f.incr(k.w_closure_activations);
         let z = f.c(0);
         f.tail(entry, f.fp, h, z, z, z);
+    } else if m.primitive != 0 && (m.primitive < k.act_prim_first || m.primitive > k.act_prim_last) {
+        // The iPhone's speed on `walk`, part 2: the primitive's number and
+        // argc into the words `k_prim` reads, and one tail call.
+        assert!(m.primitive < 1024 && m.argc < 256);
+        let sp = f.b.ins().iadd_imm(f.fp, m.argc * 8);
+        let bb = f.b.ins().bor_imm(b, m.argc << 56);
+        let cc = f.b.ins().bor_imm(c, m.primitive << 54);
+        f.tail(ids.sh.prim, sp, f.hdr, a, bb, cc);
     } else if m.primitive != 0 {
-        // The VM's invoke; when it answers "go on", the caller's resume point.
+        // An activation primitive: the VM's invoke; when it answers "go on",
+        // the caller's resume point.
         let p0 = f.b.ins().ushr_imm(c, 8);
         let pc = f.b.ins().band_imm(p0, (1 << 24) - 1);
         let len = f.b.ins().band_imm(c, 255);
@@ -1868,6 +1938,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         store_barriers: local(module, "k_store_barriers".into()),
         store_conflict: local(module, "k_store_conflict".into()), remember: local(module, "k_remember".into()),
         send: if g.k.flags & LOWER_COLD_SEND_HELPER != 0 { Some(local(module, "k_send".into())) } else { None },
+        prim: local(module, "k_prim".into()),
     };
     let mut ids = Ids { act: vec![], hot: vec![], cold: vec![], sh,
                         resume: module.declare_data("kajo_resume", Linkage::Local, false, false).unwrap() };

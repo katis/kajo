@@ -173,7 +173,8 @@ private func answer(_ src: String, _ selector: String, _ argument: Int64, module
         }
     }
     #expect(refusal(text) == "", "the whole text lowers")
-    #expect(refusal(text.replacingOccurrences(of: "kajo-facts 1\n", with: "kajo-facts 2\n")).contains("version 2"))
+    let v = AOTLowering.factsVersion
+    #expect(refusal(text.replacingOccurrences(of: "kajo-facts \(v)\n", with: "kajo-facts \(v + 1)\n")).contains("version \(v + 1)"))
     #expect(refusal(String(text.dropFirst(13))).contains("version line"))
     let cut = try #require(text.range(of: "\nend\n", options: .backwards))
     #expect(refusal(String(text[..<cut.lowerBound]) + "\n").contains("truncated"))

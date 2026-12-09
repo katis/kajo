@@ -653,3 +653,11 @@ question). The return helper.
 2. Whether the helper handles every primitive or a list. Recommended:
    every primitive but the activation primitives, which already hand
    over; a list only if a way out cannot be made right in general.
+
+## Part 2 as built
+
+(Draft while part 2 is built; completed before the hand-back.)
+
+Broken variants by hand: `NativeTierTestSwitches.goOnIgnoresStops`
+(`KAJO_GO_ON_BROKEN=1`) and `NativeTierTestSwitches.primitiveHelperNoSave`
+(`KAJO_PRIMITIVE_HELPER_NO_SAVE=1`).

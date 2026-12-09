@@ -88,11 +88,50 @@ enum LeaveReason: UInt8, Sendable {
     /// (`forwardPendingRoots`). Last, so no offset the interpreter or a
     /// native module reads moves.
     var primitiveMethod: UInt64 = 0
+    /// The iPhone's speed on `walk`, part 2 (docs/modules/iphone-walk.md):
+    /// what tells a native wrapper that nothing has stepped, forwarded,
+    /// unbound or retired the frame native code runs since that frame was
+    /// last checked, and the primitive helper's counters (`NativeGoOn`).
+    /// Last, so no offset the interpreter or a native module reads moves.
+    var goOn = NativeGoOn()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
 
 typealias WorkerPointer = UnsafeMutablePointer<Worker>
+
+/// The iPhone's speed on `walk`, part 2 (docs/modules/iphone-walk.md): the
+/// early answer's token and the primitive helper's counters, on the worker
+/// and written by its own thread only.
+///
+/// `stops` is bumped whenever this worker lives through a stop (`noteEpoch`:
+/// it parked in one, ran one, or entered the VM after one) and whenever a
+/// step mode is set for its Process (primitive 158). Unbinding (a forward,
+/// a death) and retirement happen only in stops, and a step begins only
+/// through primitive 158, so while `stops` equals `checked` nothing has
+/// changed what native code may continue since `checked` was taken: at the
+/// driver's native entry, which checked the frame (`nativeResume`, the
+/// stepping check), and at each full check of `nativeContinue` that let
+/// native code go on. Between two such points native code reaches a frame
+/// only by a native activation (the callee's line read then) or a native
+/// return (the caller's line read then), so the frame it runs is bound with
+/// the code that runs it.
+struct NativeGoOn: Sendable, Equatable {
+    var stops: UInt64 = 0
+    var checked: UInt64 = UInt64.max
+    /// VT_PRIM's calls (a primitive method's activation, `k_prim`) and the
+    /// times it answered "go on" with no `nativeContinue`; the same for a
+    /// primitive method with no native code found by VT_SEND_SLOW.
+    var primCalls: UInt64 = 0
+    var primGoOn: UInt64 = 0
+    var sendSlowPrims: UInt64 = 0
+    var sendSlowGoOn: UInt64 = 0
+    /// The ways the helper went to `nativeContinue` instead: a stop or a
+    /// step since the last check (`stops` moved), or any outcome but a
+    /// plain success in the same frame (a failure, a suspension, an error).
+    var primAfterStop: UInt64 = 0
+    var primOther: UInt64 = 0
+}
 
 /// The third review's small fixes, part 2, item 2 (`Worker.floatPath`).
 struct FloatPathCounters: Sendable, Equatable {

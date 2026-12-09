@@ -413,6 +413,9 @@ struct CacheEntry {
     func afterPause(collections: UInt64) {
         flushCache()
         unsafe state.pointee.pauses &+= 1
+        // The iPhone's speed on `walk`, part 2: a pause of the standalone
+        // interpreter is a stop for the early answer's token (`NativeGoOn`).
+        unsafe workerOf(state).pointee.goOn.stops &+= 1
         unsafe state.pointee.counters.collectionsTriggered &+= collections
     }
 

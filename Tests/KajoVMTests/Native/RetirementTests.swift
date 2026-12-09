@@ -444,6 +444,10 @@ func retireInside(_ kind: NativeWrapperKind, variant: String? = nil) throws -> I
     }
     rt.waitAllTerminated(bound, margin: "retirement.inside.\(kind).end")
     r.answer = rt.result(p)
+    // The iPhone's speed on `walk`, part 2: `pid:`'s activation is `k_prim`,
+    // so the worker was inside the primitive helper (VT_PRIM) when its unit
+    // retired.
+    if kind == .invoke { #expect(rt.vm.goOnCounters.primCalls > 0, "the primitive helper was not reached") }
     rt.vm.serviceNativeRetired()
     rt.vm.withWorldStopped {}
     r.reusedAtReturn = box.reusedAtReturn.load(ordering: .relaxed)

@@ -524,6 +524,11 @@ extension Headless {
         let c = vm.nativeCounters
         out += c.named.map { ($0.name, "\($0.value)") }
         out.append(("vmSends", "\(vm.interpreterCounters.sends &- c.nativeSends)"))
+        // The iPhone's speed on `walk`, part 2: the primitive helper.
+        let g = vm.goOnCounters
+        out += [("nativePrimCalls", "\(g.primCalls)"), ("nativePrimGoOn", "\(g.primGoOn)"),
+                ("nativeSendSlowPrims", "\(g.sendSlowPrims)"), ("nativeSendSlowGoOn", "\(g.sendSlowGoOn)"),
+                ("nativePrimAfterStop", "\(g.primAfterStop)"), ("nativePrimOther", "\(g.primOther)")]
         // The native tier's core, part 2: units and late binding.
         let v = vm.counters
         out += [("nativeUnits", "\(vm.nativeUnitCount)"), ("nativeBindLate", vm.config.nativeBindLate ? "1" : "0"),

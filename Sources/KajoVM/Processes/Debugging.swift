@@ -106,6 +106,9 @@ func debuggingPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         let mode = Int(c.arg0.smallIntegerValue) & 3
         let fresh = c.arg0.smallIntegerValue & 4 == 0
         let rec = unsafe records(vm, w.pointee.record)
+        // The iPhone's speed on `walk`, part 2: a step mode changes what
+        // native code may continue (`NativeGoOn`).
+        if unsafe !vm.pointee.config.nativeTestSwitches.goOnIgnoresStops { unsafe w.pointee.goOn.stops &+= 1 }
         if mode == StepMode.off {
             unsafe rec.pointee.stepMode = StepMode.off
             return c.receiver

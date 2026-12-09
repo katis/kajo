@@ -383,7 +383,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     unsafe queue.initialize(to: NativeRequestQueue())
     unsafe om.gc.pointee.nativeTable = table
     report.bindNs = Clock.uptimeNs() &- t0
-    let vt = unsafe makeNativeInterface()
+    let vt = unsafe makeNativeInterface(primitiveNoSave: vm.map { unsafe $0.pointee.config.nativeTestSwitches.primitiveHelperNoSave } ?? false)
     let enter = unsafe units[0].pointer(ModuleOffset.enter).unsafelyUnwrapped
     return (unsafe NativeBinding(module: units[0], units: unitTable, unitCount: units.count, table: table, tableBytes: bytes,
                                  resume: resume, resumeBytes: resumeBytes, enter: enter, vt: vt, report: report, roots: roots,

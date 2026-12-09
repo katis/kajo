@@ -355,6 +355,17 @@ struct NativeTierTestSwitches: Sendable {
     /// the driver of its own accord holds a retired range for good (the
     /// native-loop test's quiet bound).
     var nativeNoEpochLeave = false
+    /// The iPhone's speed on `walk`, part 2 (docs/modules/iphone-walk.md):
+    /// the early answer's token (`NativeGoOn.stops`) is not bumped at a
+    /// stop or a step, so a wrapper answers "go on" where a stop unbound
+    /// and retired the caller's unit, or a step began (the resume range's
+    /// trap, by hand).
+    var goOnIgnoresStops = false
+    /// The primitive helper (VT_PRIM) runs the primitive with no save of
+    /// the registers and no hold of its method, the cheating build H's
+    /// arm Hn of part 1: a primitive that stops or fails finds the frame's
+    /// saved registers stale (by hand: part 1's kernel tests failed).
+    var primitiveHelperNoSave = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

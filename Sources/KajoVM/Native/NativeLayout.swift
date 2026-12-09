@@ -15,7 +15,11 @@
 /// module of another version is refused whole. 2 since the native tier's
 /// core, part 2 (docs/modules/native-tier-core.md): the descriptor ends
 /// with its unit's resume base and number, a group record with its unit.
-package let nativeFormatVersion: UInt64 = 2
+/// 3 since the iPhone's speed on `walk`, part 2 (docs/modules/
+/// iphone-walk.md): a primitive method's activation tail-calls `k_prim`,
+/// which calls the vtable's slot 14 (VT_PRIM, `nativePrimitive`), and
+/// `k_send_rest` takes the answer "go on" from VT_SEND_SLOW.
+package let nativeFormatVersion: UInt64 = 3
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -95,6 +99,11 @@ package enum NativeLayout {
             ("MARKER_BASE", UInt64(nativeMarkerBase)),
             ("NTAB_STRIDE", 16),
             ("SPECIAL_SELECTORS", UInt64(specialSelectorNames.count)),
+            // The iPhone's speed on `walk`, part 2: the primitives that hand
+            // over a frame (closure `value`s, the `perform:` family) keep
+            // VT_INVOKE; every other primitive method's activation is `k_prim`.
+            ("ACT_PRIM_FIRST", UInt64(ActivationPrimitive.first)),
+            ("ACT_PRIM_LAST", UInt64(ActivationPrimitive.last)),
         ]
     }()
 

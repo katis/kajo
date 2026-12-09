@@ -47,7 +47,7 @@ package enum LoweringEntry: Equatable, Sendable {
 
 package enum AOTLowering {
     /// The facts' format version (`lower/src/lib.rs`, `FACTS_VERSION`).
-    package static let factsVersion = 1
+    package static let factsVersion = 2
     /// The interface's version (`LOWER_ABI`): the entry's arguments and the
     /// report's shape. A library of another is refused.
     package static let abi: UInt32 = 1

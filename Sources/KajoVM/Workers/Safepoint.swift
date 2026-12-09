@@ -117,6 +117,12 @@ private func noteEpoch(_ w: WorkerPointer, _ epoch: UInt64) {
         unsafe w.pointee.seenEpoch = epoch
         unsafe Machine(state: w.pointer(to: \Worker.interp)!).flushCache()
         unsafe w.pointee.interp.pauses &+= 1
+        // The iPhone's speed on `walk`, part 2: the early answer's token
+        // (`NativeGoOn`). The test switch `goOnIgnoresStops` is its broken
+        // variant.
+        if unsafe w.pointee.vm.map({ unsafe !$0.pointee.config.nativeTestSwitches.goOnIgnoresStops }) ?? true {
+            unsafe w.pointee.goOn.stops &+= 1
+        }
     }
 }
 

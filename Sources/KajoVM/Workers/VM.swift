@@ -862,6 +862,20 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         return unsafe state.pointee.intern.pointee
     }
 
+    /// The iPhone's speed on `walk`, part 2: the primitive helper's
+    /// counters, every worker's (`NativeGoOn`; the token words are each
+    /// worker's own and are not summed).
+    var goOnCounters: NativeGoOn {
+        var c = NativeGoOn()
+        for i in unsafe 0..<state.pointee.workerCount {
+            let x = unsafe state.worker(i).pointee.goOn
+            c.primCalls &+= x.primCalls; c.primGoOn &+= x.primGoOn
+            c.sendSlowPrims &+= x.sendSlowPrims; c.sendSlowGoOn &+= x.sendSlowGoOn
+            c.primAfterStop &+= x.primAfterStop; c.primOther &+= x.primOther
+        }
+        return c
+    }
+
     /// The third review's small fixes, part 2, item 2: every worker's.
     var floatPathCounters: FloatPathCounters {
         var c = FloatPathCounters()

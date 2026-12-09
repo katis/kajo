@@ -70,6 +70,12 @@ final class FailedPrimitiveHold: @unchecked Sendable {
     }
 }
 
+/// How the native run binds `failing`: with the module at start (a root),
+/// late (weak once published; the iPhone's speed on `walk`, part 2), or
+/// not at all (its module lowered from a `failing` of other bytecodes, so
+/// the send finds no native code and goes through VT_SEND_SLOW).
+enum PrimitiveMethodBinding: String { case start, late, none }
+
 struct PrimitiveMethodResult {
     var engine = ""
     var fired = false
@@ -89,13 +95,32 @@ struct PrimitiveMethodResult {
 /// One round: worker 1 held after `failing`'s primitive failed, the method
 /// replaced and a collection run, then the decoy copied until a copy lands
 /// in the freed entry (when it was freed), then the worker released.
-func primitiveMethodRound(native: Bool, configure: (inout VMConfig) -> Void = { _ in }) throws -> PrimitiveMethodResult {
-    let rt = try Runtime(primitiveMethodSrc, background: 1, configure: { c in
-        c.sliceNs = 1_000_000_000
-        configure(&c)
-    }, native: native)
+func primitiveMethodRound(native: Bool, binding: PrimitiveMethodBinding = .start,
+                          configure: (inout VMConfig) -> Void = { _ in }) throws -> PrimitiveMethodResult {
+    let rt: Runtime
+    switch (native, binding) {
+    case (true, .late):
+        rt = try Runtime(primitiveMethodSrc, background: 1, configure: { c in
+            c.sliceNs = 1_000_000_000
+            c.nativeBindLate = true
+            c.nativePublisherThread = false
+            configure(&c)
+        }, native: false, units: { try NativeTest.units(for: $0, units: 2) })
+        rt.publishAll()
+    case (true, .none):
+        let module = try moduleLowered(from: primitiveMethodSrc.replacingOccurrences(of: "  push_int 7\n", with: "  push_int 8\n"))
+        rt = try Runtime(primitiveMethodSrc, background: 1, configure: { c in
+            c.sliceNs = 1_000_000_000
+            configure(&c)
+        }, native: false, module: module)
+    default:
+        rt = try Runtime(primitiveMethodSrc, background: 1, configure: { c in
+            c.sliceNs = 1_000_000_000
+            configure(&c)
+        }, native: native)
+    }
     var r = PrimitiveMethodResult()
-    r.engine = native ? "native" : "interpreter"
+    r.engine = !native ? "interpreter" : binding == .start ? "native" : "native-\(binding.rawValue)"
     let failing = rt.method("failing")
     let box = FailedPrimitiveHold(vm: rt.vm, target: failing)
     let hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
@@ -144,6 +169,27 @@ struct PrimitiveMethodTests {
 
     @Test func aFailedPrimitivesMethodIsHeldInVTInvoke() throws {
         try check(primitiveMethodRound(native: true), native: true)
+    }
+
+    /// The iPhone's speed on `walk`, part 2: the primitive helper (VT_PRIM)
+    /// with the method bound late (weak once published: nothing but the
+    /// worker's word holds it while its primitive runs), and with no native
+    /// code for it (VT_SEND_SLOW). Both reach `primitiveSend`.
+    @Test func aFailedPrimitivesMethodIsHeldInThePrimitiveHelperBoundLate() throws {
+        try check(primitiveMethodRound(native: true, binding: .late), native: true)
+    }
+
+    @Test func aFailedPrimitivesMethodIsHeldWhenItHasNoNativeCode() throws {
+        try check(primitiveMethodRound(native: true, binding: .none), native: true)
+    }
+
+    /// The broken variant through the helper bound late, by hand (as the
+    /// interpreter's above: the read of the freed entry traps).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_PRIMITIVE_METHOD_BROKEN"] != nil))
+    func theBrokenVariantFreesTheMethodInTheHelperBoundLateByHand() throws {
+        let r = try primitiveMethodRound(native: true, binding: .late) { c in c.nativeTestSwitches.primitiveMethodNotARoot = true }
+        print(r.line)
+        #expect(r.freed, "the broken variant kept the method: \(r.line)")
     }
 
     /// The broken variant (`primitiveMethodNotARoot`: the worker's word

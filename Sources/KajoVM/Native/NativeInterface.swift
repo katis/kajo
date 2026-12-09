@@ -102,6 +102,8 @@ func nativeContinue(_ s: StatePointer, _ r: Regs, _ h0: Int, _ expected: UInt64)
         unsafe w.pointee.native.counters.toInterpreterUnbound &+= 1
         return nil
     }
+    // The frame native code goes on in was checked (`NativeGoOn`).
+    unsafe w.pointee.goOn.checked = w.pointee.goOn.stops
     if unsafe r.hdr - base == h0 && UInt64(r.pc - r.code) == expected { return unsafe nativeCont }
     unsafe w.pointee.native.out = NativeOut(fp: r.fp, hdr: r.hdr, v: r.sp.pointee, pc: pc)
     unsafe w.pointee.native.counters.resumes &+= 1
@@ -226,15 +228,93 @@ func nativeSendSlow(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     let argc = Int(argcLen & 0xFF), length = Int(argcLen >> 8)
     let code = unsafe nCode(s, hdr) + Int(pc)
     var m = method
+    let om = unsafe s.pointee.om
     if m == 0 {
-        let om = unsafe s.pointee.om
         m = unsafe lookupMiss(s, classIndexOf(om, (sp - argc).pointee), sel)
         if m == 0 {
             return unsafe nativeContinue(s, doesNotUnderstand(s, code, sp, fp, hdr, sel, argc, length), h0, UInt64.max)
         }
     }
-    let r = unsafe invoke(s, s.pointee.om, regsAt(s, code, sp, fp, hdr), m, argc, length)
+    // The iPhone's speed on `walk`, part 2: a primitive method with no
+    // native code runs as VT_PRIM runs one (`k_send_rest` takes the answer
+    // "go on" at the send's resume point); the activation primitives hand
+    // over a frame and go through `invoke`.
+    let prim = untagged(om.loadAtomic(bodyOffset: om.stateWord(m), MethodLayout.primitive))
+    if prim != 0 && (prim < ActivationPrimitive.first || prim > ActivationPrimitive.last) {
+        unsafe workerOf(s).pointee.goOn.sendSlowPrims &+= 1
+        return unsafe nativePrimitiveSend(s, code, sp, fp, hdr, m, prim, argc, length, pc, h0, viaSendSlow: true)
+    }
+    let r = unsafe invoke(s, om, regsAt(s, code, sp, fp, hdr), m, argc, length)
     return unsafe nativeContinue(s, r, h0, UInt64.max)
+}
+
+/// The iPhone's speed on `walk`, part 2 (docs/modules/iphone-walk.md):
+/// VT_PRIM, from `k_prim`, the shared half of a primitive method's
+/// activation (`pc` after the send, `sp` its top operand, `x` the
+/// primitive's number << 16 | the send's length << 8 | argc). The VM's own
+/// `primitiveSend` runs the primitive with every rule it keeps (the
+/// registers saved first, the method held, a failure with and without
+/// bytecodes, a suspension, a refused store, an exhausted heap); no
+/// `regsAt`, no `invoke`, and on a plain success in the same frame no
+/// `nativeContinue`.
+func nativePrimitive(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ method: UInt64,
+                     _ x: UInt64) -> NativeAnswer {
+    let s = unsafe nState(w)
+    let h0 = unsafe hdr - s.pointee.stackBase
+    unsafe workerOf(s).pointee.goOn.primCalls &+= 1
+    return unsafe nativePrimitiveSend(s, nCode(s, hdr) + Int(pc), sp, fp, hdr, method, Int(truncatingIfNeeded: x &>> 16),
+                                      Int(x & 0xFF), Int((x &>> 8) & 0xFF), pc, h0, viaSendSlow: false)
+}
+
+/// `primitiveSend` for a native send that ended at `pc` (`code` its
+/// pointer), then the answer. "Go on" with no `nativeContinue` when the
+/// primitive answered in the same frame at `pc`, the Process still runs,
+/// and no stop and no step came since the frame was checked (`NativeGoOn`:
+/// that is what makes the caller's resume point the one native code may
+/// take). Anything else is `nativeContinue`'s to decide.
+@inline(__always)
+func nativePrimitiveSend(_ s: StatePointer, _ code: UnsafePointer<UInt8>, _ sp: NP, _ fp: NP, _ hdr: NP, _ method: UInt64,
+                         _ prim: Int, _ argc: Int, _ length: Int, _ pc: UInt64, _ h0: Int, viaSendSlow: Bool) -> NativeAnswer {
+    let w = unsafe workerOf(s)
+    let r = unsafe primitiveSend(s, code, sp, fp, hdr, method, prim &<< 8 | argc, length)
+    if let hook = unsafe w.pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .invoke, method) }
+    if unsafe s.pointee.exit == .running && r.hdr == hdr && r.pc != UnsafePointer(s.pointee.leaveCode)
+        && UInt64(r.pc - r.code) == pc {
+        if unsafe w.pointee.goOn.stops == w.pointee.goOn.checked {
+            if viaSendSlow { unsafe w.pointee.goOn.sendSlowGoOn &+= 1 } else { unsafe w.pointee.goOn.primGoOn &+= 1 }
+            return unsafe nativeCont
+        }
+        unsafe w.pointee.goOn.primAfterStop &+= 1
+    } else {
+        unsafe w.pointee.goOn.primOther &+= 1
+    }
+    return unsafe nativeContinue(s, r, h0, pc)
+}
+
+/// The broken variant `primitiveHelperNoSave` (by hand): VT_PRIM runs the
+/// primitive with no save of the registers and no hold of its method (part
+/// 1's cheating arm Hn). A failure goes the VM's way, through `invoke`.
+func nativePrimitiveNoSave(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ method: UInt64,
+                           _ x: UInt64) -> NativeAnswer {
+    let s = unsafe nState(w)
+    let h0 = unsafe hdr - s.pointee.stackBase
+    let prim = Int(truncatingIfNeeded: x &>> 16), argc = Int(x & 0xFF), length = Int((x &>> 8) & 0xFF)
+    unsafe workerOf(s).pointee.goOn.primCalls &+= 1
+    unsafe s.pointee.counters.primitiveCalls &+= 1
+    unsafe s.pointee.sendLength = length
+    unsafe s.pointee.readOnlyFailure = .none
+    let m = unsafe Machine(state: s)
+    let call = unsafe PrimitiveCall(receiver: Oop(raw: (sp - argc).pointee), argc: argc,
+                                    arg0: argc > 0 ? Oop(raw: (sp - argc + 1).pointee) : .none,
+                                    arg1: argc > 1 ? Oop(raw: (sp - argc + 2).pointee) : .none)
+    let result = primitive(prim, m, call)
+    if unsafe result != .none && s.pointee.exit == .running && s.pointee.readOnlyFailure == .none {
+        unsafe (sp - argc).pointee = result.raw
+        return unsafe nativeCont
+    }
+    unsafe s.pointee.counters.primitiveCalls &-= 1
+    let r = unsafe invoke(s, s.pointee.om, regsAt(s, nCode(s, hdr) + Int(pc), sp, fp, hdr), method, argc, length)
+    return unsafe nativeContinue(s, r, h0, pc)
 }
 
 /// A special send whose inline fast path did not apply (`pc` after it).
@@ -361,7 +441,7 @@ func nativeRemember(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ hv: UInt64, _ s
 
 /// The interface table the generated code calls through, in the order its
 /// prelude declares (`KVT`).
-func makeNativeInterface() -> UnsafeMutablePointer<UnsafeRawPointer?> {
+func makeNativeInterface(primitiveNoSave: Bool = false) -> UnsafeMutablePointer<UnsafeRawPointer?> {
     typealias Fn6 = @convention(c) (UnsafeMutableRawPointer, UInt64, NP, NP, NP, UInt64) -> NativeAnswer
     typealias Fn5 = @convention(c) (UnsafeMutableRawPointer, UInt64, NP, NP, NP) -> NativeAnswer
     typealias Fn7 = @convention(c) (UnsafeMutableRawPointer, UInt64, NP, NP, NP, UInt64, UInt64) -> NativeAnswer
@@ -385,6 +465,9 @@ func makeNativeInterface() -> UnsafeMutablePointer<UnsafeRawPointer?> {
     unsafe t[11] = unsafeBitCast(nativeStoreBarriers as Store, to: UnsafeRawPointer.self)
     unsafe t[12] = unsafeBitCast(nativeStoreConflict as Store, to: UnsafeRawPointer.self)
     unsafe t[13] = unsafeBitCast(nativeRemember as Remember, to: UnsafeRawPointer.self)
+    // The iPhone's speed on `walk`, part 2: VT_PRIM (interface version 3).
+    unsafe t[14] = primitiveNoSave ? unsafeBitCast(nativePrimitiveNoSave as Fn7, to: UnsafeRawPointer.self)
+        : unsafeBitCast(nativePrimitive as Fn7, to: UnsafeRawPointer.self)
     return unsafe t
 }
 
@@ -417,6 +500,9 @@ func drive(_ s: StatePointer, _ start: Regs) {
             // quiescent after it. No poll between the two loads of the
             // line and the call, so an entry never straddles a stop.
             unsafe codeEpochEnterNative(w)
+            // The iPhone's speed on `walk`, part 2: the frame was checked
+            // just now (`NativeGoOn`).
+            unsafe w.pointee.goOn.checked = w.pointee.goOn.stops
             unsafe enter(UnsafeMutableRawPointer(s), fn, r.fp, r.hdr, r.sp.pointee, pc)
             unsafe codeEpochLeaveNative(w)
             unsafe w.pointee.native.inNative = 0
