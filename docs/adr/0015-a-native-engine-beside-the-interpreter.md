@@ -122,3 +122,18 @@ fixture of the counts both agreed on stands in its place), and the C
 compiler's warnings over generated code (Cranelift's verifier on every
 function stands there).
 
+
+## Built (the native tier's core, part 2)
+
+`docs/modules/native-tier-core.md`, 2026-12-09 (decision 87). The
+interface this record decided is version 2. A process has one resume
+table for all the code it binds, reserved once and never moved; a
+module is a unit of it, its descriptor ends with its resume base and
+its unit number, and a group record names its unit. Generated code and
+the VM find the table by one load from the worker's state. A group can
+be bound while workers run: the line's `group` and then its `activate`
+are written by a thread that is a VM participant for the two stores,
+after the method's hash is compared again. The driver enters through
+one trampoline, unit 0's. Binding by content, the VM's own slow paths
+and the product's one module bound at start are unchanged; every module
+made before is refused at bind.

@@ -7,8 +7,12 @@ went first and are built (decisions 84 and 85): the lowering over
 Cranelift is the one producer of native code and the C generator is
 gone. Part 1 is done (2026-12-08, decision 86, "Part 1 as measured"
 below): it measured and built nothing, and it changed four things in the
-protocol, marked "(part 1)" below. Part 2 goes to a build agent next and
-part 3 after it. Its model is written and run
+protocol, marked "(part 1)" below. Part 2 is built (2026-12-09, decision
+87, "Part 2 as built" below): units, the one resume table and
+publication while workers run; the core tier `failed=0` on a8da029.
+Part 3 (unbinding, the code epoch, retirement) goes to a build agent
+next. The four open questions were answered as recommended on
+2026-12-08 ("accept all"). Its model is written and run
 (`docs/models/native-tier.md`, `models/Sources/NativeTierModel/`): every
 claim holds in three configurations and each rule off finds its claim.
 What the model found is in that doc's "Results" and changes four things
@@ -307,6 +311,9 @@ as today. Any change to what generated code looks like beyond the resume
 table's address. x86-64.
 
 ## Open questions
+
+All four were answered as recommended by the owner on 2026-12-08
+("accept all", decision 86's answers).
 
 1. Does unbinding and freeing ship in this module or the next?
    Recommended: this one. Without it a development session leaks every

@@ -131,3 +131,14 @@ part 2 builds the recommended option of 2, 3 and 4.
    unit made at start and never retired (for an ahead-of-time module,
    the module's own). The VM's Swift cannot make a call in the lowering's
    convention, so the VM cannot hold it itself.
+
+## The owner's answers (2026-12-08)
+
+To the four questions, put together with decision 85's three and each
+with its recommendation: "accept all". Unbinding and freeing ship in
+this module (part 3 as the brief has it). A module bound at start and
+units bound later do not share a process yet. The thread that compiled
+publishes, as a participant. The driver's trampoline lives in one unit
+made at start and never retired. Part 2 was started before the answer
+and built the recommended option of the last three, so nothing it built
+goes against an answer. Recorded with part 2's record (decision 87).

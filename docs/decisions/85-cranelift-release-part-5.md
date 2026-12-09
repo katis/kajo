@@ -201,3 +201,13 @@ configurations keep their names; the tests' disk cache gone.
 3. Is an ELF form of the store check built for the Linux gate?
    Recommended: not now. The Linux object is lowered by the same code,
    and the Mac's two targets are checked in every `native-cc`.
+
+## The owner's answers (2026-12-08)
+
+To the three questions, put together with the native tier's four and
+each with its recommendation: "accept all". The fixture of native sends
+is enough in place of the oracle. The refusal's own lines may name the C
+generator and `--producer`, so the bar's grep reads 9. An ELF form of
+the store check for the Linux gate is not built now. Recorded with the
+native tier's part 2 (decision 87), because a build agent's unverified
+commits sat on master when the answer came.
