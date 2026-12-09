@@ -102,8 +102,9 @@ func nativeContinue(_ s: StatePointer, _ r: Regs, _ h0: Int, _ expected: UInt64)
         unsafe w.pointee.native.counters.toInterpreterUnbound &+= 1
         return nil
     }
-    // The frame native code goes on in was checked (`NativeGoOn`).
-    unsafe w.pointee.goOn.checked = w.pointee.goOn.stops
+    // No refresh of the early answer's token here (`NativeGoOn`): a load
+    // and a compare of its words cost `st-closures` a quarter of its cycles
+    // at equal instructions (part 2's real-build run); the driver refreshes.
     if unsafe r.hdr - base == h0 && UInt64(r.pc - r.code) == expected { return unsafe nativeCont }
     unsafe w.pointee.native.out = NativeOut(fp: r.fp, hdr: r.hdr, v: r.sp.pointee, pc: pc)
     unsafe w.pointee.native.counters.resumes &+= 1

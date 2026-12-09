@@ -109,13 +109,17 @@ typealias WorkerPointer = UnsafeMutablePointer<Worker>
 /// step mode is set for its Process (primitive 158). Unbinding (a forward,
 /// a death) and retirement happen only in stops, and a step begins only
 /// through primitive 158, so while `stops` equals `checked` nothing has
-/// changed what native code may continue since `checked` was taken: at the
+/// changed what native code may continue since `checked` was taken at the
 /// driver's native entry, which checked the frame (`nativeResume`, the
-/// stepping check), and at each full check of `nativeContinue` that let
-/// native code go on. Between two such points native code reaches a frame
-/// only by a native activation (the callee's line read then) or a native
-/// return (the caller's line read then), so the frame it runs is bound with
-/// the code that runs it.
+/// stepping check). Within one native entry native code reaches a frame
+/// only by a native activation (the callee's line read then), a native
+/// return (the caller's line read then) or a function `nativeContinue`
+/// answered after its full check, so with no stop since the entry the frame
+/// it runs is bound with the code that runs it. After a stop the helper
+/// leaves every answer to `nativeContinue` until the next entry: a refresh
+/// in `nativeContinue` itself (a load and a compare of these words) cost
+/// `st-closures` a quarter of its cycles at equal instructions in part 2's
+/// real-build run, so there is none.
 struct NativeGoOn: Sendable, Equatable {
     var stops: UInt64 = 0
     var checked: UInt64 = UInt64.max
