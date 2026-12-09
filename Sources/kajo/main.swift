@@ -447,6 +447,8 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // the one unsafe construct of this target (the review fixes, part 2,
     // item 12).
     unsafe fflush(stdout)
+    // A test's hold (docs/modules/primitive-stops.md, item 3; off unless set).
+    if let ms = ProcessInfo.processInfo.environment["KAJO_SERVE_HOLD_MS"].flatMap({ Double($0) }) { Thread.sleep(forTimeInterval: ms / 1000) }
     signal(SIGINT, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
     let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in

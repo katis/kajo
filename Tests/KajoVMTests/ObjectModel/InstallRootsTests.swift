@@ -46,6 +46,20 @@ again:
   send at: 1
   return_top
 end
+method Class removeSelector: temps=0 prim=98
+end
+method UndefinedObject remove temps=0
+  push_nil
+  push_int 13
+  send globalAt: 1
+  push_nil
+  push_int 14
+  send globalAt: 1
+  send removeSelector: 1
+  pop
+  push_int 1
+  return_top
+end
 method UndefinedObject install temps=0
   push_nil
   push_int 13
@@ -63,8 +77,12 @@ method UndefinedObject install temps=0
 end
 """
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_INSTALL_ROOTS_BY_HAND"] != nil))
-func anObjectHeldOnlyByAStackSurvivesAnInstallWhoseAllocationCollects() throws {
+// What a stop inside a primitive does not see (docs/modules/
+// primitive-stops.md, item 1): the same for primitive 98, a removal (the
+// holder's own selector removed while the holder runs; its frame keeps the
+// method).
+@Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_INSTALL_ROOTS_BY_HAND"] != nil), arguments: [97, 98])
+func anObjectHeldOnlyByAStackSurvivesAnInstallWhoseAllocationCollects(_ prim: Int) throws {
     let rt = try Runtime(installRootsSrc, background: 2, stress: .collectAtEveryAllocation, native: false)
     let holder = rt.method("holder")
     let cls = rt.vm.inspect { om in om.load(holder, MethodLayout.methodClass) }
@@ -72,16 +90,16 @@ func anObjectHeldOnlyByAStackSurvivesAnInstallWhoseAllocationCollects() throws {
     rt.vm.setGlobal(14, rt.image.symbol("holder")!)
     rt.vm.setGlobal(15, holder)
     let p = rt.spawn("holder")
-    let held = eventually(120, margin: nil) { rt.global(12) == Oop(smallInteger: 1) }
+    let held = eventually(120, margin: "installRoots.held.\(prim)") { rt.global(12) == Oop(smallInteger: 1) }
     let collectionsBefore = rt.image.om.counters.collections
-    let q = rt.spawn("install")
-    let installed = eventually(120) { rt.vm.state(of: q) == .terminated }
+    let q = rt.spawn(prim == 97 ? "install" : "remove")
+    let installed = eventually(120, margin: "installRoots.installed.\(prim)") { rt.vm.state(of: q) == .terminated }
     let collections = rt.image.om.counters.collections &- collectionsBefore
     rt.vm.setGlobalNow(11, Oop(smallInteger: 1))
-    rt.waitAllTerminated(120)
+    rt.waitAllTerminated(120, margin: "installRoots.end.\(prim)")
     let v = rt.vm.result(of: p)
     let failures = rt.image.om.counters.verifierFailures
-    print("install-roots: held=\(held) installed=\(installed) collections=\(collections) answer=\(v) error=\(String(describing: rt.vm.error(of: p))) verifierFailures=\(failures) reports=\(rt.image.om.verifierReports.prefix(2))")
+    print("install-roots: prim=\(prim) held=\(held) installed=\(installed) collections=\(collections) answer=\(v) error=\(String(describing: rt.vm.error(of: p))) verifierFailures=\(failures) reports=\(rt.image.om.verifierReports.prefix(2))")
     #expect(held && installed)
     #expect(v == Oop(smallInteger: 42) && failures == 0, "the Array held only by the holder's stack was lost in the install's collection")
     rt.stop(verifyHeap: false)

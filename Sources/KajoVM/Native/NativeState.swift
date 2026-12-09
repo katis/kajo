@@ -132,3 +132,9 @@ let codeQuiescent = UInt64.max
 enum NativeWrapperKind: Int32 {
     case invoke = 0, overflow = 1, special = 2
 }
+
+/// The hook's kind when it runs in no wrapper: `primitiveSend` after a
+/// failed primitive, before it reads the method (docs/modules/
+/// primitive-stops.md, item 2), in the interpreter's send and VT_INVOKE
+/// alike.
+let primitiveFailedHookKind: Int32 = 3

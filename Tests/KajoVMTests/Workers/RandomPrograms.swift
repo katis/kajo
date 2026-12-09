@@ -816,6 +816,17 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     case .stwScavenge: #expect(!rt.vm.hasYoungCollection)
     case .exhaustedReserve, .exhaustedReserveOffload:
         tally.add(config, rt.vm.nurseryCounters.exhaustedScavenges)
+        // What a stop inside a primitive does not see (docs/modules/
+        // primitive-stops.md, item 4): each seed's counts. `exhausted` is
+        // the scavenges whose promotion found no block and kept objects in
+        // place (only a stop-the-world scavenge counts one); `scavenges`
+        // every stop-the-world scavenge; the young collections local and
+        // offloaded; the full collections run; old space's blocks in use.
+        let nc = rt.vm.nurseryCounters, yc = rt.vm.youngCounters
+        print("random-exhausted config=\(config) native=\(native) seed=\(p.seed) tasks=\(p.tasks) exhausted=\(nc.exhaustedScavenges) "
+              + "kept=\(nc.keptObjects) scavenges=\(nc.scavenges) ycLocal=\(yc.collectionsLocal) ycOffloaded=\(yc.collectionsOffloaded) "
+              + "promoted=\(nc.promotedObjects) fullRun=\(nc.fullCollectionsRun) reclaims=\(nc.reclaimsAroundYoung) "
+              + "youngAllocs=\(nc.youngAllocations) blocks=\(rt.image.om.blocksInUse) heap=\(rt.image.om.config.heapBytes / BlockHeap.blockBytes)")
     case .slowedMarker:
         // Stalls started (asserted over the configuration's seeds, not per
         // seed: a small program may not stall), none unjustified.

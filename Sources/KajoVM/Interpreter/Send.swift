@@ -370,6 +370,10 @@ func primitiveSend(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMu
         return unsafe restoreLeaving(s)
     }
     unsafe s.pointee.counters.primitiveFailures &+= 1
+    // What a stop inside a primitive does not see (docs/modules/
+    // primitive-stops.md, item 2): a test's hook between the failed
+    // primitive and the method's use (nil but in that test).
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe primitiveFailedHookAt(hook, method) }
     let r = unsafe restore(s)
     if om.count(of: om.load(Oop(raw: method), MethodLayout.bytecodes)) == 0 {
         unsafe s.pointee.regs.pc &-= length
@@ -378,6 +382,15 @@ func primitiveSend(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMu
         return unsafe leaving(s, r)
     }
     return unsafe activate(s, om, r, method, argc, length)
+}
+
+/// What a stop inside a primitive does not see (item 2): the test's hook
+/// after a failed primitive, before the method is read (out of line: the
+/// tests only). The registers were saved before the primitive, so the hook
+/// may park the worker for a stop as a poll would.
+@inline(never)
+func primitiveFailedHookAt(_ hook: UnsafeMutablePointer<NativeWrapperHook>, _ method: UInt64) {
+    if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, primitiveFailedHookKind, method) }
 }
 
 /// No room for the next frame: grow the Process's stack (module 8) and

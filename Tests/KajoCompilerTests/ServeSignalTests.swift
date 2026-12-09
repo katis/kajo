@@ -85,73 +85,104 @@ private final class TargetOutput: @unchecked Sendable {
     /// The whole round for one signal on a Unix socket.
     @Test(arguments: [SIGTERM, SIGINT])
     func aServingTargetEndsInOrderOnASignal(_ sig: Int32) throws {
-        let name = sig == SIGTERM ? "TERM" : "INT"
-        guard let kajo = builtKajo() else {
-            Issue.record("no kajo beside the test bundle (\(Bundle(for: BundleMarker.self).bundleURL.path)); swift build --build-tests builds it")
-            return
-        }
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent("kajo-serve-\(getpid())-\(name)").path
-        try? fm.removeItem(atPath: dir)
-        try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(atPath: dir) }
-        let image = dir + "/kernel.img"
-        let socket = dir + "/t.sock"
-        guard fm.createFile(atPath: image, contents: Data(kernelImage)) else { Issue.record("cannot write \(image)"); return }
-
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: kajo)
-        p.arguments = ["run", image, "--protocol", socket]
-        let out = Pipe(), err = Pipe()
-        p.standardOutput = out
-        p.standardError = err
-        let exited = DispatchSemaphore(value: 0)
-        p.terminationHandler = { _ in exited.signal() }
-        try p.run()
-        let output = TargetOutput(out.fileHandleForReading)
-        // The target is ended by its pid in every path below.
-        var ended = false
-        defer {
-            if !ended {
-                kill(p.processIdentifier, SIGKILL)
-                _ = exited.wait(timeout: .now() + 60)
-            }
-        }
-
-        // The address and token lines: an image load and a VM start.
-        let startBound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
-        let t0 = Date()
-        let token = output.token(within: startBound)
-        printMargin("serve.signal.tokenLine", .deadline, value: Date().timeIntervalSince(t0), bound: startBound)
-        guard let token else {
-            Issue.record("SIG\(name): no token line in \(startBound) s; output: \(output.lines)")
-            return
-        }
-        #expect(output.lines.contains("kajo: development protocol on \(socket)"), "\(output.lines)")
-
-        // One request, and the client still connected when the signal comes.
-        let c = try ProtocolClient(path: socket)
-        defer { c.close() }
-        try c.open(token: token, client: "agent:serve-signal", margin: #function)
-        let v = try c.request("evaluate", [("source", .string("3 + 4"))], timeout: compilerTestsUnderThreadSanitizer ? 300 : 60,
-                              margin: #function)
-        #expect(v["value"]?.string == "7", "\(v)")
-
-        let exitBound: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
-        let t1 = Date()
-        kill(p.processIdentifier, sig)
-        let r = exited.wait(timeout: .now() + exitBound)
-        printMargin("serve.signal.exit", .deadline, value: Date().timeIntervalSince(t1), bound: exitBound)
-        guard r == .success else {
-            Issue.record("SIG\(name): the target was alive \(exitBound) s after the signal")
-            return
-        }
-        ended = true
-        let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        print("serve-signal SIG\(name) status=\(p.terminationStatus) reason=\(p.terminationReason == .exit ? "exit" : "signal") "
-              + "ms=\(Int(Date().timeIntervalSince(t1) * 1000)) socket_left=\(fm.fileExists(atPath: socket)) stderr_lines=\(errText.split(separator: "\n").count)")
-        #expect(p.terminationReason == .exit && p.terminationStatus == 0,
-                "SIG\(name): \(p.terminationReason == .exit ? "exit status" : "killed by signal") \(p.terminationStatus); stderr: \(errText.prefix(2000))")
-        #expect(!fm.fileExists(atPath: socket), "SIG\(name): the socket file is left, so the close did not run")
+        try serveSignalRound(sig, holdMs: nil, margin: #function)
     }
+
+    /// What a stop inside a primitive does not see (docs/modules/
+    /// primitive-stops.md, item 3): the target held after its token line
+    /// (`KAJO_SERVE_HOLD_MS`, read by `serveTarget` right after the flush),
+    /// and the signal sent inside the hold. Before the signals were set
+    /// ahead of the address line, the default action killed the target
+    /// (status 15 or 2, the socket left).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SERVE_HOLD_BY_HAND"] != nil), arguments: [SIGTERM, SIGINT])
+    func aSignalWhileTheTargetIsHeldAfterItsTokenLineEndsInOrder(_ sig: Int32) throws {
+        try serveSignalRound(sig, holdMs: compilerTestsUnderThreadSanitizer ? 60_000 : 10_000, margin: #function)
+    }
+}
+
+/// One round: a serving `kajo` on a Unix socket, one evaluate, the signal,
+/// the end. `holdMs`: the target's hold after its token line (nil: none).
+private func serveSignalRound(_ sig: Int32, holdMs: Int?, margin: String) throws {
+    let name = sig == SIGTERM ? "TERM" : "INT"
+    let tag = holdMs == nil ? "" : ".hold"
+    guard let kajo = builtKajo() else {
+        Issue.record("no kajo beside the test bundle (\(Bundle(for: BundleMarker.self).bundleURL.path)); swift build --build-tests builds it")
+        return
+    }
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("kajo-serve-\(getpid())-\(name)").path
+    try? fm.removeItem(atPath: dir)
+    try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(atPath: dir) }
+    let image = dir + "/kernel.img"
+    let socket = dir + "/t.sock"
+    guard fm.createFile(atPath: image, contents: Data(kernelImage)) else { Issue.record("cannot write \(image)"); return }
+
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: kajo)
+    p.arguments = ["run", image, "--protocol", socket]
+    if let holdMs {
+        var env = ProcessInfo.processInfo.environment
+        env["KAJO_SERVE_HOLD_MS"] = "\(holdMs)"
+        p.environment = env
+    }
+    let out = Pipe(), err = Pipe()
+    p.standardOutput = out
+    p.standardError = err
+    let exited = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in exited.signal() }
+    try p.run()
+    let output = TargetOutput(out.fileHandleForReading)
+    // The target is ended by its pid in every path below.
+    var ended = false
+    defer {
+        if !ended {
+            kill(p.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + 60)
+        }
+    }
+
+    // The address and token lines: an image load and a VM start.
+    let startBound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
+    let t0 = Date()
+    let token = output.token(within: startBound)
+    let tokenAt = Date()
+    printMargin("serve.signal.tokenLine\(tag)", .deadline, value: tokenAt.timeIntervalSince(t0), bound: startBound)
+    guard let token else {
+        Issue.record("SIG\(name): no token line in \(startBound) s; output: \(output.lines)")
+        return
+    }
+    #expect(output.lines.contains("kajo: development protocol on \(socket)"), "\(output.lines)")
+
+    // One request, and the client still connected when the signal comes.
+    let c = try ProtocolClient(path: socket)
+    defer { c.close() }
+    try c.open(token: token, client: "agent:serve-signal", margin: margin)
+    let v = try c.request("evaluate", [("source", .string("3 + 4"))], timeout: compilerTestsUnderThreadSanitizer ? 300 : 60,
+                          margin: margin)
+    #expect(v["value"]?.string == "7", "\(v)")
+
+    let exitBound: Double = (compilerTestsUnderThreadSanitizer ? 300 : 60) + Double(holdMs ?? 0) / 1000
+    let t1 = Date()
+    // Inside the hold: the signal came before the target could have
+    // left it (the hold began before the token line was read).
+    let inHold = holdMs.map { t1.timeIntervalSince(tokenAt) * 1000 < Double($0) }
+    kill(p.processIdentifier, sig)
+    let r = exited.wait(timeout: .now() + exitBound)
+    printMargin("serve.signal.exit\(tag)", .deadline, value: Date().timeIntervalSince(t1), bound: exitBound)
+    if let inHold, let holdMs {
+        printMargin("serve.signal.inHold", .deadline, value: t1.timeIntervalSince(tokenAt), bound: Double(holdMs) / 1000)
+        #expect(inHold, "SIG\(name): the signal came after the hold of \(holdMs) ms; the order was not forced")
+    }
+    guard r == .success else {
+        Issue.record("SIG\(name): the target was alive \(exitBound) s after the signal")
+        return
+    }
+    ended = true
+    let errText = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    print("serve-signal SIG\(name)\(holdMs.map { " hold_ms=\($0) in_hold=\(inHold ?? false)" } ?? "") status=\(p.terminationStatus) reason=\(p.terminationReason == .exit ? "exit" : "signal") "
+          + "ms=\(Int(Date().timeIntervalSince(t1) * 1000)) socket_left=\(fm.fileExists(atPath: socket)) stderr_lines=\(errText.split(separator: "\n").count)")
+    #expect(p.terminationReason == .exit && p.terminationStatus == 0,
+            "SIG\(name): \(p.terminationReason == .exit ? "exit status" : "killed by signal") \(p.terminationStatus); stderr: \(errText.prefix(2000))")
+    #expect(!fm.fileExists(atPath: socket), "SIG\(name): the socket file is left, so the close did not run")
 }
