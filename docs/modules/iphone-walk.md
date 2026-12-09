@@ -257,3 +257,265 @@ Build the recommended option of each; these are decisions only.
    product's text for 1.5 percent by the geometric mean and 5 to 7
    percent on `fib`): asked again at this module's end with its numbers
    beside the lever's. No recommendation yet.
+
+## Part 1 as measured
+
+Built by part 1's build agent on 2026-12-09 from the starting commit
+babd9a3 (product code of 9dbd6f3), nothing of the product changed. Raw
+files are under `~/kajo-scratch/iphone-walk/` and are named relative to it.
+Toolchain: swiftly's swift.org 6.4.2 first on PATH (`part1/env.txt`); the
+release `kajo` of the repository and its lowering (`part1/build-main.txt`).
+
+### Not met, or weaker than asked, said first
+
+- **Item 2's count by stepping was not made.** lldb sat at 0 percent CPU at
+  launch for three minutes, twice, with nothing printed; it was taken to
+  wait on a debugging authorization prompt, killed by pid and not answered
+  (`part1/notes.txt`). The path is counted by reading the disassembly
+  (within a few instructions), and per send by micro kernels and counters.
+- **The two levers that gain most need more text than the rule allows.**
+  The shared primitive helper's ceiling adds 4.9 percent of the kernel
+  image module's text, inline `at:` 3.8 percent, both together 10.2; the
+  rule allows 2 percent and puts more to the owner (rule T1).
+- **Position 8 is not decided.** No `walk` launch of the iPad's block
+  landed in the slow mode (0 of 20), and the shell has no way to start a
+  thread that waits on the other performance core without a product
+  change.
+- **Position 5 is not decided.** No build with fewer native instructions
+  than the interpreter's ran on a device in part 1.
+- **The Mac was not quiet.** The item 3 run started beside
+  `corespotlightd` at 150 percent of a core, and the run's own spread was
+  s = 0.037 in milliseconds (cycles 0.010). Six micro-kernel launches ran
+  beside the first item 1 run by mistake; that run is kept apart
+  (`part1/item1/raw-run1-overlap.txt`) and item 1 was run again whole.
+- **Two cheating arms are not sound.** With no save the primitive helper
+  crashed or answered wrong on `alloc` and the kernel tests; with a partial
+  save on the kernel tests. They are dropped there by rule M3.
+- **P over F on `walk` is not located.** P executes 0.84e9 instructions
+  more than F (40 for each of the 21 million sends P leaves to the VM),
+  but the micro kernels give the two routes the same cost per send.
+- The interpreted arms of the kernel's tests print no send or primitive
+  counts; that row is read in time, instructions and cycles of the whole
+  process.
+
+### Item 1: the table on the Mac (`part1/item1/table.md`, `raw.txt`)
+
+`.build/release/kajo`, 1 worker, five launches an arm, I, P (`kajo aot`'s
+defaults) and F (`--full`) rotated each run; 17:36:51 to 17:43:53; beside
+it only `lghub_updater` and `lghub_agent` (14 to 26 percent of a core) and
+`trustd`. Every checksum and send count is the interpreter's.
+
+| kernel | P/I ms | P/I instr | P/I cycles | F/I instr | excess per primitive call (P) | per send (P) |
+|---|--:|--:|--:|--:|--:|--:|
+| walk | 0.947 | 1.260 | 0.948 | 1.229 | +111.0 | +72.4 |
+| sends | 0.575 | 0.889 | 0.573 | 0.889 | -74.6 | -37.3 |
+| alloc | 0.744 | 0.988 | 0.744 | 0.988 | -12.4 | -4.1 |
+| fib | 0.300 | 0.588 | 0.297 | 0.588 | - | -87.4 |
+| closures | 0.525 | 0.698 | 0.523 | 0.698 | -288.0 | -286.8 |
+| kernel tests | 0.953 | 1.057 | 0.898 | 0.941 | - | - |
+
+The other six kernels read 0.12 to 0.30 of I in time and 0.15 to 0.50 in
+instructions. `walk` is the only kernel where native code executes more
+instructions than the interpreter. The brief's Mac numbers hold: P 3399.7
+ms (fastest 3380.9) and 33.83e9 instructions, F 32.99e9, I 26.84e9. The
+kernel's tests: P 4.7 percent faster than interpreted in wall time with 5.7
+percent more instructions; F 15.8 percent faster with 5.9 percent fewer.
+
+### Item 2: where one primitive send goes (`part1/item2/reading.md`)
+
+Micro kernels (`micro/*.kasm`, 20 million iterations, `micro-table.md`):
+a primitive send costs 237 to 295 instructions interpreted and 399 to 449
+natively, +154 to +167 for `\\`, `at:`, `at:put:`, `basicNew` and
+`class` alike, in P and F alike. A send between native methods costs 116
+natively against 127 interpreted. At +154 to +167 the 62.9 million
+primitive sends of `walk` are 9.7e9 to 10.5e9 instructions; the rest of
+the kernel saves 2.7e9 to 3.5e9, which leaves the table's 6.98e9.
+
+By reading the release disassembly (`part1/item2/disasm/`), the native way
+out and back for a successful `\\`: the inline send about 45 instructions,
+the primitive method's activation `kn_A` (5 registers saved and restored, an
+ordinary call, `kgo`, `resume_entry`) about 42, `nativeInvoke` about 75
+(the prologue, `nCode` and then `regsAt` reading the method's bytecodes
+again, `invoke`'s state word), `primitiveSend` as the interpreter runs it,
+`nativeContinue` about 50 (the stepping check, 6 dependent loads, and
+`nativeResume`'s table walk, about 30, before it answers "go on"), the
+resume function 3 to 8. About +180 against the interpreter's 25 for its
+inline send, where the micro kernels measure +154 to +167.
+
+The counting build (`patches/count.diff` on babd9a3, `part1/item2/
+counts.txt`): on `walk` in P 41 947 144 primitive sends go through the
+activation and VT_INVOKE and 20 971 524 (every `at:`, which the subset
+leaves to the VM) through `k_send_rest` and VT_SEND_SLOW; nativeContinue
+answers "go on" 41 947 144 times and a function 20 971 524 times. By
+number: `at:` 20 971 524, `at:put:` 4 196 352, `basicNew` 4 194 305,
+`basicNew:` 2049, `//` 12 582 916, `\\` 20 971 522; 62 918 668 in all, the
+run line's count. In F all go through VT_INVOKE.
+
+### Item 3: the levers bounded (`part1/item3/table.md`, `walk-vs-I.txt`)
+
+One cheating build, `patches/lever.diff` (on babd9a3; `lever.py` applies
+it), every lever behind a switch: the cache line gains the method's
+primitive number (filled by `lookupMiss`; every arm of the build, the
+control included, has the 32-byte line); `KAJO_CHEAT_LOWER` chooses the
+lowering's levers and `KAJO_CHEAT_VM` the VM's. Arms: I, the control C and
+C2 (lever off), H, Hs, Hn, A, AP, B, N, HA; five rotated runs, 18:06:50 to
+18:27:33. The rule (below) was written at 18:04:37, before the first lever
+number (the smoke run's checksums at 18:05:59, the run at 18:06:50).
+
+| arm | what it does and trusts | walk ms/C | walk instr/C | walk cycles/C | walk instr over I | costs (S2) | near | geomean ms/C (without the largest) | kernel image text over C |
+|---|---|--:|--:|--:|--:|---|---|--:|--:|
+| H | a native send whose cache line names a primitive tail-calls a shared `k_prim`, which saves the registers, runs `primitive(n)` and continues at the send's continuation function: no `invoke`, no `nativeContinue`, no resume table. Trusts: no primitive method hold (decision 90), a failure redoes the send through `invoke` | 0.824 | 0.664 | 0.827 | 0.844 | none | st-closures | 0.917 (0.908) | +4.9 % |
+| Hs | H with a save of sp, fp and hdr only | 0.812 | 0.629 | 0.815 | 0.799 | none | fib, st-sends, st-closures | 0.907 (0.897) | +4.9 % |
+| Hn | H with no save | 0.808 | 0.610 | 0.808 | 0.775 | dropped: `alloc` and the tests fail | fib, st-closures | 0.909 (0.898) | +4.9 % |
+| A | `at:` inline in hot functions when the cache line names primitive 1 (pointer, not bytes, SmallInteger index in range; no weak keep-alive barrier) | 0.860 | 0.762 | 0.861 | 0.969 | none | st-sends | 0.914 (0.905) | +3.8 % |
+| AP | A and `at:put:` inline when no barrier, no remember and a clean post-store check (else the send) | 0.867 | 0.767 | 0.870 | 0.975 | none | st-sends, st-closures | 0.912 (0.903) | +5.5 % |
+| B | the activation passes its primitive number; `nativeInvoke` calls `primitiveSend` directly (no `regsAt`, no `invoke`) | 0.984 | 0.980 | 0.986 | 1.246 | none | none | 0.988 (0.985) | +0.0 % |
+| N | `nativeContinue` answers "go on" for the same frame at the expected pc before the stepping check and `nativeResume` (unsound under unbinding and stepping) | 0.968 | 0.960 | 0.970 | 1.221 | none | none | 0.951 (0.946) | +0.0 % |
+| HA | H and AP | 0.784 | 0.556 | 0.787 | 0.707 | none | fib, st-sends, st-closures | 0.869 (0.857) | +10.2 % |
+
+The control: C2 over C 0.987 to 1.000 in medians, s = 0.0367 in ms and the
+floor 0.010 in cycles. The control's text, 3 433 404 bytes, is 15 256 less
+than the starting commit's 3 448 660: the 32-byte cache line makes the
+probe's index a shift. Every lever arm's checksums and send counts are the
+interpreter's but Hn's on `alloc` and the tests and Hs's on the tests.
+AP's `at:put:` falls back on `walk` in nearly every store (the stored WNode
+is young and the chunk is old: a remember), so AP is A there. On the other
+kernels H reads `sends` 0.726, `alloc` 0.817 and `closures` 0.715 of C, A
+`sends` 0.399, N `st-closures` 0.728 and `closures` 0.911. By the rule:
+H, Hs, Hn, A, AP and HA gain on `walk` and cost no kernel, but pass T1
+only with the owner's word; B and N cost nothing and add no text but do
+not gain on `walk` by S3 (N: ms 0.968 against 1 - s = 0.963, instructions
+0.960). The near kernels were not run a second time: no lever is built in
+part 1. The disassembly of what the cheats changed was not read.
+
+### Item 4: the devices' baseline (`part1/item4/`)
+
+One bundle built with `KAJO_SHELL_AOT=1` through `scripts/device.sh build`
+from the starting commit (`build-iphone.txt`, `build-ipad.txt`), I against
+`native=1`, ten interleaved launches an arm, `walk`, `fib`, `sends`.
+
+| device | kernel | N/I ms | N/I instr | N/I cycles | N/I clock | thermal |
+|---|---|--:|--:|--:|--:|---|
+| iPhone 13 Pro (17:55:55 to 17:58:48) | walk | 1.090 | 1.259 | 1.035 | 0.947 | 19 nominal, 1 nominal>fair |
+| | fib | 0.314 | 0.588 | 0.300 | 0.964 | 18 nominal, 2 fair |
+| | sends | 0.493 | 0.893 | 0.459 | 0.931 | 18 nominal, 2 fair |
+| iPad Pro (18:00:19 to 18:04:16) | walk | 0.952 | 1.260 | 0.952 | 1.000 | all 60 nominal |
+| | fib | 0.274 | 0.588 | 0.269 | 0.980 | |
+| | sends | 0.522 | 0.893 | 0.519 | 0.996 | |
+
+iPhone `walk`: I 3686.3 ms (3571 to 3768), N 4017.4 (3930 to 4104); the P
+cluster ran I at 3.00 to 3.23 GHz and N at 2.85 to 3.07, and both fell
+through the block (`table-iphone.md` per launch). iPad `walk`: I 5397.8 ms
+(5386 to 5474), N 5140.1 (5083 to 5208), both arms at 2.48 to 2.49 GHz, no
+launch in the slow mode (by rule D4's 1.08 of the fastest: 0 of 10 an
+arm). Beside both runs only `lghub_updater` and `lghub_agent`. Afterwards
+the repository's plain shell was built and installed on both devices
+(`restore.txt`: "device.sh: built KajoShell Release in 64s, installed
+dev.katajamaki.kajo.shell" and 65 s, rc 0 each).
+
+### Item 5: the rule (`rule.txt`, `rule-time.txt` 2026-12-09 18:04:37)
+
+Written after item 1's run (ended 17:43:53) and item 4's (ended 18:04:16),
+before the first lever number. In short: on the Mac a lever is read
+against two control arms of its own build in the same rotated run; s is the
+largest C2/C difference over the twelve kernels in ms and s_c in cycles,
+each at least 0.010; a lever costs a kernel above 1 + s in ms and 1 + s_c
+in cycles, is near in one of them or within 0.005, and near gets one second
+run; it gains on `walk` below 1 - s in ms and 0.98 in instructions; it may
+add 2 percent of the product module's text; on the devices "no slower than
+interpreted" is the median of ten interleaved launches in time within the
+I arm's half-range on `fib` (at least 0.010), cycles and clock beside it,
+and the iPad's slow mode counted per arm.
+
+### The starting positions
+
+1. **Held.** The excess on `walk` is in primitive sends: +154 to +167
+   instructions each (micro kernels), 9.7e9 to 10.5e9 on `walk` against
+   6.98e9 in all; with the way out taken away (H) native `walk` executes
+   0.844 of the interpreter's instructions.
+2. **Held.** The excess is the way out and back, not the primitive: H
+   removes about 180 instructions per primitive send; of its parts, the
+   save is about 30 (H against Hn), `nativeContinue`'s checks about 21 (N),
+   `regsAt` and `invoke` about 11 (B).
+3. **Wrong in its mechanism.** P costs 40 instructions more than F for
+   each of the 21 million sends it leaves to the VM, but the micro kernels
+   read the two routes at the same cost (399 and 431 in P and in F); the
+   0.84e9 is somewhere else in P's configuration, not located.
+4. **Wrong as written.** The cost per primitive send is the same
+   everywhere (+154 to +167), but it shows as an excess only on `walk`:
+   `sends` (40 million primitive sends) reads 0.889 of I's instructions
+   and `alloc` (42 million) 0.988. The kernel's tests read 1.057 in P and
+   0.941 in F, 0.953 and 0.842 in time.
+5. **Not decided.** No device ran a native `walk` with fewer
+   instructions. On the Mac H's 0.844 of I's instructions gives 0.797 of
+   I's time.
+6. **Held on the iPhone, not on the iPad.** N's P-cluster clock over I's:
+   `walk` 0.947, `fib` 0.964, `sends` 0.931 on the iPhone; 1.000, 0.980
+   and 0.996 on the iPad. On the iPhone `walk`'s cycles read 1.035 of
+   I's, so instructions cost cycles there too, not the clock alone.
+7. **Not decided by the rule.** H and A gain on `walk` and cost no kernel,
+   but need 4.9 and 3.8 percent of text against the rule's 2; B and N cost
+   nothing and fit, and do not gain on `walk` alone.
+8. **Not decided.** No slow-mode launch in the block; no way to ask for a
+   waiting thread in the shell.
+
+### Where the brief was wrong
+
+- A native send to `at:` in the product configuration leaves through
+  `k_send_rest` and VT_SEND_SLOW, not VT_INVOKE: the subset leaves
+  `Object>>at:` to the VM on `walk`. The two routes cost the same.
+- "Whose native run was only 15 percent faster than interpreted"
+  (decision 79) is F's; P's is 4.7 percent, with more instructions than
+  interpreted.
+- Positions 3 and 4, as above.
+
+### Recommendations for parts 2 and 3 (recommendations, not edits)
+
+- Part 2 bounds first, under the rule, a form of H that adds no text at
+  the send sites: the primitive number beside the cache line; the subset
+  leaves every primitive method unbound so that a primitive send already
+  reaches `k_send_rest` (and `k_send`) through the existing `act` check;
+  there the line's primitive number sends it to a shared helper that saves,
+  holds the method (decision 90), runs the primitive and continues through
+  the resume entry, or redoes the send through `invoke` on a failure. Then
+  N's sound form: `nativeContinue`'s "go on" decided before `nativeResume`
+  where nothing can have unbound or stepped the frame. If H's text cannot
+  come under 2 percent, its numbers go to the owner (rule T1).
+- Inline `at:` (A) waits for H's numbers: added to H (HA over H) it takes
+  `walk` to 0.951 and `sends` to 0.530 for 5.0 percent more text.
+- Part 3 runs the devices by rule D1 to D5 in both orders, and keeps `fib`
+  and `sends` as controls: they carry the iPhone's clock effect too.
+- The return helper (question 4) is asked with H's numbers beside it.
+
+### Deviations
+
+- Six micro-kernel launches beside the first item 1 run; item 1 was run
+  again whole and the first run kept apart.
+- Item 2's count by stepping was replaced by reading and micro kernels
+  (the debugger waited on a prompt).
+- Item 4 has no arm with a waiting thread (the shell has no way to ask for
+  one), as the brief allows.
+
+### Not done, not verified
+
+- No second run of any near kernel (no lever is built).
+- The cheating builds' disassembly was not read.
+- The iPad's slow mode was not seen, so D4 is untested on data.
+- Nothing of item 3 ran on a device.
+
+### Found, and not this module's
+
+- The interpreter's own primitive send costs 237 to 295 instructions on
+  the micro kernels, about twice a send between native methods; most of it
+  is `primitiveSend`'s save and restore.
+- N reads `st-closures` 0.728 of C: `nativeContinue`'s checks are a large
+  part of the continuation after a special send there.
+
+### Open questions (decisions only; build the recommended option)
+
+1. May a primitive-send lever take more than 2 percent of the product
+   module's text, if its form with no send-site code cannot? Recommended:
+   bound the form with no send-site code first; put the numbers to the
+   owner only if it fails.
+2. Does part 2 build N's sound form together with H? Recommended: yes,
+   as its second lever, read by the same rule.
