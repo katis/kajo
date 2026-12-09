@@ -36,11 +36,19 @@ the tier's `gates.log` and before any count.
     reaches those two lines. A fault of the product (decision 69's code),
     seen once, not reproduced.
   - `randomProgramsAgreeWithTheirModel(exhaustedReserveOffload)`, "taken
-    > 0" read 0: no seed of the configuration scavenged. Under the
-    sanitizer beside twelve loops 0 of 2 on the head and 2 of 2 on the
-    start, so head 1 of 3 with the tier's own run. The same assertion as
-    the known thin `exhaustedReserve` (decision 82). Why ten small seeds
-    scavenge in some runs and not in others is not established.
+    > 0" read 0: in none of the configuration's ten seeds did a scavenge
+    run out of its promotion reserve. Under the sanitizer beside twelve
+    loops 0 of 2 on the head and 2 of 2 on the start, so head 1 of 3 with
+    the tier's own run. The same assertion as the known thin
+    `exhaustedReserve` (decision 82). The tally is the counter
+    `exhaustedScavenges`, which only a stop-the-world scavenge bumps, when
+    promotion found no block and objects were kept in place
+    (`Nursery/Scavenge.swift`); under `young=offload` such a scavenge is
+    the rarer path. Why ten small seeds reach it in some runs and not in
+    others is not established. (Corrected by the main session the same
+    day, before the next brief: this record, the hand-back and the module
+    doc first said "no seed scavenged", which is not what the line
+    counts.)
 - **One of the three wrappers is neither shown nor refuted.** VT_INVOKE
   calls `primitiveSend`, which uses its method's raw oop after the
   primitive returned failed (`Interpreter/Send.swift`: the bytecodes'
@@ -206,7 +214,7 @@ Each can be reversed.
    measured under a rule before it is kept.
 2. The agent's second question, as recommended: `kajo serve` ignores
    SIGTERM and SIGINT before it prints its address, with a forcing test.
-3. Both, and the random programs' thin "a seed scavenged" assertion, go
+3. Both, and the random programs' thin "taken > 0" assertion, go
    to one follow-up module, briefed next, before the iPhone's speed on
    `walk`: two of the three failed a tier's gates here.
 

@@ -1650,7 +1650,10 @@ changed, counted under the rule's addendum (written at 12:34:18, after
   beside twelve loops, the head 0 of 2 and 0110a25 2 of 2. Read: under
   the sanitizer the configuration runs 10 small seeds, and the assertion
   is that one of them scavenged; nothing drives a program to fill a
-  nursery, so it rests on the seeds' sizes and the load. The prompt's
+  nursery, so it rests on the seeds' sizes and the load. (Corrected by
+  the main session: the tally is `exhaustedScavenges`, a stop-the-world
+  scavenge that kept objects in place because promotion found no block,
+  not any scavenge.) The prompt's
   known thin `exhaustedReserve` is the same assertion.
 
 Against part 3's `gates.log`: `swift-test-load` 558 s (601), `tsan-load`
