@@ -113,6 +113,23 @@ done:
   push_temp 1
   return_top
 end
+method UndefinedObject spinUntil temps=1
+  push_int 0
+  store_temp 0
+again:
+  push_temp 0
+  push_int 1
+  add
+  store_temp 0
+  push_nil
+  push_int 11
+  send g: 1
+  push_nil
+  identical
+  jump_if_true again
+  push_temp 0
+  return_top
+end
 method UndefinedObject race temps=1
   push_int 0
   store_temp 0
@@ -472,17 +489,21 @@ extension NativeWrapperKind: CustomTestStringConvertible {
 
 // MARK: - while workers run
 
-/// A worker in a native loop that does not return to the driver of its own
-/// accord (a slice of a minute): a unit whose methods it runs retires (its
-/// lines emptied by the test's unbind, the methods kept), and the publisher
+/// A worker in a native loop of unit 0 that does not return to the driver
+/// of its own accord (`spinUntil`: a backward jump and a primitive send,
+/// nothing interpreted; a slice of a minute): unit 1, which it does not use,
+/// retires (its lines emptied by the test's unbind), and the publisher
 /// thread's reuse waits for the code epoch; the worker passes a point at
 /// its next native poll (`nativeEpochLeaves`), and the range is given out
-/// within the rule's bound (part3/rule.txt, item 3).
+/// within the rule's bound (part3/rule.txt, item 3). (Its first form
+/// retired the ring's unit while the loop ran the ring: the loop then
+/// interpreted the unbound methods and left native code of its own accord,
+/// which the Linux gate showed.)
 @Test func aRetirementCompletesWhileAWorkerRunsANativeLoop() throws {
     let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", thread: true) { c in
         c.sliceNs = 60_000_000_000
     }
-    let p = rt.spawn("loop")
+    let p = rt.spawn("spinUntil")
     let bound = underThreadSanitizer ? 10.0 : 1.0
     let wide = underThreadSanitizer ? 600.0 : 120.0
     // Worker 1 inside native code: its code epoch word (an atomic) is not
@@ -492,7 +513,7 @@ extension NativeWrapperKind: CustomTestStringConvertible {
     }
     #expect(native, "the loop never ran natively: \(rt.retireLine)")
     let t0 = now()
-    #expect(rt.vm.unbindNativeForTest(rt.ring(3..<6)) == 3)
+    #expect(rt.vm.unbindNativeForTest(rt.ring(0..<3)) == 3)
     let reused = eventually(wide) { rt.counter(.nativeRangesReused) == 1 }
     let dt = Double(now() &- t0) / 1e9
     printMargin("retirement.nativeLoop", .deadline, value: dt, bound: bound)

@@ -192,8 +192,11 @@ func verifyNoFrameOfDead(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBindin
         let p = unsafe r.pointee.process
         let on = unsafe r.pointee.runningOn
         var h = unsafe on >= 0 ? vm.worker(on).pointee.interp.regs.hdr : Int(truncatingIfNeeded: om.load(p, ProcessLayout.hdr).smallIntegerValue)
+        // The frames the stop's roots hold: up to the saved sp, as
+        // `gatherRoots` scans (a frame above it is garbage).
+        let top = unsafe on >= 0 ? vm.worker(on).pointee.interp.regs.sp : Int(truncatingIfNeeded: om.load(p, ProcessLayout.sp).smallIntegerValue)
         var frames = 0
-        while h > 0 && frames < 1 << 20 {
+        while h > 0 && h + Frame.context <= top && frames < 1 << 20 {
             if dead.contains(unsafe base[h + Frame.method]) {
                 problems.append("a frame of record \(i) runs method \(unsafe base[h + Frame.method]), whose line was cleared by death")
             }

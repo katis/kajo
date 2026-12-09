@@ -748,7 +748,8 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             let all = (r?.requests ?? 0) + (r?.unboundNoMatch ?? 0) == r?.methods
             #expect(r?.refused == nil && all && (r?.requests ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             let v = rt.vm.counters
-            #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0, "seed \(p.seed) \(config)")
+            #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
+                    "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
             randomLate.add(config, published: v[.nativeGroupsPublished], whileRunning: v[.nativePublishedWhileRunning],
                            cross: rt.vm.nativeCrossUnitReturns)
         } else {
