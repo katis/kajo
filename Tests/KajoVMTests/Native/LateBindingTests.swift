@@ -172,9 +172,17 @@ func theRingBoundLateAnswersAsBoundAtStart(_ workers: Int) throws {
 /// published; each publication happened with a worker inside, and the loop
 /// went on answering right. The publisher's thread waits for a worker
 /// before its first publication; the requests are published 2 ms apart.
+/// Part 3's follow-up, item 3: the order is made. The Process is ready
+/// before the VM starts, so worker 1's first entry finds it and the worker
+/// stays inside until global 11 (the loop never waits); before, the VM
+/// started first, worker 1 entered and left at once with nothing ready,
+/// and the publisher's wait for "a worker inside" could be met by that
+/// entry or by the spawn's own host entry, so its first publication could
+/// find nobody inside (55 of 56 once on Linux).
 @Test func groupsArePublishedWhileAProcessRunsThem() throws {
-    let rt = try unitRuntime(late: true, intervalUs: 2000)
+    let rt = try unitRuntime(late: true, intervalUs: 2000, start: false)
     let p = rt.spawn("loop")
+    rt.start()
     let n = UInt64(rt.vm.nativeRequests)
     let ok = eventually(underThreadSanitizer ? 600 : 120, margin: "lateBinding.whileRunning") {
         rt.counter(.nativeGroupsPublished) + rt.counter(.nativeRequestsDropped) == n
