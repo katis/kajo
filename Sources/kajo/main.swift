@@ -437,6 +437,18 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     } catch {
         fail("kajo run: \(error)", 1)
     }
+    // The signals and their sources are set before the address and token
+    // lines (docs/modules/primitive-stops.md, item 3): a client that read
+    // the token can send SIGTERM at once, and before, the default action
+    // killed a target that had not reached these lines yet.
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
+        let s = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+        s.setEventHandler { target.stop() }
+        s.resume()
+        return s
+    }
     if let port = target.server.port {
         print("kajo: development protocol on tcp port \(port): \(localAddresses().map { $0.contains(":") ? "tcp://[\($0)]:\(port)" : "tcp://\($0):\(port)" }.joined(separator: " "))")
     } else {
@@ -447,22 +459,17 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // the one unsafe construct of this target (the review fixes, part 2,
     // item 12).
     unsafe fflush(stdout)
-    // A test's hold (docs/modules/primitive-stops.md, item 3; off unless set).
-    if let ms = ProcessInfo.processInfo.environment["KAJO_SERVE_HOLD_MS"].flatMap({ Double($0) }) { Thread.sleep(forTimeInterval: ms / 1000) }
-    signal(SIGINT, SIG_IGN)
-    signal(SIGTERM, SIG_IGN)
-    let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
-        let s = DispatchSource.makeSignalSource(signal: sig, queue: .global())
-        s.setEventHandler { target.stop() }
-        s.resume()
-        return s
-    }
     // The sources must outlive `run`: a resumed source whose last
     // reference is dropped never fires, on Linux and on Darwin alike, and
     // `_ = sources` after `run` let the optimizer release them at once; on
     // Linux the target then ignored SIGTERM and SIGINT
-    // (docs/modules/linux-small-faults.md, part 1).
-    withExtendedLifetime(sources) { target.run() }
+    // (docs/modules/linux-small-faults.md, part 1). The test's hold
+    // (docs/modules/primitive-stops.md, item 3; off unless set) is inside,
+    // so a signal during it finds the sources alive.
+    withExtendedLifetime(sources) {
+        if let ms = ProcessInfo.processInfo.environment["KAJO_SERVE_HOLD_MS"].flatMap({ Double($0) }) { Thread.sleep(forTimeInterval: ms / 1000) }
+        target.run()
+    }
     // A shell-close answer: a line only when signals were left undelivered
     // (a request or an event that came after the last drain); Delays still
     // pending are a sleeping Process's normal state and say nothing.

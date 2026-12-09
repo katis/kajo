@@ -93,10 +93,11 @@ private final class TargetOutput: @unchecked Sendable {
     /// (`KAJO_SERVE_HOLD_MS`, read by `serveTarget` right after the flush),
     /// and the signal sent inside the hold. Before the signals were set
     /// ahead of the address line, the default action killed the target
-    /// (status 15 or 2, the socket left).
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SERVE_HOLD_BY_HAND"] != nil), arguments: [SIGTERM, SIGINT])
+    /// (status 15 or 2, the socket left: 3 of 3 for each signal on
+    /// 4499e31 with the hold alone added).
+    @Test(arguments: [SIGTERM, SIGINT])
     func aSignalWhileTheTargetIsHeldAfterItsTokenLineEndsInOrder(_ sig: Int32) throws {
-        try serveSignalRound(sig, holdMs: compilerTestsUnderThreadSanitizer ? 60_000 : 10_000, margin: #function)
+        try serveSignalRound(sig, holdMs: compilerTestsUnderThreadSanitizer ? 30_000 : 3_000, margin: #function)
     }
 }
 
