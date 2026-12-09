@@ -8,6 +8,7 @@
 // eight, and under each stress flag; answers and heap verifiers must agree.
 
 import Foundation
+import Synchronization
 import Testing
 import KajoAOT
 @testable import KajoVM
@@ -589,8 +590,14 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                            units: native && NativeTest.lateBinding ? { img in
                                // The native tier's core, part 2: three units,
                                // every group bound late by the publisher
-                               // thread while the program runs.
-                               try NativeTest.units(for: img, units: 3)
+                               // thread while the program runs. Part 3, with the
+                               // method-replacing step: the program's helpers in
+                               // units 1 and 2, each lowered three times (the
+                               // step's retirements take the later ones).
+                               NativeTest.replacing
+                                   ? try NativeTest.units(for: img, units: 3, generations: 3, assignKey: "random",
+                                                          assign: randomUnitOf)
+                                   : try NativeTest.units(for: img, units: 3)
                            } : nil)
     }
 }
@@ -694,6 +701,11 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     let rt = try config.runtime(p, native: native)
     let tally = native ? (NativeTest.lateBinding ? randomScavengesLate : randomScavengesNative) : randomScavenges
     let root = rt.spawn("root")
+    // The native tier's core, part 3: the method-replacing step, bound late:
+    // while the program runs, a thread replaces its methods by copies (the
+    // install's requests) and now and then collects (their deaths, the
+    // units' retirements, the ranges' reuse).
+    let replacer = native && NativeTest.lateBinding && NativeTest.replacing ? RandomReplacer(rt, p) : nil
     if config == .offloadCollection {
         // The shell's part: main turns until everything has terminated.
         let end = now() + UInt64((underThreadSanitizer ? 600.0 : 120.0) * 1e9)
@@ -711,9 +723,13 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         Issue.record("seed \(p.seed) \(config): did not finish (stops \(rt.vm.counters.stops), scavenges \(rt.vm.nurseryCounters.scavenges), collections \(rt.image.om.counters.collections))")
         rt.vm.terminateAll()
         rt.waitAllTerminated(margin: "random.\(config).afterFailure")
+        replacer?.finish(config)
         rt.stop()
         return nil
     }
+    // The replacing step ends (its thread joined) before anything reads
+    // the run or checks the heap.
+    replacer?.finish(config)
     if ProcessInfo.processInfo.environment["KAJO_RANDOM_STOPS"] != nil {
         print("seed \(p.seed) \(config): stops \(rt.vm.counters.stops)")
     }
@@ -919,6 +935,70 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     #expect(failed.isEmpty, "failing seeds: \(failed)")
 }
 
+/// The native tier's core, part 3: a method's unit in the random programs
+/// bound late: the program's four helpers (what the replacing step
+/// replaces) in units 1 and 2, two each; everything else (the tasks and
+/// the root, whose frames live as long as the program, every block method,
+/// which a copy shares with its original, the kernel's methods) in unit 0.
+let randomHelpers = ["same:as:", "apply:", "nlr:", "sum:"]
+func randomUnitOf(_ name: String) -> Int? {
+    for (k, h) in randomHelpers.enumerated() where name == "UndefinedObject>>" + h { return 1 + k / 2 }
+    return 0
+}
+
+/// The method-replacing step: up to twenty rounds while the program runs,
+/// each replacing every helper of the program (its UndefinedObject methods
+/// but the tasks and the root) and collecting, so that a round's old
+/// helpers die and their units retire. Its counts are tallied per
+/// configuration.
+final class RandomReplacer: @unchecked Sendable {
+    let rt: Runtime
+    let selectors: [String]
+    let stop = Atomic<Bool>(false)
+    var thread: TestThread? = nil
+    var rounds = 0
+
+    init(_ rt: Runtime, _ p: RandomProgram) {
+        self.rt = rt
+        selectors = randomHelpers
+        thread = TestThread { [self] in
+            while !stop.load(ordering: .relaxed) && rounds < 20 && !selectors.isEmpty {
+                rt.vm.replaceMethods(selectors: selectors)
+                rt.vm.collect()
+                rounds += 1
+                usleep(300)
+            }
+        }
+    }
+
+    func finish(_ config: RandomConfig) {
+        stop.store(true, ordering: .relaxed)
+        thread?.join()
+        let v = rt.vm.counters
+        randomReplaced.add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
+                                    v[.nativeRangesReused], v[.nativeRetiredWhileInNative]])
+    }
+}
+
+/// The replacing step's counts per configuration: rounds, requests made at
+/// run time, unbound by death, units retired, ranges reused, retired with a
+/// worker in native code.
+final class ReplaceTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var c: [String: [UInt64]] = [:]
+    func add(_ k: RandomConfig, _ x: [UInt64]) {
+        lock.lock()
+        let o = c[k.rawValue] ?? Array(repeating: 0, count: x.count)
+        c[k.rawValue] = zip(o, x).map { $0 &+ $1 }
+        lock.unlock()
+    }
+    func take(_ k: RandomConfig) -> [UInt64] {
+        lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }
+        return c[k.rawValue] ?? Array(repeating: 0, count: 6)
+    }
+}
+let randomReplaced = ReplaceTally()
+
 /// The native tier's core, part 2 (docs/modules/native-tier-core.md): what
 /// late binding did over a configuration's seeds.
 final class LateTally: @unchecked Sendable {
@@ -958,6 +1038,31 @@ func randomProgramsAgreeWithTheirModelBoundLate(_ config: RandomConfig) throws {
     let t = randomLate.take(config)
     print("random programs \(config) late: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross)")
     #expect(t.published > 0 && t.whileRunning > 0 && t.cross > 0)
+}
+
+/// The native tier's core, part 3: the same with the method-replacing step
+/// (`RandomReplacer`): the program's four helpers in units 1 and 2 of
+/// three generations, replaced by copies and collected while the program
+/// runs, so that their groups are unbound by death, their units retire and
+/// their ranges are reused; every answer is the model's and the native
+/// verifier at every stop saw nothing. Ten seeds a configuration
+/// (`KAJO_NATIVE_SEEDS` overrides); the counts are printed, and the
+/// retirements are asserted by RetirementTests.
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelReplacingMethods(_ config: RandomConfig) throws {
+    _ = randomLate.take(config)
+    _ = randomReplaced.take(config)
+    try NativeTest.$lateBinding.withValue(true) {
+        try NativeTest.$replacing.withValue(true) {
+            try nativeRandomPrograms(config, counters: randomLateNative, scavenges: randomScavengesLate, label: "replacing",
+                                     seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+        }
+    }
+    let t = randomLate.take(config)
+    let r = randomReplaced.take(config)
+    print("random programs \(config) replacing: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5])")
+    #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
 }
 
 /// The generator is deterministic.

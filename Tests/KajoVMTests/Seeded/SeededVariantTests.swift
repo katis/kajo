@@ -18,6 +18,12 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // the publication's broken variants, the publisher on one thread and a
     // forwarding stop (or two empty stops) on another
     case publishWithoutRecheck, publishOutsideParticipation, publishLineBeforeUnit
+    // Part 3: the reuse of a retired range: one thread runs the ring in a
+    // native loop on worker 1 while another retires unit 2 (its groups
+    // unbound by the test's seam, the methods kept), stops once more (the
+    // module 6 variant), and asks for the range; the verifier at the next
+    // stop is the check. The death variants decide in a stop alone.
+    case nativeReuseWithoutCodeEpoch, nativeReuseOnStopEpoch, nativeDeathKeepsLine, nativeDeathBeforeBound
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -233,6 +239,64 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["failed"] = f > 0 ? 1 : 0
             r.numbers["published"] = rt.counter(.nativeGroupsPublished)
             r.numbers["dropped"] = rt.counter(.nativeRequestsDropped)
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .nativeReuseWithoutCodeEpoch, .nativeReuseOnStopEpoch:
+            let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", start: false) { c in
+                c.testSwitches.nativeReuseWithoutCodeEpoch = broken && self == .nativeReuseWithoutCodeEpoch
+                c.testSwitches.nativeReuseOnStopEpoch = broken && self == .nativeReuseOnStopEpoch
+            }
+            rt.publishAll()
+            let p = rt.spawn("loop")
+            let worker = toySpawn { while rt.vm.liveProcessCount > 0 { _ = rt.vm.runOneSlice(worker: 1) } }
+            let other = toySpawn {
+                rt.vm.unbindNativeForTest(rt.ring(3..<6))
+                if self == .nativeReuseOnStopEpoch { rt.vm.withWorldStopped {} }
+                rt.vm.serviceNativeRetired()
+                rt.vm.withWorldStopped {}
+                rt.vm.setGlobalNow(11, int(1))
+            }
+            other.join()
+            worker.join()
+            rt.vm.serviceNativeRetired()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["reused"] = rt.counter(.nativeRangesReused)
+            r.numbers["retiredWhileInNative"] = rt.counter(.nativeRetiredWhileInNative)
+            if rt.vm.result(of: p) == int(-1) { r.failures.append("the ring answered wrong") }
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .nativeDeathKeepsLine:
+            // RetirementTests.deathKeepsLine, the collection on another thread.
+            let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) {
+                $0.testSwitches.nativeDeathKeepsLine = broken
+            }
+            rt.publishAll()
+            rt.vm.replaceMethods(rt.ring(0..<1))
+            let other = toySpawn { rt.vm.collect() }
+            other.join()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .nativeDeathBeforeBound:
+            // RetirementTests.deathBeforeBound, the marker's steps on another
+            // thread while one more publishes.
+            let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
+                c.marking.enabled = true
+                c.marking.markerThread = false
+                c.testSwitches.nativeDeathBeforeBound = broken
+            }
+            let publisher = toySpawn { rt.publishAll() }
+            let marker = toySpawn {
+                rt.vm.startCycle()
+                rt.vm.finalMark()
+                rt.vm.sweep()
+            }
+            publisher.join()
+            marker.join()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
             seededStop(rt, verifyHeap: f == 0, &r)
         case .handshakeStackScan:
             // YoungCollectionTests.withoutTheHandshakeStackScanTheValueIsLost:

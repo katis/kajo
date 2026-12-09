@@ -45,6 +45,10 @@ enum NativeTest {
     /// three units late (`randomProgramsAgreeWithTheirModelBoundLate`).
     @TaskLocal static var lateBinding = false
 
+    /// The native tier's core, part 3: the random programs bound late with
+    /// the method-replacing step (`randomProgramsAgreeWithTheirModelReplacingMethods`).
+    @TaskLocal static var replacing = false
+
     /// The lowering's library: this checkout's `.build/lower/release/`
     /// (scripts/lower-build.sh puts it there), or what `AOTLowering` finds.
     static let lowerLibrary: String? = {
@@ -93,15 +97,22 @@ enum NativeTest {
     /// image's methods lowered into `units` units (`kajo aot --units`), each
     /// linked and loaded, unit 0 first; with `countReturns` the returns that
     /// cross units are counted (`--count-unit-returns`).
+    ///
+    /// Part 3: `generations` lowers every unit but unit 0 again that many
+    /// times over with the same range (`kajo aot --generations`), and
+    /// `assign` (named by `assignKey` in the cache's key) chooses a method's
+    /// unit by its name, nil for the split by hash.
     static func units(for image: Image, units: Int, countReturns: Bool = true,
-                      options: AOTOptions = NativeTest.options) throws -> [NativeModule] {
+                      options: AOTOptions = NativeTest.options, generations: Int = 1,
+                      assignKey: String = "", assign: ((String) -> Int?)? = nil) throws -> [NativeModule] {
         var o = optionsOverride ?? options
         o.units = units
         o.lowerCountUnitReturns = countReturns
+        o.generations = generations
         let infos = image.nativeMethodInfos()
         let (nilOop, trueOop, falseOop) = (image.nilObject.raw, image.trueObject.raw, image.falseObject.raw)
         let text = AOTLowering.facts(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop)
-        let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(o)) \(o.loweringArguments.joined(separator: " "))".utf8))
+        let h = nativeDigest(Array(text.utf8) + Array("\(AOTLowering.flags(o)) \(o.loweringArguments.joined(separator: " ")) \(assignKey)".utf8))
         let key = "units-\(h.0)-\(h.1)"
         if let ms = unitCache.withLock({ $0[key] }) { return ms }
         guard let library = lowerLibrary else {
@@ -114,7 +125,7 @@ enum NativeTest {
         defer { try? FileManager.default.removeItem(at: dir) }
         let made: [(path: String, report: LoweringReport)]
         switch AOTLowering.units(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, options: o,
-                                 directory: dir.path, library: library) {
+                                 directory: dir.path, library: library, assign: assign.map { f in { f($0.name) } }) {
         case .success(let us): made = us
         case .failure(let e): throw CompileError(description: "\(e)")
         }

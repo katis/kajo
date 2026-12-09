@@ -1,0 +1,584 @@
+import Foundation
+import Synchronization
+import Testing
+import KajoAOT
+@testable import KajoVM
+
+// The native tier's core, part 3 (docs/modules/native-tier-core.md "Part 3
+// as built"): unbinding by a forward and by death, retirement, the code
+// epoch and the reuse of a range. The test vehicle chooses each method's
+// unit by its name and lowers every unit but unit 0 again in later
+// generations (`kajo aot --generations`), so that a retired unit's range
+// is given to the next generation once the code epoch passed it.
+// ThreadSanitizer sees the VM's side of every unbind, retirement and reuse,
+// and none of the generated code.
+
+/// The ring of LateBindingTests with a primitive method (`pid:`, the
+/// identity primitive 18), a method with a large frame that a deep
+/// recursion activates at the stack's end (`leaf:`, from `deep:`), and a
+/// block with a large frame a recursion activates there (`blk:`).
+let retireSrc: String = unitRing + """
+
+method UndefinedObject pid: temps=0 prim=18
+  push_false
+  return_top
+end
+method UndefinedObject loopP: temps=2
+  push_int 0
+  store_temp 1
+  push_int 0
+  store_temp 2
+again:
+  push_temp 2
+  push_temp 0
+  lt
+  jump_if_false done
+  push_nil
+  push_nil
+  send pid: 1
+  jump_if_false skip
+  push_temp 1
+  push_int 1
+  add
+  store_temp 1
+skip:
+  push_temp 2
+  push_int 1
+  add
+  store_temp 2
+  jump again
+done:
+  push_temp 1
+  return_top
+end
+method UndefinedObject leaf: temps=200
+  push_temp 0
+  return_top
+end
+method UndefinedObject deep: temps=0
+  push_temp 0
+  push_int 1
+  lt
+  jump_if_false rec
+  push_int 0
+  return_top
+rec:
+  push_nil
+  push_temp 0
+  send leaf: 1
+  push_nil
+  push_temp 0
+  push_int 1
+  sub
+  send deep: 1
+  add
+  return_top
+end
+method UndefinedObject blk: temps=0
+  push_temp 0
+  push_int 1
+  lt
+  jump_if_false rec
+  push_int 0
+  return_top
+rec:
+  push_closure big 0
+  push_temp 0
+  value1
+  push_nil
+  push_temp 0
+  push_int 1
+  sub
+  send blk: 1
+  add
+  return_top
+block big args=1 copied=0 temps=200
+  push_temp 0
+  block_return
+end
+method UndefinedObject spin: temps=1
+  push_int 0
+  store_temp 1
+again:
+  push_temp 1
+  push_temp 0
+  lt
+  jump_if_false done
+  push_temp 1
+  push_int 1
+  add
+  store_temp 1
+  jump again
+done:
+  push_temp 1
+  return_top
+end
+method UndefinedObject race temps=1
+  push_int 0
+  store_temp 0
+again:
+  push_nil
+  push_int 10
+  send f0: 1
+  push_int 55
+  identical
+  jump_if_false wrong
+  push_nil
+  push_lit 20000
+  send spin: 1
+  pop
+  push_temp 0
+  push_int 1
+  add
+  store_temp 0
+  push_nil
+  push_int 11
+  send g: 1
+  push_nil
+  identical
+  jump_if_true again
+  push_temp 0
+  return_top
+wrong:
+  push_lit -1
+  return_top
+end
+"""
+
+/// The ring's methods in units 1 (f0: to f2:) and 2 (f3: to f5:), the rest
+/// in unit 0. (A block method is named `Class>>block[selector]`.)
+func ringAssign(_ name: String) -> Int? {
+    for k in 0..<3 where name == "UndefinedObject>>f\(k):" { return 1 }
+    for k in 3..<6 where name == "UndefinedObject>>f\(k):" { return 2 }
+    return 0
+}
+
+/// The three wrappers' units: the primitive method alone in unit 1, the
+/// large-framed method in unit 2, the block method in unit 3.
+func wrapperAssign(_ name: String) -> Int? {
+    switch name {
+    case "UndefinedObject>>pid:": return 1
+    case "UndefinedObject>>leaf:": return 2
+    case "UndefinedObject>>blk:[big]", "UndefinedObject>>big[blk:]": return 3
+    default: return 0
+    }
+}
+
+/// A runtime over `retireSrc` with its methods in units by `assign`, every
+/// unit but unit 0 lowered `generations` times, bound late.
+func retireRuntime(units: Int, generations: Int, assign: @escaping (String) -> Int?, assignKey: String,
+                   thread: Bool = false, background: Int = 1, start: Bool = true,
+                   configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
+    try Runtime(retireSrc, background: background, start: start, configure: { c in
+        c.nativeBindLate = true
+        c.nativePublisherThread = thread
+        configure(&c)
+    }, native: false, units: { try NativeTest.units(for: $0, units: units, generations: generations, assignKey: assignKey, assign: assign) })
+}
+
+extension Runtime {
+    /// The native verifier's last messages, for a failure's line.
+    var nativeMessages: String { vm.nativeVerifierMessages.joined(separator: " | ") }
+
+    /// Publish every request the publisher has now (manual publisher).
+    func publishAll() { while vm.publishNativeNext() != .none {} }
+
+    /// The ring's methods f<k>: for k in `ks`.
+    func ring(_ ks: Range<Int>) -> [Oop] { ks.map { method("f\($0):") } }
+
+    /// The part 3 counters on one line.
+    var retireLine: String {
+        "unboundForward=\(counter(.nativeUnboundForward)) unboundDeath=\(counter(.nativeUnboundDeath)) retired=\(counter(.nativeUnitsRetired)) retiredWhileInNative=\(counter(.nativeRetiredWhileInNative)) reused=\(counter(.nativeRangesReused)) released=\(counter(.nativeRangesReleased)) epochWaits=\(counter(.nativeCodeEpochWaits)) atRunTime=\(counter(.nativeRequestsAtRunTime)) deferred=\(counter(.nativeRequestsDeferred)) published=\(counter(.nativeGroupsPublished)) states=\(vm.nativeUnitStates) groups=\(vm.nativeUnitGroups) failures=\(nativeVerifierFailures)"
+    }
+}
+
+// MARK: - unbinding, retirement and reuse
+
+/// Death: the ring's six methods replaced by copies (requests made at the
+/// install, deferred to the next generation of their ranges), the old ones
+/// die in a collection, their groups are unbound by death, units 1 and 2
+/// retire with no worker inside native code, their ranges go to the next
+/// generation (units 3 and 4) and the copies are published there; the ring
+/// then answers as before, its sends native.
+@Test func aDeadMethodIsUnboundAndItsUnitRetiresAndItsRangeIsReused() throws {
+    let rt = try retireRuntime(units: 3, generations: 4, assign: ringAssign, assignKey: "ring")
+    rt.publishAll()
+    let old = rt.ring(0..<6)
+    let copies = rt.vm.replaceMethods(old)
+    #expect(copies.count == 6)
+    rt.publishAll()
+    #expect(rt.counter(.nativeRequestsDeferred) == 6, "the copies wait for the next generation: \(rt.retireLine)")
+    rt.vm.collect()
+    rt.publishAll()
+    rt.vm.withWorldStopped {}
+    let p = rt.spawn("work:", [Oop(smallInteger: 6)])
+    rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "retirement.death")
+    let answer = rt.result(p)
+    rt.vm.withWorldStopped {}
+    print("retirement death: answer=\(answer) nativeSends=\(rt.vm.nativeCounters.nativeSends) cross=\(rt.vm.nativeCrossUnitReturns) \(rt.retireLine)")
+    #expect(answer == 6 * 2584)
+    #expect(rt.counter(.nativeUnboundDeath) == 6 && rt.counter(.nativeUnitsRetired) == 2 && rt.counter(.nativeRangesReused) == 2)
+    #expect(rt.vm.nativeUnitStates == [1, 3, 3, 1, 1, 0, 0, 0, 0], "\(rt.vm.nativeUnitStates)")
+    #expect(rt.vm.nativeUnitGroups[3] == 3 && rt.vm.nativeUnitGroups[4] == 3)
+    #expect(rt.vm.nativeCounters.nativeSends > 0 && rt.vm.nativeCrossUnitReturns > 0)
+    #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    #expect(rt.counter(.nativePublicationStops) == 0)
+    rt.stop()
+}
+
+/// A forward: f0: to f2: forwarded to their copies; their groups are
+/// unbound by the forward, unit 1 retires, its range goes to unit 3.
+@Test func aForwardUnbindsAndItsUnitRetires() throws {
+    let rt = try retireRuntime(units: 3, generations: 4, assign: ringAssign, assignKey: "ring")
+    rt.publishAll()
+    let old = rt.ring(0..<3)
+    let copies = rt.vm.replaceMethods(old)
+    #expect(rt.vm.forwardMethods(old, to: copies))
+    rt.publishAll()
+    rt.vm.withWorldStopped {}
+    print("retirement forward: \(rt.retireLine)")
+    #expect(rt.counter(.nativeUnboundForward) == 3 && rt.counter(.nativeUnitsRetired) == 1 && rt.counter(.nativeRangesReused) == 1)
+    #expect(rt.vm.nativeUnitStates[1] == NativeUnitState.released && rt.vm.nativeUnitStates[3] == NativeUnitState.registered)
+    #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    let p = rt.spawn("work:", [Oop(smallInteger: 2)])
+    rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "retirement.forward")
+    #expect(rt.result(p) == 2 * 2584)
+    rt.stop()
+}
+
+/// Part 2's stale entry (decision 87, "Not verified"): a late-bound method
+/// a forward frees used to keep its entry in the bound list; once a
+/// recompiled method took the freed entry and was published as another
+/// group, the verifier read a group other than the one its publication
+/// wrote. f1: is forwarded to f4:, then f2: is copied until a copy lands in
+/// f1:'s freed entry, and published: the verifier is silent, because an
+/// unbound method leaves the list. (Run with the unbind's removal taken out
+/// by hand, this test failed: Part 3 as built.)
+@Test func aForwardedMethodLeavesTheBoundListAndItsEntryIsReusedCleanly() throws {
+    let rt = try unitRuntime(late: true, thread: false, start: false)
+    rt.publishAll()
+    let f1 = rt.method("f1:"), f2 = rt.method("f2:"), f4 = rt.method("f4:")
+    #expect(rt.vm.forwardMethods([f1], to: [f4]))
+    var landed = false
+    var tries = 0
+    while !landed && tries < 2000 {
+        tries += 1
+        guard let c = rt.vm.replaceMethods([rt.method("f2:")]).first else { break }
+        landed = c == f1
+    }
+    rt.publishAll()
+    rt.vm.withWorldStopped {}
+    print("retirement stale-entry: landed=\(landed) tries=\(tries) f2=\(f2.raw) f1=\(f1.raw) published=\(rt.counter(.nativeGroupsPublished)) atRunTime=\(rt.counter(.nativeRequestsAtRunTime)) unboundForward=\(rt.counter(.nativeUnboundForward)) failures=\(rt.nativeVerifierFailures) \(rt.nativeMessages)")
+    #expect(landed, "no copy took the forwarded method's entry in \(tries) tries")
+    #expect(rt.counter(.nativeUnboundForward) == 1)
+    #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    rt.stop(verifyHeap: false)
+}
+
+// MARK: - the broken variants of death
+
+/// A bound method kept bound after its death: its line survives the method,
+/// the sweep frees the entry, and the verifier at the stop's end finds a
+/// bound line on an entry that holds no method.
+func deathKeepsLine(broken: Bool) throws -> (failures: UInt64, deaths: UInt64, message: String) {
+    let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) {
+        $0.testSwitches.nativeDeathKeepsLine = broken
+    }
+    rt.publishAll()
+    rt.vm.replaceMethods(rt.ring(0..<1))
+    rt.vm.collect()
+    rt.vm.withWorldStopped {}
+    let r = (rt.nativeVerifierFailures, rt.counter(.nativeUnboundDeath), rt.nativeMessages)
+    print("retirement broken=nativeDeathKeepsLine broken=\(broken) nativeVerifierFailures=\(r.0) unboundDeath=\(r.1) messages=\(r.2)")
+    rt.stop(verifyHeap: false)
+    return r
+}
+
+@Test func aDeadMethodsLineIsEmptiedInTheStopThatFindsItDead() throws {
+    let r = try deathKeepsLine(broken: false)
+    #expect(r.failures == 0 && r.deaths == 1)
+}
+
+@Test func keptBoundAfterItsDeathItsLineNamesAFreedEntry() throws {
+    let r = try deathKeepsLine(broken: true)
+    #expect(r.failures > 0 && r.deaths == 1)
+}
+
+/// Death decided at the start of the final mark's stop, before its drain
+/// and its bound: with the test as the marker and nothing traced, every
+/// bound method looks unmarked there, is unbound as dead, and is marked by
+/// the drain; the check at the commit says so. In order, nothing live dies.
+func deathBeforeBound(broken: Bool) throws -> (failures: UInt64, deaths: UInt64, message: String) {
+    let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
+        c.marking.enabled = true
+        c.marking.markerThread = false
+        c.testSwitches.nativeDeathBeforeBound = broken
+    }
+    rt.publishAll()
+    rt.vm.startCycle()
+    rt.vm.finalMark()
+    rt.vm.sweep()
+    rt.vm.withWorldStopped {}
+    let r = (rt.nativeVerifierFailures, rt.counter(.nativeUnboundDeath), rt.nativeMessages)
+    print("retirement broken=nativeDeathBeforeBound broken=\(broken) nativeVerifierFailures=\(r.0) unboundDeath=\(r.1) messages=\(r.2.prefix(400))")
+    rt.stop(verifyHeap: false)
+    return r
+}
+
+@Test func deathIsDecidedAfterTheFinalMarksBoundHeld() throws {
+    let r = try deathBeforeBound(broken: false)
+    #expect(r.failures == 0 && r.deaths == 0)
+}
+
+@Test func deathDecidedBeforeTheBoundUnbindsALiveMethod() throws {
+    let r = try deathBeforeBound(broken: true)
+    #expect(r.failures > 0 && r.deaths > 0)
+}
+
+// MARK: - a retirement while a worker is inside a wrapper
+
+/// The hook inside a wrapper (on worker 1): the first time it is called for
+/// `target` (by kind), it tells the test it is inside, parks for each stop
+/// the test requests, and goes on when the test says so; then it records
+/// what the range's state was as it returned into the unit's code.
+final class InsideWrapper: @unchecked Sendable {
+    let vm: VM
+    let kind: NativeWrapperKind
+    let target: UInt64
+    let inside = Atomic<Bool>(false)
+    let release = Atomic<Bool>(false)
+    let returned = Atomic<Bool>(false)
+    let reusedAtReturn = Atomic<UInt64>(UInt64.max)
+    let fired = Atomic<Bool>(false)
+    init(vm: VM, kind: NativeWrapperKind, target: Oop) { self.vm = vm; self.kind = kind; self.target = target.raw }
+
+    func at(_ k: Int32, _ m: UInt64) {
+        guard k == kind.rawValue, m == target, !fired.load(ordering: .relaxed) else { return }
+        fired.store(true, ordering: .relaxed)
+        inside.store(true, ordering: .releasing)
+        let t0 = now()
+        let bound: UInt64 = underThreadSanitizer ? 600_000_000_000 : 120_000_000_000
+        while !release.load(ordering: .acquiring) && now() &- t0 < bound {
+            if !vm.parkIfStopRequested(worker: 1) { usleep(100) }
+        }
+        reusedAtReturn.store(vm.counters[.nativeRangesReused], ordering: .relaxed)
+        returned.store(true, ordering: .releasing)
+    }
+}
+
+/// Retire the unit whose shared function called the wrapper `kind` while
+/// worker 1 is inside it, then ask for the range (the publisher's step).
+/// `variant`: nil, `nativeReuseWithoutCodeEpoch` or `nativeReuseOnStopEpoch`
+/// (two stops inside the one wrapper call: module 6's rule frees there).
+/// Answers what the test reads.
+struct InsideResult {
+    var reusedInside: UInt64 = 0
+    var reusedAtReturn: UInt64 = 0
+    var reusedAfter: UInt64 = 0
+    var waits: UInt64 = 0
+    var retiredWhileInNative: UInt64 = 0
+    var failures: UInt64 = 0
+    var answer: Int64 = 0
+    var messages = ""
+}
+
+func retireInside(_ kind: NativeWrapperKind, variant: String? = nil) throws -> InsideResult {
+    let rt = try retireRuntime(units: 4, generations: 2, assign: wrapperAssign, assignKey: "wrappers", background: 1) { c in
+        c.sliceNs = 1_000_000_000
+        c.testSwitches.nativeReuseWithoutCodeEpoch = variant == "nativeReuseWithoutCodeEpoch"
+        c.testSwitches.nativeReuseOnStopEpoch = variant == "nativeReuseOnStopEpoch"
+    }
+    if let refused = rt.vm.nativeReport?.refused { Issue.record("refused: \(refused)") }
+    rt.publishAll()
+    let target: Oop, selector: String, arg: Int64, want: Int64
+    switch kind {
+    case .invoke: (target, selector, arg, want) = (rt.method("pid:"), "loopP:", 5000, 5000)
+    case .overflow: (target, selector, arg, want) = (rt.method("leaf:"), "deep:", 3000, 3000 * 3001 / 2)
+    case .special:
+        let blk = rt.method("blk:")
+        let lits = rt.vm.inspect { $0.load(blk, MethodLayout.literals) }
+        let block = rt.vm.inspect { om in (0..<Int(om.count(of: lits))).map { om.load(lits, $0) }.first { $0.isObject && om.classIndex(of: $0) == WellKnown.method } }
+        (target, selector, arg, want) = (block ?? .none, "blk:", 3000, 3000 * 3001 / 2)
+    }
+    let box = InsideWrapper(vm: rt.vm, kind: kind, target: target)
+    let hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+    defer { hook.deallocate() }
+    hook.initialize(to: NativeWrapperHook())
+    unsafe hook.pointee.context = Unmanaged.passUnretained(box).toOpaque()
+    unsafe hook.pointee.at = { ctx, k, m in unsafe Unmanaged<InsideWrapper>.fromOpaque(ctx!).takeUnretainedValue().at(k, m) }
+    rt.vm.setNativeWrapperHook(hook)
+    let p = rt.spawn(selector, [Oop(smallInteger: arg)])
+    var r = InsideResult()
+    let bound = underThreadSanitizer ? 600.0 : 120.0
+    if !eventually(bound, margin: "retirement.inside.\(kind)") { box.inside.load(ordering: .acquiring) } {
+        Issue.record("the hook never fired for \(kind): \(rt.retireLine)")
+    } else {
+        // The retirement, in a stop the worker parks in inside the wrapper.
+        if kind == .invoke {
+            let copy = rt.vm.replaceMethods([target])
+            #expect(rt.vm.forwardMethods([target], to: copy))
+        } else {
+            #expect(rt.vm.unbindNativeForTest([target]) == 1)
+        }
+        if variant == "nativeReuseOnStopEpoch" { rt.vm.withWorldStopped {} }
+        rt.vm.serviceNativeRetired()
+        r.reusedInside = rt.counter(.nativeRangesReused)
+        box.release.store(true, ordering: .releasing)
+    }
+    rt.waitAllTerminated(bound, margin: "retirement.inside.\(kind).end")
+    r.answer = rt.result(p)
+    rt.vm.serviceNativeRetired()
+    rt.vm.withWorldStopped {}
+    r.reusedAtReturn = box.reusedAtReturn.load(ordering: .relaxed)
+    r.reusedAfter = rt.counter(.nativeRangesReused)
+    r.waits = rt.counter(.nativeCodeEpochWaits)
+    r.retiredWhileInNative = rt.counter(.nativeRetiredWhileInNative)
+    r.failures = rt.nativeVerifierFailures
+    r.messages = rt.nativeMessages
+    rt.vm.setNativeWrapperHook(nil)
+    print("retirement inside=\(kind) variant=\(variant ?? "none") answer=\(r.answer) want=\(want) reusedInside=\(r.reusedInside) reusedAtReturn=\(r.reusedAtReturn) reusedAfter=\(r.reusedAfter) epochWaits=\(r.waits) retiredWhileInNative=\(r.retiredWhileInNative) nativeVerifierFailures=\(r.failures) \(rt.retireLine) messages=\(r.messages)")
+    #expect(r.answer == want)
+    rt.stop(verifyHeap: false)
+    return r
+}
+
+/// VT_INVOKE from a primitive method's activation, VT_OVERFLOW from
+/// `k_overflow`, VT_SPECIAL from `k_block_fallback`: the unit retires with
+/// the worker inside the wrapper, the worker returns into the unit's code,
+/// and the range is given out only after it left native code.
+@Test(arguments: [NativeWrapperKind.invoke, .overflow, .special])
+func aRangeIsNotGivenOutWhileAWorkerIsInsideItsUnitsWrapper(_ kind: NativeWrapperKind) throws {
+    let r = try retireInside(kind)
+    #expect(r.retiredWhileInNative == 1 && r.reusedInside == 0 && r.reusedAtReturn == 0 && r.waits >= 1)
+    #expect(r.reusedAfter == 1 && r.failures == 0, "\(r.messages)")
+}
+
+/// The broken variants: no code epoch, and module 6's rule (two stops in
+/// one wrapper call): the range is given out under the worker inside, and
+/// the verifier's reuse check fails.
+@Test func withoutTheCodeEpochARangeIsGivenOutUnderAWorkerInside() throws {
+    let r = try retireInside(.invoke, variant: "nativeReuseWithoutCodeEpoch")
+    #expect(r.reusedInside == 1 && r.failures > 0)
+}
+
+@Test func onModule6sEpochARangeIsGivenOutUnderAWorkerParkedTwiceInOneWrapper() throws {
+    let r = try retireInside(.invoke, variant: "nativeReuseOnStopEpoch")
+    #expect(r.reusedInside == 1 && r.failures > 0)
+}
+
+extension NativeWrapperKind: CustomTestStringConvertible {
+    public var testDescription: String { "\(self)" }
+}
+
+// MARK: - while workers run
+
+/// A worker in a native loop that does not return to the driver of its own
+/// accord (a slice of a minute): a unit whose methods it runs retires (its
+/// lines emptied by the test's unbind, the methods kept), and the publisher
+/// thread's reuse waits for the code epoch; the worker passes a point at
+/// its next native poll (`nativeEpochLeaves`), and the range is given out
+/// within the rule's bound (part3/rule.txt, item 3).
+@Test func aRetirementCompletesWhileAWorkerRunsANativeLoop() throws {
+    let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", thread: true) { c in
+        c.sliceNs = 60_000_000_000
+    }
+    let p = rt.spawn("loop")
+    let bound = underThreadSanitizer ? 10.0 : 1.0
+    let wide = underThreadSanitizer ? 600.0 : 120.0
+    // Worker 1 inside native code: its code epoch word (an atomic) is not
+    // quiescent.
+    let native = eventually(wide, margin: "retirement.nativeLoop.native") {
+        rt.counter(.nativeGroupsPublished) == UInt64(rt.vm.nativeRequests) && rt.vm.nativeCodeEpochWord(worker: 1) != codeQuiescent
+    }
+    #expect(native, "the loop never ran natively: \(rt.retireLine)")
+    let t0 = now()
+    #expect(rt.vm.unbindNativeForTest(rt.ring(3..<6)) == 3)
+    let reused = eventually(wide) { rt.counter(.nativeRangesReused) == 1 }
+    let dt = Double(now() &- t0) / 1e9
+    printMargin("retirement.nativeLoop", .deadline, value: dt, bound: bound)
+    rt.vm.setGlobalNow(11, Oop(smallInteger: 1))
+    rt.waitAllTerminated(wide, margin: "retirement.nativeLoop.end")
+    let iterations = rt.result(p)
+    rt.vm.shutdown()
+    print("retirement native-loop: s=\(String(format: "%.4f", dt)) bound=\(bound) leaves=\(rt.vm.nativeEpochLeaves) preemptions=\(rt.vm.counters.preemptions) iterations=\(iterations) \(rt.retireLine)")
+    #expect(reused && dt < bound)
+    #expect(rt.counter(.nativeRetiredWhileInNative) == 1 && rt.vm.nativeEpochLeaves > 0)
+    #expect(iterations > 0 && rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    rt.stop(shutdown: false)
+}
+
+/// The race, driven: four Processes run the ring and a native loop of
+/// unit 0 (`race`: `f0: 10`, then `spin: 20000`) while the test replaces
+/// all six of the ring's methods and collects, a round every 20 ms, and the
+/// publisher thread gives the retired ranges to the next generation; until
+/// a retirement happened with a worker inside native code and each range
+/// was reused at least twice (generations 16). Every Process answers right
+/// (`race` answers -1 on a wrong ring), the verifier is silent, no
+/// publication or retirement took a stop of its own.
+@Test func aMethodReplacedWhileItRunsRetiresItsUnitAndItsRangeIsReused() throws {
+    let rt = try retireRuntime(units: 3, generations: 16, assign: ringAssign, assignKey: "ring16", thread: true, background: 4)
+    let ps = (0..<4).map { _ in rt.spawn("race") }
+    let wide = underThreadSanitizer ? 600.0 : 120.0
+    let t0 = now()
+    var rounds = 0
+    let done = eventually(wide, margin: "retirement.race") {
+        if rt.counter(.nativeRangesReused) >= 4 && rt.counter(.nativeRetiredWhileInNative) > 0 { return true }
+        rt.vm.replaceMethods(selectors: (0..<6).map { "f\($0):" })
+        rt.vm.collect()
+        rounds += 1
+        usleep(20_000)
+        return false
+    }
+    rt.vm.setGlobalNow(11, Oop(smallInteger: 1))
+    rt.waitAllTerminated(wide, margin: "retirement.race.end")
+    let answers = ps.map { rt.result($0) }
+    rt.vm.shutdown()
+    print("retirement race: rounds=\(rounds) s=\(String(format: "%.2f", Double(now() &- t0) / 1e9)) answers=\(answers) leaves=\(rt.vm.nativeEpochLeaves) nativeSends=\(rt.vm.nativeCounters.nativeSends) cross=\(rt.vm.nativeCrossUnitReturns) stops=\(rt.counter(.nativePublicationStops)) \(rt.retireLine)")
+    #expect(done, "rounds \(rounds): \(rt.retireLine)")
+    #expect(answers.allSatisfy { $0 > 0 })
+    #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    #expect(rt.counter(.nativePublicationStops) == 0)
+    rt.stop(shutdown: false)
+}
+
+// MARK: - a publication into a unit a stop retired
+
+/// The hook of the next test: at `.requested` for method `a` (the
+/// publisher not yet a participant), the unit of `b`'s group retires (its
+/// one bound method unbound by the test's seam, in a host stop).
+final class RetireAtRequest: @unchecked Sendable {
+    let vm: VM
+    let a: Oop, b: Oop
+    let fired = Atomic<Bool>(false)
+    init(vm: VM, a: Oop, b: Oop) { self.vm = vm; self.a = a; self.b = b }
+    func at(_ point: Int32, _ m: UInt64) {
+        guard point == NativePublishPoint.requested.rawValue, m == a.raw, !fired.load(ordering: .relaxed) else { return }
+        fired.store(true, ordering: .relaxed)
+        _ = vm.unbindNativeForTest([b])
+    }
+}
+
+/// The publisher chose unit 1 for f1:'s group; before it became a
+/// participant a stop retired unit 1 (f0:, its one bound method, unbound).
+/// Under participation it finds the unit retired, defers the request to the
+/// range's next generation, and publishes it there once the range is given
+/// out: no line names a retired unit.
+@Test func aPublicationIntoAUnitThatRetiredMeanwhileGoesToItsNextGeneration() throws {
+    let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", start: false) { c in
+        c.nativeRequestOrder = .byUnit
+    }
+    let box = RetireAtRequest(vm: rt.vm, a: rt.method("f1:"), b: rt.method("f0:"))
+    var hook = unsafe NativePublishHook()
+    unsafe hook.context = Unmanaged.passUnretained(box).toOpaque()
+    unsafe hook.at = { ctx, point, m in unsafe Unmanaged<RetireAtRequest>.fromOpaque(ctx!).takeUnretainedValue().at(point, m) }
+    rt.vm.setNativePublishHook(hook)
+    rt.publishAll()
+    rt.vm.withWorldStopped {}
+    let fired = box.fired.load(ordering: .relaxed)
+    print("retirement publish-into-retired: fired=\(fired) \(rt.retireLine) messages=\(rt.nativeMessages)")
+    #expect(fired)
+    #expect(rt.counter(.nativeUnitsRetired) == 1 && rt.counter(.nativeRangesReused) == 1 && rt.counter(.nativeRequestsDeferred) >= 1)
+    #expect(rt.vm.nativeUnitStates[1] == NativeUnitState.released && rt.vm.nativeUnitGroups[3] == 2)
+    #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+    rt.stop()
+}

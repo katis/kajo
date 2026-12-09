@@ -126,6 +126,15 @@ let coreWordTable: [String: CoreWordRow] = [
     // order `publishLineBeforeUnit` acts on it; docs/models/native-tier.md's
     // `write unit`).
     "NativeUnitsShared.live": .point,
+    // Part 3: a unit's state (registered by the publisher, retired in a
+    // stop, released by the publisher; the model's `retire` and `reuse`),
+    // the code epoch E and each worker's code epoch word (the model's
+    // `epochBeforeReuse` and `codeEpochOutsideWrappers`; the broken variants
+    // `nativeReuseWithoutCodeEpoch` and `nativeReuseOnStopEpoch` act on
+    // them), carried by the binding and the worker.
+    "NativeUnitLife.state": .point,
+    "NativeBinding.codeEpochNow": .point, "NativeBinding.codeEpochWords": .point,
+    "NativeTierWorker.codeEpoch": .point, "NativeTierWorker.codeEpochNow": .point,
     // not taken
     "VMState.externalHead": .notPoint("no model, no switch"),
     "VMState.counters": .notPoint("counters"),
@@ -170,6 +179,11 @@ let coreWordTable: [String: CoreWordRow] = [
     "ShellBridge.failAllocations": .notPoint("a test knob of the host"),
     "ShellVM.closed": .notPoint("the host's"),
     "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
+    "NativeUnitLife.groups": .notPoint("relaxed only: raised inside participation, lowered in stops"),
+    "NativeUnitLife.retiredAt": .notPoint("relaxed only: written in the retirement's stop"),
+    "NativeUnitLife.retiredStop": .notPoint("relaxed only: a broken variant's reading"),
+    "NativeBinding.codeEpochWanted": .notPoint("relaxed only: a request to leave native code"),
+    "NativeTierWorker.codeEpochWanted": .notPoint("relaxed only: a request to leave native code"),
 ]
 
 /// The declarations of `text`: "Type.field" and whether it is declared
