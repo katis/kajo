@@ -925,3 +925,183 @@ native gates rc 0 (229, 97, 138 s), `native-check.sh late` rc 0 (96 s),
 `build golden vm-tests` rc 0 (`linux-piece vm-tests rc=0 s=379 tests=547
 shards_passed=3/3 rows_skipped=1 findings_skipped=1 failed_tests=0
 tsan_reports=0`).
+
+## Part 3 as built
+
+By the build agent, 2026-12-09, from the starting commit bf06a67 (clean,
+pushed). Toolchain: swift.org 6.4.2 (swiftly, first on PATH), Rust 1.100.1
+through `scripts/lower-build.sh`. Raw files are under
+`~/kajo-scratch/native-tier-core/part3/` and named relative to it. The rule
+(`rule.txt`) was written at 03:16:14 (`rule-time.txt`), before the first
+number it reads (the final mark's launches, `runs/final/beside.txt`,
+03:40:05).
+
+### What is not met, said first
+
+- **The final mark's stop was measured with at most 1593 bound methods,
+  not 3554.** The rule's setup (st-closures, three units bound late,
+  `--stress cycle`, one worker) gives three final marks a launch, all while
+  the publisher is still binding; the bound list read 1593 at the last.
+  By the rule's text the head does not cost (below); the walk over a full
+  kernel image's bound list was part 1's number (3.4 µs for 3560) and was
+  not measured again.
+- **The stop verifier costs more than the stop's own work.** With the
+  kernel image bound late, a stop took 82 to 87 µs with `--verify-level
+  off` and 496 to 507 µs with `stops`, idle (`runs/verifier-cost.txt`;
+  `stops` turns on every stop verifier, so the native one's share is not
+  separated). Beside twelve busy loops the stops spread 169 to 739 µs off
+  and 629 to 1817 µs on. By the rule this is said: the verifier, which
+  walks every bound method and every Process's frames, belongs at the
+  pauses that follow its work (publications, unbinds, reuses), not at
+  every stop. Not built here; it is the next module's to decide, since a
+  compiler in the process publishes far more often.
+- **The kernel's and the tools' tests retire no unit.** With three units
+  of the kernel image, every unit keeps methods nobody replaces. Their
+  part 1 count of 213 replacements is now: unbound by a forward 15 and by
+  death 38 in the kernel's tests, 16 and 42 in the tools' (the rest were
+  methods made at run time with no group, or removals of methods never
+  bound); 53 and 58 requests were made at run time. No code is freed by
+  them, because no unit retired: what would be freed is the unit, and a
+  unit's text is about a third of the image's module. st-replace (below)
+  is the program that retires units.
+- **One test of part 2 failed once on Linux**, in a run by hand after
+  part 3's fourth code fix: `groupsArePublishedWhileAProcessRunsThem`
+  counted 55 of 56 publications while the Process ran (`whileRunning=55`,
+  `gates/linux-4.txt`); it passed in the three Linux runs before it on
+  part 3's code. Not counted on the starting commit.
+- `publishOutsideParticipation` is still not found under seeds (nobody
+  asked).
+
+### What changes the protocol or the brief
+
+1. **The code epoch's word is stored only in the driver**, around a native
+   entry: E then the word just before the call, quiescent just after it
+   (`codeEpochEnterNative`, `codeEpochLeaveNative`, `drive`). A worker has
+   a unit's code on its C stack exactly between the two, so the brief's
+   other points (a poll or park with `inNative` 0, `leaveVM`, `enterVM`'s 0
+   then E) need no store: the word is already quiescent there. `enterVM`'s
+   0-first, module 6's rule, is not needed: the relocator reads epoch
+   words while a worker enters, but a retirement happens in a stop, and a
+   native entry cannot straddle a stop (no poll between the line's load,
+   the word's store and the call), so a worker that entered before the
+   stop stored its word before it, and the publisher learns of the
+   retirement through the unit's state the stop wrote. `pollSlow`, `park`,
+   `enterVM` and `leaveVM` are the start's instruction for instruction.
+2. **A worker that never leaves native code passes a point at its next
+   native poll**: while a reuse waits (`codeEpochWanted` holds the
+   retirement's E), `nativePollJump` and `nativePollSend` send a worker
+   whose word is at or below it back to the driver (`nativeEpochWanted`),
+   which stores the word anew and enters again. The bound is one poll
+   countdown; measured 0.7 to 1.8 ms on the Mac and 7.9 ms on Linux
+   against the rule's 1 s.
+3. **A publication re-reads its unit's state under participation**: a stop
+   may retire the unit after the publisher chose it. The request then goes
+   to the range's next generation. The model gives each publication a unit
+   of its own, so this step is below its grain; the argument is the hash
+   comparison's.
+4. **A range changes hands inside participation** (the next generation's
+   entries, its state, the old unit's state): outside it a stop read a
+   range half given out (the Linux gate, first form).
+5. **Bound at start, methods stay roots**; only late-bound methods are
+   weak (a Release app binds at start and never replaces a method). A
+   forward unbinds in both.
+6. **Lines are emptied at an unbind, not pointed at a trap**; the trap is
+   in the retired range's resume entries, which nothing reaches once the
+   lines are empty. The entries are checked by the verifier.
+
+The model's code and tests do not change; its doc has "Part 3 of the
+module: the steps as built" (`docs/models/native-tier.md`).
+
+### How the vehicle retires and reuses
+
+- **Later generations.** `kajo aot --units N --generations G` lowers every
+  unit but unit 0 G - 1 more times, each copy with the same methods, the
+  same range of the one resume table and a unit number of its own (files
+  after the N units). `--unit-class <Class>` (repeatable) puts the methods
+  of the classes named alone in units 1 and up. The binding knows a later
+  generation by its range and its groups' hashes (`bindNative`); later
+  generations bind only late. No fact is added: `FACTS_VERSION` stays 1.
+- **Requests made at run time.** The install primitive (97) asks
+  `nativeRequestAtInstall` for the installed method and the block methods
+  of its literal frame; one whose content a unit of generation 0 has
+  becomes a request with a pending root, queued under `requestLock` (which
+  wakes the publisher).
+- **Where a request goes** (`resolve`). Into the range's holder when it is
+  registered; a request made at run time waits for the range's next
+  generation when one exists and the holder has live groups (code made
+  later goes into a later unit, as a compiler in the process makes a new
+  one); once another unit holds the range, or the holder is empty, it
+  goes in. A holder that retired defers the request to its next
+  generation, or drops it when there is none (`nativeRequestsNoUnit`).
+- **Retirement** (`retireUnit`, in the stop whose unbind emptied the
+  unit's last line): the unit's state `retired`, E recorded and bumped,
+  the trap (`kajo_native_retired_trap`, a named fatal error) written over
+  every entry of its range, the publisher woken. Never unit 0 (the
+  trampoline's), never without a publisher.
+- **Reuse** (`serviceRetired`, the publisher, never waiting itself): once
+  every worker's word is quiescent or past the retirement's E, inside
+  participation, the next generation's entries over the range, its state
+  `registered`, the old unit `released`; the waiting requests ready. With
+  no later generation the range stays the trap's (`nativeRangesReleased`).
+  While a retirement waits, the publisher thread waits 100 µs at a time;
+  idle, it waits untimed on `requestCond`.
+- **The counters that show a retirement with a worker in native code**:
+  `nativeRetiredWhileInNative` (a worker parked inside a wrapper at the
+  retirement's stop), `nativeCodeEpochWaits` with `nativeCodeEpochWaitMs`
+  and `nativeCodeEpochWaitMaxMs`, and `nativeEpochLeaves`.
+
+### What was built
+
+- The bound list is a weak list (`nativeDeathPass`,
+  `Native/NativeRetirement.swift`): in the final mark's stop after its
+  commit point and its weak slots, by `isUnmarkedSnapshotEntry`
+  (`nativeDeathsAtFinalMark`, `Marking/FinalMark.swift`), and in the
+  stop-the-world mark after its weak slots (`ObjectMemory.mark`, through
+  `CollectorState.nativeDeaths`). A late-bound method's pending root goes
+  at publication. `becomeForward` unbinds through `ObjectMemory.unbindNative`'s
+  hook (`nativeUnbindForward`). Every unbind: the line's two words
+  emptied, the method out of the list (`NativeBoundList.remove`, with an
+  index by oop), its unit's count down (`NativeUnitLife.groups`), the unit
+  retired at 0.
+- Each unit's life (`NativeUnitLife`: `state`, a `VMWord`; `groups`,
+  `retiredAt`, `retiredStop`), the code epoch (`NativeBinding.codeEpochNow`,
+  a `VMWord`), a word per worker of the table
+  (`NativeBinding.codeEpochWords`, `NativeTierWorker.codeEpoch`, each a
+  `VMWord` on a line of its own), `codeEpochWanted`; rows in
+  `CoreWordRuleTests`.
+- The verifier at every stop gains: no bound line of a retired unit, no
+  bound entry with an empty line, each unit's count against the bound
+  list, a publisher for every retired unit, the trap in every range no
+  registered unit holds, every reuse since the last stop past its epoch;
+  and, after each death pass, no frame of any Process (up to its saved
+  sp, as `gatherRoots` scans) runs a method it unbound. Its last messages
+  are kept (`VM.nativeVerifierMessages`).
+- Four broken variants, held by `NativeTierConfig` as
+  `NativeTierTestSwitches` (a field more in `VMTestSwitches` moved every
+  later field of `VMConfig` and `VMState` by 8 bytes, and `pollSlow`,
+  `park`, `enterVM`, `leaveVM` with them: `runs/disasm-1/list.txt`), a
+  seventh struct in `SwitchTableTests`.
+- Counters on the run line and in `kajo test`'s native event:
+  `nativeUnboundForward`, `nativeUnboundDeath`, `nativeUnitsRetired`,
+  `nativeRetiredWhileInNative`, `nativeRangesReused`,
+  `nativeRangesReleased`, `nativeCodeEpochWaits`, `nativeCodeEpochWaitMs`,
+  `nativeCodeEpochWaitMaxMs`, `nativeEpochLeaves`,
+  `nativeRequestsAtRunTime`, `nativeRequestsDeferred`,
+  `nativeRequestsNoUnit`, `nativeRequestsAlreadyBound`,
+  `nativeRetiredUnitList`.
+- Test seams: `VM.replaceMethods(_:)` and `replaceMethods(selectors:)` (a
+  copy installed as the install primitive does, in a stop, with no
+  allocation that falls back to a collection), `unbindNativeForTest`,
+  `setNativeWrapperHook` with `parkIfStopRequested(worker:)` (a hook
+  inside VT_INVOKE, VT_OVERFLOW and VT_SPECIAL),
+  `serviceNativeRetired`, `nativeUnitStates`, `nativeUnitGroups`,
+  `nativeCodeEpochWord(worker:)`.
+- The late check (`scripts/native-check.sh late`) gains st-replace
+  (`Tests/KajoVMTests/Fixtures/smalltalk/replace/`: Process 0 recompiles a
+  ring of six methods thirty times from their sources while the others run
+  it, in units of four generations) and the kernel's and the tools' tests'
+  unbinds and retirements with the text bytes of the retired units. It is
+  the gate `native-late` (`scripts/gates-lib.sh`), in the weekly run
+  (`scripts/weekly.sh`), in no tier, owed by a change of
+  `scripts/native-check.sh` (`scripts/check-tier.sh`;
+  `scripts/check-tier-test.sh` checks the three).
