@@ -138,3 +138,9 @@ enum NativeWrapperKind: Int32 {
 /// primitive-stops.md, item 2), in the interpreter's send and VT_INVOKE
 /// alike.
 let primitiveFailedHookKind: Int32 = 3
+
+/// The hook's kind in `doesNotUnderstand`, after the handler's lookup and
+/// before the Message's two allocations (the iPhone's speed on `walk`, part
+/// 2, step 0; docs/modules/iphone-walk.md): the handler method is held by
+/// nothing else meanwhile, in the interpreter and `nativeDNU` alike.
+let dnuHandlerHookKind: Int32 = 4

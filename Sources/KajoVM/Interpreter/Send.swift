@@ -450,6 +450,8 @@ func doesNotUnderstand(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Unsa
     let handler = unsafe lookupMiss(s, cls, s.pointee.doesNotUnderstand.raw)
     if handler == 0 { return unsafe failAt(s, pc, sp, fp, hdr, length, .doesNotUnderstand, sel, rcv) }
     unsafe save(s, pc, sp, fp, hdr)
+    // A test's hook before the Message's allocations (nil but in that test).
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe dnuHandlerHookAt(hook, handler) }
     let args = m.allocate(WellKnown.array, slots: argc)
     if args == .none { return unsafe failedAllocation(s, sel, rcv, length) }
     let base = unsafe s.pointee.stackBase
@@ -465,6 +467,14 @@ func doesNotUnderstand(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Unsa
     unsafe s.pointee.regs.sp = top - argc + 1
     let r = unsafe restore(s)
     return unsafe invoke(s, s.pointee.om, r, handler, 1, length)
+}
+
+/// The test's hook in `doesNotUnderstand` before the allocations (out of
+/// line: the tests only). The registers are saved, so the hook may park the
+/// worker for a stop as an allocation would.
+@inline(never)
+func dnuHandlerHookAt(_ hook: UnsafeMutablePointer<NativeWrapperHook>, _ handler: UInt64) {
+    if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, dnuHandlerHookKind, handler) }
 }
 
 @inline(__always)
