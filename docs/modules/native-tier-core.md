@@ -10,8 +10,12 @@ below): it measured and built nothing, and it changed four things in the
 protocol, marked "(part 1)" below. Part 2 is built (2026-12-09, decision
 87, "Part 2 as built" below): units, the one resume table and
 publication while workers run; the core tier `failed=0` on a8da029.
-Part 3 (unbinding, the code epoch, retirement) goes to a build agent
-next. The four open questions were answered as recommended on
+Part 3 is built (2026-12-09, decision 88, "Part 3 as built" below):
+unbinding by death and by a forward, retirement and the code epoch; the
+core tier `failed=0` on cbbd00b (code 840cf55). The main session's
+reading found one fault in it (a retired range given out on a stale
+reading of the workers' words, `serviceRetired`), which a follow-up
+fixes. The four open questions were answered as recommended on
 2026-12-08 ("accept all"). Its model is written and run
 (`docs/models/native-tier.md`, `models/Sources/NativeTierModel/`): every
 claim holds in three configurations and each rule off finds its claim.

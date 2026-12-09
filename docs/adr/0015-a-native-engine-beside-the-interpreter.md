@@ -137,3 +137,18 @@ after the method's hash is compared again. The driver enters through
 one trampoline, unit 0's. Binding by content, the VM's own slow paths
 and the product's one module bound at start are unchanged; every module
 made before is refused at bind.
+
+## Built (the native tier's core, part 3)
+
+`docs/modules/native-tier-core.md`, 2026-12-09 (decision 88). The
+interface is still version 2 and no fact was added. Bound at start, a
+method stays a root and nothing below runs. Bound late, a method is held
+weakly: the stop that finds it dead, or that forwards it, empties its
+line, and a unit whose last line is emptied retires in that stop. A
+retired unit's range of the one resume table holds a trap until every
+worker's code epoch word is quiescent or past the retirement; the word
+is stored by the driver alone, E just before a native entry and
+quiescent just after it. The range then goes to another unit. The
+vehicle unloads nothing; freeing real code memory belongs to the module
+that compiles in the process, at the point where the range changes
+hands.
