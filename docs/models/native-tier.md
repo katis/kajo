@@ -277,6 +277,45 @@ word's store and the call), so a worker that entered before the stop
 stored its word before the stop, and the publisher, which learned of the
 retirement through the unit's state that the stop wrote, sees that word.
 
+## Part 3's follow-up: two retirements in one pass (2026-12-09)
+
+The code read the workers' code epoch words once per pass of
+`serviceRetired`, at its first retired unit, and judged every later unit
+of the pass by that reading; a unit a stop retired after the reading was
+given out under a worker that had entered its code in between (shown by
+`aUnitRetiredDuringThePublishersPassIsJudgedByWordsReadAfterIt` on 0110a25
+with only the test's hook added). The words are read for each unit now,
+after the acquiring load of its state.
+
+This is outside the model's grain, for two reasons, and the model's code
+and tests are unchanged. The model holds one method, so at most one unit
+retires in a run (a forward or a death of M), and no pass can see two
+retirements. And its reuse is one atomic step that reads `needs` and gives
+the range out together: no reading exists that a stop could make stale.
+Modelling the fault needs a second bound method that can die or be
+forwarded (a second retirement), a reading step apart from the give-out
+step with a stop allowed between, and `needs` kept per retirement (the
+model's one vector is reset by every `retire`). That is not a small change
+to a model whose state space is already the third configuration's; it is
+left, and the forcing test and the verifier's check at the reuse (the
+words read again inside the publisher's participation) hold the rule.
+
+| Step | As built (file, function) | Words |
+|---|---|---|
+| reuse, the decision | `serviceRetired` (`Native/NativeRetirement.swift`): for each unit whose state reads `retired` (acquiring), `smallestCodeEpochWord` then, never a reading from an earlier unit; the broken variant `nativeReuseOneReading` is the one reading | `NativeUnitLife.state`, the workers' words |
+| reuse, the verifier's reading | inside the publisher's participation, at the reuse: the words again, recorded with the reuse (`NativeReuse.wordAtReuse`); the next stop fails a reuse whose word was at or below the retirement's E | the workers' words |
+
+Why one reading per unit after its state is late enough: the stop that
+retired the unit stored `retired` with a releasing store while every
+worker was parked. A worker that entered native code before that stop
+stored its word before parking (no poll lies between the load of E, the
+word's store and the call), and its park and the stop's release order
+that store before the state's store. The publisher's acquiring load of
+the state then makes the word (or a later one) visible to the reading
+that follows. A worker that enters after the stop loads E past the
+retirement's. So a reading after the state's load sees every worker that
+can have the unit's code on its stack.
+
 ## Limits, said now
 
 - The instruction cache is not modelled. Reuse of code addresses rests on

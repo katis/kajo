@@ -1276,3 +1276,125 @@ outside participation, the requests that waited for an empty holder.
    becomes how many units a range may have.
 3. Are bound-at-start methods to stay roots? Recommended: yes (a Release
    app never replaces a method).
+
+## Part 3's follow-up as built
+
+By a build agent, 2026-12-09, from the starting commit 0110a25 (clean,
+pushed; part 3 recorded as decision 88). Toolchain: swift.org 6.4.2
+(swiftly, first on PATH), Rust 1.100.1 through `scripts/lower-build.sh`.
+Raw files are under `~/kajo-scratch/native-tier-core/part3-followup/` and
+named relative to it. The rule (`rule.txt`) was written at 2026-12-09
+08:19:23 (`rule-time.txt`), before any number it reads; part 3's rule is
+copied unchanged beside it (`part3-rule-copy.txt`).
+
+### Item 1: a retired range given out on a stale reading
+
+**Shown, then fixed.** `serviceRetired` read the workers' code epoch words
+once, at the first retired unit of its pass, and judged every later unit
+of the pass by that reading. The forcing test
+(`aUnitRetiredDuringThePublishersPassIsJudgedByWordsReadAfterIt`,
+`Tests/KajoVMTests/Native/RetirementTests.swift`) needs a point between
+two units: a publisher hook's new point, `NativePublishPoint.serviced`,
+called after each retired unit's range was handled, outside
+participation. Unit 1 retires with no worker inside native code; at
+`.serviced` for unit 1 (the reading already taken), the hook spawns
+`deep: 3000`, waits until worker 1 is stopped inside VT_OVERFLOW for
+`leaf:` (unit 2's code on its C stack), and retires unit 2 in a host stop.
+On 0110a25 with only the hook added (`runs/item1-seam-only.diff`), the
+test failed (`runs/item1-seam-only.txt`):
+
+    retirement between-units oneReading=false fired=true inside=true reusedBefore=0 reusedWhileInside=2 unit2WhileInside=3 ... nativeVerifierFailures=0 ...
+    Expectation failed: r.reusedWhileInside == 1 && r.secondStateWhileInside == NativeUnitState.retired
+    ↳ unit 2's range was given out while worker 1 was inside its code
+
+Unit 2's range was released (state 3) with worker 1 inside its code, and
+the verifier was silent. With the fix (`runs/item1-commit.txt`):
+
+    retirement between-units oneReading=false fired=true inside=true reusedBefore=0 reusedWhileInside=1 unit2WhileInside=2 reusedAfter=2 answer=4501500 nativeVerifierFailures=0 ... epochWaits=1 ...
+
+- **The fix** (`Native/NativeRetirement.swift`, `serviceRetired`): the
+  words are read for each unit, by `smallestCodeEpochWord`, after the
+  acquiring load of that unit's state. Why that is late enough: the stop
+  that retired the unit stored `retired` with a releasing store while
+  every worker was parked. A worker that entered native code before the
+  stop stored its word before it parked (no poll lies between the load of
+  E, the word's store and the native call, `drive`), and its park and the
+  stop's release order that store before the state's store; the
+  publisher's acquiring load of the state then makes that word, or a later
+  one, visible to the reading after it. A worker that enters after the
+  stop loads E past the retirement's (the stop bumped E with a releasing
+  store before any worker ran again). So the reading sees every worker
+  that can have the unit's code on its stack.
+- **The verifier.** The reuse check compared the reading the publisher
+  decided by (`NativeReuse.smallestWord`) with the retirement's E: it
+  finds a decision made against the words (the switches
+  `nativeReuseWithoutCodeEpoch`, `nativeReuseOnStopEpoch`) and cannot see a
+  stale reading of a quiescent worker. The publisher is a participant at
+  the reuse, so the words are now read again there, inside participation,
+  and recorded with the reuse (`NativeReuse.wordAtReuse`,
+  `workerAtReuse`); the next stop fails a reuse whose word read at or
+  below the retirement's E ("... was given to unit N with worker W inside
+  its code: its code epoch word read V at the reuse"). A word at or below
+  E there can only be a worker that entered before the retirement and is
+  still inside: no later entry stores one. Neither check sees a worker
+  that was inside at the decision and left before the reuse (wrong by its
+  reading, safe by its time; the first check names it). Both checks are
+  said beside them in `verifyNativeAtStop`.
+- **The broken variant** `nativeReuseOneReading`
+  (`NativeTierTestSwitches`, its row in `SwitchTableTests`) restores the
+  one reading. `readOnceForThePassTheSecondUnitsRangeIsGivenOutUnderAWorkerInside`:
+
+      retirement between-units oneReading=true fired=true inside=true reusedBefore=0 reusedWhileInside=2 unit2WhileInside=3 reusedAfter=2 answer=4501500 nativeVerifierFailures=1 ... messages=the range of unit 2 (retired at code epoch 2) was given to unit 5 with worker 1 inside its code: its code epoch word read 2 at the reuse
+
+  The new check fails it; the old check alone was silent on the same
+  order (the seam-only run above: `nativeVerifierFailures=0`).
+- **Under seeds** (`SeededVariant.nativeReuseOneReading`: worker 1 runs
+  the ring of units 1 and 2 while one thread retires unit 1 and then unit
+  2, each in a stop of its own, and another asks for the ranges twice):
+  **not found in seeds 1 to 200** (`runs/seeded-search-nativeReuseOneReading-2.txt`:
+  `hits=0 of=200`, 0 of 200 failing unbroken). The window needs the one
+  reading to find worker 1 outside native code, then its entry into unit
+  2's code and unit 2's retirement before the publisher reads that unit's
+  state; the forcing test holds the variant. The variant has no row in
+  `variantGateSeeds` (said beside the table).
+- **Found on the way: the verifier's marker check was wrong under
+  retirement.** The first search read 6 failing seeds of 200 with the
+  switch off (`runs/seeded-search-nativeReuseOneReading.txt`); the replay
+  of seed 71 (`runs/seeded-replay-71.txt`) named `a native marker 162 in a
+  frame of record 0 names no registered unit's range`. Part 2's check
+  required a marker to lie in a registered unit's range; a marker is a flag
+  (`returnSlow` takes any marker to the driver, which reads the caller's
+  line again; generated code never indexes the table by one), and a frame
+  marked before its caller's unit retired keeps a marker into a retired or
+  released range. The check now asks that the index lie in some unit's
+  range (`verifyNativeAtStop`). After it: 0 of 200 unbroken, every other
+  variant's gate seeds still found.
+
+**The readings that a stop can make stale**, in `serviceRetired`,
+`publishNext`, `resolve` and `publisherLoop` (a stop can fall anywhere
+the publisher is not a participant: everywhere in these functions outside
+`enterVM` ... `leaveVM`, including inside `enterVM` while it waits for a
+stop to end; never between `enterVM` and `leaveVM`):
+
+| Value | Read where | Used where | What a stop in between can change | Why the use is right |
+|---|---|---|---|---|
+| the workers' code epoch words (`smallestCodeEpochWord`) | `serviceRetired`, once at the first retired unit (0110a25) | the decision for every later unit, outside participation, then the reuse after `enterVM` | retire a later unit while a worker it read as quiescent is inside that unit's code | **changed**: read per unit after the unit's state; the decision stays right through `enterVM`, since no worker can store a word at or below a retirement's E after it |
+| a unit's state | `serviceRetired`'s loop condition, per unit (acquiring) | the decision, and the reuse inside participation | nothing for this unit: only the publisher moves `retired` to `released` | monotone; a stop during an earlier unit's `enterVM` can retire a unit of a lower index, which this pass no longer visits: `retireUnit` wakes the publisher (`wakePublisher`), and the loop's next pass sees it |
+| `retiredAt` of a unit | `serviceRetired`, after its state | the decision and the reuse record | nothing: written once, in the retiring stop | |
+| `wanted` (the smallest E still waited for) | accumulated over the pass | stored into `codeEpochWanted` at the end | a stop can retire a unit the pass did not visit | the wake above starts another pass, which sets it |
+| `range`, `next` of a unit | `serviceRetired`, `resolve` | the reuse, the deferral | nothing: set at the bind | |
+| the holder of a range (`own.holder`) | `resolve` | the target unit | nothing: the publisher's own state | |
+| the holder's state | `resolve` (acquiring), outside participation | the target; then `publishNext` after `enterVM` | retire the holder (its last line emptied) | `publishNext` reads the state again inside participation and defers the request (part 3, unchanged) |
+| the holder's live groups | `resolve` (relaxed), outside participation | whether a run-time request waits for the next generation | lower it (an unbind) | read above 0 and lowered to 0 in a stop: that stop retires the holder, and the request waits for the next generation, which the retirement makes free; read 0: no unbind can lower it and only the publisher raises it, so the request goes in and the state check under participation stands |
+| the request's method (the pending root's value) | `publishNext`, at `.requested` (the hook only) and again after `enterVM` | the line stores, the bound list | forward the method (the pending root is rewritten) | read again inside participation, where no stop falls before the line stores (part 2) |
+| the group of the target unit | `resolve` | the line stores | nothing: a group record of a module, constant while the unit is registered, which is checked inside participation | |
+| `waiting` (`codeEpochWanted != 0`) | `publisherLoop`, before `requestLock` | the choice of a 100 µs or an untimed wait | retire a unit | `retireUnit` sets `wake` under `requestLock`, and the loop waits only when `wake` is clear under that lock; `codeEpochWanted` is written by the publisher alone |
+| the shutdown flag, `queue.items` | `publisherLoop`, under `requestLock` | the wait | nothing a stop does | |
+
+**The model.** Two retirements in one pass are outside its grain, and its
+code and tests are unchanged (`docs/models/native-tier.md`, "Part 3's
+follow-up: two retirements in one pass"): it holds one method, so at most
+one unit retires in a run, and its reuse is one step that reads `needs`
+and gives the range out together. A second unit is not a small change (a
+second bound method that dies or is forwarded, a reading step apart from
+the give-out step, `needs` kept per retirement).
