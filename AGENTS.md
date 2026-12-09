@@ -2825,8 +2825,12 @@ three questions as built; `doesNotUnderstand`'s handler, held by nothing
 across its two allocations, gets the same hold with a forcing test
 first, and the seam `VM.forwardMethods` its roots and its refusal, both
 as step 0 of the next core module; the three near rows are read again in
-that module's A/B. Next is the iPhone's speed on `walk`, not briefed
-yet. Not verified: why the two tests failed in decision 89's tier run
+that module's A/B. Next is the iPhone's speed on `walk`, briefed
+(`docs/modules/iphone-walk.md`, 2026-12-09, by the main session while
+the owner was away) and with a build agent for its part 1, which
+measures and builds nothing: on `walk` native code executes about a
+quarter more instructions than the interpreter, on the Mac too, and 62.9
+million of its 96.5 million sends go to primitive methods. Not verified: why the two tests failed in decision 89's tier run
 (both are fixed by a reading that a forcing test then showed); the
 broken native-loop test waits 2 s under a 60 s slice.
 Its model is written and run by the
