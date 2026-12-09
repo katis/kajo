@@ -9,7 +9,9 @@ done". The other work is done (decisions 83 to 90), so this is the next
 planned module in the owner's order, which `docs/PROCESS.md` lets start
 without asking. Part 1 measures and builds nothing; parts 2 and 3 are
 written here as proposed and are revised from what part 1 prints before
-any agent starts them. The owner may reverse the choice to start, and
+any agent starts them. Part 1 is done (2026-12-09, decision 91, "Part 1
+as measured" below), and "Parts 2 and 3 as revised after part 1" at the
+end of this file is what a build agent builds. The owner may reverse the choice to start, and
 each choice below.
 
 ## What it is
@@ -519,3 +521,135 @@ and the iPad's slow mode counted per arm.
    owner only if it fails.
 2. Does part 2 build N's sound form together with H? Recommended: yes,
    as its second lever, read by the same rule.
+
+## Parts 2 and 3 as revised after part 1
+
+Written by the main session on 2026-12-09 from "Part 1 as measured" and
+decision 91, while the owner was away. This replaces "Part 2 (proposed)"
+and "Part 3 (proposed)" above. The rule is part 1's
+(`~/kajo-scratch/iphone-walk/rule.txt`); it is not rewritten, and an
+addendum gets its own time line.
+
+### What part 1 leaves known (check before building on it)
+
+- A native send to a primitive method costs 154 to 167 instructions more
+  than the interpreter's. The parts, by reading: the primitive method's
+  activation about 42, `nativeInvoke` about 75, `nativeContinue` about
+  50.
+- The cheating build of a shared helper took `walk` to 0.824 of the
+  control in time and 0.844 of the interpreter's instructions, with a
+  full save of the registers. With a partial save or none it answered
+  wrong or crashed on the kernel's tests and on `alloc`: the save is not
+  optional.
+- That cheat put code at every send site: 4.9 percent of the product
+  module's text, against the rule's 2. Its control arm, which only made
+  the cache line 32 bytes, was 15 256 bytes smaller than the start.
+- The cheat of `nativeContinue` answering "go on" before the stepping
+  check and `nativeResume` read `st-closures` 0.728 and `closures` 0.911
+  of the control and `walk` 0.968. It is unsound under unbinding and
+  stepping as cheated.
+- Neither lever moved the kernel's tests (0.996 and 0.998 in time).
+- The cheats' patch is `patches/lever.diff` on babd9a3; it is a ceiling,
+  not a design.
+
+### Part 2: the levers, on the Mac
+
+Step 0, from decision 90, before anything else and in commits of its own:
+`doesNotUnderstand`'s handler is held across its two allocations, with a
+forcing test that fails on the starting commit first (if no such test can
+be made, the reading is written down and nothing is built, as for
+decision 90's item 2); the test seam `VM.forwardMethods` gives the
+promote-all hook the stop's roots and refuses a method whose frame is
+live, as the redefine primitive does.
+
+Step 1, the bound. A form of the helper with no code at the send sites:
+a send that finds a method with no native code already leaves through
+`k_send_rest` (and `k_send` in a cold function); there, when the method
+is a primitive, a shared function saves the registers as a stop needs
+them, holds the method in `Worker.primitiveMethod`, runs the primitive
+and continues at the send's continuation, and on a failure, a
+suspension, a refused store or an exhausted heap goes the way
+`primitiveSend` goes today. Bound it first as a scratch patch by the
+rule's M1 to S4 and T1. Two ways to know the primitive's number are
+open, and the bound says which: beside the lookup cache's line, which
+the interpreter's send reads too, or in what the send already reads of
+the method's native entry. Prefer the one that leaves the interpreter's
+send as it is.
+
+Step 2. Build it only if the bound gains on `walk` (S3), costs no kernel
+(S2) and fits T1. Tests before code. If it does not fit T1, it is not
+built: its numbers go into the doc for the owner and part 2 goes on with
+step 3.
+
+Step 3. A sound form of the early answer: `nativeContinue` answers "go
+on" without the stepping check and `nativeResume`'s walk only where
+nothing can have stepped, unbound or retired the frame's code since the
+way out. Say what makes that known (a word the stops that step, forward
+or retire already store, or a count of stops), show it with the tests
+that exist for stepping, forwards and retirement, and read it by the
+same rule. If no sound form keeps the gain, say so and build nothing.
+
+### Part 3: the devices
+
+After the core tier passed on the final code commit: rule D1 to D5 on the
+iPhone and the iPad, before (the starting commit's bundle) and after (the
+final commit's), in both orders, `walk` with `fib` and `sends` as
+controls. Then the repository's own shell is put back on both devices.
+
+### Tests
+
+- Step 0's forcing test, on the starting commit and on the head.
+- The helper: the random programs reach it, shown by a counter of its
+  own on the run line (`kajo run` and `kajo test`'s native line); each
+  way out of it (failure with and without bytecodes, suspension, a
+  refused store, an exhausted heap, a primitive that stops the world, a
+  primitive that parks) has a test that reaches it, shown by a counter or
+  a hook; decision 90's forcing test passes natively with the method
+  bound late or not bound at all, which that module did not build; the
+  retirement tests of decisions 88 and 89 pass with a worker inside the
+  helper when its unit retires.
+- Broken variants, each failing a named check or run by hand with its
+  recorded line: the helper without its save (the kernel's tests failed
+  under the cheat), without its hold, and the early answer taken where a
+  step, a forward or a retirement came between.
+- The kernel's and the tools' tests natively, and bound late.
+
+### The bar
+
+- By the rule: each lever built gains or costs nothing as the rule
+  reads it, the kernel's tests are not slower, the product module's text
+  is within 2 percent of 3 448 660 bytes, and the size ceiling in
+  `scripts/native-check.sh` moves in the same commit with the reason if
+  the text grows.
+- `scripts/native-sends.txt` is unchanged: a primitive answered through
+  the helper is still one native send (the brief's question 3).
+- If the layout the lowering reads changes, the interface version and
+  the layout hash change with it and an older module is refused at bind,
+  with its test.
+- `interpret` identical instruction for instruction, or every difference
+  named with its reason and the aligned A/B read by decision 90's rule
+  1b against this module's own control; `arith`, `ivars` and `st-ivars`
+  at 1 worker are read and said whatever they read (decision 90).
+- The core tier `failed=0` on the final code commit, or each failure
+  counted on both commits under a clause written first. The late check
+  (`native-late`) and the disassembly diff by hand after the last code
+  commit.
+- On the devices by D3: `walk` natively no slower than interpreted on the
+  iPhone, or the number that is left with its cycles and its clock
+  beside it. A device verdict that fails is said first; it is not a
+  reason to build a lever the rule did not pass.
+
+### Not in parts 2 and 3
+
+Inline `at:` and `at:put:`. Any lever over 2 percent of text. The
+product's configuration on the kernel's tests (decision 91's second
+question). The return helper.
+
+### Open questions (build the recommended option; decisions only)
+
+1. Where the primitive's number lives. Recommended: where the
+   interpreter's send is not changed, unless the bound shows the other
+   form is the only one that gains.
+2. Whether the helper handles every primitive or a list. Recommended:
+   every primitive but the activation primitives, which already hand
+   over; a list only if a way out cannot be made right in general.
