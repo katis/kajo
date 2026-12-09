@@ -189,3 +189,30 @@ Built as recommended; the owner may reverse each.
    work, the right stand-in for real code, with the tools' tests as the
    second row? Recommended yes; an app's own code would be better and
    none exists yet.
+
+## Part 1 as measured
+
+In progress (build agent, 2026-12-10, start a4c8d79). Raw files are under
+`~/kajo-scratch/product-config/` and named relative to it.
+
+### Item 1: the measure, the start against itself
+
+Five rotated runs, 1 worker, arms I (interpreted), C and C2 (the start's
+product configuration, twice), F (`--full`), 00:56:53 to 01:04:05
+(`part1/item1/raw.txt`, `table.md`, `scripts/measure.sh`, `table1.py`).
+Rows: the twelve kernels; the kernel's tests without the three that sleep
+(268 tests by name); the development image's own 95 tests (tools/ and
+types/); each with an empty run of the same process.
+
+| row | P/I time | P/I instr | F/I time | F/I instr | F/C time | C2/C time | C2/C cycles |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| kernel's tests (268) | 0.899 | 1.050 | 0.648 | 0.925 | 0.721 | 0.998 | 0.998 |
+| development image's tests (95) | 0.966 | 1.032 | 0.642 | 0.946 | 0.664 | 0.978 | 0.986 |
+
+The spread of the twelve kernels: s = 0.0256 in ms, 0.0084 in cycles.
+
+### Item 4: the rule
+
+`rule.txt` (copy `part1/item4/rule.txt`), written at 01:04:30
+(`rule-time.txt`), after item 1's control arms and before any lever was
+built or measured.
