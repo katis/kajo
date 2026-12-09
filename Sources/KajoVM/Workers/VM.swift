@@ -246,7 +246,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     @discardableResult
     func replaceMethods(selectors: [String]) -> Int {
         var n = 0
-        let cls = unsafe classIndexOf(image.om, image.nilObject.raw)
+        let cls = classIndexOf(image.om, image.nilObject.raw)
         for name in selectors {
             var made = Oop.none
             unsafe host { w in
