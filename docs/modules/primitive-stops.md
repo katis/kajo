@@ -479,3 +479,122 @@ start; nothing else of the product changed.
   interpreter: `engine=interpreter fired=true freed=false parks=3
   answer=7`; VT_INVOKE: `engine=native fired=true freed=false parks=3
   invokeAfter=true answer=7`. The A/B under the rule follows.
+
+**The cost of item 2, by the rule** (`rule.txt` items 1b and 1c). The
+start against itself (`ab-control/table.md`, 12:58 to 13:03; beside it
+`runs/ab-control-beside-*.txt`) gives each row's spread. Form A (store
+before the primitive, read back and clear after) against the start, the
+aligned A/B by hand on 9dbd6f3 (`ab-formA/table.md`, read in
+`runs/ab-formA-read.txt`): no row costs. Every instructions ratio is at
+most 1.003, under the rule's 1.005. Past the spread on the median, and so
+"near": `arith` at 1 worker 1.018 (fastest 1.020), `ivars` 1.011
+(1.006), `st-ivars` 1.009 (1.011), and at 8 workers `arith` 1.066,
+`ivars` 1.098, `st-closures` 1.095 and `storeheavy` 1.051. None of these
+kernels fails a primitive in its loop, and `interpret` is the start's
+instruction for instruction (below), so they are the spread decision 72
+describes; the machine was not quiet (Spotlight's indexer at 150 percent
+of a core when the run began, `runs/ab-formA-beside-start.txt`). `alloc`
+at 8 workers read 0.988. Form A is kept; form B was not needed (open
+question 1 as recommended: the word is cleared).
+
+**The hot path.** The disassembly diff of `git clone --local` trees of
+4499e31 and 9dbd6f3 (`runs/disasm-1/list.txt`, `reasons.txt`, made after
+the last code commit): `functions compared=402 same=391 differ=11
+unpaired=4`, `interpret(_:_:)` among the same. The eleven: `primitiveSend`
+(the word), `gatherRoots` (the word and the switch), seven specializations
+of `stopWorld` (`gatherRoots` inlined into the stops' closures; the install
+primitive's closure now uses its stop), `verifySchedule` (the same
+instructions under one more block label: source lines above it moved) and
+`Interpreter.init(image:)` (the worker's new last word zeroed). Unpaired:
+`primitiveFailedHookAt` (new) and three new `stopWorld` specializations.
+`just arc-check`: `names: 162 of 162 found (157 symbols of 147 functions,
+15 of 15 atomics probes)`, `primitiveSend` 394 instructions, ARC 0.
+
+**Item 4's runs** (799aa34). Under the sanitizer beside twelve busy
+loops, 10 runs a configuration of the interpreter's test and 10 of the
+native twin's, each alone (`runs/final/random-*.txt`, `native-*.txt`,
+`summary.txt`, loops 12 of 12): 40 runs, 0 failures, 0 sanitizer
+reports. Each run prints `random-exhausted edge config= native= seeds=
+count= bound= tally=` and the margin `random.exhaustedEdge.<config>.<engine>`.
+The interpreter's `exhaustedReserve` took 11, 15 and 16 seeds in three
+runs and 10 in seven; `exhaustedReserveOffload` 24 in one and 10 in
+nine; the native twin 12, 13 and 15 in three runs and 10 in seventeen.
+The most any run took is 24 of the bound of 100. In plain builds the
+count is already 100 and nothing changes. The native twin now asserts
+the tally above 0 for these two configurations where its seeds are not
+given.
+
+**Item 3's runs.** `ServeSignalTests` alone (debug) beside twelve busy
+loops, 10 runs on 9dbd6f3 (`runs/final/serve-*.txt`): 40 of 40 cases
+`status=0 reason=exit socket_left=false`, the hold's cases with
+`in_hold=true` (the signal 39 to 40 ms after the token line). Under the
+sanitizer and the same load the suite passed once (`suites-serve.txt`;
+the hold's cases 31.7 s each, the signal 0.45 to 0.48 s into a 30 s hold).
+The Linux gate's piece `stop`: `cases=4/4 ... unix-TERM:0 unix-INT:0
+tcp-TERM:0 tcp-INT:0` (`gates/linux.txt`).
+
+**New and changed suites under the sanitizer beside twelve busy loops**
+(`runs/final/suites-*.txt`): the install-roots test, `PrimitiveMethodTests`
+and `SwitchTableTests` (6 tests) and `ServeSignalTests` (2 tests, 4 cases)
+passed, 0 reports; the random programs as above.
+
+**By hand after the last code commit** (`gates/summary.txt`, from 13:30 on
+9dbd6f3): `arc-check`, `native-golden`, `native-kernel-test`, `native-cc`,
+`native-late` (st-replace retired 6 and reused 6 at 1 and 8 workers),
+`seeded`, `model-check`, `ios-check`, `apps` and the Linux gate's `build
+golden kernel-test stop vm-tests` (569 tests, `findings_skipped=1`), all
+rc 0.
+
+**Switches, seams and variables added.** `KAJO_SERVE_HOLD_MS` (the hold;
+quoted above); `primitiveFailedHookKind` (the hook kind 3 on the worker's
+`nativeTier.wrapperHook`, a test's seam); `Worker.primitiveMethod`;
+`NativeTierTestSwitches.primitiveMethodNotARoot` with
+`KAJO_PRIMITIVE_METHOD_BROKEN=1` (by hand; quoted above);
+`KAJO_EXHAUSTED_SEED_BOUND` (the edge's bound; 100 by default; with
+`KAJO_SEEDS=3 KAJO_EXHAUSTED_SEED_BOUND=40` in a debug build:
+`random-exhausted edge config=exhaustedReserveOffload native=false
+seeds=3 count=3 bound=40 tally=3`, `runs/final/seed-bound-quote.txt`);
+`ScavengeTally.peek`.
+The by-hand gates of part 1 (`KAJO_INSTALL_ROOTS_BY_HAND`,
+`KAJO_PRIMITIVE_METHOD_BY_HAND`, `KAJO_SERVE_HOLD_BY_HAND`) went with the
+fixes.
+
+**Not done, and found.** `doesNotUnderstand` holds its handler method's
+raw oop across two allocations that can stop (the second table): the
+same shape as item 2, outside the functions the brief lets this module
+change; not shown. The host seam `VM.forwardMethods` gives the promote-all
+hook an empty array, so its scavenge has no roots (the first table); not
+this module's. The standalone interpreter's `rootsForPause` does not
+include `primitiveMethod`: outside a VM nothing but the primitive itself
+can replace a method while it runs. VT_INVOKE's forcing line on the start
+read `freed=false`: a module bound at start roots its methods, and no
+late-bound form of the test was built.
+
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/primitive-stops/check just check` on
+9dbd6f3 (`check/gates.log`): `check-tier done core failed=0 8958s` (decision
+89's tier 8865 s), 21 gates rc 0, `leftover=0`. Gate times against that
+tier's: `swift-test-load` 538 s (558), `tsan-load` 2959 s (2839),
+`test-release` 222 s (201), `soak` 272 s (281), `linux` 967 s of 3600
+(997). Test counts: the VM shard 563 (560: the three new cases), the
+compiler shard 183 (182: the hold's test), tools 39; 0 sanitizer reports
+in every shard; the four fuzzers `build=ok`. The tier's A/B
+(`check/ab/table.md`) by rule 1b: no row costs (instructions at most
+1.002); near at 1 worker, as in the A/B by hand, `arith` 1.012, `ivars`
+1.013 and `st-ivars` 1.007, each with instructions 1.000; `alloc` at 8
+workers 0.994. The matrices (`matrix-mac` 868 s, `matrix-iphone` 930 s;
+`check/matrix-*.txt`): the oracle ring rows (`young=stw`) missed 5, 4 and
+6 frames of 1200 on the Mac and 3, 4 and 1 on the iPhone (2, 8, 5 and 2,
+6, 2 in decision 89's), 0 fallbacks; the hog rows miss by design.
+
+The margins table (`check/margins.md`) read PAST for the native twin's
+`random.exhaustedEdge.*.native`: 100 of 100 seeds in the plain gates,
+where the bound is the count and nothing can run past it. 49da671 prints
+that margin only where the bound is above the count (test code only), and
+`swift-test-load` and `soak` were run again alone on it through
+`gates-lib.sh` (`check-2/gates.log`: rc 0 in 544 and 312 s; no
+`exhaustedEdge` margin; the native twin's tallies 27 and 42 over 100
+seeds). The other gates were not run again: 49da671 changes one test
+print, and every by-hand check above ran on 9dbd6f3, whose product code
+is 49da671's.
