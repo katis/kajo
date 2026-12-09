@@ -656,8 +656,206 @@ question). The return helper.
 
 ## Part 2 as built
 
-(Draft while part 2 is built; completed before the hand-back.)
+Built 2026-12-09 by a build agent from the main session's prompt
+(`~/kajo-scratch/iphone-walk/prompt-parts-2-3.md`). Starting commit bcd0ac4.
+Raw files are under `~/kajo-scratch/iphone-walk/` and are named relative to
+it. Toolchain: swiftly's swift.org 6.4.2 first on PATH (`part2/env.txt`).
+The rule is part 1's `rule.txt`, unchanged; no addendum was written.
 
-Broken variants by hand: `NativeTierTestSwitches.goOnIgnoresStops`
-(`KAJO_GO_ON_BROKEN=1`) and `NativeTierTestSwitches.primitiveHelperNoSave`
-(`KAJO_PRIMITIVE_HELPER_NO_SAVE=1`).
+### Not met, or weaker than asked, said first
+
+- **The helper takes `walk` to 0.950 of the start in time and 0.898 in
+  instructions, which is still 1.13 of the interpreter's instructions**
+  (`part2/step2/real/table.md`: the head 30.36e9, the interpreter 26.84e9).
+  Part 1's iPhone rows read time against instructions closely on this
+  kernel, so `walk` is not expected to reach the interpreter there; part 3
+  says what it reads. A lean form that reaches 0.763 of the control in
+  instructions (0.974 of the interpreter's) was bounded and not built: it
+  is a second copy of `primitiveSend`'s rules (below, "Not built").
+- **Step 3 is not built.** The sound early answer in `nativeContinue` does
+  not gain on `walk` by the rule (0.983 of its control in time, 0.968 in
+  instructions; S3 asks for both under 1 - s and 0.98), so by P1 it is not
+  built. Its other rows are large and are put to the owner; they are read
+  against a control that carried a cost of its own (next item).
+- **The bound's control was not the start.** Step 1's prototype put the
+  early answer's token refresh (a store in `nativeContinue`) into every arm,
+  the control included, and that store cost `st-closures` a third of its
+  cycles; so the bound's `st-closures` rows (H 0.954, E 0.706 of the
+  control) are against an inflated control, while `walk` was not affected
+  (the real build's 0.950 equals the bound's). The real build's first run
+  under the rule found the store (`st-closures` 1.325, COSTS) and it was
+  removed (36da6c1); the second run is the one this section reads.
+- **Two ways out are shown with a hook, not inside a primitive**: a
+  primitive that parks (the worker held inside the helper at the wrapper
+  hook while host stops run, as decision 90 did) and a stop inside the
+  helper that retires the caller's unit. "A primitive that stops the world"
+  is reached for real (`gc:`, primitive 11).
+- **The broken variants are by hand**: each traps or answers wrong, which
+  cannot live in the suite (below, with their lines).
+
+### Step 0: decision 90's two small fixes
+
+**`doesNotUnderstand` holds its handler** (dd2f029 the forcing test and its
+hook, 430d8c8 the fix). The hook kind `dnuHandlerHookKind` (4) in
+`doesNotUnderstand`, after the handler's lookup and before the Message's
+two allocations, parks worker 1 for host stops; the test
+(`Tests/KajoVMTests/Interpreter/DNUHandlerTests.swift`) replaces the handler
+in its class and collects. On dd2f029's product, 3 of 3
+(`part2/step0/dnu-start-interpreter-{1,2,3}.txt`): `dnu-handler:
+engine=interpreter fired=true freed=true landed=false tries=300 parks=303
+answer=@1` with the nursery verifier's `root @412 names a freed entry`; the
+native run (module bound at start, its methods roots) `freed=false answer=7`
+3 of 3. The fix stores the handler in `Worker.primitiveMethod` (a root of
+every stop, rewritten by a forwarding stop; no primitive runs there, so
+the word is free) before the allocations and reads it back after. On the
+head both engines read `freed=false answer=7`, 3 of 3
+(`part2/step0/dnu-head-*.txt`). The broken variant `primitiveMethodNotARoot`
+by hand (`KAJO_DNU_HANDLER_BROKEN=1`, `part2/step0/dnu-broken-variant.txt`):
+`freed=true answer=@1`. No worker offset moved.
+
+**The seam `VM.forwardMethods`** (4e14405 the forcing tests, e2d79cc the
+fix). It gave `becomeForward` an empty array of extra roots, so the
+promote-all scavenge it begins with ran from no roots, and it forwarded a
+method a frame runs. `Tests/KajoVMTests/Native/ForwardSeamTests.swift`: a
+young Array held only by a Process's stack while the seam forwards two
+methods the Process does not run, and the method it runs. On 4e14405's
+product each test trapped in the load of a freed entry
+(`ObjectMemory.swift:206`), alone and together, 3 of 3
+(`part2/step0/forward-start-*.txt`). The fix passes `stop.roots()` and
+refuses with the redefine primitive's own check (`runningMethod`, through
+`processRunning` in `ObjectModel/LiveClasses.swift`); `VM.lastForwardRefusal`
+says why. On the head, 3 of 3 (`part2/step0/forward-head-*.txt`):
+`which=0 forwarded=true answer=42` and `which=1 forwarded=false
+refusal=the Process 1 runs UndefinedObject>>holder: try again when it has
+left answer=42`, no verifier failure. The retirement and late-binding
+suites pass with the refusal (`part2/step0/neighbours-1.txt`).
+
+### Step 1: the bound
+
+A scratch patch in `part2/builds/bound` (a clone of e2d79cc; removed before
+the hand-back), never committed: a primitive method's activation tail-calls
+a shared `k_prim` (`KAJO_PROTO_LOWER=1`), which calls a new VT slot that runs
+`primitiveSend` and answers "go on" on a plain success with no stop since
+the frame was checked; `k_send_rest` takes "go on" from VT_SEND_SLOW. Arms
+(`KAJO_PROTO_VM`): C and C2 the build with both off, H the helper calling
+`primitiveSend`, Hl the helper's lean copy (`primitiveSend`'s success path
+with no `restore`, its other paths a copy), E `nativeContinue`'s early answer
+alone, HE both. Rotated five runs, 1 worker, 18:53:31 to 19:15:04
+(`part2/step1/raw-final.txt`, the tests row run again into `raw-tests.txt`
+because the first run's relative path lost it; `table.md`). M3: every arm's
+checksums and send counts are the interpreter's on every kernel. S1: s =
+0.0308, s_c = 0.0205.
+
+| arm | walk ms/C | walk instr/C | walk cycles/C | costs | near | tests ms/C | geomean (without the largest) | kernel image text |
+|---|--:|--:|--:|---|---|--:|--:|--:|
+| H | 0.950 | 0.899 | 0.949 | none | none | 1.000 | 0.974 (0.970) | 3 435 092 (-0.4 %) |
+| Hl | 0.885 | 0.763 | 0.884 | none | none | 0.995 | 0.936 (0.928) | 3 435 092 (-0.4 %) |
+| E | 0.983 | 0.968 | 0.985 | none | none | 0.999 | 0.962 (0.957) | 3 448 660 (0) |
+| HE | 0.950 | 0.899 | 0.950 | none | none | 0.997 | 0.945 (0.938) | 3 435 092 (-0.4 %) |
+
+By P1 H, Hl and HE pass and E does not gain on `walk`. The other kernels
+(ms/C): H `sends` 0.909, `alloc` 0.951, `closures` 0.903; Hl `sends` 0.773,
+`alloc` 0.846, `closures` 0.784; E `sends` 0.946, `closures` 0.931,
+`st-closures` 0.706 (against the inflated control, above). The text falls:
+the activation of a primitive method is now one tail call. Where the
+primitive's number lives: in the activation's own constant (the method's
+native entry, which the send already reads), and for a primitive method
+with no native code the VM reads it from the method in VT_SEND_SLOW as
+`invoke` does. The lookup cache's line is unchanged, so the interpreter's
+send is unchanged (open question 1 as recommended).
+
+### Step 2: the helper, built (9a1cf3d, 36da6c1)
+
+H, the simplest form that passes (it calls the code that already keeps
+`primitiveSend`'s rules). Hl passes too and gains more, but it is a second
+copy of those rules or a change to `primitiveSend`, which the prompt keeps
+to "last resort" and to "only if no other form gains"; it is not built and
+is put to the owner.
+
+- `lower/src/lib.rs`: a primitive method's activation (`kn_A`) puts its
+  primitive's number in bits 54 to 63 of the continuation word and its argc
+  in bits 56 to 63 of the method word and tail-calls `k_prim` (shared per
+  unit); `k_prim` calls VT_PRIM (slot 14) and, on "go on", the caller's
+  resume point through the resume table as `kn_A` did. The activation
+  primitives (80 to 89, `ACT_PRIM_FIRST`, `ACT_PRIM_LAST` in the facts) keep
+  VT_INVOKE. `k_send_rest` takes the answer 1 from VT_SEND_SLOW at the
+  send's resume point. A resume index past 2^22 is refused by an assertion.
+- `Sources/KajoVM/Native/NativeInterface.swift`: `nativePrimitive` (VT_PRIM)
+  and `nativePrimitiveSend`: `primitiveSend`, the wrapper hook (kind
+  `.invoke`, so the tests that hold a worker in VT_INVOKE hold it here), then
+  "go on" only when the Process runs, the answer is in the same frame at the
+  send's pc, and `Worker.goOn.stops == Worker.goOn.checked`; anything else
+  is `nativeContinue`'s. `nativeSendSlow` sends a primitive method with no
+  native code (not an activation primitive) the same way.
+- The token (`NativeGoOn`, last in `Worker`, so no offset moves): `stops` is
+  bumped by `noteEpoch` (every stop the worker lives through), by primitive
+  158 when it sets a step mode, and by the standalone interpreter's pauses;
+  `checked` is taken at the driver's native entry only. What makes the
+  early answer sound: unbinding and retirement happen only in stops and a
+  step begins only through primitive 158, so with `stops` unchanged since
+  the entry the caller's frame is bound with the code that runs it (the
+  argument is in the struct's comment). The test that fails without it:
+  `aCallerRetiredWhileAWorkerIsInsideTheHelperIsNotResumedNatively` holds
+  a worker inside the helper while the caller's unit retires; with
+  `goOnIgnoresStops` the helper resumes through the retired range's trap.
+- Interface version 3 (`nativeFormatVersion`), facts version 2
+  (`FACTS_VERSION`, `AOTLowering.factsVersion`); the layout hash changes with
+  `FORMAT_VERSION` and the two new constants. `aModuleOfInterfaceVersion2IsRefused`:
+  `refused=interface version 2, this VM's is 3 bound=0`.
+- Counters on the run line and `kajo test`'s native line: `nativePrimCalls`,
+  `nativePrimGoOn`, `nativeSendSlowPrims`, `nativeSendSlowGoOn`,
+  `nativePrimAfterStop`, `nativePrimOther`. On `walk` (every H launch,
+  `part2/step2/real/raw.txt`): `nativePrimCalls=41947144
+  nativePrimGoOn=41947144 nativeSendSlowPrims=20971524
+  nativeSendSlowGoOn=20971524 nativePrimAfterStop=0 nativePrimOther=0`.
+- `scripts/native-sends.txt` is unchanged: the send is counted where it was.
+
+**The ways out, each reached** (`Tests/KajoVMTests/Native/PrimitiveHelperTests.swift`,
+natively against the interpreter, `part2/step2/` runs):
+
+| way | native line | counter |
+|---|---|---|
+| plain success | `way=succeed answer=9 primCalls=3 primGoOn=3` | `primGoOn` |
+| failure with bytecodes | `way=failWithCode answer=7 primOther=1` | `primOther` |
+| failure without bytecodes | `way=failWithout error=primitiveFailed primOther=1` | `primOther` |
+| a refused store | `way=refuse answer=-5 primGoOn=2 primOther=1` | `primOther` |
+| a primitive that stops the world | `way=stop answer=9 primAfterStop=1 primGoOn=3` | `primAfterStop` |
+| a suspension | `way=waiter answer=5 primOther=1` | `primOther` |
+| an exhausted heap | `exhaust: failure=error: outOfMemory #new: ... nativePrimOther=1` | `primOther` |
+| a stop inside the helper retiring the caller | `callerRetired answer=5000 primAfterStop=1 toInterpreterUnbound=1` | `primAfterStop` |
+| a worker parked inside the helper while its own unit retires | `aRangeIsNotGivenOutWhileAWorkerIsInsideItsUnitsWrapper(.invoke)`, now through `k_prim` (asserts `primCalls > 0`) | hook |
+
+Decision 90's forcing test now also runs with the method bound late and
+with no native code (`PrimitiveMethodTests`): `engine=native-late ...
+freed=false invokeAfter=true answer=7` and `engine=native-none ...
+freed=false invokeAfter=true answer=7`. The random programs assert that
+they reach the helper in each native configuration (`random-helper` line,
+`HelperTally`, kept apart per suite).
+
+**Broken variants, by hand** (`part2/step2/broken-*.txt`):
+`goOnIgnoresStops` (`KAJO_GO_ON_BROKEN=1`): `KajoVM/NativeRetirement.swift:55:
+Fatal error: native: a worker entered the code of a retired unit through
+its resume range`. `primitiveHelperNoSave` (`KAJO_PRIMITIVE_HELPER_NO_SAVE=1`):
+`answer=@1` where 42 is right, with every allocation collecting. The hold
+(`KAJO_PRIMITIVE_METHOD_BROKEN=1`, the method bound late through the
+helper): `freed=true` then `ObjectMemory.swift:206: Assertion failed`.
+
+**The rule on the real build** (`part2/step2/real/table.md`, 19:57:22 to
+20:06:26; C and C2 the start e2d79cc's release `kajo` and modules, H the
+head's, I the head interpreted; beside it `lghub_updater` at 19 percent):
+s = 0.0298, s_c = 0.010; M3 every arm, every kernel. H: `walk` 0.950 in
+time, 0.898 in instructions, 0.951 in cycles, GAINS; no kernel COSTS or
+near; `sends` 0.906, `alloc` 0.955, `closures` 0.887, `st-closures` 1.010,
+`arith` 1.024 at instructions 1.000 and cycles 1.000; the kernel's tests
+0.999; geomean 0.973 (0.969 without the largest); the kernel image's
+module 3 435 092 bytes, 13 568 under the start (the ceiling in
+`scripts/native-check.sh` does not move). The first run of the real build
+(`real/table-1.md`) read `st-closures` 1.325 COSTS; see "Not met".
+
+### Step 3: not built
+
+See "Not met". E's walk row fails S3. A sound form exists and was bounded:
+the same token, checked first in `nativeContinue` for every wrapper. It
+would be a second reader of the token in `nativeContinue`, which is the
+path whose one extra access cost `st-closures` a quarter of its cycles on
+the real build; it would need its own real-build reading.
