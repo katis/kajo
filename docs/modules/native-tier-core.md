@@ -1105,3 +1105,170 @@ module: the steps as built" (`docs/models/native-tier.md`).
   (`scripts/weekly.sh`), in no tier, owed by a change of
   `scripts/native-check.sh` (`scripts/check-tier.sh`;
   `scripts/check-tier-test.sh` checks the three).
+
+### Tests (quoted lines from the files named)
+
+- **RetirementTests** (`Tests/KajoVMTests/Native/RetirementTests.swift`,
+  13 tests; `runs/retire-tests-7.txt`): death retires and reuses
+  (`unboundDeath=6 retired=2 reused=2`, the ring then answers 15504 with
+  native sends); a forward retires (`unboundForward=3 retired=1 reused=1`);
+  part 2's stale entry (below); a publication into a unit that retired
+  meanwhile goes to its next generation (`retired=1 reused=1 deferred=2`,
+  verifier silent); a retirement with worker 1 inside VT_INVOKE,
+  VT_OVERFLOW and k_block_fallback's VT_SPECIAL: `retiredWhileInNative=1
+  reusedInside=0 reusedAtReturn=0 reusedAfter=1 epochWaits=1`, each; a
+  retirement while a worker runs a native loop: `s=0.0017 bound=1.0
+  leaves=1 preemptions=0 ... epochWaits=1` (the rule's item 3: met; 0.0079
+  s on Linux); the race (four Processes run the ring and a native loop of
+  unit 0 while the test replaces the ring's six methods and collects
+  every 20 ms): `rounds=3 ... retired=4 retiredWhileInNative=4 reused=4
+  leaves=8 ... stops=0`, every answer right.
+- **Part 2's stale entry**, the test written first: with the forward's
+  removal from the bound list taken out by hand, the copy that took the
+  forwarded method's entry read `the bound line of entry 6768 names a group
+  other than the one its publication wrote (unit 0)` beside `the bound line
+  of entry 6768 is empty: unbound without leaving the bound list`
+  (`runs/stale-entry-without-fix.txt`); with it, 0 failures. It cannot run
+  on the starting commit, which has no request at run time.
+- **The broken variants** (`NativeTierTestSwitches`, rows in
+  `SwitchTableTests`), each failing the native verifier:
+  - `nativeDeathKeepsLine`: `nativeVerifierFailures=2 ... the bound line
+    of entry 6688 is on an entry that holds no method` (0 in order);
+  - `nativeReuseWithoutCodeEpoch`: `reusedInside=1 ... the range of unit 1
+    (retired at code epoch 1) was given to unit 4 while worker 1's code
+    epoch word read 1`;
+  - `nativeReuseOnStopEpoch` (two stops in one VT_INVOKE call): the same
+    message;
+  - `nativeDeathBeforeBound`: `nativeVerifierFailures=65 ... method 3520
+    was unbound by death before the final mark's bound held, and is
+    marked` (0 in order).
+- **The random programs bound late with the method-replacing step**
+  (`randomProgramsAgreeWithTheirModelReplacingMethods`, ten seeds in each
+  of the eight stress configurations; the program's four helpers in units
+  1 and 2 of three generations; a thread replaces them and collects while
+  the program runs): every answer the model's; per configuration, e.g.
+  `collectEveryAllocation replacing: ... unboundDeath=55 retired=50
+  reused=35 retiredWhileInNative=15`. Part 2's test is unchanged beside
+  it. The step first ran while `Runtime.stop` checked the heap, and the
+  heap verifier read the step's allocations as corruption; it is joined
+  before anything is read now.
+- **The seeded scheduler**: four variants, each searched over seeds 1 to
+  200 (`runs/seeded-search-*.txt`): `nativeReuseWithoutCodeEpoch` 80 hits,
+  `nativeReuseOnStopEpoch` 22, `nativeDeathKeepsLine` 200,
+  `nativeDeathBeforeBound` 108, each first at seed 1, 0 of 200 failing
+  unbroken; the gate holds them at seeds 1 to 3. Part 3's points moved
+  `publishLineBeforeUnit`'s first failing seed from 10 to 6 (10 hits of
+  200); the gate holds it at 4 to 6.
+- **Under ThreadSanitizer beside twelve busy loops**, the new suites once
+  (`gates/tsan-load-new.txt`): `rc=0 s=571 loops_alive_at_end=12/12
+  tsan_reports=0`, 26 tests.
+- **The late check** (`check/native-late.txt`, the tier's run): `st-replace
+  ok 1w: checksum 29610 as interpreted, units 9, unbound by death 180,
+  retired 6 (6 with a worker in native code), ranges reused 6, ... epoch
+  waits 3 (longest 0.311 ms)`; `st-replace ok 8w: checksum 572250 ...
+  retired 6 (4 with a worker in native code), ranges reused 6`; the twelve
+  kernels as part 2 had them; `kernel ok: every test passed bound late,
+  3607 published of 3554 requests at the bind and 53 at run time ...;
+  unbound by a forward 15, by death 38, units retired 0`.
+
+### The hot path and the measurements
+
+- **`interpret` is the start's instruction for instruction.** The
+  disassembly diff (`runs/disasm-2/list.txt`): `functions compared=401
+  same=392 differ=9 unpaired=3`. `interpret`, `pollSlow`, `park`,
+  `enterVM`, `leaveVM`, `pollAndSend`, `specialSend`, `returnSlow`,
+  `doReturn` and every `stopWorld` are the same. The nine that differ, by
+  design: `drive` (the code epoch's two stores), `nativePollJump` and
+  `nativePollSend` (the epoch's leave), `nativeInvoke`, `nativeOverflow`
+  and `nativeSpecial` (the test hook, one load and a branch when it is
+  nil), and `Interpreter.bind`, `init`, `destroy` (the binding's new
+  fields). Unpaired: `nativeWrapperHookAt` (new) and two specializations
+  of `stopWorld` that the two builds number differently. The first diff
+  (`runs/disasm-1/list.txt`, 61 differing) found the switches' offset
+  move. `just arc-check`: `names: 162 of 162 found`.
+- **The aligned A/B** (the tier's, `check/ab/table.md`) read against the
+  start against itself (`ab-control/table.md`, a clone of bf06a67 run
+  before the tier) by the rule's item 1b (`runs/ab-read.txt`): no row
+  costs. Near on the median alone: `alloc` 1w 1.005, `st-ivars` 1w 1.002,
+  `st-sends` 1w 1.003, each with instructions 1.000 and `interpret` the
+  same, so placement. `alloc` at 8 workers read 1.010 against the
+  control's own 1.012: inside the spread.
+- **A module bound at start**: the three native gates rc 0,
+  `scripts/native-sends.txt` unchanged, the size ceiling held.
+- **The final mark's stop** (`runs/final/read.txt`, the rule's item 2):
+  the weak step's median 16.4 µs on the head against 11.5 µs on the start
+  (the walk 4.9 µs, the bound 100 µs: met); the work to the sweep's setup
+  105.6 µs against 100.8 µs (the bound 100 µs plus the start's spread of
+  9.6 µs: met). Three final marks a launch, six launches a side, at most
+  1593 bound methods (above). Beside it: load 2.4 to 3.5, mediaanalysisd
+  at 31 percent of a core at the end (`runs/final/beside.txt`).
+- No publication and no retirement took a stop of its own:
+  `nativePublicationStops` 0 in every test and run (a reuse runs inside the
+  publisher's participation, never a stop).
+
+### The tier
+
+The core tier on cbbd00b (`check/gates.log`): `check-tier done core
+failed=0 9158s` (part 2's 9103 s), 23 gates, `native-late` among them
+(owed by the change of `scripts/native-check.sh`). cbbd00b is a doc
+commit; its code is 840cf55's, the final code commit (`git diff 840cf55
+cbbd00b` names two docs). Against part 2's `gates.log`: `swift-test-load`
+601 s (616), `tsan-load` 2806 s (2789), `soak` 274 s (253: the random
+programs with the replacing step, about 20 s), `test-release` 222 s
+(198), `linux` 1066 s of 3600 (1027), `native-late` 150 s (new here),
+`seeded` 44 s and `arc-check` 7 s (214 and 62: builds the by-hand runs had
+made), the rest within a few seconds. Test counts: the VM shard 555 (542),
+the random shard 5 (4). No margin THIN (`check/margins.md`). The matrices:
+the Mac's oracle ring rows (`young=stw`) missed 6, 8 and 1 frames of 1200
+(part 2's 5, 2 and 5), the iPhone's 0, 6 and 7 (1, 5 and 8), one iPhone
+`mainload` row under `young=stw` missed 2; no launch failed, no checksum
+wrong, no fallback; the hog rows miss by design. The Linux pieces:
+`vm-tests ... failed_tests=0 ... findings_skipped=1` and `vm-tests-load
+... loops_alive=12/12`.
+
+### Gates by hand before the tier
+
+On 840cf55 and cbbd00b (`gates/summary.txt`, the last block): `seeded`
+rc 0, `arc-check` rc 0, the three native gates rc 0, `native-late` rc 0,
+`model-check` rc 0, `ios-check` rc 0, `apps` rc 0, `check-tier-test` rc 0,
+the Linux gate's `build golden vm-tests` rc 0 (`vm-tests ... tests=561
+shards_passed=3/3 ... failed_tests=0`). Earlier runs of the Linux gate on
+part 3's code found three faults, each fixed (above): the trap's address
+(a first guess, kept: it was not the cause), the range half given out
+outside participation, the requests that waited for an empty holder.
+
+### Not verified, found and not this part's
+
+- `groupsArePublishedWhileAProcessRunsThem` (part 2's) read 55 of 56
+  publications while running in one Linux run by hand (1 of the 5 Linux
+  runs of part 3's code); not counted on the start.
+- Read, not shown: the install primitive's dictionary and the make
+  primitive's objects are allocated inside their stops through
+  `ObjectMemory.allocate`, whose fallback collects with only the call's
+  extra roots, not the stop's (a Process's stack is not among them). The
+  test seam allocates with no fallback (`tryAllocateAny`).
+- Read, not shown: VT_OVERFLOW and VT_SPECIAL hold the callee's or the
+  block's raw method oop across `stackOverflow` and `specialSend`; a
+  forward or a death there would free it under the wrapper whatever the
+  code epoch does. The tests of those two wrappers unbind with the test's
+  seam, which keeps the method.
+- The verifier at every stop costs 5 to 6 times the stop's own work idle
+  (above).
+- Linux: KajoVM's warnings of the known kind are 38 (36 before): two more
+  `unsafe String(format:)` in the run line's fields.
+- The trap was never entered: nothing reaches a retired range once its
+  lines are empty, and no test could make an entry into it without a
+  crash; the verifier checks that every free range holds it.
+
+### Open questions (each with a recommendation; the owner's)
+
+1. Does the native verifier move from every stop to the pauses that
+   follow its work (a publication, an unbind, a reuse)? Recommended: yes,
+   in the module that compiles in the process (it publishes far more
+   often); measured here at 5 to 6 times a stop's own work.
+2. Does a request made at run time keep waiting for the range's next
+   generation while the holder has live groups? Recommended: yes for the
+   vehicle; the next module makes a new unit per batch and the question
+   becomes how many units a range may have.
+3. Are bound-at-start methods to stay roots? Recommended: yes (a Release
+   app never replaces a method).
