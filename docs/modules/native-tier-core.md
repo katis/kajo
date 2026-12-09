@@ -14,8 +14,10 @@ Part 3 is built (2026-12-09, decision 88, "Part 3 as built" below):
 unbinding by death and by a forward, retirement and the code epoch; the
 core tier `failed=0` on cbbd00b (code 840cf55). The main session's
 reading found one fault in it (a retired range given out on a stale
-reading of the workers' words, `serviceRetired`), which a follow-up
-fixes. The four open questions were answered as recommended on
+reading of the workers' words, `serviceRetired`), which the follow-up
+fixed with its test first (2026-12-09, decision 89, "Part 3's follow-up
+as built" below; its core tier read `failed=2` on addcc4e, both failures
+on tests it did not touch). The four open questions were answered as recommended on
 2026-12-08 ("accept all"). Its model is written and run
 (`docs/models/native-tier.md`, `models/Sources/NativeTierModel/`): every
 claim holds in three configurations and each rule off finds its claim.
