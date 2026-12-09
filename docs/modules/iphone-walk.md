@@ -852,6 +852,48 @@ module 3 435 092 bytes, 13 568 under the start (the ceiling in
 `scripts/native-check.sh` does not move). The first run of the real build
 (`real/table-1.md`) read `st-closures` 1.325 COSTS; see "Not met".
 
+### The hot path and the checks by hand
+
+All on 460c397, whose code is the final code commit 36da6c1's (only the doc
+differs), after that commit (`part2/gates/`):
+
+- The disassembly diff of bcd0ac4 against the head (`gates/disasm-1/list.txt`,
+  `reasons.txt`): `functions compared=403 same=364 differ=39 unpaired=8`;
+  `interpret`, `primitiveSend`, `nativeInvoke` and `nativeContinue` the same
+  instruction for instruction. The 39: `doesNotUnderstand` (step 0),
+  `enterVM`, `parkLocked`, `stopWorld` and 32 of its specializations
+  (`noteEpoch` inlined bumps the token), `verifySchedule` (lines moved
+  above it), `nativeSendSlow`, `drive`, `Interpreter.init(image:)` (the new
+  words zeroed), the outlined destroy of `NativeBinding`. Unpaired: the new
+  functions and `makeNativeInterface`'s new argument.
+- `just arc-check`: `names: 162 of 162 found (157 symbols of 147 functions,
+  15 of 15 atomics probes)`.
+- The aligned A/B, read by decision 90's rule 1b (the interpreter's
+  `doesNotUnderstand` changed): the start against itself
+  (`part2/ab-control/table.md`), then the head against bcd0ac4
+  (`part2/ab-head/table.md`, `read-1b.txt`). No row costs (instructions at
+  most 1.002). Near, on the median alone: `alloc` 1 worker 1.006 (fastest
+  1.000), `st-sends` 1 1.007 (1.001), `storeheavy` 1 1.003 (1.001), `fib` 8
+  1.064 (1.006), `st-ivars` 8 1.062 (0.983). `arith`, `ivars` and `st-ivars`
+  at 1 worker read 0.985, 0.992 and 0.987 (decision 90's near rows, now on
+  the fast side, instructions 1.000). `alloc` at 8 workers 1.003.
+- `native-golden`, `native-kernel-test`, `native-cc` rc 0 (the fixture
+  unchanged, every store with a row), `native-late` rc 0 (332 tests bound
+  late), `just seeded` rc 0 (17 tests, no scheduler symbol in the default
+  `kajo`), `just model-check`, `just ios-check`, `just apps` rc 0
+  (`gates/byhand-1/summary.txt`, 20:16 to 20:32).
+- The model (`docs/models/native-tier.md`) is unchanged: the early answer
+  leans on its claim that unbinding (a forward, a death) and retirement
+  happen only in a stop; no step of the model changed.
+- The Linux pieces `build golden kernel-test stop vm-tests` rc 0
+  (`gates/linux.txt`: 583 tests, `findings_skipped=1`, `tsan_reports=0`,
+  `kajovm_warnings=38` as decision 90's by-hand run).
+- The whole suite in shards, plain (`gates/plain-suite.txt`): rc 0 in 496 s,
+  the VM shard 577 tests (563 before: 14 new cases).
+- The new and changed suites under ThreadSanitizer beside twelve busy loops
+  (`gates/tsan-new/summary.txt`): `rc=0 loops_alive=12/12 reports=0`, the
+  native random programs (23 configurations) among them.
+
 ### Step 3: not built
 
 See "Not met". E's walk row fails S3. A sound form exists and was bounded:
