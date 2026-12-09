@@ -1538,3 +1538,32 @@ runs the same body with a 2 s quiet bound: `noLeave=true reused=false
 s=2.0010 ... quietS=2.0003 quietBound=2.0 ... leaves=0 preemptions=0 ...
 reusedAtEnd=1`: the wait ended on its quiet bound with no release and no
 leave, and the range went once the loop ended.
+
+### Item 6: the final mark's stop with a whole image's bound list
+
+By part 3's rule, item 2, unchanged (`part3-rule-copy.txt`), with this
+follow-up's rule item 3 for the setup: the st-closures image (the kernel
+and the closures fixture) lowered in three units with every method
+(`kajo aot --units 3 --no-subset`: 3560 methods; part 3's product
+configuration lowered 1593), bound late, `--stress cycle`, one worker.
+Both trees (`git archive` of bf06a67 and of the head) carry part 3's
+measurement print (`part3/patches/final-print.py`) and one more patch,
+never committed (`patches/wait-published.py`): `--stress cycle` starts no
+marking cycle until the publisher thread has published or dropped every
+request of the bind (a flag the publisher loop sets when its first
+`publishNext` finds nothing). Every final mark read has 3560 bound methods
+(three a launch, six launches a side, interleaved start/head; 18 s from
+09:17:56, load average 4.6 falling to 4.1 after the Linux counts; beside
+it the owner's lghub_updater at 24 to 26 percent of a core and trustd at
+2 to 19 percent; `runs/final/beside.txt`, `runs/final/read.txt`):
+
+- the weak step's median: 19.7 µs on the head against 10.5 µs on bf06a67;
+  the walk of 3560 bound methods 9.3 µs (bound 100 µs: met; part 1's
+  number was 3.4 µs for 3560);
+- the work to the sweep's setup: 107.6 µs against 97.4 µs, a difference of
+  10.2 µs against the bound of 100 µs plus bf06a67's spread of 19.6 µs:
+  met.
+
+An unread trial launch of each side, run while the Linux counts ran,
+read weak steps of 16 to 156 µs (`runs/final-trial/`): the machine's load
+moves this number more than the walk does.
