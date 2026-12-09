@@ -11,8 +11,10 @@ without asking. Part 1 measures and builds nothing; parts 2 and 3 are
 written here as proposed and are revised from what part 1 prints before
 any agent starts them. Part 1 is done (2026-12-09, decision 91, "Part 1
 as measured" below), and "Parts 2 and 3 as revised after part 1" at the
-end of this file is what a build agent builds. The owner may reverse the choice to start, and
-each choice below.
+end of this file is what a build agent builds. Parts 2 and 3 are built
+and measured (2026-12-09 and 10, decision 92, "Part 2 as built" and
+"Part 3 as measured" below); the module is done. The owner may reverse
+the choice to start, and each choice below.
 
 ## What it is
 

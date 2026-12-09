@@ -146,3 +146,16 @@ Each may be reversed.
 - The helper's form with no send-site code: not bounded, not built.
 - The cheating builds' disassembly was not read.
 - Anything of the levers on a device.
+
+## The owner's answers (2026-12-09)
+
+Both questions were explained again in plainer terms and answered the
+same evening, while the build agent of parts 2 and 3 ran.
+
+1. Is `walk` still the row to fix first, when the fix leaves the
+   kernel's tests where they are? "Just continue". The `walk` fix is
+   built first, as it was running (decision 92).
+2. A measurement of where the product's configuration spends the
+   kernel's tests? "yeah, measure and fix". The next module measures
+   where the shipped configuration loses time on real Smalltalk code and
+   fixes what the measurement names, before compiling in the process.
