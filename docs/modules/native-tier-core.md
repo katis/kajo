@@ -1567,3 +1567,155 @@ it the owner's lghub_updater at 24 to 26 percent of a core and trustd at
 An unread trial launch of each side, run while the Linux counts ran,
 read weak steps of 16 to 156 µs (`runs/final-trial/`): the machine's load
 moves this number more than the walk does.
+
+### Item 3: `groupsArePublishedWhileAProcessRunsThem` on Linux
+
+**The rule** (`rule.txt` item 2, written before any count): counted only in
+the Linux gate's own layout (`scripts/linux.sh vm-tests` of a tree,
+`KAJO_TEST_SIZE` unset), at most ten runs: three on bf06a67, three on
+0110a25, four on the head after the change; a run fails the test when its
+log records an issue in it or its line reads `whileRunning` below
+`requests`; the head must read 0 of 4.
+
+**The counts** (`runs/linux/`, each run's whole `vm-tests.log` kept as
+`<label>-<n>-vm-tests.log`): bf06a67 0 of 3, 0110a25 0 of 3, the head 0
+of 4 (`whileRunning=56` of 56 in all ten; every run `failed_tests=0`). The
+failure part 3 saw once (55 of 56) did not come in six runs before the
+change, so "thin before" is not said, and the cause below is a reading:
+no forcing condition was built.
+
+**What the test asserted and what makes it true now.** It asserted that
+every publication found a worker inside the VM (the counter
+`nativePublishedWhileRunning` counts a publication when `othersInside`,
+the safepoint's `active` less the publisher, is above 0). It did not make
+that order: `unitRuntime` started the VM, and with it the publisher
+thread, before the test spawned the Process. Worker 1 entered the VM at
+its thread's start, found nothing ready and left; the publisher's wait
+for "a worker inside" (`publisherLoop`, polling `othersInside` every 50
+µs) could be met by that brief entry or by the spawn's own host entry,
+and its first publication could then find nobody inside. The test now
+spawns the Process before the VM starts (`start: false`, spawn,
+`rt.start()`): worker 1's first entry finds it ready, and since the loop
+never waits and a preempted Process is ready again at once, worker 1
+stays inside until the test sets global 11, after the last publication.
+The assertion is unchanged.
+
+### The hot path
+
+- **The disassembly diff** (`scripts/disasm-diff.sh`, part 3's, on `git
+  clone --local` trees of 0110a25 and of 2348ce6, the final code commit;
+  `runs/disasm-1/list.txt`, 08:46:47, after the commit at 08:39:04):
+  `functions compared=404 same=404 differ=0 unpaired=0`. `interpret`,
+  `pollSlow`, `park`, `parkLocked`, `enterVM` and `leaveVM` among them. No
+  hot-path object changed: the follow-up's code is in `serviceRetired`,
+  `verifyNativeAtStop` and `VM.init`, none of them in the objects the
+  diff reads. `just arc-check`: `names: 162 of 162 found`.
+- **The aligned A/B** (the tier's, `check/ab/table.md`) read by part 3's
+  rule item 1b against part 3's control (`part3/ab-control/table.md`):
+  no row costs. Near on the median alone at 1 worker: `st-closures` 1.009
+  (control 0.999; fastest launch 1.006) and `st-sends` 1.010 (control
+  1.000; fastest 1.002), each with instructions 1.000, the code identical:
+  placement. At 8 workers the rows spread as the control's did (`sends`
+  1.068, `st-ivars` 1.074; the control had `st-sends` 1.071 and `ivars`
+  1.057), instructions at most 1.002: no row decides. `alloc` at 8
+  workers 1.002 (control 1.012).
+- **A module bound at start**: the three native gates rc 0 (by hand and in
+  the tier), `scripts/native-sends.txt` unchanged, the product module's
+  text 3 448 660 bytes under the ceiling of 3 529 637.
+
+### The tier
+
+The core tier on addcc4e, whose code is 2348ce6's (the commits after it
+are docs): `check-tier done core failed=2 8865s`
+(`check/gates.log`; part 3's 9158 s). 21 gates; every gate but two rc 0
+and `leftover=0`. The two, neither on a test this follow-up wrote or
+changed, counted under the rule's addendum (written at 12:34:18, after
+`gates.log` and before any count; `runs/thin/`):
+
+- `swift-test-load`, the compiler shard:
+  `ServeSignalTests.aServingTargetEndsInOrderOnASignal(SIGTERM)`:
+  `serve-signal SIGTERM status=15 reason=signal ms=45 socket_left=true`.
+  Beside twelve loops, 0 of 10 on the head and 0 of 10 on 0110a25. Read:
+  `serveTarget` (`Sources/kajo/main.swift`) prints the address and token
+  lines and serves before it sets SIGTERM and SIGINT to be ignored and
+  makes their sources; a client can open, evaluate and send the signal
+  inside that window, and the default action ends the process. Under load
+  the main thread can be off the CPU between the token line and
+  `signal(SIGTERM, SIG_IGN)`. Older than this follow-up (decision 69's
+  code), not changed here.
+- `tsan-load`, the random shard: `randomProgramsAgreeWithTheirModel
+  (exhaustedReserveOffload)`, `taken > 0` read 0. Under the sanitizer
+  beside twelve loops, the head 0 of 2 and 0110a25 2 of 2. Read: under
+  the sanitizer the configuration runs 10 small seeds, and the assertion
+  is that one of them scavenged; nothing drives a program to fill a
+  nursery, so it rests on the seeds' sizes and the load. The prompt's
+  known thin `exhaustedReserve` is the same assertion.
+
+Against part 3's `gates.log`: `swift-test-load` 558 s (601), `tsan-load`
+2839 s (2806), `soak` 281 s (274), `test-release` 201 s (222), `linux` 997
+s of 3600 (1066), `seeded` 44 s and `arc-check` 7 s on builds the by-hand
+runs made (207 s and 64 s by hand), the rest within a few seconds. What the
+new tests cost: the VM shard 560 tests (555), the new RetirementTests
+cases about 3 s in a plain build (the broken native-loop variant's 2 s
+quiet bound the most), under 2 s more under the sanitizer. Test counts:
+the compiler shard 182, the tools 39, Linux 566 (`vm-tests ...
+failed_tests=0 ... findings_skipped=1`, `vm-tests-load ... loops_alive=12/12
+... findings_skipped=0`: the piece whose log can lack lines). The margins
+(`check/margins.md`): one THIN, `relocation.runKernel.true.stw` 724 of
+900 s under the loaded sanitizer (part 3 read 614), not this follow-up's;
+every new margin under 0.01 of its bound. The matrices: no launch failed,
+no checksum wrong, no fallback; the Mac's oracle ring rows (`young=stw`)
+missed 2, 8 and 5 frames of 1200 (part 3's 6, 8 and 1) and one storm row
+under `young=stw` 1; the iPhone's ring rows 2, 6 and 2 (part 3's 0, 6 and
+7); the hog rows miss by design.
+
+### Gates by hand, after the last code commit
+
+On 19a6e7e (code 2348ce6, committed at 08:39:04), one after another from
+09:18:29 (`gates/summary.txt`): `arc-check` rc 0, `native-golden` rc 0,
+`native-kernel-test` rc 0, `native-cc` rc 0, `native-late` rc 0 (09:29:02;
+`st-replace ok 1w: checksum 29610 as interpreted, units 9, unbound by
+death 180, retired 6 (6 with a worker in native code), ranges reused 6`,
+and at 8 workers `retired 6 (4 with a worker in native code), ranges
+reused 6`, as part 3's; the kernel's tests `units retired 0`), `seeded`
+rc 0 (seven old and four of part 3's variants at their gate seeds, the
+new variant 0 of 20 unbroken), `model-check` rc 0 (12 tests in 2 suites),
+`ios-check` rc 0, `apps` rc 0, the Linux gate's `build golden vm-tests`
+rc 0 (`kernels=22 lowered=10`; `tests=566 ... failed_tests=0`). The new
+and changed suites under ThreadSanitizer beside twelve busy loops
+(`gates/tsan-load-new.txt`, 10:05:52): `rc=0 s=43 loops_alive_at_end=12/12
+tsan_reports=0`, 29 tests. No gate script changed, so `check-tier-test`
+was not owed.
+
+### Not met, not verified, found
+
+- **VT_INVOKE is neither shown nor refuted** (item 2 above): the method a
+  primitive was invoked for is used after the primitive, which can stop,
+  with no root; the interpreter has the same exposure; the fix is a
+  decision.
+- **The tier's two failures** are not this follow-up's by their counts
+  (above); the tier was not run again.
+- **`nativeReuseOneReading` is not found under seeds** in 200 (the forcing
+  test holds it).
+- **Item 3's cause is a reading**: the failure did not come in six runs
+  before the change, and no forcing condition was built.
+- **Item 4 is shown with a stress flag**, not with a heap filled by a
+  program: the flag runs the same `collect(extraRoots:)` call a full
+  heap's fallback runs.
+- The model was not changed (item 1's second unit is not a small change).
+- Found: the verifier's marker check was wrong under retirement (fixed,
+  item 1); `kajo serve` ignores SIGTERM only after it serves (above); the
+  random programs' "a seed scavenged" rests on ten small seeds under the
+  sanitizer (above).
+
+### Open questions (each with a recommendation; the owner's)
+
+1. Does a module hold a primitive's method where the stop's roots are
+   gathered and a forwarding stop rewrites, for the primitive's length
+   (VT_INVOKE and the interpreter's `primitiveSend` alike)? Recommended:
+   yes, with the install primitive's roots (item 4) in the same module,
+   since both are "what a stop inside a primitive does not see"; its
+   first part builds the forcing test for each.
+2. Does `kajo serve` ignore SIGTERM and SIGINT before it prints its
+   address? Recommended: yes, a small follow-up with the forcing test (a
+   signal sent at the token line).
