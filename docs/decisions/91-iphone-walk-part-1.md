@@ -159,3 +159,15 @@ same evening, while the build agent of parts 2 and 3 ran.
    kernel's tests? "yeah, measure and fix". The next module measures
    where the shipped configuration loses time on real Smalltalk code and
    fixes what the measurement names, before compiling in the process.
+
+## Corrected 2026-12-10
+
+"4.7 percent faster than interpreted" (the product's configuration on
+the kernel's tests) and "15.8 percent" (every method) were ratios of
+whole runs, and three tests of the run sleep 2 s each by design, in
+every arm. Without those three the tests' own times sum to 5.27 s
+interpreted, 4.74 s in the product's configuration and 3.41 s with every
+method: 10 percent and 35 percent faster. The instruction ratios (1.057
+and 0.941 there) did not hold the sleeps. The main session's look on
+0f10eb2, `~/kajo-scratch/product-config/look/`; the brief
+`docs/modules/product-config.md` starts from it.
