@@ -970,7 +970,12 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     if edge {
         let taken = randomScavengesNative.take(config)
         print("random-exhausted edge config=\(config) native=true seeds=\(ran) count=\(n) bound=\(bound) tally=\(taken)")
-        printMargin("random.exhaustedEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
+        // A margin only where the edge can run past the count (the
+        // sanitizer's ten): with the plain build's hundred the bound is the
+        // count and the line would read 100 of 100.
+        if bound > n {
+            printMargin("random.exhaustedEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
+        }
         #expect(taken > 0)
     }
     let c = randomNative.take(config)
