@@ -16,6 +16,12 @@ import Testing
 // so a worker that reads the entry runs the decoy (66) where the handler
 // answers 7. The interpreter's send and VT_SEND_SLOW (`nativeSendSlow`, a
 // native send whose lookup found nothing) both reach `doesNotUnderstand`.
+//
+// On dd2f029 (the hook alone added) the interpreter's run read `freed=true
+// answer=@1` with a nursery verifier failure ("root @412 names a freed
+// entry") 3 of 3; the native run `freed=false answer=7` 3 of 3, because a
+// module bound at start keeps its methods as roots. The fix holds the
+// handler in the worker's word `primitiveMethod` across the allocations.
 
 private let dnuHandlerSrc = """
 method UndefinedObject doesNotUnderstand: temps=0
@@ -75,8 +81,11 @@ struct DNUHandlerResult {
 /// allocations, the handler replaced and a collection run, then the decoy
 /// copied until a copy lands in the freed entry (when it was freed), then
 /// the worker released.
-func dnuHandlerRound(native: Bool) throws -> DNUHandlerResult {
-    let rt = try Runtime(dnuHandlerSrc, background: 1, configure: { c in c.sliceNs = 1_000_000_000 }, native: native)
+func dnuHandlerRound(native: Bool, configure: (inout VMConfig) -> Void = { _ in }) throws -> DNUHandlerResult {
+    let rt = try Runtime(dnuHandlerSrc, background: 1, configure: { c in
+        c.sliceNs = 1_000_000_000
+        configure(&c)
+    }, native: native)
     var r = DNUHandlerResult()
     r.engine = native ? "native" : "interpreter"
     let handler = rt.method("doesNotUnderstand:")
@@ -120,14 +129,25 @@ func dnuHandlerRound(native: Bool) throws -> DNUHandlerResult {
 
 @Suite(.serialized)
 struct DNUHandlerTests {
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_DNU_HANDLER_BY_HAND"] != nil))
+    @Test
     func aDoesNotUnderstandHandlerIsHeldAcrossItsAllocationsInTheInterpreter() throws {
         try check(dnuHandlerRound(native: false))
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_DNU_HANDLER_BY_HAND"] != nil))
+    @Test
     func aDoesNotUnderstandHandlerIsHeldAcrossItsAllocationsNatively() throws {
         try check(dnuHandlerRound(native: true))
+    }
+
+    /// The broken variant (`primitiveMethodNotARoot`: the worker's word
+    /// left out of the stop's roots), by hand: the handler is freed while
+    /// the worker holds it, and the run's verifier failure fails the
+    /// runtime's own check at its stop.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_DNU_HANDLER_BROKEN"] != nil))
+    func theBrokenVariantFreesTheHandlerByHand() throws {
+        let r = try dnuHandlerRound(native: false) { c in c.nativeTestSwitches.primitiveMethodNotARoot = true }
+        print(r.line)
+        #expect(r.freed, "the broken variant kept the handler: \(r.line)")
     }
 
     private func check(_ r: DNUHandlerResult) throws {

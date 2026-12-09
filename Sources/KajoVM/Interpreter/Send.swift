@@ -450,23 +450,37 @@ func doesNotUnderstand(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Unsa
     let handler = unsafe lookupMiss(s, cls, s.pointee.doesNotUnderstand.raw)
     if handler == 0 { return unsafe failAt(s, pc, sp, fp, hdr, length, .doesNotUnderstand, sel, rcv) }
     unsafe save(s, pc, sp, fp, hdr)
+    // The iPhone's speed on `walk`, part 2, step 0 (docs/modules/
+    // iphone-walk.md): the two allocations below can stall, park for a stop
+    // or stop the world, and nothing else holds the handler meanwhile but
+    // its class's method dictionary; the worker's word that holds a
+    // primitive's method (a root of every stop, rewritten by a forwarding
+    // stop) holds it too, and it is read back after. No primitive runs
+    // here, so the word is free.
+    let w = unsafe workerOf(s)
+    unsafe w.pointee.primitiveMethod = handler
     // A test's hook before the Message's allocations (nil but in that test).
-    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe dnuHandlerHookAt(hook, handler) }
+    if let hook = unsafe w.pointee.nativeTier.wrapperHook { unsafe dnuHandlerHookAt(hook, handler) }
     let args = m.allocate(WellKnown.array, slots: argc)
-    if args == .none { return unsafe failedAllocation(s, sel, rcv, length) }
+    if args == .none {
+        unsafe w.pointee.primitiveMethod = 0
+        return unsafe failedAllocation(s, sel, rcv, length)
+    }
     let base = unsafe s.pointee.stackBase
     let top = unsafe s.pointee.regs.sp
     // Fresh objects with no safepoint since: young holders (or old with
     // nothing young). The barrier is kept: it costs one test each.
     for i in 0..<argc { unsafe m.store(args, i, Oop(raw: base[top - argc + 1 + i]), .messageArgument) }
     let message = m.allocate(WellKnown.message, slots: MessageLayout.size, keeping: args)
+    let held = unsafe w.pointee.primitiveMethod
+    unsafe w.pointee.primitiveMethod = 0
     if message == .none { return unsafe failedAllocation(s, sel, rcv, length) }
     m.store(message, MessageLayout.selector, Oop(raw: sel), .messageSelector)
     m.store(message, MessageLayout.arguments, args, .messageArguments)
     unsafe base[top - argc + 1] = message.raw
     unsafe s.pointee.regs.sp = top - argc + 1
     let r = unsafe restore(s)
-    return unsafe invoke(s, s.pointee.om, r, handler, 1, length)
+    return unsafe invoke(s, s.pointee.om, r, held, 1, length)
 }
 
 /// The test's hook in `doesNotUnderstand` before the allocations (out of
