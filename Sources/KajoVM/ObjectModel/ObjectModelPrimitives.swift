@@ -279,14 +279,19 @@ private func primInstallMethod(_ m: Machine, _ c: PrimitiveCall, remove: Bool) -
               verifyHeapMethod(om, c.arg1, classIndex: ci, nilObject: m.nilObject) == nil else { return .none }
     }
     var ok = false
-    let work = {
-        ok = installInDictionary(m, c.receiver, c.arg0, remove ? nil : c.arg1)
-    }
+    let keeping = [c.receiver, c.arg0, c.arg1].filter { $0 != .none }
+    // What a stop inside a primitive does not see (docs/modules/
+    // primitive-stops.md, item 1): the dictionary's allocation may fall
+    // back to a collection inside this stop, so it gets the stop's roots
+    // (every stack, the registers, the queues, the pending roots) as the
+    // make primitive's does, or outside a VM this interpreter's.
     if let vm = unsafe workerOf(m.state).pointee.vm {
-        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: [c.receiver, c.arg0, c.arg1].filter { $0 != .none }) { _ in work() }
+        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: keeping) { stop in
+            ok = installInDictionary(m, c.receiver, c.arg0, remove ? nil : c.arg1, roots: stop.roots())
+        }
         unsafe workerOf(m.state).pointee.seenEpoch = vm.pointee.safepoint.pointee.epoch
     } else {
-        work()
+        ok = installInDictionary(m, c.receiver, c.arg0, remove ? nil : c.arg1, roots: m.rootsForPause() + keeping)
     }
     m.flushCache()
     unsafe m.state.pointee.counters.methodsInstalled &+= 1
@@ -303,8 +308,10 @@ private func lookupInDictionary(_ m: Machine, _ cls: Oop, _ sel: Oop) -> Oop? {
 }
 
 /// A new method dictionary with `sel` mapped to `method` (or removed),
-/// stored into the class. World stopped (or no VM). Old allocation.
-private func installInDictionary(_ m: Machine, _ cls: Oop, _ sel: Oop, _ method: Oop?) -> Bool {
+/// stored into the class. World stopped (or no VM). Old allocation;
+/// `roots` are the stop's (they hold the class, the selector and the
+/// method), what its fallback collection must keep.
+private func installInDictionary(_ m: Machine, _ cls: Oop, _ sel: Oop, _ method: Oop?, roots: [Oop]) -> Bool {
     let om = m.om
     let d = om.load(cls, ClassLayout.methodDict)
     var entries: [(Oop, Oop)] = []
@@ -319,7 +326,7 @@ private func installInDictionary(_ m: Machine, _ cls: Oop, _ sel: Oop, _ method:
     guard 2 * cap <= Header.maxSlots else { return false }
     let ctx = unsafe m.state.pointee.context
     guard let nd = om.allocate(ctx, classIndex: WellKnown.methodDict, slots: 2 * cap, fill: m.nilObject,
-                               extraRoots: [cls, sel] + (method.map { [$0] } ?? [])) else { return false }
+                               extraRoots: roots) else { return false }
     for (k, v) in entries {
         var i = MethodDictionary.hash(k) & (cap - 1)
         while om.load(nd, 2 * i) != m.nilObject { i = (i + 1) & (cap - 1) }

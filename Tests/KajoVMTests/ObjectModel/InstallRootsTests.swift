@@ -8,13 +8,14 @@ import Testing
 // `ObjectMemory.allocate`, whose fallback collection has only the call's
 // extra roots (the class, the selector, the method): no Process's stack and
 // no worker's registers. An object held only by a Process's stack is lost
-// when that allocation falls back. Shown, not fixed (the fix is a module of
-// its own): this test fails, and it runs only by hand
-// (KAJO_INSTALL_ROOTS_BY_HAND=1). The make primitive (143) is not exposed:
-// its heap passes the stop's roots (`stop.roots()`, LiveMethods.swift).
-// The fallback is forced by the object memory's stress flag
-// `collectAtEveryAllocation`, which runs the same `collect(extraRoots:)` a
-// full heap runs.
+// when that allocation falls back. Shown there; fixed in docs/modules/
+// primitive-stops.md, item 1 (the allocation gets the stop's roots, as the
+// make primitive's heap does with `stop.roots()`, LiveMethods.swift). On
+// 4499e31 both cases read answer=@1 with the holder's Process stopped on
+// `primitiveFailed #at: (receiver MethodDictionary)`: the Array's entry had
+// gone to the new dictionary. The fallback is forced by the object
+// memory's stress flag `collectAtEveryAllocation`, which runs the same
+// `collect(extraRoots:)` a full heap runs.
 
 private let installRootsSrc = """
 method Class addSelector:withMethod: temps=0 prim=97
@@ -81,7 +82,7 @@ end
 // primitive-stops.md, item 1): the same for primitive 98, a removal (the
 // holder's own selector removed while the holder runs; its frame keeps the
 // method).
-@Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_INSTALL_ROOTS_BY_HAND"] != nil), arguments: [97, 98])
+@Test(arguments: [97, 98])
 func anObjectHeldOnlyByAStackSurvivesAnInstallWhoseAllocationCollects(_ prim: Int) throws {
     let rt = try Runtime(installRootsSrc, background: 2, stress: .collectAtEveryAllocation, native: false)
     let holder = rt.method("holder")
