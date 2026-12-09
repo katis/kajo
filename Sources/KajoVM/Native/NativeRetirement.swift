@@ -271,6 +271,13 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         }
         let range = unsafe b.pointee.units[u].range
         let next = unsafe b.pointee.units[u].next
+        // The range changes hands inside participation, so that no stop (and
+        // no verifier) sees it half written: the next generation's entries,
+        // its state, the retired unit's state (the Linux gate's random
+        // programs read a range half reused as neither the trap's nor a
+        // registered unit's).
+        let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
+        unsafe enterVM(vm, pw)
         if next >= 0 {
             unsafe writeUnitEntries(b.pointee.units + next, b.pointee.resume)
             unsafe b.pointee.lives[next].state.store(NativeUnitState.registered, ordering: .releasing)
@@ -284,6 +291,7 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
             unsafe vm.count(.nativeRangesReleased)
         }
         unsafe b.pointee.lives[u].state.store(NativeUnitState.released, ordering: .releasing)
+        unsafe leaveVM(vm, pw)
         if let waiting = unsafe own.pointee.deferred.removeValue(forKey: range) { unsafe own.pointee.ready += waiting }
     }
     unsafe b.pointee.codeEpochWanted.pointee.store(wanted, ordering: .relaxed)

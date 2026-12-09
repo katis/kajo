@@ -359,8 +359,11 @@ private func resolve(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
         // A request made at run time waits for the range's next generation
         // (code compiled later goes into a later unit, as the next module's
         // compiler would make a new one), unless a later generation took the
-        // range since it waited.
-        if rq.atRunTime && next >= 0 && (rq.waitedPast < 0 || rq.waitedPast == h) { return .later(r, h) }
+        // range since it waited, or the holder has no live group (a unit
+        // retires only when a stop empties its last line, so an empty one
+        // would keep its range, and every request waiting for it, for good).
+        let live = unsafe b.pointee.lives[h].groups.load(ordering: .relaxed)
+        if rq.atRunTime && next >= 0 && live > 0 && (rq.waitedPast < 0 || rq.waitedPast == h) { return .later(r, h) }
     case NativeUnitState.unregistered:
         // The broken order `publishLineBeforeUnit` only.
         break

@@ -205,7 +205,7 @@ extension Runtime {
 
     /// The part 3 counters on one line.
     var retireLine: String {
-        "unboundForward=\(counter(.nativeUnboundForward)) unboundDeath=\(counter(.nativeUnboundDeath)) retired=\(counter(.nativeUnitsRetired)) retiredWhileInNative=\(counter(.nativeRetiredWhileInNative)) reused=\(counter(.nativeRangesReused)) released=\(counter(.nativeRangesReleased)) epochWaits=\(counter(.nativeCodeEpochWaits)) atRunTime=\(counter(.nativeRequestsAtRunTime)) deferred=\(counter(.nativeRequestsDeferred)) published=\(counter(.nativeGroupsPublished)) states=\(vm.nativeUnitStates) groups=\(vm.nativeUnitGroups) failures=\(nativeVerifierFailures)"
+        "unboundForward=\(counter(.nativeUnboundForward)) unboundDeath=\(counter(.nativeUnboundDeath)) retired=\(counter(.nativeUnitsRetired)) retiredWhileInNative=\(counter(.nativeRetiredWhileInNative)) reused=\(counter(.nativeRangesReused)) released=\(counter(.nativeRangesReleased)) epochWaits=\(counter(.nativeCodeEpochWaits)) atRunTime=\(counter(.nativeRequestsAtRunTime)) deferred=\(counter(.nativeRequestsDeferred)) dropped=\(counter(.nativeRequestsDropped)) noUnit=\(counter(.nativeRequestsNoUnit)) alreadyBound=\(counter(.nativeRequestsAlreadyBound)) published=\(counter(.nativeGroupsPublished)) states=\(vm.nativeUnitStates) groups=\(vm.nativeUnitGroups) failures=\(nativeVerifierFailures)"
     }
 }
 
