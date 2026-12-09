@@ -894,6 +894,27 @@ differs), after that commit (`part2/gates/`):
   (`gates/tsan-new/summary.txt`): `rc=0 loops_alive=12/12 reports=0`, the
   native random programs (23 configurations) among them.
 
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/iphone-walk/part2/check just check` on
+edb56fd, whose code is the final code commit 36da6c1's
+(`part2/check/gates.log`): `check-tier done core failed=0 8934s` (decision
+90's tier 8958 s), 21 gates rc 0, `leftover=0`. Against that tier:
+`swift-test-load` 569 s (538), `tsan-load` 2847 s (2959), `test-release`
+207 s (222), `soak` 326 s (272), `linux` 988 s of 3600 (967), `native-golden`
+178 s (180); the rest within a few seconds. Test counts: the VM shard 577
+(563: the 14 new cases cost `swift-test-load` about 30 s), the compiler shard
+183, tools 39; 0 sanitizer reports in `tsan-load`; the four fuzzers
+`build=ok` (runs: kasm 2 065 598, snapshot 3 209 415, syntax 791 940,
+protocol 1 851 856). The margins table (`check/margins.md`) has no THIN or
+PAST row. The tier's A/B (`check/ab/table.md`) by rule 1b: no row costs
+(instructions at most 1.002); `arith`, `ivars` and `st-ivars` at 1 worker
+0.988, 0.990 and 0.989; `alloc` at 8 workers 0.997. The matrices
+(`check/matrix-mac.txt`, `check/matrix-iphone.txt`): 0 fallbacks; the oracle
+ring rows (`young=stw`) missed 7, 6 and 7 frames of 1200 on the Mac and 4,
+1 and 6 on the iPhone (decision 90's: 5, 4, 6 and 3, 4, 1); the hog rows
+miss by design.
+
 ### Step 3: not built
 
 See "Not met". E's walk row fails S3. A sound form exists and was bounded:
