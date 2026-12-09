@@ -334,9 +334,16 @@ func gatherRoots(_ vm: UnsafeMutablePointer<VMState>, _ keeping: [Oop]) -> [Oop]
     // The result register, live between a bottom return and the
     // termination that consumes it (and never at a stop, unless the rule
     // that clears it is broken).
+    // What a stop inside a primitive does not see (docs/modules/
+    // primitive-stops.md, item 2): the method whose primitive a worker runs
+    // has no frame yet; its word holds it (the test switch
+    // `primitiveMethodNotARoot` leaves it out: the broken variant).
+    let heldIsRoot = unsafe !vm.pointee.config.nativeTestSwitches.primitiveMethodNotARoot
     for k in unsafe 0..<vm.pointee.workerCount {
         let v = unsafe vm.worker(k).pointee.interp.regs.result
         if v != .none { roots.append(v) }
+        let p = unsafe vm.worker(k).pointee.primitiveMethod
+        if p != 0 && heldIsRoot { roots.append(Oop(raw: p)) }
     }
     unsafe vm.pointee.pendingLock.lock()
     for i in unsafe 0..<vm.pointee.pending.pointee.highWater {

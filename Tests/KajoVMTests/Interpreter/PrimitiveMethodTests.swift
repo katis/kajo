@@ -17,6 +17,13 @@ import Testing
 // decoy (66) where the method's own bytecodes answer 7. The interpreter's
 // send and VT_INVOKE (`nativeInvoke`) both reach `primitiveSend`; the
 // native run names the wrapper the method came back through.
+//
+// On 4499e31 with the hook alone added (part 1), the interpreter's run
+// printed `freed=true landed=false tries=300` 3 of 3 and then trapped in
+// the load of the freed entry (ObjectMemory.swift:206); the native run read
+// `freed=false invokeAfter=true answer=7` 3 of 3, because a module bound
+// at start keeps its methods as roots. The fix holds the method in the
+// worker's word `primitiveMethod` for the primitive's length.
 
 private let primitiveMethodSrc = """
 method UndefinedObject failing temps=0 prim=3
@@ -129,7 +136,7 @@ func primitiveMethodRound(native: Bool, configure: (inout VMConfig) -> Void = { 
     return r
 }
 
-@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["KAJO_PRIMITIVE_METHOD_BY_HAND"] != nil))
+@Suite(.serialized)
 struct PrimitiveMethodTests {
     @Test func aFailedPrimitivesMethodIsHeldInTheInterpretersSend() throws {
         try check(primitiveMethodRound(native: false), native: false)
@@ -137,6 +144,19 @@ struct PrimitiveMethodTests {
 
     @Test func aFailedPrimitivesMethodIsHeldInVTInvoke() throws {
         try check(primitiveMethodRound(native: true), native: true)
+    }
+
+    /// The broken variant (`primitiveMethodNotARoot`: the worker's word
+    /// left out of the stop's roots), by hand: the method is freed while
+    /// the worker holds it (`freed=true` in the line said before the
+    /// release) and the worker's read of the freed entry traps
+    /// (`ObjectMemory.swift:206`, the load's assertion, in a debug build),
+    /// which ends the test process: it cannot live in the suite.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_PRIMITIVE_METHOD_BROKEN"] != nil))
+    func theBrokenVariantFreesTheMethodByHand() throws {
+        let r = try primitiveMethodRound(native: false) { c in c.nativeTestSwitches.primitiveMethodNotARoot = true }
+        print(r.line)
+        #expect(r.freed, "the broken variant kept the method: \(r.line)")
     }
 
     private func check(_ r: PrimitiveMethodResult, native: Bool) throws {

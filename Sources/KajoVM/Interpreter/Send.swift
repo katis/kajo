@@ -346,8 +346,26 @@ func primitiveSend(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMu
                                     arg0: argc > 0 ? Oop(raw: (sp - argc + 1).pointee) : .none,
                                     arg1: argc > 1 ? Oop(raw: (sp - argc + 2).pointee) : .none)
     unsafe s.pointee.readOnlyFailure = .none
+    // What a stop inside a primitive does not see (docs/modules/
+    // primitive-stops.md, item 2): no frame of the method exists while its
+    // primitive runs, and a primitive can stop, park or stall before it
+    // fails, so the worker's own word holds the method for the primitive's
+    // length (a root of every stop, rewritten by a forwarding stop) and
+    // the method is read back from it after.
+    let w = unsafe workerOf(s)
+    unsafe w.pointee.primitiveMethod = method
     let result = primitive(prim, m, call)
-    if unsafe s.pointee.exit == .suspended { return unsafe leavingWithoutStack(s) }
+    if unsafe s.pointee.exit == .suspended {
+        unsafe w.pointee.primitiveMethod = 0
+        return unsafe leavingWithoutStack(s)
+    }
+    // A test's hook at the end of a failed primitive, the method still held
+    // (nil but in that test).
+    if result == .none, let hook = unsafe w.pointee.nativeTier.wrapperHook {
+        unsafe primitiveFailedHookAt(hook, w.pointee.primitiveMethod)
+    }
+    let held = unsafe w.pointee.primitiveMethod
+    unsafe w.pointee.primitiveMethod = 0
     if _slowPath(unsafe s.pointee.readOnlyFailure != .none) && result == .none && !m.failed {
         // Module 8: a store primitive refused a read-only object; send
         // modificationForbiddenAt:value: in place of its answer.
@@ -363,31 +381,27 @@ func primitiveSend(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMu
     let om = m.om
     if m.failed {  // outOfMemory inside the primitive
         if unsafe s.pointee.error.selector == .none {
-            unsafe s.pointee.error.selector = om.load(Oop(raw: method), MethodLayout.selector)
+            unsafe s.pointee.error.selector = om.load(Oop(raw: held), MethodLayout.selector)
             unsafe s.pointee.error.receiverClass = m.classIndex(of: call.receiver)
         }
         unsafe s.pointee.regs.pc &-= length
         return unsafe restoreLeaving(s)
     }
     unsafe s.pointee.counters.primitiveFailures &+= 1
-    // What a stop inside a primitive does not see (docs/modules/
-    // primitive-stops.md, item 2): a test's hook between the failed
-    // primitive and the method's use (nil but in that test).
-    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe primitiveFailedHookAt(hook, method) }
     let r = unsafe restore(s)
-    if om.count(of: om.load(Oop(raw: method), MethodLayout.bytecodes)) == 0 {
+    if om.count(of: om.load(Oop(raw: held), MethodLayout.bytecodes)) == 0 {
         unsafe s.pointee.regs.pc &-= length
-        m.fail(.primitiveFailed, selector: om.load(Oop(raw: method), MethodLayout.selector),
+        m.fail(.primitiveFailed, selector: om.load(Oop(raw: held), MethodLayout.selector),
                receiverClass: m.classIndex(of: call.receiver), primitive: prim)
         return unsafe leaving(s, r)
     }
-    return unsafe activate(s, om, r, method, argc, length)
+    return unsafe activate(s, om, r, held, argc, length)
 }
 
 /// What a stop inside a primitive does not see (item 2): the test's hook
-/// after a failed primitive, before the method is read (out of line: the
-/// tests only). The registers were saved before the primitive, so the hook
-/// may park the worker for a stop as a poll would.
+/// at the end of a failed primitive, before the method is read back (out of
+/// line: the tests only). The registers were saved before the primitive, so
+/// the hook may park the worker for a stop as a primitive would.
 @inline(never)
 func primitiveFailedHookAt(_ hook: UnsafeMutablePointer<NativeWrapperHook>, _ method: UInt64) {
     if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, primitiveFailedHookKind, method) }

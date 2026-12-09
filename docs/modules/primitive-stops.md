@@ -441,3 +441,41 @@ start; nothing else of the product changed.
   loops 12 of 12) read the same edge: 14 seeds of 100 seed runs counted
   one, and one run (`exhaustedReserveOffload`, run 5) read 0, which the
   assertion, had it been there, would have failed.
+
+### Part 2: the fixes
+
+- **Item 1** (e0ce53b). `primInstallMethod` passes `stop.roots()` to
+  `installInDictionary`, whose dictionary allocation gives them to its
+  fallback (outside a VM, `rootsForPause()` and the class, selector and
+  method, as `inStop` does). The test for 97 and 98 runs in every test
+  gate; on the head both read `answer=42 error=nil verifierFailures=0`
+  (`runs/part2/items12-head.txt`). The table named no other site to fix.
+- **Item 3** (213c6bb). `serveTarget` sets SIGINT and SIGTERM to be
+  ignored and makes their sources before the address and token lines.
+  The hold `KAJO_SERVE_HOLD_MS` (one environment read at serve start,
+  nothing per request; off unless set) now sits after the token line,
+  inside `withExtendedLifetime(sources)`, so a signal during it finds the
+  sources alive. The forcing test (hold 3 s, 30 s under the sanitizer, in
+  every test gate) on the head, 3 of 3 for each signal
+  (`runs/part2/serve-hold-head-{1,2,3}.txt`, hold 10 s there): `status=0
+  reason=exit ms=10002 to 10007 socket_left=false`.
+- **Item 4** (799aa34). See below for the runs.
+- **Item 2.** The worker's word `Worker.primitiveMethod` (last in the
+  worker, so no offset the interpreter or a native module reads moves)
+  holds the method for the primitive's length: `primitiveSend` stores it
+  before `primitive(prim, m, call)`, reads it back after (the test's hook
+  now runs between the two), and clears it (also on the suspended path).
+  `gatherRoots` adds each worker's word to every stop's roots, and
+  `forwardPendingRoots`, which both forwarding stops call after
+  `becomeForward`, rewrites it. `activationPrimitive` is unchanged
+  (refuted by reading, table above). The broken variant is
+  `NativeTierTestSwitches.primitiveMethodNotARoot` (the word left out of
+  `gatherRoots`; behind `NativeTierConfig`'s one reference, so no offset
+  of `VMConfig` moves), run by hand because the worker's read of the
+  freed entry traps: `KAJO_PRIMITIVE_METHOD_BROKEN=1`
+  `theBrokenVariantFreesTheMethodByHand` read `freed=true landed=false
+  tries=300` and then `KajoVM/ObjectMemory.swift:206: Assertion failed`
+  (`runs/part2/broken-variant.txt`). On the head the forcing test reads,
+  interpreter: `engine=interpreter fired=true freed=false parks=3
+  answer=7`; VT_INVOKE: `engine=native fired=true freed=false parks=3
+  invokeAfter=true answer=7`. The A/B under the rule follows.

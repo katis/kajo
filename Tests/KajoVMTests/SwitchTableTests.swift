@@ -61,6 +61,8 @@ let switchTable: [String: SwitchRow] = [
     "VMTestSwitches.publishWithoutRecheck": .test("LateBindingTests.swift", "forwardBeforePublication"),
     "VMTestSwitches.publishOutsideParticipation": .test("LateBindingTests.swift", "forwardAtCompare"),
     "VMTestSwitches.publishLineBeforeUnit": .test("LateBindingTests.swift", "unitAfterLine"),
+    "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
+        "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),
     "NativeTierTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),
     "NativeTierTestSwitches.nativeReuseWithoutCodeEpoch": .test("RetirementTests.swift", "retireInside"),
     "NativeTierTestSwitches.nativeReuseOnStopEpoch": .test("RetirementTests.swift", "retireInside"),

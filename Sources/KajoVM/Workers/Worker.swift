@@ -80,6 +80,14 @@ enum LeaveReason: UInt8, Sendable {
     /// returns that crossed units (Native/NativeState.swift). Last, so no
     /// offset the interpreter or a native module reads moves.
     var nativeTier = unsafe NativeTierWorker()
+    /// What a stop inside a primitive does not see (docs/modules/
+    /// primitive-stops.md, item 2): the method whose primitive this worker
+    /// runs in `primitiveSend` (the interpreter's send and VT_INVOKE), 0
+    /// otherwise. No frame of it exists meanwhile, so it is a root of every
+    /// stop (`gatherRoots`) and a forwarding stop rewrites it
+    /// (`forwardPendingRoots`). Last, so no offset the interpreter or a
+    /// native module reads moves.
+    var primitiveMethod: UInt64 = 0
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

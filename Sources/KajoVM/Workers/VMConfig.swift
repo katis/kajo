@@ -330,6 +330,14 @@ struct VMTestSwitches: Sendable {
 /// to hold (a method then marked was unbound as dead: the check at the
 /// commit).
 struct NativeTierTestSwitches: Sendable {
+    /// What a stop inside a primitive does not see (docs/modules/
+    /// primitive-stops.md, item 2): the worker's held primitive method left
+    /// out of the stop's roots (`gatherRoots`), as before the word existed:
+    /// a method replaced while its primitive runs is freed by a collection
+    /// and the worker reads a freed or reused entry (the forcing test's
+    /// assertion). Here, behind `NativeTierConfig`'s one reference, so that
+    /// no offset of `VMConfig` moves.
+    var primitiveMethodNotARoot = false
     var nativeDeathKeepsLine = false
     var nativeReuseWithoutCodeEpoch = false
     var nativeReuseOnStopEpoch = false

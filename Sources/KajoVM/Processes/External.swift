@@ -326,6 +326,16 @@ func forwardPendingRoots(_ vm: VMPointer, from: [Oop], to: [Oop]) -> Int {
         }
     }
     unsafe vm.pointee.pendingLock.unlock()
+    // What a stop inside a primitive does not see (docs/modules/
+    // primitive-stops.md, item 2): a worker's held primitive method follows
+    // the forward too (the worker is parked in this stop; it reads the word
+    // back after its primitive).
+    for k in unsafe 0..<vm.pointee.workerCount {
+        if let t = unsafe map[vm.worker(k).pointee.primitiveMethod] {
+            unsafe vm.worker(k).pointee.primitiveMethod = t
+            n += 1
+        }
+    }
     return n
 }
 
