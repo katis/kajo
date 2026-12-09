@@ -611,7 +611,7 @@ func verifyNativeAtStop(_ vm: VMPointer) {
         let base = unsafe b.pointee.units[u].base, count = unsafe b.pointee.units[u].count
         for k in 0..<count {
             let e = unsafe b.pointee.resume + (base + k) * ResumeOffset.stride
-            if unsafe e.load(fromByteOffset: ResumeOffset.fn, as: UInt.self) != UInt(bitPattern: nativeRetiredTrapAddress()) {
+            if unsafe e.load(fromByteOffset: ResumeOffset.fn, as: UInt.self) != UInt(bitPattern: b.pointee.trap) {
                 problems.append("the range of retired unit \(u) holds a resume entry that is not the trap (index \(base + k))")
                 break
             }

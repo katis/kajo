@@ -183,6 +183,10 @@ public struct NativeBindReport: Sendable, Equatable {
     let codeEpochWords: UnsafeMutablePointer<UnsafeMutablePointer<VMWord<UInt64>>>
     let codeEpochCount: Int
     let queue: UnsafeMutablePointer<NativeRequestQueue>
+    /// The trap's address, taken once at the bind: on Linux two conversions
+    /// of the function to a C pointer gave two addresses (the Linux gate's
+    /// random programs read a retired range as not the trap's).
+    let trap: UnsafeRawPointer
     let requestLock: PlatformMutex
     let requestCond: PlatformCondition
 }
@@ -385,7 +389,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
                                  resume: resume, resumeBytes: resumeBytes, enter: enter, vt: vt, report: report, roots: roots,
                                  shared: shared, bound: bound, publisher: publisher, generation0: generation0, lives: lives,
                                  codeEpochNow: codeEpochNow, codeEpochWanted: codeEpochWanted, codeEpochWords: words,
-                                 codeEpochCount: count, queue: queue, requestLock: makeMutex(), requestCond: makeCond()), report)
+                                 codeEpochCount: count, queue: queue, trap: nativeRetiredTrapAddress(),
+                                 requestLock: makeMutex(), requestCond: makeCond()), report)
 }
 
 /// A worker runs the binding's native code from now on.

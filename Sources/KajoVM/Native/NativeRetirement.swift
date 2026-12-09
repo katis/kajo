@@ -112,7 +112,7 @@ func retireUnit(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ u: 
     unsafe b.pointee.lives[u].retiredStop.store(vm.pointee.safepoint.pointee.epoch, ordering: .relaxed)
     unsafe b.pointee.codeEpochNow.pointee.store(e &+ 1, ordering: .releasing)
     // The trap over the range: an entry into it is a named failure.
-    let trap = unsafe nativeRetiredTrapAddress()
+    let trap = unsafe b.pointee.trap
     let base = unsafe b.pointee.units[u].base, count = unsafe b.pointee.units[u].count
     for k in 0..<count {
         let entry = unsafe b.pointee.resume + (base + k) * ResumeOffset.stride
