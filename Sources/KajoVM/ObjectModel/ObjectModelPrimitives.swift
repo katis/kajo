@@ -327,7 +327,67 @@ private func installInDictionary(_ m: Machine, _ cls: Oop, _ sel: Oop, _ method:
         om.store(nd, 2 * i + 1, v)
     }
     m.store(cls, ClassLayout.methodDict, nd, .installMethod)
+    // The native tier's core, part 3: with late binding, a method whose
+    // content a unit has is requested (Native/NativeRetirement.swift).
+    if let method, let vm = unsafe workerOf(m.state).pointee.vm, unsafe vm.pointee.native != nil {
+        unsafe nativeRequestAtInstall(vm, method)
+    }
     return true
+}
+
+/// The native tier's core, part 3 (`VM.replaceMethods`, tests only): a copy
+/// of method `old` (its bytecodes' bytes in a new ByteArray, every other
+/// slot the same, the literal frame shared), read-only and pinned for good
+/// as the make primitive leaves a method, installed in its class under its
+/// selector as the install primitive does. World stopped; `w` the stopper.
+/// Answers the copy, or `.none` (a block method, no room, no class).
+func replaceMethodInStop(_ vm: VMPointer, _ w: WorkerPointer, _ old: Oop) -> Oop {
+    let m = unsafe Machine(state: w.pointer(to: \Worker.interp)!)
+    let om = m.om
+    guard old.isObject, om.isUsedReference(old), om.classIndex(of: old) == WellKnown.method,
+          methodFlags(om, old.raw) & MethodFlags.block == 0 else { return .none }
+    let cls = om.load(old, MethodLayout.methodClass), sel = om.load(old, MethodLayout.selector)
+    guard cls.isObject, sel.isObject else { return .none }
+    let ctx = unsafe m.state.pointee.context
+    let bc = om.load(old, MethodLayout.bytecodes)
+    let bytes = om.bytes(of: bc)
+    // No allocation that falls back to a collection: inside this stop its
+    // roots would be only the ones named here (a heap with no room skips
+    // the replacement).
+    let nm = om.tryAllocateAny(ctx, classIndex: WellKnown.method, count: MethodLayout.size, isBytes: false, fill: m.nilObject)
+    guard nm != .none else { return .none }
+    let nb = om.tryAllocateAny(ctx, classIndex: om.classIndex(of: bc), count: bytes.count, isBytes: true, fill: Oop(raw: 0))
+    guard nb != .none else { return .none }
+    for (i, x) in bytes.enumerated() { om.storeByte(nb, i, x) }
+    om.pinForGood(nb)
+    om.setReadOnly(nb, true)
+    for i in 0..<MethodLayout.size { om.store(nm, i, i == MethodLayout.bytecodes ? nb : om.load(old, i)) }
+    om.pinForGood(nm)
+    om.setReadOnly(nm, true)
+    // The install primitive's dictionary (`installInDictionary`), with the
+    // same no-fallback allocation.
+    let d = om.load(cls, ClassLayout.methodDict)
+    var entries: [(Oop, Oop)] = []
+    if d != m.nilObject {
+        for i in 0..<(Int(om.count(of: d)) / 2) {
+            let k = om.load(d, 2 * i)
+            if k != m.nilObject && k != sel { entries.append((k, om.load(d, 2 * i + 1))) }
+        }
+    }
+    entries.append((sel, nm))
+    let cap = MethodDictionary.capacity(for: entries.count)
+    guard 2 * cap <= Header.maxSlots else { return .none }
+    let nd = om.tryAllocateAny(ctx, classIndex: WellKnown.methodDict, count: 2 * cap, isBytes: false, fill: m.nilObject)
+    guard nd != .none else { return .none }
+    for (k, v) in entries {
+        var i = MethodDictionary.hash(k) & (cap - 1)
+        while om.load(nd, 2 * i) != m.nilObject { i = (i + 1) & (cap - 1) }
+        om.store(nd, 2 * i, k)
+        om.store(nd, 2 * i + 1, v)
+    }
+    m.store(cls, ClassLayout.methodDict, nd, .installMethod)
+    unsafe nativeRequestAtInstall(vm, nm)
+    return nm
 }
 
 /// The bytecode verifier and the method-shape rules on a Method in the

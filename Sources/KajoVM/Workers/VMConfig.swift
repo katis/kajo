@@ -310,6 +310,20 @@ struct VMTestSwitches: Sendable {
     var publishWithoutRecheck = false
     var publishOutsideParticipation = false
     var publishLineBeforeUnit = false
+    /// The native tier's core, part 3 (docs/modules/native-tier-core.md):
+    /// unbinding and retirement's broken variants. A bound method kept
+    /// bound after its death (its line survives the method and names a
+    /// freed or reused entry: the verifier). A retired range given out with
+    /// no code epoch, and given out on module 6's rule that every pause
+    /// frees (a worker parked twice inside one wrapper call returns into a
+    /// range given out: the verifier's reuse check). The bound methods'
+    /// death decided at the start of the final mark's stop, before its
+    /// bound is known to hold (a method then marked was unbound as dead:
+    /// the check at the commit).
+    var nativeDeathKeepsLine = false
+    var nativeReuseWithoutCodeEpoch = false
+    var nativeReuseOnStopEpoch = false
+    var nativeDeathBeforeBound = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

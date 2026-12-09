@@ -147,6 +147,12 @@ func nativePollSend(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
         unsafe workerOf(s).pointee.native.counters.toInterpreterStepping &+= 1
         return nil
     }
+    // The native tier's core, part 3: a reuse waits for this worker's code
+    // epoch: back to the driver, which stores it and runs the send again.
+    if unsafe nativeEpochWanted(s) {
+        unsafe s.pointee.regs.pc &-= Int(len)
+        return nil
+    }
     // The frame stays as it was (a poll moves no frame): the send goes on.
     // Its registers here are the send's own (the pc after it, its operands
     // still on the stack), which no resume point has: never resolved.
@@ -164,6 +170,8 @@ func nativePollJump(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
         unsafe workerOf(s).pointee.native.counters.toInterpreterStepping &+= 1
         return nil
     }
+    // Part 3: as at a send (the registers are the jump target's).
+    if unsafe nativeEpochWanted(s) { return nil }
     _ = h0
     return unsafe nativeCont
 }
@@ -191,7 +199,18 @@ func nativeInvoke(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP
     let h0 = unsafe hdr - s.pointee.stackBase
     let r = unsafe invoke(s, s.pointee.om, regsAt(s, nCode(s, hdr) + Int(pc), sp, fp, hdr), method, Int(argcLen & 0xFF),
                           Int(argcLen >> 8))
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .invoke, method) }
     return unsafe nativeContinue(s, r, h0, pc)
+}
+
+/// Part 3: a test's hook inside a wrapper (out of line: the tests only).
+/// The registers the slow path answered are saved first, so the hook may
+/// park the worker for a stop as a poll would.
+@inline(never)
+func nativeWrapperHookAt(_ s: StatePointer, _ r: Regs, _ hook: UnsafeMutablePointer<NativeWrapperHook>, _ kind: NativeWrapperKind,
+                         _ method: UInt64) {
+    if unsafe s.pointee.exit == .running && r.pc != UnsafePointer(s.pointee.leaveCode) { unsafe save(s, r.pc, r.sp, r.fp, r.hdr) }
+    if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, kind.rawValue, method) }
 }
 
 /// A native send that found no line in the lookup cache, or a method with
@@ -222,7 +241,16 @@ func nativeSendSlow(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
 func nativeSpecial(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ special: UInt64) -> NativeAnswer {
     let s = unsafe nState(w)
     let h0 = unsafe hdr - s.pointee.stackBase
+    // Part 3: the block method of a closure receiver, for a test's hook
+    // (before the send: it pops the receiver).
+    var block: UInt64 = 0
+    if unsafe workerOf(s).pointee.nativeTier.wrapperHook != nil {
+        let om = unsafe s.pointee.om
+        let rcv = unsafe Oop(raw: (sp - Int(special & 0xFF)).pointee)
+        if rcv.isObject && om.classIndex(of: rcv) == WellKnown.blockClosure { block = om.load(rcv, ClosureLayout.method).raw }
+    }
     let r = unsafe specialSend(s, nCode(s, hdr) + Int(pc), sp, fp, hdr, Int(special))
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .special, block) }
     return unsafe nativeContinue(s, r, h0, pc)
 }
 
@@ -304,6 +332,7 @@ func nativeOverflow(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     let s = unsafe nState(w)
     let h0 = unsafe hdr - s.pointee.stackBase
     let r = unsafe stackOverflow(s, nCode(s, hdr) + Int(pc), sp, fp, hdr, method, Int(len))
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .overflow, method) }
     return unsafe nativeContinue(s, r, h0, pc)
 }
 
@@ -383,7 +412,13 @@ func drive(_ s: StatePointer, _ start: Regs) {
             let enter = unsafe unsafeBitCast(w.pointee.nativeTier.enter.unsafelyUnwrapped, to: NativeEnter.self)
             unsafe w.pointee.native.counters.entries &+= 1
             unsafe w.pointee.native.inNative = 1
+            // Part 3: the code epoch word, the only place it is stored
+            // (Native/NativeRetirement.swift): E before the entry,
+            // quiescent after it. No poll between the two loads of the
+            // line and the call, so an entry never straddles a stop.
+            unsafe codeEpochEnterNative(w)
             unsafe enter(UnsafeMutableRawPointer(s), fn, r.fp, r.hdr, r.sp.pointee, pc)
+            unsafe codeEpochLeaveNative(w)
             unsafe w.pointee.native.inNative = 0
             if unsafe s.pointee.exit != .running { return }
             r = unsafe restore(s)

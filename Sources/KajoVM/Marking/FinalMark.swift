@@ -43,6 +43,10 @@ func runFinalMark(_ vm: VMPointer, _ mk: MarkingPointer, _ stop: StopContext, cy
         unsafe log.pointee.counters.finalGiveUps &+= 1
     }
 
+    // The native tier's core, part 3: the broken variant that decides the
+    // bound methods' death here, before the bound is known to hold.
+    unsafe nativeDeathsBeforeBound(vm, mk)
+
     // 0. Young roots: the marker scans every owed nursery before it asks;
     // one still owed (a manual final mark, a skipped scan) is work for
     // outside the stop.
@@ -170,6 +174,9 @@ func runFinalMark(_ vm: VMPointer, _ mk: MarkingPointer, _ stop: StopContext, cy
         }
     }
     unsafe m.pointee.weak.removeAll()
+    // The native tier's core, part 3: the bound list as a weak list, by the
+    // same test, after the commit point (Native/NativeRetirement.swift).
+    unsafe nativeDeathsAtFinalMark(vm, mk)
     let t4 = nanoseconds()
 
     // 5. The verifier: a from-scratch traversal against the mark set.

@@ -25,8 +25,8 @@ import Synchronization
 //      a mismatch drops the request (its root released);
 //   5. `line.group`, then `line.activate`, each a releasing store (the model:
 //      release is enough, and the order is a choice);
-//   6. the bound list gains the method, its pending root now the bound
-//      list's (bound methods stay roots in this part);
+//   6. the bound list gains the method and its pending root goes (part 3:
+//      a late-bound method is no root; the list is a weak list);
 //   7. `leaveVM`: its unlock of the safepoint mutex orders the line stores
 //      before every later stop's work (part 1, item 3); no fence is added.
 //
@@ -34,10 +34,18 @@ import Synchronization
 // request's release) and no stop in a publication: the run line's
 // `nativePublicationStops` counts the stops the publisher requested, 0.
 //
-// What part 3 adds is marked "part 3" where it goes: the unit's count of
-// live groups at a publication and at an unbind (`unbindNative`), the bound
-// list processed as a weak list in the final mark's stop, retirement and a
-// code epoch before a range is given out again.
+// Part 3 (docs/modules/native-tier-core.md "Part 3 as built";
+// Native/NativeRetirement.swift): a late-bound method is no root once it is
+// published (its pending root goes at step 6); a unit counts its live
+// groups (`NativeUnitLife.groups`: raised at step 6 inside participation,
+// lowered in the stop that unbinds a group, by a forward or by death); a
+// unit whose count falls to 0 in a stop retires in that stop; and the
+// publisher gives a retired unit's range to the unit's next generation, or
+// leaves it to the trap, only after the code epoch passed the retirement.
+// A publication checks under participation that its unit is still
+// registered (a stop may have retired it since the publisher chose it).
+// Requests made at run time (an install of a method whose content a unit
+// has, `nativeRequestAtInstall`) join a queue under `requestLock`.
 
 /// A unit: its module and its range `[base, base + count)` of the one
 /// resume table; its groups (sorted by hash).
@@ -47,6 +55,11 @@ import Synchronization
     let count: Int
     let groups: UnsafeRawPointer?
     let groupCount: Int
+    /// Part 3: the unit of generation 0 whose range this one shares (itself
+    /// for a unit of generation 0), and the next generation of that range
+    /// after this one (-1: none). Set at the bind, never changed.
+    var range = 0
+    var next = -1
 
     /// Whether `g` is one of this unit's group records.
     func holds(_ g: UInt) -> Bool {
@@ -69,6 +82,41 @@ struct NativeUnitsShared: ~Copyable {
     }
 }
 
+/// Part 3: a unit's states (`NativeUnitLife.state`).
+enum NativeUnitState {
+    /// Its entries not written (a later generation before its range is free).
+    static let unregistered = 0
+    /// Its entries written: its groups may be published.
+    static let registered = 1
+    /// Retired in the stop that emptied its last line: its range holds the
+    /// trap, and the code epoch has not yet passed the retirement.
+    static let retired = 2
+    /// The code epoch passed: its range given to its next generation, or
+    /// left to the trap.
+    static let released = 3
+}
+
+/// Part 3: one unit's life. `state` is written by the publisher (registered,
+/// released) and in stops (retired), read by both and by the verifier; a
+/// protocol word (`VMWord`). `groups` is raised by the publisher inside
+/// participation and lowered in stops; `retiredAt` and `retiredStop` are
+/// written in the retirement's stop.
+struct NativeUnitLife: ~Copyable {
+    let state: VMWord<Int>
+    let groups: Atomic<Int>
+    /// The code epoch E at the retirement.
+    let retiredAt: Atomic<UInt64>
+    /// The stop epoch at the retirement (the broken variant that reuses on
+    /// module 6's rule, every pause frees, reads it).
+    let retiredStop: Atomic<UInt64>
+    init() {
+        state = VMWord(NativeUnitState.unregistered)
+        groups = Atomic(0)
+        retiredAt = Atomic(0)
+        retiredStop = Atomic(0)
+    }
+}
+
 /// One method of the bound list: the oop whose line was written (a bind at
 /// start: the method, a registry root; late: the method the request's
 /// pending root named at the publication), its group, the pending root that
@@ -82,16 +130,82 @@ struct NativeBound {
 
 /// The bound list: appended by the publisher inside participation, read by
 /// the verifier at stops and by the host after the publisher ended.
+///
+/// Part 3: `index` finds a method's entry (an unbind by a forward); the list
+/// loses a method when it is unbound, by a forward or by death; `died` is
+/// what the death pass of the broken variant `nativeDeathBeforeBound`
+/// unbound before the final mark's bound held, checked when it does.
 struct NativeBoundList {
     var entries: [NativeBound] = []
+    var index: [UInt64: Int] = [:]
+    var died: [UInt64] = []
+    /// The native verifier's last messages (`nativeVerifierFailed`).
+    var messages: [String] = []
+
+    mutating func append(_ b: NativeBound) {
+        index[b.oop] = entries.count
+        entries.append(b)
+    }
+
+    /// Remove entry `i` (the last takes its place).
+    mutating func remove(at i: Int) {
+        let gone = entries[i].oop
+        let last = entries.count - 1
+        if i != last {
+            entries[i] = entries[last]
+            index[entries[i].oop] = i
+        }
+        entries.removeLast()
+        index[gone] = nil
+    }
 }
 
 /// A request: a method held by the pending root `handle` (its oop is the
 /// root's value, which a forwarding stop rewrites), its unit and group.
+/// Part 3: `atRunTime` for a request an install made; its unit is the
+/// range's generation 0, and the publisher chooses the generation.
 struct NativeRequest {
     let handle: Int
     let unit: Int
     let group: UInt
+    var atRunTime = false
+    /// The range holder a run-time request was deferred past (-1: none):
+    /// once another unit holds the range, the request goes into it.
+    var waitedPast = -1
+}
+
+/// Part 3: one reuse of a range, for the verifier at the next stop: the
+/// unit that took it, the one it was taken from, the retirement's code
+/// epoch and the smallest code epoch word a worker had when the range was
+/// given (`codeQuiescent` when none was inside native code).
+struct NativeReuse {
+    let unit: Int
+    let from: Int
+    let retiredAt: UInt64
+    let smallestWord: UInt64
+    let worker: Int
+}
+
+/// Part 3: what the publisher and the stops share under `requestLock`: the
+/// requests made at run time, the reuses the verifier has not read, and
+/// whether a retirement or the shutdown wants the publisher awake.
+struct NativeRequestQueue {
+    var items: [NativeRequest] = []
+    var reuses: [NativeReuse] = []
+    var wake = false
+}
+
+/// Part 3: the publisher thread's own state (only the publishing thread
+/// writes it): the next request of the bind's, the unit that holds each
+/// range now, the requests made at run time that wait for a range's next
+/// generation, and the start of the current wait for the code epoch.
+struct NativePublisherOwn {
+    var next = 0
+    var holder: [Int] = []
+    var deferred: [Int: [NativeRequest]] = [:]
+    var ready: [NativeRequest] = []
+    var epochWaitStart: UInt64 = 0
+    var epochWaitMaxNs: UInt64 = 0
 }
 
 /// The order the publisher takes the requests in.
@@ -141,8 +255,8 @@ enum NativePublishPoint: Int32 {
 /// access race when both were fields here).
 @unsafe struct NativePublisher {
     let requests: [NativeRequest]
-    /// The next request: the publishing thread's alone.
-    let next: UnsafeMutablePointer<Int>
+    /// The next request and the rest of the publishing thread's own state.
+    let own: UnsafeMutablePointer<NativePublisherOwn>
     /// Its worker: a VM participant outside the worker table (index
     /// workerCount + 2), made at `VM.init`.
     var worker: WorkerPointer? = nil
@@ -151,10 +265,12 @@ enum NativePublishPoint: Int32 {
     /// Microseconds between two publications of the publisher thread.
     var intervalUs = 0
 
-    init(requests: [NativeRequest]) {
+    init(requests: [NativeRequest], ranges: Int) {
         unsafe self.requests = requests
-        unsafe next = .allocate(capacity: 1)
-        unsafe next.initialize(to: 0)
+        unsafe own = .allocate(capacity: 1)
+        var o = NativePublisherOwn()
+        o.holder = Array(0..<ranges)
+        unsafe own.initialize(to: o)
     }
 }
 
@@ -166,11 +282,13 @@ func writeUnitEntries(_ u: UnsafeMutablePointer<NativeUnit>, _ resume: UnsafeMut
     unsafe (resume + u.pointee.base * ResumeOffset.stride).copyMemory(from: from, byteCount: u.pointee.count * ResumeOffset.stride)
 }
 
-/// Register units up to `unit`, in order: their entries, then the count.
+/// Register units of generation 0 up to `unit`, in order: their entries,
+/// then each one's state and the count.
 private func registerUnits(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, upTo unit: Int) {
     var live = unsafe b.pointee.shared.pointee.live.load(ordering: .relaxed)
-    while live <= unit {
+    while unsafe live <= unit && live < b.pointee.generation0 {
         unsafe writeUnitEntries(b.pointee.units + live, b.pointee.resume)
+        unsafe b.pointee.lives[live].state.store(NativeUnitState.registered, ordering: .releasing)
         live += 1
         unsafe b.pointee.shared.pointee.live.store(live, ordering: .releasing)
         unsafe vm.count(.nativeUnitsRegistered)
@@ -201,69 +319,183 @@ private func pendingValue(_ vm: VMPointer, _ h: Int) -> UInt64 {
     return v
 }
 
+/// Part 3: the next request: a run-time request a reuse made ready again,
+/// the bind's next, or the next made at run time.
+private func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) -> NativeRequest? {
+    let own = unsafe ps.pointee.own
+    if unsafe !own.pointee.ready.isEmpty { return unsafe own.pointee.ready.removeFirst() }
+    if unsafe own.pointee.next < ps.pointee.requests.count {
+        let rq = unsafe ps.pointee.requests[own.pointee.next]
+        unsafe own.pointee.next += 1
+        return rq
+    }
+    unsafe b.pointee.requestLock.lock()
+    defer { unsafe b.pointee.requestLock.unlock() }
+    guard unsafe !b.pointee.queue.pointee.items.isEmpty else { return nil }
+    return unsafe b.pointee.queue.pointee.items.removeFirst()
+}
+
+/// Part 3: where request `rq` goes now: a registered unit and its group of
+/// the request's content; later (its range's next generation is to take
+/// it: the range holder is retired, or the request was made at run time
+/// and a later generation exists); or nowhere (its range retired with no
+/// later generation).
+private enum NativeTarget {
+    case unit(Int, UInt)
+    case later(Int, Int)
+    case nowhere
+}
+
+private func resolve(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>,
+                     _ rq: NativeRequest) -> NativeTarget {
+    let sw = unsafe vm.pointee.config.testSwitches
+    let r = unsafe b.pointee.units[rq.unit].range
+    let h = unsafe ps.pointee.own.pointee.holder[r]
+    if unsafe !sw.publishLineBeforeUnit && h < b.pointee.generation0 { unsafe registerUnits(vm, b, upTo: h) }
+    let st = unsafe b.pointee.lives[h].state.load(ordering: .acquiring)
+    let next = unsafe b.pointee.units[h].next
+    switch st {
+    case NativeUnitState.registered:
+        // A request made at run time waits for the range's next generation
+        // (code compiled later goes into a later unit, as the next module's
+        // compiler would make a new one), unless a later generation took the
+        // range since it waited.
+        if rq.atRunTime && next >= 0 && (rq.waitedPast < 0 || rq.waitedPast == h) { return .later(r, h) }
+    case NativeUnitState.unregistered:
+        // The broken order `publishLineBeforeUnit` only.
+        break
+    default:
+        return next >= 0 ? .later(r, h) : .nowhere
+    }
+    if h == rq.unit { return .unit(h, rq.group) }
+    let g = unsafe UnsafeRawPointer(bitPattern: rq.group).unsafelyUnwrapped
+    let hash = unsafe (g.load(fromByteOffset: GroupOffset.h0, as: UInt64.self), g.load(fromByteOffset: GroupOffset.h1, as: UInt64.self))
+    guard let found = unsafe b.pointee.units[h].module.group(hash: hash) else { return .nowhere }
+    return unsafe .unit(h, UInt(bitPattern: found))
+}
+
 /// Publish the next request's group (steps 2 to 7 above). The caller is
 /// the one thread that publishes; never a worker, never inside the VM.
+/// Part 3: retired ranges whose code epoch passed are released first
+/// (`serviceRetired`, which does not wait).
 func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
-    guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher,
-          unsafe ps.pointee.next.pointee < ps.pointee.requests.count else { return .none }
-    let rq = unsafe ps.pointee.requests[ps.pointee.next.pointee]
-    unsafe ps.pointee.next.pointee += 1
+    guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher else { return .none }
+    unsafe serviceRetired(vm, b, ps)
     let sw = unsafe vm.pointee.config.testSwitches
     let hook = unsafe ps.pointee.hook
     func at(_ p: NativePublishPoint, _ m: UInt64) { if let f = unsafe hook.at { unsafe f(hook.context, p.rawValue, m) } }
-    if !sw.publishLineBeforeUnit { unsafe registerUnits(vm, b, upTo: rq.unit) }
-    at(.requested, unsafe pendingValue(vm, rq.handle))
-    let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
-    let inside = !sw.publishOutsideParticipation
-    if inside { unsafe enterVM(vm, pw) }
-    let running = unsafe othersInside(vm, publisherInside: inside) > 0
-    let m = unsafe pendingValue(vm, rq.handle)
-    let g = unsafe UnsafeRawPointer(bitPattern: rq.group).unsafelyUnwrapped
-    if !sw.publishWithoutRecheck {
-        unsafe vm.count(.nativeHashCompared)
-        let h = unsafe nativeMethodHash(vm.pointee.om, Oop(raw: m))
-        let want = unsafe (g.load(fromByteOffset: GroupOffset.h0, as: UInt64.self), g.load(fromByteOffset: GroupOffset.h1, as: UInt64.self))
-        if h == nil || h! != want {
+    while true {
+        guard let rq = unsafe takeRequest(b, ps) else { return .none }
+        let target = unsafe resolve(vm, b, ps, rq)
+        let unit: Int, group: UInt
+        switch target {
+        case .later(let r, let h):
+            var w = rq
+            w.waitedPast = h
+            unsafe ps.pointee.own.pointee.deferred[r, default: []].append(w)
+            unsafe vm.count(.nativeRequestsDeferred)
+            continue
+        case .nowhere:
+            unsafe unregisterPending(vm, rq.handle)
+            unsafe vm.count(.nativeRequestsNoUnit)
+            return .dropped
+        case .unit(let u, let g):
+            unit = u
+            group = g
+        }
+        at(.requested, unsafe pendingValue(vm, rq.handle))
+        let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
+        let inside = !sw.publishOutsideParticipation
+        if inside { unsafe enterVM(vm, pw) }
+        // Part 3: the unit is still registered (a stop since `resolve` may
+        // have retired it: its last line emptied). No stop falls between
+        // this check and the line stores, the publisher being a participant.
+        let st = unsafe b.pointee.lives[unit].state.load(ordering: .acquiring)
+        if st != NativeUnitState.registered && !(sw.publishLineBeforeUnit && st == NativeUnitState.unregistered) {
+            if inside { unsafe leaveVM(vm, pw) }
+            let r = unsafe b.pointee.units[unit].range
+            unsafe ps.pointee.own.pointee.deferred[r, default: []].append(rq)
+            unsafe vm.count(.nativeRequestsDeferred)
+            continue
+        }
+        let running = unsafe othersInside(vm, publisherInside: inside) > 0
+        let m = unsafe pendingValue(vm, rq.handle)
+        // Part 3: a method asked for twice (installed twice) is bound once
+        // (a recheck too: the broken variant without one skips it).
+        if unsafe !sw.publishWithoutRecheck && nativeGroup(b.pointee.table, m) != nil {
             if inside { unsafe leaveVM(vm, pw) }
             unsafe unregisterPending(vm, rq.handle)
-            unsafe vm.count(.nativeRequestsDropped)
+            unsafe vm.count(.nativeRequestsAlreadyBound)
             return .dropped
         }
+        let g = unsafe UnsafeRawPointer(bitPattern: group).unsafelyUnwrapped
+        if !sw.publishWithoutRecheck {
+            unsafe vm.count(.nativeHashCompared)
+            let h = unsafe nativeMethodHash(vm.pointee.om, Oop(raw: m))
+            let want = unsafe (g.load(fromByteOffset: GroupOffset.h0, as: UInt64.self), g.load(fromByteOffset: GroupOffset.h1, as: UInt64.self))
+            if h == nil || h! != want {
+                if inside { unsafe leaveVM(vm, pw) }
+                unsafe unregisterPending(vm, rq.handle)
+                unsafe vm.count(.nativeRequestsDropped)
+                return .dropped
+            }
+        }
+        at(.compared, m)
+        let line = unsafe b.pointee.table + Int(truncatingIfNeeded: m)
+        unsafe atomicWord(line + 8).pointee.store(UInt64(group), ordering: .releasing)
+        unsafe atomicWord(line).pointee.store(g.load(fromByteOffset: GroupOffset.activate, as: UInt64.self), ordering: .releasing)
+        // Part 3: the unit's count of live groups rises; the bound list holds
+        // the method weakly (its pending root goes: a bound method is no
+        // root, and dies in an old-space cycle like any other object).
+        unsafe b.pointee.lives[unit].groups.wrappingAdd(1, ordering: .relaxed)
+        unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
+        unsafe unregisterPending(vm, rq.handle)
+        unsafe vm.count(.nativeGroupsPublished)
+        if running { unsafe vm.count(.nativePublishedWhileRunning) }
+        if inside { unsafe leaveVM(vm, pw) }
+        if sw.publishLineBeforeUnit {
+            // The broken order: the unit's entries after the line is findable
+            // (and after the publisher left, so a stop can fall between).
+            at(.lined, m)
+            unsafe registerUnits(vm, b, upTo: unit)
+        }
+        return .published
     }
-    at(.compared, m)
-    let line = unsafe b.pointee.table + Int(truncatingIfNeeded: m)
-    unsafe atomicWord(line + 8).pointee.store(UInt64(rq.group), ordering: .releasing)
-    unsafe atomicWord(line).pointee.store(g.load(fromByteOffset: GroupOffset.activate, as: UInt64.self), ordering: .releasing)
-    // Part 3: the unit's count of live groups rises here.
-    unsafe b.pointee.bound.pointee.entries.append(NativeBound(oop: m, group: rq.group, handle: rq.handle, verified: false))
-    unsafe vm.count(.nativeGroupsPublished)
-    if running { unsafe vm.count(.nativePublishedWhileRunning) }
-    if inside { unsafe leaveVM(vm, pw) }
-    if sw.publishLineBeforeUnit {
-        // The broken order: the unit's entries after the line is findable
-        // (and after the publisher left, so a stop can fall between).
-        at(.lined, m)
-        unsafe registerUnits(vm, b, upTo: rq.unit)
-    }
-    return .published
 }
 
 /// The publisher thread: waits until a worker is inside the VM (bounded:
 /// 10 s, then it publishes anyway), then publishes every request, one at a
-/// time, `intervalUs` apart, until the requests run out or the VM shuts
-/// down.
+/// time, `intervalUs` apart, until the VM shuts down. Part 3: it lives until
+/// the shutdown, since requests come at run time and retirements want
+/// their ranges released; with nothing to do it waits untimed on
+/// `requestCond` (a request, a retirement or the shutdown signals it), and
+/// 100 µs at a time only while a retirement waits for the code epoch.
 func publisherLoop(_ vm: VMPointer) {
-    guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher else { return }
+    guard let b = unsafe vm.pointee.native, unsafe b.pointee.publisher != nil else { return }
     let sh = unsafe b.pointee.shared
     let t0 = nanoseconds()
     while unsafe !sh.pointee.shutdown.load(ordering: .relaxed) && othersInside(vm, publisherInside: false) == 0
             && nanoseconds() &- t0 < 10_000_000_000 {
         Sleep.microseconds(50)
     }
-    let gap = unsafe ps.pointee.intervalUs
+    let gap = unsafe b.pointee.publisher.unsafelyUnwrapped.pointee.intervalUs
     while unsafe !sh.pointee.shutdown.load(ordering: .relaxed) {
-        if unsafe publishNext(vm) == .none { break }
-        if gap > 0 { Sleep.microseconds(UInt32(gap)) }
+        if unsafe publishNext(vm) != .none {
+            if gap > 0 { Sleep.microseconds(UInt32(gap)) }
+            continue
+        }
+        let waiting = unsafe b.pointee.codeEpochWanted.pointee.load(ordering: .relaxed) != 0
+        unsafe b.pointee.requestLock.lock()
+        if unsafe !b.pointee.queue.pointee.wake && b.pointee.queue.pointee.items.isEmpty
+            && !sh.pointee.shutdown.load(ordering: .relaxed) {
+            if waiting {
+                unsafe b.pointee.requestCond.wait(b.pointee.requestLock, relativeNs: 100_000)
+            } else {
+                unsafe b.pointee.requestCond.wait(b.pointee.requestLock)
+            }
+        }
+        unsafe b.pointee.queue.pointee.wake = false
+        unsafe b.pointee.requestLock.unlock()
     }
 }
 
@@ -284,8 +516,17 @@ func startPublisherThread(_ vm: VMPointer) {
 func stopPublisherThread(_ vm: VMPointer) {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher, let t = unsafe ps.pointee.thread else { return }
     unsafe b.pointee.shared.pointee.shutdown.store(true, ordering: .relaxed)
+    unsafe wakePublisher(b)
     unsafe t.join()
     unsafe ps.pointee.thread = nil
+}
+
+/// Part 3: wake the publisher (a request, a retirement, the shutdown).
+func wakePublisher(_ b: UnsafeMutablePointer<NativeBinding>) {
+    unsafe b.pointee.requestLock.lock()
+    unsafe b.pointee.queue.pointee.wake = true
+    unsafe b.pointee.requestCond.signal()
+    unsafe b.pointee.requestLock.unlock()
 }
 
 // MARK: - the verifier at every stop
@@ -294,27 +535,44 @@ func stopPublisherThread(_ vm: VMPointer) {
 /// whose `activate` is the line's, on an entry that holds a CompiledMethod
 /// whose hash is the group's (hashed once per bound method); and every
 /// native marker in a Process's stack is an index of a registered unit's
-/// range. Each failure is counted (`nativeVerifierFailures`) and traps in
-/// a build that traps.
+/// range. Part 3: no bound line names a retired unit, and no bound entry
+/// has an empty line (an unbind removes it); each unit's count of live
+/// groups is the bound list's count of its groups; every retired unit
+/// awaiting its epoch has a requester (the binding's publisher); a range no
+/// registered unit holds is the trap's, entry by entry; and every range
+/// given out since the last stop was past its code epoch. Each failure is
+/// counted (`nativeVerifierFailures`), kept in the binding's last messages
+/// and traps in a build that traps.
 func verifyNativeAtStop(_ vm: VMPointer) {
     guard let b = unsafe vm.pointee.native else { return }
     let om = unsafe vm.pointee.om
-    let live = unsafe b.pointee.shared.pointee.live.load(ordering: .acquiring)
+    let n = unsafe b.pointee.unitCount
     var problems: [String] = []
+    var states: [Int] = []
+    for u in 0..<n { states.append(unsafe b.pointee.lives[u].state.load(ordering: .acquiring)) }
     func unitOf(_ g: UInt) -> Int? {
-        for u in 0..<live where unsafe b.pointee.units[u].holds(g) { return u }
+        for u in 0..<n where unsafe b.pointee.units[u].holds(g) { return u }
         return nil
     }
+    var perUnit = [Int](repeating: 0, count: n)
     let list = unsafe b.pointee.bound
     for i in unsafe 0..<list.pointee.entries.count {
         let e = unsafe list.pointee.entries[i]
         let line = unsafe b.pointee.table + Int(truncatingIfNeeded: e.oop)
         let g = unsafe UInt(atomicWord(line + 8).pointee.load(ordering: .relaxed))
         let a = unsafe atomicWord(line).pointee.load(ordering: .relaxed)
-        if g == 0 && a == 0 { continue }  // forwarded since (`unbindNative`)
         let what = "the bound line of entry \(e.oop)"
+        if g == 0 && a == 0 { problems.append("\(what) is empty: unbound without leaving the bound list"); continue }
         guard g != 0 && a != 0 else { problems.append("\(what) is half written (activate \(a), group \(g))"); continue }
-        guard let u = unitOf(g) else { problems.append("\(what) names a group of no registered unit (\(live) registered)"); continue }
+        guard let u = unitOf(g), states[u] == NativeUnitState.registered else {
+            if let u = unitOf(g), states[u] == NativeUnitState.retired || states[u] == NativeUnitState.released {
+                problems.append("\(what) names a group of unit \(u), which is retired")
+            } else {
+                problems.append("\(what) names a group of no registered unit")
+            }
+            continue
+        }
+        perUnit[u] += 1
         // Two publications wrote one line: a request whose method a forward
         // replaced was published without its comparison.
         if g != e.group { problems.append("\(what) names a group other than the one its publication wrote (unit \(u))") }
@@ -338,6 +596,34 @@ func verifyNativeAtStop(_ vm: VMPointer) {
             }
         }
     }
+    // Part 3: the units' counts, the retired ones' requester and their
+    // ranges, the reuses since the last stop.
+    for u in 0..<n where unsafe b.pointee.lives[u].groups.load(ordering: .relaxed) != perUnit[u] {
+        problems.append("unit \(u) counts \(unsafe b.pointee.lives[u].groups.load(ordering: .relaxed)) live groups, the bound list \(perUnit[u])")
+    }
+    for u in 0..<n where unsafe states[u] == NativeUnitState.retired && b.pointee.publisher == nil {
+        problems.append("unit \(u) is retired and awaits its code epoch with no publisher to release its range")
+    }
+    for u in 0..<n where states[u] == NativeUnitState.retired || states[u] == NativeUnitState.released {
+        let r = unsafe b.pointee.units[u].range
+        // The range's holder now: a registered unit of the same range.
+        if (0..<n).contains(where: { unsafe b.pointee.units[$0].range == r && states[$0] == NativeUnitState.registered }) { continue }
+        let base = unsafe b.pointee.units[u].base, count = unsafe b.pointee.units[u].count
+        for k in 0..<count {
+            let e = unsafe b.pointee.resume + (base + k) * ResumeOffset.stride
+            if unsafe e.load(fromByteOffset: ResumeOffset.fn, as: UInt.self) != UInt(bitPattern: nativeRetiredTrapAddress()) {
+                problems.append("the range of retired unit \(u) holds a resume entry that is not the trap (index \(base + k))")
+                break
+            }
+        }
+    }
+    unsafe b.pointee.requestLock.lock()
+    let reuses = unsafe b.pointee.queue.pointee.reuses
+    unsafe b.pointee.queue.pointee.reuses.removeAll()
+    unsafe b.pointee.requestLock.unlock()
+    for r in reuses where r.smallestWord <= r.retiredAt {
+        problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to unit \(r.unit) while worker \(r.worker)'s code epoch word read \(r.smallestWord)")
+    }
     // Markers: every Process with a stack, its frames from the saved header.
     unsafe vm.pointee.schedLock.lock()
     for i in unsafe 0..<vm.pointee.sched.pointee.recordHighWater {
@@ -354,7 +640,8 @@ func verifyNativeAtStop(_ vm: VMPointer) {
             if cw & 1 != 0 && untagged(cw) >= nativeMarkerBase {
                 let ix = untagged(cw) - nativeMarkerBase
                 var ok = false
-                for u in 0..<live where unsafe ix >= b.pointee.units[u].base && ix < b.pointee.units[u].base + b.pointee.units[u].count {
+                for u in 0..<n where unsafe states[u] == NativeUnitState.registered
+                    && ix >= b.pointee.units[u].base && ix < b.pointee.units[u].base + b.pointee.units[u].count {
                     ok = true
                 }
                 if !ok { problems.append("a native marker \(ix) in a frame of record \(i) names no registered unit's range") }
@@ -366,5 +653,13 @@ func verifyNativeAtStop(_ vm: VMPointer) {
     }
     unsafe vm.pointee.schedLock.unlock()
     unsafe vm.count(.nativeVerifies)
-    for p in problems { unsafe verifierFailed(vm, .nativeVerifierFailures, "native: " + p) }
+    for p in problems { unsafe nativeVerifierFailed(vm, b, p) }
+}
+
+/// Part 3: a native verifier's failure: counted, its message kept (the last
+/// sixteen, `VM.nativeVerifierMessages`), and a trap in a build that traps.
+func nativeVerifierFailed(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p: String) {
+    unsafe b.pointee.bound.pointee.messages.append(p)
+    if unsafe b.pointee.bound.pointee.messages.count > 16 { unsafe b.pointee.bound.pointee.messages.removeFirst() }
+    unsafe verifierFailed(vm, .nativeVerifierFailures, "native: " + p)
 }

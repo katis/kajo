@@ -550,6 +550,13 @@ extension ObjectMemory: @unchecked Sendable {}
     /// Module 5: a concurrent marking cycle owns the mark map (marks are set
     /// between stops; the heap verifier allows them).
     var markingActive = false
+    /// The native tier's core, part 3 (Native/NativeRetirement.swift), set
+    /// by a VM that binds native code: `unbindNative` tells the binding a
+    /// bound method's entry is freed (a forward), and the mark, after its
+    /// weak slots, hands the binding its test of death for the bound list.
+    /// Last, so no offset moves.
+    var nativeUnbound: ((UInt64) -> Void)? = nil
+    var nativeDeaths: (((UInt64) -> Bool) -> Void)? = nil
 
     mutating func free() {
         roots.free()

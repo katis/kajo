@@ -1,3 +1,5 @@
+import Synchronization
+
 // AOT 1, the native engine (docs/modules/aot.md): what a worker carries for
 // it. One plain struct at the end of the worker, written by the worker's
 // own thread only; the generated code reads the hot fields at the offsets
@@ -94,7 +96,39 @@ struct NativeCounters: Sendable, Equatable {
 /// retired); `crossUnitReturns` the generated returns into a caller of
 /// another unit, counted only by units made with the lowering's
 /// `LOWER_COUNT_UNIT_RETURNS` (the test vehicle's).
+///
+/// Part 3: the worker's code epoch word (`codeEpoch`: the code epoch E it
+/// read before its current native entry, `codeQuiescent` while no native
+/// code is on its stack; nil without late binding), the binding's E and
+/// the epoch a reuse waits for (`codeEpochNow`, `codeEpochWanted`), the
+/// times it left native code at a poll because a reuse waited for it
+/// (`epochLeaves`), and a test's hook inside three wrappers
+/// (`wrapperHook`, nil but in the tests of a retirement under a wrapper).
 @unsafe struct NativeTierWorker {
     var enter: UnsafeRawPointer? = nil
     var crossUnitReturns: UInt64 = 0
+    var codeEpoch: UnsafeMutablePointer<VMWord<UInt64>>? = nil
+    var codeEpochNow: UnsafeMutablePointer<VMWord<UInt64>>? = nil
+    var codeEpochWanted: UnsafeMutablePointer<Atomic<UInt64>>? = nil
+    var epochLeaves: UInt64 = 0
+    var wrapperHook: UnsafeMutablePointer<NativeWrapperHook>? = nil
+}
+
+/// The value of a worker's code epoch word while none of a unit's code is
+/// on its C stack (part 3).
+let codeQuiescent = UInt64.max
+
+/// Part 3: a test's hook inside a wrapper, on the worker, with the
+/// wrapper's kind and the method whose unit's code called it (the
+/// primitive method of a `kn_A` activation, the callee of `k_overflow`,
+/// the block method of `k_block_fallback`'s closure; 0 when the special
+/// send's receiver is not a closure). C convention: it runs on a worker.
+@unsafe struct NativeWrapperHook: @unchecked Sendable {
+    var context: UnsafeMutableRawPointer? = nil
+    var at: (@convention(c) (UnsafeMutableRawPointer?, Int32, UInt64) -> Void)? = nil
+}
+
+/// The wrappers the hook is called in.
+enum NativeWrapperKind: Int32 {
+    case invoke = 0, overflow = 1, special = 2
 }

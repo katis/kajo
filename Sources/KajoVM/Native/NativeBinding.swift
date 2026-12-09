@@ -1,3 +1,5 @@
+import Synchronization
+
 // AOT 1 (docs/modules/aot.md, rule 10): binding a compiled module to an
 // image by content.
 //
@@ -167,6 +169,22 @@ public struct NativeBindReport: Sendable, Equatable {
     let shared: UnsafeMutablePointer<NativeUnitsShared>
     let bound: UnsafeMutablePointer<NativeBoundList>
     let publisher: UnsafeMutablePointer<NativePublisher>?
+    /// Part 3 (Native/NativeRetirement.swift): the units of generation 0
+    /// (the first `generation0` units; the rest are later generations of
+    /// units 1 and up, `--generations`), each unit's life, the code epoch E
+    /// and the retirement epoch a reuse waits for, each worker's code epoch
+    /// word (`codeEpochCount` of them, nil pointers without late binding),
+    /// and the requests made at run time with the lock and the condition
+    /// beside them (`requestLock`, never held across `enterVM`).
+    let generation0: Int
+    let lives: UnsafeMutablePointer<NativeUnitLife>
+    let codeEpochNow: UnsafeMutablePointer<VMWord<UInt64>>
+    let codeEpochWanted: UnsafeMutablePointer<Atomic<UInt64>>
+    let codeEpochWords: UnsafeMutablePointer<UnsafeMutablePointer<VMWord<UInt64>>>
+    let codeEpochCount: Int
+    let queue: UnsafeMutablePointer<NativeRequestQueue>
+    let requestLock: PlatformMutex
+    let requestCond: PlatformCondition
 }
 
 typealias NativeEnter = @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutablePointer<UInt64>,
@@ -225,7 +243,7 @@ let nativeResumeCapacity = 1 << 22
 /// (Native/NativeUnits.swift). Without it every unit is registered and
 /// every match bound now, its method a root, as AOT 1 did for one module.
 func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm: VMPointer? = nil,
-                requestOrder: NativeRequestOrder = .roundRobin) -> (NativeBinding?, NativeBindReport) {
+                requestOrder: NativeRequestOrder = .roundRobin, workers: Int = 0) -> (NativeBinding?, NativeBindReport) {
     let t0 = Clock.uptimeNs()
     var report = NativeBindReport()
     precondition(!units.isEmpty, "a binding has a unit")
@@ -236,8 +254,38 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
             return (nil, report)
         }
     }
-    // The units' ranges of the one table are disjoint.
-    let byBase = units.enumerated().sorted { $0.element.resumeBase < $1.element.resumeBase }
+    // Part 3: a later generation (`kajo aot --generations`) has exactly
+    // the range of a unit before it, other than unit 0's, and comes after
+    // every unit of generation 0; it binds only late.
+    var rangeOf = Array(0..<units.count)
+    var generation0 = units.count
+    func sameUnit(_ a: NativeModule, _ b: NativeModule) -> Bool {
+        guard a.resumeBase == b.resumeBase && a.resumeCount == b.resumeCount && a.groupCount == b.groupCount else { return false }
+        for i in 0..<a.groupCount {
+            let ga = unsafe a.group(i), gb = unsafe b.group(i)
+            if unsafe ga.load(fromByteOffset: GroupOffset.h0, as: UInt64.self) != gb.load(fromByteOffset: GroupOffset.h0, as: UInt64.self)
+                || ga.load(fromByteOffset: GroupOffset.h1, as: UInt64.self) != gb.load(fromByteOffset: GroupOffset.h1, as: UInt64.self) {
+                return false
+            }
+        }
+        return a.groupCount > 0
+    }
+    for u in 1..<max(1, units.count) {
+        if let first = (1..<u).first(where: { sameUnit(units[$0], units[u]) }) {
+            rangeOf[u] = rangeOf[first]
+            if generation0 == units.count { generation0 = u }
+        } else if generation0 != units.count && units[u].groupCount > 0 {
+            report.refused = "unit \(u) is of generation 0 after a later generation's unit \(generation0)"
+            return (nil, report)
+        }
+    }
+    if generation0 < units.count && !late {
+        report.refused = "units \(generation0) and up are later generations, which bind only late (--bind-late)"
+        return (nil, report)
+    }
+    // The units' ranges of the one table are disjoint (a later generation's
+    // is its range's own).
+    let byBase = units.enumerated().filter { rangeOf[$0.offset] == $0.offset }.sorted { $0.element.resumeBase < $1.element.resumeBase }
     for k in 1..<max(1, byBase.count) where byBase[k - 1].element.resumeBase + byBase[k - 1].element.resumeCount > byBase[k].element.resumeBase {
         report.refused = "the resume ranges of units \(byBase[k - 1].offset) and \(byBase[k].offset) overlap"
         return (nil, report)
@@ -256,14 +304,22 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     }
     let unitTable = UnsafeMutablePointer<NativeUnit>.allocate(capacity: units.count)
     for (u, module) in units.enumerated() {
-        unsafe (unitTable + u).initialize(to: NativeUnit(module: module, base: module.resumeBase, count: module.resumeCount,
-                                                         groups: module.pointer(ModuleOffset.groups), groupCount: module.groupCount))
+        var nu = unsafe NativeUnit(module: module, base: module.resumeBase, count: module.resumeCount,
+                                   groups: module.pointer(ModuleOffset.groups), groupCount: module.groupCount)
+        unsafe nu.range = rangeOf[u]
+        unsafe nu.next = (u + 1..<units.count).first { rangeOf[$0] == rangeOf[u] } ?? -1
+        unsafe (unitTable + u).initialize(to: nu)
     }
+    let lives = UnsafeMutablePointer<NativeUnitLife>.allocate(capacity: units.count)
+    for u in 0..<units.count { unsafe (lives + u).initialize(to: NativeUnitLife()) }
     let shared = UnsafeMutablePointer<NativeUnitsShared>.allocate(capacity: 1)
     unsafe shared.initialize(to: NativeUnitsShared())
     // Unit 0 holds the trampoline: registered now, before any worker runs,
     // and never retired. Bound at start, every unit is.
-    for u in 0..<(late ? 1 : units.count) { unsafe writeUnitEntries(unitTable + u, resume) }
+    for u in 0..<(late ? 1 : units.count) {
+        unsafe writeUnitEntries(unitTable + u, resume)
+        unsafe lives[u].state.store(NativeUnitState.registered, ordering: .releasing)
+    }
     unsafe shared.pointee.live.store(late ? 1 : units.count, ordering: .releasing)
     var methods: [Oop] = []
     var classes = [Bool](repeating: false, count: Int(WellKnown.method) + 1)
@@ -281,7 +337,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
             continue
         }
         var found: (Int, UnsafeRawPointer)? = nil
-        for u in 0..<units.count {
+        for u in 0..<generation0 {
             if let g = unsafe units[u].group(hash: h) { unsafe found = (u, g); break }
         }
         guard let (u, g) = unsafe found else {
@@ -300,7 +356,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         unsafe line.storeBytes(of: UInt64(UInt(bitPattern: g)), toByteOffset: 8, as: UInt64.self)
         roots.append(om.addRoot(m))
         // Hashed just now: the verifier at every stop need not again.
-        unsafe bound.pointee.entries.append(NativeBound(oop: m.raw, group: UInt(bitPattern: g), handle: -1, verified: true))
+        unsafe bound.pointee.append(NativeBound(oop: m.raw, group: UInt(bitPattern: g), handle: -1, verified: true))
+        unsafe lives[u].groups.wrappingAdd(1, ordering: .relaxed)
         used.insert(UInt(bitPattern: g))
         report.bound += 1
     }
@@ -308,16 +365,27 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     var publisher: UnsafeMutablePointer<NativePublisher>? = nil
     if late {
         let p = UnsafeMutablePointer<NativePublisher>.allocate(capacity: 1)
-        unsafe p.initialize(to: NativePublisher(requests: requestOrder.arrange(requests)))
+        unsafe p.initialize(to: NativePublisher(requests: requestOrder.arrange(Array(requests.prefix(generation0))), ranges: units.count))
         unsafe publisher = p
     }
+    // Part 3: the code epoch and each worker's word (late binding only: a
+    // bind at start retires nothing).
+    let codeEpochNow = unsafe lined(VMWord<UInt64>(1))
+    let codeEpochWanted = unsafe lined(Atomic<UInt64>(0))
+    let count = late ? workers : 0
+    let words = UnsafeMutablePointer<UnsafeMutablePointer<VMWord<UInt64>>>.allocate(capacity: max(1, count))
+    for i in 0..<count { unsafe words[i] = lined(VMWord<UInt64>(codeQuiescent)) }
+    let queue = UnsafeMutablePointer<NativeRequestQueue>.allocate(capacity: 1)
+    unsafe queue.initialize(to: NativeRequestQueue())
     unsafe om.gc.pointee.nativeTable = table
     report.bindNs = Clock.uptimeNs() &- t0
     let vt = unsafe makeNativeInterface()
     let enter = unsafe units[0].pointer(ModuleOffset.enter).unsafelyUnwrapped
     return (unsafe NativeBinding(module: units[0], units: unitTable, unitCount: units.count, table: table, tableBytes: bytes,
                                  resume: resume, resumeBytes: resumeBytes, enter: enter, vt: vt, report: report, roots: roots,
-                                 shared: shared, bound: bound, publisher: publisher), report)
+                                 shared: shared, bound: bound, publisher: publisher, generation0: generation0, lives: lives,
+                                 codeEpochNow: codeEpochNow, codeEpochWanted: codeEpochWanted, codeEpochWords: words,
+                                 codeEpochCount: count, queue: queue, requestLock: makeMutex(), requestCond: makeCond()), report)
 }
 
 /// A worker runs the binding's native code from now on.
@@ -326,6 +394,14 @@ func attachNative(_ w: WorkerPointer, _ b: UnsafeMutablePointer<NativeBinding>) 
     unsafe w.pointee.native.vt = UnsafeRawPointer(b.pointee.vt)
     unsafe w.pointee.native.resume = b.pointee.resume
     unsafe w.pointee.nativeTier.enter = b.pointee.enter
+    // Part 3: the code epoch (late binding: a word for each worker of the
+    // table).
+    let i = unsafe w.pointee.index
+    if unsafe i < b.pointee.codeEpochCount {
+        unsafe w.pointee.nativeTier.codeEpoch = b.pointee.codeEpochWords[i]
+        unsafe w.pointee.nativeTier.codeEpochNow = b.pointee.codeEpochNow
+        unsafe w.pointee.nativeTier.codeEpochWanted = b.pointee.codeEpochWanted
+    }
 }
 
 /// Release a binding: its roots, its tables, its interface table. The
@@ -346,10 +422,25 @@ func unbindNative(_ image: Image, _ b: NativeBinding) {
     unsafe b.bound.deinitialize(count: 1)
     unsafe b.bound.deallocate()
     if let p = unsafe b.publisher {
-        unsafe p.pointee.next.deallocate()
+        unsafe p.pointee.own.deinitialize(count: 1)
+        unsafe p.pointee.own.deallocate()
         unsafe p.deinitialize(count: 1)
         unsafe p.deallocate()
     }
+    if unsafe om.gc.pointee.nativeTable == nil {
+        unsafe om.gc.pointee.nativeUnbound = nil
+        unsafe om.gc.pointee.nativeDeaths = nil
+    }
+    unsafe b.lives.deinitialize(count: b.unitCount)
+    unsafe b.lives.deallocate()
+    unsafe unlined(b.codeEpochNow)
+    unsafe unlined(b.codeEpochWanted)
+    for i in unsafe 0..<b.codeEpochCount { unsafe unlined(b.codeEpochWords[i]) }
+    unsafe b.codeEpochWords.deallocate()
+    unsafe b.queue.deinitialize(count: 1)
+    unsafe b.queue.deallocate()
+    unsafe freeMutex(b.requestLock)
+    unsafe freeCond(b.requestCond)
 }
 
 /// The binding's line of the method-to-native table for `method`, or nil.
@@ -379,6 +470,9 @@ extension ObjectMemory {
     /// puts the unit's count of live groups here.
     func unbindNative(_ o: Oop) {
         guard let t = unsafe gc.pointee.nativeTable else { return }
+        // Part 3: a bound method leaves the bound list and its unit's count
+        // falls (`nativeUnbindForward`, through the VM's hook).
+        if let h = unsafe gc.pointee.nativeUnbound { h(o.raw) }
         unsafe atomicWord(t + Int(truncatingIfNeeded: o.raw)).pointee.store(0, ordering: .relaxed)
         unsafe atomicWord(t + Int(truncatingIfNeeded: o.raw) + 8).pointee.store(0, ordering: .relaxed)
     }

@@ -410,6 +410,18 @@ enum Counter: Int, CaseIterable {
     /// publication takes a stop), the native verifier's runs and failures.
     case nativeUnitsRegistered, nativeGroupsPublished, nativeRequestsDropped, nativeHashCompared
     case nativePublishedWhileRunning, nativePublicationStops, nativeVerifies, nativeVerifierFailures
+    /// The native tier's core, part 3 (Native/NativeRetirement.swift):
+    /// groups unbound by a forward and by death; units retired, and those
+    /// retired with a worker inside native code (parked inside a wrapper);
+    /// ranges given to a later generation, and ranges left to the trap
+    /// (no later generation); the waits for the code epoch (episodes, and
+    /// their nanoseconds in all); requests made at run time (an install),
+    /// requests deferred to a range's next generation, and requests whose
+    /// range retired with no later generation; requests whose method was
+    /// bound already.
+    case nativeUnboundForward, nativeUnboundDeath, nativeUnitsRetired, nativeRetiredWhileInNative
+    case nativeRangesReused, nativeRangesReleased, nativeCodeEpochWaits, nativeCodeEpochWaitNs
+    case nativeRequestsAtRunTime, nativeRequestsDeferred, nativeRequestsNoUnit, nativeRequestsAlreadyBound
 }
 
 /// A snapshot of the counters.

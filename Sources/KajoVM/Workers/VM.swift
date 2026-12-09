@@ -81,13 +81,18 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         // group at a time while workers run (requests held by pending roots).
         if let module = config.native {
             let (b, report) = unsafe bindNative(image, [module] + config.nativeUnits, late: config.nativeBindLate,
-                                                vm: state, requestOrder: config.nativeRequestOrder)
+                                                vm: state, requestOrder: config.nativeRequestOrder, workers: workerCount)
             nativeReport = report
             if let b = unsafe b {
                 let p = UnsafeMutablePointer<NativeBinding>.allocate(capacity: 1)
                 unsafe p.initialize(to: b)
                 unsafe state.pointee.native = p
                 for i in 0..<workerCount { unsafe attachNative(workers[i], p) }
+                // Part 3: a forward unbinds through the bound list, and the
+                // stop-the-world mark walks it as a weak list.
+                let vmState = unsafe state
+                unsafe om.gc.pointee.nativeUnbound = { o in unsafe nativeUnbindForward(vmState, o) }
+                unsafe om.gc.pointee.nativeDeaths = { dead in _ = unsafe nativeDeathPass(vmState, dead: dead) }
                 if let ps = unsafe p.pointee.publisher {
                     unsafe ps.pointee.worker = Worker.make(image: image, vm: state, index: workerCount + 2, isMain: false,
                                                            flag: flag, pollEvery: config.pollEvery, seed: seed)
@@ -141,8 +146,133 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     }
 
     /// Requests made, and the bound list's length (read when nothing
-    /// publishes: after `shutdown`, or on the publishing thread).
+    /// publishes: after `shutdown`, or on the publishing thread). Part 3:
+    /// the bind's requests; those made at run time are counted
+    /// (`nativeRequestsAtRunTime`).
     var nativeRequests: Int { unsafe state.pointee.native?.pointee.publisher?.pointee.requests.count ?? 0 }
+
+    /// Part 3: each unit's state (`NativeUnitState`) and count of live
+    /// groups, the code epoch E, the longest wait for it, the native
+    /// verifier's last messages, the workers' leaves at a native poll for
+    /// the epoch (read when nothing publishes, or in a stop).
+    var nativeUnitStates: [Int] {
+        guard let b = unsafe state.pointee.native else { return [] }
+        let n = unsafe b.pointee.unitCount
+        return (0..<n).map { unsafe b.pointee.lives[$0].state.load(ordering: .acquiring) }
+    }
+    var nativeUnitGroups: [Int] {
+        guard let b = unsafe state.pointee.native else { return [] }
+        let n = unsafe b.pointee.unitCount
+        return (0..<n).map { unsafe b.pointee.lives[$0].groups.load(ordering: .relaxed) }
+    }
+    /// Worker `i`'s code epoch word (`codeQuiescent` while no native code is
+    /// on its stack), read atomically: a test sees a worker inside native
+    /// code without reading its plain counters.
+    func nativeCodeEpochWord(worker i: Int) -> UInt64 {
+        guard let b = unsafe state.pointee.native, unsafe i < b.pointee.codeEpochCount else { return codeQuiescent }
+        return unsafe b.pointee.codeEpochWords[i].pointee.load(ordering: .acquiring)
+    }
+    var nativeCodeEpoch: UInt64 { unsafe state.pointee.native?.pointee.codeEpochNow.pointee.load(ordering: .acquiring) ?? 0 }
+    var nativeCodeEpochWaitMaxNs: UInt64 { unsafe state.pointee.native?.pointee.publisher?.pointee.own.pointee.epochWaitMaxNs ?? 0 }
+    var nativeVerifierMessages: [String] {
+        guard let b = unsafe state.pointee.native else { return [] }
+        var m: [String] = []
+        withWorldStopped { m = unsafe b.pointee.bound.pointee.messages }
+        return m
+    }
+    var nativeEpochLeaves: UInt64 {
+        var n: UInt64 = 0
+        for i in unsafe 0..<state.pointee.workerCount { n &+= unsafe state.worker(i).pointee.nativeTier.epochLeaves }
+        return n
+    }
+    /// The units retired (state retired or released), by index.
+    var nativeRetiredUnits: [Int] {
+        nativeUnitStates.enumerated().filter { $0.element >= NativeUnitState.retired }.map(\.offset)
+    }
+
+    /// Part 3: release the retired ranges whose code epoch passed (what the
+    /// publisher thread does), on this thread; never from a worker.
+    func serviceNativeRetired() {
+        guard let b = unsafe state.pointee.native, let ps = unsafe b.pointee.publisher else { return }
+        unsafe serviceRetired(state, b, ps)
+    }
+
+    /// Part 3: the test hook inside three wrappers, for every worker (set
+    /// before any worker runs native code; nil removes it).
+    func setNativeWrapperHook(_ hook: UnsafeMutablePointer<NativeWrapperHook>?) {
+        for i in unsafe 0..<state.pointee.workerCount { unsafe state.worker(i).pointee.nativeTier.wrapperHook = hook }
+    }
+
+    /// Part 3, tests only: on worker `worker`'s own thread, inside a
+    /// wrapper's test hook (its registers saved): park if a stop is
+    /// requested, as a poll does. Answers whether it parked.
+    @discardableResult
+    func parkIfStopRequested(worker: Int) -> Bool {
+        let w = unsafe state.worker(worker)
+        guard unsafe state.pointee.flag.pointee.load(ordering: .relaxed) & 1 != 0 else { return false }
+        unsafe park(state, w)
+        return true
+    }
+
+    /// Part 3, tests only: unbind these methods' groups in a host stop as a
+    /// death would (the line emptied, the bound list, the unit's count, a
+    /// retirement at 0) without freeing them, so that a wrapper's raw
+    /// method oop stays valid while its unit retires. Answers how many
+    /// were bound.
+    @discardableResult
+    func unbindNativeForTest(_ methods: [Oop]) -> Int {
+        var n = 0
+        withWorldStopped {
+            guard let b = unsafe state.pointee.native else { return }
+            for m in methods {
+                if let i = unsafe b.pointee.bound.pointee.index[m.raw] {
+                    unsafe unbindBound(state, b, i, .test)
+                    n += 1
+                }
+            }
+        }
+        return n
+    }
+
+    /// Part 3: replace each method by a copy of it (the same bytecodes
+    /// object's bytes copied, the same literal frame, read-only and pinned
+    /// for good) installed in its class under its selector, as the install
+    /// primitive does, each in a stop of its own; with late binding the copy
+    /// becomes a request (`nativeRequestAtInstall`). The old method is
+    /// garbage once no frame runs it. Tests only. Answers the copies.
+    /// The same for the methods `selectors` name in nil's class, each
+    /// looked up in its own stop (no heap read outside the VM): for a test
+    /// thread that replaces methods while workers run.
+    @discardableResult
+    func replaceMethods(selectors: [String]) -> Int {
+        var n = 0
+        let cls = unsafe classIndexOf(image.om, image.nilObject.raw)
+        for name in selectors {
+            var made = Oop.none
+            unsafe host { w in
+                _ = unsafe stopWorld(state, w, retry: true) { _ in
+                    guard let sel = image.symbol(name) else { return }
+                    let old = lookupMethod(image.om, nilObject: image.nilObject, classIndex: cls, selector: sel)
+                    if old.isObject { made = unsafe replaceMethodInStop(state, w, old) }
+                }
+            } as Void
+            if made != .none { n += 1 }
+        }
+        return n
+    }
+
+    @discardableResult
+    func replaceMethods(_ methods: [Oop]) -> [Oop] {
+        var out: [Oop] = []
+        for old in methods {
+            var made = Oop.none
+            unsafe host { w in
+                _ = unsafe stopWorld(state, w, retry: true) { _ in made = unsafe replaceMethodInStop(state, w, old) }
+            } as Void
+            if made != .none { out.append(made) }
+        }
+        return out
+    }
     var nativeBoundCount: Int { unsafe state.pointee.native?.pointee.bound.pointee.entries.count ?? 0 }
     var nativeUnitCount: Int { unsafe state.pointee.native?.pointee.unitCount ?? 0 }
 

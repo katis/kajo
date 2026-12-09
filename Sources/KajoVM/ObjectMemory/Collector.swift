@@ -156,6 +156,8 @@ extension ObjectMemory {
                 i &+= 1
             }
         }
+        // The native tier's core, part 3: the bound list is a weak list too.
+        if let h = unsafe gc.pointee.nativeDeaths { h { o in !isMarked(Oop(raw: o)) } }
         unsafe gc.pointee.markStack = stack
         unsafe gc.pointee.weakObjects = weak
         unsafe gc.pointee.ephemerons = ephs

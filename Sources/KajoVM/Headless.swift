@@ -533,6 +533,18 @@ extension Headless {
                 ("nativePublishedWhileRunning", "\(v[.nativePublishedWhileRunning])"),
                 ("nativePublicationStops", "\(v[.nativePublicationStops])"), ("nativeCrossUnitReturns", "\(vm.nativeCrossUnitReturns)"),
                 ("nativeVerifies", "\(v[.nativeVerifies])"), ("nativeVerifierFailures", "\(v[.nativeVerifierFailures])")]
+        // Part 3: unbinding, retirement, the code epoch.
+        let retired = vm.nativeRetiredUnits
+        out += [("nativeUnboundForward", "\(v[.nativeUnboundForward])"), ("nativeUnboundDeath", "\(v[.nativeUnboundDeath])"),
+                ("nativeUnitsRetired", "\(v[.nativeUnitsRetired])"), ("nativeRetiredWhileInNative", "\(v[.nativeRetiredWhileInNative])"),
+                ("nativeRangesReused", "\(v[.nativeRangesReused])"), ("nativeRangesReleased", "\(v[.nativeRangesReleased])"),
+                ("nativeCodeEpochWaits", "\(v[.nativeCodeEpochWaits])"),
+                ("nativeCodeEpochWaitMs", unsafe String(format: "%.3f", Double(v[.nativeCodeEpochWaitNs]) / 1e6)),
+                ("nativeCodeEpochWaitMaxMs", unsafe String(format: "%.3f", Double(vm.nativeCodeEpochWaitMaxNs) / 1e6)),
+                ("nativeEpochLeaves", "\(vm.nativeEpochLeaves)"),
+                ("nativeRequestsAtRunTime", "\(v[.nativeRequestsAtRunTime])"), ("nativeRequestsDeferred", "\(v[.nativeRequestsDeferred])"),
+                ("nativeRequestsNoUnit", "\(v[.nativeRequestsNoUnit])"), ("nativeRequestsAlreadyBound", "\(v[.nativeRequestsAlreadyBound])"),
+                ("nativeRetiredUnitList", retired.isEmpty ? "-" : retired.map(String.init).joined(separator: ","))]
         return out
     }
 }
