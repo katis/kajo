@@ -1398,3 +1398,143 @@ one unit retires in a run, and its reuse is one step that reads `needs`
 and gives the range out together. A second unit is not a small change (a
 second bound method that dies or is forwarded, a reading step apart from
 the give-out step, `needs` kept per retirement).
+
+### Item 2: a wrapper's raw method oop across a stop
+
+How the interpreter's own send keeps its method across the three calls
+(`Interpreter/Send.swift`): `send` finds the method in the lookup cache or
+by `lookupMiss` (the receiver's class's dictionary) and passes the raw oop
+to `invoke`, which passes it to `primitiveSend` or `activate`; `activate`
+and `activateClosure` pass it to `stackOverflow` when the frame does not
+fit. Nothing roots it until `activate` stores it in the new frame
+(`hdr[Frame.method] = method`), which `gatherRoots` scans to the saved sp
+and a forwarding stop rewrites. `save` before a primitive records the
+caller's registers (`regs.method` is the caller's method). So the
+interpreter is safe exactly where no stop can fall between the lookup and
+the frame, and the native wrappers call the same three functions with the
+same raw oop, taken from the same cache: they have the same root at the
+same time.
+
+- **VT_OVERFLOW (`nativeOverflow`): refuted.** `stackOverflow` has no
+  point where a stop can fall: `grown` saves the registers and calls
+  `growStack` (`Processes/StackGrowth.swift`), which mallocs a segment and
+  takes the scheduler lock (no poll, no park, no heap allocation); then
+  `activate` or `activateClosure` push the frame; the failure path's
+  `Machine.fail` records an error. After it the callee is in that frame.
+  The wrapper reads the raw oop afterwards only for the test hook. The
+  test `aCalleeReplacedWhileAWorkerIsInsideVTOverflowIsHeldByItsFrame`
+  stops worker 1 inside the wrapper (the hook, the only stop inside it),
+  replaces `leaf:` in its class so that nothing but the frame holds the
+  old method, and collects: `retirement death-inside=overflow
+  answer=4501500 survived=true landed=false tries=200
+  heapVerifierFailures=0 ... unboundDeath=0` (`runs/item2-death-1.txt`):
+  the old `leaf:` survives with its line, no copy of `spin:` takes its
+  entry, the Process answers right. A forward cannot land there in the
+  product: the redefine primitive refuses while a frame runs a method of
+  the class (`frameHolding`, `ObjectModel/LiveClasses.swift`); the seam
+  `VM.forwardMethods` has no such rule, and a first form of this test
+  that forwarded `leaf:` through it with the frame live tripped an
+  assertion in `ObjectMemory.load` (`runs/item2-forward-2.txt`): that is
+  the seam's misuse, not a path of the product.
+- **VT_SPECIAL (`nativeSpecial`): refuted.** The block oop is computed
+  only when a test hook is set and is read only by the hook.
+  `specialSend` takes no method: a closure's `value` either runs
+  `activateClosure` at once (no stop before the frame) or sends through
+  `send(... poll: true)`, whose poll (`pollAndSend`) may park, after which
+  the registers are restored and the send looks the primitive up again;
+  the value primitive's `activateClosure` then reads the receiver from the
+  stack (`(r.sp - argc).pointee`) and the block method from the closure
+  (`ObjectModel/Closures.swift`, the first lines of `activateClosure`).
+  The closure is on the stack, a root a forward rewrites. No new test:
+  the hook's stop is after the frame exists, where the frame holds the
+  block method, as for VT_OVERFLOW.
+- **VT_INVOKE (`nativeInvoke`): read, not shown, not refuted.**
+  `primitiveSend` uses the method after the primitive returns when it
+  fails (`om.count(of: om.load(Oop(raw: method), MethodLayout.bytecodes))`
+  and `activate(... method ...)`) and when it records an error
+  (`om.load(Oop(raw: method), MethodLayout.selector)`), and a primitive
+  can stop or park in between (an install, a make, a definition, `become:`,
+  an instance walk, a polled byte primitive). No root holds the method
+  during the primitive: no frame exists yet, `regs.method` is the
+  caller's, and `frameHolding` does not see a method with no frame. A
+  death needs the method removed from its class and a cycle completed
+  while the primitive is inside; a forward needs a redefinition while it
+  is inside. The interpreter's own send has exactly the same exposure
+  (the same function, the same argument), older than this module; part 3
+  removed the registry root that a late-bound primitive method had until
+  then. Not shown here: it needs a primitive that stops behind another
+  worker's stop and then fails (an install into a class whose dictionary
+  would pass `Header.maxSlots` is refused inside the stop), with the other
+  stop removing and collecting the method; no seam reaches that order
+  without a change inside `primitiveSend`. The fix would hold the method
+  where the stop's roots are gathered and a forwarding stop rewrites, for
+  the primitive's length, and read it back after: inside `primitiveSend`
+  (the interpreter's path too) or a root slot of the worker's state added
+  to `gatherRoots`. Both touch what the brief reserves; left as a
+  decision.
+
+### Item 4: the install and make primitives' allocation inside their stop
+
+- **Primitive 97 (install): shown.** `installInDictionary`
+  (`ObjectModel/ObjectModelPrimitives.swift`) allocates the new method
+  dictionary inside the install's stop with `om.allocate(...,
+  extraRoots: [cls, sel, method])`; its fallback `collect(extraRoots:)`
+  runs the promote-all hook with those roots only (`promoteAllForOldSpace`
+  uses `extra ?? gatherRoots`, and `extra` is given) and marks from the
+  class table, the registry and those roots. A Process's stack and the
+  workers' registers are not among them. The test
+  `anObjectHeldOnlyByAStackSurvivesAnInstallWhoseAllocationCollects`
+  (`Tests/KajoVMTests/ObjectModel/InstallRootsTests.swift`, by hand with
+  `KAJO_INSTALL_ROOTS_BY_HAND=1`) forces the fallback with the object
+  memory's stress flag `collectAtEveryAllocation` (the same
+  `collect(extraRoots:)` a full heap runs): a Process holds a new Array
+  only in a temp and spins; another installs a method; the first then
+  reads its Array (`runs/item4-shown.txt`):
+
+      install-roots: held=true installed=true collections=2 answer=@1 error=Optional(primitiveFailed #at: (receiver MethodDictionary) primitive 1 in UndefinedObject>>holder at pc 43) verifierFailures=0 reports=[]
+
+  The Array was freed and its entry reused by the new MethodDictionary;
+  no verifier said so. The test fails and stays out of the gates until a
+  module fixes it.
+- **Primitive 143 (make): refuted.** `primMakeMethod` passes the stop's
+  roots to the method heap (`roots: stop.roots() + [c.receiver, c.arg0]`,
+  `ObjectModel/LiveMethods.swift`), and `LiveMethodHeap` gives them to
+  every `om.allocate` as extra roots.
+
+### Item 5: the native-loop test's bound
+
+**What the 235 ms were.** Part 3's tier line
+(`part3/check/swift-test-load.txt`): `s=0.2352 bound=1.0 leaves=1
+preemptions=0 iterations=146611 ... epochWaits=1`. One leave at a native
+poll, no preemption, one wait for the code epoch: the protocol did what it
+does alone, once. The loop's work between two polls is one poll countdown
+(microseconds; the run made 146611 iterations in all), so the 235 ms were
+time in which the worker or the publisher thread did not run: the tier's
+shards beside twelve default-QoS loops. The line carried no split. It does
+now (`stopS`, the unbind's stop; `epochWaitMaxMs`, the publisher's wait
+from its first sight of the retirement to the release): six runs beside
+twelve loops and the Linux count in Docker (`runs/item5-loaded.txt`) read
+2.5 to 8.5 ms in all, the stop 0.7 to 1.9 ms, the epoch wait 1.7 to 4.7
+ms, `leaves=1 preemptions=0` each.
+
+**The assertion now** (`nativeLoopRetirement`, `RetirementTests.swift`):
+an order. A publisher hook at `.serviced` for unit 1 reads worker 1's code
+epoch word the first time the unit reads released; the test asserts that
+word is past the retirement's E (`wordAtRelease > retiredAt`: the worker
+had left the code it was in and entered again), `leaves > 0` and
+`preemptions == 0`. The wait ends on the release or on a quiet stretch in
+which worker 1's word did not change (60 s, 600 s under the sanitizer);
+the quiet stretch prints as `retirement.nativeLoop` (kind quiet) and the
+total as `retirement.nativeLoop.total` (kind time). Alone
+(`runs/item5-1.txt`): `noLeave=false reused=true s=0.0014 stopS=0.0008
+epochWaitMaxMs=0.799 quietS=0.0006 quietBound=60.0 retiredAt=1
+wordAtRelease=2 leaves=1 preemptions=0`.
+
+**The broken form**: the switch `nativeNoEpochLeave`
+(`NativeTierTestSwitches`, its row in `SwitchTableTests`; `VM.init` does
+not give the workers the wanted epoch, so `nativeEpochWanted` never asks
+them to leave). `withNoLeaveAtANativePollTheRangeWaitsForTheLoopToEnd`
+runs the same body with a 2 s quiet bound: `noLeave=true reused=false
+s=2.0010 ... quietS=2.0003 quietBound=2.0 ... leaves=0 preemptions=0 ...
+reusedAtEnd=1`: the wait ended on its quiet bound with no release and no
+leave, and the range went once the loop ended.
