@@ -334,6 +334,14 @@ struct NativeTierTestSwitches: Sendable {
     var nativeReuseWithoutCodeEpoch = false
     var nativeReuseOnStopEpoch = false
     var nativeDeathBeforeBound = false
+    /// Part 3's follow-up: the workers' code epoch words read once per
+    /// pass of `serviceRetired`, at its first retired unit, and used for
+    /// every later unit of the pass (0110a25's code): a unit a stop retired
+    /// after the reading is judged by words read before its retirement, and
+    /// its range is given out under a worker that entered its code in
+    /// between (the verifier's check at the reuse; the forcing test's
+    /// product assertion).
+    var nativeReuseOneReading = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

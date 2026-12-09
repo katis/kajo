@@ -24,6 +24,11 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // module 6 variant), and asks for the range; the verifier at the next
     // stop is the check. The death variants decide in a stop alone.
     case nativeReuseWithoutCodeEpoch, nativeReuseOnStopEpoch, nativeDeathKeepsLine, nativeDeathBeforeBound
+    // Part 3's follow-up: the words read once per pass of the publisher.
+    // Worker 1 runs the ring (units 1 and 2) while one thread retires unit
+    // 1 and then unit 2, each in a stop of its own, and another asks for
+    // the ranges; the verifier's check at the reuse is the check.
+    case nativeReuseOneReading
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -265,6 +270,35 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["retiredWhileInNative"] = rt.counter(.nativeRetiredWhileInNative)
             if rt.vm.result(of: p) == int(-1) { r.failures.append("the ring answered wrong") }
             seededStop(rt, verifyHeap: f == 0, &r)
+        case .nativeReuseOneReading:
+            let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", start: false) { c in
+                c.nativeTestSwitches.nativeReuseOneReading = broken
+            }
+            rt.publishAll()
+            let p = rt.spawn("loop")
+            let worker = toySpawn { while rt.vm.liveProcessCount > 0 { _ = rt.vm.runOneSlice(worker: 1) } }
+            let retirer = toySpawn {
+                rt.vm.unbindNativeForTest(rt.ring(0..<3))
+                rt.vm.unbindNativeForTest(rt.ring(3..<6))
+            }
+            let publisher = toySpawn {
+                rt.vm.serviceNativeRetired()
+                rt.vm.serviceNativeRetired()
+            }
+            retirer.join()
+            publisher.join()
+            rt.vm.withWorldStopped {}
+            rt.vm.setGlobalNow(11, int(1))
+            worker.join()
+            rt.vm.serviceNativeRetired()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["reused"] = rt.counter(.nativeRangesReused)
+            r.numbers["retiredWhileInNative"] = rt.counter(.nativeRetiredWhileInNative)
+            if rt.vm.result(of: p) == int(-1) { r.failures.append("the ring answered wrong") }
+            if f > 0 && ProcessInfo.processInfo.environment["KAJO_SEEDED_REPLAY"] != nil { print("seeded native messages: \(rt.nativeMessages)") }
+            seededStop(rt, verifyHeap: f == 0, &r)
         case .nativeDeathKeepsLine:
             // RetirementTests.deathKeepsLine, the collection on another thread.
             let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) {
@@ -411,6 +445,12 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     .publishLineBeforeUnit: [4, 5, 6],
     .nativeReuseWithoutCodeEpoch: [1, 2, 3], .nativeReuseOnStopEpoch: [1, 2, 3],
     .nativeDeathKeepsLine: [1, 2, 3], .nativeDeathBeforeBound: [1, 2, 3],
+    // Part 3's follow-up: nativeReuseOneReading is not found in 1...200
+    // (hits 0, part3-followup/runs/seeded-search-nativeReuseOneReading-2.txt)
+    // and has no row: its window needs the publisher's one reading to find
+    // worker 1 outside native code, then worker 1's entry into unit 2 and
+    // unit 2's retirement before the publisher reads that unit's state.
+    // RetirementTests forces that order with a hook between two units.
 ]
 
 @Suite struct SeededVariantTests {

@@ -184,6 +184,10 @@ struct NativeReuse {
     let retiredAt: UInt64
     let smallestWord: UInt64
     let worker: Int
+    /// Part 3's follow-up: the smallest word read again at the reuse itself
+    /// (inside participation), and whose it is.
+    let wordAtReuse: UInt64
+    let workerAtReuse: Int
 }
 
 /// Part 3: what the publisher and the stops share under `requestLock`: the
@@ -238,6 +242,11 @@ enum NativePublishPoint: Int32 {
     /// `publishLineBeforeUnit`: after the line stores and `leaveVM`, before
     /// the unit's entries.
     case lined = 2
+    /// Part 3's follow-up: `serviceRetired`, after a retired unit's range
+    /// was handled (given out, left to the trap, or left to wait), before
+    /// the next unit's state is read; outside participation. The value is
+    /// the unit's index, not a method.
+    case serviced = 3
 }
 
 /// A test's hook at the publisher's points (C convention: it runs on the
@@ -624,8 +633,23 @@ func verifyNativeAtStop(_ vm: VMPointer) {
     let reuses = unsafe b.pointee.queue.pointee.reuses
     unsafe b.pointee.queue.pointee.reuses.removeAll()
     unsafe b.pointee.requestLock.unlock()
+    // What the reuse checks can see. The first compares the reading the
+    // publisher decided by with the retirement's E: it finds a decision
+    // made against the words (the switches `nativeReuseWithoutCodeEpoch`,
+    // `nativeReuseOnStopEpoch`), but not a reading that was stale, since a
+    // stale reading of a quiescent worker passes it. The second (part 3's
+    // follow-up) reads the words themselves again at the reuse, inside the
+    // publisher's participation: a word at or below E there is a worker
+    // that entered before the retirement and is still inside, whatever the
+    // decision read (`nativeReuseOneReading`). Neither sees a worker that
+    // was inside at the decision and left before the reuse: that reuse was
+    // wrong by its reading and is safe by its time, and the first check
+    // names it.
     for r in reuses where r.smallestWord <= r.retiredAt {
         problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to unit \(r.unit) while worker \(r.worker)'s code epoch word read \(r.smallestWord)")
+    }
+    for r in reuses where r.wordAtReuse <= r.retiredAt {
+        problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to unit \(r.unit) with worker \(r.workerAtReuse) inside its code: its code epoch word read \(r.wordAtReuse) at the reuse")
     }
     // Markers: every Process with a stack, its frames from the saved header.
     unsafe vm.pointee.schedLock.lock()
@@ -641,13 +665,22 @@ func verifyNativeAtStop(_ vm: VMPointer) {
         while h > 0 && h + Frame.context <= top && frames < 1 << 20 {
             let cw = unsafe base[h + Frame.context]
             if cw & 1 != 0 && untagged(cw) >= nativeMarkerBase {
+                // Part 3's follow-up: a marker is a flag (`returnSlow` takes
+                // any marker to the driver, which reads the caller's line
+                // again; generated code never indexes the table by one), so
+                // a frame marked before its caller's unit retired keeps a
+                // marker into a retired or released range, and that is no
+                // fault. The check is that the index is inside some unit's
+                // range (part 2 required a registered unit's, which a
+                // seeded run of two retirements under a running ring read
+                // as a failure: part3-followup/runs/seeded-replay-71.txt).
                 let ix = untagged(cw) - nativeMarkerBase
                 var ok = false
-                for u in 0..<n where unsafe states[u] == NativeUnitState.registered
+                for u in 0..<n where unsafe states[u] != NativeUnitState.unregistered
                     && ix >= b.pointee.units[u].base && ix < b.pointee.units[u].base + b.pointee.units[u].count {
                     ok = true
                 }
-                if !ok { problems.append("a native marker \(ix) in a frame of record \(i) names no registered unit's range") }
+                if !ok { problems.append("a native marker \(ix) in a frame of record \(i) names no unit's range") }
             }
             guard let c = unsafe callerHeader(base, h) else { break }
             h = c

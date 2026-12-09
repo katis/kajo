@@ -65,6 +65,7 @@ let switchTable: [String: SwitchRow] = [
     "NativeTierTestSwitches.nativeReuseWithoutCodeEpoch": .test("RetirementTests.swift", "retireInside"),
     "NativeTierTestSwitches.nativeReuseOnStopEpoch": .test("RetirementTests.swift", "retireInside"),
     "NativeTierTestSwitches.nativeDeathBeforeBound": .test("RetirementTests.swift", "deathBeforeBound"),
+    "NativeTierTestSwitches.nativeReuseOneReading": .test("RetirementTests.swift", "retireBetweenUnits"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),
     "NurseryTestSwitches.dropCarriedHolders": .test("AgeTests.swift", "anOldHolderOfASurvivorStaysRemembered"),
     "NurseryTestSwitches.forgetPromotedHolders": .test("AgeTests.swift", "aPromotedHolderOfASurvivorIsRemembered"),

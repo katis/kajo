@@ -251,11 +251,31 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
     let own = unsafe ps.pointee.own
     let sw = unsafe vm.pointee.config.nativeTestSwitches
     var wanted: UInt64 = 0
-    var smallest: (word: UInt64, worker: Int)? = nil
+    var once: (word: UInt64, worker: Int)? = nil
+    let hook = unsafe ps.pointee.hook
     for u in 0..<n where unsafe b.pointee.lives[u].state.load(ordering: .acquiring) == NativeUnitState.retired {
+        // A test's hook between two units (`NativePublishPoint.serviced`).
+        defer { if let f = unsafe hook.at { unsafe f(hook.context, NativePublishPoint.serviced.rawValue, UInt64(u)) } }
         let r = unsafe b.pointee.lives[u].retiredAt.load(ordering: .relaxed)
-        if smallest == nil { smallest = unsafe smallestCodeEpochWord(vm, b) }
-        let s = unsafe smallest.unsafelyUnwrapped
+        // Part 3's follow-up: the words are read for this unit, after its
+        // state's acquiring load just above. The stop that retired it
+        // stored `retired` with a releasing store after every worker
+        // parked; a worker that entered native code before that stop
+        // stored its word before parking (no poll between the store and
+        // the entry), and the park and the stop's release order it before
+        // the state's store. So the load above makes every such worker's
+        // word (or a later one) visible here, and a worker that enters
+        // after the stop reads E past `r`. One reading for the whole loop
+        // (the broken variant `nativeReuseOneReading`, 0110a25's code) is
+        // stale for a unit a stop retired after it: the publisher's own
+        // `enterVM` below waits for exactly such a stop.
+        let s: (word: UInt64, worker: Int)
+        if sw.nativeReuseOneReading {
+            if once == nil { once = unsafe smallestCodeEpochWord(vm, b) }
+            s = unsafe once.unsafelyUnwrapped
+        } else {
+            s = unsafe smallestCodeEpochWord(vm, b)
+        }
         var allowed = s.word > r
         if sw.nativeReuseWithoutCodeEpoch {
             allowed = true
@@ -278,6 +298,11 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         // registered unit's).
         let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
         unsafe enterVM(vm, pw)
+        // For the verifier: the words again, at the reuse itself (inside
+        // participation, after the decision). A word at or below the
+        // retirement's E here is a worker that entered before the
+        // retirement and is still inside: no later entry can store one.
+        let at = unsafe smallestCodeEpochWord(vm, b)
         if next >= 0 {
             unsafe writeUnitEntries(b.pointee.units + next, b.pointee.resume)
             unsafe b.pointee.lives[next].state.store(NativeUnitState.registered, ordering: .releasing)
@@ -285,7 +310,8 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
             unsafe vm.count(.nativeRangesReused)
             unsafe vm.count(.nativeUnitsRegistered)
             unsafe b.pointee.requestLock.lock()
-            unsafe b.pointee.queue.pointee.reuses.append(NativeReuse(unit: next, from: u, retiredAt: r, smallestWord: s.word, worker: s.worker))
+            unsafe b.pointee.queue.pointee.reuses.append(NativeReuse(unit: next, from: u, retiredAt: r, smallestWord: s.word, worker: s.worker,
+                                                                    wordAtReuse: at.word, workerAtReuse: at.worker))
             unsafe b.pointee.requestLock.unlock()
         } else {
             unsafe vm.count(.nativeRangesReleased)

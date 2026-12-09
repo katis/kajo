@@ -487,6 +487,124 @@ extension NativeWrapperKind: CustomTestStringConvertible {
     public var testDescription: String { "\(self)" }
 }
 
+// MARK: - two retirements in one pass of the publisher
+
+/// The hook of the next test, on the publisher's thread (the test's): at
+/// `.serviced` for unit `first` (its range just handled, the next unit's
+/// state not yet read), worker 1 enters unit `second`'s code and stops
+/// inside a wrapper (`inside`), and unit `second` retires in a host stop.
+final class RetireBetweenUnits: @unchecked Sendable {
+    let first: Int
+    let body: () -> Void
+    let fired = Atomic<Bool>(false)
+    init(first: Int, body: @escaping () -> Void) { self.first = first; self.body = body }
+    func at(_ point: Int32, _ m: UInt64) {
+        guard point == NativePublishPoint.serviced.rawValue, m == UInt64(first), !fired.load(ordering: .relaxed) else { return }
+        fired.store(true, ordering: .relaxed)
+        body()
+    }
+}
+
+/// What the stale-reading test reads.
+struct BetweenUnitsResult {
+    var fired = false
+    var inside = false
+    var reusedBefore: UInt64 = 0
+    var reusedWhileInside: UInt64 = 0
+    var secondStateWhileInside = -1
+    var reusedAfter: UInt64 = 0
+    var failures: UInt64 = 0
+    var answer: Int64 = 0
+    var messages = ""
+    var line = ""
+}
+
+/// Part 3's follow-up, item 1: the publisher's `serviceRetired` handles
+/// unit 1 (retired with no worker inside native code); between that unit
+/// and the next, worker 1 enters unit 2's code (`leaf:`, from `deep:`) and
+/// stops inside VT_OVERFLOW, and a host stop retires unit 2. In the same
+/// call the publisher then reads unit 2 retired: its range must not be
+/// given out while worker 1 is inside. `oneReading`: the broken variant
+/// `nativeReuseOneReading` (the words read once, at the first retired unit,
+/// as on 0110a25).
+func retireBetweenUnits(oneReading: Bool = false) throws -> BetweenUnitsResult {
+    let rt = try retireRuntime(units: 4, generations: 2, assign: wrapperAssign, assignKey: "wrappers", background: 1) { c in
+        c.sliceNs = 1_000_000_000
+        c.nativeTestSwitches.nativeReuseOneReading = oneReading
+    }
+    if let refused = rt.vm.nativeReport?.refused { Issue.record("refused: \(refused)") }
+    rt.publishAll()
+    var r = BetweenUnitsResult()
+    let pid = rt.method("pid:"), leaf = rt.method("leaf:")
+    // Unit 1 retires with no worker in native code.
+    #expect(rt.vm.unbindNativeForTest([pid]) == 1)
+    let inside = InsideWrapper(vm: rt.vm, kind: .overflow, target: leaf)
+    let wrapper = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+    defer { wrapper.deallocate() }
+    wrapper.initialize(to: NativeWrapperHook())
+    unsafe wrapper.pointee.context = Unmanaged.passUnretained(inside).toOpaque()
+    unsafe wrapper.pointee.at = { ctx, k, m in unsafe Unmanaged<InsideWrapper>.fromOpaque(ctx!).takeUnretainedValue().at(k, m) }
+    rt.vm.setNativeWrapperHook(wrapper)
+    let bound = underThreadSanitizer ? 600.0 : 120.0
+    var p = Oop.none
+    let between = RetireBetweenUnits(first: 1) {
+        p = rt.spawn("deep:", [Oop(smallInteger: 3000)])
+        if eventually(bound, margin: "retirement.betweenUnits.inside") { inside.inside.load(ordering: .acquiring) } {
+            r.inside = true
+            #expect(rt.vm.unbindNativeForTest([leaf]) == 1)
+        }
+    }
+    var hook = unsafe NativePublishHook()
+    unsafe hook.context = Unmanaged.passUnretained(between).toOpaque()
+    unsafe hook.at = { ctx, point, m in unsafe Unmanaged<RetireBetweenUnits>.fromOpaque(ctx!).takeUnretainedValue().at(point, m) }
+    rt.vm.setNativePublishHook(hook)
+    r.reusedBefore = rt.counter(.nativeRangesReused)
+    rt.vm.serviceNativeRetired()
+    r.fired = between.fired.load(ordering: .relaxed)
+    // The product's claim: with worker 1 still inside VT_OVERFLOW, unit 2's
+    // range has not been given out.
+    r.reusedWhileInside = rt.counter(.nativeRangesReused)
+    r.secondStateWhileInside = rt.vm.nativeUnitStates[2]
+    inside.release.store(true, ordering: .releasing)
+    rt.waitAllTerminated(bound, margin: "retirement.betweenUnits.end")
+    if p != .none { r.answer = rt.result(p) }
+    rt.vm.setNativePublishHook(NativePublishHook())
+    rt.vm.serviceNativeRetired()
+    rt.vm.withWorldStopped {}
+    r.reusedAfter = rt.counter(.nativeRangesReused)
+    r.failures = rt.nativeVerifierFailures
+    r.messages = rt.nativeMessages
+    rt.vm.setNativeWrapperHook(nil)
+    r.line = "retirement between-units oneReading=\(oneReading) fired=\(r.fired) inside=\(r.inside) reusedBefore=\(r.reusedBefore) reusedWhileInside=\(r.reusedWhileInside) unit2WhileInside=\(r.secondStateWhileInside) reusedAfter=\(r.reusedAfter) answer=\(r.answer) nativeVerifierFailures=\(r.failures) \(rt.retireLine) messages=\(r.messages)"
+    print(r.line)
+    rt.stop(verifyHeap: false)
+    return r
+}
+
+/// Two retirements in one pass of the publisher: the second unit is judged
+/// by the workers' words read after its own state, so its range waits for
+/// the worker inside it (one reuse while inside: unit 1's), and is given
+/// out once it left.
+@Test func aUnitRetiredDuringThePublishersPassIsJudgedByWordsReadAfterIt() throws {
+    let r = try retireBetweenUnits()
+    #expect(r.fired && r.inside, "\(r.line)")
+    #expect(r.reusedWhileInside == 1 && r.secondStateWhileInside == NativeUnitState.retired,
+            "unit 2's range was given out while worker 1 was inside its code: \(r.line)")
+    #expect(r.reusedAfter == 2 && r.answer == 3000 * 3001 / 2, "\(r.line)")
+    #expect(r.failures == 0, "\(r.messages)")
+}
+
+/// The broken variant: the words read once per pass, as on 0110a25. Unit
+/// 2's range is given out with worker 1 inside its code; the verifier's
+/// check at the reuse (the words read again there) names it, where the
+/// check of the decision's own reading is silent.
+@Test func readOnceForThePassTheSecondUnitsRangeIsGivenOutUnderAWorkerInside() throws {
+    let r = try retireBetweenUnits(oneReading: true)
+    #expect(r.fired && r.inside, "\(r.line)")
+    #expect(r.reusedWhileInside == 2 && r.secondStateWhileInside == NativeUnitState.released, "\(r.line)")
+    #expect(r.failures > 0 && r.messages.contains("inside its code"), "\(r.messages)")
+}
+
 // MARK: - while workers run
 
 /// A worker in a native loop of unit 0 that does not return to the driver
