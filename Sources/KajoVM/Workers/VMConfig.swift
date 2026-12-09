@@ -89,6 +89,11 @@ struct VMConfig: Sendable {
         get { nativeTier?.requestOrder ?? .roundRobin }
         set { nativeTier = NativeTierConfig(nativeTier, requestOrder: newValue) }
     }
+    /// Part 3: the broken variants of unbinding and retirement.
+    var nativeTestSwitches: NativeTierTestSwitches {
+        get { nativeTier?.testSwitches ?? NativeTierTestSwitches() }
+        set { nativeTier = NativeTierConfig(nativeTier, testSwitches: newValue) }
+    }
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -310,16 +315,21 @@ struct VMTestSwitches: Sendable {
     var publishWithoutRecheck = false
     var publishOutsideParticipation = false
     var publishLineBeforeUnit = false
-    /// The native tier's core, part 3 (docs/modules/native-tier-core.md):
-    /// unbinding and retirement's broken variants. A bound method kept
-    /// bound after its death (its line survives the method and names a
-    /// freed or reused entry: the verifier). A retired range given out with
-    /// no code epoch, and given out on module 6's rule that every pause
-    /// frees (a worker parked twice inside one wrapper call returns into a
-    /// range given out: the verifier's reuse check). The bound methods'
-    /// death decided at the start of the final mark's stop, before its
-    /// bound is known to hold (a method then marked was unbound as dead:
-    /// the check at the commit).
+}
+
+/// The native tier's core, part 3 (docs/modules/native-tier-core.md):
+/// unbinding and retirement's broken variants, held by `NativeTierConfig`
+/// (a field more in `VMTestSwitches` moved every later field of `VMConfig`
+/// and `VMState`, and with them `pollSlow`, `park`, `enterVM`, `leaveVM`).
+/// A bound method kept bound after its death (its line survives the method
+/// and names a freed or reused entry: the verifier). A retired range given
+/// out with no code epoch, and given out on module 6's rule that every
+/// pause frees (a worker parked twice inside one wrapper call returns into
+/// a range given out: the verifier's reuse check). The bound methods' death
+/// decided at the start of the final mark's stop, before its bound is known
+/// to hold (a method then marked was unbound as dead: the check at the
+/// commit).
+struct NativeTierTestSwitches: Sendable {
     var nativeDeathKeepsLine = false
     var nativeReuseWithoutCodeEpoch = false
     var nativeReuseOnStopEpoch = false
@@ -367,14 +377,17 @@ final class NativeTierConfig: Sendable {
     let publisherThread: Bool
     let publishIntervalUs: Int
     let requestOrder: NativeRequestOrder
+    let testSwitches: NativeTierTestSwitches
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
-         publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil) {
+         publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
+         testSwitches: NativeTierTestSwitches? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
         self.publisherThread = publisherThread ?? o?.publisherThread ?? true
         self.publishIntervalUs = publishIntervalUs ?? o?.publishIntervalUs ?? 0
         self.requestOrder = requestOrder ?? o?.requestOrder ?? .roundRobin
+        self.testSwitches = testSwitches ?? o?.testSwitches ?? NativeTierTestSwitches()
     }
 }

@@ -282,7 +282,7 @@ extension Runtime {
 /// bound line on an entry that holds no method.
 func deathKeepsLine(broken: Bool) throws -> (failures: UInt64, deaths: UInt64, message: String) {
     let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) {
-        $0.testSwitches.nativeDeathKeepsLine = broken
+        $0.nativeTestSwitches.nativeDeathKeepsLine = broken
     }
     rt.publishAll()
     rt.vm.replaceMethods(rt.ring(0..<1))
@@ -312,7 +312,7 @@ func deathBeforeBound(broken: Bool) throws -> (failures: UInt64, deaths: UInt64,
     let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
         c.marking.enabled = true
         c.marking.markerThread = false
-        c.testSwitches.nativeDeathBeforeBound = broken
+        c.nativeTestSwitches.nativeDeathBeforeBound = broken
     }
     rt.publishAll()
     rt.vm.startCycle()
@@ -385,8 +385,8 @@ struct InsideResult {
 func retireInside(_ kind: NativeWrapperKind, variant: String? = nil) throws -> InsideResult {
     let rt = try retireRuntime(units: 4, generations: 2, assign: wrapperAssign, assignKey: "wrappers", background: 1) { c in
         c.sliceNs = 1_000_000_000
-        c.testSwitches.nativeReuseWithoutCodeEpoch = variant == "nativeReuseWithoutCodeEpoch"
-        c.testSwitches.nativeReuseOnStopEpoch = variant == "nativeReuseOnStopEpoch"
+        c.nativeTestSwitches.nativeReuseWithoutCodeEpoch = variant == "nativeReuseWithoutCodeEpoch"
+        c.nativeTestSwitches.nativeReuseOnStopEpoch = variant == "nativeReuseOnStopEpoch"
     }
     if let refused = rt.vm.nativeReport?.refused { Issue.record("refused: \(refused)") }
     rt.publishAll()

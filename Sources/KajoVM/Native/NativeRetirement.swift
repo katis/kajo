@@ -166,7 +166,7 @@ func nativeUnbindForward(_ vm: VMPointer, _ o: UInt64) -> Bool {
 @discardableResult
 func nativeDeathPass(_ vm: VMPointer, dead: (UInt64) -> Bool) -> [UInt64] {
     guard let b = unsafe vm.pointee.native else { return [] }
-    let keep = unsafe vm.pointee.config.testSwitches.nativeDeathKeepsLine
+    let keep = unsafe vm.pointee.config.nativeTestSwitches.nativeDeathKeepsLine
     var died: [UInt64] = []
     var i = unsafe b.pointee.bound.pointee.entries.count - 1
     while i >= 0 {
@@ -226,7 +226,7 @@ func nativeDeathsAtFinalMark(_ vm: VMPointer, _ mk: MarkingPointer) {
 /// of the final mark's stop, before its drain and its bound; what it
 /// unbinds is remembered for the check at the commit.
 func nativeDeathsBeforeBound(_ vm: VMPointer, _ mk: MarkingPointer) {
-    guard let b = unsafe vm.pointee.native, unsafe vm.pointee.config.testSwitches.nativeDeathBeforeBound else { return }
+    guard let b = unsafe vm.pointee.native, unsafe vm.pointee.config.nativeTestSwitches.nativeDeathBeforeBound else { return }
     let om = unsafe mk.pointee.om
     let died = unsafe nativeDeathPass(vm) { o in unsafe isUnmarkedSnapshotEntry(mk, om, o) }
     unsafe b.pointee.bound.pointee.died += died
@@ -246,7 +246,7 @@ func nativeDeathsBeforeBound(_ vm: VMPointer, _ mk: MarkingPointer) {
 func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) {
     let n = unsafe b.pointee.unitCount
     let own = unsafe ps.pointee.own
-    let sw = unsafe vm.pointee.config.testSwitches
+    let sw = unsafe vm.pointee.config.nativeTestSwitches
     var wanted: UInt64 = 0
     var smallest: (word: UInt64, worker: Int)? = nil
     for u in 0..<n where unsafe b.pointee.lives[u].state.load(ordering: .acquiring) == NativeUnitState.retired {

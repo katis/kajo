@@ -25,6 +25,8 @@ let switchStructs: [(file: String, name: String)] = [
     ("ObjectMemory/Config.swift", "TestSwitches"), ("Workers/VMConfig.swift", "VMTestSwitches"),
     ("Nursery/NurseryConfig.swift", "NurseryTestSwitches"), ("Marking/MarkingConfig.swift", "MarkingTestSwitches"),
     ("Relocation/RelocationConfig.swift", "RelocationTestSwitches"), ("YoungCollection/YoungConfig.swift", "YoungTestSwitches"),
+    // The native tier's core, part 3: held by NativeTierConfig.
+    ("Workers/VMConfig.swift", "NativeTierTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -59,10 +61,10 @@ let switchTable: [String: SwitchRow] = [
     "VMTestSwitches.publishWithoutRecheck": .test("LateBindingTests.swift", "forwardBeforePublication"),
     "VMTestSwitches.publishOutsideParticipation": .test("LateBindingTests.swift", "forwardAtCompare"),
     "VMTestSwitches.publishLineBeforeUnit": .test("LateBindingTests.swift", "unitAfterLine"),
-    "VMTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),
-    "VMTestSwitches.nativeReuseWithoutCodeEpoch": .test("RetirementTests.swift", "retireInside"),
-    "VMTestSwitches.nativeReuseOnStopEpoch": .test("RetirementTests.swift", "retireInside"),
-    "VMTestSwitches.nativeDeathBeforeBound": .test("RetirementTests.swift", "deathBeforeBound"),
+    "NativeTierTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),
+    "NativeTierTestSwitches.nativeReuseWithoutCodeEpoch": .test("RetirementTests.swift", "retireInside"),
+    "NativeTierTestSwitches.nativeReuseOnStopEpoch": .test("RetirementTests.swift", "retireInside"),
+    "NativeTierTestSwitches.nativeDeathBeforeBound": .test("RetirementTests.swift", "deathBeforeBound"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),
     "NurseryTestSwitches.dropCarriedHolders": .test("AgeTests.swift", "anOldHolderOfASurvivorStaysRemembered"),
     "NurseryTestSwitches.forgetPromotedHolders": .test("AgeTests.swift", "aPromotedHolderOfASurvivorIsRemembered"),

@@ -242,8 +242,8 @@ enum SeededVariant: String, CaseIterable, Sendable {
             seededStop(rt, verifyHeap: f == 0, &r)
         case .nativeReuseWithoutCodeEpoch, .nativeReuseOnStopEpoch:
             let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", start: false) { c in
-                c.testSwitches.nativeReuseWithoutCodeEpoch = broken && self == .nativeReuseWithoutCodeEpoch
-                c.testSwitches.nativeReuseOnStopEpoch = broken && self == .nativeReuseOnStopEpoch
+                c.nativeTestSwitches.nativeReuseWithoutCodeEpoch = broken && self == .nativeReuseWithoutCodeEpoch
+                c.nativeTestSwitches.nativeReuseOnStopEpoch = broken && self == .nativeReuseOnStopEpoch
             }
             rt.publishAll()
             let p = rt.spawn("loop")
@@ -268,7 +268,7 @@ enum SeededVariant: String, CaseIterable, Sendable {
         case .nativeDeathKeepsLine:
             // RetirementTests.deathKeepsLine, the collection on another thread.
             let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) {
-                $0.testSwitches.nativeDeathKeepsLine = broken
+                $0.nativeTestSwitches.nativeDeathKeepsLine = broken
             }
             rt.publishAll()
             rt.vm.replaceMethods(rt.ring(0..<1))
@@ -284,7 +284,7 @@ enum SeededVariant: String, CaseIterable, Sendable {
             let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
                 c.marking.enabled = true
                 c.marking.markerThread = false
-                c.testSwitches.nativeDeathBeforeBound = broken
+                c.nativeTestSwitches.nativeDeathBeforeBound = broken
             }
             let publisher = toySpawn { rt.publishAll() }
             let marker = toySpawn {
