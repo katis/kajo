@@ -317,3 +317,470 @@ file, and parts 2 to 4 revised. No code of the product, no tier.
 5. What does the compile thread's QoS default to? Recommended: utility,
    raised as the marker's is when something waits on it; part 1's item 4
    says what it costs.
+
+## Part 1 as measured
+
+2026-12-10, by part 1's build agent, at 44796ea. Nothing of the product
+changed: every number below is from a scratch clone of 44796ea with
+uncommitted patches, kept as diffs in
+`~/kajo-scratch/native-tier-compile/part1/patches/` (`jit.diff`, the
+lowering's second front, `--native-jit`, `kajo jit-batches`, the live
+facts reader, the sampler, the request order, the verifier's switch and a
+compile thread that burns beside the vehicle; `enter.py`, item 5's two
+forms; `COMMIT` names 44796ea). Paths below are relative to that
+directory's parent `part1/`. Toolchain: swift.org 6.4.2 (swiftly) for
+Swift, Rust 1.100.1 for the lowering, built offline from the cargo cache
+through the clone's own `scripts/lower-build.sh`.
+
+### What is not met, said first
+
+- **By the rule no compiling policy wins** (item 4, clause P4). Every
+  policy that gains on the kernel's tests in wall clock pays for it in
+  process cycles once its compile CPU is counted: background compiling of
+  every method reads 0.987 of interpreted in wall clock and 1.698 in
+  cycles; the sample policy with what it sends reads 0.830 in wall clock
+  (a bound: the vehicle, no compile thread) and about 1.11 in cycles with
+  its compile CPU added from item 2. Compiling everything at start reads
+  1.335 on the kernel's tests and 11.3 on the development tests. The vehicle's bounds and the
+  compile CPU are said apart below.
+- **Starting position 7 is wrong.** Under every compiling policy the
+  crossings between the engines are not fewer but thousands of times
+  more than with everything bound: 14.9 million each way while
+  background compiling publishes, 25.7 million under the sample policy
+  with what it sends, against 752 with every method bound at start. The
+  interpreter's missing entry and the callees left interpreted decide
+  these policies; item 5 measures the entry.
+- **The late arms fail one kernel test** under the vehicle at the
+  measured compile rate: `KnownFaultsTest>>testARetiredSourceGoesWithItsMethod`
+  ("Expected 5 but was 6"), 5 launches of 5 in each of three late arms,
+  because a request made at an install holds its method by a pending root
+  until the publisher reaches it, seconds later (a finding of the core's
+  requests, below). Item 4 is read on the 267 other tests, by the rule's
+  addendum 1, written before the run it governs.
+- **The interpreter's entry reads "no" by the rule on both forms**
+  (item 5): no gain under the background policy or with everything
+  bound, and a cost to the interpreter on kernels (form B, the product
+  form, `sends` 1.308) and on the kernel's tests (form A, the cheat,
+  1.064). Part 4's entry is not built as briefed.
+- Not done of the brief's items: item 4's twelve kernels (only the two
+  test rows ran under the policies; the kernels ran in items 1 and 5);
+  activations by engine (the counting build of the product-configuration
+  module was not applied: item 4 reads crossings in both directions and
+  sends by engine, item 5 the activations its entry saw); item 5's wider
+  subset beside the entry.
+- Nothing at 8 workers in items 2 to 6; no device (none is in this
+  module). The Mac was not silent: `mediaanalysisd` at 1.3 cores at item
+  1's first start, `corespotlightd` at 1.8 cores at its end, `OrbStack`
+  at up to 0.45 core during items 3 and 4 (the `# start` and `# end`
+  lines of every raw file).
+- The development tests' whole command is 0.35 to 0.5 s read at 10 ms
+  (`/usr/bin/time`), so their spread is 0.029 and the rule's floor 0.030.
+- The compile thread of the burn arms reads the image's facts on the main
+  thread before the program starts (the patch's shape, about 110 ms on
+  the development image), which a compile thread of the tier would not
+  do; part of BB's cost on the development tests is that.
+
+### Item 1: into memory (position 1, held)
+
+`results/item1/table.md` (raw `raw.txt`, the tests `tests.txt`; the
+first pass, kept apart in `results/item1-first-pass/`, lost 18 of 96 jit
+launches to a data region the kernel placed elsewhere, so the arena became
+one mapping: code first, data in the second half).
+
+- The lowering's own crate (`lower/`) with `cranelift-jit` 0.138.1 and
+  `libc` added (the lock gains 21 packages, all from the cache; nothing
+  downloaded) and a memory provider over one region mapped for JIT use,
+  reserved once (512 MiB of code and 512 MiB of data address space by
+  default), written under `pthread_jit_write_protect_np` on the compiling
+  thread, the instruction cache cleaned at `finalize`. `lower_all` runs
+  unchanged over the JIT module (`&mut dyn Module`); the only difference
+  is `is_pic false` (cranelift-jit takes PIC only on x86-64).
+- The twelve kernels, both configurations (`lowered`, every method;
+  `lowered-subset`, the product's), three launches each at 1 worker and
+  one at 8: checksums equal to the interpreter's at 1 worker and to the
+  object file's at 8, sends equal, native sends equal to
+  `scripts/native-sends.txt` on all 24 rows, 0 failures. Instructions in
+  memory over the object file's: 0.9993 to 1.0003 (four digits); cycles
+  0.985 to 1.010.
+- The kernel image bound before start through the front: 271 of 271
+  tests; the development image: 366 of 366. Lowering every method of the
+  kernel image took 3.44 s (verifier off) and the whole `kajo test` 13.13 s
+  against 9.80 s with the object file bound; the product's subset 1.15 s
+  and 11.65 s against 10.53 s (one launch each).
+
+### Item 2: the batch (position 2, held)
+
+`results/item2/table.md` (raw `raw.txt`; the kernel image, 3554 methods
+with `--full` and 1207 in the product's subset).
+
+| batch | lowering ms a method, verifier off / on | code bytes a method | total code (every method) |
+|--:|--:|--:|--:|
+| 1 | 1.80 / 2.81 | 6762 | 24.0 MB |
+| 10 | 1.05 / 1.71 | 4079 | 14.5 MB |
+| 100 | 0.97 / 1.60 | 3811 | 13.5 MB |
+| 1000 | 0.97 / 1.59 | 3784 | 13.4 MB |
+| all (one batch) | 0.96 / 1.59 | 3782 | 13.4 MB |
+
+- The fixed part of a batch is the shared slow-path functions and the
+  trampoline: 12 functions (13 with the cold send helper of the product's
+  subset), 2764 bytes of code (3108), 216 bytes of data, 1.1 to 1.4 ms of
+  lowering (1.6 to 1.7 with the verifier). A batch of one method pays it
+  every time and loses the sharing of equal content (no group is shared):
+  twice the code and 1.9 times the time. From 100 methods a batch is
+  within 1 percent of the whole image's cost.
+- Cranelift's verifier is 39 percent of the lowering's time at any batch
+  of 10 or more (5.67 s against 3.46 s for every method), as decision 81
+  measured.
+- The facts are cheap beside the lowering: 20 µs a method to read them
+  from a loaded image (`nativeMethodInfos`), 16 µs a method to write and
+  parse their text; into memory (`finalize`) 4 ms for the whole image.
+  One method at a batch of 100, facts included: 1.01 ms (g, item 4).
+- Data: 1.19 MB for every method (the resume, group and pc tables); a
+  process that compiled every method once holds 13.6 MB of code and
+  1.2 MB of data in the arena.
+
+### Item 3: facts from a running heap (position 3, held)
+
+`results/item3/slots.md` (the table of slots), `run.txt` (the check),
+`ref.txt` (the image file's facts as canonical lines), `live-per*.N`.
+
+- Every slot the facts read is written before the make primitive (or the
+  image build) answers, inside its stop, and never after: the method is
+  read-only and pinned for good, its bytecodes and literal frame too, a
+  Symbol is old at birth. Two things change around a method, each only
+  in a stop: its class's format (a redefine, which forwards the method)
+  and its entry (a forward, a death and a reuse). The hash compared at
+  publication covers both. The name is the only field that is not
+  stable, and the lowering does not read it.
+- The check: a reader on the publisher's participant thread
+  (`LiveFacts.swift` in the patch), inside `enterVM`/`leaveVM`, read all
+  3554 methods of the kernel image four times, one second apart, while
+  the kernel's 271 tests ran (bound late, so the publisher's thread
+  exists): 8 passes of 8 equal to the image file's facts, byte for byte,
+  with 64 methods and with 1 method a participation.
+- Cost: 10 to 12 µs a method read live (17 to 20 on the first pass);
+  a participation of 64 methods holds up to 2.6 ms, one of a method at
+  most 0.34 ms. A stop waits for a participant to leave, so the reader
+  of the tier reads a few methods at a time (the rule for part 2:
+  participation under 0.5 ms).
+
+### Item 4: the policies, bounded with the vehicle (position 6, held)
+
+`results/item4/run2-table.md` (raw `run2.txt`; run 1 `run1.txt` and its
+table; the controls before the rule `controls.txt`; the second run of a
+near clause `run3-near.txt`; the profiles `profile-*.txt`, their lists
+with what they send `profile-*-hc.txt`). Five launches an arm, arms
+rotated, 1 worker; g = 1010 µs (item 2's 1.01 ms a method). Control
+arms in the same run: I, I2 (interpreted) and S, S2 (every method bound
+at start from the object file). Spread on ktests267: 0.0029 in wall
+clock, 0.0017 in cycles (the rule's floor 0.010 applies); on dtests
+0.0286 and 0.0084 (floor 0.030).
+
+| arm | ktests267 wall / I | cycles / I | dtests wall / I | cycles / I | methods bound | crossings in, out |
+|---|--:|--:|--:|--:|--:|--:|
+| S: every method bound at start (control) | 0.653 | 0.644 | 0.686 | 0.684 | 3554 | 752, 798 |
+| C: the product's subset at start (what ships, no compile) | 0.812 | 0.807 | 0.922 | 0.915 | 1620 | 1.66 M |
+| J: every method compiled at start | 1.335 | 1.340 | 11.31 | 11.40 | 3554 | 752, 798 |
+| B: every method in the background (bound, no compile thread) | 0.966 | 0.967 | 1.039 | 1.025 | 3053 | 14.9 M |
+| BB: B with a real compile thread beside | 0.987 | 1.698 | 1.510 | 2.515 | 3072 | 14.8 M |
+| BU: BB at utility QoS | 0.985 | 1.701 | 1.490 | 2.504 | 3062 | 14.9 M |
+| H: what a sample saw, most first (bound) | 1.042 | 1.041 | 1.059 | 1.055 | 547 | 23.8 M |
+| HC: H with what it sends (bound) | 0.830 | 0.827 | 1.059 | 1.060 | 1406 | 25.7 M |
+| N: bound late, nothing requested | 1.004 | 1.002 | 1.000 | 1.014 | 0 | 0 |
+
+- Read by the rule (P1 to P4): J COSTS ktests; C read with its compile
+  at start added (1.23 s for 1207 methods, item 2) is 1.045 and COSTS
+  ktests; H COSTS both rows; HC GAINS ktests in wall clock as a bound but
+  with its compile CPU added (1452 publications x 1.01 ms, about 4.9e9
+  cycles) reads about 1.11 in cycles and does not GAIN, and it COSTS
+  dtests (1.059 and 1.060); BB and BU do not GAIN (cycles 1.70) and COST
+  dtests; B is a bound and its dtests reading is near a cost in both runs
+  (1.039 and 1.025, then 1.039 and 1.029: near, said as near). **No
+  policy wins by P4.** Position 6 holds by P5: J is not the winner and
+  COSTS ktests.
+- What the vehicle cannot see: the compile thread's CPU beside the
+  workers (BB and BU measure it: 3.75 s of a compile thread for every
+  method of the kernel image, done in 3.7 s at either QoS; the tests' own
+  time 0.7 percent slower than B's and the whole command 2.2 percent, the
+  facts read before the start among it); the order a real profile taken while
+  the program runs would give (H and HC take a whole earlier run's
+  profile, more foresight than a sampler has); memory (item 2: 13.6 MB
+  for every method); a sampler's delay before its first sample.
+- On the development tests (95 tests, 0.5 s) no compiling policy can pay
+  back: the background compile reaches 299 of 5217 methods before the
+  run ends.
+- The sample's profile: 547 methods of 3554 ran at a budget check on the
+  kernel's tests (139 265 samples), 352 of 5217 on the development tests;
+  with what they send, 1406 and 1305.
+
+### Item 5: the interpreter's entry (position 7's item; decision 94)
+
+`results/item5/table.md` (raw `tests.txt`, `kernels.txt`; the
+disassembly `disasm/counts.txt` and `disasm/*.s`; the first pass, which a
+fault of form B's first draft ended, in `results/item5-first-pass/`).
+Three aligned `-enable-testing` builds of one tree: the base (Z, the jit
+build), form A (the product-configuration module's cheat as it was: the
+check after `activate` in `invoke`, the registers passed as `Regs` by
+memory) and form B (the same decision with the registers as scalars and a
+Bool answer; the caller leaves with the registers it holds). Each form's
+entry turns off at run time (`KAJO_ENTER=0`) in the same binary. Five
+launches of the test rows, three of the kernels, 1 worker. No policy
+having won item 4, E2 is read under S (every method bound at start) and
+under the vehicle's background policy B (bound late at g).
+
+| reading | form A | form B |
+|---|--:|--:|
+| `interpret`'s instructions (base 1816) | 1976 (+160) | 1864 (+48) |
+| its stores to the stack, loads from it (base 17, 332) | 20, 360 | 15, 346 |
+| indirect branches (one jump table) | 1 | 1 |
+| E2: entry on / off under B, ktests267 wall, cycles | 0.984, 0.983 | 0.998, 0.998 |
+| E2: the same under S | 1.000, 1.001 | 0.997, 0.997 |
+| E2: under B, dtests | 1.032, 1.037 | 1.057, 1.046 |
+| E3: no module, form / base, ktests267 | 1.064, 1.064 | 1.008, 1.007 |
+| E3: the worst kernel, ms and cycles | `ivars` and `st-ivars` 1.047, 1.045 | `sends` 1.308, 1.312 |
+| E4: S bound, form / base, the worst kernel (spread 0.018) | `storeheavy` 1.014 | `floats` 1.012 |
+| S bound, form / base, ktests267 (not a clause) | 1.087, 1.091 | 1.000, 0.999 |
+
+By E5 both forms read **no**: neither gains (the entry under the
+background policy enters 10.6 to 11.8 million activations and the
+crossings back out rise from 13.4 and 14.6 million to 29.3 and 33.4
+million (forms A and B), since what an entered method calls is unbound), and both cost the interpreter (form A
+on ktests and on kernels; form B on four kernels, `sends` by 31 percent,
+with `fib` 11 percent faster: the check moved the loop's code, not only
+its instructions). Under S nearly nothing is entered (768 activations),
+since the interpreter rarely activates a bound method when everything is
+bound. Decision 94's 0.977 and 0.831 were read under the product's
+subset, where the interpreter runs most methods; under a compiling
+policy what decides is that the entered method's callees are bound too.
+Form B's first draft entered at the host's first activation (the caller
+check of form A left out) and broke a test run; the draft is kept with
+the first pass, the fix is in `patches/enter.py`.
+
+### Item 6: the verifier's place (decision 88's question 1)
+
+`results/item6/raw.txt`: ktests267 bound late at g, `--verify-level
+stops`, three launches each.
+
+| verifier | runs | ns | µs a run | wall s |
+|---|--:|--:|--:|--:|
+| at every stop | 7587 | 1.27 s | 168 | 6.15 |
+| only after a publication, an unbind or a reuse | 1139 to 1154 | 0.21 s | 184 | 5.25 |
+| off | 0 | 0 | | 5.09 |
+
+By V2 decision 88's plan holds: the verifier runs after every stop that
+followed an event and costs 83 percent less (the wall clock 3 percent over
+off against 21). What it loses: the frame markers of a Process's stack
+are checked only at stops that follow an event; a marker set by a send
+between two events is checked at the next one.
+
+### Item 7: units at run time (position 5, held, with one addition)
+
+`results/item7-units-at-run-time.md`: eighteen sites that assume the
+units are known at the bind (the arrays `units` and `lives` and their
+count, `generation0`, `NativeUnit.range` and `next`, the module's
+`RESUME_BASE`, the publisher's holders by range, a request's unit and
+group, the requests made at the bind, `resolve`'s and
+`nativeRequestAtInstall`'s search of generation 0, `unbindBound`'s and
+the verifier's loops over `unitCount`, `serviceRetired`'s next
+generation, `unbindNative`), each with the model's step and what a unit
+made at run time needs. What the model must gain, written before part 2:
+no new step for a unit made at run time (its `write unit` and `reuse`
+steps already are what a compiler's unit does), but **code memory given
+out again is a step of its own**: today a range's code is the next
+generation's own dylib, so "range reused" and "code reused" are one event;
+with an allocator a unit's bytes can go to a unit of another range, so
+claim 4 names code memory and the reuse step splits in two, each after
+the code epoch, with a switch that frees code at retirement and finds
+claim 4. The code's bytes are stores of `write unit`; the instruction
+cache's maintenance is outside the model's memory model and is said so.
+
+### Item 8: code memory (positions 4 and 8)
+
+`results/item8/` (`toggle.txt`, `raw.txt`, `table.md`, `hardened.txt`).
+
+- Reserved: one region mapped for JIT use, 1 GiB of address space by
+  default (512 MiB of code, 512 MiB of data in the same mapping, since an
+  `adrp` reaches the data from the code), touched as used. Every method
+  of the kernel image once is 13.6 MB of code and 1.2 MB of data; a test
+  session's 213 replaced methods (decision 86) about 0.8 MB at item 2's
+  3.8 KB a method.
+- A write: write access is per thread; one toggle pair costs 37 to 53 ns
+  on the compiling thread. Four kernels compiled into memory ran with a
+  second thread lowering batches of 100 into the same region the whole
+  time (24 to 76 batches a launch): checksums equal, the worker's own
+  cycles 0.990 to 1.004 of the same run without the writer, its
+  instructions equal to five digits. The threads that run code pay
+  nothing for another thread's writes; position 4 held.
+- Where a retired unit's memory is freed: at `serviceRetired`'s release
+  of the range (`NativeRetirement.swift`), the point where the code epoch
+  has passed and the range goes to the next holder; the same epoch
+  covers the code, which is position 8 (held by reading; nothing freed
+  in this part).
+- What a refused mapping looks like: the patch's `kajo`, linked with the
+  lowering (as `dist.sh` links it) and signed ad hoc with the hardened
+  runtime and no entitlement (`codesign --force --sign - --options
+  runtime` on a copy in the scratch directory; it did not wait), prints
+  `kajo: --native-jit: the code region of 1024 MiB was refused: Invalid
+  argument (os error 22)` and stops; the same binary unsigned runs `fib`
+  compiled into memory (`hardened.txt`). The product's form (the brief's
+  Tests) goes on interpreted after that one line; the patch stops.
+
+### Item 9: Linux (position 10)
+
+`results/item9/` (`linux.txt`, `jit.txt`, `lower-build.txt`). The
+patched lowering cross-built on the Mac for `aarch64-unknown-linux-gnu`
+through the clone's `scripts/lower-build.sh linux` (offline, 37 s; the
+JIT crates build there), linked in the container as the gate links it,
+and a piece `jit` added to the clone's `linux-inside.sh` (the `swift:6.4.2`
+image, `--rm --network none`, under `gtimeout`, as `scripts/linux.sh`
+runs every piece): `fib`, `sends` and `closures` compiled into memory
+before start with stock memory (a read-write-execute mapping, no write
+toggle, `__clear_cache`), one launch each: checksums and sends equal to
+the interpreter's and to the object file's, native sends equal to the
+fixture's `lowered` lines (79 875 841, 80 000 009, 60 300 001). The
+container's run line has no worker counters (`workerInstructions=0`), so
+no instruction comparison there. By hand; in no gate.
+
+### Item 10: what is signed how
+
+`results/item10-signing.md`. The repository's `kajo` and the `kajo` that
+`dist.sh checkout` builds carry only the linker's ad hoc signature and no
+hardened runtime: the tier runs there. The dmg's `kajo` (in
+`Prebuilt/bin` and in `Kajo.app/Contents/Helpers`) is signed with the
+hardened runtime and no entitlement (`dist.sh` step sign): the mapping is
+refused there (item 8). The Kajo app of a dmg is hardened but links no
+lowering; the app built from the repository and a generated Debug app
+are ad hoc, not hardened (`ENABLE_HARDENED_RUNTIME: NO`), and link no
+lowering (`new-check`'s `lowering=0`). Nothing was signed but item 8's
+scratch copy.
+
+### The rule
+
+`rule/rule.txt`, written 2026-12-10 08:16:44 (`rule/rule-time.txt`, a
+copy with its time in `rule/rule-copy.txt`), after the controls of item 4
+(`results/item4/controls.txt`, 08:15:50) and before any policy, entry or
+verifier number: the first file it governs, `results/item4/run1.txt`,
+starts at 08:16:52. Addendum 1 (08:24:06, before run 2 started at
+08:24:09): the late arms' failing test, the row ktests267 and the arm
+HC. Its clauses: the whole command's wall clock and the process's cycles,
+both, against I; each test row's own spread from I/I2 and S/S2 of the
+same run with floors 0.010 (ktests) and 0.030 (dtests); ktests decides,
+dtests must not be COST; a policy is read with its compile CPU; NEAR gets
+one second run (item 4's B on dtests: near twice); the entry's GAIN
+under the chosen policy or S, its cost on each form against the build
+without it.
+
+### The starting positions
+
+1. Held: the code in memory is the object file's to four digits in
+   instructions (item 1).
+2. Held: a batch carries its 12 or 13 shared functions; a batch of one
+   costs twice the code and 1.9 times the time; from 100 methods the cost
+   is the whole image's (item 2).
+3. Held: the facts read live equal the file's for every method, 8 passes
+   of 8 (item 3).
+4. Held for the write: another thread's writes cost the threads that run
+   code nothing measurable (item 8). Not decided whether the compile
+   thread is the publisher: the patch's compile thread and the publisher
+   were separate threads in every row.
+5. Held, with the addition of item 7 (code memory's reuse is a step of
+   its own).
+6. Held by P5: compiling everything at start loses on both rows; but no
+   other policy wins either (item 4).
+7. Wrong: the crossings are 14.9 to 25.7 million each way under the
+   compiling policies against 752 with everything bound (item 4).
+8. Held by reading: the code epoch that releases a range covers the
+   unit's code (item 8); nothing was freed.
+9. Held for the verifier (39 percent of the lowering's time, item 2) and
+   for utility QoS on an idle Mac (the compile of every method took 3.78
+   s at utility against 3.75 at user-initiated; a command-line process's
+   QoS ceiling makes the two alike, AGENTS.md; not measured under load).
+10. Held: the lowering with cranelift-jit runs in the Linux gate's
+    container with stock memory, three kernels right (item 9).
+
+### Parts 2 to 4 as revised after part 1
+
+Proposed, not edits of the brief above; the owner's questions are said
+where they are the owner's.
+
+**What part 1 changes.** The machinery stands (items 1, 2, 3, 6, 7, 8
+held); the payoff does not, on these rows: compiling in the process
+loses to interpreting on the development tests whatever the policy, and
+on the kernel's tests gains wall clock only where the compile runs on
+another core and costs more CPU than it saves. Item 4's crossings, not the
+compile time, are what keeps a policy that compiles less than everything
+from paying: the callees left to the interpreter. So part 2 builds what
+holds, part 3 builds the compile thread with the policy as a switch, off
+by default, and part 4 is decided on a row long enough to pay back.
+
+**Part 2: code in memory and units at run time.**
+
+1. The model first: code memory given out again as a step of its own,
+   apart from the range, each after the code epoch, a switch that frees
+   code at retirement and finds claim 4 (item 7).
+2. The lowering's second front in `lower/` with `cranelift-jit` and the
+   module's own provider: one mapping for JIT use reserved once (code in
+   the first half, data in the second; a second mapping at a hint landed
+   elsewhere in one launch of five), write access on the compiling thread
+   only, the instruction cache cleaned at `finalize`, a full region a
+   counted refusal (open question 1 as recommended: item 1 held).
+3. Batches of at least 100 methods (item 2: a batch's fixed part is 2.8 KB
+   and 1.1 ms; from 100 the cost is the whole image's); the verifier off
+   in the tier, on in the ahead-of-time gates (39 percent of the time).
+4. Facts read by a participant a few methods at a time (participation
+   under 0.5 ms; item 3: 10 µs a method, 64 a time held a stop 2.6 ms).
+5. Units at run time: a capacity of unit slots reserved at start, spans of
+   the one resume table from an allocator (no generations), a request
+   names a method only, the compiler makes the unit; the eighteen sites of
+   item 7.
+6. **A request does not keep its method alive** (item 4's finding): a
+   request made at an install is held weakly, or dropped when its method
+   is replaced, so a queue seconds long changes nothing a program can
+   observe. A forcing test: `KnownFaultsTest>>testARetiredSourceGoesWithItsMethod`
+   under a queue held at its install fails today (5 of 5 at g = 1.01 ms).
+7. The verifier at the pauses that follow a publication, an unbind or a
+   reuse (item 6; decision 88's plan): 83 percent less verifier time. The
+   frame-marker check runs at the same pauses, said as the coverage lost.
+8. `kajo run` and `kajo test` with `--compile all` (the oracle's mode,
+   item 1's `--native-jit`) and `--compile <names>`; a release image
+   refuses; a refused mapping is one line and the run goes on interpreted
+   (item 8's text).
+
+**Part 3: compiling while the image runs.** The compile thread at utility
+(item 4: it kept up at utility on an idle Mac, where a command-line
+process's utility is not lower than its user-initiated; re-measured under
+load), waiting untimed when idle; requests at install; code memory freed
+at the range's release; the policy as a switch, **off by default**, with
+two candidates kept: everything in the background (BB) and the sample
+with what it sends (HC), the second built only with an order that puts
+callees before or with their callers. Read again on a row that runs long
+enough for 3.5 s of compile to pay back (the brief has none: the kernel's
+tests are 5 s, the development tests 0.5 s; the owner's question below),
+and with item 5's entry measured together, since the crossings decide.
+
+**Part 4: the entry and the default.** Item 5 read "no" on both forms:
+the entry gains nothing under a compiling policy, because the methods it enters call methods that are not
+bound, and the form that keeps the registers as scalars still moved
+`sends` by 31 percent. Part 4 does not build the entry as briefed; what
+would let an entry pay is that a method is never published before its
+callees (an order of publication, part 3's), and the entry is measured
+again with that order, by the same rule, with a form decided where no
+interpreter code moves (a bit in the method's state word, read by the
+load `activate` already makes, is the candidate; two modules would share
+that word, so it is a design of its own). Whether the tier is on by
+default anywhere stays off by the rule (no policy wins); asked again with
+a longer row.
+
+**Questions for the owner from part 1** (none blocks part 2):
+
+1. Which row stands for "real code" for a tier that pays back only on
+   long runs? Recommended: a development session's replay of a minute or
+   more (the scripted `devsession` with its compile, browse and test
+   steps), added in part 3 beside the two test rows.
+2. Is the tier worth parts 3 and 4 at all, given that every method bound
+   at start reads 0.653 and the product's subset at start 0.812 on the
+   kernel's tests with no compile thread, where the best compiling policy
+   reads 0.830 as a bound? Recommended: build part 2 (it is the machinery
+   any later answer needs: units at run time, the requests' roots, the
+   verifier's place, code memory's reuse in the model), and decide parts 3
+   and 4 on the longer row.
