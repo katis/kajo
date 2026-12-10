@@ -855,7 +855,47 @@ scratch clone of 6a65ff7 with a patch script, kept in `entry/patches/`
 Toolchain: swift.org 6.4.2 (swiftly), first on PATH. Paths below are under
 `~/kajo-scratch/native-tier-compile/entry/`.
 
-(In progress: the sections below are written as the steps finish.)
+### What is not met, said first
+
+- **No form reads "builds".** By the rule's E5 every form reads **no**.
+  M and P gain nothing on the kernel's tests (entry on over off 1.007 and
+  1.009 in the aligned builds' wall clock). M2, a form added after run 1's
+  rows, gains 3 percent there (0.970) where E2 asks 0.95, and its E4 fails
+  by the letter on `arith` in wall clock in the second run (1.034 against
+  1.018; cycles 1.005; the entry fires 0 times on that kernel). Read on
+  cycles alone M2 would be "near". On the development tests every form
+  gains 11 to 15 percent.
+- **The gain decision 94 and part 1 read was not reproduced.** Form B's
+  0.934 on the kernel's tests was entry on over the same binary with
+  `KAJO_ENTER=0`, which still made the decision (a call at every bound
+  activation). Here `KAJO_ENTER=0` turns the form off. The reading that
+  form B's off arm carried its check's cost is not established (no row of
+  form B was run here).
+- **Form M2 was written after the numbers.** Run 1 showed 19.0 million of
+  the 27.5 million bound activations that M and P send out of line on the
+  kernel's tests declined, all made inside native code's slow paths; M2
+  hands those back inline. It was measured in run 2 with the base's arms
+  again, under the same rule and rows. It is said here as a form chosen
+  after its predecessor's numbers.
+- **Form T was not built.** The state word has no bit every reader
+  tolerates (below); the code rules it out before a disassembly can.
+- **E4 is read in the aligned builds**, as N6 says for E2; N7 names no
+  build. In the plain builds the `ms` rows passed the bound on `arith`
+  (M, 1.041), `storeheavy` (M-All, 1.023) and `st-sends` (M and P, 1.028
+  and 1.036), never in cycles. On the kernels the entry fires 0 or 1 time,
+  and P's modules are Z's byte for byte, so those rows compare two links
+  of the same work.
+- The Mac was not silent: `mediaanalysisd` at 0.9 to 1.0 core at the
+  start of run 1's two kernel's-tests blocks and `corespotlightd` at 1.5
+  cores at the start of the late-binding block (`results/step2/beside.txt`).
+  No line read a thermal warning.
+- `real_s` of `/usr/bin/time` has 10 ms steps: on the development tests
+  (0.36 to 0.52 s) one step is 2 to 3 percent, so their wall-clock ratios
+  move in steps and the cycles carry the reading.
+- Not done: forms at 8 workers, on the devices or on Linux (N11); P under
+  late binding (it writes no hint there and enters nothing); a
+  count of which check declines on the kernels and dtests beyond "in
+  native code".
 
 ### Step 0: the send path as it is
 
@@ -897,3 +937,198 @@ and the loop's blocks were laid out in another order. On the send's own
 hit path it adds a store of the caller's sp to the stack, two copies, and
 splits one `ldp` into two `ldr`s. `sends` pays these on every iteration;
 the cost was the allocation's and the layout's, not the check's.
+
+### Step 1: the forms
+
+`results/step1/forms.md` has each form in full with its readers and
+trusts. `interpret` is the same in every form: the bytes and relocations
+of the symbol hash equal in S (6a65ff7), Z, M, P and M2, plain (1403
+instructions) and aligned (1816) (`results/step1/disasm/identity.txt`),
+so each is N5 (a) and passes E3 by the disassembly. Each form enters as
+form B did, through one out-of-line function `enterAfterActivation` (124
+instructions): the VM's `activate` builds the frame first; the
+interpreter leaves for the driver only if the state runs, a frame was
+pushed, the pc is the method's pc 0, the worker is not in native code, the
+caller is not the host's frame, the Process is not stepped and
+`nativeResume` finds a resume point at pc 0. The driver reads the line
+again and enters through the trampoline with its code epoch store, as at
+a poll. Each form turns off at run time (`KAJO_ENTER=0`: the arm C0).
+
+- **M: a bound method never hits the interpreter's cache.** Generated
+  code read the interpreter's own cache (`W_CACHE` was
+  `Worker.interp.cache`; `k_send`, `k_send_rest` and the inline sends;
+  `VT_LOOKUP` is `lookupMiss`), so M gives native code a cache of its own
+  (1024 lines at the end of the worker, 24 KiB; `W_CACHE` moves, the layout
+  hash changes, the generated code differs by that offset only).
+  `lookupMiss` probes the native cache, then the full lookup; a method with
+  a line and no primitive goes into the worker's pending word and the
+  answer is 0, so the send calls `doesNotUnderstand`, which takes the
+  pending method (its selector compared) and activates and enters it. The
+  other callers of the lookup call `lookupPlain`. Out of line:
+  `lookupMiss` 28 -> 74 instructions, `doesNotUnderstand` six more on its
+  entry, `enterBoundSend` 119.
+- **M2: M, and a miss inside native code's slow paths is handed back.**
+  `lookupMiss` answers the bound method itself (not cached) when the worker
+  is in native code, so the send activates it inline as the base does (76
+  instructions).
+- **P: the word `invoke` already tests.** The hint `tagged(79)` (79 is no
+  primitive) in the method's own primitive slot, written at the bind at
+  start for every bound non-block method with primitive 0 (1026 on the
+  kernel image's product module, 1414 on the development image's).
+  `invoke`'s `cmp x9,#1; b.ne` sends it to `primitiveSend`, whose range
+  check becomes 79 to 89 (`sub #0x4f; cmp #0xa`, the same two
+  instructions), and `activationPrimitive` (1086 -> 1121) sends 79 to
+  `enterHinted`. There is no side word the load already made could reach:
+  the slot is the method's own. Its readers, and which were taught to read
+  the hint as 0 for the measurement: `runsOnce`, `forkAt:`'s primitive,
+  `slotAt:` on a CompiledMethod's slot 7, `nativeSendSlow` (taught); the
+  method hash, the snapshot writer, the loader's verifier (not taught: a
+  bind at start hashes before the hint, a saved image would keep it and
+  run the method through `enterHinted`, which declines and activates). The
+  line is read again at the decision and by the driver, so a stale hint is
+  slow, never wrong.
+- **T: one bit of the state word.** Not built. `invoke` uses the state
+  word at once as the body offset (`add x8,x9,x8`), as every reader of any
+  slot does (the relocation model's finding 6), so a hint bit must be
+  masked at every reader or be a bit they tolerate. The only such bit is
+  `relocatingBit` (2^32, the double mapping's alias), which means
+  RELOCATING: the post-store check and the hazard acquire spin while it is
+  set, the relocator's CAS expects it clear and the verifiers fail an
+  entry carrying it. A third mapping would free a bit at the price of
+  module 1's reservation and module 6's masks; and T is one `tbnz` more on
+  every send (N5 (b)).
+
+What each trusts (N8), priced on the entry path from the disassembly; none
+of the checks sits on the send's path for an unbound method:
+
+| E6 condition | M, M2, P | price |
+|---|---|---|
+| a stepped Process | checked (`nativeStepping`) | in the 124 |
+| an interrupt to run | not checked (delivered at native code's first poll) | 2 (`ldr`, `cbnz`; estimated, not built) |
+| a Process on its first slice | not checked; the entry follows an activation the slice made | 2 (estimated) |
+| a frame the debugger holds | the new frame has no Context; a held frame is a stopped or stepped Process's | 0 |
+| the stack-depth check | the VM's `activate` | 0 |
+| the code epoch's store at entry | the driver's own entry | 0 |
+| a retired or unbound unit | the line read at the decision and again by the driver | 0 |
+| the hint under late binding | M, M2: the line read at every miss (a method bound while in the interpreter's cache waits for the next flush). P: needs a store at publication and at each unbind | M, M2 0; P two stores off the hot path |
+
+### Step 2: the rows and the verdicts
+
+Builds (N1): Z is 6a65ff7 with `base.py` (the entry's counters and switch
+as globals, printed in the native report; no field moves); each form is Z
+plus its script; each built plain and aligned from one tree. Modules
+(N2): `kajo aot` with its defaults (C: 1207 methods of the kernel image,
+1675 of the development image) and `--full` (All), for the kernel image,
+the development image (`--with tools --with types`) and the twelve
+kernels, by each tree's own `kajo`, linked with `clang -shared`; P's
+modules are Z's byte for byte, M's and M2's differ by `W_CACHE`. Rows
+(N3): the kernel's 268 tests and the development image's 95, five
+launches an arm, the twelve kernels three, arms rotated, 1 worker, a
+warm-up launch of each binary with each image first. Run 1 (Z, M, P),
+run 2 (Z, M2), the second runs of N9 (`results/step2/run1/`, `run2/`,
+`second/`; `read.txt` in each by `scripts/read.py`; the test rows with CPU
+and instructions in `results/step2/tests-table.txt`). No launch failed, no
+test failed, no work counter read 0.
+
+Spread (N4, aligned): 0.010 on the kernel's tests (raw at most 0.0028),
+0.030 on the development tests (raw at most 0.0196 in wall clock), 0.018
+on a kernel except `fib` 0.0184 and `floats` 0.0389 in `ms` (run 1) and
+`arith` 0.0379 (run 2).
+
+The kernel's tests, aligned builds (wall clock, cycles; Z's seconds from
+run 1, its run 2 within 0.02 s, and each ratio against its own run's Z):
+
+| arm | Z | M | P | M2 |
+|---|--:|--:|--:|--:|
+| None, seconds | 5.40 | 5.32 | 5.31 | 5.32 |
+| C, seconds | 4.41 | 4.35 | 4.35 | 4.19 |
+| C0 (form off), seconds | | 4.32 | 4.31 | 4.32 |
+| All, seconds | 3.57 | 3.67 | 3.68 | 3.50 |
+| entered / bound activations seen | | 8.50 M / 27.5 M | 8.50 M / 27.5 M | 8.50 M / 8.50 M (19.0 M in native, inline) |
+| crossings out, C | 1.77 M | 15.5 M | 15.5 M | 15.5 M |
+| F-None / Z-None (N5 (a), printed) | | 0.985, 0.983 | 0.983, 0.980 | 0.982, 0.983 |
+| E2: C over C0 (one binary) | | 1.007, 1.006 | 1.009, 1.008 | 0.970, 0.967 |
+| E2: C over Z-C | | 0.986, 0.986 | 0.986, 0.986 | 0.948, 0.947 |
+| All over Z-All (not a clause) | | 1.028, 1.030 | 1.031, 1.030 | 0.983, 0.981 |
+
+The development tests, aligned (wall clock, cycles): C over C0 0.875,
+0.880 (M), 0.894, 0.889 (P), 0.872, 0.869 (M2); C over Z-C 0.894, 0.884
+(M), 0.894, 0.889 (P), 0.872, 0.865 (M2); entered 0.75 million, crossings
+out 1.20 million against 0.14. The plain builds read the same within a
+percent on the kernel's tests (M 0.998, P 1.000, M2 0.958 on over off)
+and 0.85 to 0.89 on the development tests.
+
+The kernels (N7), aligned: no ratio of F-All/Z-All or F-C/Z-C passes
+1 + spread in cycles on any kernel for any form (0.989 to 1.013). In wall
+clock run 1 read M `fib` 1.027 and `st-sends` 1.018, P `st-sends` 1.022,
+and run 2 M2 `arith` 1.039 and `st-sends` (All) 1.022, each NEAR (N9: by
+less than 0.005 or than the control moved); the second runs read M `fib`
+1.003 and `st-sends` 0.993, P `st-sends` 1.002, M2 `st-sends` 0.981 and
+M2 `arith` 1.034 against 1.018 (cycles 1.005). The same second run read
+M's `arith` 1.033 (cycles 1.008), a row run 1 had met at 1.001 and so
+not a NEAR clause: printed, and a sign of `arith`'s known 3 percent.
+
+Verdicts (E5, N10), each clause named:
+
+| form | E3 (N5) | E2 kernel's tests (N6) | E2 development tests | E4 (N7) | verdict |
+|---|---|---|---|---|---|
+| M | holds, (a) | fails: 1.007 on over off, 0.986 over Z-C | holds: 0.875, 0.894 | holds after the second runs | **no** (no gain) |
+| P | holds, (a) | fails: 1.009, 0.986 | holds: 0.894, 0.894 | holds after the second run | **no** (no gain) |
+| M2 | holds, (a) | fails: 0.970 on over off (by 0.020, not near); 0.948 over Z-C (near, the second run 0.948) | holds: 0.872, 0.872 | fails: `arith` wall clock 1.034 in the second run | **no** (E4); on cycles it would read near |
+
+Beside them, printed and not a clause: M2 with every method bound late
+at 600 µs a group on the kernel's 267 tests reads **1.018** of the same
+binary with the entry off in wall clock (4.50 against 4.42 s; cycles
+1.019), 7.9 million activations entered and 19.0 million crossings out
+against 6.9 (`results/step2/run2/late-ab.txt`). M reads 1.039. P writes
+no hint when bound late and enters nothing (4.41 s, as M's and M2's arms
+with the entry off).
+
+Why the kernel's tests gain so little: on them an entered method's sends
+go mostly to methods the subset left unbound, so every entry brings 1.6
+crossings back out (15.5 million against 1.77); on the development tests
+the same ratio is 1.4 and the entry still gains 13 percent.
+
+### Step 3: what a sound build needs
+
+`results/step3/list.md`, against M2:
+
+1. ADR 0015 amended: the interpreter's send to a bound method with no
+   primitive may leave for the driver after the VM's own activation, at
+   pc 0.
+2. `just arc-check` asserts that `interpret` calls no entry function and
+   keeps its 1403 instructions; the entry sits behind `lookupMiss` and
+   `doesNotUnderstand`, which the gate already names.
+3. Native code's own cache (24 KiB a worker, `W_CACHE` in the layout
+   hash), flushed with the interpreter's; a stop verifier that no
+   enterable method sits in the interpreter's cache.
+4. The pending word: 0 at every stop (a verifier), and a forcing test for
+   a stale one (the selector compare removed).
+5. E6's checks on the entry path: an interrupt (+2) and a first slice
+   (+2) beside the stepping check; the stack, the code epoch and units
+   cost nothing more (the VM's `activate`, the driver's entry, the line
+   read twice).
+6. No entry inside native code's slow paths, decided in `lookupMiss` (M2's
+   two instructions); without it every method bound costs 2.8 percent.
+7. The model gains the entry step, with "the driver trusts the decision's
+   reading" as the switch that finds a retired unit's code run.
+8. Tests: the random programs in both engines with the entry on, forcing
+   tests for a stepped Process, a unit retired between decision and
+   driver, a method bound late while cached.
+9. Late binding needs nothing more for M2 but reads a 1.8 percent cost
+   now; P would need stores at publication and unbind and the hash, the
+   snapshot and `slotAt:` taught.
+10. Unknown: 8 workers, the devices, Linux, late binding as a verdict, a
+    longer row, and which callees an entered method needs bound.
+
+### Where the brief or the rule was wrong
+
+- "So the gain is there": on the kernel's tests it is not, for any form
+  that turns off whole; form B's 0.934 was against an off arm that still
+  made the decision.
+- Form M as briefed ("every send from the interpreter to a bound method
+  pays the miss path") paid it also for 19.0 million activations native
+  code's slow paths make, where the entry never happens; that cost every
+  configuration with every method bound 2.8 percent.
+- N7 names no build and no measure; E4 was read on the aligned builds and
+  on both wall clock and cycles, and only wall clock failed.
