@@ -96,7 +96,7 @@ script_owes() {
   case $1 in
     scripts/check-hot-path-arc.sh) print arc-check ;;
     scripts/golden.sh) print golden ;;
-    scripts/native-check.sh) print native-golden native-kernel-test native-cc native-late ;;
+    scripts/native-check.sh) print native-golden native-kernel-test native-cc native-late native-memory ;;
     # The native sends' fixture (the Release module's part 5): what
     # native-golden compares each kernel's native sends with.
     scripts/native-sends.txt) print native-golden ;;
@@ -211,7 +211,7 @@ case $tier in
 esac
 if [[ $tier == (swift|core) ]]; then
   # In the core tier's order, each once, after the tier's own gates.
-  for g in arc-check seeded golden native-golden native-kernel-test native-cc native-late ab matrix-mac matrix-iphone; do
+  for g in arc-check seeded golden native-golden native-kernel-test native-cc native-late native-memory ab matrix-mac matrix-iphone; do
     (( ${owed[(Ie)$g]} )) && ! (( ${gates[(Ie)$g]} )) && gates+=($g)
   done
 fi

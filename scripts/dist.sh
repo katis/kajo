@@ -73,7 +73,10 @@ export_tree() {
 # The Release CLI of checkout $1 into $1/Prebuilt/bin/kajo, the lowering's
 # static library (the checkout's lower/, through its scripts/lower-build.sh,
 # the one place cargo is called) linked in whole; its two entries are kept
-# and exported (-u), and the copy is checked for them.
+# and exported (-u), and the copy is checked for them. Since the native
+# tier's part 2a (docs/modules/native-tier-compile.md) the memory front's
+# six entries too (`kajo run|test --compile`; a hardened kajo without the
+# allow-jit entitlement is refused its region and runs interpreted).
 build_cli() {
   local ck=$1 work=$2
   mkdir -p $ck/Prebuilt/bin
@@ -82,11 +85,15 @@ build_cli() {
   local lowering=$work/lower/release/libkajo_lower.a
   [[ -f $lowering ]] || { print "no $lowering"; return 1; }
   local link=(-Xlinker -force_load -Xlinker $lowering -Xlinker -u -Xlinker _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object)
+  local e
+  for e in memory_abi memory memory_release region_new region_free region_stats; do link+=(-Xlinker -u -Xlinker _kajo_lower_$e); done
   gtimeout 3600 swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link > $work/cli.log 2>&1 \
     || { tail -20 $work/cli.log; return 1; }
   cp $(swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link --show-bin-path)/kajo $ck/Prebuilt/bin/kajo
   [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(abi|object)$') == 2 ]] \
     || { print "Prebuilt/bin/kajo does not export the lowering's two entries"; return 1; }
+  [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 6 ]] \
+    || { print "Prebuilt/bin/kajo does not export the memory front's six entries"; return 1; }
 }
 
 # The frameworks of checkout $1 into $1/Prebuilt, and its manifest.

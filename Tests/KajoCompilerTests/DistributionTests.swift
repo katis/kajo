@@ -167,6 +167,9 @@ import KajoVM
         #expect(dist.contains("$ck/scripts/lower-build.sh host"), "the checkout's own crate, through the one place cargo is called")
         #expect(dist.contains("-Xlinker -force_load -Xlinker $lowering -Xlinker -u -Xlinker _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object"))
         #expect(dist.contains("grep -cE ' _kajo_lower_(abi|object)$') == 2"))
+        // The native tier's part 2a: the memory front's six entries kept and checked.
+        #expect(dist.contains("for e in memory_abi memory memory_release region_new region_free region_stats; do link+=(-Xlinker -u -Xlinker _kajo_lower_$e); done"))
+        #expect(dist.contains("region_new|region_free|region_stats)$') == 6"))
         #expect(!dist.contains("libkajo_lower.dylib"), "no library ships beside kajo")
         let d = scratchDirectory("lowering-copy")
         defer { try? fm.removeItem(atPath: d) }

@@ -65,7 +65,7 @@ golden)
   # kernel under the lowering's module (an object for this machine, made
   # a shared library by the linker), each the published checksum and the
   # interpreter's send count.
-  lowered=0
+  lowered=0 memory=0
   if [ -n "${KAJO_LOWER_LIB:-}" ]; then
     f() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -1; }
     for pair in $kasm sends-st; do
@@ -86,9 +86,19 @@ golden)
          && [ -n "$fxs" ] && [ "$(f "$j" nativeSends)" = "$fxs" ]; then
         printf 'lowered %-9s ok   %s  %8s ms (interpreted %s) native sends %s as the fixture\n' $name "$(f "$j" checksum)" "$(f "$j" ms)" "$(f "$i" ms)" "$(f "$j" nativeSends)"
       else printf 'lowered %-9s FAIL got %s want %s, sends %s against %s, native sends %s the fixture %s: %s\n' $name "$(f "$j" checksum)" $want "$(f "$j" sends)" "$(f "$i" sends)" "$(f "$j" nativeSends)" "${fxs:-none}" "$(echo "$j" | cut -c1-200)"; fail=1; failed="$failed lowered-$name"; fi
+      # The native tier, compiling in the process, part 2a
+      # (docs/modules/native-tier-compile.md): the same kernel compiled
+      # into memory before the start (stock read-write-execute memory
+      # here), every method, against the same checksum, sends and fixture.
+      memory=$((memory + 1))
+      m=$($kajo run $src --workers 1 --compile all 2>&1)
+      if [ "$(f "$m" checksum)" = "$want" ] && [ "$(f "$m" sends)" = "$(f "$i" sends)" ] && [ "$(f "$m" nativeBound)" = "$(f "$m" nativeMethods)" ] && [ -n "$(f "$m" nativeBound)" ] \
+         && [ "$(f "$m" compileRefused)" = "-" ] && [ -n "$fxs" ] && [ "$(f "$m" nativeSends)" = "$fxs" ]; then
+        printf 'memory  %-9s ok   %s  %8s ms native sends %s as the fixture, compiled %s methods in %s ms\n' $name "$(f "$m" checksum)" "$(f "$m" ms)" "$(f "$m" nativeSends)" "$(f "$m" compileMethods)" "$(f "$m" compileLowerMs)"
+      else printf 'memory  %-9s FAIL got %s want %s, sends %s against %s, native sends %s the fixture %s, refused %s: %s\n' $name "$(f "$m" checksum)" $want "$(f "$m" sends)" "$(f "$i" sends)" "$(f "$m" nativeSends)" "${fxs:-none}" "$(f "$m" compileRefused)" "$(echo "$m" | cut -c1-200)"; fail=1; failed="$failed memory-$name"; fi
     done
   fi
-  end $fail "kernels=$n lowered=$lowered${failed:+ FAILED:$failed}"
+  end $fail "kernels=$n lowered=$lowered memory=$memory${failed:+ FAILED:$failed}"
   ;;
 kernel-test)
   # The kernel image and its SUnit tests at verify=all; the count must

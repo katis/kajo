@@ -50,11 +50,13 @@
 # The native tier's core, part 3 (docs/modules/native-tier-core.md): the
 # late check, `native-late` (scripts/native-check.sh late in the
 # configuration lowered), runs here and in no tier but the one a change of
-# scripts/native-check.sh owes it to.
+# scripts/native-check.sh owes it to. So does the native tier's part 2a
+# configuration memory, `native-memory` (code compiled into memory before
+# the start: the kernels and both images' tests).
 set -uo pipefail
 root=${0:A:h:h}
 gates=(check-tier-test clean-build swift-test swift-test-load tsan tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc
-       native-late test-release model-check soak fuzz apps kernel-test linux new-check ab broken-variants)
+       native-late native-memory test-release model-check soak fuzz apps kernel-test linux new-check ab broken-variants)
 if [[ ${1:-} == --gates ]]; then print -r -- "$gates matrix-mac devices"; exit 0; fi
 WROOT=${KAJO_WEEKLY_ROOT:-$HOME/kajo-weekly}
 QUICK=${KAJO_WEEKLY_QUICK:-0}

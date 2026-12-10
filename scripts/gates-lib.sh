@@ -81,6 +81,14 @@ gl_spec() {
     # change to scripts/native-check.sh. No tier lists it (part 2's rule:
     # it adds more than a quarter of native-golden's time).
     native-late)     spec_cmd="env NATIVE_CONFIGS=lowered scripts/native-check.sh late"; spec_timeout=3600 ;;
+    # The native tier, compiling in the process, part 2a
+    # (docs/modules/native-tier-compile.md): the configuration memory (the
+    # twelve kernels compiled into memory at 1 and 8 workers against the
+    # fixture, both images' tests compiled into memory); the weekly run's,
+    # owed by a change to scripts/native-check.sh, in no tier's own list
+    # (part 2a's rule: 39 and 31 percent of native-golden's and
+    # native-kernel-test's time, over the quarter).
+    native-memory)   spec_cmd="env NATIVE_CONFIGS=memory scripts/native-check.sh golden && env NATIVE_CONFIGS=memory scripts/native-check.sh kernel-test"; spec_timeout=3600 ;;
     test-release)    spec_cmd="just test-release" ;;
     model-check)     spec_cmd="just model-check" ;;
     soak)            spec_cmd="just soak" ;;

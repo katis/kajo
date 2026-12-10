@@ -109,11 +109,14 @@ n=$((n + 1)); [[ $(gates scripts/device.sh) != *check-tier-test* ]] || { print "
 sw="clean-build swift-test tsan-load kernel-test linux apps new-check"
 check_gates "$sw arc-check" scripts/check-hot-path-arc.sh
 check_gates "$sw golden" scripts/golden.sh
-check_gates "$sw native-golden native-kernel-test native-cc native-late" scripts/native-check.sh
+check_gates "$sw native-golden native-kernel-test native-cc native-late native-memory" scripts/native-check.sh
 # The native tier's core, part 3: the late check is the weekly run's and no
 # tier's own, owed only by its script.
 n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" native-late "* ]] || { print "FAIL: the weekly run lacks native-late"; fail=1 }
 n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-late "* ]] || { print "FAIL: the core tier runs native-late of its own"; fail=1 }
+# The native tier's part 2a: the configuration memory likewise (its rule).
+n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" native-memory "* ]] || { print "FAIL: the weekly run lacks native-memory"; fail=1 }
+n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-memory "* ]] || { print "FAIL: the core tier runs native-memory of its own"; fail=1 }
 check_gates "$sw native-golden native-kernel-test native-cc" scripts/lower-build.sh
 check_gates "$sw native-golden" scripts/native-sends.txt
 check_gates "$sw native-cc" scripts/store-check.awk
