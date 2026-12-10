@@ -433,6 +433,9 @@ enum Counter: Int, CaseIterable {
     /// stopped compiling, and whether it stopped (a full or refused region,
     /// no span, no unit slot).
     case nativeJitBatches, nativeJitMethodsLowered, nativeJitUnitsUnpublished, nativeJitRequestsAfterStop, nativeJitStopped
+    /// Part 2c: participations the compile thread ran raised to
+    /// user-initiated from its utility QoS.
+    case nativeJitRaises
 }
 
 /// A snapshot of the counters.

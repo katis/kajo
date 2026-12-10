@@ -423,6 +423,11 @@ struct NativeCompileTestSwitches: Sendable {
     /// reader's check that the slot names a method (a native verifier
     /// failure) is what fails.
     var jitFactsReadOutside = false
+    /// Part 2c: the compile thread publishes a later group of a batch into
+    /// its unit though the unit retired since its first group (a stop
+    /// unbound every group published so far): the line names a retired
+    /// unit's group, and the native verifier says so.
+    var jitPublishIntoRetired = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

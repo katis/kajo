@@ -708,6 +708,16 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     let tally = native ? (NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
                           : NativeTest.lateBinding ? (NativeTest.replacing ? randomScavengesReplacing : randomScavengesLate) : randomScavengesNative)
         : randomScavenges
+    // Part 2c: the programs end in a few milliseconds, the compile thread
+    // lowers the image's methods in a hundred or more: on even seeds the
+    // program starts once every request of the bind has ended (its code
+    // published), so compiled code runs; on odd seeds it starts at once,
+    // so groups are published while it runs.
+    if native && NativeTest.jit && p.seed % 2 == 0 {
+        if !eventually(underThreadSanitizer ? 600 : 120, margin: "random.jit.published") { rt.vm.nativeRequestSlotsLive == 0 } {
+            Issue.record("seed \(p.seed) \(config): the compile thread did not take every request")
+        }
+    }
     let root = rt.spawn("root")
     // The native tier's core, part 3: the method-replacing step, bound late:
     // while the program runs, a thread replaces its methods by copies (the
@@ -760,7 +770,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
             (NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
                                                                         whileRunning: v[.nativePublishedWhileRunning],
-                                                                        cross: UInt64(rt.vm.nativeJitOwn?.batches ?? 0))
+                                                                        cross: v[.nativeJitBatches])
         } else if NativeTest.lateBinding {
             // Late: every match a request, the program may end before the
             // publisher has bound any (counted over the seeds instead); no
@@ -1210,7 +1220,9 @@ func randomProgramsAgreeWithTheirModelUnderTheCompileThread(_ config: RandomConf
     }
     let t = randomJit.take(config)
     print("random programs \(config) jit: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross)")
-    #expect(t.published > 0 && t.whileRunning > 0 && t.cross > 0)
+    // While running is printed, not asserted: an odd seed's program can end
+    // before the first group (the kernels' gate and JitTests assert it).
+    #expect(t.published > 0 && t.cross > 0)
 }
 
 /// Part 2c: the same with the method-replacing step beside the compile

@@ -56,13 +56,19 @@ final class JitHook: @unchecked Sendable {
     let target: UInt64?
     let body: () -> Void
     let fired = Atomic<Bool>(false)
-    init(_ point: NativePublishPoint, _ target: Oop?, body: @escaping () -> Void) {
+    /// Calls to let pass first.
+    let skip: Int
+    var seen = 0
+    init(_ point: NativePublishPoint, _ target: Oop?, skip: Int = 0, body: @escaping () -> Void) {
         self.point = point
         self.target = target?.raw
+        self.skip = skip
         self.body = body
     }
     func at(_ p: Int32, _ m: UInt64) {
         guard p == point.rawValue, target == nil || m == target, !fired.load(ordering: .relaxed) else { return }
+        seen += 1
+        guard seen > skip else { return }
         fired.store(true, ordering: .relaxed)
         body()
     }
@@ -285,6 +291,39 @@ final class JitHook: @unchecked Sendable {
         #expect(rt.vm.nativeUnitCount == 1 + Int(rt.counter(.nativeUnitsRegistered)), "no slot taken by the unpublished unit")
         #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
         rt.stop()
+    }
+
+    /// A unit made at run time that retires while its batch is still
+    /// being published: after its first two groups, both are unbound in a
+    /// stop and the unit retires there. The batch's later requests go back
+    /// to the queue and into a later unit. Found by the
+    /// random programs that replace methods under `stopEveryPoll`. With
+    /// `jitPublishIntoRetired` f1: is published into the retired unit and
+    /// the verifier says so.
+    func retiredMidBatch(broken: Bool) throws -> (deferred: UInt64, failures: UInt64, fired: Bool, messages: String) {
+        let rt = try jitRuntime(batch: 64) { c in c.nativeCompileSwitches.jitPublishIntoRetired = broken }
+        // At the third method of the first batch to be published, every
+        // group published so far is unbound in a stop (the tests' seam, as
+        // a death would), so the batch's unit retires there.
+        let all = rt.image.nativeMethodInfos().map { Oop(raw: $0.oop) }
+        let hook = JitHook(.lowered, nil, skip: 2) { _ = rt.vm.unbindNativeForTest(all) }
+        hook.install(rt.vm)
+        rt.compileAll()
+        rt.vm.withWorldStopped {}
+        let r = (rt.counter(.nativeRequestsDeferred), rt.nativeVerifierFailures, hook.fired.load(ordering: .relaxed), rt.nativeMessages)
+        print("jit retired-mid-batch broken=\(broken) fired=\(r.2) deferred=\(r.0) failures=\(r.1) \(rt.jitLine) messages=\(r.3.prefix(300))")
+        rt.stop(verifyHeap: false)
+        return r
+    }
+
+    @Test func aUnitThatRetiresMidBatchSendsItsLaterRequestsToALaterUnit() throws {
+        let r = try retiredMidBatch(broken: false)
+        #expect(r.fired && r.failures == 0, "\(r.messages)")
+    }
+
+    @Test func publishedIntoItsRetiredUnitALineNamesARetiredGroup() throws {
+        let r = try retiredMidBatch(broken: true)
+        #expect(r.fired && r.failures > 0, "\(r.messages)")
     }
 
     // MARK: - a retired unit's span while a worker is inside it

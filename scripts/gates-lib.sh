@@ -89,6 +89,13 @@ gl_spec() {
     # (part 2a's rule: 39 and 31 percent of native-golden's and
     # native-kernel-test's time, over the quarter).
     native-memory)   spec_cmd="env NATIVE_CONFIGS=memory scripts/native-check.sh golden && env NATIVE_CONFIGS=memory scripts/native-check.sh kernel-test"; spec_timeout=3600 ;;
+    # The native tier, compiling in the process, part 2c: the configuration
+    # jit (the compile thread: the twelve kernels at 1 and 8 workers, both
+    # images' tests under --jit all and product); the weekly run's, owed by
+    # a change to scripts/native-check.sh, in no tier's own list (the rule,
+    # ~/kajo-scratch/native-tier-compile/part2c/rule/rule.txt: 95 s against
+    # native-golden's 177, 103 s against native-kernel-test's 96).
+    native-jit)      spec_cmd="env NATIVE_CONFIGS=jit scripts/native-check.sh golden && env NATIVE_CONFIGS=jit scripts/native-check.sh kernel-test"; spec_timeout=3600 ;;
     # The native tier, compiling in the process, part 2b, step 0b: the
     # lowering's unit tests (scripts/lower-build.sh test, the passed count
     # against the tests the crate defines); the weekly run's, owed by a

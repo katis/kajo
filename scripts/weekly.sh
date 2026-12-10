@@ -54,11 +54,12 @@
 # configuration memory, `native-memory` (code compiled into memory before
 # the start: the kernels and both images' tests), and since part 2b's step
 # 0b the lowering's unit tests, `lower-test` (scripts/lower-build.sh test),
-# owed by a change under lower/ or to scripts/lower-build.sh.
+# owed by a change under lower/ or to scripts/lower-build.sh. Since part 2c
+# the configuration jit too, `native-jit` (the compile thread).
 set -uo pipefail
 root=${0:A:h:h}
 gates=(check-tier-test clean-build swift-test swift-test-load tsan tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc
-       native-late native-memory lower-test test-release model-check soak fuzz apps kernel-test linux new-check ab broken-variants)
+       native-late native-memory native-jit lower-test test-release model-check soak fuzz apps kernel-test linux new-check ab broken-variants)
 if [[ ${1:-} == --gates ]]; then print -r -- "$gates matrix-mac devices"; exit 0; fi
 WROOT=${KAJO_WEEKLY_ROOT:-$HOME/kajo-weekly}
 QUICK=${KAJO_WEEKLY_QUICK:-0}
