@@ -199,6 +199,24 @@ copied=$(env -u KAJO_LOWER_LIB $work/support/copied/Prebuilt/bin/kajo aot $proj/
 print "macos-release: c_files=$cfiles clang_or_c_in_script=$inscript kajo_lowering_entries=$entries kajo_memory_entries=$mentries copied_checkout_${copied:-lowering=none}"
 [[ $cfiles == 0 && $inscript == 0 && $entries == 2 && $mentries == 6 && $copied == lowering=linked ]] \
   || { print "macos-release: FAILED the phase is not the lowering's alone, or the checkout's kajo does not have it linked in"; fail=1; }
+# The allow-jit entitlement (decision 98's answer; scripts/kajo.entitlements,
+# which scripts/dist.sh signs both copies of kajo with): the checkout's
+# kajo signed ad hoc with the hardened runtime and that file compiles the
+# fib kernel into memory before the start; the same copy signed without
+# it is refused its code region and runs interpreted (the control).
+hard() {  # name, the entitlements' arguments...
+  local name=$1 k=$work/hardened/$1/kajo K=$ck/Tests/KajoVMTests/Fixtures/kernels; shift
+  mkdir -p ${k:h} && cp $ck/Prebuilt/bin/kajo $k
+  gtimeout 120 codesign --force --sign - --options runtime "$@" $k > $out/hardened-sign-$name.txt 2>&1 || { print -n "sign-failed"; return; }
+  gtimeout 300 env -u KAJO_LOWER_LIB $k run $K/prelude.kasm $K/lib.kasm $K/fib.kasm --workers 1 --compile all 2> $out/hardened-$name.txt \
+    | grep -o 'compileRefused=[^ ]* compileMethods=[0-9]*' | head -1
+}
+withjit=$(hard with --entitlements $root/scripts/kajo.entitlements)
+nojit=$(hard without)
+entkeys=$(plutil -convert json -o - $root/scripts/kajo.entitlements 2> /dev/null)
+print "macos-release: hardened_with_allow_jit=[${withjit:-none}] hardened_without=[${nojit:-none}] entitlements=$entkeys"
+[[ $withjit == "compileRefused=- compileMethods="<1-> && $nojit == "compileRefused=refused compileMethods=0" && $entkeys == '{"com.apple.security.cs.allow-jit":true}' ]] \
+  || { print "macos-release: FAILED a hardened kajo with scripts/kajo.entitlements does not compile into memory, or one without it does, or the file holds another key"; fail=1; }
 build Sample-macOS Release macos-release-again
 again=$(generated macos-release-again)
 print "macos-release-again: generated_in_build=$again"

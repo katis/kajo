@@ -116,6 +116,10 @@ script_owes() {
     # Run by a gate every Swift and core tier has (apps, new-check, the
     # test gates, linux).
     scripts/(apps-check.sh|new-check.sh|dist.sh|dist-frameworks.yml|test-bundles.sh|linux.sh|linux-inside.sh)) print none ;;
+    # The entitlements `dist.sh` signs both copies of kajo with (allow-jit,
+    # decision 98's answer); read by `new-check`, a gate of the Swift tier,
+    # and by DistributionTests.
+    scripts/kajo.entitlements) print none ;;
     # The tier tool's own and the fuzz gate's: check-tier-test (tiertest
     # below) and the fuzzers owed (fuzzers_for).
     scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|margins.py|fuzz.sh|fuzz-gate.sh)) print none ;;

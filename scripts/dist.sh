@@ -76,7 +76,8 @@ export_tree() {
 # and exported (-u), and the copy is checked for them. Since the native
 # tier's part 2a (docs/modules/native-tier-compile.md) the memory front's
 # six entries too (`kajo run|test --compile`; a hardened kajo without the
-# allow-jit entitlement is refused its region and runs interpreted).
+# allow-jit entitlement is refused its region and runs interpreted, so
+# both signed copies carry it: scripts/kajo.entitlements, the sign step).
 build_cli() {
   local ck=$1 work=$2
   mkdir -p $ck/Prebuilt/bin
@@ -262,20 +263,31 @@ done_step app
 
 step sign
 # Inside out: every Mach-O and framework bundle first, the app last. The
-# hardened runtime on every executable; no entitlement is needed (no JIT, no
-# unsigned memory, no library validation exception: the app and kajo load
-# nothing but their own code, the lowering being linked into kajo; serving
-# needs none outside the App Sandbox).
+# hardened runtime on every executable. One entitlement, on the two copies
+# of kajo only (the owner, 2026-12-10: "Yeah, add allow-jit."): allow-jit,
+# without which `kajo run|test --compile` is refused its code region and
+# runs interpreted. Nothing else is needed (no unsigned memory, no library
+# validation exception: the app and kajo load nothing but their own code,
+# the lowering being linked into kajo; serving needs none outside the App
+# Sandbox). The app itself compiles nothing and carries none.
+ent=$root/scripts/kajo.entitlements
+[[ -f $ent ]] || die "no $ent"
 ts=(--timestamp=none)
 [[ $distribution == 1 ]] && ts=(--timestamp)
 sign() { gtimeout 120 codesign --force --sign "$identity" $ts "$@" >> $work/sign.log 2>&1 || { tail -5 $work/sign.log; die "codesign $*"; } }
 inner=$app/Contents/Resources/Kajo-$version/Prebuilt
-sign --options runtime $inner/bin/kajo
+sign --options runtime --entitlements $ent $inner/bin/kajo
 for x in $inner/*.xcframework; do sign $x; done
 sign --options runtime $app/Contents/Resources/xcodegen/bin/xcodegen
-sign --options runtime $app/Contents/Helpers/kajo
+sign --options runtime --entitlements $ent $app/Contents/Helpers/kajo
 sign --options runtime $app
 gtimeout 300 codesign --verify --deep --strict --verbose=2 $app > $out/codesign-verify.txt 2>&1 && log "codesign --verify --deep --strict: ok" || die "codesign --verify ($out/codesign-verify.txt)"
+# Both copies of kajo carry allow-jit in their signature, and nothing else does.
+for x in $inner/bin/kajo $app/Contents/Helpers/kajo; do
+  gtimeout 60 codesign -d --entitlements - --xml $x 2> /dev/null | grep -q 'com.apple.security.cs.allow-jit' || die "$x is signed without allow-jit"
+done
+gtimeout 60 codesign -d --entitlements - --xml $app 2> /dev/null | grep -q 'allow-jit' && die "the app itself is signed with allow-jit"
+log "allow-jit: in both signed copies of kajo, not in the app"
 done_step sign
 
 step notarize-app
@@ -374,6 +386,15 @@ log "bundled kajo lowers: exit=$? $(grep -o 'methods=[0-9]* .*declined=[0-9]*\|l
 rm -rf $work/support && mkdir -p $work/support && ditto $app/Contents/Resources/Kajo-$version $work/support/$version
 gtimeout 300 $work/support/$version/Prebuilt/bin/kajo aot $work/kernel.img -o $work/lowered-support >> $out/kajo-lower.txt 2>&1
 log "the copied checkout's kajo lowers: exit=$? $(tail -1 $out/kajo-lower.txt | grep -o 'lowering=.*')"
+# The signed, hardened kajo compiles into memory (allow-jit): the kernel's
+# tests with the product's subset compiled before the start; a refused
+# region reads compileRefused=refused and fails the build.
+gtimeout 900 $work/support/$version/Prebuilt/bin/kajo test $work/kernel.img --compile product > $work/kajo-compile-events.ndjson 2> $out/kajo-compile.txt
+rc=$?
+cr=$(grep -ho '"compileRefused":"[^"]*"' $work/kajo-compile-events.ndjson | head -1)
+cm=$(grep -ho '"compileMethods":"[0-9]*"' $work/kajo-compile-events.ndjson | head -1)
+log "the signed kajo compiles into memory: exit=$rc ${cr:-compileRefused=?} ${cm:-compileMethods=?}"
+[[ $rc == 0 && $cr == '"compileRefused":"-"' ]] || die "the signed kajo was refused its code region or failed ($out/kajo-compile.txt)"
 # Sizes.
 {
   print "part bytes"
