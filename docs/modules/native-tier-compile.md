@@ -14,9 +14,11 @@ module after the product's configuration (decisions 93 to 95).
 Part 1 is measured (2026-12-10, decision 96, "Part 1 as measured" below,
 then "The main session's check of part 1"). The interpreter's entry is
 measured (decision 97, "The entry as measured" and the main session's
-check after it): no form passes the rule and it is not built. Nothing is
-built yet. The next part is 2a, code into memory compiled before start
-("The machinery in parts", at the end).
+check after it): no form passes the rule and it is not built. Part 2a is
+built (decision 98, "Part 2a as built" and the main session's check after
+it): `kajo run|test --compile all|product` compiles before start into
+memory of the process. Nothing is compiled while workers run yet; that is
+the next part.
 
 ## What it is
 
@@ -1581,3 +1583,31 @@ failed, no checksum wrong, no fallback; the Mac's oracle ring rows missed
 4, 5 and 7 frames of 1200, the iPhone's 1 and 1 (the hog rows miss by
 design). By hand on fa33192 before the tier: above. Run after it, after
 the last code commit: the thin test's counts (15:06 to 15:39).
+
+### The main session's check of part 2a
+
+2026-12-10, under a rule written first
+(`~/kajo-scratch/native-tier-compile/verify-2a/rule.txt`, 15:48:16); the
+record is `docs/decisions/98-native-tier-compile-part-2a.md`.
+
+- The agent's 144 raw rows read with a reader of the main session's own:
+  no failed read, every checksum and send count equal between the arms,
+  the worst 1-worker ratio 1.00062 (`arith`).
+- Launches of its own on the head: the twelve kernels at 1 and 8 workers
+  with `--compile all`, the kernel image's tests in both modes, the five
+  refusals. All as the section above has them; 1-worker instructions
+  within 0.07 percent of the agent's.
+- The tier's two failures are not this part's. `sample` waits on this
+  machine: the authorization process has been alive since 2026-12-09
+  17:47:10, so a dialog probably stands on the screen. The late-binding
+  random test's zeros follow the replacing test's start by two lines in
+  the gate's file; the two tests share three tallies under one key.
+- Read in the code: a branch out of reach in the code half goes through
+  a veneer that cranelift-jit reserves for every branch; a panic outside
+  the caught part of `kajo_lower_memory` would end the process.
+- Not in the hand-back: one `events` row of the Mac's matrix missed 1
+  frame of 1200; one THIN margin (`relocation.runKernel.true.stw`, 770 of
+  900 s in `tsan-load`; 524 to 653 s in three earlier tiers).
+- Decided: recorded with the tier at `failed=2`; the next part's step 0
+  gives the two random tests tallies of their own and puts the lowering's
+  unit tests in a gate; `native-memory` stays weekly; no `madvise` now.
