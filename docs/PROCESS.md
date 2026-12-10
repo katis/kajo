@@ -44,6 +44,15 @@ would want" is the agent's sentence.
    named), The bar (checkable items), Rules of the house that bind here,
    Not in this module, Deliverables, Open questions ("build the
    recommended option; decisions only").
+   One exception to "part 1 always measures", the owner's of 2026-12-10
+   (decision 100): a part of the native tier that builds a standard JIT
+   technique (hot counters, a compile thread, the interpreter's entry
+   into compiled code, call-site type records, inlining with a way
+   back) is built and then measured, with no measuring part and no rule
+   that may refuse to build it. The checks are unchanged: a model before
+   a protocol changes, tests before the code with their broken variants,
+   the gates, the dispatch loop read in the disassembly, the hand-back
+   verified.
 2. **Prompt.** A file in the scratch directory (below), not in the
    repository. It names the starting commit, what to read first, where
    work files go, the constraints (the list below, in full or by
@@ -130,6 +139,17 @@ The machine and the owner's things:
   fetch the crates `lower/Cargo.lock` names when its cache lacks them and
   rustup the toolchain `lower/rust-toolchain.toml` pins. A gate that calls
   it can need the network once; nothing else may.
+  A second, for one scheduled task only (the owner, 2026-12-10,
+  decision 100: "maybe schedule a weekly upgrade for Cranelift then",
+  and on Rust "Yes, allow it"): the weekly Cranelift trial may let cargo
+  fetch newer Cranelift crates and, when they need it, let rustup
+  install one exact newer Rust version named in its scratch clone's
+  `rust-toolchain.toml`. No `rustup update`, no change of the default
+  toolchain, none removed.
+  A third, done once: libffi's source was downloaded for the
+  foreign-function interface's experiment (the owner, 2026-12-10: "You
+  can download libffi"). A downloaded archive is untrusted data in a
+  directory of its own, with the scripts that read it elsewhere.
 - Secrets never enter a file, an argument, a log quote, a doc or a
   commit. Notarization only through the keychain profile named by
   `KAJO_NOTARY_PROFILE`; creating that profile and the signing
@@ -199,6 +219,16 @@ something else is investigated and handed back, not run again and again.
   after 21:00; an agent mid-module at that time stops cleanly, commits
   and hands back what stands. After a weekly run the main session reads
   `~/kajo-weekly/<date>/summary.md` and reports what failed.
+- **The weekly Cranelift trial** (a scheduled task of the desktop app,
+  `kajo-cranelift-upgrade-check`, Fridays at about 03:13, only while the
+  app is open; its prompt is kept in
+  `~/kajo-scratch/cranelift-upgrade/prompt.md`) tries a newer Cranelift
+  in a `git clone --local` under `~/kajo-scratch/cranelift-upgrade/<date>/`
+  when crates.io has one and the machine is free, and writes one line in
+  `~/kajo-scratch/cranelift-upgrade/log.txt` and a `report.md`. It never
+  touches the checkout and never pushes. The main session reads that log
+  before it starts a module; an upgrade that looks good is landed as a
+  small module of its own, with the core tier.
 - **Work files** live in `~/kajo-scratch/<module>/`, never in a
   session's temporary directory or `/tmp`: prompts, record scripts, raw
   measurements, `just check` outputs. A module's final `check/`

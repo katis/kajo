@@ -22,7 +22,8 @@ follows is split in three ("The machinery after part 2a", at the end).
 Part 2b is built (decision 99, "Part 2b as built" and the main session's
 check after it): a request holds its method weakly and the native
 verifier runs at the stops that follow its events. Part 2c, the compile
-thread, is next.
+thread, is next, under the owner's direction of 2026-12-10 ("The
+direction after part 2b", at the end; decision 100).
 
 ## What it is
 
@@ -2162,3 +2163,43 @@ an addendum before its third run); the record is
   the part that makes units at run time, not now; `kajo_lower_object`
   gets its whole-entry catch with part 2c's error handling; no counter
   for slots cleared at the death.
+
+## The direction after part 2b (the owner, 2026-12-10; decision 100)
+
+The owner: "I was thinking that we should definitely implement the usual
+big JIT tricks like inlining. ... We have stepped far into the JIT world
+already, so I don't think we need to experiment every single step here."
+And on the order below: "Sounds good".
+
+What changes in this brief:
+
+- The tier is built as a usual JIT for development images where code may
+  be made at run time: hot code found by counting, compiled on a
+  background thread, entered from the interpreter at a send, later
+  inlined from call-site type records with a way back to interpreter
+  frames.
+- A part of it no longer starts by measuring under a rule that may
+  refuse to build. It is built, then measured. The checks stay: the
+  model before a protocol changes, tests first with broken variants, the
+  gates, `interpret` in the disassembly, a verified hand-back.
+- "The entry as measured" ended "not built now". The entry is built: a
+  tier that compiles hot code needs the interpreter to enter it.
+- "The parts as ordered after the check" put kept code first. It is a
+  follow-up now.
+
+The order:
+
+1. **The `allow-jit` entitlement** on the distributed `kajo` (decision
+   98's answer). Small, on its own.
+2. **Part 2c: the compile thread.** Step 0 is the lowering's error
+   handling (a result all the way, a full region an error, a method
+   that fails declined with the rest of its batch standing, a refusal
+   that names its likely reason, `kajo_lower_object`'s whole-entry
+   catch). Then units made at run time, a method's facts read from the
+   running heap, a counter that finds hot methods, and the interpreter's
+   entry into compiled code.
+3. **Type records at call sites.**
+4. **Inlining with the way back.** Its ADR first, for the owner: ADR
+   0015's "a native frame is an interpreter frame" changes.
+5. **Part 2d and kept code** as follow-ups: code memory given out again
+   and handed back to the system, code kept across launches.
