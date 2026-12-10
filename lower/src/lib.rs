@@ -1876,10 +1876,17 @@ pub struct Lowered {
 /// The code generator for `triple` (for example `aarch64-apple-darwin`,
 /// `arm64-apple-ios18.0`, `aarch64-unknown-linux-gnu`), or the reason
 /// there is none.
-pub fn target(triple: &str, flags: u64) -> Result<OwnedTargetIsa, String> {
+pub fn target(triple: &str, flags: u64) -> Result<OwnedTargetIsa, String> { target_for(triple, flags, true) }
+
+/// `target`, position independent for an object file (`pic`) or not for
+/// code in memory (cranelift-jit takes `is_pic` on x86-64 only; the native
+/// tier's part 2a, memory.rs). In memory a libcall is never colocated, as
+/// cranelift-jit's own builder sets it: its symbol may lie anywhere.
+pub fn target_for(triple: &str, flags: u64, pic: bool) -> Result<OwnedTargetIsa, String> {
     let mut fb = settings::builder();
     fb.set("opt_level", "speed").unwrap();
-    fb.set("is_pic", "true").unwrap();
+    fb.set("is_pic", if pic { "true" } else { "false" }).unwrap();
+    if !pic { fb.set("use_colocated_libcalls", "false").unwrap(); }
     fb.set("preserve_frame_pointers", "false").unwrap();
     fb.set("enable_verifier", if flags & LOWER_VERIFY != 0 { "true" } else { "false" }).unwrap();
     if !triple.starts_with("aarch64") && !triple.starts_with("arm64") {
@@ -2096,6 +2103,11 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
 }
 
 
+// The native tier, compiling in the process, part 2a
+// (docs/modules/native-tier-compile.md): the second front, code into
+// memory of the process.
+pub mod memory;
+
 // MARK: the object file and the C interface
 
 /// What `kajo_lower_object` reports.
@@ -2143,7 +2155,7 @@ pub const LOWER_ABI: u32 = 1;
 #[no_mangle]
 pub extern "C" fn kajo_lower_abi() -> u32 { LOWER_ABI }
 
-fn say(message: *mut u8, capacity: usize, text: &str) {
+pub(crate) fn say(message: *mut u8, capacity: usize, text: &str) {
     if message.is_null() || capacity == 0 { return; }
     let n = text.len().min(capacity - 1);
     unsafe {
@@ -2211,29 +2223,35 @@ mod tests {
     // the random programs, scripts/native-check.sh). Here: what the reader
     // refuses and how the slow paths' word is packed.
 
+    // Since FACTS_VERSION 2 (decision 92) these four tests wrote the old
+    // version into their texts and failed on the version line; the native
+    // tier's part 2a writes the version the library reads.
+    fn v(rest: &str) -> String { format!("kajo-facts {FACTS_VERSION}\n{rest}") }
+
     #[test]
     fn facts_of_another_version_are_refused() {
-        assert!(read_facts("kajo-facts 2\n").err().unwrap().contains("version 2"));
+        let other = FACTS_VERSION + 1;
+        assert!(read_facts(&format!("kajo-facts {other}\n")).err().unwrap().contains(&format!("version {other}")));
         assert!(read_facts("const A 1\n").err().unwrap().contains("version line"));
         assert!(read_facts("").err().unwrap().contains("version line"));
     }
 
     #[test]
     fn a_method_without_its_end_is_refused() {
-        let text = "kajo-facts 1\nmethod 0 0 0 1 0 0 0 4 1 2 0 0 m\nlits\n";
-        assert!(read_facts(text).err().unwrap().contains("truncated"));
+        let text = v("method 0 0 0 1 0 0 0 4 1 2 0 0 m\nlits\n");
+        assert!(read_facts(&text).err().unwrap().contains("truncated"));
     }
 
     #[test]
     fn a_line_that_does_not_parse_is_refused() {
-        assert!(read_facts("kajo-facts 1\nins x\n").err().unwrap().contains("does not parse"));
-        assert!(read_facts("kajo-facts 1\nconst A\n").err().unwrap().contains("does not parse"));
-        assert!(read_facts("kajo-facts 1\nnonsense\n").err().unwrap().contains("does not parse"));
+        assert!(read_facts(&v("ins x\n")).err().unwrap().contains("does not parse"));
+        assert!(read_facts(&v("const A\n")).err().unwrap().contains("does not parse"));
+        assert!(read_facts(&v("nonsense\n")).err().unwrap().contains("does not parse"));
     }
 
     #[test]
     fn facts_without_a_layout_constant_are_refused() {
-        assert!(read_facts("kajo-facts 1\nconst MAGIC 1\n").err().unwrap().contains("no constant"));
+        assert!(read_facts(&v("const MAGIC 1\n")).err().unwrap().contains("no constant"));
     }
 
     #[test]
