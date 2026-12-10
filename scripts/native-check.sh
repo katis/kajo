@@ -52,6 +52,14 @@
 #   lowered         --full: every method, the cold send helper off; golden
 #                   also at 8 workers against the interpreter
 #   lowered-plain   --full with none of part 3's code shapes
+#   memory          the native tier's part 2a (docs/modules/native-tier-compile.md):
+#                   no object file; `kajo run|test --compile all` compiles
+#                   every method into memory before the start (kajo aot
+#                   --full's options); golden at 1 and 8 workers, its native
+#                   sends the fixture's `lowered` line; kernel-test both
+#                   images; nothing in late and cc. In the weekly run or in
+#                   the default list as decided by the rule of part 2a
+#                   (~/kajo-scratch/native-tier-compile/part2a/rule/rule.txt).
 # `golden` compares each kernel's native sends at 1 worker with the fixture
 # scripts/native-sends.txt (a line per configuration and kernel, the
 # counts both producers agreed on at 2f8d8dc); a kernel with no line fails.
@@ -74,10 +82,15 @@ k=Tests/KajoVMTests/Fixtures/kernels
 fail=0
 
 # The configuration being checked: its kajo aot options.
-aotflags=() every=0
-# module <dir> <inputs...>: lower into <dir> and link <dir>/m.dylib.
+aotflags=() every=0 memory=0
+# module <dir> <inputs...>: lower into <dir> and link <dir>/m.dylib; set
+# `nativearg` to what binds it. Part 2a's configuration `memory` makes no
+# file: the run compiles into memory itself (`--compile all`).
+nativearg=()
 module() {
   local d=$1; shift
+  if (( memory )); then mkdir -p $d; print "excluded=0" > $d.gen.txt; nativearg=(--compile all); return 0; fi
+  nativearg=(--native $d/m.dylib)
   $kajo aot $aotflags "$@" -o $d > $d.gen.txt || return 1
   clang -shared -o $d/m.dylib $d/kajo_native.o
 }
@@ -178,12 +191,20 @@ sample_image() {
 }
 for config in ${=NATIVE_CONFIGS:-lowered-subset lowered lowered-plain}; do
 case $config in
-lowered-subset) aotflags=() every=0 ;;
-lowered) aotflags=(--full) every=1 ;;
-lowered-plain) aotflags=(--full --no-float-path --no-hot-special --no-fuse-compare --no-split-store-check) every=1 ;;
-*) print "native-check: NATIVE_CONFIGS takes lowered-subset, lowered and lowered-plain"; exit 2 ;;
+lowered-subset) aotflags=() every=0 memory=0 ;;
+lowered) aotflags=(--full) every=1 memory=0 ;;
+lowered-plain) aotflags=(--full --no-float-path --no-hot-special --no-fuse-compare --no-split-store-check) every=1 memory=0 ;;
+memory) aotflags=() every=1 memory=1 ;;
+*) print "native-check: NATIVE_CONFIGS takes lowered-subset, lowered, lowered-plain and memory"; exit 2 ;;
 esac
-print "configuration $config: kajo aot ${aotflags[*]:-(defaults)}, the linker only"
+fxconfig=$config
+if [[ $config == memory ]]; then
+  fxconfig=lowered
+  print "configuration memory: kajo run|test --compile all, every method compiled into memory before the start, read against the fixture's lowered lines"
+  if [[ $what == late || $what == cc ]]; then print "configuration memory: nothing in $what"; continue; fi
+else
+  print "configuration $config: kajo aot ${aotflags[*]:-(defaults)}, the linker only"
+fi
 tmp=$tmp0/c; rm -rf $tmp; mkdir -p $tmp
 case $what in
 golden)
@@ -191,15 +212,16 @@ golden)
     name=${pair%%:*} want=${pair#*:}
     module $tmp/$name $k/prelude.kasm $k/lib.kasm $k/$name.kasm || { print "$name FAIL generate or compile"; fail=1; continue; }
     a=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 1)
-    b=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 1 --native $tmp/$name/m.dylib)
+    b=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 1 $nativearg)
     oracle=1 note=
-    if [[ $config == lowered ]]; then
+    if [[ $config == lowered || $config == memory ]]; then
       a8=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 8)
-      b8=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 8 --native $tmp/$name/m.dylib)
+      b8=$($kajo run $k/prelude.kasm $k/lib.kasm $k/$name.kasm --workers 8 $nativearg)
       [[ -n $(field $a8 checksum) && $(field $a8 checksum) == $(field $b8 checksum) && $(field $a8 sends) == $(field $b8 sends) ]] || oracle=0
       note="  8 workers as interpreted"
+      (( memory )) && note="$note  compiled $(field $b compileMethods) methods in $(field $b compileLowerMs) ms, $(field $b compileCodeBytes) code bytes"
     fi
-    fixture_check $config $name "$(field $b nativeSends)"
+    fixture_check $fxconfig $name "$(field $b nativeSends)"
     if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $(field $b nativeSends) != 0 && $oracle == 1 && $fx == 1 ]] && boundok "$b" $tmp/$name.gen.txt; then
       printf '%-10s ok   %s  sends %s  interpreter %8s ms  native %8s ms  native sends %s as the fixture%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) $(field $b nativeSends) "$note"
     elif [[ $fx == 0 ]]; then
@@ -215,10 +237,17 @@ golden)
     $kajo build-image -o $tmp/$name.img kernel Tests/KajoVMTests/Fixtures/smalltalk/$name >/dev/null || { print "st-$name FAIL build"; fail=1; continue; }
     module $tmp/st-$name $tmp/$name.img || { print "st-$name FAIL generate or compile"; fail=1; continue; }
     a=$($kajo run $tmp/$name.img --workers 1)
-    b=$($kajo run $tmp/$name.img --workers 1 --native $tmp/st-$name/m.dylib)
-    fixture_check $config st-$name "$(field $b nativeSends)"
-    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $fx == 1 ]] && boundok "$b" $tmp/st-$name.gen.txt; then
-      printf 'st-%-7s ok   %s  sends %s  interpreter %8s ms  native %8s ms  native sends %s as the fixture\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) $(field $b nativeSends)
+    b=$($kajo run $tmp/$name.img --workers 1 $nativearg)
+    oracle=1 note=
+    if (( memory )); then
+      a8=$($kajo run $tmp/$name.img --workers 8)
+      b8=$($kajo run $tmp/$name.img --workers 8 $nativearg)
+      [[ -n $(field $a8 checksum) && $(field $a8 checksum) == $(field $b8 checksum) && $(field $a8 sends) == $(field $b8 sends) ]] || oracle=0
+      note="  8 workers as interpreted  compiled $(field $b compileMethods) methods in $(field $b compileLowerMs) ms"
+    fi
+    fixture_check $fxconfig st-$name "$(field $b nativeSends)"
+    if [[ $(field $b checksum) == $want && $(field $a sends) == $(field $b sends) && $fx == 1 && $oracle == 1 ]] && boundok "$b" $tmp/st-$name.gen.txt; then
+      printf 'st-%-7s ok   %s  sends %s  interpreter %8s ms  native %8s ms  native sends %s as the fixture%s\n' $name $want $(field $b sends) $(field $a ms) $(field $b ms) $(field $b nativeSends) "$note"
     elif [[ $fx == 0 ]]; then
       printf 'st-%-7s %s\n' $name "$fxline"; fail=1
     else
@@ -230,7 +259,7 @@ kernel-test)
   $kajo build-image -o $tmp/dev.img --with tools >/dev/null || exit 2
   for img in kernel dev; do
     module $tmp/$img $tmp/$img.img || { print "$img FAIL generate or compile"; fail=1; continue; }
-    $kajo test $tmp/$img.img --native $tmp/$img/m.dylib > $tmp/$img.ndjson 2> $tmp/$img.err; rc=$?
+    $kajo test $tmp/$img.img $nativearg > $tmp/$img.ndjson 2> $tmp/$img.err; rc=$?
     grep -E '^kajo test:|^native:' $tmp/$img.err
     n=$(sed -n 's/.*"nativeMethods":"\([0-9]*\)".*/\1/p' $tmp/$img.err); bound=$(sed -n 's/.*"nativeBound":"\([0-9]*\)".*/\1/p' $tmp/$img.err)
     declined=$(sed -n 's/.*"nativeDeclined":"\([0-9]*\)".*/\1/p' $tmp/$img.err)
