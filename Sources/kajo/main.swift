@@ -26,6 +26,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo run|test ... --compile all|product [--compile-verify]
+       kajo run|test ... --jit all|product [--native <unit 0.dylib>]
        kajo version
 \(clientUsage)
 
@@ -150,6 +151,7 @@ case "version", "--version":
 case "run":
     var options = Headless.Options()
     var compile = CompileRequest()
+    var jit = JitRequest()
     var paths: [String] = []
     var protocolSocket: String? = nil
     var serviceName: String? = nil
@@ -214,6 +216,8 @@ case "run":
         // The native tier, compiling in the process, part 2a.
         case "--compile": compile.take(value())
         case "--compile-verify": compile.verify = true
+        // The native tier, compiling in the process, part 2c.
+        case "--jit": jit.take(value())
         case let a where a.hasPrefix("--"): fail("unknown option \(a)\n\(usage)")
         default: paths.append(args[i])
         }
@@ -222,6 +226,7 @@ case "run":
     if paths.isEmpty { fail(usage) }
     if let socket = protocolSocket {
         if compile.mode != nil { compileBeforeStart(compile, files: [], image: nil, serving: true, options: &options) }
+        if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: nil, serving: true, options: &options) }
         guard paths.count == 1, let data = FileManager.default.contents(atPath: paths[0]), Headless.isImage([UInt8](data)) else {
             fail("--protocol serves an image")
         }
@@ -243,6 +248,7 @@ case "run":
     options.events = { line in
         if let t = transcriptText(ofLine: line) { FileHandle.standardError.write((t + "\n").data(using: .utf8)!) }
     }
+    if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: files, image: imageBytes, options: &options) }
     compileBeforeStart(compile, files: files, image: imageBytes, options: &options)
     let outcome = imageBytes.map { Headless.run(image: $0, options: options) } ?? Headless.run(files, options: options)
     // The VM ended the code's owner at its end; a run that made no VM did not.
@@ -252,6 +258,7 @@ case "run":
         let counters = outcome.counters.map { "\($0.name)=\($0.value)" }.joined(separator: " ")
         let report = outcome.report.map { "\($0.name)=\($0.value)" }.joined(separator: " ")
         print("checksum=\(checksum) ms=\(oneDecimal(outcome.milliseconds)) workers=\(options.workers) \(counters) \(report)")
+        jitStoppedLine(outcome.report.first { $0.name == "jitStopped" }?.value)
     case .failure(let f):
         fail("kajo: \(f)", 1)
     }

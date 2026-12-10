@@ -27,6 +27,14 @@ let tallyRows: [(tally: String, function: String, reason: String)] = [
     ("randomReplacingNative", "runRandom", "adds; the replacing test takes it"),
     ("randomScavengesReplacing", "runRandom", "adds; the replacing test takes it"),
     ("randomReplaced", "RandomReplacer", "adds the replacing step's counts at its finish; the replacing test takes it"),
+    // Part 2c: the compile thread's two tests have tallies of their own.
+    ("randomJit", "runRandom", "adds; the compile thread's test takes it"),
+    ("randomJitNative", "runRandom", "adds; the compile thread's test takes it"),
+    ("randomScavengesJit", "runRandom", "adds; the compile thread's test takes it"),
+    ("randomJitReplacing", "runRandom", "adds; the compile thread's replacing test takes it"),
+    ("randomJitReplacingNative", "runRandom", "adds; the compile thread's replacing test takes it"),
+    ("randomScavengesJitReplacing", "runRandom", "adds; the compile thread's replacing test takes it"),
+    ("randomJitReplaced", "RandomReplacer", "adds at its finish under the compile thread; its replacing test takes it"),
 ]
 
 /// What the rule found in `files` (path and text): the tallies, and each

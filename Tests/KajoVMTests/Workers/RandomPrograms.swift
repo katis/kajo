@@ -523,6 +523,9 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                // with it each full collection's block walk)
                                // small.
                                c.nursery.bytes = 512 << 10
+                               // Part 2c: the compile thread compiles every
+                               // method while the program runs.
+                               if native && NativeTest.jit, let jit = try? NativeTest.jitConfig() { c.nativeJit = jit }
                                switch self {
                                case .stopEveryPoll: c.stress = .stopEveryPoll
                                case .preemptEveryPoll: c.stress = .preemptEveryPoll
@@ -586,8 +589,9 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                    _ = img.om.allocate(img.context, classIndex: WellKnown.array, slots: 62,
                                                        fill: img.nilObject, extraRoots: [])
                                }
-                           }, native: native && !NativeTest.lateBinding,
-                           units: native && NativeTest.lateBinding ? { img in
+                           }, native: native && !NativeTest.lateBinding && !NativeTest.jit,
+                           units: native && NativeTest.jit ? { img in [try NativeTest.jitUnit0(for: img)] }
+                                : native && NativeTest.lateBinding ? { img in
                                // The native tier's core, part 2: three units,
                                // every group bound late by the publisher
                                // thread while the program runs. Part 3, with the
@@ -701,13 +705,15 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.lateBinding ? (NativeTest.replacing ? randomScavengesReplacing : randomScavengesLate) : randomScavengesNative) : randomScavenges
+    let tally = native ? (NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
+                          : NativeTest.lateBinding ? (NativeTest.replacing ? randomScavengesReplacing : randomScavengesLate) : randomScavengesNative)
+        : randomScavenges
     let root = rt.spawn("root")
     // The native tier's core, part 3: the method-replacing step, bound late:
     // while the program runs, a thread replaces its methods by copies (the
     // install's requests) and now and then collects (their deaths, the
     // units' retirements, the ranges' reuse).
-    let replacer = native && NativeTest.lateBinding && NativeTest.replacing ? RandomReplacer(rt, p) : nil
+    let replacer = native && (NativeTest.lateBinding || NativeTest.jit) && NativeTest.replacing ? RandomReplacer(rt, p) : nil
     if config == .offloadCollection {
         // The shell's part: main turns until everything has terminated.
         let end = now() + UInt64((underThreadSanitizer ? 600.0 : 120.0) * 1e9)
@@ -743,7 +749,19 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         // them and are unbound by no match, never refused.
         let r = rt.vm.nativeReport
         let n = rt.vm.nativeCounters
-        if NativeTest.lateBinding {
+        if NativeTest.jit {
+            // Part 2c: every method a request of the compile thread's, the
+            // program may end before it published any (counted over the
+            // seeds); no publication took a stop and the verifier saw
+            // nothing.
+            let v = rt.vm.counters
+            #expect(r?.refused == nil && (r?.requests ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
+            #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
+                    "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
+            (NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
+                                                                        whileRunning: v[.nativePublishedWhileRunning],
+                                                                        cross: UInt64(rt.vm.nativeJitOwn?.batches ?? 0))
+        } else if NativeTest.lateBinding {
             // Late: every match a request, the program may end before the
             // publisher has bound any (counted over the seeds instead); no
             // publication took a stop and the verifier saw nothing.
@@ -760,7 +778,8 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.lateBinding ? (NativeTest.replacing ? randomReplacingNative : randomLateNative) : randomNative).add(config, n)
+        (NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
+            : NativeTest.lateBinding ? (NativeTest.replacing ? randomReplacingNative : randomLateNative) : randomNative).add(config, n)
         randomHelper.add(HelperTally.key(config), rt.vm.goOnCounters)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
@@ -938,7 +957,7 @@ final class HelperTally: @unchecked Sendable {
     private let lock = NSLock()
     private var c: [String: NativeGoOn] = [:]
     static func key(_ k: RandomConfig) -> String {
-        "\(k.rawValue)-\(NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        "\(k.rawValue)-\(NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()
@@ -1062,7 +1081,7 @@ final class RandomReplacer: @unchecked Sendable {
         stop.store(true, ordering: .relaxed)
         thread?.join()
         let v = rt.vm.counters
-        randomReplaced.add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
+        (NativeTest.jit ? randomJitReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
                                     v[.nativeRangesReused], v[.nativeRetiredWhileInNative], v[.nativeRequestsDead]])
     }
 }
@@ -1171,6 +1190,58 @@ func randomProgramsAgreeWithTheirModelReplacingMethods(_ config: RandomConfig) t
     print("random programs \(config) replacing: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5]) dead=\(r[6])")
     #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
 }
+
+/// The native tier, compiling in the process, part 2c
+/// (docs/modules/native-tier-compile.md, "Part 2c: the compile thread"):
+/// the same programs with the compile thread, which compiles every method
+/// of each image into memory while the program runs and publishes it, in
+/// the stress configurations: every answer is the model's, groups were
+/// published while workers ran, no publication took a stop, the native
+/// verifier at every stop saw nothing. Ten seeds a configuration
+/// (`KAJO_NATIVE_SEEDS` overrides).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheCompileThread(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomJit.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try nativeRandomPrograms(config, counters: randomJitNative, scavenges: randomScavengesJit, label: "jit",
+                                 seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+    }
+    let t = randomJit.take(config)
+    print("random programs \(config) jit: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross)")
+    #expect(t.published > 0 && t.whileRunning > 0 && t.cross > 0)
+}
+
+/// Part 2c: the same with the method-replacing step beside the compile
+/// thread: the program's helpers replaced and collected while it runs, so
+/// that each install is a request the thread compiles, units made at run
+/// time retire and their spans go back.
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheCompileThreadReplacingMethods(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomJitReplacing.take(config)
+    _ = randomJitReplaced.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$replacing.withValue(true) {
+            try nativeRandomPrograms(config, counters: randomJitReplacingNative, scavenges: randomScavengesJitReplacing,
+                                     label: "jit-replacing",
+                                     seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+        }
+    }
+    let t = randomJitReplacing.take(config)
+    let r = randomJitReplaced.take(config)
+    print("random programs \(config) jit-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5]) dead=\(r[6])")
+    #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
+}
+let randomJit = LateTally()
+let randomJitNative = NativeTally()
+let randomScavengesJit = ScavengeTally()
+let randomJitReplacing = LateTally()
+let randomJitReplacingNative = NativeTally()
+let randomScavengesJitReplacing = ScavengeTally()
+let randomJitReplaced = ReplaceTally()
 
 /// The native tier, compiling in the process, part 2b, step 0a
 /// (docs/modules/native-tier-compile.md): a hold that puts the replacing

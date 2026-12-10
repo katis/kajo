@@ -60,6 +60,19 @@
 #                   images; nothing in late and cc. In the weekly run or in
 #                   the default list as decided by the rule of part 2a
 #                   (~/kajo-scratch/native-tier-compile/part2a/rule/rule.txt).
+#   jit             the native tier's part 2c (docs/modules/native-tier-compile.md,
+#                   "Part 2c: the compile thread"): no object file; `kajo
+#                   run|test --jit all` starts interpreted and a thread of the
+#                   VM compiles every method into memory and publishes it
+#                   while the program runs. golden: the twelve kernels at 1
+#                   and 8 workers, checksums and sends as interpreted, no
+#                   publication took a stop, the native verifier silent,
+#                   groups published (and while workers ran, over the
+#                   kernels); native sends depend on when code was published,
+#                   so no fixture. kernel-test: the kernel's and the tools'
+#                   tests under --jit all and --jit product. Nothing in late
+#                   and cc. Where it runs is decided by part 2c's rule
+#                   (~/kajo-scratch/native-tier-compile/part2c/rule/rule.txt).
 # `golden` compares each kernel's native sends at 1 worker with the fixture
 # scripts/native-sends.txt (a line per configuration and kernel, the
 # counts both producers agreed on at 2f8d8dc); a kernel with no line fails.
@@ -82,7 +95,7 @@ k=Tests/KajoVMTests/Fixtures/kernels
 fail=0
 
 # The configuration being checked: its kajo aot options.
-aotflags=() every=0 memory=0
+aotflags=() every=0 memory=0 jit=0
 # module <dir> <inputs...>: lower into <dir> and link <dir>/m.dylib; set
 # `nativearg` to what binds it. Part 2a's configuration `memory` makes no
 # file: the run compiles into memory itself (`--compile all`).
@@ -189,15 +202,84 @@ sample_image() {
   (cd $w && $kajo new Sample --bundle-id dev.katajamaki.kajo.sample --kajo $w/ck > new.log 2>&1) \
     && $kajo build-image -o $tmp/../sample.img --release kernel $w/Sample/src > /dev/null
 }
+# Part 2c: jit_run <name> <want> <run args...>: interpreted and under
+# --jit all at 1 and 8 workers (the checksum the published one at 1 worker,
+# the interpreted run's at 8); `jitwhile` sums the groups published while
+# workers ran.
+jitwhile=0
+jit_run() {
+  local name=$1 want=$2; shift 2
+  local ok=1 msg= line=
+  for w in 1 8; do
+    local a=$($kajo run "$@" --workers $w)
+    local b=$($kajo run "$@" --workers $w --jit all 2>&1)
+    local w1=$want
+    (( w == 8 )) && w1=$(field $a checksum)
+    if [[ -z $w1 || $(field $a checksum) != $w1 || $(field $b checksum) != $w1 || $(field $a sends) != $(field $b sends) ]]; then
+      ok=0 msg="$msg at $w workers checksum $(field $b checksum) against $(field $a checksum), sends $(field $b sends) against $(field $a sends);"
+    fi
+    if [[ $(field $b nativeGroupsPublished) == 0 || -z $(field $b nativeGroupsPublished) || $(field $b nativePublicationStops) != 0 \
+          || $(field $b nativeVerifierFailures) != 0 || $(field $b jitStopped) != - ]]; then
+      ok=0 msg="$msg at $w workers published $(field $b nativeGroupsPublished), stops $(field $b nativePublicationStops), verifier $(field $b nativeVerifierFailures), stopped $(field $b jitStopped);"
+    fi
+    jitwhile=$(( jitwhile + $(field $b nativePublishedWhileRunning) ))
+    line="$line ${w}w: ms $(field $a ms) interpreted, $(field $b ms) jit, published $(field $b nativeGroupsPublished) ($(field $b nativePublishedWhileRunning) while running) in $(field $b jitBatches) batches, native sends $(field $b nativeSends)"
+  done
+  if (( ok )); then printf '%-10s ok   %s  sends as interpreted;%s\n' $name $want "$line"
+  else printf '%-10s FAIL%s\n' $name "$msg"; fail=1; fi
+}
+jit_golden() {
+  for pair in arith:372800000 fib:24682992 sends:1066666666666668 alloc:41950911 ivars:36383626 walk:9016009025388544 storeheavy:512000 closures:210210000 floats:7499750000; do
+    name=${pair%%:*} want=${pair#*:}
+    jit_run $name $want $k/prelude.kasm $k/lib.kasm $k/$name.kasm
+  done
+  for pair in sends:1066666666666668 ivars:36383626 closures:210210000; do
+    name=${pair%%:*} want=${pair#*:}
+    $kajo build-image -o $tmp/$name.img kernel Tests/KajoVMTests/Fixtures/smalltalk/$name >/dev/null || { print "st-$name FAIL build"; fail=1; continue; }
+    jit_run st-$name $want $tmp/$name.img
+  done
+  if (( jitwhile > 0 )); then print "jit ok: $jitwhile groups published while workers ran over the twelve kernels"
+  else print "jit FAIL: no group was published while workers ran"; fail=1; fi
+}
+jit_kernel_test() {
+  $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
+  $kajo build-image -o $tmp/dev.img --with tools >/dev/null || exit 2
+  for img in kernel dev; do
+    for m in all product; do
+      $kajo test $tmp/$img.img --jit $m > $tmp/$img-$m.ndjson 2> $tmp/$img-$m.err; rc=$?
+      grep -E '^kajo test: [0-9]' $tmp/$img-$m.err
+      ev=$(grep '^native:' $tmp/$img-$m.err)
+      vf=$(print -r -- "$ev" | sed -n 's/.*"nativeVerifierFailures":"\([0-9]*\)".*/\1/p')
+      pub=$(print -r -- "$ev" | sed -n 's/.*"nativeGroupsPublished":"\([0-9]*\)".*/\1/p')
+      st=$(print -r -- "$ev" | sed -n 's/.*"jitStopped":"\([^"]*\)".*/\1/p')
+      bt=$(print -r -- "$ev" | sed -n 's/.*"jitBatches":"\([0-9]*\)".*/\1/p')
+      ret=$(print -r -- "$ev" | sed -n 's/.*"nativeUnitsRetired":"\([0-9]*\)".*/\1/p')
+      if (( rc == 0 )) && [[ $vf == 0 && -n $pub && $pub -gt 0 && $st == - ]]; then
+        print "$img $m ok: every test passed under --jit $m, $pub groups published in $bt batches, units retired $ret, the native verifier silent"
+      else print "$img $m FAIL: rc $rc, published $pub, verifier $vf, stopped $st"; fail=1; fi
+    done
+  done
+}
 for config in ${=NATIVE_CONFIGS:-lowered-subset lowered lowered-plain}; do
 case $config in
-lowered-subset) aotflags=() every=0 memory=0 ;;
-lowered) aotflags=(--full) every=1 memory=0 ;;
-lowered-plain) aotflags=(--full --no-float-path --no-hot-special --no-fuse-compare --no-split-store-check) every=1 memory=0 ;;
-memory) aotflags=() every=1 memory=1 ;;
-*) print "native-check: NATIVE_CONFIGS takes lowered-subset, lowered, lowered-plain and memory"; exit 2 ;;
+lowered-subset) aotflags=() every=0 memory=0 jit=0 ;;
+lowered) aotflags=(--full) every=1 memory=0 jit=0 ;;
+lowered-plain) aotflags=(--full --no-float-path --no-hot-special --no-fuse-compare --no-split-store-check) every=1 memory=0 jit=0 ;;
+memory) aotflags=() every=1 memory=1 jit=0 ;;
+jit) aotflags=() every=0 memory=0 jit=1 ;;
+*) print "native-check: NATIVE_CONFIGS takes lowered-subset, lowered, lowered-plain, memory and jit"; exit 2 ;;
 esac
 fxconfig=$config
+if (( jit )); then
+  print "configuration jit: kajo run|test --jit, compiled into memory by the compile thread while the program runs"
+  tmp=$tmp0/c; rm -rf $tmp; mkdir -p $tmp
+  case $what in
+  golden) jit_golden ;;
+  kernel-test) jit_kernel_test ;;
+  *) print "configuration jit: nothing in $what" ;;
+  esac
+  continue
+fi
 if [[ $config == memory ]]; then
   fxconfig=lowered
   print "configuration memory: kajo run|test --compile all, every method compiled into memory before the start, read against the fixture's lowered lines"

@@ -12,6 +12,7 @@ func runTests(_ args: [String]) -> Never {
     var listing = false
     var options = Headless.Options()
     var compile = CompileRequest()
+    var jit = JitRequest()
     var i = 0
     func value() -> String {
         i += 1
@@ -42,6 +43,8 @@ func runTests(_ args: [String]) -> Never {
         // The native tier, compiling in the process, part 2a.
         case "--compile": compile.take(value())
         case "--compile-verify": compile.verify = true
+        // The native tier, compiling in the process, part 2c.
+        case "--jit": jit.take(value())
         // The third review's small fixes, item 1: the heap verifiers at
         // every pause (off by default here, above).
         case "--verify": options.verify = .all
@@ -68,6 +71,7 @@ func runTests(_ args: [String]) -> Never {
             fail("kajo test: building kernel/: \(error)", 2)
         }
     }
+    if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: bytes, options: &options) }
     compileBeforeStart(compile, files: [], image: bytes, options: &options)
     let collector = EventCollector()
     let outcome = Headless.test(image: bytes, arguments: arguments, options: options) { collector.add($0) }
@@ -99,6 +103,9 @@ func runTests(_ args: [String]) -> Never {
     // AOT 1: the native engine's counts (bound, interpreted, declined, switches).
     for e in events where e.starts(with: Array("{\"v\":1,\"kind\":\"native\"".utf8)) {
         FileHandle.standardError.write(Data(Array("native: ".utf8) + e + [10]))
+        if let r = String(bytes: e, encoding: .utf8), let at = r.range(of: "\"jitStopped\":\"") {
+            jitStoppedLine(String(r[at.upperBound...].prefix { $0 != "\"" }))
+        }
     }
     if Headless.isReleaseImage(bytes) == true { FileHandle.standardError.write("kajo test: a release image\n".data(using: .utf8)!) }
     let failed = report.failed, errored = report.errored
