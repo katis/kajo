@@ -1016,3 +1016,158 @@ changed (the tier ran it, 41 s).
 3. The narrower form (`=` and `size`, +1.02 percent of text) also passes
    the rule, with a smaller gain on the kernel's tests (0.914 to 0.917
    against 0.906). Recommended: keep the three.
+
+## Part 3 as measured
+
+Measured 2026-12-10 by a build agent from
+`~/kajo-scratch/product-config/prompt-part-3.md`, start 929fb50 (final
+code commit e42e60d), on the iPhone 13 Pro and the iPad Pro 12.9 (3rd
+generation), from the Mac mini with swift.org 6.4.2 first on PATH. Raw
+files are under `~/kajo-scratch/product-config/part3/` and are named
+relative to it. The rule is `rule.txt` (written 06:31:31, `rule-time.txt`);
+no addendum. Nothing of the product changed.
+
+### Not met, or weaker than asked, said first
+
+- The devices read the kernel's tests only. The development image's tests
+  are not in the shell's bundle and were not added.
+- Each device ran two blocks; neither needed a third (D4 did not apply).
+- The iPhone's block 2 ran mostly at "fair" (42 of 50 launches), after a
+  wait of three probes (it started at "nominal"). By S2 both readings
+  agree, so the verdict holds; the block is still not a "nominal" block.
+- The Mac was not silent: `mediaanalysisd` at 272 percent at the iPhone's
+  block 1 start and `corespotlightd` at 128 percent at the iPad's block 1
+  end (`iphone/blocks.log`, `ipad/blocks.log`). The devices' own timing is
+  not the Mac's; the record says it.
+
+### The patch
+
+`device.diff` (on 929fb50; never committed; the scratch clone `tree/`)
+changes three files:
+- `apps/Shared/build-images.sh`: under `KAJO_SHELL_AOT=1` the image phase
+  also makes, for `kernel.img`, the start's module (`--subset callees`,
+  `kernel.img.O.native.dylib`), the same object linked a second time
+  (`kernel.img.O2.native.dylib`) and the closure's (`--subset
+  callees,special=all,depth=all`, `kernel.img.CL.native.dylib`), and writes
+  `kajo aot`'s lines and the objects' hashes to `KAJO_AOT_LOG`.
+- `Sources/KajoShellCore/Runtime.swift`: `native=<name>` binds
+  `<image>.<name>.native.dylib`; `native=1` still binds the default's
+  module (N).
+- `Sources/KajoShellCore/Modes.swift`: the tests mode's result line adds
+  `us_sel` (the sum of `us` over passed tests not named in the launch
+  argument `exclude=`, here the three that sleep), `n_sel`, the workers'
+  cycles and instructions over the test run (`w_cycles`, `w_instr`, from
+  the per-thread counters), the workers' clock on performance cores
+  (`workers_p_ghz`), the module's method count and bound methods, the
+  process's rusage and `thermal_end`.
+
+The bundled kernel image's modules, from the image phase of each device
+build (`iphone/aot.txt`, `ipad/aot.txt`, target `arm64-apple-ios18.0`):
+N 1207 methods, O and O2 1165, CL 2203, the plain image's counts.
+
+### The Mac check
+
+`mac-check/summary.txt`, one launch an arm, `mode=tests workers=1`. The
+working tree's own shell: total 271, passed 271 (`plain.txt`). The patched
+shell: total 271, passed 271, failed 0 in every arm, `n_sel=268`; each arm
+bound the module it names (`native=loaded kernel.img.O.native.dylib`,
+`.O2.`, `kernel.img.native.dylib`, `.CL.`; `patched-binds.txt`) with 1165,
+1165, 1207 and 2203 methods generated.
+
+### The blocks
+
+`scripts/build.sh` built and installed each device's bundle once through
+the tree's own `scripts/device.sh`; `scripts/blocks.sh` ran each block: a
+wait for "nominal" (a golden `fib` probe a minute), ten runs of the five
+arms rotated, then the controls. `scripts/table.py` reads the rule's
+clauses by name (`iphone/table.txt`, `ipad/table.txt`; the verdict files
+`verdict-iphone.txt`, `verdict-ipad.txt`, made by `scripts/verdicts.sh`);
+`arms.txt` has every arm's ten values. Every launch of every arm passed
+271 of 271 and selected 268 (V4); no launch failed or hung. No launch was
+above 1.08 times its arm's fastest (S3: 0 on both devices). O2 over O read
+0.999 to 1.001 in time and cycles in every block, so s_d is the floor,
+0.015, everywhere.
+
+The kernel's 268 tests, medians of ten (ms, the sum of `us`):
+
+| device, block | time | start states | I | O | O2 | N | CL | N/O time | N/O cycles | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| iPhone 1 | 06:42 to 06:53 | 40 nominal, 10 fair | 5602 | 5117 | 5120 | 4634 | 3890 | 0.906 | 0.902 | GAINS |
+| iPhone 2 | 06:53 to 07:06 | 8 nominal, 42 fair | 5701 | 5219 | 5213 | 4702 | 3949 | 0.901 | 0.904 | GAINS |
+| iPad 1 | 07:08 to 07:21 | 50 nominal | 8048 | 7448 | 7449 | 6777 | 5810 | 0.910 | 0.909 | GAINS |
+| iPad 2 | 07:21 to 07:35 | 50 nominal | 8044 | 7449 | 7444 | 6778 | 5807 | 0.910 | 0.910 | GAINS |
+
+At the iPhone's most common state alone (S2): 0.903 and 0.902 in block 1
+(nominal), 0.901 and 0.904 in block 2 (fair); the readings agree (A). The
+spread of an arm's ten launches is at most 1.056 of its fastest on the
+iPhone and 1.008 on the iPad.
+
+**Verdicts.** iPhone: GAINS, GAINS, so D1, "the default stands on the
+device". iPad: GAINS, GAINS, D1. Read apart (D5). The Mac's 0.906
+(decision 94) is seen on both devices: 0.901 to 0.910.
+
+### Native against interpreted (X)
+
+Over I, medians of ten (time, cycles, instructions, clock):
+
+| device, block | N/I | O/I |
+|---|---|---|
+| iPhone 1 | 0.827, 0.808, 0.960, 0.976 | 0.913, 0.895, 1.053, 0.979 |
+| iPhone 2 | 0.825, 0.808, 0.960, 0.982 | 0.915, 0.894, 1.053, 0.979 |
+| iPad 1 | 0.842, 0.843, 0.960, 0.996 | 0.925, 0.927, 1.053, 0.996 |
+| iPad 2 | 0.843, 0.844, 0.960, 0.996 | 0.926, 0.927, 1.053, 0.996 |
+
+N is no slower than interpreted in every block (at most 1.015 allowed).
+On the iPhone the workers' clock under native code is 1.8 to 2.4
+percent below the interpreter's (decision 91's, known); on the iPad 0.4 percent.
+The start's module executes 5.3 percent more instructions than the
+interpreter on these tests; the default's 4 percent fewer.
+
+### The closure (printed, decides nothing)
+
+CL over N: 0.839 and 0.840 in time on the iPhone (cycles 0.826), 0.857 on
+the iPad (cycles 0.857 and 0.858); CL over I 0.693 to 0.694 and 0.722. On
+the Mac it read 0.749 of the start (decision 94); here CL over O reads
+0.757 to 0.760 on the iPhone and 0.780 on the iPad.
+
+### The controls (V5)
+
+Golden, three launches an arm after each block, N over I in median ms:
+`fib` 0.303 and 0.305 on the iPhone (at "fair"), 0.273 and 0.261 on the
+iPad; `walk` 1.016 and 1.017 on the iPhone (cycles 0.977 and 0.978,
+instructions 1.129 and 1.130, clock 0.961 and 0.964; all at "fair"), 0.889
+and 0.889 on the iPad. Every checksum was right.
+
+### Deviations
+
+- V2's value is summed in the app (`us_sel`, with the three sleepers named
+  in `exclude=`), not from the NDJSON; the shell still runs all 271 tests.
+- S3 is applied in A on the iPad only, as its title says, and printed for
+  the iPhone; no launch reached it, so it changed nothing.
+- C's "both within 0.005 of the bound" is read as each ratio within 0.005
+  of 1 + s_d; no block came near.
+- The controls' clock is the process's (`ru_p_ghz`); the golden mode has no
+  worker clock.
+- The Mac check is one launch an arm.
+(`notes.txt` has each.)
+
+### Not done, not verified
+
+- The development image's tests on the devices.
+- A third block on either device (not allowed by D4 when D1 holds).
+- Why the iPhone's native `walk` is still 1.016 of interpreted in time at
+  "fair" (decision 92 read 1.015 and 1.027); a control here, not a row.
+
+### Found, not this part's
+
+- On the devices the start's module runs more instructions than the
+  interpreter on the kernel's tests (1.053) and still takes 0.89 to 0.93
+  of its cycles; the default's runs fewer (0.960).
+- The shells' tests mode had no worker cycles, clock or end thermal state;
+  the patch adds them for this part only.
+
+### Restore
+
+Both devices got the working tree's plain shell (929fb50, no
+`KAJO_SHELL_AOT`, no patch; no native module in the bundle) through
+`scripts/device.sh build`, rc 0 each (`restore.txt`).
