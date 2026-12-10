@@ -11,7 +11,10 @@ compiler: its test vehicle binds groups of an ahead-of-time module late.
 This module puts the compiler in the process. It is the next planned
 module after the product's configuration (decisions 93 to 95).
 
-Nothing is built yet. Part 1 measures and builds nothing of the product.
+Part 1 is measured (2026-12-10, decision 96, "Part 1 as measured" below,
+then "The main session's check of part 1"). Nothing is built yet. The
+next part measures the interpreter's entry and commits nothing ("The
+parts as ordered after the check", at the end).
 
 ## What it is
 
@@ -784,3 +787,57 @@ a longer row.
    any later answer needs: units at run time, the requests' roots, the
    verifier's place, code memory's reuse in the model), and decide parts 3
    and 4 on the longer row.
+
+### The main session's check of part 1
+
+From the raw files and with runs of its own
+(`~/kajo-scratch/native-tier-compile/verify/`, a rule written first);
+decision 96 has the tables. The machinery's items stand as written above.
+Four things above do not:
+
+- **Item 4's late arms did not publish at g.** The gap is a sleep after
+  each publication and the sleep overshoots: one group every 1.67 to
+  1.77 ms, not every 1.01 ms, so "every method in the background" ended
+  with 3053 of 3554 bound while the real compile thread beside it lowered
+  a method every 1.05 ms. At that rate the arm reads 0.831 of interpreted
+  in wall clock (0.966 above) and the sample arm 0.782 (0.830 above);
+  with the compile CPU added 1.54 and 1.07 in cycles. "No policy wins" by
+  the rule stands, because the rule asks for cycles too.
+- **The sample arm is not a well-formed hot policy.** The sampler runs in
+  the poll's slow path, where a method with no send and no back jump is
+  never the current method, and `hc.py` does not follow special sends.
+- **Item 5 read the entry where it cannot gain.** With the product's
+  subset bound at start, the configuration that ships and the one
+  decision 94 read, form B reads 0.934 of the same binary with the entry
+  off on the kernel's tests and 0.854 on the development tests (cycles
+  0.936 and 0.839).
+- **Item 5's cost rows compare two layouts.** With no module bound the
+  forms' builds run 1.03 to 1.47 of the base's instructions at 0.81 to
+  1.31 of its cycles. The rows say each form moved the loop's code, not
+  what a check costs.
+
+### The parts as ordered after the check
+
+Decided by the main session while the owner was away; the owner may
+reverse each (decision 96).
+
+1. **The entry, measured** (next; a measuring agent, nothing committed
+   but this doc). Forms of the check that leave `interpret` the same
+   instruction for instruction, or differ by one instruction on a word
+   the send already loads: read by the disassembly first, then in the
+   configuration that ships, under the rule written for decision 94
+   (`~/kajo-scratch/product-config/enter-native/rule.txt`) with the
+   addendum in `~/kajo-scratch/native-tier-compile/entry/rule.txt`. If
+   the rule reads "builds", the build is a module of its own with its own
+   brief (ADR 0015 is amended there).
+2. **The machinery** (part 2 as revised above), with one addition: a
+   module bound at start and units made at run time share a process.
+3. **Compiling while the image runs** (part 3). Measured first: the
+   image's code made once and kept across launches, bound at start, with
+   the compiler in the process only for methods installed later; that is
+   the control arm that won part 1's table (0.653 and 0.686, 798
+   crossings, no compile at run time). Then background compiling at the
+   compile thread's own rate. A sample policy only with a sampler that
+   sees methods with no send and a set that follows special sends. Read
+   on both test rows and on a row of a minute or more.
+4. **The default** (part 4): off until part 3's rule reads those rows.
