@@ -22,8 +22,11 @@ follows is split in three ("The machinery after part 2a", at the end).
 Part 2b is built (decision 99, "Part 2b as built" and the main session's
 check after it): a request holds its method weakly and the native
 verifier runs at the stops that follow its events. Part 2c, the compile
-thread, is next, under the owner's direction of 2026-12-10 ("The
-direction after part 2b", at the end; decision 100).
+thread, is briefed ("Part 2c: the compile thread", at the end) under the
+owner's direction of 2026-12-10 ("The direction after part 2b"; decision
+100) and is with a build agent since 2026-12-10. Hot counters and the
+interpreter's entry are the part after it, split off by the main
+session so that part 2c stays one part; the owner may reverse that.
 
 ## What it is
 
@@ -2195,11 +2198,211 @@ The order:
    handling (a result all the way, a full region an error, a method
    that fails declined with the rest of its batch standing, a refusal
    that names its likely reason, `kajo_lower_object`'s whole-entry
-   catch). Then units made at run time, a method's facts read from the
-   running heap, a counter that finds hot methods, and the interpreter's
-   entry into compiled code.
-3. **Type records at call sites.**
-4. **Inlining with the way back.** Its ADR first, for the owner: ADR
+   catch). Then units made at run time and a method's facts read from
+   the running heap. Briefed below; `kajo run|test --jit all|product`.
+3. **Hot counters and the interpreter's entry into compiled code.**
+   Split from part 2c by the main session when part 2c was briefed: the
+   compile thread with its protocol change is one part's work, and
+   until the entry exists compiled code is reached only as bound code
+   is reached today.
+4. **Type records at call sites.**
+5. **Inlining with the way back.** Its ADR first, for the owner: ADR
    0015's "a native frame is an interpreter frame" changes.
-5. **Part 2d and kept code** as follow-ups: code memory given out again
+6. **Part 2d and kept code** as follow-ups: code memory given out again
    and handed back to the system, code kept across launches.
+
+## Part 2c: the compile thread (briefed 2026-12-10, under the direction of decision 100)
+
+**What it is.** `kajo run|test --jit all|product` starts a program
+interpreted and compiles its methods on a thread of the VM while it
+runs. The thread reads a method's facts from the running heap, lowers a
+batch into memory of the process with the repository's own lowering,
+registers the batch as a unit made at run time and publishes each group
+through the core's protocol (decisions 87 to 89 and 99): no stop and no
+lock in a publication. A method replaced or collected is unbound by the
+core as today and its unit retires as today.
+
+By the owner's direction this part is built and then measured. It has
+no measuring part and no rule that may refuse to build it. The checks
+are the house's: the model before the protocol's code, tests before the
+code with their broken variants, `interpret` in the disassembly, the
+core tier on the final code commit, a hand-back that says first what is
+not met.
+
+What is not in it, so that it stays one part: no hot counters and no
+entry from the interpreter (the next part; so in this part compiled code
+is reached only as bound code is reached today, from native code and at
+a Process's start or resume); no code memory given out again (part 2d: a
+retired unit's code stays mapped until the VM's end); no type records;
+no inlining.
+
+**What is known. Check each before building on it.**
+
+- Part 1's prototype (`~/kajo-scratch/native-tier-compile/part1/patches/jit.diff`
+  on 44796ea, never committed) has a facts reader over a running heap
+  whose text equalled the image file's in 8 passes of 8, a batch entry
+  (`kajo jit-batches`) and the numbers: a batch's fixed cost 1.1 to
+  1.4 ms, a method 0.97 ms in a batch of 100, every method of the kernel
+  image 3.5 s of CPU.
+- Part 1's item 7 (`part1/results/item7-units-at-run-time.md`) lists
+  eighteen sites of the core that assume the units are known at the
+  bind, each with what a unit made at run time needs. It is the map of
+  step 2.
+- Part 2a's region (`lower/src/memory.rs`): one region a process, code
+  in its first half and data in its second, an arena a compile, write
+  access on the compiling thread only. `lower_all` unwraps Cranelift's
+  results (34 `unwrap` or `expect` in `lower/src/lib.rs`), which is why
+  a full region hands out heap memory and throws the result away.
+- Part 2b: a request names its method through a slot of a weak list
+  under `requestLock`, which stops take; the native verifier runs only
+  after `nativeVerifyEvent`; new test switches go in
+  `NativeCompileTestSwitches`; a field more in `NativeBinding` shows in
+  `Interpreter.bind` and `destroy`.
+- A made method and its literal frame are old and pinned for good. A
+  Symbol or a class the facts name is old and may be relocated, so its
+  body is read only inside a participation, from an address computed
+  after the last poll.
+
+**Step 0: the lowering answers errors.** Tests first, each failing on
+the start.
+
+a. `lower_all` and what it calls answer a `Result`; no `unwrap` or
+   `expect` is left on a result of Cranelift, of the memory provider or
+   of the facts (a table test over `lower/src/*.rs` lists the ones that
+   stay, each with its reason, as `PlatformRuleTests` lists names).
+b. The memory provider answers a full region as an error and the compile
+   stops there. The heap overflow goes.
+c. A method that fails to lower is declined with its reason and the rest
+   of its batch stands (`compileDeclined` and a new list of reasons in
+   the report). Forced by a facts line that makes one method's lowering
+   fail.
+d. A refused region's message names its likely reason: on macOS, a
+   hardened process signed without `com.apple.security.cs.allow-jit`.
+e. `kajo_lower_object` runs inside one `catch_unwind`, as
+   `kajo_lower_memory` does since part 2b. The catch stays as the net
+   under the results.
+f. `kajo aot`'s object is byte for byte what it was for the kernel image
+   and the Sample's in each native configuration (the code generation
+   did not change; say how it was compared).
+
+**Step 1: the model first**, in a commit of its own
+(`models/Sources/NativeTierModel/`, `docs/models/native-tier.md`). What
+is new against the model as it stands: a unit is registered at run time
+in no fixed order, into a slot and a span of the resume table that an
+allocator gave it; a retired unit's span goes back to the allocator
+after the code epoch and may go to any later unit; a request names a
+method only, and its group exists only once its unit is registered. Item
+7 expects no new step. Show it: the claims hold with a unit made at run
+time in each configuration, and each rule that the new code leans on has
+its switch finding its claim (the unit's stores before the line; the
+span given out only after the code epoch; the request read inside the
+participation). If the model needs a step item 7 did not expect, that
+is a finding said before step 2.
+
+**Step 2: units made at run time.** Starting positions; say where one
+was wrong.
+
+1. Unit slots and their lives are reserved at the bind (a capacity, say
+   4096) and a slot is taken by the compile thread only. A slot is not
+   used again in this part.
+2. A span of the resume table comes from an allocator of the binding:
+   first fit over free spans, else the high-water mark. A retired unit's
+   span returns to it where today the range goes to the next generation
+   (`serviceRetired`), after the same code epoch. `generation0`,
+   `NativeUnit.next` and the holders go, or stay only for the module
+   files' vehicle; say which, and keep `native-late` passing.
+3. The lowering needs the span's base before it lowers (the facts carry
+   `RESUME_BASE`). Either it answers a batch's resume count first, or the
+   thread reserves a bound and gives back the rest. Choose by reading
+   `lower_all`.
+4. A unit's descriptor, groups, tables and code live in an arena of the
+   region that the unit owns. It is released at the VM's end in this
+   part (an owner a unit, ended by `VM.destroy` with the binding).
+5. A module file bound at start and units made at run time live in one
+   binding: `--native <module>` beside `--jit` binds the module's
+   methods at start and compiles the rest. `--compile` beside `--jit`
+   is refused or means the same; say which.
+
+**Step 3: the compile thread.**
+
+1. One thread a VM, started after the collector threads, joined in
+   `shutdown` before the binding is released. It waits untimed on the
+   request queue (`requestCond`); an idle image has no timed wait.
+2. It is the publisher. For a batch it takes up to N requests (N from
+   part 1's batch numbers; say the value and why), enters the VM, reads
+   their facts (a poll between methods, everything of the heap read
+   again after a poll, the method taken from its slot inside the
+   participation), leaves, lowers outside the VM with no lock held,
+   registers the unit and publishes each group by the existing steps,
+   the hash compared again at each publication.
+3. A request whose method died or changed while its batch was lowered is
+   dropped at publication as today; its group stays in the unit unbound.
+   A unit none of whose groups was published retires at once or is never
+   registered; say which and test it.
+4. It lowers at utility QoS. It is a participant while it reads facts
+   and publishes, and a stop waits for it to park: under twelve busy
+   loops, measure the time to a safepoint with it as the last parker,
+   and raise it for the length of a participation if that is what the
+   number asks for (`ThreadPriorityOverride`, counted). `requestLock` is
+   never held across a wait for a stop.
+5. What is asked for: `--jit all` queues every method of the image at
+   start, `--jit product` the product's subset
+   (`AOTSubset.product`), and every install queues its method
+   (`nativeRequestAtInstall`, which today looks for existing code). A
+   release image, `--protocol` and a refused region are refused or run
+   interpreted with a line, as `--compile` does.
+6. The run line and `kajo test`'s native event say what the thread did:
+   batches, methods compiled and declined, requests dropped dead or
+   changed, units registered and retired, the thread's CPU and its
+   longest participation, the region's high-water marks.
+
+**Tests**, before the code where they can fail on the start. The
+twelve kernels at 1 and 8 workers under `--jit all`, right, with groups
+published while workers run (a counter, above 0). The kernel's and the
+tools' tests under `--jit all` and `--jit product`. The random programs
+with the compile thread and with a method-replacing thread beside it,
+in every test gate. Several VMs in one process, each compiling, and a
+VM ended while its thread is mid-batch. A full region mid-run: the
+thread stops compiling with a line and the program ends right. Forcing
+tests through the publisher's hook for: a method replaced between the
+facts' reading and the publication (dropped, never bound to old
+content); a method that dies while its batch is lowered; a unit retired
+and its span given to a new unit while a worker is inside the old one.
+Broken variants, each a test switch with its row, each failing a named
+check or run by hand with its trap recorded: the span given out before
+the code epoch; the group's line stored before the unit is registered;
+the facts read outside a participation (a data race: say what sees it);
+the hash not compared again. Seeded scenarios for what the scheduler
+reaches, seeds inside the gate's budget or said not found.
+
+**The bar.** `interpret` identical instruction for instruction, and no
+checked function differs but by a named reason; no struct the hot path
+reads through grows; the start against itself measured before the A/B
+is read; every existing gate as it was, `native-late` and
+`native-memory` among them; `just model-check`; the seeded gate inside
+its budget; `just arc-check`'s names; the core tier on the final code
+commit. A gate for `--jit` joins the weekly run or a tier by the rule of
+part 2a (a quarter of the gate it joins, written before its time is
+measured).
+
+**Measured after it is built, reported and not a gate.** Beside
+interpreted and beside `--compile all`: the twelve kernels and the two
+test rows (the kernel's 268 tests that do not sleep, the development
+tests), wall clock and CPU with the compile thread's CPU apart, at 1
+and 8 workers; the time from start to the last publication; stops,
+their count and time to a safepoint with the thread's share; the
+region's bytes. Expect little gain on the test rows: with no entry from
+the interpreter, compiled code is reached late. That is the next part's
+number to move, and it is said so in the hand-back.
+
+**Not in this part.** Hot counters; the interpreter's entry; a default
+that turns the tier on; code memory or unit slots given out again;
+`madvise`; type records; inlining; an app; the iPhone; a cache of code
+on disk.
+
+**Questions the part builds the recommended answer to** (the owner may
+reverse each): the option's name, `--jit all|product` (recommended; a
+hot mode joins it in the next part); a module file bound at start beside
+`--jit` allowed (recommended yes, it is how a part of an image stays
+compiled ahead); the thread at utility QoS, raised for a participation
+only if the measurement asks (recommended).
