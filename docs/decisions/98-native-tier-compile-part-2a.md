@@ -230,7 +230,7 @@ In the session, the same day:
   Part 2b's tier passed `check-tier-test` whole (237 checks). What the
   dialog was is not known.
 - On the entitlement: "Yeah, add allow-jit." The distributed `kajo` gets
-  `com.apple.security.cs.allow-jit`; a small follow-up builds it. The
+  `com.apple.security.cs.allow-jit`; a small follow-up builds it (built the same day, decision 102). The
   Developer ID signature and notarization stay the owner's.
 - "Fix the test issues." Part 2b's step 0 (decision 99).
 - On the code memory, after "Can the memory be handed back? Or is that

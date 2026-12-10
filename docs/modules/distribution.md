@@ -711,3 +711,14 @@ now depends on KajoGenerator and its `Process` call does not exist on iOS
 2026-11-08 08:49:02 1667cb1 check-tier done swift failed=0 3843s
 ```
 
+## Since allow-jit (2026-12-10, decision 102)
+
+"No entitlement was needed" above held until `kajo run|test --compile`
+(decision 98). Both signed copies of `kajo` now carry one entitlement,
+`com.apple.security.cs.allow-jit`, from `scripts/kajo.entitlements`;
+the app carries none. The signing step stops when a copy lacks the key
+or the app has it, and the checks run the signed `kajo` with `--compile
+product` and stop when its code region was refused. `new-check` holds
+the same on the checkout's `kajo`, with the copy signed without the
+file as its control. Notarization with the entitlement has not been
+tried.

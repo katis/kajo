@@ -2190,7 +2190,7 @@ What changes in this brief:
 The order:
 
 1. **The `allow-jit` entitlement** on the distributed `kajo` (decision
-   98's answer). Small, on its own.
+   98's answer). Small, on its own. Built 2026-12-10 (decision 102).
 2. **Part 2c: the compile thread.** Step 0 is the lowering's error
    handling (a result all the way, a full region an error, a method
    that fails declined with the rest of its batch standing, a refusal

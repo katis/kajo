@@ -184,6 +184,9 @@ Running things:
   `tail -f`, `caffeinate`, a foreground `sleep N; cmd`, a loop on
   `pgrep -f <name>`, or a background loop that can outlive the agent.
   Long runs go to the background and the harness's notice ends the wait.
+  A background run is started with the tool's own bound set past the
+  run's length (three hours for a tier): at the tool's default it is
+  stopped after ten minutes.
 - PATH has swiftly's swift.org toolchain first; a gate run records its
   PATH. Say which toolchain in the doc.
 - zsh: `status`, `path` and `argv` are reserved; quote globs and `==`;
