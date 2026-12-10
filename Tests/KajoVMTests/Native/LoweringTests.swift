@@ -181,9 +181,14 @@ private func answer(_ src: String, _ selector: String, _ argument: Int64, module
     #expect(refusal(text + "ins nonsense\n").contains("does not parse"))
     #expect(refusal(text, triple: "x86_64-apple-darwin").contains("arm64"))
     #expect(refusal(text, triple: "arm64-no-such-system").contains("no code generator"))
-    // A send whose selector is literal 99 of none: the library's own failure.
+    // A send whose selector is literal 99 of none: the library's own
+    // failure. Since part 2c, step 0 (docs/modules/native-tier-compile.md)
+    // it is the method's: declined with its reason, the module made.
     let bogus = text + "method 0 0 0 1 0 0 0 4 1 2 0 0 bogus\nlits\nins 12 send 0 3 99 0 0 1 0 1\nins 13 return_top 3 1 0 0 0 1 0 1\nend\n"
-    #expect(refusal(bogus).contains("the lowering failed"))
+    #expect(refusal(bogus) == "", "a method's failure is its own")
+    if case .success(let r) = AOTLowering.object(facts: Array(bogus.utf8), flags: 1, to: out, library: library) {
+        #expect(r.declinedReasons.contains { $0.hasPrefix("bogus: the lowering failed:") }, "\(r.declinedReasons)")
+    } else { Issue.record("the module with a failing method was not made") }
     #expect(refusal(text, library: "/nonexistent/libkajo_lower.dylib").contains("does not load"))
     #expect(AOTLowering.libraryPath(environment: ["KAJO_LOWER_LIB": "/nonexistent/lib"], executable: "/bin/ls") == nil)
 }
@@ -250,9 +255,16 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
     let out = NativeTest.directory.appendingPathComponent("fallthrough-\(getpid()).o").path
     defer { try? FileManager.default.removeItem(atPath: out) }
     let t = text + "method 0 0 0 1 0 0 0 2 904 1 0 0 fallsOff\nlits\n" + ins(.pushNil, 0, 1, depth: 0) + "end\n"
-    switch AOTLowering.object(facts: Array(t.utf8), flags: 1, to: out, library: library) {
-    case .success: Issue.record("a fall-through to no instruction was lowered")
-    case .failure(let e): #expect(e.reason.contains("falls through to pc 1"), "\(e.reason)")
+    // Since part 2c, step 0 (docs/modules/native-tier-compile.md): the
+    // method is declined with its reason and the rest of the module stands.
+    let whole = AOTLowering.object(facts: Array(text.utf8), flags: 1, to: out, library: library)
+    switch (whole, AOTLowering.object(facts: Array(t.utf8), flags: 1, to: out, library: library)) {
+    case (.success(let w), .success(let r)):
+        #expect(r.methods == w.methods && r.declined == w.declined + 1, "methods \(r.methods) declined \(r.declined)")
+        #expect(r.declinedReasons.contains { $0.hasPrefix("fallsOff: the lowering failed:") && $0.contains("falls through to pc 1") },
+                "\(r.declinedReasons)")
+    case (_, .failure(let e)): Issue.record("the module with a fall-through was not made: \(e.reason)")
+    case (.failure(let e), _): Issue.record("the base facts did not lower: \(e.reason)")
     }
     if ProcessInfo.processInfo.environment["KAJO_REVIEW_F8_BEFORE"] == nil {
         switch AOTLowering.object(facts: [], flags: 1, to: out, library: library) {

@@ -36,13 +36,13 @@
 // clean and on thread creation, and no test on this machine can fail on
 // it (an Apple core keeps no stale instruction for memory it never ran).
 //
-// A full region. cranelift-jit's `define_function` answers an allocation's
-// error and `lower_all` unwraps it, which is a panic with a line on the
-// standard error. So a full region is not an error of `allocate`: the arena
-// marks itself full, hands out ordinary heap memory for the rest of the
-// compile, nothing is finalized (no relocation is applied, no code runs),
-// and the compile answers the cause `full` with everything it took given
-// back.
+// A full region. Since part 2c, step 0 (docs/modules/native-tier-compile.md)
+// `allocate` answers it as an error, cranelift-jit's `define_function` and
+// `define_data` hand the error back, and `lower_all` ends the compile there
+// (an allocation is the batch's failure, `Fail::Batch`): nothing is
+// finalized, and the compile answers the cause `full` with everything it
+// took given back. Part 2a handed out heap memory nobody ran for the rest
+// of the compile, because `lower_all` unwrapped the error.
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -119,6 +119,14 @@ const MAP_FLAGS: libc::c_int = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_JI
 #[cfg(not(target_os = "macos"))]
 const MAP_FLAGS: libc::c_int = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS;
 
+/// Part 2c, step 0d (docs/modules/native-tier-compile.md): what a refused
+/// mapping most likely means, said after the system's own error.
+#[cfg(target_os = "macos")]
+const LIKELY_REFUSAL: &str = " (likely a hardened process signed without the com.apple.security.cs.allow-jit entitlement, which \
+    refuses memory mapped for JIT use)";
+#[cfg(not(target_os = "macos"))]
+const LIKELY_REFUSAL: &str = "";
+
 fn map(bytes: usize, hint: usize) -> Result<usize, String> {
     let prot = libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC;
     let p = unsafe { libc::mmap(hint as *mut libc::c_void, bytes, prot, MAP_FLAGS, -1, 0) };
@@ -155,14 +163,14 @@ impl Region {
         if st.base[CODE] != 0 { return Ok(()); }
         let mib = self.bytes >> 20;
         if self.refuse {
-            return Err(format!("the code region of {mib} MiB was refused: the test seam refuses it"));
+            return Err(format!("the code region of {mib} MiB was refused: the test seam refuses it{}", LIKELY_REFUSAL));
         }
         if self.data_apart {
-            let code = map(self.half(), 0).map_err(|e| format!("the code region of {mib} MiB was refused: {e}"))?;
+            let code = map(self.half(), 0).map_err(|e| format!("the code region of {mib} MiB was refused: {e}{LIKELY_REFUSAL}"))?;
             let data = map(self.half(), code + (8usize << 30)).map_err(|e| format!("the data region was refused: {e}"))?;
             st.base = [code, data];
         } else {
-            let p = map(self.bytes, 0).map_err(|e| format!("the code region of {mib} MiB was refused: {e}"))?;
+            let p = map(self.bytes, 0).map_err(|e| format!("the code region of {mib} MiB was refused: {e}{LIKELY_REFUSAL}"))?;
             st.base = [p, p + self.half()];
         }
         let blocks = self.half() / BLOCK;
@@ -235,45 +243,40 @@ struct Arena {
     code: Vec<(usize, usize)>,
     /// Bytes handed out of each half.
     bytes: [u64; 2],
-    /// The region had no run left: what follows is heap memory nobody runs.
+    /// The region had no run left for an allocation of this compile.
     full: bool,
-    overflow: Vec<Vec<u8>>,
     given_back: bool,
 }
 
 impl Arena {
-    fn take(&mut self, size: usize, align: u64, kind: usize) -> *mut u8 {
+    /// `size` bytes of half `kind`, or None when the region has no run left
+    /// (the arena is then full and stays so).
+    fn take(&mut self, size: usize, align: u64, kind: usize) -> Option<*mut u8> {
         let align = (align as usize).max(16);
-        if !self.full {
-            let mut p = (self.at[kind] + align - 1) & !(align - 1);
-            if self.at[kind] == 0 || p + size > self.end[kind] {
-                let n = ((size + align + BLOCK - 1) / BLOCK).max(RUN_BLOCKS);
-                match self.region.take(kind, n) {
-                    Some((addr, first)) => {
-                        self.runs.push((kind, first, n));
-                        self.at[kind] = addr;
-                        self.end[kind] = addr + n * BLOCK;
-                        if kind == CODE { self.code.push((addr, addr)); }
-                        p = (addr + align - 1) & !(align - 1);
-                    }
-                    None => self.full = true,
+        if self.full { return None; }
+        let mut p = (self.at[kind] + align - 1) & !(align - 1);
+        if self.at[kind] == 0 || p + size > self.end[kind] {
+            let n = ((size + align + BLOCK - 1) / BLOCK).max(RUN_BLOCKS);
+            match self.region.take(kind, n) {
+                Some((addr, first)) => {
+                    self.runs.push((kind, first, n));
+                    self.at[kind] = addr;
+                    self.end[kind] = addr + n * BLOCK;
+                    if kind == CODE { self.code.push((addr, addr)); }
+                    p = (addr + align - 1) & !(align - 1);
                 }
-            }
-            if !self.full {
-                self.at[kind] = p + size;
-                self.bytes[kind] += size as u64;
-                if kind == CODE {
-                    if let Some(last) = self.code.last_mut() { last.1 = p + size; }
+                None => {
+                    self.full = true;
+                    return None;
                 }
-                return p as *mut u8;
             }
         }
-        // Full: memory of the heap, written by the lowering and never run
-        // (nothing is finalized), freed with the arena.
-        let mut v = vec![0u8; size + align];
-        let p = (v.as_mut_ptr() as usize + align - 1) & !(align - 1);
-        self.overflow.push(v);
-        p as *mut u8
+        self.at[kind] = p + size;
+        self.bytes[kind] += size as u64;
+        if kind == CODE {
+            if let Some(last) = self.code.last_mut() { last.1 = p + size; }
+        }
+        Some(p as *mut u8)
     }
 
     /// Every run back to the region; once.
@@ -286,7 +289,6 @@ impl Arena {
         st.given_back += 1;
         drop(st);
         self.runs.clear();
-        self.overflow.clear();
     }
 }
 
@@ -296,7 +298,8 @@ struct Provider(Arc<Mutex<Arena>>);
 impl JITMemoryProvider for Provider {
     fn allocate(&mut self, size: usize, align: u64, kind: JITMemoryKind) -> std::io::Result<*mut u8> {
         let k = match kind { JITMemoryKind::Executable => CODE, _ => DATA };
-        Ok(lock(&self.0).take(size, align, k))
+        lock(&self.0).take(size, align, k)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::OutOfMemory, "the code region is full"))
     }
     // The arena goes back with its owner (`Compiled::release`), never with
     // the module, which is dropped after the compile.
@@ -407,8 +410,7 @@ pub fn lower_into(region: &'static Region, facts: &str, flags: u64, report: &mut
         st.live += 1;
     }
     let arena = Arc::new(Mutex::new(Arena {
-        region, runs: vec![], at: [0, 0], end: [0, 0], code: vec![], bytes: [0, 0], full: false, overflow: vec![],
-        given_back: false,
+        region, runs: vec![], at: [0, 0], end: [0, 0], code: vec![], bytes: [0, 0], full: false, given_back: false,
     }));
     let fail = |arena: &Arc<Mutex<Arena>>, cause: u64, why: String| -> Result<Compiled, (u64, String)> {
         lock(arena).give_back();
@@ -432,8 +434,11 @@ pub fn lower_into(region: &'static Region, facts: &str, flags: u64, report: &mut
     let lowered = {
         let _w = Writing::on(&mut report.toggles);
         let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let l = lower_all(&mut module, k, methods);
-            if lock(&arena).full { return Ok(None); }
+            let l = match lower_all(&mut module, k, methods) {
+                Ok(l) => l,
+                Err(_) if lock(&arena).full => return Ok(None),
+                Err(why) => return Err(why),
+            };
             let t2 = Instant::now();
             module.finalize_definitions().map_err(|e| e.to_string())?;
             Ok::<_, String>(Some((l, t2)))
@@ -450,12 +455,7 @@ pub fn lower_into(region: &'static Region, facts: &str, flags: u64, report: &mut
             return fail(&arena, CAUSE_FULL, format!("the code region of {} MiB is full", region.bytes >> 20));
         }
         Ok(Err(why)) => return fail(&arena, CAUSE_LOWERING, format!("the lowering failed: {why}")),
-        Err(payload) => {
-            let why = payload.downcast_ref::<String>().cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_else(|| "a panic with no message".into());
-            return fail(&arena, CAUSE_LOWERING, format!("the lowering failed: {why}"));
-        }
+        Err(payload) => return fail(&arena, CAUSE_LOWERING, format!("the lowering failed: {}", crate::panic_text(&payload))),
     };
     report.lower_ms = (t2 - t1).as_secs_f64() * 1e3;
     let (descriptor, _) = module.get_finalized_data(l.module_data);
@@ -524,12 +524,7 @@ pub unsafe extern "C" fn kajo_lower_memory(
         made
     })) {
         Ok(made) => made,
-        Err(payload) => {
-            let why = payload.downcast_ref::<String>().cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_else(|| "a panic with no message".into());
-            Err((CAUSE_LOWERING, format!("the lowering failed: {why}")))
-        }
+        Err(payload) => Err((CAUSE_LOWERING, format!("the lowering failed: {}", crate::panic_text(&payload)))),
     };
     match made {
         Ok(c) => {
@@ -605,23 +600,7 @@ mod tests {
 
     /// Facts with every layout constant and no method: the shared
     /// functions, the trampoline and the tables, as a batch's fixed part.
-    fn empty_facts() -> String {
-        let names = [
-            "MAGIC", "FORMAT_VERSION", "LAYOUT_HASH0", "LAYOUT_HASH1", "W_COUNTDOWN", "W_FLAG", "FLAG_BARRIER_WORD",
-            "W_SENDS", "W_CACHE", "W_STACKBASE", "W_STACKEND", "W_TABLE", "W_HEAP", "W_NTAB", "W_VT", "W_OUT_FP",
-            "W_OUT_HDR", "W_OUT_V", "W_OUT_PC", "W_NSENDS", "W_NRETURNS", "CACHE_ENTRIES", "CACHE_STRIDE", "CACHE_CLS",
-            "CACHE_SEL", "CACHE_METHOD", "HDR_CLASS_MASK", "HDR_COUNT_MASK", "HDR_COUNT_SHIFT", "HDR_BYTES_BIT",
-            "HDR_READONLY_BIT", "HDR_YOUNG_BIT", "HDR_YOUNG_NURSERY_MASK", "ENTRY_RELOCATING_BIT", "SITE_STORE_IVAR",
-            "SITE_STORE_TEMP_VECTOR", "OOP_TAG_MASK", "CLS_SMALLINTEGER", "CLS_SMALLFLOAT", "CLS_CHARACTER",
-            "CLS_ARRAY", "CLS_BLOCKCLOSURE", "CLOSURE_METHOD", "CLOSURE_RECEIVER", "CLOSURE_SIZE",
-            "W_CLOSURE_ACTIVATIONS", "FRAME_METHOD", "FRAME_CALLER_PC", "FRAME_CALLER_FP", "FRAME_CALLER_HDR",
-            "FRAME_CONTEXT", "FRAME_HEADER_WORDS", "EMPTY_CONTEXT", "NILV", "TRUEV", "FALSEV", "OP_ADD", "OP_NOTNIL",
-            "OP_VALUE", "W_NFLOATS", "W_RESUME", "W_NCROSS", "ACT_PRIM_FIRST", "ACT_PRIM_LAST", "RESUME_BASE", "UNIT",
-        ];
-        let mut t = format!("kajo-facts {}\n", crate::FACTS_VERSION);
-        for n in names { t += &format!("const {n} 8\n"); }
-        t
-    }
+    fn empty_facts() -> String { crate::tests::facts_with_constants() }
 
     fn compile(region: &'static Region) -> Result<(Compiled, KajoMemoryReport), (u64, String)> {
         let mut r = KajoMemoryReport::default();
@@ -670,6 +649,43 @@ mod tests {
         assert_eq!(r.cause, CAUSE_LOWERING);
         let m = String::from_utf8_lossy(&msg);
         assert!(m.contains("the test seam's panic"), "{m}");
+    }
+
+    /// Part 2c, step 0b (docs/modules/native-tier-compile.md): the
+    /// provider answers a full region as an error, which cranelift-jit's
+    /// `define_function` hands back, so the compile stops at the first
+    /// allocation that does not fit. On 05d5915 it handed out heap memory
+    /// and the compile went on to its end.
+    #[test]
+    fn a_full_arena_answers_an_error() {
+        let region = small(MIN_REGION_BYTES, false);
+        let (first, _) = compile(region).unwrap();
+        let arena = Arc::new(Mutex::new(Arena {
+            region, runs: vec![], at: [0, 0], end: [0, 0], code: vec![], bytes: [0, 0], full: false, given_back: false,
+        }));
+        lock(&region.st).live += 1;
+        let mut p = Provider(arena.clone());
+        let got = p.allocate(64, 16, JITMemoryKind::Executable);
+        assert!(got.is_err(), "a full region handed out memory");
+        lock(&arena).give_back();
+        first.release();
+    }
+
+    /// Part 2c, step 0d: a refused region's message names its likely reason
+    /// (on macOS a hardened process signed without the allow-jit
+    /// entitlement). On 05d5915 it named the system's error alone.
+    #[test]
+    fn a_refused_region_names_its_likely_reason() {
+        match compile(small(MIN_REGION_BYTES, true)) {
+            Err((cause, why)) => {
+                assert_eq!(cause, CAUSE_REFUSED);
+                #[cfg(target_os = "macos")]
+                assert!(why.contains("com.apple.security.cs.allow-jit"), "{why}");
+                #[cfg(not(target_os = "macos"))]
+                assert!(why.contains("was refused"), "{why}");
+            }
+            Ok(_) => panic!("the seam's region mapped"),
+        }
     }
 
     #[test]

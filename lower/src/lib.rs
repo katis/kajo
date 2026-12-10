@@ -34,7 +34,7 @@ use cranelift_codegen::isa::{self, CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_codegen::Context;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift_module::{default_libcall_names, DataDescription, DataId, FuncId, Linkage, Module, ModuleError};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 const I: types::Type = types::I64;
@@ -1411,7 +1411,7 @@ fn continue_cold(f: &mut F, pc: Value) {
     f.tail_ind(cold, f.fp, f.hdr, z, pc, z);
 }
 
-fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context, fctx: &mut FunctionBuilderContext) {
+fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), Fail> {
     let k = &g.k;
     macro_rules! def {
         ($id:expr, |$f:ident, $a:ident, $b:ident, $c:ident| $body:block) => {{
@@ -1419,7 +1419,8 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
             let _ = ($a, $b, $c);
             $body
             finish($f, g);
-            module.define_function($id, ctx).unwrap();
+            // A shared function is every group's: its failure is the batch's.
+            module.define_function($id, ctx).map_err(|e| Fail::Batch(format!("a shared function: {e}")))?;
             record_stores(module, $id, ctx, g.k.flags);
             module.clear_context(ctx);
         }};
@@ -1676,9 +1677,10 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
         f.vt(VT_REMEMBER, &[f.s, a, b, site], false);
         continue_cold(&mut f, pc);
     });
+    Ok(())
 }
 
-fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx: &mut Context, fctx: &mut FunctionBuilderContext) {
+fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), Fail> {
     let k = &g.k;
     let m = &p.m;
     let (mut f, [a, b, c]) = start(ctx, fctx, module, g, ids);
@@ -1754,9 +1756,10 @@ fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx:
         f.tail(entry, f.fp, h, z, z, z);
     }
     finish(f, g);
-    module.define_function(ids.act[p.k], ctx).unwrap();
+    module.define_function(ids.act[p.k], ctx).map_err(fail_of)?;
     record_stores(module, ids.act[p.k], ctx, g.k.flags);
     module.clear_context(ctx);
+    Ok(())
 }
 
 /// The frame's header words (rule 1): the method, the caller's pc, fp and
@@ -1789,7 +1792,7 @@ fn frame_header(f: &mut F, h: Value, method: Value, caller_fp: Value, c: Value) 
 fn define_body(
     module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, entry: Option<i64>, ctx: &mut Context,
     fctx: &mut FunctionBuilderContext,
-) {
+) -> Result<(), Fail> {
     let k = &g.k;
     let m = &p.m;
     let (mut f, [a, b, _c]) = start(ctx, fctx, module, g, ids);
@@ -1853,10 +1856,68 @@ fn define_body(
     let id = match entry { Some(e) => ids.hot[p.k][&e], None => ids.cold[p.k] };
     if let Err(e) = module.define_function(id, ctx) {
         if std::env::var("KAJO_LOWER_IR").is_ok() { eprintln!("{}", ctx.func.display()); }
-        panic!("group {} entry {:?}: {e:?}", p.k, entry);
+        return Err(fail_of(e));
     }
     record_stores(module, id, ctx, g.k.flags);
     module.clear_context(ctx);
+    Ok(())
+}
+
+/// Part 2c, step 0 (docs/modules/native-tier-compile.md): why a part of
+/// the lowering failed. A method's own failure (its plan's panic, its
+/// function refused by the code generator) declines its group and the rest
+/// of the batch stands; the batch's (a shared function, a table, a full
+/// region) ends the compile with the reason.
+pub enum Fail {
+    Method(String),
+    Batch(String),
+}
+
+/// A module's error as a `Fail`: an allocation (the provider's full region)
+/// is the batch's, everything else the function's.
+fn fail_of(e: ModuleError) -> Fail {
+    match e {
+        ModuleError::Allocation { err } => Fail::Batch(format!("an allocation failed: {err}")),
+        other => Fail::Method(format!("{other}")),
+    }
+}
+
+/// A batch's own error, for the table and descriptor steps.
+fn batch(what: &str) -> impl Fn(ModuleError) -> String + '_ { move |e| format!("{what}: {e}") }
+
+/// A function of a declined group that was not defined: a trap, so the
+/// group's other functions and its resume entries name defined code. No
+/// line ever names the group.
+fn define_stub(module: &mut dyn Module, g: &Gen, id: FuncId, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), String> {
+    ctx.func.signature = g.ksig.clone();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, fctx);
+        let e = b.create_block();
+        b.append_block_params_for_function_params(e);
+        b.switch_to_block(e);
+        b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(4));
+        b.seal_all_blocks();
+        b.finalize(g.frontend);
+    }
+    module.define_function(id, ctx).map_err(|e| format!("a declined group's stub: {e}"))?;
+    module.clear_context(ctx);
+    Ok(())
+}
+
+/// One step of a group's lowering, its panic (a planning invariant that did
+/// not hold for this method) a method's failure.
+fn caught(f: impl FnOnce() -> Result<(), Fail>) -> Result<(), Fail> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => r,
+        Err(payload) => Err(Fail::Method(panic_text(&payload))),
+    }
+}
+
+/// A caught panic's message.
+pub(crate) fn panic_text(payload: &Box<dyn std::any::Any + Send>) -> String {
+    payload.downcast_ref::<String>().cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_else(|| "a panic with no message".into())
 }
 
 fn put64(v: &mut [u8], at: usize, x: u64) { v[at..at + 8].copy_from_slice(&x.to_le_bytes()); }
@@ -1887,11 +1948,12 @@ pub fn target(triple: &str, flags: u64) -> Result<OwnedTargetIsa, String> { targ
 /// cranelift-jit's own builder sets it: its symbol may lie anywhere.
 pub fn target_for(triple: &str, flags: u64, pic: bool) -> Result<OwnedTargetIsa, String> {
     let mut fb = settings::builder();
-    fb.set("opt_level", "speed").unwrap();
-    fb.set("is_pic", if pic { "true" } else { "false" }).unwrap();
-    if !pic { fb.set("use_colocated_libcalls", "false").unwrap(); }
-    fb.set("preserve_frame_pointers", "false").unwrap();
-    fb.set("enable_verifier", if flags & LOWER_VERIFY != 0 { "true" } else { "false" }).unwrap();
+    let set = |fb: &mut settings::Builder, n: &str, v: &str| fb.set(n, v).map_err(|e| format!("the code generator's setting {n}: {e}"));
+    set(&mut fb, "opt_level", "speed")?;
+    set(&mut fb, "is_pic", if pic { "true" } else { "false" })?;
+    if !pic { set(&mut fb, "use_colocated_libcalls", "false")?; }
+    set(&mut fb, "preserve_frame_pointers", "false")?;
+    set(&mut fb, "enable_verifier", if flags & LOWER_VERIFY != 0 { "true" } else { "false" })?;
     if !triple.starts_with("aarch64") && !triple.starts_with("arm64") {
         return Err(format!("the lowering is written for arm64, not {triple}"));
     }
@@ -1902,8 +1964,13 @@ pub fn target_for(triple: &str, flags: u64, pic: bool) -> Result<OwnedTargetIsa,
     b.finish(settings::Flags::new(fb)).map_err(|e| format!("no code generator for {triple}: {e}"))
 }
 
-/// Every method of the facts into `module`, with the tables and the descriptor.
-pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered {
+/// Every method of the facts into `module`, with the tables and the
+/// descriptor. Part 2c, step 0 (docs/modules/native-tier-compile.md): a
+/// group whose lowering fails is declined with its reason (`reasons`,
+/// "name: the lowering failed: why") and the rest stands; what fails the
+/// batch (a shared function, a table, an allocation the provider refused)
+/// is the answer's error.
+pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<Lowered, String> {
     STORES.with(|s| s.borrow_mut().clear());
     let mut ksig = Signature::new(CallConv::Tail);
     for _ in 0..6 { ksig.params.push(AbiParam::new(I)); }
@@ -1913,12 +1980,14 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     let mut declined = 0;
     let mut reasons = Vec::new();
     let mut groups: HashMap<(u64, u64), Method> = HashMap::new();
+    let mut of_hash: HashMap<(u64, u64), usize> = HashMap::new();
     for m in methods {
         if let Some(why) = decline_reason(&m, &k) {
             declined += 1;
             reasons.push(format!("{}: {why}", m.name));
             continue;
         }
+        *of_hash.entry((m.h0, m.h1)).or_insert(0) += 1;
         groups.entry((m.h0, m.h1)).or_insert(m);
     }
     let mut sorted: Vec<Method> = groups.into_values().collect();
@@ -1938,43 +2007,79 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     let frontend = module.isa().frontend_config();
     let g = Gen { k, plans, ksig, cc, frontend };
 
-    let local = |module: &mut dyn Module, name: String| module.declare_function(&name, Linkage::Local, &g.ksig).unwrap();
-    let sh = Shared {
-        send_rest: local(module, "k_send_rest".into()), poll_send: local(module, "k_poll_send".into()),
-        ret_slow: local(module, "k_ret_slow".into()), overflow: local(module, "k_overflow".into()),
-        block_fallback: local(module, "k_block_fallback".into()), special: local(module, "k_special".into()),
-        exec: local(module, "k_exec".into()), fail: local(module, "k_fail".into()),
-        poll_jump: local(module, "k_poll_jump".into()),
-        store_barriers: local(module, "k_store_barriers".into()),
-        store_conflict: local(module, "k_store_conflict".into()), remember: local(module, "k_remember".into()),
-        send: if g.k.flags & LOWER_COLD_SEND_HELPER != 0 { Some(local(module, "k_send".into())) } else { None },
-        prim: local(module, "k_prim".into()),
+    let local = |module: &mut dyn Module, name: String| -> Result<FuncId, String> {
+        module.declare_function(&name, Linkage::Local, &g.ksig).map_err(|e| format!("declaring {name}: {e}"))
     };
-    let mut ids = Ids { act: vec![], hot: vec![], cold: vec![], sh,
-                        resume: module.declare_data("kajo_resume", Linkage::Local, false, false).unwrap() };
+    let sh = Shared {
+        send_rest: local(module, "k_send_rest".into())?, poll_send: local(module, "k_poll_send".into())?,
+        ret_slow: local(module, "k_ret_slow".into())?, overflow: local(module, "k_overflow".into())?,
+        block_fallback: local(module, "k_block_fallback".into())?, special: local(module, "k_special".into())?,
+        exec: local(module, "k_exec".into())?, fail: local(module, "k_fail".into())?,
+        poll_jump: local(module, "k_poll_jump".into())?,
+        store_barriers: local(module, "k_store_barriers".into())?,
+        store_conflict: local(module, "k_store_conflict".into())?, remember: local(module, "k_remember".into())?,
+        send: if g.k.flags & LOWER_COLD_SEND_HELPER != 0 { Some(local(module, "k_send".into())?) } else { None },
+        prim: local(module, "k_prim".into())?,
+    };
+    let resume = module.declare_data("kajo_resume", Linkage::Local, false, false).map_err(batch("declaring kajo_resume"))?;
+    let mut ids = Ids { act: vec![], hot: vec![], cold: vec![], sh, resume };
     for p in &g.plans {
-        ids.act.push(local(module, format!("kn_A{}", p.k)));
-        ids.cold.push(local(module, format!("kn_C{}", p.k)));
+        ids.act.push(local(module, format!("kn_A{}", p.k))?);
+        ids.cold.push(local(module, format!("kn_C{}", p.k))?);
         let mut h = HashMap::new();
-        for &pc in &p.hot { h.insert(pc, local(module, format!("kn_R{}_{}", p.k, pc))); }
+        for &pc in &p.hot { h.insert(pc, local(module, format!("kn_R{}_{}", p.k, pc))?); }
         ids.hot.push(h);
     }
 
     let mut ctx = Context::new();
     let mut fctx = FunctionBuilderContext::new();
     let mut functions = if ids.sh.send.is_some() { 13 } else { 12 };
-    define_shared(module, &g, &ids, &mut ctx, &mut fctx);
+    match caught(|| define_shared(module, &g, &ids, &mut ctx, &mut fctx)) {
+        Ok(()) => {}
+        Err(Fail::Batch(why)) | Err(Fail::Method(why)) => return Err(format!("the shared functions: {why}")),
+    }
+    // A group's functions in order: its activation, its hot functions, its
+    // cold one. A failure declines the group; the functions it did not
+    // define become traps (`define_stub`).
+    let mut failed = vec![false; g.plans.len()];
     for p in &g.plans {
-        define_activation(module, &g, &ids, p, &mut ctx, &mut fctx);
-        for &pc in &p.hot { define_body(module, &g, &ids, p, Some(pc), &mut ctx, &mut fctx); }
-        define_body(module, &g, &ids, p, None, &mut ctx, &mut fctx);
+        let mut fns = vec![ids.act[p.k]];
+        for pc in &p.hot { fns.push(ids.hot[p.k][pc]); }
+        fns.push(ids.cold[p.k]);
+        let mut done = 0;
+        let mut r = caught(|| define_activation(module, &g, &ids, p, &mut ctx, &mut fctx));
+        if r.is_ok() {
+            done = 1;
+            for &pc in &p.hot {
+                r = caught(|| define_body(module, &g, &ids, p, Some(pc), &mut ctx, &mut fctx));
+                if r.is_err() { break; }
+                done += 1;
+            }
+        }
+        if r.is_ok() {
+            r = caught(|| define_body(module, &g, &ids, p, None, &mut ctx, &mut fctx));
+            if r.is_ok() { done += 1; }
+        }
         functions += 2 + p.hot.len();
+        match r {
+            Ok(()) => {}
+            Err(Fail::Batch(why)) => return Err(why),
+            Err(Fail::Method(why)) => {
+                failed[p.k] = true;
+                let n = of_hash.get(&(p.m.h0, p.m.h1)).copied().unwrap_or(1);
+                declined += n;
+                reasons.push(format!("{}: the lowering failed: {why}", p.m.name));
+                ctx.clear();
+                fctx = FunctionBuilderContext::new();
+                for &id in &fns[done..] { define_stub(module, &g, id, &mut ctx, &mut fctx)?; }
+            }
+        }
     }
 
     // kajo_enter(s, fn, fp, hdr, v, pc), in the C convention.
     let mut esig = Signature::new(cc);
     for _ in 0..6 { esig.params.push(AbiParam::new(I)); }
-    let enter = module.declare_function("kajo_enter", Linkage::Local, &esig).unwrap();
+    let enter = module.declare_function("kajo_enter", Linkage::Local, &esig).map_err(batch("declaring kajo_enter"))?;
     ctx.func.signature = esig;
     {
         let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
@@ -1989,11 +2094,13 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         b.seal_all_blocks();
         b.finalize(g.frontend);
     }
-    module.define_function(enter, &mut ctx).unwrap();
+    module.define_function(enter, &mut ctx).map_err(batch("kajo_enter"))?;
     record_stores(module, enter, &ctx, g.k.flags);
     module.clear_context(&mut ctx);
 
-    // The tables and the descriptor (Emitter.tables).
+    // The tables and the descriptor (Emitter.tables). A declined group's
+    // resume entries stay in the range (they name its traps); it has no
+    // group record.
     let mut desc = DataDescription::new();
     let resume_count = next_resume - resume_base;
     let mut bytes = vec![0u8; resume_count.max(1) * 16];
@@ -2002,7 +2109,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         for (i, &pc) in p.resume.iter().enumerate() {
             let at = (p.first_resume + i - resume_base) * 16;
             put32(&mut bytes, at + 8, pc as u32);
-            put32(&mut bytes, at + 12, p.depth_at(pc).unwrap() as u32);
+            put32(&mut bytes, at + 12, p.depth_at(pc).unwrap_or(0) as u32);
             relocs.push((at, if p.is_hot(pc) { ids.hot[p.k][&pc] } else { ids.cold[p.k] }));
         }
     }
@@ -2012,13 +2119,14 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         let r = module.declare_func_in_data(id, &mut desc);
         desc.write_function_addr(at as u32, r);
     }
-    module.define_data(ids.resume, &desc).unwrap();
+    module.define_data(ids.resume, &desc).map_err(batch("the resume table"))?;
 
-    let group_data = module.declare_data("kajo_groups", Linkage::Local, false, false).unwrap();
+    let group_data = module.declare_data("kajo_groups", Linkage::Local, false, false).map_err(batch("declaring kajo_groups"))?;
     let mut gdesc = DataDescription::new();
-    let mut gbytes = vec![0u8; g.plans.len().max(1) * GROUP_STRIDE];
+    let kept: Vec<&Plan> = g.plans.iter().filter(|p| !failed[p.k]).collect();
+    let mut gbytes = vec![0u8; kept.len().max(1) * GROUP_STRIDE];
     let mut tables = Vec::new();
-    for p in &g.plans {
+    for (slot, p) in kept.iter().enumerate() {
         let n = p.m.code_len.max(1) as usize;
         let mut rx = vec![0u8; n * 4];
         for pc in 0..n { put32(&mut rx, pc * 4, u32::MAX); }
@@ -2027,17 +2135,17 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         for i in p.m.ins.iter().filter(|i| i.depth >= 0) {
             dp[i.offset as usize * 2..i.offset as usize * 2 + 2].copy_from_slice(&(i.depth as i16).to_le_bytes());
         }
-        let rxid = module.declare_data(&format!("RX{}", p.k), Linkage::Local, false, false).unwrap();
+        let rxid = module.declare_data(&format!("RX{}", p.k), Linkage::Local, false, false).map_err(batch("declaring a rx table"))?;
         let mut d1 = DataDescription::new();
         d1.define(rx.into_boxed_slice());
         d1.set_align(4);
-        module.define_data(rxid, &d1).unwrap();
-        let dpid = module.declare_data(&format!("DP{}", p.k), Linkage::Local, false, false).unwrap();
+        module.define_data(rxid, &d1).map_err(batch("a rx table"))?;
+        let dpid = module.declare_data(&format!("DP{}", p.k), Linkage::Local, false, false).map_err(batch("declaring a depth table"))?;
         let mut d2 = DataDescription::new();
         d2.define(dp.into_boxed_slice());
         d2.set_align(2);
-        module.define_data(dpid, &d2).unwrap();
-        let at = p.k * GROUP_STRIDE;
+        module.define_data(dpid, &d2).map_err(batch("a depth table"))?;
+        let at = slot * GROUP_STRIDE;
         put64(&mut gbytes, at, p.m.h0);
         put64(&mut gbytes, at + 8, p.m.h1);
         put64(&mut gbytes, at + 48, p.m.code_len as u64);
@@ -2046,7 +2154,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     }
     gdesc.define(gbytes.into_boxed_slice());
     gdesc.set_align(8);
-    for (p, (at, rxid, dpid)) in g.plans.iter().zip(tables) {
+    for (p, (at, rxid, dpid)) in kept.iter().zip(tables) {
         let ra = module.declare_func_in_data(ids.act[p.k], &mut gdesc);
         gdesc.write_function_addr(at as u32 + 16, ra);
         let rc = module.declare_func_in_data(ids.cold[p.k], &mut gdesc);
@@ -2056,9 +2164,10 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
         let g2 = module.declare_data_in_data(dpid, &mut gdesc);
         gdesc.write_data_addr(at as u32 + 40, g2, 0);
     }
-    module.define_data(group_data, &gdesc).unwrap();
+    module.define_data(group_data, &gdesc).map_err(batch("the group table"))?;
 
-    let module_data = module.declare_data("kajo_native_module", Linkage::Export, false, false).unwrap();
+    let module_data = module.declare_data("kajo_native_module", Linkage::Export, false, false)
+        .map_err(batch("declaring kajo_native_module"))?;
     let mut mdesc = DataDescription::new();
     let mut mb = vec![0u8; MODULE_SIZE];
     put64(&mut mb, 0, g.k.raw("MAGIC"));
@@ -2068,7 +2177,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     put64(&mut mb, 32, g.k.nilv as u64);
     put64(&mut mb, 40, g.k.truev as u64);
     put64(&mut mb, 48, g.k.falsev as u64);
-    put64(&mut mb, 56, g.plans.len() as u64);
+    put64(&mut mb, 56, kept.len() as u64);
     put64(&mut mb, 72, resume_count as u64);
     put64(&mut mb, 96, (total - declined) as u64);
     put64(&mut mb, 104, declined as u64);
@@ -2082,7 +2191,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     mdesc.write_data_addr(80, gr, 0);
     let ge = module.declare_func_in_data(enter, &mut mdesc);
     mdesc.write_function_addr(88, ge);
-    module.define_data(module_data, &mdesc).unwrap();
+    module.define_data(module_data, &mdesc).map_err(batch("the descriptor"))?;
 
     // Review F1: AOT 2's `kajo_native_ref`. An app finds a module
     // linked into it by this section of its main image
@@ -2090,7 +2199,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     // (N_NO_DEAD_STRIP on Mach-O) keeps the pointer, and through it the
     // descriptor and every function it names, under `-dead_strip`.
     let apple = format!("{}", module.isa().triple()).contains("apple");
-    let ref_data = module.declare_data("kajo_native_ref", Linkage::Local, false, false).unwrap();
+    let ref_data = module.declare_data("kajo_native_ref", Linkage::Local, false, false).map_err(batch("declaring kajo_native_ref"))?;
     let mut rdesc = DataDescription::new();
     rdesc.define(vec![0u8; 8].into_boxed_slice());
     rdesc.set_align(8);
@@ -2098,11 +2207,11 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Lowered
     if apple { rdesc.set_custom_section("__DATA_CONST,__kajo_native"); }
     let rm = module.declare_data_in_data(module_data, &mut rdesc);
     rdesc.write_data_addr(0, rm, 0);
-    module.define_data(ref_data, &rdesc).unwrap();
+    module.define_data(ref_data, &rdesc).map_err(batch("kajo_native_ref"))?;
 
     let stores = STORES.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    Lowered { module_data, methods: total - declined, groups: g.plans.len(), declined, resume_points: resume_count, functions,
-              reasons, stores }
+    Ok(Lowered { module_data, methods: total - declined, groups: kept.len(), declined, resume_points: resume_count, functions,
+                 reasons, stores })
 }
 
 
@@ -2141,7 +2250,7 @@ pub fn object_declining(facts: &str, triple: &str, flags: u64) -> Result<(Vec<u8
     let isa = target(triple, flags)?;
     let builder = ObjectBuilder::new(isa, "kajo_native", default_libcall_names()).map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(builder);
-    let l = lower_all(&mut module, k, methods);
+    let l = lower_all(&mut module, k, methods)?;
     let bytes = module.finish().emit().map_err(|e| e.to_string())?;
     let report = KajoLowerReport {
         methods: l.methods as u64, groups: l.groups as u64, declined: l.declined as u64,
@@ -2183,10 +2292,16 @@ pub unsafe extern "C" fn kajo_lower_object(
 ) -> i32 {
     // Review F8: an empty text may come with a null pointer, which
     // `from_raw_parts` does not allow even for no bytes.
-    let bytes: &[u8] = if facts.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(facts, len) } };
-    let triple = unsafe { std::ffi::CStr::from_ptr(triple) }.to_string_lossy().into_owned();
-    let path = unsafe { std::ffi::CStr::from_ptr(out_path) }.to_string_lossy().into_owned();
+    // Part 2c, step 0e (docs/modules/native-tier-compile.md): the whole
+    // body inside one catch, as `kajo_lower_memory`'s since part 2b. The
+    // lowering answers its faults as results; the catch stays as the net
+    // under them (a panic out of an `extern "C"` function aborts).
     let made = std::panic::catch_unwind(|| -> Result<(KajoLowerReport, Vec<String>), String> {
+        #[cfg(test)]
+        if PANIC_OBJECT_FIRST.with(|p| p.replace(false)) { panic!("the test seam's panic before the strings are read"); }
+        let bytes: &[u8] = if facts.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(facts, len) } };
+        let triple = unsafe { std::ffi::CStr::from_ptr(triple) }.to_string_lossy().into_owned();
+        let path = unsafe { std::ffi::CStr::from_ptr(out_path) }.to_string_lossy().into_owned();
         let text = std::str::from_utf8(bytes).map_err(|_| "the facts are not UTF-8".to_string())?;
         let (object, report, reasons, stores) = object_declining(text, &triple, flags)?;
         std::fs::write(&path, &object).map_err(|e| format!("cannot write {path}: {e}"))?;
@@ -2208,13 +2323,17 @@ pub unsafe extern "C" fn kajo_lower_object(
             1
         }
         Err(payload) => {
-            let why = payload.downcast_ref::<String>().cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_else(|| "a panic with no message".into());
-            say(message, message_len, &format!("the lowering failed: {why}"));
+            say(message, message_len, &format!("the lowering failed: {}", panic_text(&payload)));
             2
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The tests' seam: the next `kajo_lower_object` on this thread panics
+    /// at its start.
+    static PANIC_OBJECT_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -2230,6 +2349,25 @@ mod tests {
     // version into their texts and failed on the version line; the native
     // tier's part 2a writes the version the library reads.
     fn v(rest: &str) -> String { format!("kajo-facts {FACTS_VERSION}\n{rest}") }
+
+    /// Every layout constant (8, an arbitrary value) and no method.
+    pub(crate) fn facts_with_constants() -> String {
+        let names = [
+            "MAGIC", "FORMAT_VERSION", "LAYOUT_HASH0", "LAYOUT_HASH1", "W_COUNTDOWN", "W_FLAG", "FLAG_BARRIER_WORD",
+            "W_SENDS", "W_CACHE", "W_STACKBASE", "W_STACKEND", "W_TABLE", "W_HEAP", "W_NTAB", "W_VT", "W_OUT_FP",
+            "W_OUT_HDR", "W_OUT_V", "W_OUT_PC", "W_NSENDS", "W_NRETURNS", "CACHE_ENTRIES", "CACHE_STRIDE", "CACHE_CLS",
+            "CACHE_SEL", "CACHE_METHOD", "HDR_CLASS_MASK", "HDR_COUNT_MASK", "HDR_COUNT_SHIFT", "HDR_BYTES_BIT",
+            "HDR_READONLY_BIT", "HDR_YOUNG_BIT", "HDR_YOUNG_NURSERY_MASK", "ENTRY_RELOCATING_BIT", "SITE_STORE_IVAR",
+            "SITE_STORE_TEMP_VECTOR", "OOP_TAG_MASK", "CLS_SMALLINTEGER", "CLS_SMALLFLOAT", "CLS_CHARACTER",
+            "CLS_ARRAY", "CLS_BLOCKCLOSURE", "CLOSURE_METHOD", "CLOSURE_RECEIVER", "CLOSURE_SIZE",
+            "W_CLOSURE_ACTIVATIONS", "FRAME_METHOD", "FRAME_CALLER_PC", "FRAME_CALLER_FP", "FRAME_CALLER_HDR",
+            "FRAME_CONTEXT", "FRAME_HEADER_WORDS", "EMPTY_CONTEXT", "NILV", "TRUEV", "FALSEV", "OP_ADD", "OP_NOTNIL",
+            "OP_VALUE", "W_NFLOATS", "W_RESUME", "W_NCROSS", "ACT_PRIM_FIRST", "ACT_PRIM_LAST", "RESUME_BASE", "UNIT",
+        ];
+        let mut t = format!("kajo-facts {FACTS_VERSION}\n");
+        for n in names { t += &format!("const {n} 8\n"); }
+        t
+    }
 
     #[test]
     fn facts_of_another_version_are_refused() {
@@ -2280,6 +2418,88 @@ mod tests {
         assert!(past(|| wpack(0, 0, 1 << 13, 0)));
         assert!(past(|| wpack(0, 0, 0, 1 << 14)));
         assert!(past(|| wpack(-1, 0, 0, 0)));
+    }
+
+    /// The native tier, compiling in the process, part 2c, step 0c
+    /// (docs/modules/native-tier-compile.md): a method whose lowering fails
+    /// is declined with its reason and the rest of its batch stands. The
+    /// method `bad` pushes nil and falls off its end, which no plan has a
+    /// block for (the panic of review F7). On 05d5915 the panic ended the
+    /// whole compile.
+    /// The unwraps and expects that stay outside the tests (step 0a), each
+    /// a fragment of its line and the reason it stays.
+    const LOWER_UNWRAPS: &[(&str, &str, &str)] = &[
+        ("lib.rs", "self.b.current_block().unwrap()",
+         "the builder's own state: a cold block is made only while a block is current (a panic here is the group's, caught)"),
+        ("lib.rs", "p.depth_at(e).unwrap()",
+         "a planning invariant: a hot entry has a traced depth (`decline_reason`); a panic is the group's, caught"),
+        ("memory.rs", "Region::new(DEFAULT_REGION_BYTES, false).unwrap()",
+         "a constant inside the bounds `Region::new` checks"),
+    ];
+
+    /// Part 2c, step 0e: a panic anywhere inside `kajo_lower_object` (the
+    /// tests' seam, before the C strings are read) is the answer 2, not the
+    /// process's end. With the seam alone on 05d5915 the seam sat outside
+    /// the entry's catch and the test binary aborted.
+    #[test]
+    fn a_panic_anywhere_inside_the_object_entry_answers_2() {
+        PANIC_OBJECT_FIRST.with(|p| p.set(true));
+        let t = facts_with_constants();
+        let triple = std::ffi::CString::new("aarch64-apple-darwin").unwrap();
+        let path = std::ffi::CString::new("/dev/null").unwrap();
+        let mut r = KajoLowerReport::default();
+        let mut msg = [0u8; 256];
+        let rc = unsafe {
+            kajo_lower_object(t.as_ptr(), t.len(), triple.as_ptr(), 0, path.as_ptr(), &mut r, msg.as_mut_ptr(), msg.len())
+        };
+        assert_eq!(rc, 2);
+        let m = String::from_utf8_lossy(&msg);
+        assert!(m.contains("the test seam's panic"), "{m}");
+    }
+
+    #[test]
+    fn a_method_that_fails_to_lower_is_declined_and_the_batch_stands() {
+        let mut t = facts_with_constants();
+        t += "method 100 0 0 1 0 0 0 1 1 2 0 0 good\nlits\nins 0 return_self 0 1 0 0 0 0 0 0\nend\n";
+        t += "method 200 0 0 1 0 0 0 1 3 4 0 0 bad\nlits\nins 0 push_nil 0 1 0 0 0 0 0 0\nend\n";
+        let (bytes, r, reasons, _) = object_declining(&t, "aarch64-apple-darwin", 0).expect("the batch stands");
+        assert!(!bytes.is_empty());
+        assert_eq!((r.methods, r.groups, r.declined), (1, 1, 1), "{reasons:?}");
+        assert_eq!(reasons.len(), 1, "{reasons:?}");
+        assert!(reasons[0].starts_with("bad: the lowering failed:") && reasons[0].contains("falls through"), "{reasons:?}");
+    }
+
+    /// Part 2c, step 0a: no `unwrap` or `expect` is left on a result of
+    /// Cranelift, of the memory provider or of the facts outside the
+    /// tests; the ones that stay are this table's, each with its reason
+    /// (`LOWER_UNWRAPS`), and a table row the sources lack fails as a new
+    /// unwrap does.
+    #[test]
+    fn the_unwraps_left_are_the_tables() {
+        let mut found: Vec<String> = vec![];
+        for (file, text) in [("lib.rs", include_str!("lib.rs")), ("memory.rs", include_str!("memory.rs"))] {
+            let code = text.split("#[cfg(test)]\nmod tests").next().unwrap_or(text);
+            for line in code.lines() {
+                let l = line.trim();
+                if l.starts_with("//") { continue; }
+                for pat in [".unwrap()", ".expect(", ".unwrap_or_else(|| panic"] {
+                    if l.contains(pat) { found.push(format!("{file}: {l}")); }
+                }
+            }
+        }
+        let mut problems = vec![];
+        for f in &found {
+            if !LOWER_UNWRAPS.iter().any(|(file, frag, _)| f.starts_with(file) && f.contains(frag)) {
+                problems.push(format!("an unwrap with no row: {f}"));
+            }
+        }
+        for (file, frag, _) in LOWER_UNWRAPS {
+            if !found.iter().any(|f| f.starts_with(file) && f.contains(frag)) {
+                problems.push(format!("a row the sources lack: {file} {frag}"));
+            }
+        }
+        println!("lower-unwraps found={} rows={} problems={}", found.len(), LOWER_UNWRAPS.len(), problems.len());
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
     }
 
     #[test]

@@ -102,6 +102,11 @@ package struct MemoryReport: Sendable {
     package var lowerMs = 0.0
     package var memoryMs = 0.0
     package var declinedReasons: [String] = []
+    /// Part 2c, step 0c (docs/modules/native-tier-compile.md): the declined
+    /// methods whose lowering failed ("name: the lowering failed: why"),
+    /// as against those the lowering's rules declined; each is among
+    /// `declined` and `declinedReasons`.
+    package var failed: Int { declinedReasons.filter { $0.contains(": the lowering failed:") }.count }
     package var factsDigest = ""
     package var verify = false
 }
@@ -259,6 +264,6 @@ extension AOTLowering {
                 ("compileImageMs", t(imageMs)), ("compileFactsMs", t(r.factsMs + r.readMs)), ("compileLowerMs", t(r.lowerMs)),
                 ("compileMemoryMs", String(Double(Int((r.memoryMs * 1000).rounded())) / 1000)), ("compileVerify", r.verify ? "1" : "0"), ("compileToggles", "\(r.toggles)"),
                 ("compileRegionBytes", "\(r.regionBytes)"), ("compileRegionCodeHigh", "\(r.regionCodeHigh)"),
-                ("compileRegionDataHigh", "\(r.regionDataHigh)")]
+                ("compileRegionDataHigh", "\(r.regionDataHigh)"), ("compileFailed", "\(r.failed)")]
     }
 }

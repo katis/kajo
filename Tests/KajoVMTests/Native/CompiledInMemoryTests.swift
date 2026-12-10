@@ -178,6 +178,10 @@ private func run(_ src: String, _ selector: String, _ argument: Int64, module: N
         print("compile-memory refused cause=\(r.cause?.rawValue ?? "-") message=\(r.message)")
         #expect(module == nil && owner == nil && r.cause == .refused && r.cause?.goesOn == true)
         #expect(r.message.contains("was refused"))
+        // Part 2c, step 0d: the message names the likely reason.
+        #if os(macOS)
+        #expect(r.message.contains("com.apple.security.cs.allow-jit"), "\(r.message)")
+        #endif
         let m = try run(operandAcrossPolls, "acc:", 3000, module: nil, owner: nil)
         #expect(m.result == 9000 && m.nativeSends == 0)
         let s = region.stats(library: library)
