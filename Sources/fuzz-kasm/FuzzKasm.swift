@@ -15,7 +15,7 @@ func generateAll(_ image: Image) {
     let infos = image.nativeMethodInfos()
     var all = AOTOptions()
     all.subset = nil
-    switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, options: all,
+    switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, specialSelectors: image.nativeSpecialSelectors, options: all,
                               to: fuzzLoweredObject, library: library) {
     case .success(let r): precondition(r.methods + r.declined == infos.count)
     case .failure(let e): fatalError("the lowering refused a loaded image: \(e)")

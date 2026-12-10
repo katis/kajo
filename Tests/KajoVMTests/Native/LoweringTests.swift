@@ -527,7 +527,8 @@ private func ins(_ op: Opcode, _ pc: Int, _ length: Int, a: Int = 0, b: Int = 0,
         defer { try? FileManager.default.removeItem(atPath: out) }
         let infos = rt.image.nativeMethodInfos()
         if case .failure(let e) = AOTLowering.object(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
-                                                    falseOop: rt.image.falseObject.raw, options: options, to: out, library: library) {
+                                                    falseOop: rt.image.falseObject.raw, specialSelectors: rt.image.nativeSpecialSelectors,
+                                                    options: options, to: out, library: library) {
             throw NativeTest.CompileError(description: "\(e)")
         }
         let bytes = [UInt8](try Data(contentsOf: URL(fileURLWithPath: out)))
@@ -637,7 +638,8 @@ func theStoreTableNamesEveryStoreAndAPlainHeapStoreFails() throws {
         }
         let infos = rt.image.nativeMethodInfos()
         if case .failure(let e) = AOTLowering.object(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
-                                                    falseOop: rt.image.falseObject.raw, options: options, to: out, library: library) {
+                                                    falseOop: rt.image.falseObject.raw, specialSelectors: rt.image.nativeSpecialSelectors,
+                                                    options: options, to: out, library: library) {
             throw NativeTest.CompileError(description: "\(e)")
         }
         let (rc, dis) = NativeTest.run("/usr/bin/otool", ["-tV", out])

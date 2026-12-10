@@ -32,4 +32,18 @@ extension Image {
     package var trueOop: UInt64 { trueObject.raw }
     package var falseOop: UInt64 { falseObject.raw }
     package func close() { destroy() }
+
+    /// The product's configuration on real code, part 2 (docs/modules/
+    /// product-config.md): each special send's selector by its text, the
+    /// Symbol the image's own special-selectors table holds for that
+    /// bytecode (the interpreter's `specialSelectors`), so the subset rule
+    /// that follows special sends finds a selector by the bytecode that
+    /// sends it and not by a method's name.
+    package var nativeSpecialSelectors: [String: UInt64] {
+        var out: [String: UInt64] = [:]
+        for (i, name) in specialSelectorNames.enumerated() where i < specialSelectors.count {
+            out[name] = specialSelectors[i].raw
+        }
+        return out
+    }
 }

@@ -79,7 +79,8 @@ enum NativeTest {
             try? FileManager.default.removeItem(at: object)
             try? FileManager.default.removeItem(at: lib)
         }
-        if case .failure(let e) = AOTLowering.object(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, options: options,
+        if case .failure(let e) = AOTLowering.object(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop,
+                                                    specialSelectors: image.nativeSpecialSelectors, options: options,
                                                     to: object.path, library: library) {
             throw CompileError(description: "\(e)")
         }
@@ -124,7 +125,8 @@ enum NativeTest {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let made: [(path: String, report: LoweringReport)]
-        switch AOTLowering.units(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, options: o,
+        switch AOTLowering.units(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop,
+                                 specialSelectors: image.nativeSpecialSelectors, options: o,
                                  directory: dir.path, library: library, assign: assign.map { f in { f($0.name) } }) {
         case .success(let us): made = us
         case .failure(let e): throw CompileError(description: "\(e)")

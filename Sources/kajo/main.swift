@@ -82,7 +82,10 @@ static library an app links. The defaults are the product's configuration:
 methods with a loop and the methods they send to (the rest run
 interpreted, named in excluded.txt), a send in a cold function through one
 shared helper. --full: every method, every send inline. --subset
-loops|callees[,no-accessors][,max=<bytes>], --no-subset; the code shapes
+loops|callees[,special=<selector>|all]...[,depth=<n>|all][,no-accessors]
+[,max=<bytes>] (special=: a special send of that selector counts as a
+send; depth=: how many levels of callees, all for the closure),
+--no-subset; the code shapes
 --[no-]float-path, --[no-]hot-special, --[no-]fuse-compare,
 --[no-]split-store-check, and --[no-]cold-send-helper. --target names what
 the object is for, as clang spells it (this machine by default;
@@ -391,7 +394,7 @@ func runAOT(_ args: [String]) {
     }
     // The native tier's core, part 2: several units, one object each.
     if options.units > 1 {
-        switch AOTLowering.units(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,
+        switch AOTLowering.units(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, specialSelectors: image.nativeSpecialSelectors,
                                  options: options, triple: triple, directory: dir) {
         case .failure(let e): fail("kajo aot: \(e)", 1)
         case .success(let us):
@@ -406,7 +409,7 @@ func runAOT(_ args: [String]) {
         return
     }
     let object = (dir as NSString).appendingPathComponent("kajo_native.o")
-    switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop,
+    switch AOTLowering.object(infos, nilOop: image.nilOop, trueOop: image.trueOop, falseOop: image.falseOop, specialSelectors: image.nativeSpecialSelectors,
                               options: options, triple: triple, to: object) {
     case .failure(let e): fail("kajo aot: \(e)", 1)
     case .success(let r):

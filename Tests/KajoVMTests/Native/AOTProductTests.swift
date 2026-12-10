@@ -95,7 +95,7 @@ func everyLeverAnswersWhatTheInterpreterAnswers(_ args: [String]) throws {
     let object = NativeTest.directory.appendingPathComponent("kajo-subset-\(UInt64.random(in: 0...UInt64.max)).o").path
     defer { try? FileManager.default.removeItem(atPath: object) }
     let out = try AOTLowering.object(infos, nilOop: image.nilObject.raw, trueOop: image.trueObject.raw, falseOop: image.falseObject.raw,
-                                     options: o, to: object, library: NativeTest.lowerLibrary).get()
+                                     specialSelectors: image.nativeSpecialSelectors, options: o, to: object, library: NativeTest.lowerLibrary).get()
     let module = try NativeTest.lowered(for: image, options: o)
     rt0.stop(verifyHeap: false)
     #expect(out.excluded > 0 && out.declined == 0 && out.methods + out.excluded == infos.count, "\(out.methods) \(out.excluded)")

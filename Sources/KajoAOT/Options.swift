@@ -81,7 +81,8 @@ package struct AOTOptions: Sendable {
 extension AOTOptions {
     /// `kajo aot`'s options (and the tests' `KAJO_AOT_OPTIONS`), applied in
     /// order to `base`: `--full` (every method, the cold send helper off),
-    /// `--subset loops|callees[,no-accessors][,max=<bytes>]` and
+    /// `--subset loops|callees[,special=<selector>|all]...[,depth=<n>|all]`
+    /// `[,no-accessors][,max=<bytes>]` (`AOTSubset.parse`) and
     /// `--no-subset`, and the lowering's `--[no-]float-path`,
     /// `--[no-]hot-special`, `--[no-]fuse-compare`,
     /// `--[no-]split-store-check`, `--[no-]cold-send-helper`. An option of
@@ -104,21 +105,11 @@ extension AOTOptions {
                 o.lowerColdSendHelper = false
             case "--no-subset": o.subset = nil
             case "--subset":
-                guard let v = value() else { return .failure(AOTOptionError(reason: "--subset takes loops or callees[,no-accessors][,max=<bytes>]")) }
-                var r = AOTSubset()
-                for part in v.split(separator: ",") {
-                    switch part {
-                    case "loops": break
-                    case "callees": r.callees = true
-                    case "no-accessors": r.noAccessors = true
-                    default:
-                        guard part.hasPrefix("max="), let n = Int(part.dropFirst(4)), n > 0 else {
-                            return .failure(AOTOptionError(reason: "--subset takes loops or callees[,no-accessors][,max=<bytes>]"))
-                        }
-                        r.maxBytes = n
-                    }
+                guard let v = value() else { return .failure(AOTOptionError(reason: AOTSubset.usage)) }
+                switch AOTSubset.parse(v) {
+                case .success(let r): o.subset = r
+                case .failure(let e): return .failure(e)
                 }
-                o.subset = r
             case "--float-path": o.lowerFloatPath = true
             case "--no-float-path": o.lowerFloatPath = false
             case "--hot-special": o.lowerHotSpecial = true
@@ -179,7 +170,7 @@ extension AOTOptions {
                  lowerSplitStoreCheck ? "--split-store-check" : "--no-split-store-check",
                  lowerColdSendHelper ? "--cold-send-helper" : "--no-cold-send-helper"]
         if let r = subset {
-            a += ["--subset", (r.callees ? ["callees"] : ["loops"]).joined() + (r.noAccessors ? ",no-accessors" : "") + (r.maxBytes == .max ? "" : ",max=\(r.maxBytes)")]
+            a += ["--subset", r.spelling]
         } else {
             a.append("--no-subset")
         }
@@ -201,18 +192,93 @@ package struct AOTOptionError: Error, CustomStringConvertible {
 /// (`loops`), when its selector is sent from a kept method with a loop
 /// (`callees`), unless it is a trivial accessor (`noAccessors`) or longer
 /// than `maxBytes`; a block method is kept with its home method.
-package struct AOTSubset: Sendable {
+///
+/// The product's configuration on real code, part 2 (docs/modules/
+/// product-config.md): with `callees`, a special send whose selector is in
+/// `specials` counts as a send of that selector (its implementors become
+/// callees as a `send`'s do: part 1 found that nine tenths of the product's
+/// crossings in the kernel's tests went to the fallbacks of special sends,
+/// which the rule never compiled), and callees are followed `depth` levels
+/// (1: the methods the looping methods send to, as before; 2: also what
+/// those send to; `Int.max`: the closure). A special selector is found by
+/// the image's own special-selectors table (`Image.nativeSpecialSelectors`),
+/// never by a method's name.
+package struct AOTSubset: Sendable, Equatable {
     package var callees = false
     package var noAccessors = false
     package var maxBytes = Int.max
-    package init(callees: Bool = false, noAccessors: Bool = false, maxBytes: Int = .max) {
+    /// Special selectors (as `Opcode.specialSelector` spells them) whose
+    /// special sends count as sends, in `AOTSubset.specialNames`' order.
+    package var specials: [String] = []
+    /// Levels of callees followed (at least 1; `Int.max` the closure).
+    package var depth = 1
+    package init(callees: Bool = false, noAccessors: Bool = false, maxBytes: Int = .max, specials: [String] = [],
+                 depth: Int = 1) {
         self.callees = callees
         self.noAccessors = noAccessors
         self.maxBytes = maxBytes
+        self.specials = AOTSubset.specialNames.filter { specials.contains($0) }
+        self.depth = depth
     }
 
-    /// The methods kept, in the input's order.
-    package func select(_ infos: [NativeMethodInfo]) -> [NativeMethodInfo] {
+    /// Every special send's selector, in the bytecodes' order.
+    package static let specialNames: [String] = Opcode.allCases.compactMap(\.specialSelector)
+
+    /// The refusal's line: what `--subset` takes.
+    package static let usage = "--subset takes loops or callees[,special=<selector>|all]...[,depth=<n>|all][,no-accessors][,max=<bytes>]"
+        + "; special= and depth= need callees, <n> is 1 or more, and <selector> is one of "
+        + specialNames.joined(separator: " ")
+
+    /// `--subset`'s value, or the refusal.
+    package static func parse(_ v: String) -> Result<AOTSubset, AOTOptionError> {
+        var r = AOTSubset()
+        var specials = Set<String>()
+        var depthGiven = false
+        let refused = Result<AOTSubset, AOTOptionError>.failure(AOTOptionError(reason: usage))
+        for part in v.split(separator: ",", omittingEmptySubsequences: false) {
+            switch part {
+            case "loops": break
+            case "callees": r.callees = true
+            case "no-accessors": r.noAccessors = true
+            default:
+                if part.hasPrefix("max=") {
+                    guard let n = Int(part.dropFirst(4)), n > 0 else { return refused }
+                    r.maxBytes = n
+                } else if part.hasPrefix("special=") {
+                    let s = String(part.dropFirst(8))
+                    if s == "all" { specials.formUnion(specialNames) } else if specialNames.contains(s) { specials.insert(s) } else { return refused }
+                } else if part.hasPrefix("depth=") {
+                    let d = part.dropFirst(6)
+                    if d == "all" { r.depth = .max } else if let n = Int(d), n >= 1 { r.depth = n } else { return refused }
+                    depthGiven = true
+                } else {
+                    return refused
+                }
+            }
+        }
+        if !r.callees && (!specials.isEmpty || depthGiven) { return refused }
+        r.specials = specialNames.filter { specials.contains($0) }
+        return .success(r)
+    }
+
+    /// The rule as `--subset`'s value (what `parse` reads back).
+    package var spelling: String {
+        var s = callees ? "callees" : "loops"
+        if specials.count == AOTSubset.specialNames.count {
+            s += ",special=all"
+        } else {
+            for x in specials { s += ",special=\(x)" }
+        }
+        if depth != 1 { s += depth == .max ? ",depth=all" : ",depth=\(depth)" }
+        if noAccessors { s += ",no-accessors" }
+        if maxBytes != .max { s += ",max=\(maxBytes)" }
+        return s
+    }
+
+    /// The methods kept, in the input's order. `specialSelectors` is the
+    /// image's (`Image.nativeSpecialSelectors`): a special selector's
+    /// Symbol by its text.
+    package func select(_ infos: [NativeMethodInfo], specialSelectors: [String: UInt64]) -> [NativeMethodInfo] {
         var byOop: [UInt64: Int] = [:]
         for (k, m) in infos.enumerated() { byOop[m.oop] = k }
         // A method's block methods (literals that are block methods), transitively.
@@ -233,15 +299,46 @@ package struct AOTSubset: Sendable {
             if family.contains(where: { loops(infos[$0]) }) { looping.append(k); for j in family { keep[j] = true } }
         }
         if callees {
-            var sent = Set<UInt64>()
-            for k in looping {
+            // A special send counts as a send of its selector when the rule
+            // names it (by the bytecode, the selector's Symbol from the
+            // image's table).
+            var special: [UInt8: UInt64] = [:]
+            for op in Opcode.allCases {
+                if let s = op.specialSelector, specials.contains(s), let sel = specialSelectors[s] { special[op.rawValue] = sel }
+            }
+            var implementors: [UInt64: [Int]] = [:]
+            for (k, m) in infos.enumerated() where !m.isBlock { implementors[m.selector, default: []].append(k) }
+            func sent(by k: Int, into out: inout Set<UInt64>) {
                 for j in [k] + blocks(k) {
                     let m = infos[j]
-                    for i in m.instructions where i.op == .send && i.a < m.literals.count { sent.insert(m.literals[i.a]) }
+                    for i in m.instructions {
+                        if i.op == .send && i.a < m.literals.count {
+                            out.insert(m.literals[i.a])
+                        } else if !special.isEmpty, let sel = special[i.op.rawValue] {
+                            out.insert(sel)
+                        }
+                    }
                 }
             }
-            for (k, m) in infos.enumerated() where !m.isBlock && sent.contains(m.selector) {
-                for j in [k] + blocks(k) { keep[j] = true }
+            // Level 1: the implementors of what the looping methods send
+            // (the rule before part 2); each further level what the
+            // callees of the level before send.
+            var frontier = looping
+            var followed = Set<UInt64>()
+            var level = 0
+            while !frontier.isEmpty && level < depth {
+                var sel = Set<UInt64>()
+                for k in frontier { sent(by: k, into: &sel) }
+                var next: [Int] = []
+                for s in sel where !followed.contains(s) {
+                    followed.insert(s)
+                    for c in implementors[s] ?? [] where !keep[c] {
+                        for j in [c] + blocks(c) { keep[j] = true }
+                        next.append(c)
+                    }
+                }
+                frontier = next
+                level += 1
             }
         }
         func accessor(_ m: NativeMethodInfo) -> Bool {

@@ -202,11 +202,13 @@ package enum AOTLowering {
     /// The methods of `infos` (the subset rule of `options` applied)
     /// lowered for `triple` into the object file
     /// at `path`, by the library at `library` or the one `libraryPath`
-    /// finds.
+    /// finds. `specialSelectors` is the image's
+    /// (`Image.nativeSpecialSelectors`), which the subset rule reads.
     package static func object(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
+                               specialSelectors: [String: UInt64],
                                options: AOTOptions = AOTOptions(), triple: String = hostTriple, to path: String,
                                library: String? = nil) -> Result<LoweringReport, LoweringError> {
-        let chosen = options.subset.map { $0.select(infos) } ?? infos
+        let chosen = options.subset.map { $0.select(infos, specialSelectors: specialSelectors) } ?? infos
         var excludedNames: [String] = []
         if chosen.count < infos.count {
             let kept = Set(chosen.map(\.oop))
@@ -240,10 +242,11 @@ package enum AOTLowering {
     /// up by hash; every other method is unit 0's. `assign` (the tests)
     /// chooses a method's unit itself, nil for the split by hash.
     package static func units(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
+                              specialSelectors: [String: UInt64],
                               options: AOTOptions, triple: String = hostTriple, directory: String,
                               library: String? = nil,
                               assign: ((NativeMethodInfo) -> Int?)? = nil) -> Result<[(path: String, report: LoweringReport)], LoweringError> {
-        let chosen = options.subset.map { $0.select(infos) } ?? infos
+        let chosen = options.subset.map { $0.select(infos, specialSelectors: specialSelectors) } ?? infos
         let n = max(1, options.units)
         var parts = [[NativeMethodInfo]](repeating: [], count: n)
         func ofClass(_ m: NativeMethodInfo) -> Bool {
