@@ -30,7 +30,10 @@ import Testing
     #expect(stopsByKind([], workerCount: 7) == "-")
     #expect(participantName(0, workerCount: 7) == "main")
     #expect(participantName(5, workerCount: 7) == "w5")
-    #expect(participantName(9, workerCount: 7) == "9")
+    // The native tier, compiling in the process, part 2c: the publisher
+    // (the compile thread) past the young collector.
+    #expect(participantName(9, workerCount: 7) == "compiler")
+    #expect(participantName(10, workerCount: 7) == "10")
     // What scripts/shell-report.py reads of an item is unchanged: the
     // count and the longest stop are still the first two fields.
     let fields = line.split(separator: ",")[0].split(separator: ":")[1].split(separator: "/")
