@@ -11,8 +11,9 @@ measured" below). Parts 2 and 3 are revised from it at the end of this
 file ("Parts 2 and 3 as revised after part 1"). Part 2 is built
 (2026-12-10, decision 94, "Part 2 as built" below): the default subset
 also follows special sends of `=`, `size` and `at:`. Part 3 (the
-devices) is a build agent's, next. The owner may reverse each choice
-below.
+devices) is measured (2026-12-10, decision 95, "Part 3 as measured"
+below): the default stands on the iPhone and the iPad. The module is
+done. The owner may reverse each choice below.
 
 ## What it is
 
@@ -1171,3 +1172,17 @@ and 0.889 on the iPad. Every checksum was right.
 Both devices got the working tree's plain shell (929fb50, no
 `KAJO_SHELL_AOT`, no patch; no native module in the bundle) through
 `scripts/device.sh build`, rc 0 each (`restore.txt`).
+
+### The main session's check of part 3
+
+Read from the raw rows with a reader of its own
+(`~/kajo-scratch/product-config/verify3/`): every ratio above is the
+table's to three digits, every launch passed 271 of 271 and bound the
+module its arm names, the arms rotate, and `us_sel` equals the sum over
+part 1's list of 268 from each launch's event stream in 200 of 200
+launches. One sentence above is wrong: `workers_n=1` does not hold on
+every launch. Two launches of 200 (the iPhone's block 1, O2, run 5;
+block 2, N, run 8) print `workers_n=0 w_cycles=0`, and `scripts/table.py`
+took the zeros into the medians of cycles; with the two rows dropped, or
+with the process's cycles, no ratio moves in the third digit. Decision
+95 has it.
