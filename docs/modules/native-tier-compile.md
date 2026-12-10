@@ -17,8 +17,10 @@ measured (decision 97, "The entry as measured" and the main session's
 check after it): no form passes the rule and it is not built. Part 2a is
 built (decision 98, "Part 2a as built" and the main session's check after
 it): `kajo run|test --compile all|product` compiles before start into
-memory of the process. Nothing is compiled while workers run yet; that is
-the next part.
+memory of the process. Nothing is compiled while workers run yet. What
+follows is split in three ("The machinery after part 2a", at the end);
+part 2b, requests that do not keep their method and the verifier's place,
+is next.
 
 ## What it is
 
@@ -1265,7 +1267,7 @@ facts read from a running heap; the verifier's place; code memory given
 out again after a retirement; a module file and code made in memory in
 one process; the interpreter's entry; an app; an entitlement.
 
-### Part 2b: units at run time (to be briefed after 2a)
+### Part 2b: units at run time (replaced: see "The machinery after part 2a", at the end)
 
 Items 1, 4, 5, 6 and 7 of "Part 2 as revised" and the shared process:
 the model first (code memory given out again as a step of its own), a
@@ -1611,3 +1613,160 @@ record is `docs/decisions/98-native-tier-compile-part-2a.md`.
 - Decided: recorded with the tier at `failed=2`; the next part's step 0
   gives the two random tests tallies of their own and puts the lowering's
   unit tests in a gate; `native-memory` stays weekly; no `madvise` now.
+
+## The machinery after part 2a (written 2026-12-10, after decision 98)
+
+The stub "Part 2b: units at run time" above is replaced by three parts,
+each a diff of its own with its own tier. The main session's split; the
+owner may reverse it.
+
+- **Part 2b: requests that do not keep their method, and the verifier's
+  place.** Two changes of the core's protocol, built and tested with the
+  vehicle that exists (module files' units bound late). No compiler in
+  it. Briefed below.
+- **Part 2c: the compile thread.** A thread of the VM lowers methods into
+  memory while workers run and publishes them as units made at run time:
+  unit slots reserved at start, spans of the resume table from an
+  allocator, the facts read from the running heap a few methods a
+  participation, one arena a VM that its compiles fill in order, the
+  modes of what is asked for (every method, the product's subset, what is
+  installed), a module bound at start beside it. A retired unit's code
+  stays mapped until the VM's end. To be briefed after 2b.
+- **Part 2d: code memory given out again.** The model's step of its own
+  for it, an allocator of spans in the region, unit slots used again,
+  whether resident memory goes back to the system. To be briefed after 2c.
+
+Then the compiling part as ordered before: kept code measured first, the
+policy, the entry read again, the default.
+
+### Part 2b: requests that do not keep their method, and the verifier's place
+
+**What it is.** Today a request for native code holds its method by a
+pending root from the moment it is made until its group is published or
+the request is dropped (`NativeRequest.handle`, `registerPending`; the
+model's rule `rootUntilBound`). With a queue that is seconds long, which
+a compiler in the process will have, a program can see that:
+`KnownFaultsTest>>testARetiredSourceGoesWithItsMethod` fails when a
+request made at an install is still queued (part 1, 5 of 5 with a
+publication every 1.01 ms). This part makes a request hold its method
+weakly. And it moves the native verifier from every stop to the stops
+that follow an event it checks (decision 88's question 1, part 1's item
+6: 83 percent less verifier time).
+
+**Step 0: three small things, each with its failing run first.**
+
+a. The random programs' two late-binding tests
+   (`randomProgramsAgreeWithTheirModelBoundLate` and
+   `...ReplacingMethods`) share the tallies `randomLate`,
+   `randomLateNative` and `randomScavengesLate` under one key a
+   configuration, and each empties the key at its start and its end
+   (decision 98: the tier's `tsan-load` failed on it once). Each test
+   gets tallies of its own. First the failure forced on the starting
+   commit (a hold that puts one test's start inside the other's run; N of
+   N), then gone. Then a test that reads the source: every tally global
+   of the test target is taken by one test function only, or the pair is
+   a row of a table with its reason.
+b. A gate runs the lowering's unit tests (`scripts/lower-build.sh test`,
+   15 tests; they failed unseen from decision 92 to decision 98). Which
+   gate is decided by the rule of part 2a (`rule/rule.txt`, M2: a quarter
+   of the gate it joins or less, else the weekly run), written with its
+   time before the time is measured; the gate it joins is `native-cc`.
+c. `kajo_lower_memory` catches a panic anywhere inside it and answers
+   the cause `lowering` (today only `lower_all` and the relocations are
+   inside the caught part; a panic elsewhere would end the process).
+
+**Step 1: the model first** (`models/Sources/NativeTierModel/`,
+`docs/models/native-tier.md`), in a commit of its own before any code of
+step 2. A request holds no root. It is an entry of a weak list, as a
+bound method is: the death pass of a final mark's stop clears the entry
+of a dead method, a forwarding stop rewrites or clears it, and the
+publisher reads the entry only inside the participation in which it
+compares and publishes. The six claims hold in the model's
+configurations under the store-buffer model and under sequential
+consistency. Switches, each off in one test that must find its claim:
+the death pass leaves a dead method's request (expected: claim 4, the
+publisher reads a freed entry); the forward leaves a forwarded method's
+request as it was (expected: claim 3); the publisher reads the entry
+before it becomes a participant (expected: claim 3 or 4). `rootUntilBound`
+stays as the control that the old form still holds. If the model finds
+that a weak request needs more than this (an epoch, a second
+comparison), that is a finding, said before step 2 is built, and step 2
+builds what the model holds.
+
+**Step 2: the core.** Starting positions, each to be read against the
+code before it is built on:
+
+1. A request's method is an entry of a list of the binding, beside the
+   bound list (`NativeBoundList`), not a pending root. The queue under
+   `requestLock` and the publisher's own lists (`deferred`, `ready`) name
+   entries of it.
+2. `nativeDeathPass` clears the entry of a method that died, in the same
+   stop, before the entry's table slot can be given out again; the
+   publisher drops a cleared request and counts it
+   (`nativeRequestsDead`, a new counter on the run line).
+3. A forwarding stop treats a request as it treats a pending root today
+   (`forwardPendingRoots`): what does the redefine primitive's forward
+   want for a queued request of a method it remade, the new method or
+   nothing? Read `nativeUnbindForward` and decide; say which.
+4. The publisher reads a request's method only after `enterVM`. The
+   hook's read before it (`at(.requested, pendingValue(...))`) moves or
+   goes.
+5. A request made at the bind (every method whose content a unit has) is
+   weak too: a method that dies before its turn is never bound. Whether
+   the bind's requests may stay roots until bound (they are thousands and
+   their queue is the publisher's own) is decided by what the model and
+   the kernel test need; say which.
+6. A method bound at start is a root, as before (decision 88's question
+   3). Nothing of this part changes it.
+
+Tests, before the code where they can fail on the start:
+`testARetiredSourceGoesWithItsMethod` with the kernel's tests bound late
+and the publisher held at its install (the seam is yours; on the start N
+of N fail, on the head 0 of N); a request whose method is replaced and
+collected while the publisher is held between taking the request and
+becoming a participant is dropped and counted, and nothing is bound for
+it (a hook test); the same under the random programs that replace
+methods (their line gains the dead requests' count, above 0 over the
+configurations); the seeded scenarios that the scheduler reaches, with
+each broken variant's seeds found in the gate's budget or said not
+found; the late check (`scripts/native-check.sh late`) as it is.
+
+Broken variants, each a test switch with its row in `SwitchTableTests`:
+the death pass leaves the request; the publisher reads the request
+before `enterVM`; the forward leaves the request. Each fails a named
+check of a verifier, or it traps and is run by hand with its message
+recorded.
+
+**Step 3: the verifier's place.** `verifyNativeAtStop` and the
+frame-marker check run at a stop only when a publication, an unbind (a
+forward or a death), a retirement or a reuse happened since their last
+run; one counter of the binding says so. Part 1's switch
+(`KAJO_NATIVE_VERIFY_AT` in `part1/patches/jit.diff`) is a prototype.
+Every test whose failing check is the native verifier is listed with the
+event that precedes its check, and its broken variant still fails. What
+is lost is said: a frame marker set by a send between two events is
+checked at the next event's stop. Measured before and after, the
+kernel's tests bound late at `--verify-level stops`: the verifier's runs,
+its time, the wall clock (part 1 read 7587 runs and 1.27 s against 1139
+and 0.21 s).
+
+**The bar.** `interpret` identical instruction for instruction and no
+checked function differs but by a named reason; no struct the hot path
+reads through grows; the start against itself measured before the
+tier's A/B is read, and the A/B within that spread; every existing gate
+as it was, `native-late` among them; the model's tests in `just
+model-check`; the seeded gate's variants inside its budget; the core
+tier on the final code commit.
+
+**Not in this part.** A compile thread; a unit made at run time; facts
+from a running heap; code in memory published late; code memory given
+out again; unit slots; a change to what is a root at start; the
+interpreter's entry; an app.
+
+**Questions the part builds the recommended answer to** (the owner may
+reverse each): a forwarded method's queued request (recommended: it
+follows the forward when the new method has the same content, else it is
+dropped; the hash at publication decides either way); the bind's own
+requests weak too (recommended yes, one kind of request); the verifier
+with no switch back to every stop in the product (recommended: a test
+switch only).
