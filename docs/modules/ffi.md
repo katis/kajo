@@ -8,9 +8,11 @@ nothing here is measured. The facts it rests on, each with its file and
 line, are in `~/kajo-scratch/ffi/facts.md`; draft 1 was written before
 them and three things changed (marked CHANGED). Draft 3 has the owner's
 answers of 2026-12-10 (marked OWNER). The experiment's files are in
-`~/kajo-scratch/ffi/experiment/` (its rule written first, nothing built
-or run); its result decides how a call is made and is written here
-before part 2 is briefed.
+`~/kajo-scratch/ffi/experiment/`. Its Mac part is run (decision 101, "The
+experiment as run" at the end): libffi from source gets all ten test
+functions right and costs about 11 ns a call; by the letter of the rule
+it is not chosen, by 2 ns on one clause, and the choice is put to the
+owner with libffi recommended. Part 2 is not briefed.
 
 ## The goal, in the owner's words
 
@@ -237,3 +239,36 @@ iPhone. The rule for choosing a candidate is written before the numbers.
 
 Calling Swift. Loading a library into an App Store app at run time. Bindings generated
 from C headers (a generator can come later and would emit this same Kajo source).
+
+## The experiment as run (2026-12-10, decision 101)
+
+The Mac part, under the rule (`~/kajo-scratch/ffi/experiment/rule.txt`
+and its addendum; the reading is `read.txt` beside it).
+
+| Candidate | Right, of ten | ns a call, three integers | ns a call, a double and an integer |
+|---|--:|--:|--:|
+| A direct C call | | 1.01 | 0.88 |
+| libffi 3.8.3 from source | 10 | 11.39 and 11.43 | 12.66 and 12.72 |
+| The system's libffi | 10 | 14.16 and 14.22 | 13.87 and 13.62 |
+| Own trampoline, arguments placed by hand | 10 | 2.20 and 3.06 | 2.28 and 2.38 |
+| Own trampoline, arguments placed at run time | | 4.98 | 3.98 |
+| A cast in Swift | 6 | 1.25 and 1.14 | 1.32 and 1.32 |
+
+An interpreted Kajo primitive send costs 9.94 and 9.89 ns. libffi adds
+about 33 000 bytes; its made headers are one file for macOS, the iPhone
+and the simulator and its sources compile for all three with no
+configure step.
+
+By the rule's letter libffi is not chosen: its overhead on the second
+function (11.8 ns) is more than a primitive send (9.9 ns). The first
+function is inside the noise. The main session recommends libffi all
+the same and asks the owner (the record has the reasons).
+
+The link-time table works as "Finding the function" hoped, probed with
+clang: the object keeps its reference under dead stripping, a missing
+function is a link error that names it, and the request to link the
+library can ride inside the object on the Mac and the iPhone. Not
+tried: the lowering's object writer writing that request; frameworks.
+
+Not run: the iPhone; libffi through SwiftPM or the frameworks spec;
+Linux; the stub from Cranelift.
