@@ -643,3 +643,373 @@ code at a send (step 2 measures its ceiling only).
    gain at +1.55 percent of text against +2.3).
 3. Built as recommended: the closure as an option no default chooses
    (question 2 above).
+
+## Part 2 as built
+
+Built 2026-12-10 by a build agent from
+`~/kajo-scratch/product-config/prompt-part-2.md`, start bf90da3 (product
+code 36da6c1), the Mac mini, swift.org 6.4.2 first on PATH, release builds,
+1 worker. Raw files are under `~/kajo-scratch/product-config/part2/` and are
+named relative to it. The rule is `rule.txt` as written; no addendum. C and
+C2 are bf90da3's build (`builds/start`, its own `kajo aot`).
+
+### Not met, or weaker than asked, said first
+
+- **`arith` reads slower in every run with no change to its module.** The
+  default candidate's `arith` row is near a cost in both of step 1's runs
+  (1.038 and 1.032 of C in time, 1.008 and 1.001 in cycles) and step 2's
+  run reads it a cost by the letter (1.028 and 1.010 against bounds of
+  1.0225 and 1.010). `arith`'s module is C's byte for byte
+  (`cmp`), its instructions 1.000 to 1.001, its fastest launch 1.000 to
+  1.004: what differs is the `kajo` binary. By N1 the second run decides
+  and it read near, so the rule does not read a cost; the third reading is
+  said here. `arith` is one of decision 90's three rows that read 0.7 to
+  1.8 percent slower at equal instructions in two A/Bs.
+- **The step test through primitive 158 shows no fault, and its broken
+  variant fails only on the helper's counter.** With `goOnIgnoresStops`
+  the helper answers "go on" after the step (`primAfterStop=0`) and the
+  stepped frame runs natively until its next poll, where the countdown of
+  1 that primitive 158 set stops it as it would have: the answer (42) and
+  the step's stop are the head's. No program was found in which the
+  broken variant answers wrong.
+- **Step 2's cheat passes but its check is not a product form.** The
+  check (one load of the worker's native table and a branch, in `invoke`
+  after the inline activation) passes the new frame's registers by memory
+  to the out-of-line half, so the compiler stores them on every
+  activation and `interpret` grows from 1403 to 1541 instructions. What
+  it costs interpreted code (IX over I) is that form's cost, not a
+  ceiling of the check's.
+- **The machine was not silent**: `mediaanalysisd` at about one core at
+  the start of step 1's first run, `lghub_updater` and `trustd` at a
+  tenth to a quarter at others (each raw file's `# start` and `# end`
+  lines).
+- No device was driven (part 3 is another agent's) but through the tier's
+  `matrix-iphone` gate.
+
+### Step 0: the core's two owed items
+
+**`markedSend` holds its `doesNotUnderstand:` handler** (b974ac7 the hook
+and its forcing test, 33eb8f2 the fix). `markedSend`
+(`ObjectModel/Frames.swift`), a send the VM makes with a marker, looks up
+`doesNotUnderstand:` when the receiver does not understand the selector
+and held the handler as a raw word across the Message's two allocations.
+The hook kind `markedHandlerHookKind` (5) sits after the lookup and
+before the allocations; `Tests/KajoVMTests/Interpreter/MarkedHandlerTests.swift`
+holds worker 1 there through a `store_ivar` into a read-only Cell whose
+class has no `modificationForbiddenAt:value:`, replaces the handler and
+collects, the shape of `DNUHandlerTests`. On b974ac7 (the hook alone) the
+interpreter's run printed `marked-handler before release:
+engine=interpreter freed=true landed=false tries=300` and trapped at
+`KajoVM/ObjectMemory.swift:325`, 3 of 3 (`step0/marked-seam-1.txt`,
+`marked-seam-interp-2.txt`, `-3.txt`; the seam's diff
+`step0/marked-seam.diff`); the native run read `freed=false answer=7` (a
+module bound at start keeps its methods as roots,
+`marked-seam-native-1.txt`). The fix holds the handler in
+`Worker.primitiveMethod` across the allocations and reads it back, as
+`doesNotUnderstand` does since decision 92; no primitive runs there
+(`markedSend` is called from bytecodes and at a Process's resume). On the
+head both engines read `marked-handler: engine=interpreter fired=true
+freed=false landed=false tries=0 parks=3 answer=7`, 3 of 3
+(`step0/marked-head-1.txt` to `-3.txt`). The broken variant by hand
+(`KAJO_MARKED_HANDLER_BROKEN=1`, `primitiveMethodNotARoot`): `freed=true`
+and the trap (`step0/marked-broken.txt`). No worker offset moved.
+
+**A step through primitive 158 from native code** (9f4f77f, a test only).
+`Tests/KajoVMTests/Native/StepTokenTests.swift`: a Process steps itself
+into from a native frame; `primStep:frame:` is a primitive method with
+native code, so it runs in the primitive helper (`k_prim`, VT_PRIM).
+Primitive 158 bumps `Worker.goOn.stops`, the helper takes
+`nativeContinue`, which hands the stepped frame to the interpreter. On the
+head: `step-token: answer=42 stepStops=1 toInterpreterStepping=1
+primCalls=3 primGoOn=1 primAfterStop=2 primOther=0`, 3 of 3
+(`step0/step-head-1.txt` to `-3.txt`). The broken variant by hand
+(`KAJO_STEP_TOKEN_BROKEN=1`, `goOnIgnoresStops`) runs the same checks and
+fails on `r.goOn.primAfterStop >= 1` with `primGoOn=3 primAfterStop=0`
+and the same answer and stop (`step0/step-broken-1.txt`).
+
+### Step 1: the subset follows special sends
+
+**The option** (c5ec2f0). `kajo aot --subset
+loops|callees[,special=<selector>|all]...[,depth=<n>|all][,no-accessors][,max=<bytes>]`
+(`AOTSubset.parse`, `spelling`, `Sources/KajoAOT/Options.swift`). With
+`callees`, a special send of a named selector counts as a send of it: its
+implementors become callees as a `send`'s do. `depth=` follows callees
+that many levels (1 is the rule before; `all` the closure). A special
+selector is found through the image's special-selectors table
+(`Image.nativeSpecialSelectors`, `Native/NativeInput.swift`), which
+`AOTLowering.object` and `units` now take, never by a method's name. A bad
+value is refused with one line (`AOTSubset.usage`):
+`--subset takes loops or callees[,special=<selector>|all]...[,depth=<n>|all][,no-accessors][,max=<bytes>];
+special= and depth= need callees, <n> is 1 or more, and <selector> is one
+of + - * < > <= >= = == / // \\ ~= ~~ at: at:put: size class value value:
+value:value: isNil notNil`. `loweringArguments` writes the rule back as
+`--subset callees,special==,special=at:,special=size` and reads back equal.
+What reads `AOTSubset`: the tests' `NativeTest.options` (every method, as
+before), `KAJO_AOT_OPTIONS` (through `AOTOptions.parse`), the fuzz mode
+(every method), the generator's templates (no options: the default) and
+`apps/Shared/build-images.sh` (no subset option): none needed a change but
+the image's table passed to `AOTLowering`.
+
+**Tests** (`Tests/KajoVMTests/Native/SubsetSpecialsTests.swift`): the
+options' parse, round trip and eight refusals; a loop whose `=` (two
+different Symbols), `size` and `at:` (a collection class of its own) all
+fall back, under the rule before and under the candidate
+(`step1/subset-tests-1.txt`):
+
+    subset-specials: rule=interpreted answer=19000 bound=0 unbound=0 toInterpreterUnbound=0 nativeEntries=0 sends=3003
+    subset-specials: rule=callees answer=19000 bound=23 unbound=29 toInterpreterUnbound=2000 nativeEntries=2002 sends=3003
+    subset-specials: rule=callees,special==,special=at:,special=size answer=19000 bound=26 unbound=26 toInterpreterUnbound=0 nativeEntries=1 sends=3003
+    subset-specials: rule=callees,special=all,depth=all answer=19000 bound=26 unbound=26 toInterpreterUnbound=0 nativeEntries=1 sends=3003
+
+The rule before is the broken variant, by hand
+(`KAJO_SUBSET_SPECIALS_BROKEN=1`): it fails `r.bound > old.bound` and
+`r.crossings < 100` (`step1/subset-broken.txt`).
+
+**The default candidate by the rule** (`=`, `size`, `at:`, depth 1). Two
+rotated runs of five, arms I, C, C2, S3 (the candidate), S2 (`=` and
+`size`, a row for the owner) and CL (the closure with every special
+selector), rows the twelve kernels, the kernel's 268 tests and the
+development image's 95 (`step1/raw-1.txt` 02:41:30 to 02:51:43,
+`raw-2.txt` 02:51:58 to 03:02:01; `step1/table-1.md`, `table-2.md` by
+part 1's `judge.py`; `scripts/measure.sh`, `mkarm.sh` and `kmods.sh` are
+part 1's copied with part 2's paths). M4: every arm's checksums and send
+counts are C's and every test passed, both runs. Spread: run 1 s = 0.0272,
+s_c = 0.010, ktests 0.010/0.010, dtests 0.0336/0.020; run 2 s = 0.0216,
+s_c = 0.010, ktests 0.010/0.010, dtests 0.020/0.020.
+
+| arm | run | ktests time/C | net cycles/C | dtests time/C | net cycles/C | crossings (ktests, run 1) | kernel text | dev text | Sample text |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| C (start) | | 1 | 1 | 1 | 1 | 16 695 253 | 3 435 092 | 4 618 400 | 3 435 232 |
+| S3: `=` `size` `at:` | 1 | 0.906 | 0.904 | 0.938 | 0.943 | 1 773 281 | 3 488 300 (+1.55 %) | 4 673 072 | 3 488 444 |
+| | 2 | 0.906 | 0.904 | 0.941 | 0.944 | | | | |
+| S2: `=` `size` | 1 | 0.914 | 0.914 | 0.929 | 0.941 | 2 512 058 | 3 470 172 (+1.02 %) | 4 653 508 | 3 470 316 |
+| | 2 | 0.917 | 0.914 | 0.961 | 0.958 | | | | |
+| CL: the closure, every special | 1 | 0.749 | 0.744 | 0.665 | 0.662 | 22 130 | 5 462 088 (+59.0 %) | 8 507 224 | 5 462 228 |
+| | 2 | 0.749 | 0.744 | 0.668 | 0.669 | | | | |
+| C2 (control) | 1 | 0.999 | 0.998 | 0.966 | 0.986 | | | | |
+| | 2 | 1.002 | 1.002 | 1.001 | 1.001 | | | | |
+
+Clause by clause for S3: G1 on ktests (both under 1 - 0.010) and on
+dtests (both under 1 - 0.0336 and 1 - 0.020 in run 1, 1 - 0.020 in run
+2): GAINS in both runs. C1: no kernel and no test row COSTS in either run.
+C2: `arith` near a cost in both runs (time 1.038 and 1.032 over 1 + s,
+cycles 1.008 and 1.001 under 1 + s_c); N1's second run did not settle it,
+so it stays "near", which is not a cost. T1/T2: 3 488 300 bytes on the
+kernel image, +1.55 percent, under 3 503 793. P1: PASSES. Every other
+kernel of S3 read 0.987 to 1.015 in time (fastest launches 0.991 to 1.008,
+instructions 1.000 to 1.001). By the same rule S2 passes too (no near
+kernel in run 2) and CL "passes on speed, over text" (T3). Geometric means
+over the kernels (P3): S3 1.004 and 1.003, S2 1.003 and 1.002, CL 0.997
+and 1.000.
+
+**The default changed** (e42e60d). `AOTSubset.product` is `kajo aot`'s
+default, so a generated app's module and the shells' `native=1` follow
+it. `scripts/native-sends.txt` is unchanged: no golden kernel's native
+sends moved under `lowered-subset` (`step1/golden-subset-1.txt`, rc 0, and
+`gates/native-golden.txt`): the candidate compiles no more methods of the
+kasm kernels (`arith`, `fib` and `storeheavy` lowered the same methods),
+and on the three Smalltalk kernels the methods it adds take no native
+send of the run.
+`native-cc`'s ceilings (3 529 637 and 3 529 812) are unchanged: the new
+text is under both (`gates/native-cc.txt`: `size lowered-subset: kernel
+image 3488300 text bytes, Sample image 3488444` and `ok: under the
+ceilings`). The lines that describe the rule: `kajo aot`'s help
+(`Sources/kajo/main.swift`), `AOTOptions.subset`'s comment, and a Built
+note in ADR 0015. The historical lines of `docs/modules/aot-product.md`
+and decision 37 describe the rule of their day and are not changed.
+
+### Step 2: the ceiling of the interpreter entering native code at a bound method (measured only)
+
+**The cheat** (`patches/cheat.py`, its diff `patches/cheat.diff`, on
+e42e60d, `patches/cheat.commit`; built in `builds/cheat`, a `git clone
+--local`, removed before the hand-back; never committed). In `invoke`
+(`Interpreter/Send.swift`), after the inline activation of a method with
+no primitive, a load of the worker's native table and a branch; with a
+module bound, `cheatActivated` (out of line) leaves the interpreter at the
+new frame's pc 0 for the driver, which enters the method's native code
+there (pc 0 is a resume point of every group, at depth 0; the driver's own
+`nativeResume` decides). It trusts that a complete frame at pc 0 with its
+registers saved is a valid hand-over. It skips: wrappers inside native
+code (`inNative`), a Process that steps (and the driver checks again),
+activations at the host frame (a Process's first), an activation that
+overflowed the stack, block activations (`activateClosure`), and
+activations from `markedSend` and a failed primitive, which call
+`activate` directly. A stop needs nothing of it (the driver enters at a
+safe point and takes the early answer's token there); a suspended Process
+is never activated; a method bound late is read through the same line
+the driver reads. Its counters by `KAJO_CHEAT_ENTER` (1 counts only, 2
+enters) on the native line.
+
+**What it changes** (`step2/counts.txt`; S3's modules):
+
+| row | interpreted activations of bound methods | of unbound | native entries | at a return | at a poll | at an activation | crossings into an unbound callee |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| ktests, S3 | 30 426 723 | 2 776 934 | 1 773 090 | 1 716 705 | 54 519 | - | 1 772 117 |
+| ktests, S3 with the cheat | 8 500 558 (all entered) | 1 911 872 | 15 549 216 | 7 046 859 | 5 | 8 500 558 | 15 547 423 |
+| dtests, S3 | 5 400 272 | 297 824 | 144 874 | 133 075 | 11 703 | - | 144 852 |
+| dtests, S3 with the cheat | 747 711 (all entered) | 137 474 | 1 203 414 | 455 622 | 4 | 747 711 | 1 203 337 |
+
+Every interpreted activation of a bound method the cheat sees is entered
+(none skipped for stepping or for no resume point); 574 and 5 at the host
+frame; 21.1 and 1.8 million in wrappers. Entering the bound methods moves
+the work native and multiplies the crossings into unbound callees by
+nine: what native code sends to is mostly unbound.
+
+**The times** (`step2/raw-1.txt`, 03:05:12 to 03:16:40, five rotated runs,
+arms I and C, C2 bf90da3's, S e42e60d's `kajo` with S3's modules, SX the
+cheat with S3's modules, IX the cheat with no module; `step2/table-1.md`
+over C, `table-1-SX-over-S.md`, `table-1-IX-over-I.md`). s = 0.0225, s_c
+= 0.010; ktests 0.010/0.010, dtests 0.0382/0.0209.
+
+| arm | over | ktests time | ktests net cycles | ktests instr | dtests time | dtests net cycles | dtests instr | kernels |
+|---|---|--:|--:|--:|--:|--:|--:|---|
+| S | C | 0.903 | 0.901 | 0.911 | 0.932 | 0.936 | 0.959 | `arith` 1.028 (COSTS by the letter, see above), `walk`, `floats`, `st-ivars` near |
+| SX | C | 0.882 | 0.877 | 1.008 | 0.774 | 0.780 | 1.027 | none costs, none near |
+| SX | S | 0.977 | 0.973 | 1.106 | 0.831 | 0.833 | 1.071 | `ivars` 1.034, `st-sends` 1.026 near (one run) |
+| IX | I | 1.014 | 1.012 | 1.039 | 1.024 | 1.018 | 1.042 | `arith` 1.029, `sends` 1.316, `storeheavy` 1.080, `floats` 1.035, `st-sends` 1.058 COST; `fib` 0.857, `ivars` 0.949, `st-ivars` 0.950 faster |
+
+The kernels under SX are their S times (no kernel's interpreter activates
+a bound method often enough). For the owner's question: the ceiling of
+entering native code at the activation of a bound method is 0.977 of the
+default on the kernel's tests and 0.831 on the development tests (0.882
+and 0.774 of the start), with the crossings up ninefold; and in the form
+measured it costs interpreted code 1.4 to 2.4 percent on the test rows
+and up to 32 percent on a kernel (`sends`), with 3.9 to 13 percent more
+instructions.
+
+**What the check adds to the interpreter** (`step2/disasm/`, the
+disassembly diff of e42e60d against the cheat, `builds/cheatbase` and
+`builds/cheat`; `step2/interpret-size.txt`): `compared=411 same=393
+differ=18 unpaired=1`. `interpret` 1403 instructions to 1541 (its stack
+frame 0xb80 to 0xc30 bytes, `sp`-relative accesses 349 to 380), the
+out-of-line `send` 191 to 205; every function that inlines `invoke`
+differs (`pollAndSend`, `specialSend`, `doesNotUnderstand`, `superSend`,
+`activationPrimitive`, `nativeSendSlow` and the rest). Inside `interpret`
+the check is one `ldr` of the worker's native table and one `cbz`, but
+the activations share one call site of `cheatActivated`, and the new
+frame's six registers are stored to the stack before it. A product form
+would pass them as scalars and keep the check out of `interpret`'s
+register allocation; that form was not built.
+
+Nothing of step 2 is committed but this text.
+
+### Step 3: the gates
+
+**The core tier** on e42e60d, the final code commit (03:03:34):
+`check/gates.log`, `check-tier done core failed=0 9085s`, 21 gates, every
+one `leftover=0` (8934 s before, `~/kajo-scratch/iphone-walk/part2/check/gates.log`).
+Against the previous tier: `swift-test-load` 554 s (569), `tsan-load` 2856
+s (2847), `native-golden` 179 (178), `native-kernel-test` 96 (97),
+`native-cc` 138 (138), `test-release` 212 (207), `soak` 312 (326),
+`linux` 972 of 3600 (988), `new-check` 296 (295), `seeded` 225 (45: the
+seeded build compiled the changed core files again; its tests took 40 s).
+The VM shard 586 tests (577; the nine new: two `MarkedHandlerTests`, one
+`StepTokenTests` and three `SubsetSpecialsTests` run, three by hand and
+skipped), the compiler shard 183, the tools 39; no sanitizer report in any
+shard; the Linux VM pieces 592 tests (583) plain and loaded. Every fuzzer
+`libFuzzer build: ok`. No THIN or PAST margin (`check/margins.md`). The
+matrices (`check/bar-mac.md`, `bar-iphone.md`, `shell-report.py --bar`
+over every raw row): no launch failed, no checksum not ok, no fallback; the
+oracle ring rows (`young=stw`) missed 3, 3 and 5 frames of 1200 on the Mac
+and 6, 6 and 1 on the iPhone; the hog rows with the budget off miss by
+design. The tier's A/B (`check/ab/table.md`, interpreted, bf90da3 against
+e42e60d): at 1 worker every kernel 0.988 to 1.012 with instructions 1.000;
+`arith`, `ivars` and `st-ivars` read 1.004, 0.997 and 1.001 (decision
+90's three near rows; not near here); at 8 workers `st-ivars` 1.100 at
+instructions 1.003 and `st-sends` 0.928, the second side's known spread.
+
+**By hand, all after the final code commit** (`gates/byhand.log`, from
+03:20:44; the commit is 03:03:34): `just arc-check` 03:21:46 (`names: 162
+of 162 found`, no retain or release, one jump table); `native-golden`
+03:24:45, `native-kernel-test` 03:26:21 (the kernel's tests with 1620 of
+3554 methods bound, 1207 generated), `native-cc` 03:28:38 (`size
+lowered-subset: kernel image 3488300 text bytes, Sample image 3488444`,
+under both ceilings); `env NATIVE_CONFIGS=lowered scripts/native-check.sh
+late` 03:30:20 rc 0; `just ios-check` 03:30:40 rc 0; `just apps` 03:33:05
+(0 errors, 0 warnings, both); `just new-check` 03:38:01 (`new-check: ok`;
+the generated app's module `generated=1207`); the Linux pieces `build
+golden kernel-test stop vm-tests` 03:48:08 (592 tests, 0 failed); the new
+and changed suites under ThreadSanitizer beside twelve busy loops 03:49:09
+(`MarkedHandlerTests`, `StepTokenTests`, `SubsetSpecialsTests`,
+`AOTProductTests`, `LoweringTests`, `DNUHandlerTests`,
+`PrimitiveMethodTests`: 42 tests passed, `loops_alive=12/12 reports=0`);
+the disassembly diff of bf90da3 against e42e60d 03:51:05
+(`gates/disasm/list.txt`): `functions compared=410 same=409 differ=1
+unpaired=1`. `interpret` is the same instruction for instruction; the one
+function that differs is `markedSend` (the hold and the hook, step 0), the
+unpaired one `markedHandlerHookAt` (the hook's out-of-line half). No
+offset any checked function reads moved. `just model-check`: no model
+changed (the tier ran it, 41 s).
+
+### Added, each with one quoted run
+
+- `markedHandlerHookKind` (5) and `markedHandlerHookAt`
+  (`Native/NativeState.swift`, `ObjectModel/Frames.swift`): the test hook in
+  `markedSend`; `MarkedHandlerTests` above.
+- `KAJO_MARKED_HANDLER_BROKEN=1`, `KAJO_STEP_TOKEN_BROKEN=1`,
+  `KAJO_SUBSET_SPECIALS_BROKEN=1`: the three broken variants by hand,
+  quoted above (`step0/marked-broken.txt`, `step0/step-broken-1.txt`,
+  `step1/subset-broken.txt`).
+- `--subset ...,special=<selector>|all,...,depth=<n>|all`,
+  `AOTSubset.specials`, `depth`, `parse`, `spelling`, `usage`, `product`,
+  `specialNames`; `Image.nativeSpecialSelectors`; the `specialSelectors:`
+  argument of `AOTLowering.object` and `units`. Quoted: `kajo aot` on the
+  kernel image with no option (`step1/default-check/gen.txt`):
+  `options=--float-path_--hot-special_--fuse-compare_--split-store-check_--cold-send-helper_--subset_callees,special==,special=at:,special=size
+  methods=1207`, text 3 488 300; with `--subset
+  callees,special=all,depth=all` 2203 methods, 5 462 088
+  (`step1/texts.txt`).
+
+### Deviations
+
+- The rule's N1 allows one second run; step 2's run read the default's
+  `arith` a third time, with another binary (e42e60d's) and the same
+  module, and the reading is said above rather than counted.
+- Step 2 is one run, not two: it is a measurement for the owner, not a
+  lever read for building.
+- The step test is a test of the rule (the helper's answer after the
+  step), not of an answer: no program was found whose answer the broken
+  variant changes.
+- `MarkedHandlerTests` reuses `DNUHandlerResult` for its line; it prints
+  `marked-handler:` in place of `dnu-handler:`.
+
+### Not done, not verified
+
+- Part 3 (the devices) is not part 2's.
+- The default's text on the development image (4 673 072) has no
+  ceiling to be read against; it is printed only.
+- A product form of step 2's check (registers as scalars, no merged call
+  site) was not built or measured.
+- Which part of the `kajo` binary makes `arith` read 3 percent slower at
+  equal instructions and an equal fastest launch was not found; the
+  disassembly diff of the hot path's objects shows `interpret` the same.
+
+### Found, not this module's
+
+- Entering native code at every activation of a bound method multiplies
+  the crossings into unbound callees by nine (1.77 to 15.5 million in the
+  kernel's tests): what native code then sends to is mostly unbound, so a
+  change of ADR 0015's rule 5 would want a wider subset beside it.
+- `seeded` took 225 s against 45 in the previous tier because the seeded
+  build compiles the changed core files again; the gate's own tests took
+  40 s.
+
+### Questions
+
+1. For the owner, with step 2's ceiling: should the interpreter enter
+   native code when it activates a bound method (a change of ADR 0015's
+   rule 5)? The ceiling: 0.977 of the new default on the kernel's tests and
+   0.831 on the development tests, with the crossings ninefold; the check
+   in the form measured costs interpreted code 1.4 to 2.4 percent on the
+   test rows. Recommended: not now; measure a product form of the check
+   first (registers as scalars, out of `interpret`'s shared call site), and
+   decide with the tier that compiles in the process, where the
+   development tests' row is the one that gains.
+2. Built as recommended: the closure with every special selector is an
+   option no default chooses (`--subset callees,special=all,depth=all`:
+   0.749 of C on the kernel's tests, 0.665 to 0.668 on the development
+   tests, +59.0 percent of text). Whether it becomes the default is the
+   owner's.
+3. The narrower form (`=` and `size`, +1.02 percent of text) also passes
+   the rule, with a smaller gain on the kernel's tests (0.914 to 0.917
+   against 0.906). Recommended: keep the three.
