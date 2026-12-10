@@ -1810,3 +1810,23 @@ is not met comes first once the part is done.
   `RandomPrograms.swift` reports the three shared tallies of the two
   late-binding tests and the two the shadowing parameters hid
   (`runs/step0a/rule-on-start.txt`; `scripts/tallyscan/`).
+
+### Step 0c: a panic anywhere inside `kajo_lower_memory`
+
+- The forcing test alone (`patches/step0c-test-only.diff`): a facts line
+  that does not parse, with a character across its 60th byte. On 5bdbdae
+  the refusal's own message sliced the line inside the character
+  (`lower/src/lib.rs`, `read_facts`'s `bad`), a panic outside the part
+  `catch_unwind` covered, and the test binary ended: "panic in a function
+  that cannot unwind", SIGABRT (`runs/step0c/start-test.txt`,
+  `start-test-cargo.log`). The same input reaches `kajo aot`'s object path,
+  which ended the process the same way.
+- The fix: `kajo_lower_memory`'s whole body (the region's lookup, the
+  facts' UTF-8 check, `lower_into`, the region's numbers) is inside one
+  `catch_unwind`; a panic there answers the cause `lowering` with its
+  message. The refusal's message cuts the line at a character's boundary.
+  Two tests: the line above is now the cause `facts` with "does not
+  parse"; the tests' seam `PANIC_FIRST` (a thread-local of the test build
+  only) panics at `lower_into`'s start, outside its own catch, and the
+  entry answers the cause `lowering` with the panic's text. 17 of 17
+  (`runs/step0c/head-test-2.txt`).

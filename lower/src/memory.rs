@@ -395,6 +395,8 @@ fn host_triple() -> &'static str {
 /// reason; the report is filled either way as far as the compile got.
 pub fn lower_into(region: &'static Region, facts: &str, flags: u64, report: &mut KajoMemoryReport) -> Result<Compiled, (u64, String)> {
     let t0 = Instant::now();
+    #[cfg(test)]
+    if PANIC_FIRST.with(|p| p.replace(false)) { panic!("the test seam's panic before the facts are read"); }
     {
         let mut st = lock(&region.st);
         st.compiles += 1;
@@ -508,13 +510,27 @@ pub unsafe extern "C" fn kajo_lower_memory(
     message_len: usize,
 ) -> *mut Compiled {
     let bytes: &[u8] = if facts.is_null() || len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(facts, len) } };
-    let region: &'static Region = if region.is_null() { Region::process() } else { unsafe { &*region } };
     let mut r = KajoMemoryReport::default();
-    let made = match std::str::from_utf8(bytes) {
-        Err(_) => Err((CAUSE_FACTS, "the facts are not UTF-8".to_string())),
-        Ok(text) => lower_into(region, text, flags, &mut r),
+    // Part 2b, step 0c: a panic anywhere inside is the cause `lowering`, not
+    // the process's end (a panic out of an `extern "C"` function aborts).
+    // `lower_into` catches its own lowering; this catches everything else.
+    let made = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let region: &'static Region = if region.is_null() { Region::process() } else { unsafe { &*region } };
+        let made = match std::str::from_utf8(bytes) {
+            Err(_) => Err((CAUSE_FACTS, "the facts are not UTF-8".to_string())),
+            Ok(text) => lower_into(region, text, flags, &mut r),
+        };
+        fill_region(region, &mut r);
+        made
+    })) {
+        Ok(made) => made,
+        Err(payload) => {
+            let why = payload.downcast_ref::<String>().cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "a panic with no message".into());
+            Err((CAUSE_LOWERING, format!("the lowering failed: {why}")))
+        }
     };
-    fill_region(region, &mut r);
     match made {
         Ok(c) => {
             unsafe { *report = r };
@@ -577,6 +593,13 @@ pub unsafe extern "C" fn kajo_lower_region_stats(region: *const Region, out: *mu
 }
 
 #[cfg(test)]
+thread_local! {
+    /// The tests' seam: the next `lower_into` on this thread panics before
+    /// it reads the facts (outside the part its own `catch_unwind` covers).
+    static PANIC_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -608,6 +631,46 @@ mod tests {
     fn small(bytes: usize, refuse: bool) -> &'static Region { Box::leak(Box::new(Region::new(bytes, refuse).unwrap())) }
 
     fn word(d: *const u8, at: usize) -> usize { unsafe { (d.add(at) as *const u64).read_unaligned() as usize } }
+
+    /// Part 2b, step 0c (docs/modules/native-tier-compile.md): a fault
+    /// anywhere inside the C entry is a cause, never the process's end. A
+    /// facts line that does not parse, whose text has a character across
+    /// its 60th byte, panicked in the refusal's own message (a slice of a
+    /// `str` inside a character), outside the part `catch_unwind` covered:
+    /// on 5bdbdae this test aborts the test binary ("panic in a function
+    /// that cannot unwind").
+    #[test]
+    fn a_line_cut_inside_a_character_is_a_refusal_not_the_process_end() {
+        let mut facts = empty_facts();
+        facts += &format!("lits {}\u{e9}x\n", "a".repeat(54));
+        let mut r = KajoMemoryReport::default();
+        let mut msg = [0u8; 256];
+        let h = unsafe {
+            kajo_lower_memory(facts.as_ptr(), facts.len(), 0, small(MIN_REGION_BYTES * 4, false), &mut r, msg.as_mut_ptr(), msg.len())
+        };
+        assert!(h.is_null());
+        assert_eq!(r.cause, CAUSE_FACTS, "the line's refusal");
+        let m = String::from_utf8_lossy(&msg);
+        assert!(m.contains("does not parse"), "{m}");
+    }
+
+    /// Part 2b, step 0c: a panic outside the lowering's own catch (the
+    /// tests' seam, before the facts are read) answers the cause `lowering`
+    /// and nothing is made; the process goes on.
+    #[test]
+    fn a_panic_anywhere_inside_the_entry_is_the_cause_lowering() {
+        PANIC_FIRST.with(|p| p.set(true));
+        let facts = empty_facts();
+        let mut r = KajoMemoryReport::default();
+        let mut msg = [0u8; 256];
+        let h = unsafe {
+            kajo_lower_memory(facts.as_ptr(), facts.len(), 0, small(MIN_REGION_BYTES * 4, false), &mut r, msg.as_mut_ptr(), msg.len())
+        };
+        assert!(h.is_null());
+        assert_eq!(r.cause, CAUSE_LOWERING);
+        let m = String::from_utf8_lossy(&msg);
+        assert!(m.contains("the test seam's panic"), "{m}");
+    }
 
     #[test]
     fn a_compile_answers_a_descriptor_and_writes_with_two_toggles() {

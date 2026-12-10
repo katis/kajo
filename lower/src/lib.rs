@@ -294,7 +294,10 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
     let mut cur: Option<Method> = None;
     for (at, line) in lines.enumerate() {
         let f: Vec<&str> = line.split(' ').collect();
-        let bad = || format!("the facts' line {} does not parse: {}", at + 2, &line[..line.len().min(60)]);
+        // At most 60 bytes of the line, cut at a character's boundary (a
+        // cut inside one panicked: part 2b, step 0c).
+        let cut = (0..=line.len().min(60)).rev().find(|&i| line.is_char_boundary(i)).unwrap_or(0);
+        let bad = || format!("the facts' line {} does not parse: {}", at + 2, &line[..cut]);
         let n = |i: usize| -> Result<i64, String> { f.get(i).and_then(|x| x.parse::<i64>().ok()).ok_or_else(bad) };
         let u = |i: usize| -> Result<u64, String> { f.get(i).and_then(|x| x.parse::<u64>().ok()).ok_or_else(bad) };
         match f[0] {
