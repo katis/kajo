@@ -135,7 +135,7 @@ public struct NativeBindReport: Sendable, Equatable {
     public var groupsUsed = 0
     public var bindNs: UInt64 = 0
     /// The native tier's core, part 2: requests made for late binding (each
-    /// a method whose hash a unit has, held by a pending root).
+    /// a method whose hash a unit has; part 2b: a slot of the weak list).
     public var requests = 0
     /// Set when the module was refused whole (nothing bound).
     public var refused: String? = nil
@@ -242,7 +242,8 @@ let nativeResumeCapacity = 1 << 22
 /// Answers the binding, or nil with the refusal in the report. With `late`
 /// (the native tier's core, part 2) nothing is bound here: unit 0's resume
 /// entries are written (it holds the trampoline), every method whose hash a
-/// unit has becomes a request held by a pending root of `vm`, and the
+/// unit has becomes a request, a slot of the requests' weak list (part 2b:
+/// no root), and the
 /// publisher binds them one group at a time while workers run
 /// (Native/NativeUnits.swift). Without it every unit is registered and
 /// every match bound now, its method a root, as AOT 1 did for one module.
@@ -334,6 +335,9 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     let bound = UnsafeMutablePointer<NativeBoundList>.allocate(capacity: 1)
     unsafe bound.initialize(to: NativeBoundList())
     var requests: [[NativeRequest]] = Array(repeating: [], count: units.count)
+    // Part 2b: the requests' weak list lives in the queue, made before them.
+    let queue = UnsafeMutablePointer<NativeRequestQueue>.allocate(capacity: 1)
+    unsafe queue.initialize(to: NativeRequestQueue())
     for m in methods {
         report.methods += 1
         guard let h = nativeMethodHash(om, m) else {
@@ -349,9 +353,10 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
             continue
         }
         if late {
-            let handle = unsafe registerPending(vm.unsafelyUnwrapped, m)
-            precondition(handle >= 0, "the pending-root table holds every request (VMConfig.pendingCapacity)")
-            requests[u].append(NativeRequest(handle: handle, unit: u, group: UInt(bitPattern: g)))
+            // Part 2b: a slot of the weak list, not a pending root (no thread
+            // but this one exists yet: no lock).
+            let slot = unsafe queue.pointee.list.take(m.raw)
+            requests[u].append(NativeRequest(slot: slot, unit: u, group: UInt(bitPattern: g)))
             report.requests += 1
             continue
         }
@@ -379,8 +384,6 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     let count = late ? workers : 0
     let words = UnsafeMutablePointer<UnsafeMutablePointer<VMWord<UInt64>>>.allocate(capacity: max(1, count))
     for i in 0..<count { unsafe words[i] = lined(VMWord<UInt64>(codeQuiescent)) }
-    let queue = UnsafeMutablePointer<NativeRequestQueue>.allocate(capacity: 1)
-    unsafe queue.initialize(to: NativeRequestQueue())
     unsafe om.gc.pointee.nativeTable = table
     report.bindNs = Clock.uptimeNs() &- t0
     let vt = unsafe makeNativeInterface(primitiveNoSave: vm.map { unsafe $0.pointee.config.nativeTestSwitches.primitiveHelperNoSave } ?? false)
@@ -411,8 +414,8 @@ func attachNative(_ w: WorkerPointer, _ b: UnsafeMutablePointer<NativeBinding>) 
 
 /// Release a binding: its roots, its tables, its interface table. The
 /// workers are gone or no longer run (the VM's end, a standalone
-/// interpreter's destroy). Requests and late-bound methods hold pending
-/// roots, which go with the VM's pending table.
+/// interpreter's destroy). Requests are slots of the weak list in the
+/// queue, which goes with the binding.
 func unbindNative(_ image: Image, _ b: NativeBinding) {
     let om = image.om
     for r in unsafe b.roots { om.removeRoot(r) }

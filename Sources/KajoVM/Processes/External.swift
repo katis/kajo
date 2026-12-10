@@ -309,10 +309,12 @@ func unregisterPending(_ vm: VMPointer, _ h: Int) {
 /// The native tier's core, part 2 (docs/modules/native-tier-core.md): a
 /// forwarding stop (`becomeForward`, which rewrites the root registry, the
 /// class table and the heap) rewrites the pending roots that name a
-/// forwarded object too, or a root would name a freed entry. Today only a
-/// late-binding request and a late-bound method hold a pending root on a
-/// method; the publisher then hashes the new method and drops the
-/// request. World stopped. Answers the roots rewritten.
+/// forwarded object too, or a root would name a freed entry. Part 2b of
+/// docs/modules/native-tier-compile.md: no pending root names a method any
+/// more; the requests' weak list does, and is rewritten here
+/// (`nativeForwardRequests`); the publisher then hashes the new method and
+/// publishes or drops the request. World stopped. Answers the roots and
+/// slots rewritten.
 @discardableResult
 func forwardPendingRoots(_ vm: VMPointer, from: [Oop], to: [Oop]) -> Int {
     var map: [UInt64: UInt64] = [:]
@@ -326,6 +328,10 @@ func forwardPendingRoots(_ vm: VMPointer, from: [Oop], to: [Oop]) -> Int {
         }
     }
     unsafe vm.pointee.pendingLock.unlock()
+    // Part 2b of docs/modules/native-tier-compile.md: the requests' weak
+    // list is a place that names an entry too (the model's
+    // `forwardRewritesRequest`).
+    n += unsafe nativeForwardRequests(vm, map)
     // What a stop inside a primitive does not see (docs/modules/
     // primitive-stops.md, item 2): a worker's held primitive method follows
     // the forward too (the worker is parked in this stop; it reads the word

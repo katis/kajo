@@ -422,6 +422,9 @@ enum Counter: Int, CaseIterable {
     case nativeUnboundForward, nativeUnboundDeath, nativeUnitsRetired, nativeRetiredWhileInNative
     case nativeRangesReused, nativeRangesReleased, nativeCodeEpochWaits, nativeCodeEpochWaitNs
     case nativeRequestsAtRunTime, nativeRequestsDeferred, nativeRequestsNoUnit, nativeRequestsAlreadyBound
+    /// Part 2b (docs/modules/native-tier-compile.md): requests the publisher
+    /// dropped because a death stop had cleared their slot.
+    case nativeRequestsDead
 }
 
 /// A snapshot of the counters.

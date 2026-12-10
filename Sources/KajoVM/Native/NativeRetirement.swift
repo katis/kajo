@@ -177,6 +177,20 @@ func nativeDeathPass(_ vm: VMPointer, dead: (UInt64) -> Bool) -> [UInt64] {
         }
         i -= 1
     }
+    // Part 2b (docs/modules/native-tier-compile.md; the model's
+    // `deathClearsRequest`): the requests' weak list too. A dead method's
+    // slot is cleared in the stop that finds it dead, before its entry can
+    // be swept and given out again; the publisher drops the request when it
+    // reads the slot. The broken variant `nativeDeathLeavesRequest` leaves
+    // the slot naming the dead method's entry.
+    if unsafe !vm.pointee.config.nativeTestSwitches.nativeDeathLeavesRequest {
+        unsafe b.pointee.requestLock.lock()
+        for k in unsafe 0..<b.pointee.queue.pointee.list.oops.count {
+            let o = unsafe b.pointee.queue.pointee.list.oops[k]
+            if o != 0 && dead(o) { unsafe b.pointee.queue.pointee.list.oops[k] = 0 }
+        }
+        unsafe b.pointee.requestLock.unlock()
+    }
     if unsafe !died.isEmpty && vm.pointee.config.verifyStops { unsafe verifyNoFrameOfDead(vm, b, Set(died)) }
     return died
 }
@@ -337,8 +351,8 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
 
 /// Part 3: the install primitive (97) put `method` in a class: with late
 /// binding, the method and the block methods of its literal frame whose
-/// content a unit has (by hash) become requests, each held by a pending
-/// root, queued for the publisher (`nativeRequestsAtRunTime`). One already
+/// content a unit has (by hash) become requests, each a slot of the weak
+/// list (part 2b: no root), queued for the publisher (`nativeRequestsAtRunTime`). One already
 /// bound is not asked again. In the install's stop, or anywhere inside the
 /// VM.
 func nativeRequestAtInstall(_ vm: VMPointer, _ method: Oop) {
@@ -363,9 +377,8 @@ func nativeRequestAtInstall(_ vm: VMPointer, _ method: Oop) {
             if let g = unsafe b.pointee.units[u].module.group(hash: h) { unsafe found = (u, g); break }
         }
         guard let (u, g) = unsafe found else { continue }
-        let handle = unsafe registerPending(vm, m)
-        guard handle >= 0 else { continue }
-        made.append(NativeRequest(handle: handle, unit: u, group: UInt(bitPattern: g), atRunTime: true))
+        let slot = unsafe takeRequestSlot(b, m.raw)
+        made.append(NativeRequest(slot: slot, unit: u, group: UInt(bitPattern: g), atRunTime: true))
     }
     guard !made.isEmpty else { return }
     unsafe b.pointee.requestLock.lock()

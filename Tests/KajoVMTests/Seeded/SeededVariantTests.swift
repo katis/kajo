@@ -29,6 +29,12 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // 1 and then unit 2, each in a stop of its own, and another asks for
     // the ranges; the verifier's check at the reuse is the check.
     case nativeReuseOneReading
+    // Part 2b of docs/modules/native-tier-compile.md: the weak request's
+    // rules. One thread publishes every request of the ring bound late
+    // while another replaces f1: and collects (its request's slot is
+    // cleared) or forwards f1: to f4: (its slot is rewritten); the
+    // publisher's check and the verifier at the next stop are the check.
+    case nativeDeathLeavesRequest, nativeRequestReadOutside, nativeForwardLeavesRequest
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -332,6 +338,31 @@ enum SeededVariant: String, CaseIterable, Sendable {
             let f = rt.nativeVerifierFailures
             r.numbers["failed"] = f > 0 ? 1 : 0
             seededStop(rt, verifyHeap: f == 0, &r)
+        case .nativeDeathLeavesRequest, .nativeRequestReadOutside, .nativeForwardLeavesRequest:
+            let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
+                c.nativeTestSwitches.nativeDeathLeavesRequest = broken && self == .nativeDeathLeavesRequest
+                c.nativeTestSwitches.nativeRequestReadOutside = broken && self == .nativeRequestReadOutside
+                c.nativeTestSwitches.nativeForwardLeavesRequest = broken && self == .nativeForwardLeavesRequest
+            }
+            let a = rt.method("f1:"), b = rt.method("f4:")
+            let publisher = toySpawn { rt.publishAll() }
+            let other = toySpawn {
+                if self == .nativeForwardLeavesRequest {
+                    _ = rt.vm.forwardMethods([a], to: [b])
+                } else {
+                    rt.vm.replaceMethods([a])
+                    rt.vm.collect()
+                }
+            }
+            publisher.join()
+            other.join()
+            rt.publishAll()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["dead"] = rt.counter(.nativeRequestsDead)
+            r.numbers["dropped"] = rt.counter(.nativeRequestsDropped)
+            seededStop(rt, verifyHeap: f == 0, &r)
         case .handshakeStackScan:
             // YoungCollectionTests.withoutTheHandshakeStackScanTheValueIsLost:
             // worker 2 (a helper thread) runs a Process that takes Y off
@@ -451,6 +482,12 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // worker 1 outside native code, then worker 1's entry into unit 2 and
     // unit 2's retirement before the publisher reads that unit's state.
     // RetirementTests forces that order with a hook between two units.
+    // Part 2b of docs/modules/native-tier-compile.md: the weak request's
+    // variants, hits of 200 (part2b/runs/seeded/search-*.txt):
+    // nativeDeathLeavesRequest 185 and nativeForwardLeavesRequest 196, each
+    // first at seed 1; nativeRequestReadOutside 19, first at seed 10.
+    .nativeDeathLeavesRequest: [1, 2, 3], .nativeForwardLeavesRequest: [1, 2, 3],
+    .nativeRequestReadOutside: [8, 9, 10],
 ]
 
 @Suite struct SeededVariantTests {

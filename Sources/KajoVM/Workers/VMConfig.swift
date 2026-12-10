@@ -372,6 +372,22 @@ struct NativeTierTestSwitches: Sendable {
     /// arm Hn of part 1: a primitive that stops or fails finds the frame's
     /// saved registers stale (by hand: part 1's kernel tests failed).
     var primitiveHelperNoSave = false
+    /// The native tier, compiling in the process, part 2b
+    /// (docs/modules/native-tier-compile.md): the publisher takes no request
+    /// made at run time (an install's): they wait in the queue for the VM's
+    /// life, as behind a compile thread seconds long. The forcing test of a
+    /// request that kept its method alive (`KnownFaultsTest>>
+    /// testARetiredSourceGoesWithItsMethod`, NativeRequestKernelTests).
+    var holdRunTimeRequests = false
+    /// Part 2b, the broken variants of the weak request (the model's
+    /// `deathClearsRequest`, `forwardRewritesRequest`, `readRequestInside`
+    /// off): the death pass leaves a dead method's slot; the forwarding stop
+    /// leaves a forwarded method's slot; the publisher uses the slot as it
+    /// read it before `enterVM`. Each fails the publisher's check that the
+    /// slot names a method (a native verifier failure).
+    var nativeDeathLeavesRequest = false
+    var nativeForwardLeavesRequest = false
+    var nativeRequestReadOutside = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

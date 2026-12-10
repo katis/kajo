@@ -335,11 +335,12 @@ func unitAfterLine(broken: Bool) throws -> UInt64 {
     rt.stop(verifyHeap: false)
 }
 
-/// A request's method held by its pending root survives a collection
-/// before its publication, and a late-bound method its class still holds
-/// stays bound across one (part 3: a bound method is no root; the bound
-/// list is a weak list, RetirementTests).
-@Test func requestsAreRootsAndReachableBoundMethodsStayBound() throws {
+/// A request's method its class holds survives a collection before its
+/// publication (part 2b: a request holds no root; its slot is weak), and a
+/// late-bound method its class still holds stays bound across one (part 3:
+/// a bound method is no root; the bound list is a weak list,
+/// RetirementTests).
+@Test func requestedAndBoundMethodsTheirClassHoldsStayBound() throws {
     let rt = try unitRuntime(late: true, thread: false, start: false)
     rt.vm.collect()
     rt.vm.publishNativeNext()

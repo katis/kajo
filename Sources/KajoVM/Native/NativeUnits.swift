@@ -12,8 +12,9 @@ import Synchronization
 // Publishing a group, by the publisher (the publisher thread, or a test
 // calling `VM.publishNativeNext`), for one request:
 //
-//   1. the request: a pending root on the method from the bind on, where its
-//      hash was read (`bindNative`);
+//   1. the request: a slot of the requests' weak list naming the method
+//      from the bind on, where its hash was read (`bindNative`; part 2b of
+//      docs/modules/native-tier-compile.md: no pending root);
 //   2. the unit's resume entries, written whole into its range, then the
 //      count of units registered (`NativeUnitsShared.live`, a releasing
 //      store); outside participation, as the model allows;
@@ -22,21 +23,23 @@ import Synchronization
 //      no rounds; it reads only method bodies, which are pinned for good);
 //   4. the method's content hash computed again and compared with the
 //      group's (every publication: no method epoch, part 1's position 8);
-//      a mismatch drops the request (its root released);
+//      a mismatch drops the request; part 2b: the method is the slot's,
+//      read here, inside participation, and a cleared slot (the method
+//      died) drops the request as dead (`nativeRequestsDead`);
 //   5. `line.group`, then `line.activate`, each a releasing store (the model:
 //      release is enough, and the order is a choice);
-//   6. the bound list gains the method and its pending root goes (part 3:
-//      a late-bound method is no root; the list is a weak list);
+//   6. the bound list gains the method and its slot is freed (part 3: a
+//      late-bound method is no root; the list is a weak list);
 //   7. `leaveVM`: its unlock of the safepoint mutex orders the line stores
 //      before every later stop's work (part 1, item 3); no fence is added.
 //
-// No lock (but the pending table's, for the request's oop and a dropped
-// request's release) and no stop in a publication: the run line's
+// No lock (but `requestLock`, briefly, for the request's slot) and no stop
+// in a publication: the run line's
 // `nativePublicationStops` counts the stops the publisher requested, 0.
 //
 // Part 3 (docs/modules/native-tier-core.md "Part 3 as built";
 // Native/NativeRetirement.swift): a late-bound method is no root once it is
-// published (its pending root goes at step 6); a unit counts its live
+// published (part 2b: and before, its request holds it weakly); a unit counts its live
 // groups (`NativeUnitLife.groups`: raised at step 6 inside participation,
 // lowered in the stop that unbinds a group, by a forward or by death); a
 // unit whose count falls to 0 in a stop retires in that stop; and the
@@ -118,9 +121,9 @@ struct NativeUnitLife: ~Copyable {
 }
 
 /// One method of the bound list: the oop whose line was written (a bind at
-/// start: the method, a registry root; late: the method the request's
-/// pending root named at the publication), its group, the pending root that
-/// holds it (-1: a registry root), and whether the verifier has hashed it.
+/// start: the method, a registry root; late: the method the request's slot
+/// named at the publication), its group, a handle no longer used (-1), and
+/// whether the verifier has hashed it.
 struct NativeBound {
     var oop: UInt64
     let group: UInt
@@ -160,12 +163,14 @@ struct NativeBoundList {
     }
 }
 
-/// A request: a method held by the pending root `handle` (its oop is the
-/// root's value, which a forwarding stop rewrites), its unit and group.
-/// Part 3: `atRunTime` for a request an install made; its unit is the
-/// range's generation 0, and the publisher chooses the generation.
+/// A request: a method named by `slot` of the requests' weak list
+/// (`NativeRequestList`; part 2b of docs/modules/native-tier-compile.md:
+/// no root holds it, a death stop clears the slot, a forwarding stop
+/// rewrites it), its unit and group. Part 3: `atRunTime` for a request an
+/// install made; its unit is the range's generation 0, and the publisher
+/// chooses the generation.
 struct NativeRequest {
-    let handle: Int
+    let slot: Int
     let unit: Int
     let group: UInt
     var atRunTime = false
@@ -190,13 +195,47 @@ struct NativeReuse {
     let workerAtReuse: Int
 }
 
+/// Part 2b (docs/modules/native-tier-compile.md; the model's
+/// `weakRequest`): the requests' methods, a weak list. A slot holds a
+/// method's oop from its request until the request ends (published,
+/// dropped, or no unit takes it), 0 once a death stop cleared it. No root
+/// holds the method: a method that dies before its turn is never bound.
+/// Who reads and writes it, each under `requestLock`: the bind (before any
+/// worker runs) and an install (`nativeRequestAtInstall`, in its stop or
+/// inside the VM) take a slot; the publisher reads it only inside its
+/// participation (`publishNext`, after `enterVM`) and frees it with the
+/// request; the death pass clears a dead method's slot and the forwarding
+/// stop rewrites a forwarded method's (`nativeForwardRequests`), both with
+/// the world stopped; the verifier at a stop reads every slot.
+struct NativeRequestList {
+    var oops: [UInt64] = []
+    var free: [Int] = []
+    /// Slots in use (cleared ones among them).
+    var live = 0
+
+    mutating func take(_ m: UInt64) -> Int {
+        live += 1
+        if let s = free.popLast() { oops[s] = m; return s }
+        oops.append(m)
+        return oops.count - 1
+    }
+
+    mutating func release(_ s: Int) {
+        oops[s] = 0
+        free.append(s)
+        live -= 1
+    }
+}
+
 /// Part 3: what the publisher and the stops share under `requestLock`: the
 /// requests made at run time, the reuses the verifier has not read, and
-/// whether a retirement or the shutdown wants the publisher awake.
+/// whether a retirement or the shutdown wants the publisher awake. Part 2b:
+/// the requests' weak list.
 struct NativeRequestQueue {
     var items: [NativeRequest] = []
     var reuses: [NativeReuse] = []
     var wake = false
+    var list = NativeRequestList()
 }
 
 /// Part 3: the publisher thread's own state (only the publishing thread
@@ -234,7 +273,9 @@ enum NativeRequestOrder: Sendable {
 
 /// Where a test's hook is called, with the request's method (raw oop).
 enum NativePublishPoint: Int32 {
-    /// Before the publisher becomes a participant.
+    /// Before the publisher becomes a participant. Part 2b: the value is the
+    /// request's slot as read under `requestLock` for the test to compare
+    /// (0 when a death cleared it); the publisher never uses it.
     case requested = 0
     /// After the hash comparison matched, before the line stores (inside
     /// participation unless `publishOutsideParticipation`).
@@ -319,18 +360,61 @@ private func othersInside(_ vm: VMPointer, publisherInside: Bool) -> Int {
     return n - (publisherInside ? 1 : 0)
 }
 
-/// The value of pending root `h` (the request's method, as a forwarding
-/// stop left it).
-private func pendingValue(_ vm: VMPointer, _ h: Int) -> UInt64 {
-    unsafe vm.pointee.pendingLock.lock()
-    let v = unsafe vm.pointee.pendingSlots[h]
-    unsafe vm.pointee.pendingLock.unlock()
-    return v
+/// Part 2b: a slot of the requests' weak list for method `m`.
+func takeRequestSlot(_ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64) -> Int {
+    unsafe b.pointee.requestLock.lock()
+    defer { unsafe b.pointee.requestLock.unlock() }
+    return unsafe b.pointee.queue.pointee.list.take(m)
+}
+
+/// Part 2b: what slot `s` names now (0: cleared by a death). The publisher
+/// calls it only inside its participation, so no stop falls between the
+/// read and the publication (the model's `readRequestInside`).
+func requestMethod(_ b: UnsafeMutablePointer<NativeBinding>, _ s: Int) -> UInt64 {
+    unsafe b.pointee.requestLock.lock()
+    defer { unsafe b.pointee.requestLock.unlock() }
+    return unsafe b.pointee.queue.pointee.list.oops[s]
+}
+
+/// Part 2b: the request ended; its slot is free.
+func releaseRequestSlot(_ b: UnsafeMutablePointer<NativeBinding>, _ s: Int) {
+    unsafe b.pointee.requestLock.lock()
+    unsafe b.pointee.queue.pointee.list.release(s)
+    unsafe b.pointee.requestLock.unlock()
+}
+
+/// Part 2b: the forwarding stop rewrites every slot that names a method of
+/// `map`'s to the method it is forwarded to, as `forwardPendingRoots`
+/// rewrites a pending root (the publisher's comparison then decides: the
+/// new method's content is the group's, or the request is dropped). The
+/// broken variant `nativeForwardLeavesRequest` leaves them. World stopped.
+/// Answers the slots rewritten.
+@discardableResult
+func nativeForwardRequests(_ vm: VMPointer, _ map: [UInt64: UInt64]) -> Int {
+    guard let b = unsafe vm.pointee.native, unsafe !vm.pointee.config.nativeTestSwitches.nativeForwardLeavesRequest else { return 0 }
+    var n = 0
+    unsafe b.pointee.requestLock.lock()
+    for i in unsafe 0..<b.pointee.queue.pointee.list.oops.count {
+        if let t = unsafe map[b.pointee.queue.pointee.list.oops[i]] {
+            unsafe b.pointee.queue.pointee.list.oops[i] = t
+            n += 1
+        }
+    }
+    unsafe b.pointee.requestLock.unlock()
+    return n
+}
+
+/// Part 2b: whether `m` names a CompiledMethod's entry (not free, a method's
+/// header): the publisher's check of what a slot gave it, and the
+/// verifier's of every slot.
+func requestNamesAMethod(_ om: ObjectMemory, _ m: UInt64) -> Bool {
+    let s = om.stateWord(m)
+    return !EntryState.isFree(s) && om.headerWord(m) != 0 && Header(raw: om.headerWord(m)).classIndex == WellKnown.method
 }
 
 /// Part 3: the next request: a run-time request a reuse made ready again,
 /// the bind's next, or the next made at run time.
-private func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) -> NativeRequest? {
+private func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>, hold: Bool = false) -> NativeRequest? {
     let own = unsafe ps.pointee.own
     if unsafe !own.pointee.ready.isEmpty { return unsafe own.pointee.ready.removeFirst() }
     if unsafe own.pointee.next < ps.pointee.requests.count {
@@ -338,6 +422,8 @@ private func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeM
         unsafe own.pointee.next += 1
         return rq
     }
+    // Part 2b's forcing seam (`holdRunTimeRequests`): run-time requests wait.
+    if hold { return nil }
     unsafe b.pointee.requestLock.lock()
     defer { unsafe b.pointee.requestLock.unlock() }
     guard unsafe !b.pointee.queue.pointee.items.isEmpty else { return nil }
@@ -397,7 +483,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
     let hook = unsafe ps.pointee.hook
     func at(_ p: NativePublishPoint, _ m: UInt64) { if let f = unsafe hook.at { unsafe f(hook.context, p.rawValue, m) } }
     while true {
-        guard let rq = unsafe takeRequest(b, ps) else { return .none }
+        guard let rq = unsafe takeRequest(b, ps, hold: vm.pointee.config.nativeTestSwitches.holdRunTimeRequests) else { return .none }
         let target = unsafe resolve(vm, b, ps, rq)
         let unit: Int, group: UInt
         switch target {
@@ -408,14 +494,18 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
             unsafe vm.count(.nativeRequestsDeferred)
             continue
         case .nowhere:
-            unsafe unregisterPending(vm, rq.handle)
+            unsafe releaseRequestSlot(b, rq.slot)
             unsafe vm.count(.nativeRequestsNoUnit)
             return .dropped
         case .unit(let u, let g):
             unit = u
             group = g
         }
-        at(.requested, unsafe pendingValue(vm, rq.handle))
+        // Part 2b: the slot's value for the test's hook, read under the lock;
+        // the publisher reads it again inside participation and uses that.
+        // The broken variant `nativeRequestReadOutside` uses this reading.
+        let early = unsafe requestMethod(b, rq.slot)
+        at(.requested, early)
         let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
         let inside = !sw.publishOutsideParticipation
         if inside { unsafe enterVM(vm, pw) }
@@ -431,12 +521,31 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
             continue
         }
         let running = unsafe othersInside(vm, publisherInside: inside) > 0
-        let m = unsafe pendingValue(vm, rq.handle)
+        // Part 2b: the request's method, read inside participation. A slot a
+        // death cleared is a dead request: dropped and counted. One that
+        // names no method's entry is the fault the model's rules keep out (a
+        // death that left the slot, a forward that did not rewrite it, a
+        // reading from before the participation): a verifier failure, and
+        // the request is dropped without reading the entry further.
+        let m = unsafe vm.pointee.config.nativeTestSwitches.nativeRequestReadOutside ? early : requestMethod(b, rq.slot)
+        if m == 0 {
+            if inside { unsafe leaveVM(vm, pw) }
+            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe vm.count(.nativeRequestsDead)
+            return .dropped
+        }
+        if unsafe !requestNamesAMethod(vm.pointee.om, m) {
+            unsafe nativeVerifierFailed(vm, b, "the publisher's request names entry \(m), which holds no method (a freed entry read)")
+            if inside { unsafe leaveVM(vm, pw) }
+            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe vm.count(.nativeRequestsDropped)
+            return .dropped
+        }
         // Part 3: a method asked for twice (installed twice) is bound once
         // (a recheck too: the broken variant without one skips it).
         if unsafe !sw.publishWithoutRecheck && nativeGroup(b.pointee.table, m) != nil {
             if inside { unsafe leaveVM(vm, pw) }
-            unsafe unregisterPending(vm, rq.handle)
+            unsafe releaseRequestSlot(b, rq.slot)
             unsafe vm.count(.nativeRequestsAlreadyBound)
             return .dropped
         }
@@ -447,7 +556,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
             let want = unsafe (g.load(fromByteOffset: GroupOffset.h0, as: UInt64.self), g.load(fromByteOffset: GroupOffset.h1, as: UInt64.self))
             if h == nil || h! != want {
                 if inside { unsafe leaveVM(vm, pw) }
-                unsafe unregisterPending(vm, rq.handle)
+                unsafe releaseRequestSlot(b, rq.slot)
                 unsafe vm.count(.nativeRequestsDropped)
                 return .dropped
             }
@@ -461,7 +570,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
         // root, and dies in an old-space cycle like any other object).
         unsafe b.pointee.lives[unit].groups.wrappingAdd(1, ordering: .relaxed)
         unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
-        unsafe unregisterPending(vm, rq.handle)
+        unsafe releaseRequestSlot(b, rq.slot)
         unsafe vm.count(.nativeGroupsPublished)
         if running { unsafe vm.count(.nativePublishedWhileRunning) }
         if inside { unsafe leaveVM(vm, pw) }
@@ -632,7 +741,13 @@ func verifyNativeAtStop(_ vm: VMPointer) {
     unsafe b.pointee.requestLock.lock()
     let reuses = unsafe b.pointee.queue.pointee.reuses
     unsafe b.pointee.queue.pointee.reuses.removeAll()
+    // Part 2b: every slot of the requests' weak list in use names a
+    // method's entry or is cleared (a death clears, a forward rewrites).
+    let slots = unsafe b.pointee.queue.pointee.list.oops
     unsafe b.pointee.requestLock.unlock()
+    for (k, o) in slots.enumerated() where o != 0 && !requestNamesAMethod(om, o) {
+        problems.append("request slot \(k) names entry \(o), which holds no method")
+    }
     // What the reuse checks can see. The first compares the reading the
     // publisher decided by with the retirement's E: it finds a decision
     // made against the words (the switches `nativeReuseWithoutCodeEpoch`,

@@ -132,6 +132,11 @@ public enum Headless {
         /// `now`, `strict` or `percent` (`--delay-timer`, the shells'
         /// `delaytimer=`), the name of a `DelayTimerForm`.
         public var delayTimer = "now"
+        /// The native tier, compiling in the process, part 2b: the native
+        /// tier's test switches, for the tests that run an image through
+        /// `test` (the forcing test of a request held in the queue). No
+        /// option of `kajo` sets them.
+        var nativeSwitches = NativeTierTestSwitches()
 
         public init() {}
     }
@@ -348,6 +353,7 @@ public enum Headless {
         vc.nativeBindLate = options.bindLate
         vc.nativePublishIntervalUs = options.bindLateUs
         vc.nativeCodeOwner = options.nativeCode
+        if options.native != nil { vc.nativeTestSwitches = options.nativeSwitches }
         if options.bindLate && options.native == nil { return .failure(.unsupported("--bind-late: needs --native")) }
         guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
         vc.delayTimer = form
@@ -559,6 +565,7 @@ extension Headless {
                 ("nativeEpochLeaves", "\(vm.nativeEpochLeaves)"),
                 ("nativeRequestsAtRunTime", "\(v[.nativeRequestsAtRunTime])"), ("nativeRequestsDeferred", "\(v[.nativeRequestsDeferred])"),
                 ("nativeRequestsNoUnit", "\(v[.nativeRequestsNoUnit])"), ("nativeRequestsAlreadyBound", "\(v[.nativeRequestsAlreadyBound])"),
+                ("nativeRequestsDead", "\(v[.nativeRequestsDead])"),
                 ("nativeRetiredUnitList", retired.isEmpty ? "-" : retired.map(String.init).joined(separator: ","))]
         return out
     }

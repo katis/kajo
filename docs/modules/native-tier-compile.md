@@ -1851,3 +1851,89 @@ is not met comes first once the part is done.
 - `scripts/check-tier-test.sh`: 237 checks; the same two leftover checks
   fail as on any commit (`sample` waits), no other
   (`runs/step0b/check-tier-test-1.txt`).
+
+### Step 1: the model (87652cd)
+
+`docs/models/native-tier.md`, "Part 2b of the compiling module". A request
+is an entry of a weak list (`weakRequest`, the default; off is the old
+form, a pending root, kept as the control). Three rules, each off in a test
+that finds its claim: `deathClearsRequest` (claim 4), `forwardRewritesRequest`
+(claim 4, where the brief expected claim 3: the entry left names the
+forwarded method's own entry, which the forward freed, so the publisher's
+read is of a freed entry), `readRequestInside` (claim 4 in `publishAndDie`
+and `publishAndForward`). The forwarded method's own entry is modelled now,
+which takes `publishAndForward` from 508 116 to 998 635 states in both
+forms. A forward reaches the same states with a weak request as with a
+root; a death does not (323 182 against 109 012). Nothing more than the
+clear, the rewrite and the read inside is needed: no epoch, no second
+comparison. `just model-check`: five suites, 74 tests, rc 0 in 60 s
+(`runs/model/model-check-1.txt`; the model's own run `runs/model/run-1.txt`,
+16 tests).
+
+### Step 2: a request holds its method weakly
+
+Who reads and writes the requests' weak list (`NativeRequestList`, in the
+queue beside `items` and `reuses`, every access under `requestLock`):
+
+| Reader or writer | What | Where it runs |
+|---|---|---|
+| `bindNative` | takes a slot for each of the bind's requests | before any worker runs (no lock needed, none other exists) |
+| `nativeRequestAtInstall` | takes a slot for each request of an install | the install's stop, or a worker inside the VM |
+| `publishNext` | reads the slot after `enterVM` (`requestMethod`); frees it when the request ends (published, dropped, dead, no unit) | inside participation for the read; the frees after `leaveVM` |
+| `publishNext`, for the hook's point `requested` | reads the slot before `enterVM` and hands the value to the test; the publisher never uses it (the broken variant `nativeRequestReadOutside` does) | outside participation |
+| `nativeDeathPass` | clears every slot whose method is dead | the stop that decides death (the final mark's, the stop-the-world collector's) |
+| `nativeForwardRequests` (called by `forwardPendingRoots`) | rewrites every slot that names a forwarded method | the forwarding stop (the redefine primitive's and the seam `VM.forwardMethods`) |
+| `verifyNativeAtStop` | every slot in use names a CompiledMethod's entry or is cleared | a stop, with the stop verifiers on |
+
+- What a forward does to a queued request (the brief's question, built as
+  recommended): the slot follows the forward to the new method, as the
+  pending root did; at its turn the publisher compares the new method's
+  hash with the group's and publishes when the content is the same, else
+  drops it (`aForwardedMethodsRequestFollowsTheForward`: f1: forwarded to
+  f4:, dropped by the comparison).
+- The bind's requests are slots too (recommended: one kind of request): a
+  method that dies before its turn is never bound. The hook test's request
+  is one of the bind's.
+- A cleared slot is a dead request: dropped and counted (`nativeRequestsDead`,
+  a new counter at the end of `Counter` and on the run line). A slot that
+  names an entry with no method is the publisher's own check (a native
+  verifier failure, "the publisher's request names entry N, which holds no
+  method"), and the request is dropped.
+- A method bound at start is a root, as before.
+- The forcing test of the brief (`Tests/KajoCompilerTests/NativeRequestKernelTests.swift`):
+  the kernel's `KnownFaultsTest>>testARetiredSourceGoesWithItsMethod` with
+  the kernel image in three units of every method (`kajo aot --units 3
+  --no-subset`) bound late and the requests made at run time held in the
+  queue (the seam `holdRunTimeRequests`, a test switch). With the seam alone
+  (`patches/step2-seam-only.diff`) on aa88bde, whose VM is 5bdbdae's: 3 of 3
+  rounds failed, "Expected 1 but was 2" (`runs/step2/start-seam-1.txt`). On
+  the head 3 of 3 passed (`runs/step2/head-1.txt`).
+- The hook test (`aRequestWhoseMethodDiesBeforeItsTurnIsDroppedAsDead`,
+  `Tests/KajoVMTests/Native/WeakRequestTests.swift`): at the point
+  `requested` for f1: the test replaces it and collects; the publisher
+  finds the slot cleared: `weak-request death fired=true requests=65
+  published=65 dead=1 dropped=0 atRunTime=1 failures=0` (the copy's
+  request at its install takes f1:'s place among the published).
+- The random programs that replace methods: their line gains `dead=`; over
+  the eight configurations 78 to 778 dead requests a configuration
+  (`runs/step2/random-late-1.txt`).
+- The broken variants (test switches with their rows in `SwitchTableTests`),
+  each failing the publisher's check, and the stop verifier's where a stop
+  follows: `nativeDeathLeavesRequest` (failures 2: "request slot 48 names
+  entry 6768, which holds no method", "the publisher's request names entry
+  6768, which holds no method"), `nativeRequestReadOutside` (failures 1, the
+  publisher's), `nativeForwardLeavesRequest` (failures 2, both)
+  (`runs/step2/head-1.txt`).
+- Seeded: the three variants are scenarios of `SeededVariant` (one thread
+  publishes, another replaces f1: and collects or forwards it), each found
+  in the gate's budget of 200 with the walk at 0.9: `nativeDeathLeavesRequest`
+  185 hits, first at seed 1; `nativeForwardLeavesRequest` 196, first at 1;
+  `nativeRequestReadOutside` 19, first at 10; each unbroken 200 of 200 pass
+  (`runs/seeded/search-*.txt`). Gate seeds 1 to 3, 1 to 3 and 8 to 10.
+- Found on the way: `randomProgramsAgreeWithTheirModelBoundLate(perturbed)`
+  asserted `cross > 0`, and run alone it reads 0 in 2 of 3 runs on 5bdbdae
+  and 3 of 4 on 87652cd and on the head (`thin/`, the clause written
+  first): the replacing test's crossings, in the shared tally, had filled
+  it. Step 0a's separation exposed it; the assertion leaves `perturbed` out
+  (crossings are asserted in the seven other configurations and in
+  LateBindingTests). In this commit, not in step 0a's.
