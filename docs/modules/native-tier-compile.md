@@ -1937,3 +1937,62 @@ queue beside `items` and `reuses`, every access under `requestLock`):
   it. Step 0a's separation exposed it; the assertion leaves `perturbed` out
   (crossings are asserted in the seven other configurations and in
   LateBindingTests). In this commit, not in step 0a's.
+
+### Step 3: the native verifier after events
+
+- One counter of the binding, `NativeBinding.verifyEvents` (an
+  `Atomic<UInt64>` of its own, relaxed; a row in `CoreWordRuleTests`),
+  bumped by `nativeVerifyEvent` at: a publication (`publishNext`, inside
+  participation, after the line stores), an unbind (`unbindBound`: a
+  forward, a death, the test's seam; a retirement is inside it), a death
+  the broken variant `nativeDeathKeepsLine` kept bound, a death that
+  cleared a request's slot, a forward that rewrote one
+  (`nativeForwardRequests`), and a range's reuse or release
+  (`serviceRetired`, inside participation). `verifyNativeAtStop` keeps its
+  name and its one call site in `stopWorld` (so `stopWorld` is unchanged);
+  it compares the count with the value at its last run (`NativeBoundList.verifiedAt`,
+  written only in stops) and runs the checks (`verifyNativeNow`) only when
+  it moved. Its time is a new counter, `nativeVerifyNs`, on the run line as
+  `nativeVerifyMs`. The test switch `nativeVerifyEveryStop` runs them at
+  every stop, as before; no option of the product does (the brief's
+  question, built as recommended).
+- What is lost: a native marker set by a send between two events is
+  checked at the next event's stop, not at the stops between; and a death
+  that leaves a request's slot without clearing it (the broken variant
+  `nativeDeathLeavesRequest`) is no event, so the stop's slot check does not
+  run for it: the publisher's own check still fails it (failures 1 where
+  step 2 read 2, `runs/step3/vm-suite-1.txt`).
+- The tests whose failing check is the native verifier, with the event
+  before their check, all still failing as before under step 3 (the whole VM
+  target, 606 tests passed in 1070 s, `runs/step3/vm-suite-1.txt`; the
+  seeded gate, `gates/seeded-1.txt`):
+
+  | Test (broken variant) | The event before the check |
+  |---|---|
+  | `withoutTheComparisonTheVerifierSeesAnotherMethodsCode` (`publishWithoutRecheck`) | a publication |
+  | `outsideParticipationAForwardFreesTheMethodUnderThePublisher` (`publishOutsideParticipation`) | a publication |
+  | `withTheEntriesAfterTheLineAStopSeesAGroupOfNoUnit` (`publishLineBeforeUnit`) | a publication (the stop at `lined` follows it) |
+  | `keptBoundAfterItsDeathItsLineNamesAFreedEntry` (`nativeDeathKeepsLine`) | a death, kept bound |
+  | `deathDecidedBeforeTheBoundUnbindsALiveMethod` (`nativeDeathBeforeBound`) | none: its check is in the final mark's own pass |
+  | `withoutTheCodeEpochARangeIsGivenOutUnderAWorkerInside`, `onModule6sEpochARangeIsGivenOutUnderAWorkerParkedTwiceInOneWrapper` | a reuse |
+  | `readOnceForThePassTheSecondUnitsRangeIsGivenOutUnderAWorkerInside` (`nativeReuseOneReading`) | a reuse |
+  | `withTheSlotLeftByTheForwardThePublisherReadsAFreedEntry` (`nativeForwardLeavesRequest`) | the publisher's own check, then a publication |
+  | `withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry` (two variants) | the publisher's own check |
+  | the seeded variants of the same switches | as their tests |
+
+- The new tests (`Tests/KajoVMTests/Native/VerifierPlaceTests.swift`):
+  `verifier-place everyStop=false runs=[1, 1, 2, 2]` (after the
+  publications' stop, two stops with no event, the unbind's stop, one
+  more) and `everyStop=true runs=[1, 3, 4, 5]`.
+- Before and after (`scripts/verify-place.sh`, `runs/step3/verify-place.txt`,
+  17:03 to 17:03; the kernel's 267 tests that do not sleep, one module of
+  every method bound late at 1010 µs, `--verify-level stops`, three launches
+  an arm interleaved; beside: `mediaanalysisd`, lghub, Claude at the start,
+  `corespotlightd` at 187 percent at the end): 5bdbdae's `kajo` (the
+  verifier at every stop) 7587 runs, wall 6.13 to 6.35 s; the head's 1090 to
+  1105 runs, 202 to 206 ms of verifier, wall 5.14 to 5.42 s. Part 1's
+  prototype read 7587 and 1139 to 1154 runs, 1.27 s and 0.21 s. The start's
+  run also published 3599 groups where the head's published 3104 to 3126:
+  the head's run is shorter by the verifier's second, and the publisher
+  (one group every 1.01 ms asked, about 1.67 ms given, decision 96) had not
+  finished when its tests did.

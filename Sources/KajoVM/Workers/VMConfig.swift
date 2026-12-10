@@ -388,6 +388,11 @@ struct NativeTierTestSwitches: Sendable {
     var nativeDeathLeavesRequest = false
     var nativeForwardLeavesRequest = false
     var nativeRequestReadOutside = false
+    /// Part 2b, step 3: the native verifier at every stop, as before the
+    /// part (the stop verifiers on); without it, only at the stops that
+    /// follow an event it checks. A test switch: the product has no such
+    /// option.
+    var nativeVerifyEveryStop = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

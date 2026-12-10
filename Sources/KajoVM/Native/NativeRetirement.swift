@@ -137,6 +137,7 @@ func unbindBound(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ i:
     unsafe atomicWord(line).pointee.store(0, ordering: .relaxed)
     unsafe atomicWord(line + 8).pointee.store(0, ordering: .relaxed)
     unsafe b.pointee.bound.pointee.remove(at: i)
+    unsafe nativeVerifyEvent(b)
     if cause == .forward { unsafe vm.count(.nativeUnboundForward) } else if cause == .death { unsafe vm.count(.nativeUnboundDeath) }
     var u = -1
     for k in unsafe 0..<b.pointee.unitCount where unsafe b.pointee.units[k].holds(e.group) { u = k; break }
@@ -183,14 +184,18 @@ func nativeDeathPass(_ vm: VMPointer, dead: (UInt64) -> Bool) -> [UInt64] {
     // be swept and given out again; the publisher drops the request when it
     // reads the slot. The broken variant `nativeDeathLeavesRequest` leaves
     // the slot naming the dead method's entry.
+    var cleared = 0
     if unsafe !vm.pointee.config.nativeTestSwitches.nativeDeathLeavesRequest {
         unsafe b.pointee.requestLock.lock()
         for k in unsafe 0..<b.pointee.queue.pointee.list.oops.count {
             let o = unsafe b.pointee.queue.pointee.list.oops[k]
-            if o != 0 && dead(o) { unsafe b.pointee.queue.pointee.list.oops[k] = 0 }
+            if o != 0 && dead(o) { unsafe b.pointee.queue.pointee.list.oops[k] = 0; cleared += 1 }
         }
         unsafe b.pointee.requestLock.unlock()
     }
+    // Part 2b, step 3: a death (unbound, or kept by the broken variant) or
+    // a cleared slot is an event the verifier checks.
+    if !died.isEmpty || cleared > 0 { unsafe nativeVerifyEvent(b) }
     if unsafe !died.isEmpty && vm.pointee.config.verifyStops { unsafe verifyNoFrameOfDead(vm, b, Set(died)) }
     return died
 }
@@ -331,6 +336,7 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
             unsafe vm.count(.nativeRangesReleased)
         }
         unsafe b.pointee.lives[u].state.store(NativeUnitState.released, ordering: .releasing)
+        unsafe nativeVerifyEvent(b)
         unsafe leaveVM(vm, pw)
         if let waiting = unsafe own.pointee.deferred.removeValue(forKey: range) { unsafe own.pointee.ready += waiting }
     }

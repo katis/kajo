@@ -144,6 +144,9 @@ struct NativeBoundList {
     var died: [UInt64] = []
     /// The native verifier's last messages (`nativeVerifierFailed`).
     var messages: [String] = []
+    /// Part 2b, step 3: the event count (`NativeBinding.verifyEvents`) at
+    /// the verifier's last run; written by the verifier, in a stop.
+    var verifiedAt: UInt64 = 0
 
     mutating func append(_ b: NativeBound) {
         index[b.oop] = entries.count
@@ -401,6 +404,7 @@ func nativeForwardRequests(_ vm: VMPointer, _ map: [UInt64: UInt64]) -> Int {
         }
     }
     unsafe b.pointee.requestLock.unlock()
+    if n > 0 { unsafe nativeVerifyEvent(b) }
     return n
 }
 
@@ -570,6 +574,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
         // root, and dies in an old-space cycle like any other object).
         unsafe b.pointee.lives[unit].groups.wrappingAdd(1, ordering: .relaxed)
         unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
+        unsafe nativeVerifyEvent(b)
         unsafe releaseRequestSlot(b, rq.slot)
         unsafe vm.count(.nativeGroupsPublished)
         if running { unsafe vm.count(.nativePublishedWhileRunning) }
@@ -650,7 +655,27 @@ func wakePublisher(_ b: UnsafeMutablePointer<NativeBinding>) {
     unsafe b.pointee.requestLock.unlock()
 }
 
-// MARK: - the verifier at every stop
+// MARK: - the verifier after events
+
+/// Part 2b, step 3 (docs/modules/native-tier-compile.md; decision 88's
+/// question 1): at a stop, with the stop verifiers on, the native checks
+/// run only when an event they check happened since their last run
+/// (`NativeBinding.verifyEvents`: a publication, an unbind, a retirement, a
+/// reuse, a request's slot changed by a death or a forward); the stop that
+/// does the event is one of them, its work being before the check. What
+/// is lost: a native marker set by a send between two events is checked at
+/// the next event's stop, not at the stops between. The test switch
+/// `nativeVerifyEveryStop` runs them at every stop (no option of the
+/// product does). World stopped.
+func verifyNativeAtStop(_ vm: VMPointer) {
+    guard let b = unsafe vm.pointee.native else { return }
+    let e = unsafe b.pointee.verifyEvents.pointee.load(ordering: .relaxed)
+    if unsafe e == b.pointee.bound.pointee.verifiedAt && !vm.pointee.config.nativeTestSwitches.nativeVerifyEveryStop { return }
+    unsafe b.pointee.bound.pointee.verifiedAt = e
+    let t0 = nanoseconds()
+    unsafe verifyNativeNow(vm, b)
+    unsafe vm.count(.nativeVerifyNs, nanoseconds() &- t0)
+}
 
 /// The world stopped: every bound line names a group of a registered unit
 /// whose `activate` is the line's, on an entry that holds a CompiledMethod
@@ -664,8 +689,7 @@ func wakePublisher(_ b: UnsafeMutablePointer<NativeBinding>) {
 /// given out since the last stop was past its code epoch. Each failure is
 /// counted (`nativeVerifierFailures`), kept in the binding's last messages
 /// and traps in a build that traps.
-func verifyNativeAtStop(_ vm: VMPointer) {
-    guard let b = unsafe vm.pointee.native else { return }
+func verifyNativeNow(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) {
     let om = unsafe vm.pointee.om
     let n = unsafe b.pointee.unitCount
     var problems: [String] = []

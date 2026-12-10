@@ -425,6 +425,8 @@ enum Counter: Int, CaseIterable {
     /// Part 2b (docs/modules/native-tier-compile.md): requests the publisher
     /// dropped because a death stop had cleared their slot.
     case nativeRequestsDead
+    /// Part 2b, step 3: the native verifier's time at stops, nanoseconds.
+    case nativeVerifyNs
 }
 
 /// A snapshot of the counters.

@@ -189,6 +189,21 @@ public struct NativeBindReport: Sendable, Equatable {
     let trap: UnsafeRawPointer
     let requestLock: PlatformMutex
     let requestCond: PlatformCondition
+    /// Part 2b, step 3 (docs/modules/native-tier-compile.md, decision 88's
+    /// question 1): the events the native verifier checks, counted: a
+    /// publication, an unbind (a forward, a death, the test's seam), a
+    /// retirement, a reuse or release of a range, a death or a forward that
+    /// changed a request's slot. Bumped where they happen (relaxed: each
+    /// inside participation or in a stop, both ordered before the next
+    /// stop's work by the safepoint mutex); `verifyNativeAtStop` runs its
+    /// checks only when the count moved since its last run.
+    let verifyEvents: UnsafeMutablePointer<Atomic<UInt64>>
+}
+
+/// Part 2b, step 3: one event the native verifier checks happened.
+@inline(__always)
+func nativeVerifyEvent(_ b: UnsafeMutablePointer<NativeBinding>) {
+    unsafe b.pointee.verifyEvents.pointee.wrappingAdd(1, ordering: .relaxed)
 }
 
 typealias NativeEnter = @convention(c) (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutablePointer<UInt64>,
@@ -393,7 +408,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
                                  shared: shared, bound: bound, publisher: publisher, generation0: generation0, lives: lives,
                                  codeEpochNow: codeEpochNow, codeEpochWanted: codeEpochWanted, codeEpochWords: words,
                                  codeEpochCount: count, queue: queue, trap: nativeRetiredTrapAddress(),
-                                 requestLock: makeMutex(), requestCond: makeCond()), report)
+                                 requestLock: makeMutex(), requestCond: makeCond(),
+                                 verifyEvents: lined(Atomic<UInt64>(1))), report)
 }
 
 /// A worker runs the binding's native code from now on.
@@ -449,6 +465,7 @@ func unbindNative(_ image: Image, _ b: NativeBinding) {
     unsafe b.queue.deallocate()
     unsafe freeMutex(b.requestLock)
     unsafe freeCond(b.requestCond)
+    unsafe unlined(b.verifyEvents)
 }
 
 /// The binding's line of the method-to-native table for `method`, or nil.

@@ -75,6 +75,7 @@ let switchTable: [String: SwitchRow] = [
     "NativeTierTestSwitches.nativeDeathLeavesRequest": .test("WeakRequestTests.swift", "withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry"),
     "NativeTierTestSwitches.nativeRequestReadOutside": .test("WeakRequestTests.swift", "withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry"),
     "NativeTierTestSwitches.nativeForwardLeavesRequest": .test("WeakRequestTests.swift", "forwardLeavesRound"),
+    "NativeTierTestSwitches.nativeVerifyEveryStop": .test("VerifierPlaceTests.swift", "verifierRuns"),
     "NativeTierTestSwitches.primitiveHelperNoSave": .byHand("docs/modules/iphone-walk.md",
         "KAJO_PRIMITIVE_HELPER_NO_SAVE=1 theBrokenVariantWithNoSaveByHand: a primitive that collects finds the frame's saved registers stale"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),

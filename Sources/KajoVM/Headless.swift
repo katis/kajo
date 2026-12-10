@@ -566,6 +566,7 @@ extension Headless {
                 ("nativeRequestsAtRunTime", "\(v[.nativeRequestsAtRunTime])"), ("nativeRequestsDeferred", "\(v[.nativeRequestsDeferred])"),
                 ("nativeRequestsNoUnit", "\(v[.nativeRequestsNoUnit])"), ("nativeRequestsAlreadyBound", "\(v[.nativeRequestsAlreadyBound])"),
                 ("nativeRequestsDead", "\(v[.nativeRequestsDead])"),
+                ("nativeVerifyMs", unsafe String(format: "%.3f", Double(v[.nativeVerifyNs]) / 1e6)),
                 ("nativeRetiredUnitList", retired.isEmpty ? "-" : retired.map(String.init).joined(separator: ","))]
         return out
     }
