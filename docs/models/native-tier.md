@@ -72,6 +72,10 @@ emptied by a stop **only while it is a participant**.
 | `epochBeforeReuse` | 4 |
 | `deathNeedsNoFrame` (off: the death stop may free a method a frame names; a modelling control that the model sees frames) | 4 |
 | `codeEpochOutsideWrappers` (added in part 1; off: module 6's epoch, stored at every poll and park inside wrappers too, every pause freeing) | 4 |
+| `weakRequest` (added in part 2b of the compiling module; a configuration, not a rule: off is the old form, where `rootUntilBound` decides) | none, with the root: the old form is the control |
+| `deathClearsRequest` (part 2b) | 4 (the publisher reads a freed entry) |
+| `forwardRewritesRequest` (part 2b) | 3, the brief said; the model finds 4 (below) |
+| `readRequestInside` (part 2b; off: the publisher reads the request's entry before it becomes a participant) | 3 or 4 |
 
 ## Configurations
 
@@ -145,6 +149,9 @@ Each rule off finds its claim broken:
 | `deathNeedsNoFrame` | claim 4 (a frame runs a freed method) | `publishAndDie` |
 | `leaveIsAFence` | claim 3; nothing under sequential consistency | `publishAndForward` |
 | `codeEpochOutsideWrappers` (added by the module's part 1) | claim 4 (the retirement stop frees the range under a worker parked inside a wrapper the unit's shared function called) | `publishAndForward` |
+| `deathClearsRequest` (part 2b of the compiling module) | claim 4 (the publisher reads the dead method's freed entry) | `publishAndDie` |
+| `forwardRewritesRequest` (part 2b) | claim 4 (the publisher reads the forwarded method's own entry, which the forward freed); not claim 3 | `publishAndForward` |
+| `readRequestInside` (part 2b) | claim 4 in both (a death, or a forward, between the read and the participation) | `publishAndDie`, `publishAndForward` |
 
 What the model found that the brief left open:
 
@@ -332,3 +339,80 @@ can have the unit's code on its stack.
   from the group record) is not modelled.
 - A dead method's entry is reused at once; the VM's own epoch for entries
   is not in the model.
+
+## Part 2b of the compiling module: a request that does not keep its method (2026-12-10)
+
+Written by part 2b's build agent of `docs/modules/native-tier-compile.md`
+("The machinery after part 2a"), before any code of the part's step 2.
+Run: `~/kajo-scratch/native-tier-compile/part2b/runs/model/run-1.txt`
+(`swift test -c release --filter NativeTier`, 16 tests, 11 s) and
+`model-check-1.txt` (`just model-check`, five suites, 74 tests, 60 s).
+
+What changed in the model. A request holds no root: `State.req` is its
+entry of a weak list and names the method (1, or 2 after a forward that
+rewrote it, or 3, the method that took the entry after a death), 0 when
+none or cleared. The death stop clears a dead method's entry
+(`deathClearsRequest`); the forwarding stop rewrites an entry that names
+the forwarded method to the method it forwards to
+(`forwardRewritesRequest`); the publisher reads the entry inside the
+participation in which it compares and publishes (`readRequestInside`; off,
+a step `take` reads it before `enter`). The forwarded method's own entry F
+is modelled now: the forward frees it, and another object may take it (a
+step of its own, in every form). The publisher, reading the entry: a
+cleared one is dropped as dead; one that leads to a freed entry is claim
+4; one that leads to another object (F taken, or the entry taken by
+method 3) is dropped by the comparison, and published without one is
+claim 3. The old form (`weakRequest` off: a pending root from the request
+to the publication when `rootUntilBound`) is kept as a configuration, the
+control.
+
+| Configuration | States, weak request (the default) | The old form, a root | Under sequential consistency (weak) |
+|---|--:|--:|--:|
+| `publishOnly` | 17 597 | 17 597 | 9 904 |
+| `publishAndForward` | 998 635 | 998 635 | 211 022 |
+| `publishAndDie` | 323 182 | 109 012 | 85 074 |
+
+Every claim holds in every interleaving of the three configurations in the
+weak form, under the store-buffer model, under sequential consistency and
+with the comparison made only when the method epoch moved; the old form
+holds them too. `publishAndForward` has 998 635 states where it had 508 116
+because F and its reuse are modelled now, in both forms.
+
+Found:
+
+1. **A forward reaches the same states with a weak request as with a root.**
+   The weak entry that the forward rewrites is what the rewritten pending
+   root was. Only a death differs (323 182 against 109 012 states): the
+   method can die under a weak request, and the clear is what keeps the
+   claims.
+2. **The forward's rule off breaks claim 4, not claim 3.** The brief
+   expected claim 3; the entry left names the forwarded method, whose own
+   entry the forward freed, so the publisher's read is of a freed entry
+   (the trace: request, unit written, forward, enter, read; 6 steps). The
+   hash comparison would drop the request if the entry had been taken by
+   another object first, but the read itself is the fault.
+3. **The publisher's read outside participation breaks claim 4 in both
+   configurations** (a death or a forward between the read and the
+   participation).
+4. **A weak request needs nothing more**: no epoch, no second comparison.
+   The clear at the death and the rewrite at the forward, both in stops,
+   and the read inside participation, which no stop can split, are the
+   whole rule. The method epoch stays unneeded: the epoch form reaches the
+   same states as the comparison at every publication in each
+   configuration.
+5. The death's rule off reaches the same 288 836 states as the old form
+   with no root at all: an entry that is not cleared is no better than no
+   rule.
+
+The steps against the code, as part 2b builds them (`Native/NativeUnits.swift`
+and `Native/NativeRetirement.swift`; the section "Part 2b as built" of the
+module doc has the files' state):
+
+| Step or switch | Code |
+|---|---|
+| request | `NativeRequestList`, a list of the binding beside the queue under `requestLock`: a slot holds the method's oop, 0 when cleared; `NativeRequest.slot` names it. Made at the bind (before any worker runs) and at an install (`nativeRequestAtInstall`, in its stop or inside the VM) |
+| `deathClearsRequest` | `nativeDeathPass`, in the stop that decides death (the final mark's after its commit, the stop-the-world collector's mark): every slot whose method is dead is cleared, with the bound list. The broken variant `nativeDeathLeavesRequest` |
+| `forwardRewritesRequest` | `forwardPendingRoots` (the redefine primitive's and the seam's forwarding stop) rewrites every slot that names a forwarded method, as it rewrites the pending roots. The broken variant `nativeForwardLeavesRequest` |
+| `readRequestInside` | `publishNext` reads the slot after `enterVM`; a cleared slot is dropped (`nativeRequestsDead`); the hook's point `requested` gets the slot's value, read under the lock for the test to compare, which the publisher never uses. The broken variant `nativeRequestReadOutside` reads it before `enterVM` |
+| leave | the slot is freed with the request (published, dropped, or no unit) |
+

@@ -38,6 +38,14 @@
 //     method that was freed, and the publisher reads no freed entry;
 //  5. an entry is clean when another method takes it;
 //  6. every thread finishes.
+//
+// Part 2b of docs/modules/native-tier-compile.md (2026-12-10): a request
+// holds no root. It is an entry of a weak list, as a bound method is: the
+// death stop clears the entry of a dead method, a forwarding stop rewrites
+// it to the method it forwards to, and the publisher reads the entry only
+// inside the participation in which it compares and publishes. The old
+// form (a pending root from the request to the publication) stays as a
+// configuration (`weakRequest` off), its control.
 
 import ModelKit
 
@@ -84,8 +92,24 @@ public struct Configuration: Sendable {
     /// The comparison is made at every publication. Off: only when the
     /// method epoch moved since the request (the brief's first form).
     public var recheckAlways = true
-    /// The request holds a pending root on the method until it is bound.
+    /// The request holds a pending root on the method until it is bound
+    /// (the old form, with `weakRequest` off; its control).
     public var rootUntilBound = true
+    /// Part 2b: the request is an entry of a weak list, not a root. Off:
+    /// the old form (`rootUntilBound` decides whether it holds a root).
+    public var weakRequest = true
+    /// Part 2b: the death stop clears a dead method's request entry, in
+    /// the stop that finds it dead.
+    public var deathClearsRequest = true
+    /// Part 2b: the forwarding stop rewrites a request entry that names a
+    /// forwarded method to the method it is forwarded to (as it rewrites a
+    /// pending root, `forwardPendingRoots`). Off: the entry still names the
+    /// forwarded method, whose entry the forward freed.
+    public var forwardRewritesRequest = true
+    /// Part 2b: the publisher reads the request's entry inside the
+    /// participation in which it compares and publishes. Off: it reads the
+    /// entry before it becomes a participant and uses what it read.
+    public var readRequestInside = true
     /// The death stop empties the line of a dead bound method.
     public var weakBoundList = true
     /// A retired unit's range is given out only after every worker has
@@ -134,7 +158,7 @@ public struct Configuration: Sendable {
 // MARK: - state
 
 enum WorkerPC: UInt8, Hashable { case idle, entering, inFrame, resuming, inWrapper, done }
-enum PublisherPC: UInt8, Hashable { case request, writeRecord, writeResume, enter, recheck, publishFirst, publishSecond, leave, done }
+enum PublisherPC: UInt8, Hashable { case request, writeRecord, writeResume, take, enter, recheck, publishFirst, publishSecond, leave, done }
 
 struct Worker: Hashable {
     var pc = WorkerPC.idle
@@ -160,6 +184,9 @@ struct Publisher: Hashable {
     var hash: Int8 = 0
     var epoch: Int8 = 0
     var participating = false
+    /// Part 2b, `readRequestInside` off: the request's entry as read before
+    /// the publisher became a participant (a method id, as `State.req`).
+    var held: Int8 = 0
 }
 
 public struct State: Hashable {
@@ -183,7 +210,20 @@ public struct State: Hashable {
     var dropped = false
     var died = false
     var reused = false
+    /// Part 2b: the request's entry of the weak list: the method it names
+    /// (1 the method, 2 the method it was forwarded to, 3 the method that
+    /// took the entry after the death), 0 none or cleared. Method 1 after a
+    /// forward lives in another entry F, which the forward freed.
+    var req: Int8 = 0
+    /// F, the forwarded method's own entry: 0 never freed, 1 freed, 2 taken
+    /// by another object (not a method of the request's bytes).
+    var fState: Int8 = 0
+    /// Requests dropped because their entry was cleared (a dead method).
+    var dead = false
 }
+
+/// Where a request's entry leads (part 2b).
+enum Names { case cleared, live, freed, other }
 
 // MARK: - the model
 
@@ -230,11 +270,13 @@ struct Model: ExplorableModel {
 
     /// The publisher's steps in order, by the configuration.
     func next(_ pc: PublisherPC) -> PublisherPC {
+        let enter: PublisherPC = c.weakRequest && !c.readRequestInside ? .take : .enter
         if c.unitBeforeLine {
             switch pc {
             case .request: return .writeRecord
             case .writeRecord: return .writeResume
-            case .writeResume: return .enter
+            case .writeResume: return enter
+            case .take: return .enter
             case .enter: return .recheck
             case .recheck: return .publishFirst
             case .publishFirst: return .publishSecond
@@ -243,7 +285,8 @@ struct Model: ExplorableModel {
             }
         }
         switch pc {
-        case .request: return .enter
+        case .request: return enter
+        case .take: return .enter
         case .enter: return .recheck
         case .recheck: return .publishFirst
         case .publishFirst: return .publishSecond
@@ -252,6 +295,14 @@ struct Model: ExplorableModel {
         case .writeResume: return .leave
         case .leave, .done: return .request
         }
+    }
+
+    /// Part 2b: where a request entry naming method `id` leads now.
+    func names(_ id: Int8, _ s: State) -> Names {
+        if id == 0 { return .cleared }
+        if id == 1 && s.forwarded { return s.fState == 1 ? .freed : .other }
+        if s.content == id { return .live }
+        return s.content == 0 ? .freed : .other
     }
 
     func retire(_ n: inout State, _ u: Int) {
@@ -421,10 +472,11 @@ struct Model: ExplorableModel {
                     n.pub.unit = Int8(u)
                     n.pub.hash = s.content
                     n.pub.epoch = s.methodEpoch
-                    n.rootHeld = c.rootUntilBound
+                    n.rootHeld = !c.weakRequest && c.rootUntilBound
+                    if c.weakRequest { n.req = s.content }
                     n.unitLife[u] = 1
                     n.pub.pc = next(.request)
-                    add("P takes a request for method \(s.content): its bytes read\(c.rootUntilBound ? ", a pending root held" : ""), unit \(u) reserved", n)
+                    add("P takes a request for method \(s.content): its bytes read\(c.weakRequest ? ", a weak entry names it" : c.rootUntilBound ? ", a pending root held" : ""), unit \(u) reserved", n)
                 }
             case .writeRecord:
                 n.mem.store(publisher, record(Int(p.unit)), Int(p.hash), .relaxed)
@@ -434,12 +486,48 @@ struct Model: ExplorableModel {
                 n.mem.store(publisher, resume(Int(p.unit)), Int(p.unit) + 1, .relaxed)
                 n.pub.pc = next(.writeResume)
                 add("P writes unit \(p.unit)'s resume entry", n)
+            case .take:
+                n.pub.held = s.req
+                n.pub.pc = next(.take)
+                add("P reads the request's entry (method \(s.req)) before it becomes a participant", n)
             case .enter:
                 n.pub.participating = c.publisherParticipates
                 n.pub.pc = next(.enter)
                 add(c.publisherParticipates ? "P becomes a participant" : "P goes on without participating", n)
             case .recheck:
                 let compares = c.recheck && (c.recheckAlways || s.methodEpoch != p.epoch)
+                func drop(_ why: String, dead: Bool = false) {
+                    n.pub.participating = false
+                    n.rootHeld = false
+                    n.req = 0
+                    if dead { n.dead = true }
+                    n.unitLife[Int(p.unit)] = 2
+                    n.pub.unit = -1
+                    n.pub.pc = .request
+                    add("P \(why): the request is dropped", n)
+                }
+                if c.weakRequest {
+                    // Part 2b: the method is the request entry's, read here
+                    // (or, with the rule off, what was read before entering).
+                    let id = c.readRequestInside ? s.req : p.held
+                    switch names(id, s) {
+                    case .cleared:
+                        drop("finds the request's entry cleared (its method died)", dead: true)
+                    case .freed:
+                        add("P reads the request's method", n, bad(.nothingFreedIsUsed, "the publisher reads an entry that was freed (its request named method \(id))"))
+                    case .other:
+                        if compares { drop("compares the hash of the object the request's entry leads to: another") }
+                        else { add("P publishes without comparing", n, bad(.codeMatchesMethod, "the publisher publishes method \(p.hash)'s code for an entry that holds another object")) }
+                    case .live:
+                        if compares && s.content != p.hash {
+                            drop("compares the method's hash: it changed")
+                        } else {
+                            n.pub.pc = next(.recheck)
+                            add(compares ? "P reads the request's method and compares its hash: the same" : "P reads the request's method and does not compare its hash", n)
+                        }
+                    }
+                    break
+                }
                 if compares {
                     if s.content == 0 {
                         add("P compares the method's hash", n, bad(.nothingFreedIsUsed, "the publisher reads the bytes of an entry that was freed"))
@@ -468,6 +556,7 @@ struct Model: ExplorableModel {
                 n.bound = true
                 n.boundUnit = p.unit
                 n.rootHeld = false
+                n.req = 0
                 n.pub.participating = false
                 n.pub.unit = -1
                 n.pub.pc = .request
@@ -488,6 +577,10 @@ struct Model: ExplorableModel {
                 n.forwarded = true
                 n.content = 2
                 n.methodEpoch += 1
+                n.fState = 1
+                // Part 2b: the request's entry follows the forward (or, with
+                // the rule off, still names method 1, now in the freed F).
+                if c.weakRequest && c.forwardRewritesRequest && s.req == 1 { n.req = 2 }
                 emptyLine(&n)
                 if s.bound {
                     n.bound = false
@@ -502,6 +595,8 @@ struct Model: ExplorableModel {
                 var n = s
                 n.died = true
                 n.content = 0
+                // Part 2b: the dead method's request entry is cleared.
+                if c.weakRequest && c.deathClearsRequest && s.req != 0 && s.req == s.content { n.req = 0 }
                 if s.bound && c.weakBoundList {
                     emptyLine(&n)
                     n.bound = false
@@ -510,6 +605,11 @@ struct Model: ExplorableModel {
                 }
                 add("STOP final mark: the method is dead\(s.bound && c.weakBoundList ? ", its line is emptied and unit \(s.boundUnit) retired" : "")", n)
             }
+        }
+        if s.fState == 1 {
+            var n = s
+            n.fState = 2
+            add("another object takes the forwarded method's freed entry", n)
         }
         if c.reuseEntry && s.died && !s.reused && s.content == 0 {
             var n = s

@@ -79,12 +79,14 @@ func configuration(_ name: String) -> Configuration {
         #expect(check("no comparison", c).violations[.codeMatchesMethod] != nil)
     }
 
-    /// Without the pending root the method can die under the request: the
-    /// comparison reads a freed entry, and in the epoch form (a death
-    /// moves no epoch) the dead method's code lands on the entry's next
-    /// method.
+    /// The old form (part 2b keeps it as the control): with neither the
+    /// pending root nor the weak entry the method can die under the
+    /// request: the comparison reads a freed entry, and in the epoch form
+    /// (a death moves no epoch) the dead method's code lands on the
+    /// entry's next method.
     @Test func theRequestHoldsARoot() {
         var c = Configuration.publishAndDie
+        c.weakRequest = false
         c.rootUntilBound = false
         #expect(check("no root", c).violations[.nothingFreedIsUsed] != nil)
         c.recheckAlways = false
@@ -132,5 +134,51 @@ func configuration(_ name: String) -> Configuration {
         #expect(check("leaving with stores buffered", c).violations[.codeMatchesMethod] != nil)
         c.sequentiallyConsistent = true
         #expect(check("leaving with stores buffered (sequentially consistent)", c).violations.isEmpty)
+    }
+
+    /// Part 2b: the weak request's death rule. A dead method's request
+    /// entry left as it was: the publisher reads the freed entry.
+    @Test func theDeathStopClearsTheRequest() {
+        var c = Configuration.publishAndDie
+        c.deathClearsRequest = false
+        let r = check("a dead method's request left", c)
+        #expect(r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// Part 2b: the forward's rule. A forwarded method's request entry
+    /// left as it was names the forwarded method's own entry, which the
+    /// forward freed (the brief expected claim 3; the model says which).
+    @Test func theForwardRewritesTheRequest() {
+        var c = Configuration.publishAndForward
+        c.forwardRewritesRequest = false
+        let r = check("a forwarded method's request left", c)
+        #expect(r.violations[.codeMatchesMethod] != nil || r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// Part 2b: the publisher reads the request's entry before it becomes
+    /// a participant: a death or a forward between the read and the
+    /// participation leaves it holding a freed entry.
+    @Test(arguments: ["publishAndDie", "publishAndForward"])
+    func thePublisherReadsTheRequestInside(_ name: String) {
+        var c = configuration(name)
+        c.readRequestInside = false
+        let r = check("the request read outside participation (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil || r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+}
+
+@Suite struct TheOldRequestFormStillHolds {
+    /// Part 2b's control: the old form (a pending root from the request to
+    /// the publication, no weak entry) holds every claim in every
+    /// configuration, as it did.
+    @Test(arguments: ["publishOnly", "publishAndForward", "publishAndDie"])
+    func withItsRoot(_ name: String) {
+        var c = configuration(name)
+        c.weakRequest = false
+        let r = check(name + " (the old form: a root)", c)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(name)")
     }
 }
