@@ -219,3 +219,21 @@ Rule written first
 - `lower_all` panics on an allocation error; this part avoids it by
   finishing a full compile in heap memory that nobody runs. A compile
   thread will meet it too.
+
+## The owner's answers (2026-12-10)
+
+In the session, the same day:
+
+- On the dialog: "It's closed". Checked at 17:32: the authorization
+  process is gone and `sample` answers in 1 s
+  (`~/kajo-scratch/native-tier-compile/verify-2a/sample-after-close.txt`).
+  Part 2b's tier passed `check-tier-test` whole (237 checks). What the
+  dialog was is not known.
+- On the entitlement: "Yeah, add allow-jit." The distributed `kajo` gets
+  `com.apple.security.cs.allow-jit`; a small follow-up builds it. The
+  Developer ID signature and notarization stay the owner's.
+- "Fix the test issues." Part 2b's step 0 (decision 99).
+- On the code memory, after "Can the memory be handed back? Or is that
+  even an issue in practice?" was answered (it can, it is not an issue
+  today): "Leave the memory to the later part." So decision 4 above is
+  the owner's now.

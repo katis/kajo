@@ -18,9 +18,11 @@ check after it): no form passes the rule and it is not built. Part 2a is
 built (decision 98, "Part 2a as built" and the main session's check after
 it): `kajo run|test --compile all|product` compiles before start into
 memory of the process. Nothing is compiled while workers run yet. What
-follows is split in three ("The machinery after part 2a", at the end);
-part 2b, requests that do not keep their method and the verifier's place,
-is next.
+follows is split in three ("The machinery after part 2a", at the end).
+Part 2b is built (decision 99, "Part 2b as built" and the main session's
+check after it): a request holds its method weakly and the native
+verifier runs at the stops that follow its events. Part 2c, the compile
+thread, is next.
 
 ## What it is
 
@@ -2135,3 +2137,28 @@ to 3.1 million runs each.
 - New test switches go in `NativeCompileTestSwitches`; a field more in
   `NativeBinding` shows in `Interpreter.bind` and `destroy`.
 
+### The main session's check of part 2b
+
+2026-12-10, under a rule written first
+(`~/kajo-scratch/native-tier-compile/verify-2b/rule.txt`, 20:27:42, with
+an addendum before its third run); the record is
+`docs/decisions/99-native-tier-compile-part-2b.md`.
+
+- `just model-check` on the head: 74 tests, rc 0. The four new suites in
+  a debug build: all pass, with the lines quoted above.
+- `native-late` once on the head: rc 0, the twelve kernels and both images' tests right bound late (the kernel's: 3607 groups published of 3554 requests at the bind and 53 at run time, 38 unbound by death); the gate runs with the verifiers off, so it shows the weak requests at work and says nothing of the verifier's place.
+- Read in the code: every reader and writer of the request list against
+  the table above; both death passes (the final mark's and the full
+  collection's) clear slots; a made method is old and pinned for good, so
+  no slot names a young object.
+- Found in the agent's rows: the verifier's before and after is not of
+  equal work. The start's launches published 3599 groups and unbound 45
+  dead methods, the head's 3104 to 3126 and none (its run ends before
+  its queue does, and a request whose method died while queued is no
+  longer bound first). The run counts and the wall clock stand as
+  measured; no ratio is taken from them. The main session could not
+  repeat the measurement: its image and module went in the cleanup.
+- Decided: recorded as built; `perturbed` is driven to cross units in
+  the part that makes units at run time, not now; `kajo_lower_object`
+  gets its whole-entry catch with part 2c's error handling; no counter
+  for slots cleared at the death.
