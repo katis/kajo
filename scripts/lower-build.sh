@@ -36,6 +36,15 @@ case ${1:-host} in
       || { tail -20 $out-linux.log; print "lower-build: FAILED linux ($out-linux.log)"; exit 1 }
     print "lower-build: linux $out/aarch64-unknown-linux-gnu/release/libkajo_lower.a in $(( SECONDS - t0 ))s" ;;
   test)
-    cargo test --release --locked --target-dir $out 2>&1 | tee $out-test.log | grep -E '^test result|FAILED|panicked' ; exit ${pipestatus[1]} ;;
+    cargo test --release --locked --target-dir $out 2>&1 | tee $out-test.log | grep -E '^test result|FAILED|panicked'
+    rc=${pipestatus[1]}
+    # Part 2b, step 0b (docs/modules/native-tier-compile.md): the tests
+    # passed against the tests the crate defines, so a test left out (or a
+    # test binary that ran none) is a failure, not a smaller count.
+    passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' $out-test.log | awk '{ s += $1 } END { print s + 0 }')
+    defined=$(cat $root/lower/src/*.rs | grep -c '#\[test\]')
+    print "lower-test: passed=$passed defined=$defined rc=$rc in $(( SECONDS - t0 ))s"
+    (( rc == 0 && passed == defined )) || { print "lower-build: FAILED test ($passed of $defined passed, rc $rc; $out-test.log)"; exit 1 }
+    exit 0 ;;
   *) print "lower-build: host, linux or test"; exit 2 ;;
 esac

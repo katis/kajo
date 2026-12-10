@@ -104,7 +104,9 @@ script_owes() {
     scripts/store-check.awk) print native-cc ;;
     # The lowering's build (the Release module's part 2): what it builds is
     # what the three native gates' lowered configurations run.
-    scripts/lower-build.sh) print native-golden native-kernel-test native-cc ;;
+    # Part 2b, step 0b: and the lowering's unit tests (lower-test), which
+    # every change under lower/ owes too (below).
+    scripts/lower-build.sh) print native-golden native-kernel-test native-cc lower-test ;;
     scripts/seeded.sh) print seeded ;;
     scripts/(ab.sh|ab-table.py)) print ab ;;
     # shell-matrix.sh and shell-report.py also run in the device rows; the
@@ -169,6 +171,9 @@ for f in $files; do
   o=($(script_owes $f))
   if (( ${#o} == 0 )); then unknown+=($f); tiertest=1; else owed+=(${o:#none}); fi
 done
+# Part 2b, step 0b (docs/modules/native-tier-compile.md): a change under
+# lower/ owes the lowering's unit tests, the weekly run's gate.
+for f in $files; do [[ $f == lower/* ]] && owed+=(lower-test); done
 
 print "check-tier: ${#files} files from $source_desc"
 for f in $unknown; do print "UNKNOWN script: $f has no row in script_owes (scripts/check-tier.sh); check-tier-test fails until it has one"; done
@@ -211,7 +216,7 @@ case $tier in
 esac
 if [[ $tier == (swift|core) ]]; then
   # In the core tier's order, each once, after the tier's own gates.
-  for g in arc-check seeded golden native-golden native-kernel-test native-cc native-late native-memory ab matrix-mac matrix-iphone; do
+  for g in arc-check seeded golden native-golden native-kernel-test native-cc native-late native-memory lower-test ab matrix-mac matrix-iphone; do
     (( ${owed[(Ie)$g]} )) && ! (( ${gates[(Ie)$g]} )) && gates+=($g)
   done
 fi

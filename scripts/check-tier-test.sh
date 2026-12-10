@@ -117,7 +117,12 @@ n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-late "
 # The native tier's part 2a: the configuration memory likewise (its rule).
 n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" native-memory "* ]] || { print "FAIL: the weekly run lacks native-memory"; fail=1 }
 n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-memory "* ]] || { print "FAIL: the core tier runs native-memory of its own"; fail=1 }
-check_gates "$sw native-golden native-kernel-test native-cc" scripts/lower-build.sh
+check_gates "$sw native-golden native-kernel-test native-cc lower-test" scripts/lower-build.sh
+# Part 2b, step 0b: the lowering's unit tests are the weekly run's, owed by
+# a change under lower/ (after the core tier's own) and by lower-build.sh.
+check_gates "$core lower-test" lower/src/lib.rs
+n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" lower-test "* ]] || { print "FAIL: the weekly run lacks lower-test"; fail=1 }
+n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" lower-test "* ]] || { print "FAIL: the core tier runs lower-test of its own"; fail=1 }
 check_gates "$sw native-golden" scripts/native-sends.txt
 check_gates "$sw native-cc" scripts/store-check.awk
 check_gates "check-tier-test $sw seeded" scripts/seeded.sh

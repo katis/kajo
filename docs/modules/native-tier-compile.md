@@ -1830,3 +1830,24 @@ is not met comes first once the part is done.
   only) panics at `lower_into`'s start, outside its own catch, and the
   entry answers the cause `lowering` with the panic's text. 17 of 17
   (`runs/step0c/head-test-2.txt`).
+
+### Step 0b: the lowering's unit tests in a gate
+
+- The rule (`rule/rule-0b.txt`, written 16:09:47, `rule/rule-0b-time.txt`)
+  before any time was measured: part 2a's M2, with the unit tests' time
+  from a cold test build (B0) against `native-cc` (A).
+- Measured at 2dc491d, 16:12 to 16:15 (`runs/step0b/`, what ran beside in
+  `beside.txt`: lghub, syspolicyd, XprotectService, Spotify, at most 14
+  percent of a core each): A = 138 s, B (the test binary already built) =
+  0 s, B0 = 39 s. B0/A = 0.283: over the quarter and not near (0.033 from
+  it). So by L2 the unit tests are the weekly run's gate `lower-test`
+  (`scripts/lower-build.sh test`), owed by a change under `lower/` or to
+  `scripts/lower-build.sh` (`script_owes` and a loop over `lower/` in
+  `scripts/check-tier.sh`), in no tier's own list. This part changes
+  `lower/`, so its own tier runs it.
+- L4: `scripts/lower-build.sh test` prints `lower-test: passed=17
+  defined=17 rc=0` and fails when the tests passed are fewer than the
+  `#[test]`s of `lower/src`.
+- `scripts/check-tier-test.sh`: 237 checks; the same two leftover checks
+  fail as on any commit (`sample` waits), no other
+  (`runs/step0b/check-tier-test-1.txt`).
