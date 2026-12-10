@@ -8,8 +8,11 @@ where the product's configuration spends the kernel's tests): "yeah,
 measure and fix". So this is the next planned module, ahead of compiling
 in the process. Part 1 is measured (2026-12-10, decision 93, "Part 1 as
 measured" below). Parts 2 and 3 are revised from it at the end of this
-file ("Parts 2 and 3 as revised after part 1"), which is what a build
-agent builds. The owner may reverse each choice below.
+file ("Parts 2 and 3 as revised after part 1"). Part 2 is built
+(2026-12-10, decision 94, "Part 2 as built" below): the default subset
+also follows special sends of `=`, `size` and `at:`. Part 3 (the
+devices) is a build agent's, next. The owner may reverse each choice
+below.
 
 ## What it is
 

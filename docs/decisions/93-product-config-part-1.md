@@ -220,3 +220,14 @@ The owner may reverse each.
 - `Symbol>>=` and `Character>>=` restate `Object>>=` (`^self ==
   anObject`); 12.9 million of the kernel tests' sends land on them, most
   from `Collection>>includes:`.
+
+## Answered 2026-12-10
+
+Question 2 (should the interpreter enter native code at a send to a
+bound method), the owner: "Whatever makes sense for a production grade
+implementation". The main session read it as a delegation and decided
+from part 2's measurement by a rule written before it read the numbers
+(`~/kajo-scratch/product-config/enter-native/rule.txt`): not built now,
+a part-1 item of the module that compiles in the process (decision 94).
+Question 1 fell away: the three-selector subset passed and is the
+default.
