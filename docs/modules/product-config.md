@@ -6,10 +6,10 @@ Brief, 2026-12-10, by the main session while the owner was away. The
 owner, 2026-12-09, on decision 91's second question (a measurement of
 where the product's configuration spends the kernel's tests): "yeah,
 measure and fix". So this is the next planned module, ahead of compiling
-in the process. Part 1 measures and builds nothing of the product; parts
-2 and 3 are written here as proposed and are revised from what part 1
-prints before any agent starts them. The owner may reverse each choice
-below.
+in the process. Part 1 is measured (2026-12-10, decision 93, "Part 1 as
+measured" below). Parts 2 and 3 are revised from it at the end of this
+file ("Parts 2 and 3 as revised after part 1"), which is what a build
+agent builds. The owner may reverse each choice below.
 
 ## What it is
 
@@ -529,3 +529,117 @@ stops.
 3. Should the interpreter enter native code at a send to a bound method
    (a change of rule 5)? Recommended: measure first, in a module of its
    own.
+
+## Parts 2 and 3 as revised after part 1
+
+By the main session, 2026-12-10, from part 1's files and a rerun of its
+own (`docs/decisions/93-product-config-part-1.md`,
+`~/kajo-scratch/product-config/verify/`). This section is what a build
+agent builds; where it differs from "Parts" above, this section holds.
+The owner may reverse each choice.
+
+### What part 1 changed
+
+- The crossings are a tenth of the kernel tests' cycles and a third of
+  P's distance to F. Nine tenths of them are four fallbacks of special
+  sends (`Symbol>>=`, `OrderedCollection>>size`, `Character>>=`,
+  `OrderedCollection>>at:`), which the subset never compiles because it
+  takes callees from `send` instructions only.
+- The other two thirds is the interpreter running code, bound methods
+  among it: a method called from interpreted code runs interpreted. That
+  is ADR 0015's rule ("the interpreter leaves for native code only in
+  `pollSlow` and `returnSlow`"), and changing it is the owner's.
+- Three special selectors (`=`, `size`, `at:`) give what five give on
+  the kernel's tests: 0.904 of P in time, 0.903 in cycles, 1.77 million
+  crossings, 3 488 300 bytes of text on the kernel image (+1.55
+  percent). The main session's rows, kernel's tests only.
+- E, Hl, R and SS do not pass. PK and PD pass and are lists of names.
+
+### Part 2: build (a build agent; the core tier)
+
+The rule is `~/kajo-scratch/product-config/rule.txt`, as written; C and
+C2 are this part's starting commit (R1).
+
+**Step 0**, as proposed above, each with its forcing test first and in a
+commit of its own: `markedSend`'s handler held across the Message's two
+allocations; a test that steps a Process through primitive 158 from
+native code against the helper's token, with `goOnIgnoresStops` as its
+broken variant. The hold is built only if its forcing test fails on the
+starting commit.
+
+**Step 1: the subset follows special sends.**
+
+- `AOTSubset` learns two things: which special selectors count as sent
+  by a looping method and its blocks (their implementors become callees
+  as a `send`'s do), and how deep callees are followed (1 today; a
+  number; all). `kajo aot --subset` spells both; a bad value is refused
+  with a line that names what it takes. The spelling is the agent's.
+- **The default candidate**: the special selectors `=`, `size` and
+  `at:`, depth 1. It is read by the rule on its real build, five rotated
+  runs with C and C2. It becomes `kajo aot`'s default (and so a
+  generated app's and the shells' `native=1`) only if it GAINS on the
+  kernel's tests and on the development tests (both, because the three
+  were chosen with the kernel tests' profile in view), COSTS no kernel
+  and no test row, and its text on the kernel image is at most 3 503 793
+  bytes (2 percent over 3 435 092). Its text on the development image
+  and on the Sample's image is printed beside it.
+- If it passes: the default changes in one commit with
+  `scripts/native-sends.txt` regenerated if a count moved (the checksums
+  shown equal, the reason said), `native-cc`'s ceilings moved only if
+  the new text passes one (the reason said), and every doc line that
+  describes the subset rule corrected.
+- If it does not pass: it stays an option, the default stays, and the
+  table goes to the owner.
+- **The closure with every special selector** is built as an option that
+  no default chooses, with its row (text and both test rows).
+- Tests: the options' parse, their round trip through
+  `loweringArguments` and a refusal for a bad value; a program whose
+  loop sends `=` to Symbols and `size` and `at:` to an
+  OrderedCollection, asserted by counters to cross (`toInterpreterUnbound`)
+  under today's rule and not under the new one, and to answer the same
+  under both; the old rule is the new test's broken variant. The random
+  programs and the three native gates run under the new default.
+
+**Step 2: measure only, nothing of it committed but the doc.** The
+ceiling of letting the interpreter enter native code when it activates
+a bound method.
+
+- A cheating build in a scratch clone, on top of step 1's default. The
+  form is the agent's; it says what it trusts and what it skips.
+- Arms in one rotated run: C and C2 (the part's start), S (step 1's
+  default), S with the cheat, and I with the cheat's check compiled in
+  and no module bound (what the check costs interpreted code). Rows: the
+  twelve kernels, the kernel's tests, the development tests.
+- Beside the times: interpreted activations of bound methods and native
+  entries by reason, before and after; and what the check adds to
+  `interpret` and to the send path, read in the disassembly.
+- Its output is a table and one paragraph for the owner's question.
+  Nothing is built from it in this module.
+
+**Step 3: the gates**, as the prompt lists them, the tier on the final
+code commit.
+
+### Part 3: the devices (a build agent of its own, after part 2 is verified)
+
+The kernel's tests through the shell on the iPhone and the iPad,
+interpreted against `native=1`, the start's module against step 1's
+default in one bundle where the shell allows it, in both orders, by the
+rule's R2 with the thermal state, the cycles and the clock of each
+launch. If step 1's default did not change, part 3 reads the option.
+
+### Not built in this module
+
+A list of method names from a profile (PK, PD); a cheaper crossing; E;
+Hl in either form; R; SS (kept for the tier that compiles in the
+process); inline `at:put:` and `size`; the interpreter entering native
+code at a send (step 2 measures its ceiling only).
+
+### Questions
+
+1. For the owner, asked again with step 2's ceiling: should the
+   interpreter enter native code when it activates a bound method? It
+   changes ADR 0015.
+2. Built as recommended: three special selectors and not five (the same
+   gain at +1.55 percent of text against +2.3).
+3. Built as recommended: the closure as an option no default chooses
+   (question 2 above).

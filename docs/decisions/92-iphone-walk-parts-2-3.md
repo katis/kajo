@@ -202,3 +202,12 @@ repository's own shell is back on both devices (`part3/restore.txt`).
   `nativeContinue`.
 - The iPhone goes from "nominal" to "serious" within about three minutes
   of launches.
+
+## Corrected 2026-12-10
+
+The lean helper (Hl) was recorded here with a ceiling of 0.885 on `walk`
+and kept as a lever of the next module. That ceiling was read on `walk`
+alone. In the next module's part 1 the same form trapped in the kernel's
+tests in every launch (rc 133 and 138); a form that checks sp, fp and
+hdr reads 0.987 on `walk` and costs the kernel's tests 2 percent
+(decision 93). It is not a lever as recorded.
