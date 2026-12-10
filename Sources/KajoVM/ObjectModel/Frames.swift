@@ -226,6 +226,9 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
         if handler == 0 {
             return unsafe failAt(s, r.pc, r.sp, r.fp, r.hdr, 0, .doesNotUnderstand, sel, rcv)
         }
+        // A test's hook before the Message's allocations (nil but in that
+        // test; the product's configuration, part 2, step 0).
+        if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe markedHandlerHookAt(hook, handler) }
         let m = unsafe Machine(state: s)
         let args = m.allocate(WellKnown.array, slots: argc)
         if args == .none { return unsafe failedAllocation(s, sel, rcv, 0) }
@@ -253,6 +256,14 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
         unsafe out.hdr[Frame.context] = tagged(Int(marker))
     }
     return out
+}
+
+/// The test's hook in `markedSend` before the allocations (out of line:
+/// the tests only). The registers are saved, so the hook may park the
+/// worker for a stop as an allocation would.
+@inline(never)
+func markedHandlerHookAt(_ hook: UnsafeMutablePointer<NativeWrapperHook>, _ handler: UInt64) {
+    if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, markedHandlerHookKind, handler) }
 }
 
 // MARK: - non-local return

@@ -144,3 +144,10 @@ let primitiveFailedHookKind: Int32 = 3
 /// 2, step 0; docs/modules/iphone-walk.md): the handler method is held by
 /// nothing else meanwhile, in the interpreter and `nativeDNU` alike.
 let dnuHandlerHookKind: Int32 = 4
+
+/// The hook's kind in `markedSend`'s `doesNotUnderstand:` path (a send the
+/// VM makes with a marker whose selector the receiver does not understand),
+/// after the handler's lookup and before the Message's two allocations (the
+/// product's configuration on real code, part 2, step 0; docs/modules/
+/// product-config.md).
+let markedHandlerHookKind: Int32 = 5
