@@ -1272,3 +1272,312 @@ method and does not keep it alive, the facts read by a participant a few
 methods at a time, the native verifier at the pauses that follow its
 work, a retired unit's code memory given out after the code epoch, and a
 module bound at start beside units made at run time.
+
+## Part 2a as built
+
+2026-12-10, by part 2a's build agent, from 4af527c. Work files under
+`~/kajo-scratch/native-tier-compile/part2a/` (paths below are relative to
+it). Toolchain: swift.org 6.4.2 (swiftly) first on PATH; Rust 1.100.1 for
+the lowering, built offline through `scripts/lower-build.sh`
+(`CARGO_NET_OFFLINE=true`; nothing was fetched).
+
+### What is not met, said first
+
+- **`check-tier-test` fails on this machine on any commit.** Its two
+  leftover checks need `sample` to write a file; `sample` waits at no CPU
+  and writes nothing (60 s in the gate, 20 s in a probe of a `perl` sleep,
+  `runs/sample-probe.out` empty), as lldb did in decision 91: a debugging
+  authorization prompt may stand on the mini's screen. Counted on both
+  commits: 2 failures of 232 checks on 4af527c (`runs/check-tier-test-start.txt`),
+  2 of 234 on the head (`runs/check-tier-test-1.txt`), the same two. The
+  core tier runs `check-tier-test` because this part changed gate scripts,
+  so its line reads `failed=1` at least. Not answered, not dismissed.
+- **The core tier read `failed=2`** on fa33192 (`check/gates.log`, 9411 s):
+  `check-tier-test` (the two `sample` checks above) and `tsan-load`, whose
+  random shard failed one test the part does not touch:
+  `randomProgramsAgreeWithTheirModelBoundLate(markingAlwaysOn)` read
+  `nativeSends=0` and `published=0 whileRunning=0 cross=0` over 30 seeds
+  that all answered right (`check/bundles/tsan-load.random.txt`). Counted
+  under a clause written first (`thin/clause.txt`, 13:28:06): the two
+  late-binding random tests under the sanitizer beside twelve loops, 0 of
+  2 runs failed on fa33192 and 0 of 2 on 4af527c (`thin/summary.txt`). Read
+  and not shown: that test and
+  `randomProgramsAgreeWithTheirModelReplacingMethods` share the tallies
+  `randomLate` and `randomLateNative` under one key per configuration, run
+  side by side, and each `take`s the key at its start and its end, so one
+  can empty the other's counts (in the second head run the replacing
+  test read `published=187` beside the late test's 1238). Neither test runs
+  code of this part. Not fixed here; the tier was not run again.
+- **The configuration `memory` is not in the tier's gates.** By the rule
+  written first (`rule/rule.txt`, 11:17:39) it took 71 s against
+  native-golden's 180 s (0.39) and 30 s against native-kernel-test's 96 s
+  (0.31), each over a quarter (`runs/rule-times/`). It is the weekly run's
+  gate `native-memory`, owed by a change to `scripts/native-check.sh`
+  (so this part's own tier runs it).
+- At 8 workers the kernels' instructions are not a fixed quantity: the
+  object file's own three launches of `alloc` spread 1.5 percent, and
+  memory over object reads 0.993 to 1.001 there. The bar's 0.1 percent is
+  met at 1 worker (worst 0.062 percent) and is not a reading at 8.
+- Resident memory is not given back to the system at a VM's end: the
+  arena's blocks go back to the region and the next compile reuses them,
+  no `madvise`. A process's resident code memory is its high-water mark.
+- The code's instruction cache is cleaned on the compiling thread before
+  the descriptor is handed out; that the workers' pipelines see the new
+  code rests on that and on their creation after it. The broken variant
+  (no clean) is not a test: this machine cannot fail on it.
+- ThreadSanitizer sees the Swift side only: the region's lock, its
+  mapping, the arenas and the write toggles are in the lowering (Rust,
+  not instrumented, `mmap` called from Rust), and the code is generated.
+- The lowering's four reader tests had failed on the starting commit
+  since `FACTS_VERSION` 2 (decision 92): they wrote the old version into
+  their texts (`runs/lower-test-start.txt`, 4 of 7 failed). Fixed here; no
+  gate ran `scripts/lower-build.sh test`.
+
+### What was built
+
+1. **The lowering's second front** (`lower/src/memory.rs`, 726 lines with
+   its tests). `lower/` takes `cranelift-jit =0.138.1` and `libc 0.2`; the
+   lock gains 21 packages (`lock-added.txt`): bitflags 1.3.2, cranelift-jit
+   0.138.1, cranelift-native 0.138.1, libc 0.2.191, mach2 0.4.3 and 0.6.0,
+   memmap2 0.9.12, region 3.0.2, wasmtime-internal-jit-icache-coherence
+   51.0.1, windows-link 0.2.1, windows-sys 0.52.0 and 0.61.2,
+   windows-targets 0.52.6 and the seven `windows_*` 0.52.6 (part 1's lock,
+   all in the cache). `lower_all` runs unchanged over cranelift-jit's
+   module; the target differs only in `is_pic false` and
+   `use_colocated_libcalls false` (`target_for`). The entry:
+
+       kajo_lower_memory(facts, len, flags, region (null: the process's),
+                         report *KajoMemoryReport, message, message_len)
+         -> handle (null: nothing made, the cause in report.cause)
+
+   with `kajo_lower_memory_release(handle)`, `kajo_lower_memory_abi()`
+   (1), and the tests' seam `kajo_lower_region_new(bytes, refuse)`,
+   `kajo_lower_region_free`, `kajo_lower_region_stats`. `FACTS_VERSION`,
+   `LOWER_ABI`, `nativeFormatVersion` and the layout hash are unchanged:
+   the code binds through the descriptor a module file binds through.
+2. **The provider.** One region of the process, 1 GiB of address space by
+   default, reserved at the first compile (a process that never compiles
+   maps nothing): code in its first half, data in its second, one mapping
+   (`MAP_JIT` on macOS, plain read-write-execute on Linux), at most 2 GiB
+   so every table is in reach. Halves of 64 KiB blocks; a compile takes
+   runs of at least 4 blocks (256 KiB) from each half under the region's
+   lock and fills them (its arena); the arena goes back whole when its
+   handle is released. Write access: `pthread_jit_write_protect_np(0)`
+   on the compiling thread right before `lower_all`, `(1)` right after
+   cranelift-jit's relocations (`finalize_definitions`), by a guard whose
+   drop runs on a panic too: two toggles a compile, on no other thread.
+   Then `sys_icache_invalidate` (Linux: `__clear_cache`) over every code
+   range written, then the descriptor. A full region is a cause, not a
+   panic: the arena marks itself full, the rest of the compile goes to
+   heap memory nobody runs, nothing is finalized, everything is given
+   back. A refused mapping is the system's line as the cause.
+3. **Several VMs.** The VM gets the code's owner with the module
+   (`VMConfig.nativeCodeOwner`, behind `NativeTierConfig`, a class: no
+   field of `VMConfig` or `VMState` moves) and ends it in `VM.destroy`
+   after the native binding is released, which follows `shutdown`'s join
+   of every thread (`VM.swift` kept its line count: the doc comment of
+   `destroy` lost two lines). `NativeCodeOwner.end` gives the arena back
+   once (an `Atomic<Bool>`, a row in `CoreWordRuleTests`). `kajo` ends it
+   again after the run, which does nothing when the VM did.
+4. **The options** (`Sources/kajo/Compile.swift`, `Sources/KajoAOT/Memory.swift`):
+   `kajo run|test --compile all|product [--compile-verify]`. `all` is
+   `kajo aot --full`'s options (every method; the `lowered` configuration),
+   `product` `kajo aot`'s defaults (`AOTSubset.product`;
+   `lowered-subset`). The facts are the image file's, through
+   `AOTLowering.chosenFacts`, the one function `kajo aot`'s object takes
+   its text from too. Cranelift's verifier is off unless `--compile-verify`.
+5. **Refusals** (`runs/refusals/`, each quoted below).
+6. **Counters**: the run line and `kajo test`'s native event end with
+   `compile compileRefused compileMethods compileDeclined compileExcluded
+   compileGroups compileFunctions compileCodeBytes compileDataBytes
+   compileImageMs compileFactsMs compileLowerMs compileMemoryMs
+   compileVerify compileToggles compileRegionBytes compileRegionCodeHigh
+   compileRegionDataHigh`, there whether or not anything was compiled.
+7. **The gates**: the configuration `memory` of `scripts/native-check.sh`
+   (golden at 1 and 8 workers against the fixture's `lowered` lines, the
+   kernel's and the tools' tests; nothing in late and cc), the weekly gate
+   `native-memory` (`gates-lib.sh`, `weekly.sh`, `check-tier.sh`'s
+   `script_owes`, `check-tier-test.sh`), the Linux `golden` piece's ten
+   kernels compiled into memory (`memory=` on its end line), `dist.sh`
+   keeping and checking the memory front's six entries in the distributed
+   `kajo`, and `new-check`'s field `kajo_memory_entries`.
+
+Not built (part 2b's and later): a compile thread, a request, late binding
+of code made in memory, units made at run time, facts from a running heap,
+the verifier's place, code memory given out again after a retirement, a
+module file and code in memory in one process, the interpreter's entry, an
+app, an entitlement, a cache of code on disk.
+
+### Refusals, quoted
+
+    $ kajo run ... --compile every                     (exit 2)
+    kajo: --compile takes all (every method) or product (kajo aot's subset rule), not every
+    $ kajo run ... --compile all --native m.dylib      (exit 2)
+    kajo: --compile and --native: code compiled in memory and a module file do not share a process yet (the native tier's part 2b)
+    $ kajo run kernel.img --protocol x.sock --compile all   (exit 2)
+    kajo: --compile does not serve yet: a serving kajo compiles nothing (the native tier's part 3)
+    $ kajo test kernel-release.img --compile all       (exit 1)
+    kajo: --compile: a release image is not compiled in the process (the tier serves development images)
+    $ KAJO_COMPILE_REFUSE=1 kajo run fib --compile all (the seam; exit 0, checksum right)
+    kajo: --compile: the code region of 1024 MiB was refused: the test seam refuses it; the run goes on interpreted
+    $ KAJO_COMPILE_REGION_MIB=1 kajo test kernel.img --compile all   (exit 0, 271 of 271)
+    kajo: --compile: the code region of 1 MiB is full; the run goes on interpreted
+    hardened ad hoc copy (codesign --force --sign - --options runtime, no entitlement; exit 0, checksum right)
+    kajo: --compile: the code region of 1024 MiB was refused: Invalid argument (os error 22); the run goes on interpreted
+
+The hardened copy is a `kajo` linked with the lowering as `dist.sh` links
+it (`scripts/linked-kajo.sh`, `builds/hardened/kajo`); the signature did not
+wait. The same binary unsigned compiles `fib` and binds 34 of 34
+(`runs/linked-unsigned-run.txt`).
+
+### Numbers
+
+- The twelve kernels, compiled in memory against the same methods from the
+  object file (`runs/instructions/table.md`, raw `raw.txt`, three launches
+  an arm interleaved, 11:34 to 11:37): checksums and sends equal on all 24
+  rows, native sends equal to the fixture's `lowered` lines at 1 worker,
+  every method bound; instructions memory over object 0.9998 to 1.0006 at
+  1 worker (worst 0.062 percent), 0.993 to 1.001 at 8 workers (inside the
+  object arm's own spread there); cycles 0.977 to 1.014.
+- Both images' tests (`runs/images-tests/t-*.err`): kernel 271 of 271 with `all`
+  (3554 bound, 13 440 480 code bytes, 3436 ms lowering) and `product`
+  (1620 bound, 4 028 012 bytes, 1132 ms); development image 332 of 332
+  (`all` 4490 bound, 17 475 412 bytes, 4460 ms; `product` 1920 bound).
+- A kernel: about 33 to 38 methods, 56 to 79 KB of code, 16 to 21 ms of
+  lowering; one run of 256 KiB a half each.
+- The region: a process that compiles the kernel image reserves 1 GiB of
+  address space and touches about 13.4 MB of code and 1.2 MB of data
+  (part 1's item 2; `compileCodeBytes` above); one that never compiles
+  reserves nothing.
+- Sizes: `libkajo_lower.dylib` 3 633 776 bytes on the start, 3 790 000
+  on the head (+4.3 percent); `libkajo_lower.a` 27 665 184 and 28 129 560;
+  a release `kajo` linked with it as `dist.sh` links it 7 746 936 and
+  7 986 328 bytes (+3.1 percent; `runs/linked-start.txt`,
+  `runs/linked-head.txt`). The package's own `kajo` links no lowering and
+  is unchanged in that.
+
+### Several VMs
+
+- `manyVMsEachCompileAndGiveBackInARegionThatHoldsAFew`: a region of 2 MiB
+  holds 4 compiles without the give-back (the fifth finds it full); 10 VMs
+  one after another each compile, run and end:
+  `compile-memory many-vms vms=10 holds=4 regionBytes=2097152 codeHigh=1048576 dataHigh=1048576 compiles=15 givenBack=15 full=1 live=0`.
+- `twoVMsCompileAtOnceAndEach`: two threads started at a gate, four rounds
+  each into one region: `compile-memory two-at-once rounds=8 compiles=8 givenBack=8 codeHigh=524288 dataHigh=524288 live=0`.
+- The lowering's unit tests: two threads' arenas disjoint, 20 compiles in a
+  region that holds one, a full region, a refused one, facts refused, a
+  region outside its bounds, the descriptor and two toggles, and the reach
+  of every table from the code; its broken variant by hand
+  (`KAJO_LOWER_BROKEN_DATA_APART=1`, the data in a mapping of its own):
+  `a table 0x7000000050 is 476733322624 bytes from the code 0x1007acad0`,
+  the test failed (`runs/broken-data-apart.txt`).
+
+### The gates
+
+- The rule (`rule/rule.txt`, written 11:17:39, `rule/rule-time.txt`; a
+  copy `rule/rule-copy.txt`): the configuration `memory` joins a gate's
+  default list at a quarter of the gate's time or less, else it is the
+  weekly run's. Measured at e5b35a1 between 11:19 and 11:25
+  (`runs/rule-times/`, what ran beside each at its start and end in the
+  file): golden 71 s against 180 s (0.394), kernel-test 30 s against 96 s
+  (0.313); neither near. So `native-memory` (both modes, 100 s by hand) is
+  the weekly run's, and a change to `scripts/native-check.sh` owes it.
+- `just check --dry-run` on fa33192: the core tier, 24 gates, chosen by
+  the lowering and `Sources/KajoVM`; `check-tier-test` because gate
+  scripts changed; `native-late` and `native-memory` owed by
+  `scripts/native-check.sh` (`runs/dry-run.txt`).
+- By hand on fa33192, each on its own, before the tier
+  (`gates/summary.txt`, files 11:43 to 12:17): `just arc-check` rc 0 in
+  63 s, `names: 162 of 162 found (157 symbols of 147 functions, 15 of 15
+  atomics probes)`, `interpret` 1403 instructions, one jump table; the
+  disassembly diff of the hot path's objects against 4af527c
+  (`runs/disasm-1/list.txt`): `functions compared=411 same=411 differ=0
+  unpaired=0`; native-golden 178 s, native-kernel-test 96 s, native-cc
+  138 s, native-late 102 s, native-memory 100 s, ios-check 21 s (KajoVM
+  typechecked for iOS, as it has been since 8b), apps 143 s, new-check
+  297 s (`kajo_lowering_entries=2 kajo_memory_entries=6`, `lowering=0` in
+  every app binary), the Linux gate's `build golden kernel-test stop
+  vm-tests` 668 s, all rc 0; `scripts/lower-build.sh test` 15 of 15; the
+  new and changed suites under ThreadSanitizer beside twelve loops
+  (`runs/tsan-new.txt`): 13 and 6 tests passed, no report,
+  `loops_alive=12/12`.
+- `scripts/check-tier-test.sh`: 234 checks, the two leftover checks failed
+  as on the start (above).
+- Linux (`gates/linux-out/`): `linux-piece golden rc=0 s=86 kernels=22
+  lowered=10 memory=10` against 71 s in the previous tier
+  (`~/kajo-scratch/product-config/part2/check/`): 15 s more, 1.3 percent
+  of its 1200 s bound. `linux-piece vm-tests rc=0 s=454 tests=597`
+  (592 before; the five new tests). `kajovm_warnings=38`, all of
+  Headless.swift's `String(format:)` kind, none in a new file.
+
+### The hot path
+
+No function of the hot path's objects differs (above), `interpret`
+included; no checked function moved, because `VM.swift` kept its line
+count and every other changed core file (`VMConfig.swift`,
+`Headless.swift`) holds no trap whose line is an operand. No settings
+struct grew: the owner is a field of `NativeTierConfig`, a class behind
+`VMConfig.nativeTier`. The counters are the host's (`Headless.Options`),
+not the worker's.
+
+### Deviations
+
+- The brief's item 4 has "a non-zero exit" for a release image: exit 1.
+  `--compile` with `--protocol` is refused too (exit 2), which the brief
+  does not name: a serving `kajo` would hold its code for its whole life,
+  and serving is part 3's.
+- A fault that is not the system's (facts refused, the lowering failed,
+  no lowering found) stops `kajo` with its line and exit 1 rather than
+  going on interpreted: only the two causes the brief names go on.
+- The run line's fields are `compile*`; the brief says "the time by step
+  (facts, lowering, into memory)": `compileImageMs` (loading the image
+  file and reading its methods), `compileFactsMs` (the text made and read),
+  `compileLowerMs`, `compileMemoryMs` (relocations and the instruction
+  cache).
+- Two environment variables for runs by hand, beside the tests' seam:
+  `KAJO_COMPILE_REGION_MIB` and `KAJO_COMPILE_REFUSE=1`.
+- The lowering's reader tests were fixed here though they are not this
+  part's: they were in this part's list of checks by hand.
+
+### Open questions (none blocks part 2b)
+
+1. Does `native-memory` stay weekly? Recommended yes, by its rule; part 2b
+   adds tests that run code made in memory in every test gate.
+2. Is resident code memory given back to the system at a VM's end
+   (`madvise`)? Recommended not before part 2b's allocator, which frees
+   spans while workers run and decides it there.
+
+### What part 2b should know
+
+- The region and its arenas are the lowering's (Rust); an arena goes back
+  whole. Part 2b's allocator of spans replaces `Arena::give_back` and the
+  block bitmap; the release point is the code epoch's, not the VM's end.
+- `lower_all` panics on an allocation error; the full region's heap
+  overflow is how this part avoids it. A compile thread will meet it too.
+- `NativeCodeOwner` is ended by `VM.destroy`; units made at run time need
+  an owner per unit, released by `serviceRetired`.
+- `sample` waits on this machine (a prompt may stand on the screen), so
+  `check-tier-test` fails its two leftover checks until it is answered.
+
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/native-tier-compile/part2a/check just check`
+on fa33192 (the final code commit, 11:34:48), started 12:18 after `env` was
+saved (`check/env.txt`): the core tier, 24 gates, `check-tier done core
+failed=2 9411s` (the previous tier 9085 s on e42e60d, 21 gates: this one
+adds `check-tier-test` 142 s, `native-late` 149 s and `native-memory`
+100 s, owed by the changed scripts). Every other gate within a few
+percent of e42e60d's but `soak` (237 s against 312) and `linux` (1020 s
+against 972: the `golden` piece 87 s against 71, the ten kernels compiled
+into memory). Test counts: the VM shard 591 (586 before; the five new
+tests), the compiler shard 183, tools 39, random 5, resume 2, all passed in
+`swift-test-load`; the Linux VM pieces 597 (592). The aligned A/B against
+4af527c (`check/ab/table.md`): instructions 0.999 to 1.001 on every row;
+`arith`, `ivars` and `st-ivars` at 1 worker read 1.001, 0.995 and 0.995 in
+time (the pattern of decision 90 is not there this time); at 8 workers
+`fib` 0.966, `st-closures` 1.017, `st-ivars` 1.018, inside the start's
+spread at 8 workers. The matrices (`shell-report.py --bar`): no launch
+failed, no checksum wrong, no fallback; the Mac's oracle ring rows missed
+4, 5 and 7 frames of 1200, the iPhone's 1 and 1 (the hog rows miss by
+design). By hand on fa33192 before the tier: above. Run after it, after
+the last code commit: the thin test's counts (15:06 to 15:39).
