@@ -226,22 +226,38 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
         if handler == 0 {
             return unsafe failAt(s, r.pc, r.sp, r.fp, r.hdr, 0, .doesNotUnderstand, sel, rcv)
         }
+        // The product's configuration on real code, part 2, step 0 (docs/
+        // modules/product-config.md), as `doesNotUnderstand` since decision
+        // 92: the two allocations below can stall, park for a stop or stop
+        // the world, and nothing else holds the handler meanwhile but its
+        // class's method dictionary; the worker's word that holds a
+        // primitive's method (a root of every stop, rewritten by a
+        // forwarding stop) holds it, and it is read back after. No
+        // primitive runs here (markedSend is called from bytecodes and at a
+        // Process's resume, never inside a primitive), so the word is free.
+        let w = unsafe workerOf(s)
+        unsafe w.pointee.primitiveMethod = handler
         // A test's hook before the Message's allocations (nil but in that
-        // test; the product's configuration, part 2, step 0).
-        if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe markedHandlerHookAt(hook, handler) }
+        // test).
+        if let hook = unsafe w.pointee.nativeTier.wrapperHook { unsafe markedHandlerHookAt(hook, handler) }
         let m = unsafe Machine(state: s)
         let args = m.allocate(WellKnown.array, slots: argc)
-        if args == .none { return unsafe failedAllocation(s, sel, rcv, 0) }
+        if args == .none {
+            unsafe w.pointee.primitiveMethod = 0
+            return unsafe failedAllocation(s, sel, rcv, 0)
+        }
         let b = unsafe s.pointee.stackBase
         let top = unsafe s.pointee.regs.sp
         for i in 0..<argc { unsafe m.store(args, i, Oop(raw: b[top - argc + 1 + i]), .messageArgument) }
         let message = m.allocate(WellKnown.message, slots: MessageLayout.size, keeping: args)
+        let held = unsafe w.pointee.primitiveMethod
+        unsafe w.pointee.primitiveMethod = 0
         if message == .none { return unsafe failedAllocation(s, sel, rcv, 0) }
         m.store(message, MessageLayout.selector, Oop(raw: sel), .messageSelector)
         m.store(message, MessageLayout.arguments, args, .messageArguments)
         unsafe b[top - argc + 1] = message.raw
         unsafe s.pointee.regs.sp = top - argc + 1
-        method = handler
+        method = held
         n = 1
         out = unsafe activate(s, om, restore(s), method, n, 0)
     } else {

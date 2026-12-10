@@ -20,6 +20,12 @@ import Testing
 // `modificationForbiddenAt:value:`: the store's marked send (discard) goes
 // to `Cell>>doesNotUnderstand:`, which writes 7 into global 4 (the decoy
 // writes 66); the run answers global 4.
+//
+// On b974ac7 (the hook alone added) the interpreter's run read `freed=true
+// landed=false tries=300` and trapped at `ObjectMemory.swift:325` 3 of 3;
+// the native run `freed=false answer=7` (a module bound at start keeps its
+// methods as roots). The fix holds the handler in the worker's word
+// `primitiveMethod` across the allocations.
 
 private let markedHandlerSrc = """
 class Cell Object 1
@@ -153,6 +159,16 @@ struct MarkedHandlerTests {
     @Test
     func aMarkedSendsHandlerIsHeldAcrossItsAllocationsNatively() throws {
         try check(markedHandlerRound(native: true))
+    }
+
+    /// The broken variant (`primitiveMethodNotARoot`: the worker's word
+    /// left out of the stop's roots), by hand: the handler is freed while
+    /// the worker holds it.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_MARKED_HANDLER_BROKEN"] != nil))
+    func theBrokenVariantFreesTheHandlerByHand() throws {
+        let r = try markedHandlerRound(native: false) { c in c.nativeTestSwitches.primitiveMethodNotARoot = true }
+        print(r.line.replacingOccurrences(of: "dnu-handler:", with: "marked-handler:"))
+        #expect(r.freed, "the broken variant kept the handler: \(r.line)")
     }
 
     private func check(_ r: DNUHandlerResult) throws {
