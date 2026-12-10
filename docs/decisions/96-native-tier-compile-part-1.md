@@ -191,3 +191,15 @@ The interpreter's entry, form B, entry on over entry off in one binary:
   they are published. Only the test vehicle binds late today. The
   machinery part owns the fix, with the failing kernel test as its
   forcing test.
+
+## Corrected by decision 97 (2026-12-10)
+
+The 0.934 above (the interpreter's entry on the kernel's tests, "the main
+session's run") was form B with the entry on over the same binary with
+`KAJO_ENTER=0`, and that arm still made the decision at every activation
+(the patch's own first lines say so). It was not a control. Against the
+base binary's row of the same morning form B reads 0.951. Measured in
+forms that turn off whole and leave `interpret` byte for byte as it is,
+the entry reads 0.970 on the kernel's tests and 0.872 on the development
+tests, and by the rule it is not built (decision 97). The 0.854 on the
+development tests stands beside that 0.872.

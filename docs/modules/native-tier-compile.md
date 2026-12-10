@@ -12,9 +12,11 @@ This module puts the compiler in the process. It is the next planned
 module after the product's configuration (decisions 93 to 95).
 
 Part 1 is measured (2026-12-10, decision 96, "Part 1 as measured" below,
-then "The main session's check of part 1"). Nothing is built yet. The
-next part measures the interpreter's entry and commits nothing ("The
-parts as ordered after the check", at the end).
+then "The main session's check of part 1"). The interpreter's entry is
+measured (decision 97, "The entry as measured" and the main session's
+check after it): no form passes the rule and it is not built. Nothing is
+built yet. The next part is 2a, code into memory compiled before start
+("The machinery in parts", at the end).
 
 ## What it is
 
@@ -1132,3 +1134,141 @@ the same ratio is 1.4 and the entry still gains 13 percent.
   configuration with every method bound 2.8 percent.
 - N7 names no build and no measure; E4 was read on the aligned builds and
   on both wall clock and cycles, and only wall clock failed.
+
+### The main session's check of the entry
+
+From the raw rows, with a reader of its own, and with a rebuild and rows
+of its own (`~/kajo-scratch/native-tier-compile/verify-entry/`, a rule
+written first); decision 97 has the tables. What is written above
+stands: every ratio of the gain clause is reproduced to the third digit
+from the raw rows, the two trees rebuilt from a fresh clone give the kept
+diffs and an `interpret` equal with its relocations, and three launches
+an arm read 0.970 and 0.968 (the kernel's tests, entry on over off),
+0.948 and 0.949 (over the base) and 0.872 and 0.872 (the development
+tests). Three things to read beside it:
+
+- **"The main session's check of part 1" above is wrong on the entry.**
+  Its 0.934 was against an arm that still made the decision at every
+  activation. Against the base binary's row of the same morning (another
+  run, another binary) form B reads 0.951 in wall clock and 0.950 in
+  cycles, and its off arm 1.019.
+- **The form's binary is 2 percent faster than the base with the entry
+  off**, in the aligned build, in the agent's build and in the rebuild
+  alike. So 0.948 over the base is 0.970 of the entry and 0.977 of the
+  binary. Which functions moved is not established.
+- **M2 on runs 13.6 percent more instructions than off in 3.3 percent
+  fewer cycles** on the kernel's tests. No device has run it.
+
+Decided (decision 97; the owner may reverse each): the entry is not built
+now; it is read again in the part that compiles while the image runs,
+where what is bound is decided, starting from M2; a row on which a lever
+cannot fire is a control in the next rule.
+
+## The machinery in parts (written after the entry's measurement)
+
+Written by the main session on 2026-12-10 (decision 97), while the owner
+was away. "Part 2 as revised" above is one list of eight items; it is
+built in parts, each with a tier of its own, so that the first part
+changes no protocol. The owner may reverse the split.
+
+### Part 2a: code into memory, compiled before start
+
+What it is: `kajo run` and `kajo test` take `--compile all` or `--compile
+product`; before the program starts, the lowering compiles the image's
+methods (every method, or the product's subset rule) into memory of the
+process and the VM binds that code at start through the descriptor it
+binds a module file through today. Nothing is compiled, published,
+unbound or freed while workers run: no protocol changes, the model is
+not touched, and a method bound this way is a root as a module's methods
+bound at start are (decision 88).
+
+Items of "Part 2 as revised" that are this part: 2 (the lowering's second
+front), 3 as far as "the verifier off in the tier", 8 for `--compile all`
+and the product's subset. Items 1, 4, 5, 6 and 7 are part 2b's.
+
+Built:
+
+1. **The lowering's second front.** `lower/` takes `cranelift-jit`
+   (`=0.138.1`, the version of the other Cranelift crates; the lock gains
+   the packages part 1's patch named, all in this machine's cache) and a
+   memory provider of the module's own: one region of the process,
+   reserved once, code in its first half and data in its second (an
+   `adrp` must reach the data from the code; part 1's first pass lost 18
+   launches of 96 to a second mapping), mapped for JIT use on macOS with
+   write access on the compiling thread only, stock read-write-execute
+   memory on Linux, the instruction cache cleaned before the code runs.
+   One C-callable entry beside `kajo_lower_object`, with the facts as
+   they are (`FACTS_VERSION` unchanged unless the facts change). Part 1's
+   `patches/jit.diff` is a prototype of it, not a design.
+2. **Several VMs in one process.** The tests run many VMs side by side in
+   one process. The region is the process's; each compile takes its
+   memory from it under a lock, two VMs may compile at once, and a VM's
+   end gives its code and data back (no worker of an ended VM runs code;
+   nothing else is freed in this part). A test: more VMs than the region
+   could hold without the give-back each compile and end, and the
+   region's high-water mark is printed.
+3. **The options.** `--compile all|product` on `kajo run` and `kajo test`
+   (the spelling is the agent's; a bad value is refused with a line that
+   says what the option takes). With `--native` it is refused until part
+   2b (one line). Cranelift's verifier is off by default here (39 percent
+   of the lowering's time) and on with an option. The facts come from the
+   image file as `kajo aot`'s do.
+4. **Refusals.** A release image refuses the option with one line and a
+   non-zero exit (the tier serves development images only, the owner's
+   answer of 2026-12-07). A region the system refuses (a hardened process
+   without the entitlement) is one line on standard error, a counter with
+   its cause on the run line, and the run goes on interpreted with the
+   exit status of the run. A region that is full is the same, with its
+   own cause.
+5. **Counters** on the run line and in `kajo test`'s native event: the
+   methods compiled, declined and excluded, the code and data bytes, the
+   time by step (facts, lowering, into memory), and the refusal's cause.
+6. **The gates.** The native gates get a configuration in which the
+   twelve kernels are compiled in memory (every method) at 1 and 8
+   workers and read against `scripts/native-sends.txt`'s `lowered` lines,
+   and the kernel's and the tools' tests run compiled in memory. Whether
+   it runs in the tier's gates or in the weekly run is decided by a rule
+   written before its time is measured (the late check's rule: over 25
+   percent of the gate it joins, it goes to the weekly run). The Linux
+   gate's `golden` piece runs kernels compiled in memory too. `dist.sh`
+   exports the new entry from the distributed `kajo`, and `new-check`
+   still reads `lowering=0` in every app binary.
+
+Tests, before the code where possible: the twelve kernels and both
+images' tests as above; the facts' text for memory equal to the text
+`kajo aot` lowers from (one function makes both); the refusals (a release
+image; a refused region through a test seam, and by hand an ad hoc
+hardened scratch copy of `kajo` as part 1 made it, its line recorded);
+the many-VMs test and two VMs compiling at once under the sanitizer; the
+region full through a small region set by a test seam; the options'
+refusals; the lowering's own unit tests for the front. Broken variants:
+the code run before its instruction cache is cleaned is not a test (it
+is not a failing check on this machine: say so); the give-back at a VM's
+end done while its workers still run is by hand if it traps, with its
+message recorded; the data placed in a mapping of its own fails the
+lowering's unit test for reach.
+
+The bar: with the option off `interpret` is identical instruction for
+instruction and no checked function differs but by a named reason; no
+struct the hot path reads through grows (settings behind
+`VMConfig.nativeTier`); the aligned A/B within the start's own spread;
+every existing gate as it was; the kernels' instructions compiled in
+memory within 0.1 percent of the same methods from the object file on
+the Mac; the size of the lowering library and of a `kajo` that links it
+before and after, said; the core tier on the final code commit.
+
+Not in this part: anything while workers run (a compile thread, a
+request, late binding of code made in memory); units made at run time;
+facts read from a running heap; the verifier's place; code memory given
+out again after a retirement; a module file and code made in memory in
+one process; the interpreter's entry; an app; an entitlement.
+
+### Part 2b: units at run time (to be briefed after 2a)
+
+Items 1, 4, 5, 6 and 7 of "Part 2 as revised" and the shared process:
+the model first (code memory given out again as a step of its own), a
+unit made and registered while workers run, a request that names a
+method and does not keep it alive, the facts read by a participant a few
+methods at a time, the native verifier at the pauses that follow its
+work, a retired unit's code memory given out after the code epoch, and a
+module bound at start beside units made at run time.
