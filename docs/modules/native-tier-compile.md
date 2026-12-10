@@ -1770,3 +1770,43 @@ dropped; the hash at publication decides either way); the bind's own
 requests weak too (recommended yes, one kind of request); the verifier
 with no switch back to every stop in the product (recommended: a test
 switch only).
+
+## Part 2b as built
+
+2026-12-10, by part 2b's build agent, from 5bdbdae. Work files under
+`~/kajo-scratch/native-tier-compile/part2b/` (paths below are relative to
+it). Toolchain: swift.org 6.4.2 (swiftly) first on PATH; Rust 1.100.1 for
+the lowering, built offline through `scripts/lower-build.sh`
+(`CARGO_NET_OFFLINE=true`). This section is written as the part goes; what
+is not met comes first once the part is done.
+
+### Step 0a: the two late-binding random tests' tallies
+
+- The forcing seam alone (`patches/step0a-seam-only.diff`): `TallyHold`
+  (`KAJO_RANDOM_TALLY_HOLD=<configuration>`, by hand) holds the bound-late
+  test, its seeds run and its counts added, until the replacing test of the
+  same configuration has taken its keys at its start. On 5bdbdae with the
+  seam alone, `KAJO_RANDOM_TALLY_HOLD=oneWorker KAJO_RANDOM_ONLY=oneWorker
+  KAJO_NATIVE_SEEDS=3`, both tests selected: 3 of 3 runs failed, the
+  bound-late test reading `published=0 whileRunning=0 cross=0`
+  (`runs/step0a/start-seam-{1,2,3}.txt`).
+- The fix: the replacing test has tallies of its own
+  (`randomReplacingLate`, `randomReplacingNative`,
+  `randomScavengesReplacing`), chosen in `runRandom` by
+  `NativeTest.replacing`; `nativeRandomPrograms` takes its tallies as
+  parameters named `counters` and `scavenges` (they shadowed the globals'
+  names). With the hold: 3 of 3 runs passed, the bound-late test reading
+  `published=263` (`runs/step0a/head-hold-{1,2,3}.txt`). Both tests return
+  at once for a configuration other than `KAJO_RANDOM_ONLY`'s.
+- The rule (`Tests/KajoVMTests/Workers/TallyRuleTests.swift`): every tally
+  global of the VM test target (a top-level `let` whose type's name ends in
+  `Tally`) is named by one function only, or the pair is a row of
+  `tallyRows` with its reason (twelve rows: `runRandom` adds to every
+  tally, `RandomReplacer` adds to `randomReplaced`, `nativeRandomPrograms`
+  takes `randomHelper` under a key that names the suite). A row whose pair
+  the sources lack fails. The planted case (a tally two tests take, a
+  stale row) is found. `tally-rule files=116 tallies=11 rows=12
+  problems=0` (`runs/step0a/rule-2.txt`). The same scan over 5bdbdae's
+  `RandomPrograms.swift` reports the three shared tallies of the two
+  late-binding tests and the two the shadowing parameters hid
+  (`runs/step0a/rule-on-start.txt`; `scripts/tallyscan/`).

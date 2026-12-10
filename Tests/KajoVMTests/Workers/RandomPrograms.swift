@@ -701,7 +701,7 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.lateBinding ? randomScavengesLate : randomScavengesNative) : randomScavenges
+    let tally = native ? (NativeTest.lateBinding ? (NativeTest.replacing ? randomScavengesReplacing : randomScavengesLate) : randomScavengesNative) : randomScavenges
     let root = rt.spawn("root")
     // The native tier's core, part 3: the method-replacing step, bound late:
     // while the program runs, a thread replaces its methods by copies (the
@@ -752,14 +752,15 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             let v = rt.vm.counters
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            randomLate.add(config, published: v[.nativeGroupsPublished], whileRunning: v[.nativePublishedWhileRunning],
-                           cross: rt.vm.nativeCrossUnitReturns)
+            (NativeTest.replacing ? randomReplacingLate : randomLate).add(config, published: v[.nativeGroupsPublished],
+                                                                           whileRunning: v[.nativePublishedWhileRunning],
+                                                                           cross: rt.vm.nativeCrossUnitReturns)
         } else {
             let all = NativeTest.options.subset == nil ? r?.bound == r?.methods : (r?.bound ?? 0) + (r?.unboundNoMatch ?? 0) == r?.methods
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.lateBinding ? randomLateNative : randomNative).add(config, n)
+        (NativeTest.lateBinding ? (NativeTest.replacing ? randomReplacingNative : randomLateNative) : randomNative).add(config, n)
         randomHelper.add(HelperTally.key(config), rt.vm.goOnCounters)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
@@ -962,7 +963,7 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
     try nativeRandomPrograms(config, counters: randomNative, scavenges: randomScavengesNative, label: "native")
 }
 
-func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeTally, scavenges randomScavengesNative: ScavengeTally,
+func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scavenges: ScavengeTally,
                           label: String, seeds: Int? = nil) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
@@ -970,9 +971,9 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     // seeds stay the interpreter's, the native engine runs at most a hundred
     // per configuration (KAJO_NATIVE_SEEDS overrides).
     let n = seeds ?? Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? min(randomSeedCount(config), 100)
-    _ = randomNative.take(config)
+    _ = counters.take(config)
     _ = randomHelper.take(HelperTally.key(config))
-    let before = randomScavengesNative.take(config)
+    let before = scavenges.take(config)
     if config == .slowedMarker { print("stall-diag random slowedMarker start \(label)=true value=\(before) at=\(now() / 1_000_000)") }
     // Item 4 (docs/modules/primitive-stops.md): the native engine's run of
     // the exhausted-reserve configurations is driven to the same edge and
@@ -981,7 +982,7 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     let edge = seeds == nil && (config == .exhaustedReserve || config == .exhaustedReserveOffload)
     let bound = edge ? randomSeedBound(config, count: n) : n
     var ran = 0
-    while ran < n || (ran < bound && randomScavengesNative.peek(config) == 0) {
+    while ran < n || (ran < bound && scavenges.peek(config) == 0) {
         let p = randomProgram(randomSeedBase &+ UInt64(ran))
         ran += 1
         let v = try runRandom(p, config, native: true)
@@ -992,7 +993,7 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
         }
     }
     if edge {
-        let taken = randomScavengesNative.take(config)
+        let taken = scavenges.take(config)
         print("random-exhausted edge config=\(config) native=true seeds=\(ran) count=\(n) bound=\(bound) tally=\(taken)")
         // A margin only where the edge can run past the count (the
         // sanitizer's ten): with the plain build's hundred the bound is the
@@ -1002,7 +1003,7 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
         }
         #expect(taken > 0)
     }
-    let c = randomNative.take(config)
+    let c = counters.take(config)
     // The iPhone's speed on `walk`, part 2: the programs reach the
     // primitive helper (each label's runs alone take the tally: the suites
     // that share it are serialized by configuration).
@@ -1012,7 +1013,7 @@ func nativeRandomPrograms(_ config: RandomConfig, counters randomNative: NativeT
     #expect(h.primCalls + h.sendSlowPrims > 0, "the random programs never reached the primitive helper")
     // Allocation stalls: the slowed marker's stalls over the seeds, natively too.
     if config == .slowedMarker {
-        let taken = randomScavengesNative.take(config)
+        let taken = scavenges.take(config)
         print("stall-diag random slowedMarker take \(label)=true value=\(taken) at=\(now() / 1_000_000)")
         #expect(taken > 0)
     }
@@ -1105,6 +1106,15 @@ final class LateTally: @unchecked Sendable {
 let randomLate = LateTally()
 let randomLateNative = NativeTally()
 let randomScavengesLate = ScavengeTally()
+/// Part 2b, step 0a (docs/modules/native-tier-compile.md): the replacing
+/// test's own tallies. With the bound-late test's, keyed by the same
+/// configuration and run side by side, the first to start or end emptied
+/// the other's counts (decision 98: `published=0` under the sanitizer;
+/// forced by `KAJO_RANDOM_TALLY_HOLD`). `TallyRuleTests` holds the rule
+/// for every tally of the target.
+let randomReplacingLate = LateTally()
+let randomReplacingNative = NativeTally()
+let randomScavengesReplacing = ScavengeTally()
 
 /// The native tier's core, part 2: the same programs with each image's
 /// methods in three units whose groups the publisher thread binds one at a
@@ -1116,11 +1126,13 @@ let randomScavengesLate = ScavengeTally()
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelBoundLate(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     _ = randomLate.take(config)
     try NativeTest.$lateBinding.withValue(true) {
         try nativeRandomPrograms(config, counters: randomLateNative, scavenges: randomScavengesLate, label: "late",
                                  seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 30)
     }
+    TallyHold.lateRan(config)
     let t = randomLate.take(config)
     print("random programs \(config) late: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross)")
     #expect(t.published > 0 && t.whileRunning > 0 && t.cross > 0)
@@ -1137,18 +1149,57 @@ func randomProgramsAgreeWithTheirModelBoundLate(_ config: RandomConfig) throws {
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelReplacingMethods(_ config: RandomConfig) throws {
-    _ = randomLate.take(config)
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    TallyHold.replacingStarts(config)
+    _ = randomReplacingLate.take(config)
     _ = randomReplaced.take(config)
+    TallyHold.replacingTook(config)
     try NativeTest.$lateBinding.withValue(true) {
         try NativeTest.$replacing.withValue(true) {
-            try nativeRandomPrograms(config, counters: randomLateNative, scavenges: randomScavengesLate, label: "replacing",
+            try nativeRandomPrograms(config, counters: randomReplacingNative, scavenges: randomScavengesReplacing, label: "replacing",
                                      seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
         }
     }
-    let t = randomLate.take(config)
+    let t = randomReplacingLate.take(config)
     let r = randomReplaced.take(config)
     print("random programs \(config) replacing: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5])")
     #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
+}
+
+/// The native tier, compiling in the process, part 2b, step 0a
+/// (docs/modules/native-tier-compile.md): a hold that puts the replacing
+/// test's start inside the bound-late test's run, by hand
+/// (`KAJO_RANDOM_TALLY_HOLD=<configuration>`, both tests selected, the
+/// configuration's seeds few). The bound-late test, its seeds run and its
+/// counts added, waits until the replacing test of the same configuration
+/// has taken its keys at its start; the replacing test waits until the
+/// bound-late test's seeds have run. With one tally a configuration for the
+/// two tests, the bound-late test then reads what the replacing test's
+/// start left (decision 98: `published=0`).
+enum TallyHold {
+    static let late = Atomic<Bool>(false)
+    static let took = Atomic<Bool>(false)
+    static func on(_ c: RandomConfig) -> Bool { ProcessInfo.processInfo.environment["KAJO_RANDOM_TALLY_HOLD"] == c.rawValue }
+    static func wait(_ what: String, _ flag: borrowing Atomic<Bool>) {
+        let bound = underThreadSanitizer ? 1200.0 : 600.0
+        let t0 = now()
+        let ok = eventually(bound) { flag.load(ordering: .acquiring) }
+        print("tally-hold \(what) held=\(ok) s=\(String(format: "%.2f", Double(now() &- t0) / 1e9))")
+        if !ok { Issue.record("the tally hold waited \(bound) s for \(what)") }
+    }
+    static func lateRan(_ c: RandomConfig) {
+        guard on(c) else { return }
+        late.store(true, ordering: .releasing)
+        wait("the replacing test's start", took)
+    }
+    static func replacingStarts(_ c: RandomConfig) {
+        guard on(c) else { return }
+        wait("the bound-late test's seeds", late)
+    }
+    static func replacingTook(_ c: RandomConfig) {
+        guard on(c) else { return }
+        took.store(true, ordering: .releasing)
+    }
 }
 
 /// The generator is deterministic.

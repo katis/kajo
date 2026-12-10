@@ -1,0 +1,101 @@
+// The native tier, compiling in the process, part 2b, step 0a
+// (docs/modules/native-tier-compile.md): every tally global of this test
+// target (a top-level `let` whose type's name ends in `Tally`) is taken by
+// one function only, or the pair is a row of `tallyRows` with its reason.
+// Two tests that ran side by side shared one tally under one key and each
+// emptied it at its start and its end (decision 98: the bound-late random
+// test read `published=0` under the sanitizer). A rule every global of a
+// kind must keep is kept by a test that reads the source (AGENTS.md), with
+// a planted case for the form it must find.
+
+import Foundation
+import Testing
+
+/// A function (or type) of the target that may name a tally besides the
+/// one that takes it: the tally, the declaration's name and the reason.
+let tallyRows: [(tally: String, function: String, reason: String)] = [
+    ("randomScavenges", "runRandom", "adds each seed's count under its configuration; the interpreted test takes it"),
+    ("randomScavengesNative", "runRandom", "adds; the native test takes it"),
+    ("randomNative", "runRandom", "adds; the native test takes it"),
+    ("randomHelper", "runRandom", "adds under HelperTally.key"),
+    ("randomHelper", "nativeRandomPrograms",
+     "takes under HelperTally.key, which names the suite (at start, bound late, replacing): the three suites that call the helper never share a key"),
+    ("randomLate", "runRandom", "adds; the bound-late test takes it"),
+    ("randomLateNative", "runRandom", "adds; the bound-late test takes it"),
+    ("randomScavengesLate", "runRandom", "adds; the bound-late test takes it"),
+    ("randomReplacingLate", "runRandom", "adds; the replacing test takes it"),
+    ("randomReplacingNative", "runRandom", "adds; the replacing test takes it"),
+    ("randomScavengesReplacing", "runRandom", "adds; the replacing test takes it"),
+    ("randomReplaced", "RandomReplacer", "adds the replacing step's counts at its finish; the replacing test takes it"),
+]
+
+/// What the rule found in `files` (path and text): the tallies, and each
+/// problem (a tally named by two functions outside the rows, or a row whose
+/// pair the sources do not have).
+func tallyRuleProblems(_ files: [(String, String)], rows: [(tally: String, function: String, reason: String)])
+    -> (tallies: [String], problems: [String]) {
+    let decl = try! Regex(#"^(?:@\w+(?:\([^)]*\))?\s+)*(?:public |private |fileprivate |internal )?(?:final )?(?:func|class|struct|enum|extension|actor)\s+(\w+)"#)
+    let global = try! Regex(#"^let (\w+) = (\w+Tally)\(\)"#)
+    var tallies: [String] = []
+    // Each line without its comment, with the declaration it lies in.
+    var lines: [(owner: String, text: String, file: String)] = []
+    for (path, text) in files {
+        var owner = "(top)"
+        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            var l = String(raw)
+            if let r = l.range(of: "//") { l = String(l[..<r.lowerBound]) }
+            if let m = l.firstMatch(of: global) { tallies.append(String(m.output[1].substring!)); continue }
+            if let m = l.firstMatch(of: decl) { owner = String(m.output[1].substring!) }
+            lines.append((owner, l, path))
+        }
+    }
+    var problems: [String] = []
+    var used = Set<String>()
+    for t in tallies {
+        // Simple word boundaries: Swift's default joins `randomHelper.add`
+        // into one word (AGENTS.md, the seeded rule test).
+        let word = try! Regex("\\b" + t + "\\b").wordBoundaryKind(.simple)
+        var owners: [String] = []
+        for l in lines where l.text.contains(word) && !owners.contains(l.owner) { owners.append(l.owner) }
+        for o in owners where rows.contains(where: { $0.tally == t && $0.function == o }) { used.insert(t + " " + o) }
+        let takers = owners.filter { o in !rows.contains { $0.tally == t && $0.function == o } }
+        if takers.count > 1 { problems.append("\(t) is named by \(takers.joined(separator: ", ")), and no row says why") }
+    }
+    for r in rows where !used.contains(r.tally + " " + r.function) {
+        problems.append("the row \(r.tally) in \(r.function) names a pair the sources do not have")
+    }
+    return (tallies, problems)
+}
+
+@Suite struct TallyRuleTests {
+    @Test func everyTallyIsTakenByOneFunctionOrHasARow() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        var files: [(String, String)] = []
+        let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+        while let u = e?.nextObject() as? URL {
+            guard u.pathExtension == "swift", u.lastPathComponent != "TallyRuleTests.swift" else { continue }
+            files.append((u.path, try String(contentsOf: u, encoding: .utf8)))
+        }
+        let r = tallyRuleProblems(files, rows: tallyRows)
+        print("tally-rule files=\(files.count) tallies=\(r.tallies.count) rows=\(tallyRows.count) problems=\(r.problems.count)")
+        #expect(r.tallies.count >= 11, "the scan found \(r.tallies)")
+        #expect(r.problems.isEmpty, "\(r.problems)")
+    }
+
+    /// The planted cases: a tally two tests take, and a stale row.
+    @Test func thePlantedSharedTallyAndStaleRowAreFound() {
+        let src = """
+        let shared = LateTally()
+        @Test(arguments: [1, 2])
+        func first(_ x: Int) { _ = shared.take(x) }
+        @Test func second() {
+            _ = shared.take(1) // a second taker
+        }
+        """
+        let r = tallyRuleProblems([("planted.swift", src)], rows: [("shared", "gone", "a stale row")])
+        print("tally-rule planted problems=\(r.problems)")
+        #expect(r.tallies == ["shared"])
+        #expect(r.problems.contains { $0.contains("named by first, second") })
+        #expect(r.problems.contains { $0.contains("the row shared in gone") })
+    }
+}
