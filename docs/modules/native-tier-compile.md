@@ -841,3 +841,59 @@ reverse each (decision 96).
    sees methods with no send and a set that follows special sends. Read
    on both test rows and on a row of a minute or more.
 4. **The default** (part 4): off until part 3's rule reads those rows.
+
+## The entry as measured
+
+Item 1 of "The parts as ordered after the check": the interpreter's entry
+into native code at a send to a bound method, in forms that leave the
+dispatch loop as it is. Measured by a build agent at 6a65ff7 under the
+rule written first (`~/kajo-scratch/native-tier-compile/entry/rule.txt`,
+decision 94's E0 to E7 with addendum 1, N1 to N11; its time 09:23:10 in
+`rule-time.txt`). Nothing of the product is built: every build is a
+scratch clone of 6a65ff7 with a patch script, kept in `entry/patches/`
+(`base.py`, `M.py`, `P.py`, and the diffs `Z.diff`, `M.diff`, `P.diff`).
+Toolchain: swift.org 6.4.2 (swiftly), first on PATH. Paths below are under
+`~/kajo-scratch/native-tier-compile/entry/`.
+
+(In progress: the sections below are written as the steps finish.)
+
+### Step 0: the send path as it is
+
+`results/step0/table.md`, from `interpret` in a plain release build of
+6a65ff7 (1403 instructions, 17 stores to the stack, 332 loads from it, one
+`br`, 64 `bl`) and an aligned one (1816: the same 1403 and 413 `nop`s; the
+send path the same instruction for instruction). `interpret` has one
+inline `send`: a hit with a reference receiver, a method with no primitive
+and no temps runs 85 instructions from the decode to the dispatch's `b`,
+with one store to the stack (the callee's fp) and four loads from it. Its
+ways out of line, each one `bl` with the registers as scalars and the
+answer by memory:
+
+| call | taken when | handed |
+|---|---|---|
+| `pollAndSend` | the countdown reaches 0 or the flag is set | s, pc, sp, fp, hdr, sel, argc, length |
+| `lookupMiss` | either `b.ne` of the probe (class, selector) | s, cls, sel; answers the method or 0 |
+| `doesNotUnderstand` | `cbz x0` after `lookupMiss` | s, pc, sp, fp, hdr, sel, argc, length |
+| `primitiveSend` | `cmp x9,#1; b.ne` on the method's primitive slot | s, pc, sp, fp, hdr, method, prim << 8 or argc, length |
+| `stackOverflow` | `b.hs` against stackEnd | s, pc, sp, fp, hdr, method, length |
+
+Special sends whose inline fast path does not apply call `specialSend`
+before any probe; it holds its own inlined copy of the send (its poll,
+probe of the same cache, `lookupMiss` then `doesNotUnderstand`, the
+primitive slot's test, `stackOverflow`). The fused instructions fuse no
+plain `send`; a failed fast path of one calls `specialSend`. `super`
+sends call `superSend`, which has the same four calls. So two tests on
+every copy of the send can carry an entry with no new instruction: the
+cache's miss (followed by the 0 answer's call) and the primitive slot's.
+
+### Step 0b: why form B moved `sends`
+
+`results/step0b/finding.md`, from part 1's kept aligned disassembly (no
+rebuild). Form B's one call after the inline activation changed the
+register allocation of the whole loop: the safepoint flag's pointer lost
+its register (x24) and is loaded from the stack before the flag at all ten
+back-jump polls, hdr lives in two registers with 42 copies between them,
+and the loop's blocks were laid out in another order. On the send's own
+hit path it adds a store of the caller's sp to the stack, two copies, and
+splits one `ldp` into two `ldr`s. `sends` pays these on every iteration;
+the cost was the allocation's and the layout's, not the check's.
