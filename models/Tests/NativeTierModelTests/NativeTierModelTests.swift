@@ -14,7 +14,14 @@ func check(_ name: String, _ c: Configuration) -> Report {
 }
 
 func configuration(_ name: String) -> Configuration {
-    name == "publishOnly" ? .publishOnly : name == "publishAndForward" ? .publishAndForward : .publishAndDie
+    switch name {
+    case "publishOnly": .publishOnly
+    case "publishAndForward": .publishAndForward
+    case "compileOnly": .compileOnly
+    case "compileAndForward": .compileAndForward
+    case "compileAndDie": .compileAndDie
+    default: .publishAndDie
+    }
 }
 
 @Suite struct TheNativeTierClaimsHold {
@@ -180,5 +187,86 @@ func configuration(_ name: String) -> Configuration {
         c.weakRequest = false
         let r = check(name + " (the old form: a root)", c)
         #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(name)")
+    }
+}
+
+/// Part 2c of docs/modules/native-tier-compile.md: the compile thread. A
+/// request names a method only, the facts are read in a participation, a
+/// unit is made at run time in a span an allocator gave it, and a retired
+/// unit's span goes back after the code epoch and may go to the next unit.
+@Suite struct TheCompileThreadsClaimsHold {
+    @Test(arguments: ["compileOnly", "compileAndForward", "compileAndDie"])
+    func inEveryConfiguration(_ name: String) {
+        let c = configuration(name)
+        let r = check(name, c)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(name)")
+        var sc = c
+        sc.sequentiallyConsistent = true
+        let r2 = check(name + " (sequentially consistent)", sc)
+        #expect(r2.violations.isEmpty && r2.finishedRuns > 0, "\(name) sc")
+    }
+
+    /// The allocator's reuse is reached with every rule on: a later unit
+    /// takes a span a retired (or never published) unit gave back, in each
+    /// configuration with a second unit, and the claims hold there (the
+    /// probe counts such states as its witnesses).
+    @Test(arguments: ["compileAndForward", "compileAndDie"])
+    func aSpanIsGivenToALaterUnit(_ name: String) {
+        var c = configuration(name)
+        c.witnessSpanReuse = true
+        let r = check(name + " (witnesses: a span given to a later unit)", c)
+        #expect(r.violations.isEmpty && r.witnesses > 0, "\(name): \(r.witnesses) states with a span reused")
+    }
+}
+
+@Suite struct EachCompileThreadRuleIsNeeded {
+    /// The unit's words before the line, a unit made at run time.
+    @Test func theUnitIsWrittenBeforeTheLine() {
+        var c = Configuration.compileOnly
+        c.unitBeforeLine = false
+        let r = check("compile: the line before the unit", c)
+        #expect(r.violations[.wholeBeforeFindable] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// The span given out before the code epoch: a worker parked inside
+    /// the retired unit's shared function returns into it, or resumes
+    /// through a span a later unit wrote.
+    @Test func theSpanWaitsForTheCodeEpoch() {
+        var c = Configuration.compileAndForward
+        c.epochBeforeReuse = false
+        let r = check("compile: a span given out before the code epoch", c)
+        #expect(r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// The request read before the publisher's participation.
+    @Test(arguments: ["compileAndDie", "compileAndForward"])
+    func thePublisherReadsTheRequestInside(_ name: String) {
+        var c = configuration(name)
+        c.readRequestInside = false
+        let r = check("compile: the request read outside participation (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil || r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// The facts read outside a participation: a death and the entry's
+    /// reuse between the slot's read and the bytes' read.
+    @Test(arguments: ["compileAndDie", "compileAndForward"])
+    func theFactsAreReadInside(_ name: String) {
+        var c = configuration(name)
+        c.factsInside = false
+        let r = check("compile: the facts read outside participation (\(name))", c)
+        #expect(r.violations[.nothingFreedIsUsed] != nil || r.violations[.codeMatchesMethod] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// The hash compared again at the publication, the facts read long
+    /// before it.
+    @Test func theHashIsComparedAgain() {
+        var c = Configuration.compileAndForward
+        c.recheck = false
+        let r = check("compile: no comparison", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
     }
 }

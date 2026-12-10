@@ -46,6 +46,20 @@
 // inside the participation in which it compares and publishes. The old
 // form (a pending root from the request to the publication) stays as a
 // configuration (`weakRequest` off), its control.
+//
+// Part 2c of docs/modules/native-tier-compile.md (2026-12-10): the compile
+// thread (`compileThread`). A request names a method only. The publisher is
+// the compiler: it reads the method's facts inside a participation of its
+// own (the slot, then the entry's bytes, two steps), leaves, makes a unit at
+// run time (the next unit slot, in no order fixed at the bind, and a span of
+// the resume table from an allocator: the first free span, else the
+// high-water mark), writes it and publishes as before. A unit's group
+// record and code stay where they were made (code memory is not given out
+// again in this part); its span is what goes back to the allocator after
+// the code epoch and may go to any later unit, which then writes its own
+// resume entry into the same words. A unit none of whose groups was
+// published (the comparison dropped its request) gives its span back at
+// once: no line ever named it, so no worker can be inside it.
 
 import ModelKit
 
@@ -129,6 +143,17 @@ public struct Configuration: Sendable {
     /// the range go at once, under a worker parked inside a wrapper that
     /// one of the unit's functions called.
     public var codeEpochOutsideWrappers = true
+    /// Part 2c: the compile thread's form (a configuration, not a rule):
+    /// a request names a method only; facts read in the publisher's own
+    /// participation; units made at run time with spans from an allocator.
+    public var compileThread = false
+    /// Part 2c: the compile thread reads a method's facts (its request
+    /// entry, then the entry's bytes) inside a participation. Off: both
+    /// reads outside one, so a stop can fall between them.
+    public var factsInside = true
+    /// Part 2c's probe (not a rule): the explorer's witnesses are the
+    /// states in which a later unit holds a span an earlier unit held.
+    public var witnessSpanReuse = false
 
     public init(rounds: [Int], requests: Int) {
         self.rounds = rounds
@@ -153,12 +178,33 @@ public struct Configuration: Sendable {
         c.reuseEntry = true
         return c
     }
+    /// Part 2c: the three configurations with the compile thread.
+    public static var compileOnly: Configuration {
+        var c = publishOnly
+        c.compileThread = true
+        return c
+    }
+    public static var compileAndForward: Configuration {
+        var c = publishAndForward
+        c.compileThread = true
+        return c
+    }
+    public static var compileAndDie: Configuration {
+        var c = publishAndDie
+        c.compileThread = true
+        return c
+    }
 }
 
 // MARK: - state
 
 enum WorkerPC: UInt8, Hashable { case idle, entering, inFrame, resuming, inWrapper, done }
-enum PublisherPC: UInt8, Hashable { case request, writeRecord, writeResume, take, enter, recheck, publishFirst, publishSecond, leave, done }
+enum PublisherPC: UInt8, Hashable {
+    case request, writeRecord, writeResume, take, enter, recheck, publishFirst, publishSecond, leave, done
+    /// Part 2c: the compile thread's facts (enter, the slot, the bytes,
+    /// leave) and the unit made at run time.
+    case factsEnter, factsSlot, factsRead, factsLeave, lower
+}
 
 struct Worker: Hashable {
     var pc = WorkerPC.idle
@@ -220,6 +266,13 @@ public struct State: Hashable {
     var fState: Int8 = 0
     /// Requests dropped because their entry was cleared (a dead method).
     var dead = false
+    /// Part 2c: each unit's span of the resume table (-1 none yet), the
+    /// unit that holds each span (-1 free), the spans ever used (the
+    /// allocator's high-water mark) and the units made.
+    var span: [Int8]
+    var spanOwner: [Int8]
+    var spansUsed: Int8 = 0
+    var made: Int8 = 0
 }
 
 /// Where a request's entry leads (part 2b).
@@ -242,10 +295,12 @@ struct Model: ExplorableModel {
         units = c.requests
     }
 
-    // Memory layout: the line, then each unit's record and resume entry.
+    // Memory layout: the line, then each unit's record and each span's
+    // resume entry (unit u's span is u but with the compile thread).
     let activate = 0, group = 1
     func record(_ u: Int) -> Int { 2 + 2 * u }
-    func resume(_ u: Int) -> Int { 3 + 2 * u }
+    func resumeSlot(_ span: Int) -> Int { 3 + 2 * span }
+    func resume(_ u: Int, _ s: State) -> Int { resumeSlot(Int(s.span[u])) }
 
     func initialState() -> State {
         var words = Array(repeating: garbage, count: 2 + 2 * units)
@@ -255,7 +310,9 @@ struct Model: ExplorableModel {
                      workers: c.rounds.map { Worker(rounds: Int8($0)) },
                      pub: Publisher(requestsLeft: Int8(c.requests)),
                      unitLife: Array(repeating: 0, count: units),
-                     needs: Array(repeating: false, count: workerCount))
+                     needs: Array(repeating: false, count: workerCount),
+                     span: Array(repeating: -1, count: units),
+                     spanOwner: Array(repeating: -1, count: units))
     }
 
     func fingerprint(_ s: State) -> UInt64 {
@@ -264,13 +321,31 @@ struct Model: ExplorableModel {
         return UInt64(bitPattern: Int64(h.finalize()))
     }
 
-    func isWitness(_ s: State) -> Bool { s.workers.contains { $0.inUnit >= 0 } }
+    func isWitness(_ s: State) -> Bool {
+        // Part 2c's probe: a state in which a later unit holds a span an
+        // earlier one held (the allocator's reuse is reached).
+        if c.witnessSpanReuse { return (0..<units).contains { s.span[$0] >= 0 && Int(s.span[$0]) < $0 } }
+        return s.workers.contains { $0.inUnit >= 0 }
+    }
 
     var publishOrder: Order { c.orderedPublish ? .release : .relaxed }
 
     /// The publisher's steps in order, by the configuration.
     func next(_ pc: PublisherPC) -> PublisherPC {
         let enter: PublisherPC = c.weakRequest && !c.readRequestInside ? .take : .enter
+        if c.compileThread {
+            // The facts first, then the unit made; then as below from the
+            // unit's words on.
+            switch pc {
+            case .request: return .factsEnter
+            case .factsEnter: return .factsSlot
+            case .factsSlot: return .factsRead
+            case .factsRead: return .factsLeave
+            case .factsLeave: return .lower
+            case .lower: return c.unitBeforeLine ? .writeRecord : enter
+            default: break
+            }
+        }
         if c.unitBeforeLine {
             switch pc {
             case .request: return .writeRecord
@@ -282,6 +357,7 @@ struct Model: ExplorableModel {
             case .publishFirst: return .publishSecond
             case .publishSecond: return .leave
             case .leave, .done: return .request
+            case .factsEnter, .factsSlot, .factsRead, .factsLeave, .lower: return .request
             }
         }
         switch pc {
@@ -294,6 +370,7 @@ struct Model: ExplorableModel {
         case .writeRecord: return .writeResume
         case .writeResume: return .leave
         case .leave, .done: return .request
+        case .factsEnter, .factsSlot, .factsRead, .factsLeave, .lower: return .request
         }
     }
 
@@ -345,8 +422,10 @@ struct Model: ExplorableModel {
             func into(_ u: Int, _ what: String) -> Violation<Claim>? {
                 if s.unitLife[u] == 3 { return bad(.nothingFreedIsUsed, "W\(w) \(what) unit \(u), whose range was given out again") }
                 let r = s.mem.load(w, record(u), .relaxed)!
-                let q = s.mem.load(w, resume(u), .relaxed)!
+                let q = s.mem.load(w, resume(u, s), .relaxed)!
                 if r == garbage || q == garbage { return bad(.wholeBeforeFindable, "W\(w) \(what) unit \(u) before its words were written") }
+                // Part 2c: the span names another unit (a later unit took it).
+                if q != u + 1 { return bad(.nothingFreedIsUsed, "W\(w) \(what) unit \(u) through a span that names unit \(q - 1)") }
                 if s.content == 0 { return bad(.nothingFreedIsUsed, "W\(w) \(what) the code of a method that was freed") }
                 if r != Int(s.content) { return bad(.codeMatchesMethod, "W\(w) \(what) unit \(u), compiled from method \(r), for an entry that holds method \(s.content)") }
                 return nil
@@ -466,8 +545,15 @@ struct Model: ExplorableModel {
                 var stop = s
                 stop.pub.pc = .done
                 add("P asks for nothing more", stop)
-                if p.requestsLeft > 0 && s.reachable && s.content != 0 && !s.bound {
+                if c.compileThread && p.requestsLeft > 0 && s.reachable && s.content != 0 && !s.bound {
+                    // Part 2c: the request names the method only.
+                    n.pub.requestsLeft -= 1
+                    n.req = s.content
+                    n.pub.pc = next(.request)
+                    add("P takes a request: a weak entry names method \(s.content)", n)
+                } else if p.requestsLeft > 0 && s.reachable && s.content != 0 && !s.bound {
                     let u = units - Int(p.requestsLeft)
+                    n.span[u] = Int8(u)
                     n.pub.requestsLeft -= 1
                     n.pub.unit = Int8(u)
                     n.pub.hash = s.content
@@ -483,9 +569,54 @@ struct Model: ExplorableModel {
                 n.pub.pc = next(.writeRecord)
                 add("P writes unit \(p.unit)'s group record (compiled from method \(p.hash))", n)
             case .writeResume:
-                n.mem.store(publisher, resume(Int(p.unit)), Int(p.unit) + 1, .relaxed)
+                n.mem.store(publisher, resume(Int(p.unit), s), Int(p.unit) + 1, .relaxed)
                 n.pub.pc = next(.writeResume)
                 add("P writes unit \(p.unit)'s resume entry", n)
+            case .factsEnter:
+                n.pub.participating = c.factsInside
+                n.pub.pc = next(.factsEnter)
+                add(c.factsInside ? "P becomes a participant to read the facts" : "P reads the facts without participating", n)
+            case .factsSlot:
+                n.pub.held = s.req
+                n.pub.pc = next(.factsSlot)
+                add("P reads the request's entry for the facts (method \(s.req))", n)
+            case .factsRead:
+                func drop(_ why: String, dead: Bool = false) {
+                    n.pub.participating = false
+                    n.req = 0
+                    if dead { n.dead = true }
+                    n.pub.pc = .request
+                    add("P \(why): the request is dropped, no unit made", n)
+                }
+                switch names(p.held, s) {
+                case .cleared: drop("finds the request's entry cleared for the facts (its method died)", dead: true)
+                case .freed:
+                    add("P reads the facts", n, bad(.nothingFreedIsUsed, "the compile thread reads the facts of an entry that was freed (its request named method \(p.held))"))
+                case .other: drop("reads the facts of the object the request's entry leads to: not the method")
+                case .live:
+                    n.pub.hash = s.content
+                    n.pub.epoch = s.methodEpoch
+                    n.pub.pc = next(.factsRead)
+                    add("P reads method \(s.content)'s facts", n)
+                }
+            case .factsLeave:
+                n.pub.participating = false
+                n.pub.pc = next(.factsLeave)
+                add("P leaves to lower", n)
+            case .lower:
+                // The next unit slot and a span: the first free one, else
+                // the high-water mark.
+                let u = Int(s.made)
+                var sp = -1
+                for k in 0..<Int(s.spansUsed) where s.spanOwner[k] == -1 { sp = k; break }
+                if sp < 0 { sp = Int(s.spansUsed); n.spansUsed += 1 }
+                n.made += 1
+                n.span[u] = Int8(sp)
+                n.spanOwner[sp] = Int8(u)
+                n.unitLife[u] = 1
+                n.pub.unit = Int8(u)
+                n.pub.pc = next(.lower)
+                add("P lowers method \(p.hash)'s facts into unit \(u), span \(sp)\(sp < Int(s.spansUsed) ? " (given out again)" : "")", n)
             case .take:
                 n.pub.held = s.req
                 n.pub.pc = next(.take)
@@ -501,10 +632,20 @@ struct Model: ExplorableModel {
                     n.rootHeld = false
                     n.req = 0
                     if dead { n.dead = true }
-                    n.unitLife[Int(p.unit)] = 2
+                    if c.compileThread {
+                        // Part 2c: a unit with no group published gives its
+                        // span back at once (the trap over it, by the
+                        // publisher's own store).
+                        let u = Int(p.unit)
+                        n.unitLife[u] = 3
+                        n.spanOwner[Int(s.span[u])] = -1
+                        n.mem.store(publisher, resume(u, s), garbage, .relaxed)
+                    } else {
+                        n.unitLife[Int(p.unit)] = 2
+                    }
                     n.pub.unit = -1
                     n.pub.pc = .request
-                    add("P \(why): the request is dropped", n)
+                    add("P \(why): the request is dropped\(c.compileThread ? ", its unit's span given back at once" : "")", n)
                 }
                 if c.weakRequest {
                     // Part 2b: the method is the request entry's, read here
@@ -626,9 +767,17 @@ struct Model: ExplorableModel {
             if c.epochBeforeReuse && s.needs.contains(true) { continue }
             var n = s
             n.unitLife[u] = 3
-            n.mem.words[record(u)] = garbage
-            n.mem.words[resume(u)] = garbage
-            add("unit \(u)'s range is given out again", n)
+            if c.compileThread {
+                // Part 2c: the span goes back to the allocator; the code
+                // and the group record stay mapped.
+                n.mem.words[resume(u, s)] = garbage
+                n.spanOwner[Int(s.span[u])] = -1
+                add("unit \(u)'s span \(s.span[u]) goes back to the allocator", n)
+            } else {
+                n.mem.words[record(u)] = garbage
+                n.mem.words[resume(u, s)] = garbage
+                add("unit \(u)'s range is given out again", n)
+            }
         }
         return out
     }

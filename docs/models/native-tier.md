@@ -76,6 +76,8 @@ emptied by a stop **only while it is a participant**.
 | `deathClearsRequest` (part 2b) | 4 (the publisher reads a freed entry) |
 | `forwardRewritesRequest` (part 2b) | 3, the brief said; the model finds 4 (below) |
 | `readRequestInside` (part 2b; off: the publisher reads the request's entry before it becomes a participant) | 3 or 4 |
+| `factsInside` (part 2c of the compiling module; off: the compile thread reads a method's facts, its request entry and then the entry's bytes, outside a participation) | 4 |
+| `compileThread` (part 2c; a configuration, not a rule: off is the vehicle's form, units fixed at the bind) | none |
 
 ## Configurations
 
@@ -416,3 +418,82 @@ module doc has the files' state):
 | `readRequestInside` | `publishNext` reads the slot after `enterVM`; a cleared slot is dropped (`nativeRequestsDead`); the hook's point `requested` gets the slot's value, read under the lock for the test to compare, which the publisher never uses. The broken variant `nativeRequestReadOutside` reads it before `enterVM` |
 | leave | the slot is freed with the request (published, dropped, or no unit) |
 
+
+## Part 2c of the compiling module: the compile thread (2026-12-10)
+
+`docs/modules/native-tier-compile.md`, "Part 2c: the compile thread",
+step 1. The compile thread is the publisher and the compiler: a request
+names a method only, and the unit that will hold its group is made after
+the request, at run time. What the model gains, as the configuration
+`compileThread` (off is the module files' form, which keeps its states):
+
+| Step | The compile thread |
+|---|---|
+| request | a weak entry names the method; no unit, no hash, no group yet |
+| facts enter | the publisher becomes a participant (`factsInside`) |
+| facts slot | it reads the request's entry (the method it names) |
+| facts read | it reads that entry's bytes: cleared, the request is dropped as dead; another object, dropped; freed, claim 4 |
+| facts leave | it leaves to lower |
+| lower | the next unit slot (never used again) and a span of the resume table: the first free span, else the high-water mark |
+| write unit | the group record (the unit's own memory, kept until the VM's end) and the resume entry into the unit's span |
+| enter, recheck, publish, leave | as before (the request's entry read again inside, the hash compared again) |
+| drop at the recheck | a unit with no published group gives its span back at once, the trap over it by the publisher's own store: no line ever named the unit |
+| retire, release | the span goes back to the allocator after the code epoch (`epochBeforeReuse`); the code and the record stay |
+
+A worker that enters or resumes in a unit now also reads the resume entry
+of the unit's span and checks that it names that unit: a span a later
+unit took names the later unit (claim 4).
+
+Item 7 of part 1 expected no new step for units made at run time. The
+model has five, all the compile thread's own (the facts' four and the
+lower step); the steps the workers and the stops take are unchanged, and
+so is every rule they lean on. The span's reuse is the old range's reuse
+with a later unit as its taker.
+
+### Results (`~/kajo-scratch/native-tier-compile/part2c/runs/model-compile-2.txt`, `model-check-1.txt`)
+
+Every claim holds in each configuration with the compile thread, under
+the store-buffer model and under sequential consistency:
+
+| Configuration | States | Transitions | Longest trace | Under sequential consistency |
+|---|--:|--:|--:|--:|
+| `compileOnly` | 19 472 | 68 497 | 34 | 11 779 states |
+| `compileAndForward` | 633 032 | 2 796 436 | 54 | 245 049 |
+| `compileAndDie` | 246 329 | 924 226 | 55 | 110 281 |
+
+The configurations without the compile thread keep their counts
+(`publishAndForward` 998 635 states, `publishAndDie` 323 182,
+`publishOnly` 17 597). A later unit takes a span a retired or never
+published unit gave back in 210 012 states of `compileAndForward` and
+68 661 of `compileAndDie` (the probe `witnessSpanReuse` counts them as
+its witnesses), with no violation.
+
+Each rule the compile thread leans on, off, finds its claim with units
+made at run time:
+
+| Rule off | Found | In |
+|---|---|---|
+| `unitBeforeLine` | claim 2 (a worker resumes in the unit before its words were written) | `compileOnly` |
+| `epochBeforeReuse` | claim 4 (a worker returns from the VM into the retired unit's shared function after its span was given out) | `compileAndForward` |
+| `readRequestInside` | claim 4 (the publisher reads a freed entry) | `compileAndDie`, `compileAndForward` |
+| `factsInside` (new) | claim 4 (the compile thread reads the facts of an entry that was freed: a death between the slot's read and the bytes') | `compileAndDie`, `compileAndForward` |
+| `recheck` | claim 3 (a worker resumes in code compiled from the method before its forward) | `compileAndForward` |
+
+With `epochBeforeReuse` off, `compileAndDie` finds nothing, as
+`publishAndDie` did: a death needs no frame of the method, so no worker
+is inside the unit it retires.
+
+What the model says for the code:
+
+1. **The facts are read inside one participation, slot and bytes both.**
+   A death and the entry's free between the two reads is claim 4; the
+   comparison at publication does not cover it, because the fault is the
+   read itself.
+2. **The hash compared again at publication stays.** The facts are read
+   long before the publication (a batch is lowered in between), and a
+   forward in between is claim 3 without it.
+3. **A unit none of whose groups was published needs no code epoch.** Its
+   span goes back at once; the claims hold with it (no line named it).
+4. **A span given to a later unit is safe under the same code epoch**: a
+   retired unit's span is the old range, and the later unit is its next
+   holder. Nothing more is needed (no epoch of its own, no second word).
