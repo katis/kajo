@@ -152,3 +152,15 @@ quiescent just after it. The range then goes to another unit. The
 vehicle unloads nothing; freeing real code memory belongs to the module
 that compiles in the process, at the point where the range changes
 hands.
+
+## Built (the product's configuration on real code, part 2)
+
+`docs/modules/product-config.md`, 2026-12-10. The product's subset rule
+also counts a special send of `=`, `size` or `at:` as a send of that
+selector, so their implementors are compiled as a `send`'s callees are
+(`kajo aot --subset callees,special==,special=size,special=at:`, the
+default; `special=all` and `depth=<n>|all` are options no default
+chooses). Nine tenths of the product configuration's crossings in the
+kernel's tests went into those fallbacks. No rule of this record
+changed: the interpreter still leaves for native code only at
+`pollSlow` and `returnSlow`.

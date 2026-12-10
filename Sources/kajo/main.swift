@@ -79,7 +79,9 @@ else its library from lower/, built by scripts/lower-build.sh, found by
 KAJO_LOWER_LIB, beside kajo or under .build/lower/release). Link the object
 into a dylib and pass it to `run --native` (or `test --native`), or into a
 static library an app links. The defaults are the product's configuration:
-methods with a loop and the methods they send to (the rest run
+methods with a loop and the methods they send to, a special send of =,
+size or at: counted as a send (--subset callees,special==,special=size,
+special=at:; the rest run
 interpreted, named in excluded.txt), a send in a cold function through one
 shared helper. --full: every method, every send inline. --subset
 loops|callees[,special=<selector>|all]...[,depth=<n>|all][,no-accessors]

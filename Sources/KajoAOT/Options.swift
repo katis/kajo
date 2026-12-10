@@ -55,8 +55,10 @@ package struct AOTOptions: Sendable {
     package var brokenLowerNoConflict = false
     /// Lever f: only the methods the rule names are lowered; the rest run
     /// interpreted (not declined: excluded). The product's configuration
-    /// is the methods with a loop and what they send to.
-    package var subset: AOTSubset? = AOTSubset(callees: true)
+    /// is the methods with a loop and what they send to, a special send of
+    /// `=`, `size` or `at:` counting as a send (the product's configuration
+    /// on real code, part 2: docs/modules/product-config.md).
+    package var subset: AOTSubset? = AOTSubset.product
     /// The native tier's core, part 2 (docs/modules/native-tier-core.md):
     /// the methods lowered into this many units (`--units`), split by hash,
     /// each an object with its own range of the one resume table
@@ -220,6 +222,13 @@ package struct AOTSubset: Sendable, Equatable {
         self.specials = AOTSubset.specialNames.filter { specials.contains($0) }
         self.depth = depth
     }
+
+    /// The product's configuration (`kajo aot`'s default since the
+    /// product's configuration on real code, part 2): read by the rule
+    /// against the rule before it, the kernel's tests 0.906 and the
+    /// development image's 0.938 to 0.941 of its time at +1.5 percent of
+    /// text on the kernel image.
+    package static let product = AOTSubset(callees: true, specials: ["=", "size", "at:"])
 
     /// Every special send's selector, in the bytecodes' order.
     package static let specialNames: [String] = Opcode.allCases.compactMap(\.specialSelector)
