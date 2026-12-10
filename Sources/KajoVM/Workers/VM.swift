@@ -81,7 +81,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         // group at a time while workers run (requests held by pending roots).
         if let module = config.native {
             let (b, report) = unsafe bindNative(image, [module] + config.nativeUnits, late: config.nativeBindLate,
-                                                vm: state, requestOrder: config.nativeRequestOrder, workers: workerCount)
+                                                vm: state, requestOrder: config.nativeRequestOrder, workers: workerCount, jit: config.nativeJit)
             nativeReport = report
             if let b = unsafe b {
                 let p = UnsafeMutablePointer<NativeBinding>.allocate(capacity: 1)
@@ -162,12 +162,12 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// the epoch (read when nothing publishes, or in a stop).
     var nativeUnitStates: [Int] {
         guard let b = unsafe state.pointee.native else { return [] }
-        let n = unsafe b.pointee.unitCount
+        let n = unsafe b.pointee.made.pointee.load(ordering: .acquiring)
         return (0..<n).map { unsafe b.pointee.lives[$0].state.load(ordering: .acquiring) }
     }
     var nativeUnitGroups: [Int] {
         guard let b = unsafe state.pointee.native else { return [] }
-        let n = unsafe b.pointee.unitCount
+        let n = unsafe b.pointee.made.pointee.load(ordering: .acquiring)
         return (0..<n).map { unsafe b.pointee.lives[$0].groups.load(ordering: .relaxed) }
     }
     /// Worker `i`'s code epoch word (`codeQuiescent` while no native code is
@@ -279,7 +279,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         return out
     }
     var nativeBoundCount: Int { unsafe state.pointee.native?.pointee.bound.pointee.entries.count ?? 0 }
-    var nativeUnitCount: Int { unsafe state.pointee.native?.pointee.unitCount ?? 0 }
+    var nativeUnitCount: Int { unsafe state.pointee.native?.pointee.made.pointee.load(ordering: .acquiring) ?? 0 }
 
     /// Generated returns into a caller of another unit, summed over the
     /// workers (counted by units made with `LOWER_COUNT_UNIT_RETURNS`).
@@ -350,7 +350,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             unsafe w.pointee.thread = t
         }
         unsafe startYoungCollector(state)
-        if config.nativeBindLate && config.nativePublisherThread { unsafe startPublisherThread(state) }
+        if config.nativeBindLate && config.nativePublisherThread { unsafe startPublisherThread(state) } else if config.nativeJit != nil && config.nativePublisherThread { unsafe startCompileThread(state) }
     }
 
     /// Stop and join the background workers (each finishes its slice).

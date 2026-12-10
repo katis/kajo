@@ -184,6 +184,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "NativeUnitLife.retiredStop": .notPoint("relaxed only: a broken variant's reading"),
     "NativeBinding.codeEpochWanted": .notPoint("relaxed only: a request to leave native code"),
     "NativeBinding.verifyEvents": .notPoint("relaxed only: bumped inside participation or in a stop, read in a stop"),
+    "NativeBinding.made": .notPoint("part 2c: written by the compile thread alone, a releasing store inside its participation after the unit's entries and state; read acquiring in stops (a stop cannot fall between the writes)"),
     "NativeTierWorker.codeEpochWanted": .notPoint("relaxed only: a request to leave native code"),
     // The native tier, compiling in the process, part 2a: the host's once
     // flag of code compiled into memory, set at the VM's end after its

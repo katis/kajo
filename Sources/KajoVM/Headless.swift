@@ -137,6 +137,11 @@ public enum Headless {
         /// `test` (the forcing test of a request held in the queue). No
         /// option of `kajo` sets them.
         var nativeSwitches = NativeCompileTestSwitches()
+        /// The native tier, compiling in the process, part 2c: the compile
+        /// thread (`kajo run|test --jit all|product`); `native` is then its
+        /// trampoline unit (a batch of no method compiled before the start)
+        /// or a module file bound at start beside it.
+        package var jit: NativeJitConfig? = nil
 
         public init() {}
     }
@@ -355,6 +360,10 @@ public enum Headless {
         vc.nativeCodeOwner = options.nativeCode
         if options.native != nil { vc.nativeCompileSwitches = options.nativeSwitches }
         if options.bindLate && options.native == nil { return .failure(.unsupported("--bind-late: needs --native")) }
+        if options.jit != nil && (options.native == nil || options.bindLate) {
+            return .failure(.unsupported("--jit: needs its trampoline unit, and binds no module late"))
+        }
+        vc.nativeJit = options.jit
         guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
         vc.delayTimer = form
         guard options.logCapacity >= 1 else { return .failure(.unsupported("log capacity: at least 1")) }
@@ -568,6 +577,8 @@ extension Headless {
                 ("nativeRequestsDead", "\(v[.nativeRequestsDead])"),
                 ("nativeVerifyMs", unsafe String(format: "%.3f", Double(v[.nativeVerifyNs]) / 1e6)),
                 ("nativeRetiredUnitList", retired.isEmpty ? "-" : retired.map(String.init).joined(separator: ","))]
+        // Part 2c: the compile thread's fields (none without `--jit`).
+        out += vm.nativeJitFields
         return out
     }
 }
@@ -850,6 +861,7 @@ func participantName(_ index: Int, workerCount: Int) -> String {
     if index == workerCount - 1 { return "host" }
     if index == workerCount { return "marker" }
     if index == workerCount + 1 { return "young" }
+    if index == workerCount + 2 { return "compiler" }
     return "\(index)"
 }
 

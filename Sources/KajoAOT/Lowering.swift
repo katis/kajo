@@ -51,7 +51,7 @@ package enum LoweringEntry: Equatable, Sendable {
 
 package enum AOTLowering {
     /// The facts' format version (`lower/src/lib.rs`, `FACTS_VERSION`).
-    package static let factsVersion = 2
+    package static let factsVersion = nativeFactsVersion
     /// The interface's version (`LOWER_ABI`): the entry's arguments and the
     /// report's shape. A library of another is refused.
     package static let abi: UInt32 = 1
@@ -157,26 +157,9 @@ package enum AOTLowering {
     /// with its literals and plain instructions.
     package static func facts(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
                               resumeBase: Int = 0, unit: Int = 0) -> String {
-        var d = "kajo-facts \(factsVersion)\n"
-        d.reserveCapacity(infos.count * 700)
-        for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
-        // The native tier's core, part 2: the unit's first index of the one
-        // resume table and its number (not layout: not in the hash).
-        d += "const RESUME_BASE \(resumeBase)\nconst UNIT \(unit)\n"
-        d += "const LAYOUT_HASH0 \(NativeLayout.hash.0)\nconst LAYOUT_HASH1 \(NativeLayout.hash.1)\n"
-        d += "const NILV \(nilOop)\nconst TRUEV \(trueOop)\nconst FALSEV \(falseOop)\n"
-        d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
-        d += "const MAGIC \(nativeModuleMagic)\n"
-        for m in infos {
-            let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
-            d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
-            d += "lits" + m.literals.map { " \($0)" }.joined() + "\n"
-            for i in m.instructions {
-                d += "ins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
-            }
-            d += "end\n"
-        }
-        return d
+        // The native tier, compiling in the process, part 2c: one writer of
+        // the facts for the object file and the compile thread (KajoVM's).
+        nativeFactsText(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop, resumeBase: resumeBase, unit: unit)
     }
 
     /// The lowering's flags for `options` (`LOWER_*` in `lower/src/lib.rs`).

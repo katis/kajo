@@ -140,7 +140,7 @@ func unbindBound(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ i:
     unsafe nativeVerifyEvent(b)
     if cause == .forward { unsafe vm.count(.nativeUnboundForward) } else if cause == .death { unsafe vm.count(.nativeUnboundDeath) }
     var u = -1
-    for k in unsafe 0..<b.pointee.unitCount where unsafe b.pointee.units[k].holds(e.group) { u = k; break }
+    for k in unsafe 0..<b.pointee.made.pointee.load(ordering: .acquiring) where unsafe b.pointee.units[k].holds(e.group) { u = k; break }
     guard u >= 0 else { return }
     let left = unsafe b.pointee.lives[u].groups.wrappingSubtract(1, ordering: .relaxed).newValue
     if left == 0 && u != 0, unsafe b.pointee.publisher != nil,
@@ -266,7 +266,7 @@ func nativeDeathsBeforeBound(_ vm: VMPointer, _ mk: MarkingPointer) {
 /// `nativeReuseOnStopEpoch` releases once a stop has followed the
 /// retirement's (module 6's rule, every pause frees). The publisher only.
 func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) {
-    let n = unsafe b.pointee.unitCount
+    let n = unsafe b.pointee.made.pointee.load(ordering: .acquiring)
     let own = unsafe ps.pointee.own
     let sw = unsafe vm.pointee.config.nativeTestSwitches
     var wanted: UInt64 = 0
@@ -310,6 +310,7 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         }
         let range = unsafe b.pointee.units[u].range
         let next = unsafe b.pointee.units[u].next
+        let atRunTime = unsafe b.pointee.units[u].atRunTime
         // The range changes hands inside participation, so that no stop (and
         // no verifier) sees it half written: the next generation's entries,
         // its state, the retired unit's state (the Linux gate's random
@@ -322,7 +323,17 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         // retirement's E here is a worker that entered before the
         // retirement and is still inside: no later entry can store one.
         let at = unsafe smallestCodeEpochWord(vm, b)
-        if next >= 0 {
+        if atRunTime {
+            // Part 2c: a unit made at run time gives its span back to the
+            // allocator (the trap stays over it until a later unit takes
+            // it); recorded for the verifier as a reuse.
+            unsafe own.pointee.compile.spans.give(b.pointee.units[u].base, b.pointee.units[u].count)
+            unsafe vm.count(.nativeRangesReleased)
+            unsafe b.pointee.requestLock.lock()
+            unsafe b.pointee.queue.pointee.reuses.append(NativeReuse(unit: -1, from: u, retiredAt: r, smallestWord: s.word, worker: s.worker,
+                                                                    wordAtReuse: at.word, workerAtReuse: at.worker))
+            unsafe b.pointee.requestLock.unlock()
+        } else if next >= 0 {
             unsafe writeUnitEntries(b.pointee.units + next, b.pointee.resume)
             unsafe b.pointee.lives[next].state.store(NativeUnitState.registered, ordering: .releasing)
             unsafe own.pointee.holder[range] = next
@@ -364,6 +375,7 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
 func nativeRequestAtInstall(_ vm: VMPointer, _ method: Oop) {
     guard let b = unsafe vm.pointee.native, unsafe b.pointee.publisher != nil else { return }
     let om = unsafe vm.pointee.om
+    let compiling = unsafe b.pointee.jit != nil
     var todo = [method]
     var seen = Set<UInt64>()
     var made: [NativeRequest] = []
@@ -377,6 +389,13 @@ func nativeRequestAtInstall(_ vm: VMPointer, _ method: Oop) {
             }
         }
         if unsafe nativeGroup(b.pointee.table, m.raw) != nil { continue }
+        // Part 2c: with the compile thread every installed method (and its
+        // block methods) is asked for by itself; the thread compiles it.
+        if compiling {
+            let slot = unsafe takeRequestSlot(b, m.raw)
+            made.append(NativeRequest(slot: slot, unit: -1, group: 0, atRunTime: true))
+            continue
+        }
         guard let h = nativeMethodHash(om, m) else { continue }
         var found: (Int, UnsafeRawPointer)? = nil
         for u in unsafe 0..<b.pointee.generation0 {

@@ -189,6 +189,16 @@ public struct NativeBindReport: Sendable, Equatable {
     let trap: UnsafeRawPointer
     let requestLock: PlatformMutex
     let requestCond: PlatformCondition
+    /// The native tier, compiling in the process, part 2c (Native/
+    /// NativeCompile.swift): the unit slots reserved at the bind (the bind's
+    /// units and `NativeJitConfig.unitCapacity` more with `--jit`), the
+    /// slots in use (the bind's units, then each unit the compile thread
+    /// registered: written by it alone with a releasing store inside its
+    /// participation after the unit's entries and state, read by the stops
+    /// and the verifier), and what the compile thread compiles (nil: none).
+    let unitCapacity: Int
+    let made: UnsafeMutablePointer<Atomic<Int>>
+    let jit: NativeJitConfig?
     /// Part 2b, step 3 (docs/modules/native-tier-compile.md, decision 88's
     /// question 1): the events the native verifier checks, counted: a
     /// publication, an unbind (a forward, a death, the test's seam), a
@@ -263,11 +273,13 @@ let nativeResumeCapacity = 1 << 22
 /// (Native/NativeUnits.swift). Without it every unit is registered and
 /// every match bound now, its method a root, as AOT 1 did for one module.
 func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm: VMPointer? = nil,
-                requestOrder: NativeRequestOrder = .roundRobin, workers: Int = 0) -> (NativeBinding?, NativeBindReport) {
+                requestOrder: NativeRequestOrder = .roundRobin, workers: Int = 0,
+                jit: NativeJitConfig? = nil) -> (NativeBinding?, NativeBindReport) {
     let t0 = Clock.uptimeNs()
     var report = NativeBindReport()
     precondition(!units.isEmpty, "a binding has a unit")
     precondition(unsafe !late || vm != nil, "late binding needs the VM's pending roots")
+    precondition(unsafe jit == nil || (vm != nil && !late), "the compile thread is a VM's, with its units bound at start")
     for (u, module) in units.enumerated() {
         if let r = module.refusal(image: image) {
             report.refused = units.count == 1 ? r : "unit \(u): \(r)"
@@ -322,7 +334,9 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         report.refused = "cannot reserve the resume table"
         return (nil, report)
     }
-    let unitTable = UnsafeMutablePointer<NativeUnit>.allocate(capacity: units.count)
+    // Part 2c: room for the units the compile thread makes.
+    let capacity = units.count + (jit?.unitCapacity ?? 0)
+    let unitTable = UnsafeMutablePointer<NativeUnit>.allocate(capacity: capacity)
     for (u, module) in units.enumerated() {
         var nu = unsafe NativeUnit(module: module, base: module.resumeBase, count: module.resumeCount,
                                    groups: module.pointer(ModuleOffset.groups), groupCount: module.groupCount)
@@ -330,8 +344,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         unsafe nu.next = (u + 1..<units.count).first { rangeOf[$0] == rangeOf[u] } ?? -1
         unsafe (unitTable + u).initialize(to: nu)
     }
-    let lives = UnsafeMutablePointer<NativeUnitLife>.allocate(capacity: units.count)
-    for u in 0..<units.count { unsafe (lives + u).initialize(to: NativeUnitLife()) }
+    let lives = UnsafeMutablePointer<NativeUnitLife>.allocate(capacity: capacity)
+    for u in 0..<capacity { unsafe (lives + u).initialize(to: NativeUnitLife()) }
     let shared = UnsafeMutablePointer<NativeUnitsShared>.allocate(capacity: 1)
     unsafe shared.initialize(to: NativeUnitsShared())
     // Unit 0 holds the trampoline: registered now, before any worker runs,
@@ -350,6 +364,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     let bound = UnsafeMutablePointer<NativeBoundList>.allocate(capacity: 1)
     unsafe bound.initialize(to: NativeBoundList())
     var requests: [[NativeRequest]] = Array(repeating: [], count: units.count)
+    var jitRequests: [NativeRequest] = []
     // Part 2b: the requests' weak list lives in the queue, made before them.
     let queue = UnsafeMutablePointer<NativeRequestQueue>.allocate(capacity: 1)
     unsafe queue.initialize(to: NativeRequestQueue())
@@ -365,6 +380,14 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         }
         guard let (u, g) = unsafe found else {
             report.unboundNoMatch += 1
+            // Part 2c: a method the compile thread is to compile (every one,
+            // or the subset `--jit product` chose by content) is a request
+            // naming the method only, a slot of the weak list.
+            if let jit, jit.chosen?.contains(NativeHashKey(h)) ?? true {
+                let slot = unsafe queue.pointee.list.take(m.raw)
+                jitRequests.append(NativeRequest(slot: slot, unit: -1, group: 0))
+                report.requests += 1
+            }
             continue
         }
         if late {
@@ -391,12 +414,19 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
         let p = UnsafeMutablePointer<NativePublisher>.allocate(capacity: 1)
         unsafe p.initialize(to: NativePublisher(requests: requestOrder.arrange(Array(requests.prefix(generation0))), ranges: units.count))
         unsafe publisher = p
+    } else if jit != nil {
+        // Part 2c: the compile thread is the publisher; its spans start past
+        // every range of the bind's units.
+        let p = UnsafeMutablePointer<NativePublisher>.allocate(capacity: 1)
+        unsafe p.initialize(to: NativePublisher(requests: jitRequests, ranges: units.count))
+        unsafe p.pointee.own.pointee.compile.spans.high = units.map { $0.resumeBase + $0.resumeCount }.max() ?? 0
+        unsafe publisher = p
     }
     // Part 3: the code epoch and each worker's word (late binding only: a
     // bind at start retires nothing).
     let codeEpochNow = unsafe lined(VMWord<UInt64>(1))
     let codeEpochWanted = unsafe lined(Atomic<UInt64>(0))
-    let count = late ? workers : 0
+    let count = late || jit != nil ? workers : 0
     let words = UnsafeMutablePointer<UnsafeMutablePointer<VMWord<UInt64>>>.allocate(capacity: max(1, count))
     for i in 0..<count { unsafe words[i] = lined(VMWord<UInt64>(codeQuiescent)) }
     unsafe om.gc.pointee.nativeTable = table
@@ -408,7 +438,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
                                  shared: shared, bound: bound, publisher: publisher, generation0: generation0, lives: lives,
                                  codeEpochNow: codeEpochNow, codeEpochWanted: codeEpochWanted, codeEpochWords: words,
                                  codeEpochCount: count, queue: queue, trap: nativeRetiredTrapAddress(),
-                                 requestLock: makeMutex(), requestCond: makeCond(),
+                                 requestLock: makeMutex(), requestCond: makeCond(), unitCapacity: capacity,
+                                 made: lined(Atomic<Int>(units.count)), jit: jit,
                                  verifyEvents: lined(Atomic<UInt64>(1))), report)
 }
 
@@ -439,13 +470,16 @@ func unbindNative(_ image: Image, _ b: NativeBinding) {
     unsafe VirtualMemory.release(b.table, b.tableBytes)
     unsafe VirtualMemory.release(b.resume, b.resumeBytes)
     unsafe b.vt.deallocate()
-    unsafe b.units.deinitialize(count: b.unitCount)
+    unsafe b.units.deinitialize(count: b.made.pointee.load(ordering: .acquiring))
     unsafe b.units.deallocate()
     unsafe b.shared.deinitialize(count: 1)
     unsafe b.shared.deallocate()
     unsafe b.bound.deinitialize(count: 1)
     unsafe b.bound.deallocate()
     if let p = unsafe b.publisher {
+        // Part 2c: the arenas of the units the compile thread made, now that
+        // no thread can run their code.
+        if let jit = unsafe b.jit { unsafe releaseCompiledUnits(jit, &p.pointee.own.pointee.compile) }
         unsafe p.pointee.own.deinitialize(count: 1)
         unsafe p.pointee.own.deallocate()
         unsafe p.deinitialize(count: 1)
@@ -455,8 +489,9 @@ func unbindNative(_ image: Image, _ b: NativeBinding) {
         unsafe om.gc.pointee.nativeUnbound = nil
         unsafe om.gc.pointee.nativeDeaths = nil
     }
-    unsafe b.lives.deinitialize(count: b.unitCount)
+    unsafe b.lives.deinitialize(count: b.unitCapacity)
     unsafe b.lives.deallocate()
+    unsafe unlined(b.made)
     unsafe unlined(b.codeEpochNow)
     unsafe unlined(b.codeEpochWanted)
     for i in unsafe 0..<b.codeEpochCount { unsafe unlined(b.codeEpochWords[i]) }

@@ -63,6 +63,9 @@ import Synchronization
     /// after this one (-1: none). Set at the bind, never changed.
     var range = 0
     var next = -1
+    /// Part 2c: made at run time by the compile thread (its own span, no
+    /// next generation: its span goes back to the allocator).
+    var atRunTime = false
 
     /// Whether `g` is one of this unit's group records.
     func holds(_ g: UInt) -> Bool {
@@ -252,6 +255,8 @@ struct NativePublisherOwn {
     var ready: [NativeRequest] = []
     var epochWaitStart: UInt64 = 0
     var epochWaitMaxNs: UInt64 = 0
+    /// Part 2c: the compile thread's own state (Native/NativeCompile.swift).
+    var compile = NativeCompileOwn()
 }
 
 /// The order the publisher takes the requests in.
@@ -291,6 +296,14 @@ enum NativePublishPoint: Int32 {
     /// the next unit's state is read; outside participation. The value is
     /// the unit's index, not a method.
     case serviced = 3
+    /// Part 2c: the compile thread, for each request of a batch before it
+    /// enters to read the facts (outside participation); the value is the
+    /// slot's method as read under `requestLock`.
+    case factsRequested = 4
+    /// Part 2c: the compile thread after the batch's lowering, before each
+    /// method's publication (outside participation); the value is the
+    /// method whose facts were read.
+    case lowered = 5
 }
 
 /// A test's hook at the publisher's points (C convention: it runs on the
@@ -418,7 +431,7 @@ func requestNamesAMethod(_ om: ObjectMemory, _ m: UInt64) -> Bool {
 
 /// Part 3: the next request: a run-time request a reuse made ready again,
 /// the bind's next, or the next made at run time.
-private func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>, hold: Bool = false) -> NativeRequest? {
+func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>, hold: Bool = false) -> NativeRequest? {
     let own = unsafe ps.pointee.own
     if unsafe !own.pointee.ready.isEmpty { return unsafe own.pointee.ready.removeFirst() }
     if unsafe own.pointee.next < ps.pointee.requests.count {
@@ -691,7 +704,8 @@ func verifyNativeAtStop(_ vm: VMPointer) {
 /// and traps in a build that traps.
 func verifyNativeNow(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) {
     let om = unsafe vm.pointee.om
-    let n = unsafe b.pointee.unitCount
+    // Part 2c: the units in slots now (the bind's and those made since).
+    let n = unsafe b.pointee.made.pointee.load(ordering: .acquiring)
     var problems: [String] = []
     var states: [Int] = []
     for u in 0..<n { states.append(unsafe b.pointee.lives[u].state.load(ordering: .acquiring)) }
@@ -749,12 +763,24 @@ func verifyNativeNow(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) 
     for u in 0..<n where unsafe states[u] == NativeUnitState.retired && b.pointee.publisher == nil {
         problems.append("unit \(u) is retired and awaits its code epoch with no publisher to release its range")
     }
+    // Part 2c: the spans registered units hold, sorted, for a retired unit
+    // made at run time whose span a later unit took in part or whole.
+    let held = (0..<n).filter { states[$0] == NativeUnitState.registered }
+        .map { unsafe (b.pointee.units[$0].base, b.pointee.units[$0].count) }.filter { $0.1 > 0 }.sorted { $0.0 < $1.0 }
+    func heldByRegistered(_ ix: Int) -> Bool {
+        var lo = 0, hi = held.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if held[mid].0 + held[mid].1 <= ix { lo = mid + 1 } else { hi = mid }
+        }
+        return lo < held.count && held[lo].0 <= ix
+    }
     for u in 0..<n where states[u] == NativeUnitState.retired || states[u] == NativeUnitState.released {
         let r = unsafe b.pointee.units[u].range
         // The range's holder now: a registered unit of the same range.
         if (0..<n).contains(where: { unsafe b.pointee.units[$0].range == r && states[$0] == NativeUnitState.registered }) { continue }
         let base = unsafe b.pointee.units[u].base, count = unsafe b.pointee.units[u].count
-        for k in 0..<count {
+        for k in 0..<count where unsafe !(b.pointee.units[u].atRunTime && heldByRegistered(base + k)) {
             let e = unsafe b.pointee.resume + (base + k) * ResumeOffset.stride
             if unsafe e.load(fromByteOffset: ResumeOffset.fn, as: UInt.self) != UInt(bitPattern: b.pointee.trap) {
                 problems.append("the range of retired unit \(u) holds a resume entry that is not the trap (index \(base + k))")
@@ -785,10 +811,10 @@ func verifyNativeNow(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) 
     // wrong by its reading and is safe by its time, and the first check
     // names it.
     for r in reuses where r.smallestWord <= r.retiredAt {
-        problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to unit \(r.unit) while worker \(r.worker)'s code epoch word read \(r.smallestWord)")
+        problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to \(r.unit < 0 ? "the span allocator" : "unit \(r.unit)") while worker \(r.worker)'s code epoch word read \(r.smallestWord)")
     }
     for r in reuses where r.wordAtReuse <= r.retiredAt {
-        problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to unit \(r.unit) with worker \(r.workerAtReuse) inside its code: its code epoch word read \(r.wordAtReuse) at the reuse")
+        problems.append("the range of unit \(r.from) (retired at code epoch \(r.retiredAt)) was given to \(r.unit < 0 ? "the span allocator" : "unit \(r.unit)") with worker \(r.workerAtReuse) inside its code: its code epoch word read \(r.wordAtReuse) at the reuse")
     }
     // Markers: every Process with a stack, its frames from the saved header.
     unsafe vm.pointee.schedLock.lock()

@@ -427,6 +427,12 @@ enum Counter: Int, CaseIterable {
     case nativeRequestsDead
     /// Part 2b, step 3: the native verifier's time at stops, nanoseconds.
     case nativeVerifyNs
+    /// Part 2c (Native/NativeCompile.swift): the compile thread's batches,
+    /// the methods its units hold, its units none of whose groups was
+    /// published (never registered), the requests it dropped after it
+    /// stopped compiling, and whether it stopped (a full or refused region,
+    /// no span, no unit slot).
+    case nativeJitBatches, nativeJitMethodsLowered, nativeJitUnitsUnpublished, nativeJitRequestsAfterStop, nativeJitStopped
 }
 
 /// A snapshot of the counters.

@@ -117,7 +117,7 @@ package struct MemoryReport: Sendable {
 package final class CodeRegion: Sendable {
     /// The lowering's region, as an address (it outlives the process's use).
     let address: UInt
-    var pointer: UnsafeRawPointer { unsafe UnsafeRawPointer(bitPattern: address).unsafelyUnwrapped }
+    package var pointer: UnsafeRawPointer { unsafe UnsafeRawPointer(bitPattern: address).unsafelyUnwrapped }
 
     private init(_ p: UnsafeRawPointer) { address = UInt(bitPattern: p) }
 
@@ -169,7 +169,7 @@ extension AOTLowering {
 
     /// The address of one of the memory front's entries: in the library
     /// `library` names, else where `entry()` finds the lowering.
-    static func memorySymbol(_ name: String, library: String? = nil) -> UnsafeRawPointer? {
+    package static func memorySymbol(_ name: String, library: String? = nil) -> UnsafeRawPointer? {
         guard let found = library.map({ LoweringEntry.library($0) }) ?? entry() else { return nil }
         switch found {
         case .linked: return unsafe nativeMainImageSymbol(name)

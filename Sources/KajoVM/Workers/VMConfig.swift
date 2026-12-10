@@ -95,6 +95,12 @@ struct VMConfig: Sendable {
         get { nativeTier?.codeOwner }
         set { nativeTier = NativeTierConfig(nativeTier, codeOwner: .some(newValue)) }
     }
+    /// The native tier, compiling in the process, part 2c: the compile
+    /// thread's configuration (`--jit`; nil: no compile thread).
+    var nativeJit: NativeJitConfig? {
+        get { nativeTier?.jit }
+        set { nativeTier = NativeTierConfig(nativeTier, jit: .some(newValue)) }
+    }
     /// Part 3: the broken variants of unbinding and retirement.
     var nativeTestSwitches: NativeTierTestSwitches {
         get { nativeTier?.testSwitches ?? NativeTierTestSwitches() }
@@ -409,6 +415,14 @@ struct NativeCompileTestSwitches: Sendable {
     /// follow an event it checks. A test switch: the product has no such
     /// option.
     var nativeVerifyEveryStop = false
+    /// Part 2c, the broken variant of the model's `factsInside`: the
+    /// compile thread reads a batch's slots and every method's facts
+    /// outside a participation, so a stop (a death, the entry freed) can
+    /// fall between the slot and the entry's bytes. A data race by
+    /// construction: its test is skipped under the sanitizer; the facts
+    /// reader's check that the slot names a method (a native verifier
+    /// failure) is what fails.
+    var jitFactsReadOutside = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no
@@ -461,11 +475,13 @@ final class NativeTierConfig: Sendable {
     /// `VM.destroy` after the workers were joined. nil for a module file's
     /// code, which stays loaded for the process's life.
     let codeOwner: NativeCodeOwner?
+    /// Part 2c: the compile thread's configuration (nil: none).
+    let jit: NativeJitConfig?
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
          testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil,
-         compileSwitches: NativeCompileTestSwitches? = nil) {
+         compileSwitches: NativeCompileTestSwitches? = nil, jit: NativeJitConfig?? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -475,5 +491,6 @@ final class NativeTierConfig: Sendable {
         self.testSwitches = testSwitches ?? o?.testSwitches ?? NativeTierTestSwitches()
         self.compileSwitches = compileSwitches ?? o?.compileSwitches ?? NativeCompileTestSwitches()
         self.codeOwner = codeOwner ?? o?.codeOwner
+        self.jit = jit ?? o?.jit
     }
 }

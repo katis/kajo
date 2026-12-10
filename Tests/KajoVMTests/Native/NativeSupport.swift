@@ -49,6 +49,36 @@ enum NativeTest {
     /// the method-replacing step (`randomProgramsAgreeWithTheirModelReplacingMethods`).
     @TaskLocal static var replacing = false
 
+    /// The native tier, compiling in the process, part 2c: the random
+    /// programs' runtimes compile with the compile thread
+    /// (`randomProgramsAgreeWithTheirModelUnderTheCompileThread`).
+    @TaskLocal static var jit = false
+
+    /// Part 2c: unit 0 for the compile thread (a batch of no method: the
+    /// trampoline and the shared functions) for an image's nil, true and
+    /// false, compiled once a process into its region and never given back
+    /// (the random programs make a VM a seed; one unit 0 serves them all).
+    private static let unit0Cache = Mutex<[String: NativeModule]>([:])
+    static func jitUnit0(for image: Image) throws -> NativeModule {
+        let key = "\(image.nilObject.raw) \(image.trueObject.raw) \(image.falseObject.raw)"
+        if let m = unit0Cache.withLock({ $0[key] }) { return m }
+        let lib = try #require(lowerLibrary, "scripts/lower-build.sh")
+        let (m, _, r) = AOTLowering.memory([], nilOop: image.nilObject.raw, trueOop: image.trueObject.raw, falseOop: image.falseObject.raw,
+                                           specialSelectors: [:], options: CompileMode.all.options, library: lib)
+        guard let m else { throw CompileError(description: "unit 0: \(r.message)") }
+        unit0Cache.withLock { $0[key] = m }
+        return m
+    }
+
+    /// Part 2c: the compile thread's configuration over the test library.
+    static func jitConfig(mode: String = "all", batch: Int = 32, region: CodeRegion? = nil, holdUs: Int = 0) throws -> NativeJitConfig {
+        let lib = try #require(lowerLibrary, "scripts/lower-build.sh")
+        let lower = try #require(AOTLowering.memorySymbol("kajo_lower_memory", library: lib))
+        let release = try #require(AOTLowering.memorySymbol("kajo_lower_memory_release", library: lib))
+        return NativeJitConfig(mode: mode, chosen: nil, flags: AOTLowering.flags(CompileMode.all.options) & ~UInt64(1), batch: batch,
+                               lower: lower, release: release, region: region?.pointer, holdUs: holdUs)
+    }
+
     /// The lowering's library: this checkout's `.build/lower/release/`
     /// (scripts/lower-build.sh puts it there), or what `AOTLowering` finds.
     static let lowerLibrary: String? = {
