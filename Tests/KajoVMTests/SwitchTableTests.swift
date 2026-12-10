@@ -27,6 +27,9 @@ let switchStructs: [(file: String, name: String)] = [
     ("Relocation/RelocationConfig.swift", "RelocationTestSwitches"), ("YoungCollection/YoungConfig.swift", "YoungTestSwitches"),
     // The native tier's core, part 3: held by NativeTierConfig.
     ("Workers/VMConfig.swift", "NativeTierTestSwitches"),
+    // The native tier, compiling in the process, part 2b: its own struct
+    // behind NativeTierConfig.
+    ("Workers/VMConfig.swift", "NativeCompileTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -71,11 +74,11 @@ let switchTable: [String: SwitchRow] = [
     "NativeTierTestSwitches.nativeNoEpochLeave": .test("RetirementTests.swift", "nativeLoopRetirement"),
     "NativeTierTestSwitches.goOnIgnoresStops": .byHand("docs/modules/iphone-walk.md",
         "KAJO_GO_ON_BROKEN=1 theBrokenVariantResumesTheRetiredCallerByHand: the helper answers go on and k_prim resumes the retired caller through the trap"),
-    "NativeTierTestSwitches.holdRunTimeRequests": .test("NativeRequestKernelTests.swift", "kernelRequestRun"),
-    "NativeTierTestSwitches.nativeDeathLeavesRequest": .test("WeakRequestTests.swift", "withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry"),
-    "NativeTierTestSwitches.nativeRequestReadOutside": .test("WeakRequestTests.swift", "withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry"),
-    "NativeTierTestSwitches.nativeForwardLeavesRequest": .test("WeakRequestTests.swift", "forwardLeavesRound"),
-    "NativeTierTestSwitches.nativeVerifyEveryStop": .test("VerifierPlaceTests.swift", "verifierRuns"),
+    "NativeCompileTestSwitches.holdRunTimeRequests": .test("NativeRequestKernelTests.swift", "kernelRequestRun"),
+    "NativeCompileTestSwitches.nativeDeathLeavesRequest": .test("WeakRequestTests.swift", "withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry"),
+    "NativeCompileTestSwitches.nativeRequestReadOutside": .test("WeakRequestTests.swift", "withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry"),
+    "NativeCompileTestSwitches.nativeForwardLeavesRequest": .test("WeakRequestTests.swift", "forwardLeavesRound"),
+    "NativeCompileTestSwitches.nativeVerifyEveryStop": .test("VerifierPlaceTests.swift", "verifierRuns"),
     "NativeTierTestSwitches.primitiveHelperNoSave": .byHand("docs/modules/iphone-walk.md",
         "KAJO_PRIMITIVE_HELPER_NO_SAVE=1 theBrokenVariantWithNoSaveByHand: a primitive that collects finds the frame's saved registers stale"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),

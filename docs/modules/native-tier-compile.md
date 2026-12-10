@@ -1996,3 +1996,21 @@ queue beside `items` and `reuses`, every access under `requestLock`):
   the head's run is shorter by the verifier's second, and the publisher
   (one group every 1.01 ms asked, about 1.67 ms given, decision 96) had not
   finished when its tests did.
+
+### The part's switches in a struct of their own
+
+The disassembly diff of the hot path's objects on 6cdb524 against 5bdbdae
+(`gates/run0-switches-grew/disasm/list.txt`) read `functions compared=411
+same=375 differ=36`: `stopWorld` and its 30 specializations, `enterVM`,
+`parkLocked`, `gatherRoots`, which read `NativeTierTestSwitches` through
+`VMConfig.nativeTestSwitches`. With five more fields that struct was no
+longer read in place (a 464-byte copy of the config and an outlined call
+where one load and one test were). So the part's five switches moved to a
+struct of their own behind `NativeTierConfig`
+(`NativeCompileTestSwitches`, `VMConfig.nativeCompileSwitches`; one more
+struct in `SwitchTableTests`' list), and `NativeTierTestSwitches` is as it
+was. After the move (`gates/disasm-probe/list.txt`): `functions compared=411
+same=409 differ=2`, `interpret` the same; the two are
+`Interpreter.bind(native:)` and `Interpreter.destroy()`, the standalone
+interpreter's, which copy `NativeBinding` by value and see its new field
+`verifyEvents` (the frame 16 bytes larger, the copy's offsets).

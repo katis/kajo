@@ -100,6 +100,12 @@ struct VMConfig: Sendable {
         get { nativeTier?.testSwitches ?? NativeTierTestSwitches() }
         set { nativeTier = NativeTierConfig(nativeTier, testSwitches: newValue) }
     }
+    /// The native tier, compiling in the process, part 2b: the part's test
+    /// switches (a struct of their own: `NativeCompileTestSwitches`).
+    var nativeCompileSwitches: NativeCompileTestSwitches {
+        get { nativeTier?.compileSwitches ?? NativeCompileTestSwitches() }
+        set { nativeTier = NativeTierConfig(nativeTier, compileSwitches: newValue) }
+    }
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -372,6 +378,16 @@ struct NativeTierTestSwitches: Sendable {
     /// arm Hn of part 1: a primitive that stops or fails finds the frame's
     /// saved registers stale (by hand: part 1's kernel tests failed).
     var primitiveHelperNoSave = false
+}
+
+/// The native tier, compiling in the process, part 2b
+/// (docs/modules/native-tier-compile.md): the part's test switches, a
+/// struct of their own behind `NativeTierConfig`. Five more fields in
+/// `NativeTierTestSwitches` changed 34 functions of the hot path's objects
+/// (`stopWorld`, `enterVM`, `parkLocked`, `gatherRoots` read that struct
+/// through `VMConfig.nativeTestSwitches`, and the larger struct was no
+/// longer read in place: a copy of the config and an outlined call).
+struct NativeCompileTestSwitches: Sendable {
     /// The native tier, compiling in the process, part 2b
     /// (docs/modules/native-tier-compile.md): the publisher takes no request
     /// made at run time (an install's): they wait in the queue for the VM's
@@ -437,6 +453,8 @@ final class NativeTierConfig: Sendable {
     let publishIntervalUs: Int
     let requestOrder: NativeRequestOrder
     let testSwitches: NativeTierTestSwitches
+    /// Part 2b: the part's test switches.
+    let compileSwitches: NativeCompileTestSwitches
     /// The native tier, compiling in the process, part 2a
     /// (docs/modules/native-tier-compile.md): the owner of code compiled
     /// into memory for this VM (`kajo run --compile`), ended by
@@ -446,7 +464,8 @@ final class NativeTierConfig: Sendable {
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
-         testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil) {
+         testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil,
+         compileSwitches: NativeCompileTestSwitches? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -454,6 +473,7 @@ final class NativeTierConfig: Sendable {
         self.publishIntervalUs = publishIntervalUs ?? o?.publishIntervalUs ?? 0
         self.requestOrder = requestOrder ?? o?.requestOrder ?? .roundRobin
         self.testSwitches = testSwitches ?? o?.testSwitches ?? NativeTierTestSwitches()
+        self.compileSwitches = compileSwitches ?? o?.compileSwitches ?? NativeCompileTestSwitches()
         self.codeOwner = codeOwner ?? o?.codeOwner
     }
 }

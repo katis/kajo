@@ -340,9 +340,9 @@ enum SeededVariant: String, CaseIterable, Sendable {
             seededStop(rt, verifyHeap: f == 0, &r)
         case .nativeDeathLeavesRequest, .nativeRequestReadOutside, .nativeForwardLeavesRequest:
             let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
-                c.nativeTestSwitches.nativeDeathLeavesRequest = broken && self == .nativeDeathLeavesRequest
-                c.nativeTestSwitches.nativeRequestReadOutside = broken && self == .nativeRequestReadOutside
-                c.nativeTestSwitches.nativeForwardLeavesRequest = broken && self == .nativeForwardLeavesRequest
+                c.nativeCompileSwitches.nativeDeathLeavesRequest = broken && self == .nativeDeathLeavesRequest
+                c.nativeCompileSwitches.nativeRequestReadOutside = broken && self == .nativeRequestReadOutside
+                c.nativeCompileSwitches.nativeForwardLeavesRequest = broken && self == .nativeForwardLeavesRequest
             }
             let a = rt.method("f1:"), b = rt.method("f4:")
             let publisher = toySpawn { rt.publishAll() }

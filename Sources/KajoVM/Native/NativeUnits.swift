@@ -394,7 +394,7 @@ func releaseRequestSlot(_ b: UnsafeMutablePointer<NativeBinding>, _ s: Int) {
 /// Answers the slots rewritten.
 @discardableResult
 func nativeForwardRequests(_ vm: VMPointer, _ map: [UInt64: UInt64]) -> Int {
-    guard let b = unsafe vm.pointee.native, unsafe !vm.pointee.config.nativeTestSwitches.nativeForwardLeavesRequest else { return 0 }
+    guard let b = unsafe vm.pointee.native, unsafe !vm.pointee.config.nativeCompileSwitches.nativeForwardLeavesRequest else { return 0 }
     var n = 0
     unsafe b.pointee.requestLock.lock()
     for i in unsafe 0..<b.pointee.queue.pointee.list.oops.count {
@@ -487,7 +487,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
     let hook = unsafe ps.pointee.hook
     func at(_ p: NativePublishPoint, _ m: UInt64) { if let f = unsafe hook.at { unsafe f(hook.context, p.rawValue, m) } }
     while true {
-        guard let rq = unsafe takeRequest(b, ps, hold: vm.pointee.config.nativeTestSwitches.holdRunTimeRequests) else { return .none }
+        guard let rq = unsafe takeRequest(b, ps, hold: vm.pointee.config.nativeCompileSwitches.holdRunTimeRequests) else { return .none }
         let target = unsafe resolve(vm, b, ps, rq)
         let unit: Int, group: UInt
         switch target {
@@ -531,7 +531,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
         // death that left the slot, a forward that did not rewrite it, a
         // reading from before the participation): a verifier failure, and
         // the request is dropped without reading the entry further.
-        let m = unsafe vm.pointee.config.nativeTestSwitches.nativeRequestReadOutside ? early : requestMethod(b, rq.slot)
+        let m = unsafe vm.pointee.config.nativeCompileSwitches.nativeRequestReadOutside ? early : requestMethod(b, rq.slot)
         if m == 0 {
             if inside { unsafe leaveVM(vm, pw) }
             unsafe releaseRequestSlot(b, rq.slot)
@@ -670,7 +670,7 @@ func wakePublisher(_ b: UnsafeMutablePointer<NativeBinding>) {
 func verifyNativeAtStop(_ vm: VMPointer) {
     guard let b = unsafe vm.pointee.native else { return }
     let e = unsafe b.pointee.verifyEvents.pointee.load(ordering: .relaxed)
-    if unsafe e == b.pointee.bound.pointee.verifiedAt && !vm.pointee.config.nativeTestSwitches.nativeVerifyEveryStop { return }
+    if unsafe e == b.pointee.bound.pointee.verifiedAt && !vm.pointee.config.nativeCompileSwitches.nativeVerifyEveryStop { return }
     unsafe b.pointee.bound.pointee.verifiedAt = e
     let t0 = nanoseconds()
     unsafe verifyNativeNow(vm, b)

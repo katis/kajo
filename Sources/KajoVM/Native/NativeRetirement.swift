@@ -185,7 +185,7 @@ func nativeDeathPass(_ vm: VMPointer, dead: (UInt64) -> Bool) -> [UInt64] {
     // reads the slot. The broken variant `nativeDeathLeavesRequest` leaves
     // the slot naming the dead method's entry.
     var cleared = 0
-    if unsafe !vm.pointee.config.nativeTestSwitches.nativeDeathLeavesRequest {
+    if unsafe !vm.pointee.config.nativeCompileSwitches.nativeDeathLeavesRequest {
         unsafe b.pointee.requestLock.lock()
         for k in unsafe 0..<b.pointee.queue.pointee.list.oops.count {
             let o = unsafe b.pointee.queue.pointee.list.oops[k]

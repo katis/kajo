@@ -41,9 +41,9 @@ struct WeakRequestResult {
 /// f1:'s request (one of the bind's) taken by the publisher; before it
 /// becomes a participant f1: is replaced and dies. Every request is then
 /// published or dropped and a stop's verifier runs.
-func weakRequestRound(_ switches: @escaping (inout NativeTierTestSwitches) -> Void = { _ in }) throws -> WeakRequestResult {
+func weakRequestRound(_ switches: @escaping (inout NativeCompileTestSwitches) -> Void = { _ in }) throws -> WeakRequestResult {
     let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
-        switches(&c.nativeTestSwitches)
+        switches(&c.nativeCompileSwitches)
     }
     let box = KillAtRequest(vm: rt.vm, target: rt.method("f1:"))
     var hook = unsafe NativePublishHook()
@@ -92,7 +92,7 @@ func withoutTheWeakRequestsRuleThePublisherReadsAFreedEntry(_ variant: String) t
 /// forwarded method's freed entry.
 func forwardLeavesRound(broken: Bool) throws -> WeakRequestResult {
     let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
-        c.nativeTestSwitches.nativeForwardLeavesRequest = broken
+        c.nativeCompileSwitches.nativeForwardLeavesRequest = broken
     }
     #expect(rt.vm.forwardMethods([rt.method("f1:")], to: [rt.method("f4:")]))
     rt.publishAll()

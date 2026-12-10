@@ -14,7 +14,7 @@ import KajoAOT
 /// two empty stops, an unbind (in its own stop) and one more empty stop.
 func verifierRuns(everyStop: Bool) throws -> [UInt64] {
     let rt = try retireRuntime(units: 3, generations: 1, assign: ringAssign, assignKey: "ring", start: false) { c in
-        c.nativeTestSwitches.nativeVerifyEveryStop = everyStop
+        c.nativeCompileSwitches.nativeVerifyEveryStop = everyStop
     }
     var runs: [UInt64] = []
     rt.publishAll()

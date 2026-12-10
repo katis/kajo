@@ -136,7 +136,7 @@ public enum Headless {
         /// tier's test switches, for the tests that run an image through
         /// `test` (the forcing test of a request held in the queue). No
         /// option of `kajo` sets them.
-        var nativeSwitches = NativeTierTestSwitches()
+        var nativeSwitches = NativeCompileTestSwitches()
 
         public init() {}
     }
@@ -353,7 +353,7 @@ public enum Headless {
         vc.nativeBindLate = options.bindLate
         vc.nativePublishIntervalUs = options.bindLateUs
         vc.nativeCodeOwner = options.nativeCode
-        if options.native != nil { vc.nativeTestSwitches = options.nativeSwitches }
+        if options.native != nil { vc.nativeCompileSwitches = options.nativeSwitches }
         if options.bindLate && options.native == nil { return .failure(.unsupported("--bind-late: needs --native")) }
         guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
         vc.delayTimer = form
