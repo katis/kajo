@@ -35,6 +35,10 @@ package struct LoweringReport: Sendable {
     /// The Release module's part 4: where the lowering was found,
     /// `linked` (in this executable) or `library`.
     package var from = ""
+    /// The native tier, compiling in the process, part 2a: the facts' text
+    /// the library was handed, digested (`factsDigest`), so a test sees
+    /// that code in memory and an object file are lowered from one text.
+    package var factsDigest = ""
 }
 
 /// Where `kajo` finds the lowering (the Release module's part 4).
@@ -208,20 +212,39 @@ package enum AOTLowering {
                                specialSelectors: [String: UInt64],
                                options: AOTOptions = AOTOptions(), triple: String = hostTriple, to path: String,
                                library: String? = nil) -> Result<LoweringReport, LoweringError> {
+        let (text, chosen, excludedNames) = chosenFacts(infos, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop,
+                                                        specialSelectors: specialSelectors, options: options)
+        switch object(facts: Array(text.utf8), flags: flags(options), triple: triple, to: path, library: library) {
+        case .success(var r):
+            r.excluded = infos.count - chosen
+            r.excludedNames = excludedNames
+            r.factsDigest = factsDigest(text)
+            return .success(r)
+        case .failure(let e): return .failure(e)
+        }
+    }
+
+    /// The facts of the methods of `infos` that the subset rule of `options`
+    /// chooses, how many it chose and the names of the rest, sorted: the one
+    /// function the object file (`object`) and code in memory (`memory`,
+    /// the native tier's part 2a) take their text from.
+    package static func chosenFacts(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
+                                    specialSelectors: [String: UInt64], options: AOTOptions) -> (text: String, chosen: Int, excludedNames: [String]) {
         let chosen = options.subset.map { $0.select(infos, specialSelectors: specialSelectors) } ?? infos
         var excludedNames: [String] = []
         if chosen.count < infos.count {
             let kept = Set(chosen.map(\.oop))
             excludedNames = infos.filter { !kept.contains($0.oop) }.map(\.name).sorted()
         }
-        let text = facts(chosen, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop)
-        switch object(facts: Array(text.utf8), flags: flags(options), triple: triple, to: path, library: library) {
-        case .success(var r):
-            r.excluded = infos.count - chosen.count
-            r.excludedNames = excludedNames
-            return .success(r)
-        case .failure(let e): return .failure(e)
-        }
+        return (facts(chosen, nilOop: nilOop, trueOop: trueOop, falseOop: falseOop), chosen.count, excludedNames)
+    }
+
+    /// A text's digest for the reports (FNV-1a, 64 bits, in hex): equal
+    /// texts, equal digests.
+    package static func factsDigest(_ text: String) -> String {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        for b in text.utf8 { h = (h ^ UInt64(b)) &* 0x0000_0100_0000_01b3 }
+        return String(h, radix: 16)
     }
 
     /// The native tier's core, part 2 (docs/modules/native-tier-core.md):

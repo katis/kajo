@@ -11,6 +11,7 @@ func runTests(_ args: [String]) -> Never {
     var junit: String? = nil
     var listing = false
     var options = Headless.Options()
+    var compile = CompileRequest()
     var i = 0
     func value() -> String {
         i += 1
@@ -38,6 +39,9 @@ func runTests(_ args: [String]) -> Never {
             if options.native == nil { options.native = loadNative(value()) } else { options.nativeUnits.append(loadNative(value())) }
         case "--bind-late": options.bindLate = true
         case "--bind-late-us": options.bindLateUs = Int(value()) ?? 0
+        // The native tier, compiling in the process, part 2a.
+        case "--compile": compile.take(value())
+        case "--compile-verify": compile.verify = true
         // The third review's small fixes, item 1: the heap verifiers at
         // every pause (off by default here, above).
         case "--verify": options.verify = .all
@@ -64,8 +68,10 @@ func runTests(_ args: [String]) -> Never {
             fail("kajo test: building kernel/: \(error)", 2)
         }
     }
+    compileBeforeStart(compile, files: [], image: bytes, options: &options)
     let collector = EventCollector()
     let outcome = Headless.test(image: bytes, arguments: arguments, options: options) { collector.add($0) }
+    options.nativeCode?.end()
     let events = collector.events
     let report = TestReport(events)
     if listing {

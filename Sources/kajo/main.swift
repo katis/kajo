@@ -25,6 +25,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
+       kajo run|test ... --compile all|product [--compile-verify]
        kajo version
 \(clientUsage)
 
@@ -114,6 +115,18 @@ once the unit before it retired and every worker's code epoch passed it.
 and only those, in units 1 and up.
 A method whose bytecodes changed since runs interpreted.
 
+run --compile, test --compile (the native tier, compiling in the process,
+part 2a): before the program starts, the lowering compiles the image's
+methods into memory of this process, every method (all, kajo aot --full's
+options) or the product's subset rule (product, kajo aot's defaults), and
+the VM binds that code at start as it binds a module given with --native.
+Cranelift's verifier is off unless --compile-verify. Not with --native or
+--protocol; a release image refuses it. A code region the system refuses (a
+hardened kajo without the allow-jit entitlement) or a full one is one line,
+compileRefused= on the run line, and the run goes on interpreted. The run
+line and the test's native event carry the compile's fields (compile=,
+compileMethods=, compileCodeBytes=, compileLowerMs= and the rest).
+
 seal: loads an image (every loader check), marks it a release image and
 saves it to <out.img>. Nothing clears the mark.
 
@@ -136,6 +149,7 @@ case "version", "--version":
     print("kajo \(KajoVM.version)")
 case "run":
     var options = Headless.Options()
+    var compile = CompileRequest()
     var paths: [String] = []
     var protocolSocket: String? = nil
     var serviceName: String? = nil
@@ -197,6 +211,9 @@ case "run":
             if options.native == nil { options.native = loadNative(value()) } else { options.nativeUnits.append(loadNative(value())) }
         case "--bind-late": options.bindLate = true
         case "--bind-late-us": options.bindLateUs = Int(value()) ?? 0
+        // The native tier, compiling in the process, part 2a.
+        case "--compile": compile.take(value())
+        case "--compile-verify": compile.verify = true
         case let a where a.hasPrefix("--"): fail("unknown option \(a)\n\(usage)")
         default: paths.append(args[i])
         }
@@ -204,6 +221,7 @@ case "run":
     }
     if paths.isEmpty { fail(usage) }
     if let socket = protocolSocket {
+        if compile.mode != nil { compileBeforeStart(compile, files: [], image: nil, serving: true, options: &options) }
         guard paths.count == 1, let data = FileManager.default.contents(atPath: paths[0]), Headless.isImage([UInt8](data)) else {
             fail("--protocol serves an image")
         }
@@ -225,7 +243,10 @@ case "run":
     options.events = { line in
         if let t = transcriptText(ofLine: line) { FileHandle.standardError.write((t + "\n").data(using: .utf8)!) }
     }
+    compileBeforeStart(compile, files: files, image: imageBytes, options: &options)
     let outcome = imageBytes.map { Headless.run(image: $0, options: options) } ?? Headless.run(files, options: options)
+    // The VM ended the code's owner at its end; a run that made no VM did not.
+    options.nativeCode?.end()
     switch outcome.checksum {
     case .success(let checksum):
         let counters = outcome.counters.map { "\($0.name)=\($0.value)" }.joined(separator: " ")

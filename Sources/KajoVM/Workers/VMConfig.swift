@@ -89,6 +89,12 @@ struct VMConfig: Sendable {
         get { nativeTier?.requestOrder ?? .roundRobin }
         set { nativeTier = NativeTierConfig(nativeTier, requestOrder: newValue) }
     }
+    /// The native tier, compiling in the process, part 2a: the owner of
+    /// code compiled into memory, ended at the VM's end.
+    var nativeCodeOwner: NativeCodeOwner? {
+        get { nativeTier?.codeOwner }
+        set { nativeTier = NativeTierConfig(nativeTier, codeOwner: .some(newValue)) }
+    }
     /// Part 3: the broken variants of unbinding and retirement.
     var nativeTestSwitches: NativeTierTestSwitches {
         get { nativeTier?.testSwitches ?? NativeTierTestSwitches() }
@@ -410,10 +416,16 @@ final class NativeTierConfig: Sendable {
     let publishIntervalUs: Int
     let requestOrder: NativeRequestOrder
     let testSwitches: NativeTierTestSwitches
+    /// The native tier, compiling in the process, part 2a
+    /// (docs/modules/native-tier-compile.md): the owner of code compiled
+    /// into memory for this VM (`kajo run --compile`), ended by
+    /// `VM.destroy` after the workers were joined. nil for a module file's
+    /// code, which stays loaded for the process's life.
+    let codeOwner: NativeCodeOwner?
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
-         testSwitches: NativeTierTestSwitches? = nil) {
+         testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -421,5 +433,6 @@ final class NativeTierConfig: Sendable {
         self.publishIntervalUs = publishIntervalUs ?? o?.publishIntervalUs ?? 0
         self.requestOrder = requestOrder ?? o?.requestOrder ?? .roundRobin
         self.testSwitches = testSwitches ?? o?.testSwitches ?? NativeTierTestSwitches()
+        self.codeOwner = codeOwner ?? o?.codeOwner
     }
 }

@@ -373,15 +373,13 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
 
     /// Release the VM (after `shutdown`). Stacks of live Processes are
     /// freed; the image is the caller's. Delays may still be pending: after
-    /// the final collection the VM ends under `VMLife`'s lock, so a timer
-    /// (or any `VMRef` call) that comes later does nothing and is counted
-    /// (`lateSignals`); the report says how many timers were pending then
-    /// and how many queued signals were never delivered. Their pending
-    /// roots are freed with the table (docs/modules/delay-outlives-vm.md).
+    /// the final collection the VM ends under `VMLife`'s lock, so a late
+    /// timer (or `VMRef` call) does nothing and is counted (`lateSignals`);
+    /// the report says how many timers were pending and how many queued
+    /// signals were never delivered (docs/modules/delay-outlives-vm.md).
     /// First the final collection (docs/modules/vm-teardown.md): the image
-    /// the host holds afterwards is whole, nothing young, every entry the
-    /// VM took and did not use back in a free list, so `Image.saveImage`
-    /// and another VM over the same image work.
+    /// is whole after it, nothing young, every entry the VM did not use in
+    /// a free list, so `Image.saveImage` and another VM over it work.
     @discardableResult
     func destroy() -> VMEndReport {
         var end = unsafe host { w in unsafe endYoungGeneration(state, w) }
@@ -406,6 +404,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             unsafe b.deinitialize(count: 1)
             unsafe b.deallocate()
         }
+        // Part 2a (docs/modules/native-tier-compile.md): code compiled into memory goes back.
+        config.nativeCodeOwner?.end()
         unsafe YoungShared.uninstall(state)
         unsafe RelocationShared.uninstall(state)
         unsafe MarkingShared.uninstall(state)

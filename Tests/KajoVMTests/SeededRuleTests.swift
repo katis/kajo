@@ -184,6 +184,10 @@ let coreWordTable: [String: CoreWordRow] = [
     "NativeUnitLife.retiredStop": .notPoint("relaxed only: a broken variant's reading"),
     "NativeBinding.codeEpochWanted": .notPoint("relaxed only: a request to leave native code"),
     "NativeTierWorker.codeEpochWanted": .notPoint("relaxed only: a request to leave native code"),
+    // The native tier, compiling in the process, part 2a: the host's once
+    // flag of code compiled into memory, set at the VM's end after its
+    // threads were joined; nothing of a VM's protocol.
+    "NativeCodeOwner.ended": .notPoint("the host's once flag at the VM's end"),
 ]
 
 /// The declarations of `text`: "Type.field" and whether it is declared

@@ -120,6 +120,14 @@ public enum Headless {
         public var nativeUnits: [NativeModule] = []
         public var bindLate = false
         public var bindLateUs = 0
+        /// The native tier, compiling in the process, part 2a
+        /// (docs/modules/native-tier-compile.md): the owner of code compiled
+        /// into memory before the start (`kajo run --compile`), whose module
+        /// is `native`; the VM ends it at its end. And the compile's fields
+        /// for the run line and the native event (`compile=` and the rest),
+        /// there whether or not anything was compiled.
+        public var nativeCode: NativeCodeOwner? = nil
+        public var nativeCompileReport: [(name: String, value: String)] = []
         /// A strict timer for a Delay (docs/modules/strict-delay-timer.md):
         /// `now`, `strict` or `percent` (`--delay-timer`, the shells'
         /// `delaytimer=`), the name of a `DelayTimerForm`.
@@ -285,7 +293,7 @@ public enum Headless {
         // AOT 1: the native engine's summary, when a module was given (the
         // native tier's core, part 2: after the publisher thread ended).
         vm.endNativePublication()
-        let nr = nativeRunReport(vm)
+        let nr = nativeRunReport(vm) + options.nativeCompileReport.map { ($0.name, $0.value) }
         if !nr.isEmpty {
             events(Array(("{\"v\":1,\"kind\":\"native\"," + nr.map { "\"\($0.0)\":\"\($0.1)\"" }.joined(separator: ",") + "}").utf8))
         }
@@ -339,6 +347,7 @@ public enum Headless {
         vc.nativeUnits = options.nativeUnits
         vc.nativeBindLate = options.bindLate
         vc.nativePublishIntervalUs = options.bindLateUs
+        vc.nativeCodeOwner = options.nativeCode
         if options.bindLate && options.native == nil { return .failure(.unsupported("--bind-late: needs --native")) }
         guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
         vc.delayTimer = form
@@ -463,6 +472,7 @@ public enum Headless {
         report += relocationReport(vm)
         report += youngReport(vm, ms: ms)
         report += nativeRunReport(vm)
+        report += options.nativeCompileReport.map { ($0.name, $0.value) }
         if let main { report += main.report() }
         if !samples.isEmpty {
             report.append(("oldSamples", samples.map { unsafe String(format: "%.0f:%.1f", $0.ms, $0.mb) }.joined(separator: ",")))
