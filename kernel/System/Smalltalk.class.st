@@ -250,15 +250,18 @@ Smalltalk class >> isIdentifier: aString [
 
 { #category : #'file in' }
 Smalltalk class >> methodListsOf: anArray [
-	"For each class anArray names, its methods (both sides, by selector): selector, bytecodes, literal count, header (a test compares two images)."
+	"For each class anArray names, its methods (both sides, by selector): selector, bytecodes, literal count, header (a test compares two images). Written to a stream (serving under the JIT, step 0b): appending each line to one growing String copied the whole text a line, and Object's line was one 117 s quiet stretch of a round trip under the loaded sanitizer."
 	^ anArray collect: [:n | | c out |
 		c := self at: n asSymbol.
-		out := ''.
+		out := WriteStream on: String new.
 		(Array with: c with: c class) do: [:b |
 			(b selectors asArray sort: [:x :y | x <= y]) do: [:sel | | m |
 				m := b compiledMethodAt: sel.
-				out := out , b name , '>>' , sel , ' ' , m bytecodes printString , ' ' , m literals size printString , ' ' , m numArgs printString , ' ' , m numTemps printString , ' ' , m primitive printString , String lf]].
-		out]
+				out nextPutAll: b name; nextPutAll: '>>'; nextPutAll: sel; nextPutAll: ' '; nextPutAll: m bytecodes printString;
+					nextPutAll: ' '; nextPutAll: m literals size printString; nextPutAll: ' '; nextPutAll: m numArgs printString;
+					nextPutAll: ' '; nextPutAll: m numTemps printString; nextPutAll: ' '; nextPutAll: m primitive printString;
+					nextPutAll: String lf]].
+		out contents]
 ]
 
 { #category : #'file in' }
