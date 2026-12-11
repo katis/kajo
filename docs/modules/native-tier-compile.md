@@ -3912,3 +3912,34 @@ poll: `entered=2000` of 2000 sends, `stops=4035`, `runs/block-tests-2.txt`).
 After: twenty runs of the two suites on the working tree's release build,
 none failed, and by the same arithmetic the remaining configurations sum
 to 2.3e-24 a run (`runs/0b-after/read.txt`), under the target of 1e-3.
+
+### Part 3b, step 0c: the relocation test waits on the kernel's progress
+
+`runKernel` (`Tests/KajoVMTests/Relocation/RelocationKernelTests.swift`,
+the wait of `theRelocatorNeverParksWhileRelocating` and of the two other
+tests that share it) waited 900 s under the sanitizer and 180 s otherwise
+for a fixed amount of work. It now waits on what the kernel makes the VM
+count while it runs, read without a stop: stops (every scavenge under
+`young: .stw`, the cycle's marks), marking cycles begun, and young
+collections made without a stop (read at most every 100 ms). It fails
+when none of the three moved for the quiet bound (120 s, 600 under the
+sanitizer) with `QUIET: ...`, or past the ceiling (1800 s, 3600) with
+`CEILING: still making progress ...`; a line every 30 s and one at the end
+(`relocation-kernel <name> ended waited= longestQuiet=
+progress(stops/cycles/young)=`). Margins: `<name>.quiet` (the longest
+stretch with no progress against the quiet bound) and `<name>` (the
+whole wait, now against the ceiling; the old name kept). The assertions
+and the kernel are unchanged. A seam for a run by hand,
+`KAJO_RELOC_PERTURB_SLEEP_US` (perturbation's longest sleep, 20 µs by
+default).
+
+Evidence, under a rule written first (`rule/reloc-0c-rule.txt`): a forced
+slow run, the one test alone in a release build with
+`KAJO_RELOC_PERTURB_SLEEP_US=400000` (calibrated on the head: 1000 read
+3.4 s, 150000 read 105 s; `runs/0c/`). bcbcac2 with the seam alone
+(`patches/reloc-seam.diff`): failed at its deadline,
+`relocation.runKernel.true.stw` 180.000 of 180, four Processes still live
+(`runs/0c/before-400000.txt`). The head: passed, the kernel's wait 232.3 s,
+its longest quiet stretch 6.4 s of 120, progress 79 stops and one cycle
+(`runs/0c/after-400000.txt`). The quiet case (a kernel that stops making
+progress) is not forced.

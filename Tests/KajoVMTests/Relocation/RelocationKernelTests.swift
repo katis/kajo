@@ -67,13 +67,13 @@ private func runKernel(_ src: String, heapBlocks: Int, relocate: Bool?, perturb:
                              c.relocation.enabled = relocate
                              c.relocation.stress = [.relocateEveryLiveBlock, .relocateAtEveryCycle]
                              c.relocation.cap = 0.9
-                             if perturb { c.perturb = Perturbation(seed: 7, probability: 0.05, maxSleepUs: 20) }
+                             if perturb { c.perturb = Perturbation(seed: 7, probability: 0.05, maxSleepUs: relocationPerturbSleepUs) }
                          })
     rt.start()
     let t0 = now()
     var ps: [Oop] = []
     for i in 0..<4 { ps.append(rt.spawn("run:of:", [int(Int64(i)), int(4)])) }
-    rt.waitAllTerminated(underThreadSanitizer ? 900 : 180, margin: "relocation.runKernel.\(relocate.map { "\($0)" } ?? "stw").\(young)")
+    kernelEnds(rt, "relocation.runKernel.\(relocate.map { "\($0)" } ?? "stw").\(young)")
     if finishCycle {
         // A cycle the kernel started (planned at its initial mark, with the
         // mutators running) is let finish before the round is counted: the
@@ -96,6 +96,62 @@ private func runKernel(_ src: String, heapBlocks: Int, relocate: Bool?, perturb:
         print("relocation round: kernel \(Double(t1 - t0) / 1e9) s, at its end phase \(atEnd.2) cycles \(atEnd.0.cycles) completed \(atEnd.0.cyclesCompleted) planned \(atEnd.1.cyclesPlanned) selected \(atEnd.1.cyclesSelected); finished in \(Double(now() - t1) / 1e9) s: cycles \(m.cycles) completed \(m.cyclesCompleted) planned \(r.cyclesPlanned) selected \(r.cyclesSelected); marker CPU \(Double(m.markerCpuNs) / 1e9) s, pass wall \(Double(r.passWallNs) / 1e9) s CPU \(Double(r.passCpuNs) / 1e9) s, final marks \(Double(m.finalMarkNs) / 1e9) s")
     }
     return (ps.map { rt.result($0) }.reduce(0, &+), rt)
+}
+
+/// Part 3b, step 0c (docs/modules/native-tier-compile.md): perturbation's
+/// longest sleep in `runKernel`, 20 µs; `KAJO_RELOC_PERTURB_SLEEP_US` sets
+/// another for a run by hand (the forced slow run: a kernel slower than the
+/// old 180 s deadline that still makes progress).
+private let relocationPerturbSleepUs = getenv("KAJO_RELOC_PERTURB_SLEEP_US").flatMap { UInt32(String(cString: $0)) } ?? 20
+
+/// Part 3b, step 0c: the kernel's wait is on its own progress, not a clock
+/// on a fixed amount of work (the 900 s deadline ran out once in a loaded
+/// sanitizer gate and read 751 s in the next). Progress is what the kernel
+/// makes the VM count while it runs, read without a stop: stops (every
+/// scavenge under `young: .stw`, the cycle's marks), marking cycles begun,
+/// and young collections made without a stop (the other young modes). The
+/// wait fails when none of the three moved for the quiet bound (120 s, 600
+/// under the sanitizer), or past the ceiling (1800 s, 3600 under the
+/// sanitizer) with a message of its own; the assertions after it are the
+/// test's, unchanged. Margins: `<name>.quiet` (the longest stretch with no
+/// progress against the quiet bound) and `<name>` (the whole wait against
+/// the ceiling).
+private func kernelEnds(_ rt: Runtime, _ name: String) {
+    let quiet: Double = underThreadSanitizer ? 600 : 120
+    let ceiling: Double = underThreadSanitizer ? 3600 : 1800
+    // Young collections are read under the safepoint mutex: at most every 100 ms.
+    var youngAt: UInt64 = 0, young: UInt64 = 0
+    func progress() -> [UInt64] {
+        if youngAt == 0 || now() &- youngAt >= 100_000_000 {
+            let y = rt.vm.youngCounters
+            young = y.collectionsLocal &+ y.collectionsOffloaded
+            youngAt = now()
+        }
+        return [rt.vm.counters[.stops], rt.vm.markingCycleNow, young]
+    }
+    let t0 = now()
+    var last = progress(), lastChange = t0, longest: UInt64 = 0, nextLine = t0 + 30_000_000_000
+    var ended = false, why = ""
+    while true {
+        if rt.vm.liveProcessCount == 0 { ended = true; break }
+        let t = now()
+        let p = progress()
+        if p != last { last = p; lastChange = t }
+        longest = max(longest, t &- lastChange)
+        if t &- lastChange > UInt64(quiet * 1e9) { why = "QUIET: no stop, no cycle and no young collection for \(quiet) s"; break }
+        if t &- t0 > UInt64(ceiling * 1e9) { why = "CEILING: still making progress after \(ceiling) s"; break }
+        if t >= nextLine {
+            print("relocation-kernel \(name) waited=\(String(format: "%.1f", Double(t &- t0) / 1e9)) progress=\(p.map(String.init).joined(separator: "/")) live=\(rt.vm.liveProcessCount)")
+            nextLine = t + 30_000_000_000
+        }
+        usleep(10_000)
+    }
+    if !ended && rt.vm.liveProcessCount == 0 { ended = true }
+    let waited = Double(now() &- t0) / 1e9
+    print("relocation-kernel \(name) \(ended ? "ended" : why) waited=\(String(format: "%.1f", waited)) longestQuiet=\(String(format: "%.1f", Double(longest) / 1e9)) progress(stops/cycles/young)=\(progress().map(String.init).joined(separator: "/")) live=\(rt.vm.liveProcessCount)")
+    printMargin(name + ".quiet", .quiet, value: Double(longest) / 1e9, bound: quiet)
+    printMargin(name, .deadline, value: waited, bound: ceiling)
+    if !ended { Issue.record("\(name): \(why); \(rt.vm.liveProcessCount) Processes still live") }
 }
 
 private func underRelocation(_ src: String, heapBlocks: Int, _ name: String) throws {
