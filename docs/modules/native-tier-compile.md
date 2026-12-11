@@ -37,7 +37,10 @@ interpreter enters compiled code at a send. On the kernel's and the
 development tests it is faster than interpreted in wall clock and in
 CPU. Not met: interpreted code with no `--jit` got 1 to 3.4 percent
 slower at 1 worker, cause not established; that is the next part's
-first step. Inlining (ADR 0016) has the owner's yes since 2026-12-11.
+first step. Part 3b ("Part 3b: what part 3a left, and the entry at a
+block's `value`", at the end) is briefed and with a build agent since
+2026-12-11. Inlining (ADR 0016) has the owner's yes since 2026-12-11
+and is the part after 3b.
 
 ## What it is
 
@@ -2217,7 +2220,9 @@ The order:
    compile thread with its protocol change is one part's work, and
    until the entry exists compiled code is reached only as bound code
    is reached today. Briefed 2026-12-11 as part 3a, at the end: `kajo
-   run|test --jit hot`. Built 2026-12-11 (decision 104).
+   run|test --jit hot`. Built 2026-12-11 (decision 104). Then part
+   3b, briefed 2026-12-11 at the end: the interpreted cost part 3a
+   left, two thin tests, and the entry at a block's `value`.
 4. **Type records at call sites.**
 5. **Inlining with the way back.** Its ADR first, for the owner: ADR
    0015's "a native frame is an interpreter frame" changes. Drafted
@@ -3658,3 +3663,161 @@ yes of 2026-12-11) is the part after it; nothing is built for `--jit
 all` on `st-sends`; a worker's line is not re-armed now; the compile
 thread's QoS raise is not measured on a device (iOS runs no code made at
 run time).
+
+## Part 3b: what part 3a left, and the entry at a block's `value` (briefed 2026-12-11)
+
+**What it is.** Two things, in this order. First what part 3a left open
+(decision 104): interpreted code with no `--jit` reads 1 to 3.4 percent
+slower at 1 worker and nobody knows why, and two tests wait on luck or
+on a clock. Then the interpreter enters compiled code at a block's
+`value`, as it does at a send since part 3a.
+
+Step 0a is a hunt for a cost, not a JIT technique: it has a rule written
+before its first number, and it is bounded. Step 1 is built and then
+measured (the owner's direction, decision 100). The checks are the
+house's: tests before the code with their broken variants, `interpret`
+in the disassembly, the core tier on the final code commit, a hand-back
+that says first what is not met.
+
+**Step 0: what part 3a left.**
+
+a. *The interpreted cost.* The tier's A/B of part 3a (dc5278c against
+   bb11344's code, aligned, no `--jit`) reads in cycles at equal
+   instructions, 1 worker: `st-sends` 1.034, `sends` 1.028,
+   `st-closures` 1.019, `storeheavy` 1.017, `arith` 1.014, `ivars`
+   1.011; the start against itself 0.997 to 1.003
+   (`~/kajo-scratch/native-tier-compile/part3a/check-2/ab/`,
+   `part3a/ab-control/`). `interpret` is the start's instruction for
+   instruction. Decision 97 saw a 2 percent shift the other way from the
+   same kind of change. A rule first, then:
+   1. The cost again: the start and the head in the aligned build, the
+      nine kasm kernels and the three Smalltalk ones at 1 worker, five
+      runs interleaved, cycles and instructions, every launch printed.
+   2. The placement control: at least two more builds of the head whose
+      checked functions are the head's instruction for instruction (the
+      disassembly diff says so) and whose code lies elsewhere. Starting
+      positions for such a build: a dead out-of-line function of a few
+      hundred bytes in the object that holds `lookupMiss`; part 3a's new
+      file last in the link; another function alignment. If a layout
+      reads the six rows inside the start's spread, or the layouts
+      differ among themselves by as much as the cost, it is where the
+      code lies: record the table, and propose (not build) what would
+      pin the hot path's place, an order file for the checked functions
+      as the starting position, with what it would touch (`kajo`, the
+      shells, a generated app's link).
+   3. Otherwise each code commit of part 3a in turn in the aligned build
+      (6243de2, 823f256, 6788d91, bb11344) until one carries the cost,
+      then what an interpreted run does differently there. Starting
+      suspects, each one candidate: `Worker` grew by two words at its
+      end (`Worker.bytes`, what is allocated after it); the first test
+      in `lookupMiss` and the last in `pollSlow`; `flushCache`. A cause
+      in code or in where the worker's data lies is fixed in a commit of
+      its own with its before and after in the same table.
+   The hunt ends when the rule reads a verdict or after a day's work,
+   whichever is first; then the tables are handed back as they are. The
+   three rows decision 90 left "near" (`arith`, `ivars`, `st-ivars`) are
+   read in the same tables.
+b. *The hot random suite under `stopEveryPoll`*
+   (`randomProgramsAgreeWithTheirModelUnderTheHotJit`): it takes seeds
+   until one enters at a send, up to 300, and took 73 to 285 in six
+   release runs (a mean of 143; about one run in eight would pass the
+   ceiling). First count it: the suite alone in a release build, twenty
+   runs, the seeds each took. Then make a failure rarer than one run in
+   a thousand by the measured rate. Recommended: except the
+   configuration from the entries assertion with its reason, as
+   `preemptEveryPoll` is (the callers are handed to native code at
+   their polls, so few interpreted sends reach a bound method), and add
+   a forcing test of an entry at a send with a stop requested at every
+   poll. A higher ceiling alone is a longer wait.
+c. *`theRelocatorNeverParksWhileRelocating`*: its 900 s wait for a
+   fixed amount of work ran out once in the loaded sanitizer gate
+   (900.001 s) and read 751 in the next tier. The wait becomes a wait
+   on the kernel's own progress, with a quiet bound and a ceiling that
+   fails with its own message, as the stall tests wait; the assertion
+   stays; the margin is printed. Test only. Evidence: a forced slow run
+   that fails before and passes after, or a count under a rule.
+
+**Step 1: the entry at a block's `value`.** Starting positions; say
+where one was wrong.
+
+1. A block's body is a method of its own (`ClosureLayout.method`),
+   activated at its first bytecode by `activateClosure`
+   (`ObjectModel/Closures.swift:68`). The interpreter reaches it from
+   out-of-line functions only: `specialSend`'s `value`, `value:` and
+   `value:value:` (`Interpreter/Special.swift:105-106`),
+   `activationPrimitive` for primitives 80 to 83 and
+   `valueWithArguments:` (`Special.swift:141-145`), and the retry after
+   a stack growth (`Interpreter/Send.swift:421`). The frame it pushes is
+   a method's frame, so what decides the entry is part 3a's
+   `enterDecide` as it stands: not inside native code, not stepping, no
+   terminate or interrupt waiting, the method's line read after the
+   activation, `nativeResume` answering.
+2. The check sits after the activation in those functions: with the
+   entry on, one load of `Worker.jit` and a branch to an out-of-line
+   function. `specialSend` is where a closure's activation lost a
+   register once (decision 52: `st-closures` 4.4 percent), so the form
+   is read in the disassembly and on `st-closures` and `closures`
+   interpreted before it is kept. A form that rides a branch the path
+   already takes is better than a new test (decision 97); say which
+   forms were tried.
+3. With no `--jit`, and with `KAJO_JIT_ENTRY=0`, the paths are today's
+   but for that one test: counters read 0.
+4. A block method is ticked and asked for as any method is. Part 3a
+   counted budget checks whose frame was a bound block still
+   interpreted (`jitBoundBlockTicks`); say what it reads after.
+5. Counters on the run line: blocks entered, and interpreted activations
+   of block methods that have code (counted in the out-of-line part
+   only), so that the measurement needs no scratch build.
+6. No change to the lowering, the interface version or the model is
+   expected: the entry is the model's resume step taken from an
+   interpreted activation, as part 3a's is. Show it, or change the
+   model first in a commit of its own.
+
+**Tests**, before the code where they can fail on the start. Forcing
+tests: an interpreted `value` of a bound block enters, through each way
+in (a special `value`, a special `value:`, the primitive with three
+arguments, `valueWithArguments:`); inside native code a block's `value`
+activates as today and no entry is counted; a stepped Process steps
+into a block's frame and stays interpreted; a block whose method is
+unbound between the activation and the entry runs interpreted; an
+entered block returns non-locally through its interpreted home; an
+entered block reads and writes its home's temp vector and its copied
+values; an error raised and an `ensure:` run through an entered block.
+Each of part 3a's entry switches (`jitEntryIgnoresStepping`,
+`jitEntryInsideNative`, `jitNoFlushAfterPublication`) has a test that
+reaches it through a block. The random programs count blocks entered
+above 0 over a configuration where it can happen, and say where it
+cannot. `st-closures` and `closures` at 1 and 8 workers under `--jit
+hot`, right; the kernel's and the tools' tests under `--jit hot`.
+
+**The bar.** `interpret` byte for byte the start's; every checked
+function that differs is named with its reason (`specialSend`,
+`activationPrimitive` and `stackOverflow` will); no struct the hot path
+reads through grows but at its end; the interpreted rows of the A/B
+read against the start's own spread, with step 0a's control beside
+them if 0a found placement; `scripts/native-sends.txt` unchanged; every
+existing gate as it was; `just model-check`; the seeded gate inside its
+budget; `just arc-check`'s names; the core tier on the final code
+commit.
+
+**Measured after it is built, reported and not a gate.** Arms:
+interpreted; `--compile all`; `--jit hot` on part 3a's head; `--jit
+hot` after. Rows: the kernel's 268 tests that do not sleep; the
+development image's tests whole; `st-closures`, `closures`, `st-sends`
+and `st-ivars` at 1 and 8 workers. Three launches an arm, interleaved,
+every launch printed before a median. For each: wall clock, the
+process's CPU, entries at a send and at a block, interpreted
+activations of compiled blocks left, crossings in each direction. Then
+one sentence a row: what did entering blocks buy, and how far from
+`--compile all` is `--jit hot` now.
+
+**Not in this part.** A default that turns the tier on (a question for
+the owner, decision 104); inlining (ADR 0016, the part after this one);
+type records; a line re-armed after a refused request; anything for
+`--jit all`; code memory given out again; an order file built; any
+app; any device.
+
+**Choices the part builds as recommended** (the owner may reverse
+each): the `stopEveryPoll` configuration excepted with a forcing test
+in its place; an order file proposed and not built; the hunt for the
+cost bounded at a day.
