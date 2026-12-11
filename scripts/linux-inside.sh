@@ -96,9 +96,20 @@ golden)
          && [ "$(f "$m" compileRefused)" = "-" ] && [ -n "$fxs" ] && [ "$(f "$m" nativeSends)" = "$fxs" ]; then
         printf 'memory  %-9s ok   %s  %8s ms native sends %s as the fixture, compiled %s methods in %s ms\n' $name "$(f "$m" checksum)" "$(f "$m" ms)" "$(f "$m" nativeSends)" "$(f "$m" compileMethods)" "$(f "$m" compileLowerMs)"
       else printf 'memory  %-9s FAIL got %s want %s, sends %s against %s, native sends %s the fixture %s, refused %s: %s\n' $name "$(f "$m" checksum)" $want "$(f "$m" sends)" "$(f "$i" sends)" "$(f "$m" nativeSends)" "${fxs:-none}" "$(f "$m" compileRefused)" "$(echo "$m" | cut -c1-200)"; fail=1; failed="$failed memory-$name"; fi
+      # Serving under the JIT, by hand only (KAJO_LINUX_JIT=hot): the same
+      # kernel under the compile thread, against the same checksum and
+      # sends, with groups published (its native sends are the compile
+      # thread's, not the fixture's).
+      if [ -n "${KAJO_LINUX_JIT:-}" ]; then
+        jt=$((${jt:-0} + 1))
+        h=$($kajo run $src --workers 1 --jit $KAJO_LINUX_JIT 2>&1)
+        if [ "$(f "$h" checksum)" = "$want" ] && [ "$(f "$h" sends)" = "$(f "$i" sends)" ] && [ "$(f "$h" jitStopped)" = "-" ]; then
+          printf 'jit     %-9s ok   %s  %8s ms groups %s lowered %s entered %s toNativeAtPoll %s engine %s\n' $name "$(f "$h" checksum)" "$(f "$h" ms)" "$(f "$h" nativeGroupsPublished)" "$(f "$h" jitLowered)" "$(f "$h" jitEntered)" "$(f "$h" toNativeAtPoll)" "$(f "$h" engine)"
+        else printf 'jit     %-9s FAIL got %s want %s, sends %s against %s, stopped %s: %s\n' $name "$(f "$h" checksum)" $want "$(f "$h" sends)" "$(f "$i" sends)" "$(f "$h" jitStopped)" "$(echo "$h" | cut -c1-300)"; fail=1; failed="$failed jit-$name"; fi
+      fi
     done
   fi
-  end $fail "kernels=$n lowered=$lowered memory=$memory${failed:+ FAILED:$failed}"
+  end $fail "kernels=$n lowered=$lowered memory=$memory${jt:+ jit=$jt}${failed:+ FAILED:$failed}"
   ;;
 kernel-test)
   # The kernel image and its SUnit tests at verify=all; the count must
@@ -139,10 +150,12 @@ stop)
     arg=$proto sock=""
     [ $proto = unix ] && { sock=/tmp/kajo-stop.sock; arg=$sock; rm -f $sock; }
     [ $proto = tcp ] && arg=tcp:0
-    coproc T { exec $kajo run $B/stop.img --protocol "$arg" 2> $B/stop-$proto-$sig.err; }
-    pid=$T_PID tgt="" tok=""
+    jarg=""; [ -n "${KAJO_LINUX_JIT:-}" ] && jarg="--jit $KAJO_LINUX_JIT"
+    coproc T { exec $kajo run $B/stop.img --protocol "$arg" $jarg 2> $B/stop-$proto-$sig.err; }
+    pid=$T_PID tgt="" tok="" eng=""
     while read -r -t 120 line <&${T[0]}; do
       case "$line" in
+        "kajo: engine="*) eng=${line#kajo: } ;;
         "kajo: token "*) tok=${line#kajo: token }; break ;;
         "kajo: development protocol on tcp port "*) p=${line#kajo: development protocol on tcp port }; tgt="tcp://127.0.0.1:${p%%:*}" ;;
         "kajo: development protocol on "*) tgt=${line#kajo: development protocol on } ;;
@@ -171,7 +184,7 @@ stop)
     [ -n "$sock" ] && { [ -e $sock ] && left=yes || left=no; }
     [ $ms -gt $maxms ] && maxms=$ms
     if [ "$rc" = 0 ] && [ "$left" != yes ] && [ -z "$what" ]; then ok=$((ok + 1)); else fail=1; fi
-    echo "stop $proto SIG$sig rc=$rc ms=$ms socket_left=$left ${what}"
+    echo "stop $proto SIG$sig rc=$rc ms=$ms socket_left=$left ${eng} ${what}"
     cases="$cases $proto-$sig:$rc"
   done; done
   end $fail "cases=$ok/4 bound=${bound}s max_ms=$maxms${cases}"

@@ -71,6 +71,10 @@ typeset -A bound=(build 3600 golden 1200 kernel-test 1200 stop 600 vm-tests 3600
 envs=()
 [[ -n ${KAJO_TEST_SIZE:-} ]] && envs+=(-e KAJO_TEST_SIZE=$KAJO_TEST_SIZE)
 [[ -n ${KAJO_LINUX_DROP_LOOPS:-} ]] && envs+=(-e KAJO_LINUX_DROP_LOOPS=$KAJO_LINUX_DROP_LOOPS)
+# Serving under the JIT (docs/modules/jit-serving.md): KAJO_LINUX_JIT=hot, by
+# hand only, runs the golden piece's lowered kernels and the stop piece's
+# serving kajo under --jit hot as well (no gate sets it).
+[[ -n ${KAJO_LINUX_JIT:-} ]] && envs+=(-e KAJO_LINUX_JIT=$KAJO_LINUX_JIT)
 ends=() fail=0
 for p in $pieces; do
   (( ${+bound[$p]} )) || { print "linux: FAILED unknown piece $p"; exit 1 }
