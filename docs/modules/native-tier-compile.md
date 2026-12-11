@@ -3821,3 +3821,68 @@ app; any device.
 each): the `stopEveryPoll` configuration excepted with a forcing test
 in its place; an order file proposed and not built; the hunt for the
 cost bounded at a day.
+
+## Part 3b as built
+
+2026-12-11, by part 3b's build agent, from bcbcac2. Work files under
+`~/kajo-scratch/native-tier-compile/part3b/` (paths below are relative to
+it). Toolchain: swift.org 6.4.2 (swiftly) first on PATH; the lowering's
+library as built (`lower/` unchanged).
+
+### Part 3b, step 0a: the interpreted cost is where `interpret` lies
+
+Under a rule written before any number (`rule/hunt-rule.txt`, 12:15:57,
+with its copy), seven aligned builds of `kajo` (the A/B's form), the
+twelve kernels at 1 worker, five runs with the arms' order rotated each
+run, 420 launches, checksums equal (`hunt/run1.txt` 12:31 to 12:47, every
+launch and the table in `hunt/read1.txt`, the verdict in
+`hunt/verdict.txt`). Beside it: `lghub_updater` 9 percent, `trustd` 5,
+load 2.4 to 3.1.
+
+| Arm | What it is | `interpret` at | sends | st-sends | st-closures | storeheavy | arith | ivars |
+|---|---|---|--:|--:|--:|--:|--:|--:|
+| S1 | dc5278c (part 3a's start) | `0x3a3c0` (0 mod 64) | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| S2 | dc5278c built again | `0x3a3c0` | 1.000 | 1.000 | 0.999 | 1.000 | 1.000 | 1.000 |
+| H | bcbcac2 (part 3a's head) | `0x3ad60` (32 mod 64) | 1.029 | 1.032 | 1.014 | 1.016 | 1.013 | 1.010 |
+| Hpad | H, a dead function in `Headless.swift` | `0x3b3c0` (0) | 1.000 | 1.005 | 1.000 | 1.001 | 1.000 | 1.003 |
+| Hpad2 | H, a dead function of another size | `0x3b000` (0) | 1.000 | 1.002 | 1.009 | 1.001 | 0.998 | 1.000 |
+| Halign | H, `-align-all-functions=6` | `0x58cc0` (0) | 1.003 | 1.003 | 0.993 | 1.002 | 0.999 | 0.999 |
+| Spad | S1, a dead function moving `interpret` to H's address | `0x3ad60` (32) | 1.030 | 1.033 | 1.006 | 1.018 | 1.013 | 1.011 |
+
+Ratios of median cycles to S1; instructions within 0.03 percent of S1 on
+every row of every arm. The start's own spread E is 0.0047.
+
+- **The verdict by the rule is placement**, three ways each enough: the
+  three head layouts read inside the start's spread (5 of 6 rows each),
+  the start's code moved to the head's address carries the whole cost (6
+  of 6), and the head layouts differ among themselves by at least the
+  cost on 4 of 6 rows. Part 3a's commits were not measured one by one
+  (clause 3 was not reached).
+- **Every control is the head or the start instruction for instruction**:
+  `disasm-cmp.sh` (the disassembly diff over the measured builds' own
+  objects) reads `functions compared=411 same=411 differ=0 unpaired=0`
+  for Hpad, Hpad2, Spad and S2; Halign the same once nops and local labels
+  are removed (its function alignment pads inside the functions). The
+  patches are `patches/Hpad.diff`, `Hpad2.diff`, `Spad.diff` (never
+  committed).
+- **What the cost follows is `interpret`'s address modulo 64**: slow at 32
+  (H, Spad), fast at 0 (every other arm). Part 3a added code to
+  `Headless.o`, which the linker places just before `Dispatch.o`, and
+  moved `interpret` by `0x9a0` bytes. Why 32 against 0 costs two cycles a
+  send is not shown (a reading: the loop's blocks are aligned to 32 bytes
+  from the function's start, so the start decides which blocks share a
+  64-byte line).
+- **Decision 90's three "near" rows are this too**: `arith` 1.013, `ivars`
+  1.010, `st-ivars` 1.007 under H, and 1.000, 1.003, 0.998 with
+  `interpret` back at 0 mod 64 (Hpad).
+- **Proposed, not built** (`hunt/verdict.txt`): pin `interpret`'s place.
+  Cheapest first: `-align-all-functions=6` in the `KajoVM` target's
+  release settings (Halign: the six rows inside the spread; `floats` 1.9
+  percent slower and `closures` 1.1 faster; the binary grows by the
+  padding; it reaches `kajo`, the shells and a generated app's prebuilt
+  frameworks through `Package.swift`); an order file for the checked
+  functions (`kajo`'s link, the shells' `OTHER_LDFLAGS`, a generated app's
+  template), which pins order and not alignment; and a check in `just
+  arc-check` that fails when `interpret` is not at 0 mod 64, so the next
+  change that moves it is seen at the change. Nothing is tuned here: the
+  product's `interpret` stays where part 3a left it.
