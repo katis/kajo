@@ -105,6 +105,9 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     /// each other's counts), and ticks or calls counted on a line that had
     /// already asked for its method, which still had no code (a request
     /// queued, or refused, declined or dropped: a line asks once for good).
+    /// Of `calls`, those counted at a primitive method with no code that
+    /// native code sent to (`jitPrimCallOut`).
+    var primCalls: UInt64 = 0
     var lineEvictions: UInt64 = 0
     var pastAsked: UInt64 = 0
     /// The first entry at a send, nanoseconds since the VM's start (0:
@@ -204,6 +207,21 @@ func jitCallOut(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _
     unsafe jitCount(vm, b, j, m, call: true)
 }
 
+/// `nativeSendSlow`'s part 3a (`--jit hot`): native code sent to primitive
+/// method `m`, which has no code, and runs its primitive in the VM
+/// ("go on" at the send's resume point, so `nativeContinue`'s unbound
+/// answer never sees it): a call counted, as `jitCallOut` counts one (out
+/// of line).
+@inline(never)
+func jitPrimCallOut(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ m: UInt64) {
+    guard unsafe j.pointee.ticksOn else { return }
+    let w = unsafe workerOf(s)
+    guard let vm = unsafe w.pointee.vm, let b = unsafe vm.pointee.native,
+          unsafe nativeGroup(b.pointee.table, m) == nil else { return }
+    unsafe j.pointee.counters.primCalls &+= 1
+    unsafe jitCount(vm, b, j, m, call: true)
+}
+
 /// A tick or a call for `m` in the worker's table; at its threshold, once,
 /// a request.
 @inline(__always)
@@ -266,7 +284,7 @@ func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompile
     return [("jitTicks", "\(jit.hot ? jit.ticks : 0)"), ("jitCalls", "\(jit.hot ? jit.calls : 0)"),
             ("jitEntry", jit.entry ? "1" : "0"), ("jitGatherUs", "\(jit.gatherUs)"),
             ("jitTicksTaken", "\(t.ticks)"), ("jitTickRequests", "\(t.tickRequests)"),
-            ("jitCallsTaken", "\(t.calls)"), ("jitCallRequests", "\(t.callRequests)"),
+            ("jitCallsTaken", "\(t.calls)"), ("jitPrimCallsTaken", "\(t.primCalls)"), ("jitCallRequests", "\(t.callRequests)"),
             ("jitRequestsRefused", "\(t.refused)"),
             ("jitDuplicates", "\(unsafe vm.pointee.counters[Counter.nativeJitDuplicates.rawValue].load(ordering: .relaxed))"),
             ("jitGatherWaits", "\(c.gatherWaits)"), ("jitFlushes", "\(t.flushes)"),
@@ -291,7 +309,7 @@ func nativeJitWorkerTotals(_ vm: VMPointer) -> NativeJitWorkerCounters {
         t.declinedInterrupt &+= c.declinedInterrupt; t.declinedHost &+= c.declinedHost
         t.declinedNoResume &+= c.declinedNoResume; t.declinedOther &+= c.declinedOther
         t.boundBlockTicks &+= c.boundBlockTicks
-        t.lineEvictions &+= c.lineEvictions; t.pastAsked &+= c.pastAsked
+        t.lineEvictions &+= c.lineEvictions; t.pastAsked &+= c.pastAsked; t.primCalls &+= c.primCalls
         t.enteredInsideNative &+= c.enteredInsideNative; t.enteredWhileStepping &+= c.enteredWhileStepping
         if c.firstEntryNs != 0 && (t.firstEntryNs == 0 || c.firstEntryNs < t.firstEntryNs) { t.firstEntryNs = c.firstEntryNs }
     }

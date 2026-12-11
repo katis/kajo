@@ -242,7 +242,7 @@ func nativeSendSlow(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     // over a frame and go through `invoke`.
     let prim = untagged(om.loadAtomic(bodyOffset: om.stateWord(m), MethodLayout.primitive))
     if prim != 0 && (prim < ActivationPrimitive.first || prim > ActivationPrimitive.last) {
-        unsafe workerOf(s).pointee.goOn.sendSlowPrims &+= 1
+        unsafe workerOf(s).pointee.goOn.sendSlowPrims &+= 1; if let j = unsafe workerOf(s).pointee.jit { unsafe jitPrimCallOut(s, j, m) }
         return unsafe nativePrimitiveSend(s, code, sp, fp, hdr, m, prim, argc, length, pc, h0, viaSendSlow: true)
     }
     let r = unsafe invoke(s, om, regsAt(s, code, sp, fp, hdr), m, argc, length)

@@ -133,6 +133,39 @@ extension Runtime {
         rt.stop(shutdown: false)
     }
 
+    /// Part 3a's addition: a primitive method with no code (`klass`) that
+    /// native code (`primUntil:`, bound at start) sends to runs its
+    /// primitive in the VM and goes on at the send's resume point, so
+    /// `nativeContinue` never counts it. `nativeSendSlow` counts the call
+    /// (`jitPrimCallsTaken`), the worker asks, the method is bound, and
+    /// native code then activates it natively (`nativePrimCalls`). Driven
+    /// as `aMethodNativeCodeLeavesForIsAskedFor`: the loop runs until the
+    /// publication was seen at a budget check, with a ceiling.
+    @Test func aPrimitiveMethodNativeCodeCallsIsAskedFor() throws {
+        let rt = try hotRuntime(primSrc, atStart: ["primUntil:"], ticks: 1 << 20, calls: 16, thread: true)
+        let flag = rt.vm.newArray(1)
+        let p = rt.spawn("primUntil:", [flag])
+        let ceiling: Double = underThreadSanitizer ? 600 : 120
+        if !eventually(ceiling, margin: "hot.primCalls.published", {
+            rt.counter(.nativeGroupsPublished) > 0 && rt.counter(.nativeJitPublicationsSeen) > 0
+        }) {
+            Issue.record("klass was not published and seen within \(ceiling) s: groups=\(rt.counter(.nativeGroupsPublished)) seen=\(rt.counter(.nativeJitPublicationsSeen))")
+        }
+        rt.spawn("raise:", [flag])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.primCalls.end")
+        rt.vm.shutdown()
+        let answer = rt.result(p)
+        let bound = rt.vm.isNativeBound(rt.method("klass"))
+        let g = rt.vm.goOnCounters
+        print("hot primCalls answer=\(answer) klassBound=\(bound) primCallsTaken=\(rt.hot.primCalls) nativePrimCalls=\(g.primCalls) sendSlowPrims=\(g.sendSlowPrims) \(rt.hotLine)")
+        #expect(answer > 0)
+        #expect(rt.hot.primCalls > 0 && rt.hot.callRequests > 0, "no call asked for klass")
+        #expect(bound, "klass was not bound")
+        #expect(g.primCalls > 0, "native code never activated klass natively")
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop(shutdown: false)
+    }
+
     /// A method asked for by two workers (two requests queued) is lowered
     /// once: the batch drops the second request (`jitDuplicates`).
     @Test func aMethodAskedForByTwoWorkersIsLoweredOnce() throws {
@@ -194,6 +227,35 @@ extension Runtime {
 }
 
 // MARK: - the interpreter's entry (step 3)
+
+/// `nil primUntil: flag` sends `klass` (primitive 5, `class`) until slot 1
+/// of `flag` is not nil, answering the rounds.
+let primSrc = jitSpinSrc + """
+
+method UndefinedObject klass temps=0 prim=5
+end
+method UndefinedObject primUntil: temps=1
+  push_int 0
+  store_temp 1
+again:
+  push_temp 0
+  push_int 1
+  at
+  is_nil
+  jump_if_false done
+  push_nil
+  send klass 0
+  pop
+  push_temp 1
+  push_int 1
+  add
+  store_temp 1
+  jump again
+done:
+  push_temp 1
+  return_top
+end
+"""
 
 /// `nil callUntil: flag` sends `leafOne:` until slot 1 of `flag` is not
 /// nil, answering the last answer; `nil performLoop: n` and `nil
