@@ -376,6 +376,7 @@ func nativeRequestAtInstall(_ vm: VMPointer, _ method: Oop) {
     guard let b = unsafe vm.pointee.native, unsafe b.pointee.publisher != nil else { return }
     let om = unsafe vm.pointee.om
     let compiling = unsafe b.pointee.jit != nil
+    let hot = unsafe b.pointee.jit?.hot ?? false
     var todo = [method]
     var seen = Set<UInt64>()
     var made: [NativeRequest] = []
@@ -391,6 +392,9 @@ func nativeRequestAtInstall(_ vm: VMPointer, _ method: Oop) {
         if unsafe nativeGroup(b.pointee.table, m.raw) != nil { continue }
         // Part 2c: with the compile thread every installed method (and its
         // block methods) is asked for by itself; the thread compiles it.
+        // Part 3a: `--jit hot` asks for none: an installed method is ticked
+        // like any other.
+        if compiling && hot { continue }
         if compiling {
             let slot = unsafe takeRequestSlot(b, m.raw)
             made.append(NativeRequest(slot: slot, unit: -1, group: 0, atRunTime: true))

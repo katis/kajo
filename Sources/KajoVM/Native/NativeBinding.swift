@@ -368,6 +368,12 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     // Part 2b: the requests' weak list lives in the queue, made before them.
     let queue = UnsafeMutablePointer<NativeRequestQueue>.allocate(capacity: 1)
     unsafe queue.initialize(to: NativeRequestQueue())
+    // Part 3a: room for workers' requests, so that one made on the poll's
+    // path never allocates (`jitAsk`; a request that finds none is refused).
+    if jit != nil {
+        unsafe queue.pointee.items.reserveCapacity(nativeHotRequestRoom)
+        unsafe queue.pointee.list.free.reserveCapacity(nativeHotRequestRoom)
+    }
     for m in methods {
         report.methods += 1
         guard let h = nativeMethodHash(om, m) else {
@@ -383,7 +389,7 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
             // Part 2c: a method the compile thread is to compile (every one,
             // or the subset `--jit product` chose by content) is a request
             // naming the method only, a slot of the weak list.
-            if let jit, jit.chosen?.contains(NativeHashKey(h)) ?? true {
+            if let jit, !jit.hot, jit.chosen?.contains(NativeHashKey(h)) ?? true {
                 let slot = unsafe queue.pointee.list.take(m.raw)
                 jitRequests.append(NativeRequest(slot: slot, unit: -1, group: 0))
                 report.requests += 1
@@ -430,6 +436,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     let words = UnsafeMutablePointer<UnsafeMutablePointer<VMWord<UInt64>>>.allocate(capacity: max(1, count))
     for i in 0..<count { unsafe words[i] = lined(VMWord<UInt64>(codeQuiescent)) }
     unsafe om.gc.pointee.nativeTable = table
+    // Part 3a: the list's room counts the bind's requests and the workers'.
+    if jit != nil { unsafe queue.pointee.list.oops.reserveCapacity(queue.pointee.list.oops.count + nativeHotRequestRoom) }
     report.bindNs = Clock.uptimeNs() &- t0
     let vt = unsafe makeNativeInterface(primitiveNoSave: vm.map { unsafe $0.pointee.config.nativeTestSwitches.primitiveHelperNoSave } ?? false)
     let enter = unsafe units[0].pointer(ModuleOffset.enter).unsafelyUnwrapped
@@ -457,6 +465,9 @@ func attachNative(_ w: WorkerPointer, _ b: UnsafeMutablePointer<NativeBinding>) 
         unsafe w.pointee.nativeTier.codeEpochNow = b.pointee.codeEpochNow
         unsafe w.pointee.nativeTier.codeEpochWanted = b.pointee.codeEpochWanted
     }
+    // Part 3a: with the compile thread, the worker's table of hot methods
+    // and (the entry on) native code's own lookup cache.
+    if let jit = unsafe b.pointee.jit { unsafe attachJit(w, jit) }
 }
 
 /// Release a binding: its roots, its tables, its interface table. The

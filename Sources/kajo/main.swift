@@ -26,7 +26,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo run|test ... --compile all|product [--compile-verify]
-       kajo run|test ... --jit all|product [--native <unit 0.dylib>]
+       kajo run|test ... --jit all|product|hot [--native <unit 0.dylib>]
        kajo version
 \(clientUsage)
 

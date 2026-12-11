@@ -73,6 +73,10 @@
 #                   tests under --jit all and --jit product. Nothing in late
 #                   and cc. Where it runs is decided by part 2c's rule
 #                   (~/kajo-scratch/native-tier-compile/part2c/rule/rule.txt).
+#                   Part 3a: each kernel also under --jit hot (checksums and
+#                   sends as interpreted, native sends above 0 where the
+#                   kernel sends), the tests under --jit hot too; still the
+#                   weekly run's (part3a/rule/gate-rule.txt).
 # `golden` compares each kernel's native sends at 1 worker with the fixture
 # scripts/native-sends.txt (a line per configuration and kernel, the
 # counts both producers agreed on at 2f8d8dc); a kernel with no line fails.
@@ -224,6 +228,15 @@ jit_run() {
     fi
     jitwhile=$(( jitwhile + $(field $b nativePublishedWhileRunning) ))
     line="$line ${w}w: ms $(field $a ms) interpreted, $(field $b ms) jit, published $(field $b nativeGroupsPublished) ($(field $b nativePublishedWhileRunning) while running) in $(field $b jitBatches) batches, native sends $(field $b nativeSends)"
+    # Part 3a: --jit hot, right, with native sends where the kernel sends
+    # (the workers asked for what they spent their time in; arith and
+    # floats make only each worker's first send, their loops native).
+    local c=$($kajo run "$@" --workers $w --jit hot 2>&1)
+    if [[ $(field $c checksum) != $w1 || $(field $a sends) != $(field $c sends) || $(field $c nativeVerifierFailures) != 0 \
+          || $(field $c jitStopped) != - || ( $(field $a sends) -gt $(( 2 * w )) && $(field $c nativeSends) == 0 ) ]]; then
+      ok=0 msg="$msg at $w workers --jit hot checksum $(field $c checksum), sends $(field $c sends), native sends $(field $c nativeSends), verifier $(field $c nativeVerifierFailures), stopped $(field $c jitStopped);"
+    fi
+    line="$line, hot $(field $c ms) ms, $(field $c jitTickRequests)+$(field $c jitCallRequests) asked, $(field $c nativeGroupsPublished) published, native sends $(field $c nativeSends), entered $(field $c jitEntered)"
   done
   if (( ok )); then printf '%-10s ok   %s  sends as interpreted;%s\n' $name $want "$line"
   else printf '%-10s FAIL%s\n' $name "$msg"; fail=1; fi
@@ -245,7 +258,7 @@ jit_kernel_test() {
   $kajo build-image -o $tmp/kernel.img >/dev/null || exit 2
   $kajo build-image -o $tmp/dev.img --with tools >/dev/null || exit 2
   for img in kernel dev; do
-    for m in all product; do
+    for m in all product hot; do
       $kajo test $tmp/$img.img --jit $m > $tmp/$img-$m.ndjson 2> $tmp/$img-$m.err; rc=$?
       grep -E '^kajo test: [0-9]' $tmp/$img-$m.err
       ev=$(grep '^native:' $tmp/$img-$m.err)

@@ -82,9 +82,15 @@ struct NativeUnitsShared: ~Copyable {
     let live: VMWord<Int>
     /// The publisher thread is asked to end (the VM's shutdown).
     let shutdown: Atomic<Bool>
+    /// Part 3a (Native/NativeHot.swift): groups published so far, bumped
+    /// after each publication's line stores; a worker whose copy is behind
+    /// flushes its own lookup caches at its next budget check. A hint: a
+    /// stale cache costs an entry, never a fault.
+    let published: Atomic<UInt64>
     init() {
         live = VMWord(0)
         shutdown = Atomic(false)
+        published = Atomic(0)
     }
 }
 
@@ -183,6 +189,9 @@ struct NativeRequest {
     /// The range holder a run-time request was deferred past (-1: none):
     /// once another unit holds the range, the request goes into it.
     var waitedPast = -1
+    /// Part 3a's broken variant `jitRequestNoSlot`: the method's raw oop
+    /// (slot -1). 0 otherwise.
+    var raw: UInt64 = 0
 }
 
 /// Part 3: one reuse of a range, for the verifier at the next stop: the
@@ -242,6 +251,9 @@ struct NativeRequestQueue {
     var reuses: [NativeReuse] = []
     var wake = false
     var list = NativeRequestList()
+    /// Part 3a: when the oldest request now queued was queued (the compile
+    /// thread gathers for `NativeJitConfig.gatherUs` after it).
+    var firstAt: UInt64 = 0
 }
 
 /// Part 3: the publisher thread's own state (only the publishing thread
@@ -383,6 +395,12 @@ func takeRequestSlot(_ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64) -> I
     return unsafe b.pointee.queue.pointee.list.take(m)
 }
 
+/// Part 3a: what request `rq` names now: its slot's method, or the raw oop
+/// of the broken variant `jitRequestNoSlot` (slot -1).
+func requestMethod(_ b: UnsafeMutablePointer<NativeBinding>, _ rq: NativeRequest) -> UInt64 {
+    rq.slot < 0 ? rq.raw : unsafe requestMethod(b, rq.slot)
+}
+
 /// Part 2b: what slot `s` names now (0: cleared by a death). The publisher
 /// calls it only inside its participation, so no stop falls between the
 /// read and the publication (the model's `readRequestInside`).
@@ -392,8 +410,10 @@ func requestMethod(_ b: UnsafeMutablePointer<NativeBinding>, _ s: Int) -> UInt64
     return unsafe b.pointee.queue.pointee.list.oops[s]
 }
 
-/// Part 2b: the request ended; its slot is free.
+/// Part 2b: the request ended; its slot is free (part 3a: none for the
+/// broken variant's raw request, slot -1).
 func releaseRequestSlot(_ b: UnsafeMutablePointer<NativeBinding>, _ s: Int) {
+    guard s >= 0 else { return }
     unsafe b.pointee.requestLock.lock()
     unsafe b.pointee.queue.pointee.list.release(s)
     unsafe b.pointee.requestLock.unlock()

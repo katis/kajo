@@ -88,15 +88,34 @@ func compileBeforeStart(_ request: CompileRequest, files: [(path: String, text: 
 // with --bind-late. KAJO_JIT_BATCH (32) and KAJO_JIT_HOLD_US (0) for runs
 // by hand; KAJO_COMPILE_REGION_MIB and KAJO_COMPILE_REFUSE=1 as for
 // --compile.
+//
+// Part 3a (docs/modules/native-tier-compile.md, "Part 3a: what is hot, and
+// the interpreter's entry"): `--jit hot` asks for nothing at the start; the
+// workers ask for what they spend their time in (Sources/KajoVM/Native/
+// NativeHot.swift), lowered with `all`'s options. Under every `--jit` mode
+// the interpreter enters compiled code at a send to a bound method. For runs
+// by hand and the measurements: KAJO_JIT_TICKS (64) and KAJO_JIT_CALLS
+// (256), the thresholds; KAJO_JIT_ENTRY=0, the entry off; KAJO_JIT_GATHER_US
+// (2000), how long the compile thread gathers requests for a batch that is
+// not full.
 
 /// What `--jit` asked for.
 struct JitRequest {
+    /// `all`, `product` or `hot`; the lowering's options are `all`'s for
+    /// `hot` (a hot method is not a size lever's).
+    var name: String? = nil
     var mode: CompileMode? = nil
 
     mutating func take(_ value: String) {
-        guard let m = CompileMode(rawValue: value) else {
-            fail("kajo: --jit takes all (every method) or product (kajo aot's subset rule), not \(value)")
+        if value == "hot" {
+            name = value
+            mode = .all
+            return
         }
+        guard let m = CompileMode(rawValue: value) else {
+            fail("kajo: --jit takes all (every method), product (kajo aot's subset rule) or hot (what the program spends its time in), not \(value)")
+        }
+        name = value
         mode = m
     }
 }
@@ -157,8 +176,19 @@ func jitBeforeStart(_ request: JitRequest, compile: CompileRequest, files: [(pat
     }
     let batch = env["KAJO_JIT_BATCH"].flatMap { Int($0) } ?? 32
     let hold = env["KAJO_JIT_HOLD_US"].flatMap { Int($0) } ?? 0
-    options.jit = unsafe NativeJitConfig(mode: mode.rawValue, chosen: chosen, flags: AOTLowering.flags(mode.options) & ~UInt64(1),
-                                         batch: batch, lower: lower, release: release, region: region?.pointer, holdUs: hold)
+    func setting(_ name: String, _ preset: Int, _ range: ClosedRange<Int>) -> Int {
+        guard let v = env[name] else { return preset }
+        guard let n = Int(v), range.contains(n) else { fail("kajo: --jit: \(name): a number from \(range.lowerBound) to \(range.upperBound), not \(v)") }
+        return n
+    }
+    let ticks = setting("KAJO_JIT_TICKS", 64, 1...1_000_000)
+    let calls = setting("KAJO_JIT_CALLS", 256, 1...65535)
+    let gather = setting("KAJO_JIT_GATHER_US", 2000, 0...1_000_000)
+    let entry = env["KAJO_JIT_ENTRY"] != "0"
+    options.jit = unsafe NativeJitConfig(mode: request.name ?? mode.rawValue, chosen: chosen,
+                                         flags: AOTLowering.flags(mode.options) & ~UInt64(1),
+                                         batch: batch, lower: lower, release: release, region: region?.pointer, holdUs: hold,
+                                         ticks: ticks, calls: calls, entry: entry, gatherUs: gather)
     // The seam's region lives as long as the process (the VM's units lie
     // in it until the VM's end).
     if let region { _ = unsafe Unmanaged.passRetained(region) }

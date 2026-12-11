@@ -89,9 +89,22 @@ package struct NativeHashKey: Hashable, Sendable {
     /// to a safepoint with the compile thread measured, a VM ended
     /// mid-batch).
     package let holdUs: Int
+    /// Part 3a (Native/NativeHot.swift): `hot` asks for nothing at the bind
+    /// and lets workers ask for what they spend their time in: a method
+    /// whose frame `ticks` budget checks found with no line, or that native
+    /// code left for `calls` times with no code. The interpreter enters
+    /// compiled code at a send (`entry`, every mode; `KAJO_JIT_ENTRY=0` off).
+    /// The compile thread gathers requests for `gatherUs` after the first
+    /// before it takes a batch that is not full.
+    package let hot: Bool
+    package let ticks: Int
+    package let calls: Int
+    package let entry: Bool
+    package let gatherUs: Int
 
-    package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 4096,
-                 lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0) {
+    package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
+                 lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
+                 ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -101,6 +114,11 @@ package struct NativeHashKey: Hashable, Sendable {
         unsafe self.release = release
         unsafe self.region = region
         self.holdUs = holdUs
+        self.hot = mode == "hot"
+        self.ticks = max(1, min(ticks, 1 << 30))
+        self.calls = max(1, min(calls, 65535))
+        self.entry = entry
+        self.gatherUs = max(0, gatherUs)
     }
 }
 
@@ -204,6 +222,8 @@ struct NativeCompileOwn {
     var unreadable = 0
     var batchesFailed = 0
     var unpublished = 0
+    /// Part 3a: the gathering waits.
+    var gatherWaits = 0
     var codeBytes = 0
     var dataBytes = 0
     var regionBytes = 0
@@ -215,6 +235,8 @@ struct NativeCompileOwn {
     var insideMaxNs: UInt64 = 0
     var insideNs: UInt64 = 0
     var lastPublishedNs: UInt64 = 0
+    /// Part 3a: the first publication (the time to the first code).
+    var firstPublishedNs: UInt64 = 0
     var startNs: UInt64 = 0
     var declinedReasons: [String] = []
     /// The QoS to restore after a participation (raised for it).
@@ -383,6 +405,11 @@ func compileLoop(_ vm: VMPointer) {
     let own = unsafe ps.pointee.own
     let c0 = Clock.threadCPUNs()
     while unsafe !sh.pointee.shutdown.load(ordering: .relaxed) {
+        // Part 3a: with requests coming a few at a time (`--jit hot`), a
+        // batch that is not full waits for more until `gatherUs` passed
+        // since its first request: a timed wait only while a request is
+        // pending; with none the wait below is untimed.
+        if unsafe gatherWait(vm, b) { continue }
         if unsafe compileStep(vm) { continue }
         let waiting = unsafe b.pointee.codeEpochWanted.pointee.load(ordering: .relaxed) != 0
         unsafe b.pointee.requestLock.lock()
@@ -398,6 +425,25 @@ func compileLoop(_ vm: VMPointer) {
         unsafe b.pointee.requestLock.unlock()
     }
     unsafe own.pointee.compile.cpuNs = Clock.threadCPUNs() &- c0
+}
+
+/// Part 3a: wait while fewer requests than a batch are queued and the first
+/// of them is younger than `gatherUs` (timed, under `requestLock`; a
+/// request, a retirement and the shutdown each signal). Answers whether it
+/// waited. Not with requests of the bind's left, nor a test's hold.
+private func gatherWait(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) -> Bool {
+    guard let jit = unsafe b.pointee.jit, jit.hot, jit.gatherUs > 0, let ps = unsafe b.pointee.publisher,
+          unsafe ps.pointee.own.pointee.ready.isEmpty else { return false }
+    unsafe b.pointee.requestLock.lock()
+    defer { unsafe b.pointee.requestLock.unlock() }
+    let n = unsafe b.pointee.queue.pointee.items.count
+    guard n > 0 && n < jit.batch, unsafe !b.pointee.shared.pointee.shutdown.load(ordering: .relaxed) else { return false }
+    let age = unsafe nanoseconds() &- b.pointee.queue.pointee.firstAt
+    let limit = UInt64(jit.gatherUs) &* 1000
+    guard age < limit else { return false }
+    unsafe b.pointee.requestCond.wait(b.pointee.requestLock, relativeNs: limit &- age)
+    unsafe ps.pointee.own.pointee.compile.gatherWaits += 1
+    return true
 }
 
 /// One step of the compile thread: the retired units serviced, then one
@@ -493,8 +539,11 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     var reqs: [NativeRequest] = []
     let outside = csw.jitFactsReadOutside
     var early: [UInt64] = []
+    // Part 3a: a method asked for twice (two workers, or a worker and an
+    // install) is lowered once; the later request's slot is freed.
+    var seen = Set<UInt64>()
     for rq in batch {
-        let m = unsafe requestMethod(b, rq.slot)
+        let m = unsafe requestMethod(b, rq)
         early.append(m)
         at(.factsRequested, m)
     }
@@ -504,7 +553,7 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
             // A poll between two methods: nothing of the heap is held.
             unsafe park(vm, pw)
         }
-        let m = unsafe outside ? early[i] : requestMethod(b, rq.slot)
+        let m = unsafe outside ? early[i] : requestMethod(b, rq)
         if m == 0 {
             unsafe releaseRequestSlot(b, rq.slot)
             unsafe vm.count(.nativeRequestsDead)
@@ -519,6 +568,11 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
         if unsafe nativeGroup(b.pointee.table, m) != nil {
             unsafe releaseRequestSlot(b, rq.slot)
             unsafe vm.count(.nativeRequestsAlreadyBound)
+            continue
+        }
+        if !seen.insert(m).inserted {
+            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe vm.count(.nativeJitDuplicates)
             continue
         }
         guard let info = liveNativeMethodInfo(om, Oop(raw: m)) else {
@@ -647,7 +701,7 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
         unsafe vm.count(.nativeRequestsDeferred)
         return out(.dropped)
     }
-    let m = unsafe requestMethod(b, rq.slot)
+    let m = unsafe requestMethod(b, rq)
     if m == 0 {
         unsafe releaseRequestSlot(b, rq.slot)
         unsafe vm.count(.nativeRequestsDead)
@@ -692,6 +746,10 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     unsafe b.pointee.lives[u].groups.wrappingAdd(1, ordering: .relaxed)
     unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
     unsafe nativeVerifyEvent(b)
+    // Part 3a: workers flush their lookup caches at their next budget check
+    // (a method in a cache from before is not entered at a send).
+    unsafe b.pointee.shared.pointee.published.wrappingAdd(1, ordering: .relaxed)
+    if unsafe own.pointee.compile.firstPublishedNs == 0 { unsafe own.pointee.compile.firstPublishedNs = nanoseconds() }
     unsafe releaseRequestSlot(b, rq.slot)
     unsafe vm.count(.nativeGroupsPublished)
     if running { unsafe vm.count(.nativePublishedWhileRunning) }
@@ -732,6 +790,7 @@ func nativeJitReport(_ vm: VMPointer) -> [(String, String)] {
             ("jitLowerMs", ms(c.lowerNs)), ("jitInsideMs", ms(c.insideNs)), ("jitInsideMaxMs", ms(c.insideMaxNs)),
             ("jitToLastPublishedMs", ms(toLast)), ("jitStopped", c.stopped == nil ? "-" : c.stoppedCause),
             ("jitRaises", "\(unsafe vm.pointee.counters[Counter.nativeJitRaises.rawValue].load(ordering: .relaxed))")]
+            + nativeHotReport(vm, jit, c)
 }
 
 /// Why compiling stopped, for the host's line; nil while it compiled.

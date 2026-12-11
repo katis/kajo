@@ -71,12 +71,14 @@ enum NativeTest {
     }
 
     /// Part 2c: the compile thread's configuration over the test library.
-    static func jitConfig(mode: String = "all", batch: Int = 32, region: CodeRegion? = nil, holdUs: Int = 0) throws -> NativeJitConfig {
+    static func jitConfig(mode: String = "all", batch: Int = 32, region: CodeRegion? = nil, holdUs: Int = 0,
+                          ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000) throws -> NativeJitConfig {
         let lib = try #require(lowerLibrary, "scripts/lower-build.sh")
         let lower = try #require(AOTLowering.memorySymbol("kajo_lower_memory", library: lib))
         let release = try #require(AOTLowering.memorySymbol("kajo_lower_memory_release", library: lib))
         return NativeJitConfig(mode: mode, chosen: nil, flags: AOTLowering.flags(CompileMode.all.options) & ~UInt64(1), batch: batch,
-                               lower: lower, release: release, region: region?.pointer, holdUs: holdUs)
+                               lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
+                               ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs)
     }
 
     /// The lowering's library: this checkout's `.build/lower/release/`

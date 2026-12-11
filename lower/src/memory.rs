@@ -17,7 +17,11 @@
 //
 // Its halves are blocks of `BLOCK` bytes. A compile takes runs of at least
 // `RUN_BLOCKS` blocks from each half under the region's lock and fills
-// them (its arena); a compile's end gives back nothing, and the arena goes
+// them (its arena; since part 3a of docs/modules/native-tier-compile.md a
+// run is what an allocation needs rounded up to a block, where it was at
+// least four blocks: the compile thread's units under `--jit hot` hold a
+// few methods each, and 256 KiB a half a unit spent 2048 units' worth of a
+// 512 MiB half); a compile's end gives back nothing, and the arena goes
 // back whole when its owner calls `kajo_lower_memory_release`, which the
 // VM does at its end, after its workers were joined. This is the one free
 // of the part: no span of an arena is given back alone and nothing is
@@ -54,9 +58,9 @@ use crate::{lower_all, read_facts, say, target_for};
 
 /// A block of either half.
 pub const BLOCK: usize = 64 << 10;
-/// The fewest blocks a run takes (256 KiB): a compile of one kernel fits
-/// in one run a half.
-pub const RUN_BLOCKS: usize = 4;
+/// The fewest blocks a run takes: one (64 KiB), so an arena is what its
+/// compile needs, rounded up to a block (part 3a; it was four).
+pub const RUN_BLOCKS: usize = 1;
 /// The process's region by default: 1 GiB of address space, 512 MiB a
 /// half, touched only where code and data are written.
 pub const DEFAULT_REGION_BYTES: usize = 1 << 30;
@@ -766,7 +770,7 @@ mod tests {
     }
 
     /// More compiles than the region holds, each given back: the high-water
-    /// mark stays one run a half.
+    /// mark stays one run a half (one block: unit 0 alone fits in one).
     #[test]
     fn many_compiles_given_back_fit_a_region_that_holds_one() {
         let region = small(MIN_REGION_BYTES, false);

@@ -439,6 +439,9 @@ enum Counter: Int, CaseIterable {
     /// Part 3a, step 0c: spans of the resume table a later unit took over
     /// entries a retired unit made at run time had given back.
     case nativeSpansReused
+    /// Part 3a: requests a batch dropped because the same method was asked
+    /// for twice in it (lowered once).
+    case nativeJitDuplicates
 }
 
 /// A snapshot of the counters.

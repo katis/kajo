@@ -81,6 +81,7 @@ let switchTable: [String: SwitchRow] = [
     "NativeCompileTestSwitches.nativeVerifyEveryStop": .test("VerifierPlaceTests.swift", "verifierRuns"),
     "NativeCompileTestSwitches.jitFactsReadOutside": .test("JitTests.swift", "withTheFactsReadOutsideTheCompileThreadReadsAFreedEntry"),
     "NativeCompileTestSwitches.jitPublishIntoRetired": .test("JitTests.swift", "publishedIntoItsRetiredUnitALineNamesARetiredGroup"),
+    "NativeCompileTestSwitches.jitRequestNoSlot": .test("HotTests.swift", "aRequestWithNoSlotReadsAFreedEntry"),
     "NativeTierTestSwitches.primitiveHelperNoSave": .byHand("docs/modules/iphone-walk.md",
         "KAJO_PRIMITIVE_HELPER_NO_SAVE=1 theBrokenVariantWithNoSaveByHand: a primitive that collects finds the frame's saved registers stale"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),

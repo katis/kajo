@@ -428,6 +428,13 @@ struct NativeCompileTestSwitches: Sendable {
     /// unbound every group published so far): the line names a retired
     /// unit's group, and the native verifier says so.
     var jitPublishIntoRetired = false
+    /// Part 3a, the broken variant of the model's `requestHasSlot`: a
+    /// worker's request (`jitAsk`) queues the method's raw oop with no slot
+    /// of the weak list, so no stop clears or rewrites it while it waits: a
+    /// method that dies before its facts are read is read freed, and the
+    /// facts reader's check that the request names a method (a native
+    /// verifier failure) is what fails.
+    var jitRequestNoSlot = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

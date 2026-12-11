@@ -94,6 +94,13 @@ enum LeaveReason: UInt8, Sendable {
     /// last checked, and the primitive helper's counters (`NativeGoOn`).
     /// Last, so no offset the interpreter or a native module reads moves.
     var goOn = NativeGoOn()
+    /// The native tier, compiling in the process, part 3a (Native/
+    /// NativeHot.swift): native code's lookup cache (the interpreter's own,
+    /// `interp.cache`, until the entry at a send gives it one of its own);
+    /// and the worker's table of hot methods and its counters (nil without
+    /// `--jit`). Last, so no offset the interpreter reads moves.
+    var nativeCache: UnsafeMutablePointer<CacheEntry>? = nil
+    var jit: UnsafeMutablePointer<NativeJitWorker>? = nil
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -182,11 +189,13 @@ extension Worker {
         unsafe interp.symbolTable = image.symbolTable
         unsafe w.initialize(to: Worker(interp: interp, index: index, isMain: isMain, vm: vm, dummy: dummy,
                                        pollEvery: pollEvery, rng: seed | 1))
+        unsafe w.pointee.nativeCache = cache
         return unsafe w
     }
 
     /// Release a worker made by `make` (its thread, if any, has joined).
     static func destroy(_ w: WorkerPointer) {
+        unsafe detachJit(w)
         let s = unsafe w.pointee.interp
         unsafe s.om.destroyContext(s.context)
         unsafe s.specialSelectors.deallocate()

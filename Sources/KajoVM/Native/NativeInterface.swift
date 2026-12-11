@@ -95,9 +95,9 @@ func nativeContinue(_ s: StatePointer, _ r: Regs, _ h0: Int, _ expected: UInt64)
         return nil
     }
     guard let (fn, pc) = unsafe nativeResume(s, r) else {
-        // An interpreted frame the slow path activated above this one: its
-        // return in the interpreter leaves for the driver.
+        // An interpreted frame the slow path activated above this one (its return leaves for the driver); part 3a: a call.
         unsafe markCaller(s, r, h0)
+        if let j = unsafe w.pointee.jit { unsafe jitCallOut(s, j, r.hdr == base ? 0 : r.hdr.pointee) }
         unsafe save(s, r.pc, r.sp, r.fp, r.hdr)
         unsafe w.pointee.native.counters.toInterpreterUnbound &+= 1
         return nil

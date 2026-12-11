@@ -90,9 +90,9 @@ func pollSlow(_ s: StatePointer, rewind: Int) -> Bool {
         unsafe vm.count(.preemptions)
         return true
     }
-    // AOT 1: a budget check in the interpreter is where it leaves for
-    // native code (rule 8; NativeInterface.swift).
+    // AOT 1: a budget check leaves for native code (rule 8); part 3a: ticks.
     if unsafe w.pointee.native.table != nil && interpreterLeavesForNative(s, rewind: rewind) { return true }
+    if let j = unsafe w.pointee.jit { unsafe jitBudgetCheck(s, j) }
     return false
 }
 
