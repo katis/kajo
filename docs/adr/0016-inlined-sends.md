@@ -1,9 +1,11 @@
-# ADR 0016 (draft): Inlined sends, with the frame written on the way out
+# ADR 0016: Inlined sends, with the frame written on the way out
 
 Date: 2026-12-10
-Status: draft for the owner (decision 100: inlining's ADR goes to the
-owner before anything is built from it). Nothing is built and nothing
-was measured for it. The five questions at the end are open.
+Status: accepted by the owner on 2026-12-11 ("Yes, as recommended";
+decision 104), as drafted for the owner under decision 100. Nothing is
+built and nothing was measured for it yet. The five questions at the
+end are answered as recommended, by the main session's reading of that
+answer.
 Facts: `~/kajo-scratch/inlining/facts.md`, a read-only reading of the
 code at 05d5915, every claim with its file and line.
 
@@ -214,3 +216,14 @@ instruction for instruction. The core tier on the final commit.
    as the parts after it.
 5. **Inlining in Release builds from a profile**: later, as its own
    part. Recommended: yes, later.
+
+## The owner's answer (2026-12-11)
+
+To "Should I build inlining as the draft note recommends once the
+earlier parts are done: yes as recommended, or do you want to read it
+first?" the owner answered in the session: "Yes, as recommended". The
+main session reads that as the recommended answer to each of the five
+questions above, which the owner may correct; the question put was the
+short form and the owner did not say this draft had been read. It is
+built after the part that follows part 3a of
+`docs/modules/native-tier-compile.md` (decision 104).

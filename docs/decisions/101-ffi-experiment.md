@@ -99,3 +99,13 @@ CPU, and the calls for which 7 ns matters are the ones a compiled stub
 will serve later. The other answer is the own trampoline: faster now,
 arm64 only, and the rest to write. Nothing waits on the answer until the
 interface's first building part is briefed, after the JIT's next part.
+
+## The owner's answer (2026-12-11)
+
+In the session: "Is that 2 ns really significant?" The main session
+answered that it is not in practice (libffi is 7 to 8 ns a call slower
+than an own trampoline that places its arguments at run time, under 1
+percent at a million calls a second) and that the rule's line was its
+own pick. The owner then: "libffi". A call into C is made through
+libffi, built from source (arm L above). Nothing is built yet (decision
+104 records the answer).

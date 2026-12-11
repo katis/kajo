@@ -11,8 +11,10 @@ answers of 2026-12-10 (marked OWNER). The experiment's files are in
 `~/kajo-scratch/ffi/experiment/`. Its Mac part is run (decision 101, "The
 experiment as run" at the end): libffi from source gets all ten test
 functions right and costs about 11 ns a call; by the letter of the rule
-it is not chosen, by 2 ns on one clause, and the choice is put to the
-owner with libffi recommended. Part 2 is not briefed.
+it is not chosen, by 2 ns on one clause, and the choice was put to the
+owner with libffi recommended. The owner on 2026-12-11: "libffi" (after
+"Is that 2 ns really significant?"; decisions 101 and 104). Part 2 is
+not briefed.
 
 ## The goal, in the owner's words
 

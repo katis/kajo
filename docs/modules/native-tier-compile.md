@@ -30,8 +30,14 @@ program runs. Compiled code is reached late, since nothing decides what
 is hot and the interpreter does not enter it at a send. Hot counters and
 the interpreter's entry are the part after it, split off by the main
 session so that part 2c stayed one part; the owner may reverse that. It
-is briefed as part 3a ("Part 3a: what is hot, and the interpreter's
-entry", at the end) and is with a build agent since 2026-12-11.
+is built as part 3a (decision 104, "Part 3a as built" and the main
+session's check after it): `kajo run|test --jit hot` counts what a
+program spends its time in, compiles that while it runs, and the
+interpreter enters compiled code at a send. On the kernel's and the
+development tests it is faster than interpreted in wall clock and in
+CPU. Not met: interpreted code with no `--jit` got 1 to 3.4 percent
+slower at 1 worker, cause not established; that is the next part's
+first step. Inlining (ADR 0016) has the owner's yes since 2026-12-11.
 
 ## What it is
 
@@ -353,72 +359,6 @@ Swift, Rust 1.100.1 for the lowering, built offline from the cargo cache
 through the clone's own `scripts/lower-build.sh`.
 
 ### What is not met, said first
-
-- **The first tier was stopped from outside** (07:20, during its `fuzz`
-  gate, on 595a7e6) with three gates failed: `test-release`, `soak` and
-  `tsan-load` (`check/gates.log`, kept as it was). The second tier is
-  `check-2/` (below).
-- **Three of the part's own tests asserted what the program's length did
-  not make happen**, and failed the first tier. `HotTests.
-  aMethodNativeCodeLeavesForIsAskedFor` ran a fixed 200 000 iterations,
-  which a release build ended before the compile thread's first batch
-  (`batches=0`, 3 runs of 3 of `just test-release` on 595a7e6). The two hot
-  random-program suites asserted an entry at a send under `stopEveryPoll`,
-  which read 0 over ten seeds in the release soak (3 runs of 3; 5 and 10
-  over a hundred seeds): a Process resumed after a stop is entered at the
-  resume, so entries at a send there are rare. Fixed in aa44650 under a rule
-  written first (`rule/thin-tests-rule.txt`, with an addendum after one
-  probe): the first runs until `leafOne:`'s group is published and seen at
-  a budget check, with a ceiling that fails with its own message; the two
-  take seeds past their ten while no entry was counted, up to 300. After:
-  0 of 5 `just test-release`, 0 of 5 `just soak` (`thin/read.txt`); the
-  seeds taken under `stopEveryPoll` were 73 to 285 (hot) and 13 to 110
-  (hot-replacing), one run 285 of 300: near its ceiling, which the margin
-  `random.hotEntryEdge.stopEveryPoll.hot` prints on every run.
-- **The relocation test ran out of its 900 s in the first tier's
-  `tsan-load`** (`theRelocatorNeverParksWhileRelocating`, margin
-  `relocation.runKernel.true.stw` 900.001, the four Processes still live,
-  their four results read as `@1`): its kernel is a fixed amount of work
-  under a wall clock. Its kept history in that gate reached 0.8 of the
-  bound before this part (791, 770, 740, 724, 704 s), and alone under the
-  sanitizer beside twelve loops, dc5278c and the head interleaved, it read
-  169.7, 166.5, 166.4 s against 169.7, 163.1, 171.8 s
-  (`reloc/read.txt`). By the rule written first (`rule/relocation-rule.txt`)
-  "it was thin before"; not fixed. The counted layout is not the gate's
-  (the gate's is the four shards side by side, 54 minutes a run).
-- **The part costs interpreted code 1 to 3.4 percent in cycles at 1
-  worker on the send-heavy rows, at equal instructions.** The second
-  tier's aligned A/B (dc5278c against b2e9ab4, no `--jit`): `sends` 1.028,
-  `st-sends` 1.034, `st-closures` 1.019, `storeheavy` 1.017, `arith` 1.014,
-  `ivars` 1.011, instructions 1.000 on every row, against the start's own
-  spread of 0.997 to 1.003 (`ab-control/`); at 8 workers 0.968 to 1.044,
-  inside that side's spread. `interpret` is the start's instruction for
-  instruction, so the cost is in what it calls or in placement; the cause
-  is not established. It is the part's before the addition (f4ea983
-  already reads 72.1 cycles a send on `sends` against the start's 70.0,
-  `prim/ab/read.txt`).
-- **`--jit all` with the entry is slower than interpreted on `st-sends`**:
-  1719 against 1406 ms at 1 worker and 234 against 190 at 8 (part 2c read
-  1419 at 1 worker). The compile thread lowers every method for 1.7 s
-  while the kernel runs, and 13.47 million entries at a send each enter a
-  bound callee whose interpreted caller is not yet compiled, so each leaves
-  again for the interpreter at its return; `st-closures` reads 3232 against
-  3204. `--jit hot` reads 333 there (`measure/run1/read.md`).
-- **A worker's line asks once for good.** A line keeps `asked` until
-  another method takes it: a request refused, declined or dropped, or an
-  entry freed and reused for another method on the same line, is not asked
-  again by that worker; and two hot methods on one line replace each
-  other's counts. f4ea983 counts both (`jitLineEvictions`, `jitPastAsked`:
-  ticks and calls on a line that had asked and whose method still has no
-  code, the request's time in the queue included). On `sends` under
-  `--jit hot` at 1 worker: 0 evictions, 212 869 past asked
-  (`prim/run1/`); in the hot tests' line `pastAsked` is the loop's calls
-  while its request waited.
-- **Under the first tier's `--jit hot` a primitive method native code calls
-  was never asked for**: `nativeSendSlow` runs it in the VM and goes on at
-  the send's resume point, so `nativeContinue`'s unbound answer never saw
-  it (`sends`: `nativeSendSlowPrims` 39.4 million, `nativePrimCalls` 0).
-  Fixed in bb11344; below, "The addition".
 
 - **By the rule no compiling policy wins** (item 4, clause P4). Every
   policy that gains on the kernel's tests in wall clock pays for it in
@@ -2277,12 +2217,13 @@ The order:
    compile thread with its protocol change is one part's work, and
    until the entry exists compiled code is reached only as bound code
    is reached today. Briefed 2026-12-11 as part 3a, at the end: `kajo
-   run|test --jit hot`.
+   run|test --jit hot`. Built 2026-12-11 (decision 104).
 4. **Type records at call sites.**
 5. **Inlining with the way back.** Its ADR first, for the owner: ADR
    0015's "a native frame is an interpreter frame" changes. Drafted
-   2026-12-10 (`docs/adr/0016-inlined-sends.md`, five questions open);
-   the draft proposes inlining before type records.
+   2026-12-10 (`docs/adr/0016-inlined-sends.md`); the owner on
+   2026-12-11: "Yes, as recommended" (decision 104), so inlining comes
+   before type records, which follow if the numbers ask.
 6. **Part 2d and kept code** as follow-ups: code memory given out again
    and handed back to the system, code kept across launches.
 
@@ -2811,51 +2752,6 @@ Stops on the kernel's tests under `--jit all` (unloaded): the thread the
 last parker of 113 and 79 of 7601 stops recorded, the longest 0.027 and
 0.032 ms. Beside twelve busy loops: above, "What is not met".
 
-### The addition: primitive methods native code calls (bb11344)
-
-The primitive path of `nativeSendSlow` counts the call as `jitCallOut`
-does (`jitPrimCallOut`, out of line, only with ticks on; with `Worker.jit`
-nil the path pays one test of the word; the line kept the file's line
-count). `jitPrimCallsTaken` on the run line. The test
-`aPrimitiveMethodNativeCodeCallsIsAskedFor` runs `primUntil:` (bound at
-start) sending `klass` (primitive 5) until the publication is seen, with a
-ceiling; with the call site removed it fails at the ceiling (`groups=0
-nativePrimCalls=0`, `prim/without-call-site.txt`).
-
-Measured under a rule written first (`rule/prim-calls-rule.txt`), two
-release binaries (f4ea983 and bb11344) under `--jit hot`, three launches
-interleaved (`prim/run1/read.txt`; medians in ms, spread the before
-binary's):
-
-| Row | before | after | ratio | spread | read |
-|---|--:|--:|--:|--:|---|
-| sends 1w | 963 | 894 | 0.929 | 0.004 | gain |
-| sends 8w | 144 | 139 | 0.968 | 0.061 | within |
-| closures 1w | 1573 | 1479 | 0.940 | 0.005 | gain |
-| closures 8w | 225 | 209 | 0.927 | 0.043 | gain |
-| walk 1w | 3317 | 3197 | 0.964 | 0.006 | gain |
-| walk 8w | 438 | 439 | 1.002 | 0.025 | within |
-| alloc 1w | 2136 | 2047 | 0.958 | 0.009 | gain |
-| alloc 8w | 370 | 364 | 0.983 | 0.028 | within |
-| st-sends 1w | 340 | 327 | 0.962 | 0.025 | gain (no primitive call either side) |
-| st-sends 8w | 67 | 70 | 1.051 | 0.172 | within |
-| kernel's 268 tests 1w (s, wall) | 4.13 | 4.07 | 0.985 | 0.010 | gain |
-| development tests (61) 1w (s, wall) | 0.22 | 0.23 | 1.045 | 0.045 | within |
-
-`nativePrimCalls` went from 0 to 39 to 61 million on the four kasm
-kernels. By the rule's letter the change stays (rows gain, none costs past
-its spread). The tier's A/B measures the whole part, so its clause was read
-on the addition alone, by an addendum written after that table was read:
-f4ea983 against bb11344 in the A/B's aligned build, five runs interleaved,
-`sends` 0.999, `storeheavy` 0.999, `st-sends` 0.998, `st-closures` 1.010
-against a bound of 1.029 (`prim/ab/`): no row costs, and the addition
-stays. Against `--compile all`
-(`measure/run1/`) the kernels are now 894 against 872 (`sends`), 1479
-against 1461 (`closures`), 3197 against 3162 (`walk`), 2047 against 2051
-(`alloc`). `st-sends` makes no primitive call, so its gain is not this
-change's (a row the change cannot move, read as a gain by the rule: the
-spread of three launches is narrower than the machine's).
-
 ### Options, switches, counters, seams
 
 - `kajo run|test --jit all|product` (`Sources/kajo/Compile.swift`,
@@ -3285,6 +3181,71 @@ for; the final code commit).
 
 ### What is not met, said first
 
+- **The first tier was stopped from outside** (07:20, during its `fuzz`
+  gate, on 595a7e6) with three gates failed: `test-release`, `soak` and
+  `tsan-load` (`check/gates.log`, kept as it was). The second tier is
+  `check-2/` (below).
+- **Three of the part's own tests asserted what the program's length did
+  not make happen**, and failed the first tier. `HotTests.
+  aMethodNativeCodeLeavesForIsAskedFor` ran a fixed 200 000 iterations,
+  which a release build ended before the compile thread's first batch
+  (`batches=0`, 3 runs of 3 of `just test-release` on 595a7e6). The two hot
+  random-program suites asserted an entry at a send under `stopEveryPoll`,
+  which read 0 over ten seeds in the release soak (3 runs of 3; 5 and 10
+  over a hundred seeds): a Process resumed after a stop is entered at the
+  resume, so entries at a send there are rare. Fixed in aa44650 under a rule
+  written first (`rule/thin-tests-rule.txt`, with an addendum after one
+  probe): the first runs until `leafOne:`'s group is published and seen at
+  a budget check, with a ceiling that fails with its own message; the two
+  take seeds past their ten while no entry was counted, up to 300. After:
+  0 of 5 `just test-release`, 0 of 5 `just soak` (`thin/read.txt`); the
+  seeds taken under `stopEveryPoll` were 73 to 285 (hot) and 13 to 110
+  (hot-replacing), one run 285 of 300: near its ceiling, which the margin
+  `random.hotEntryEdge.stopEveryPoll.hot` prints on every run.
+- **The relocation test ran out of its 900 s in the first tier's
+  `tsan-load`** (`theRelocatorNeverParksWhileRelocating`, margin
+  `relocation.runKernel.true.stw` 900.001, the four Processes still live,
+  their four results read as `@1`): its kernel is a fixed amount of work
+  under a wall clock. Its kept history in that gate reached 0.8 of the
+  bound before this part (791, 770, 740, 724, 704 s), and alone under the
+  sanitizer beside twelve loops, dc5278c and the head interleaved, it read
+  169.7, 166.5, 166.4 s against 169.7, 163.1, 171.8 s
+  (`reloc/read.txt`). By the rule written first (`rule/relocation-rule.txt`)
+  "it was thin before"; not fixed. The counted layout is not the gate's
+  (the gate's is the four shards side by side, 54 minutes a run).
+- **The part costs interpreted code 1 to 3.4 percent in cycles at 1
+  worker on the send-heavy rows, at equal instructions.** The second
+  tier's aligned A/B (dc5278c against b2e9ab4, no `--jit`): `sends` 1.028,
+  `st-sends` 1.034, `st-closures` 1.019, `storeheavy` 1.017, `arith` 1.014,
+  `ivars` 1.011, instructions 1.000 on every row, against the start's own
+  spread of 0.997 to 1.003 (`ab-control/`); at 8 workers 0.968 to 1.044,
+  inside that side's spread. `interpret` is the start's instruction for
+  instruction, so the cost is in what it calls or in placement; the cause
+  is not established. It is the part's before the addition (f4ea983
+  already reads 72.1 cycles a send on `sends` against the start's 70.0,
+  `prim/ab/read.txt`).
+- **`--jit all` with the entry is slower than interpreted on `st-sends`**:
+  1719 against 1406 ms at 1 worker and 234 against 190 at 8 (part 2c read
+  1419 at 1 worker). The compile thread lowers every method for 1.7 s
+  while the kernel runs, and 13.47 million entries at a send each enter a
+  bound callee whose interpreted caller is not yet compiled, so each leaves
+  again for the interpreter at its return; `st-closures` reads 3232 against
+  3204. `--jit hot` reads 333 there (`measure/run1/read.md`).
+- **A worker's line asks once for good.** A line keeps `asked` until
+  another method takes it: a request refused, declined or dropped, or an
+  entry freed and reused for another method on the same line, is not asked
+  again by that worker; and two hot methods on one line replace each
+  other's counts. f4ea983 counts both (`jitLineEvictions`, `jitPastAsked`:
+  ticks and calls on a line that had asked and whose method still has no
+  code, the request's time in the queue included). On `sends` under
+  `--jit hot` at 1 worker: 0 evictions, 212 869 past asked
+  (`prim/run1/`); in the hot tests' line `pastAsked` is the loop's calls
+  while its request waited.
+- **Under the first tier's `--jit hot` a primitive method native code calls
+  was never asked for**: `nativeSendSlow` runs it in the VM and goes on at
+  the send's resume point, so `nativeContinue`'s unbound answer never saw
+  it (`sends`: `nativeSendSlowPrims` 39.4 million, `nativePrimCalls` 0).
+  Fixed in bb11344; below, "The addition".
 - **`interpret` is the start's, but three more checked functions differ
   than the brief named.** Besides `lookupMiss`, `doesNotUnderstand` and
   `pollSlow`: `nativeContinue` (the call count where native code leaves
@@ -3525,6 +3486,51 @@ process's wall and CPU s).
 
 At 8 workers the rows read alike (`read.md`).
 
+### The addition: primitive methods native code calls (bb11344)
+
+The primitive path of `nativeSendSlow` counts the call as `jitCallOut`
+does (`jitPrimCallOut`, out of line, only with ticks on; with `Worker.jit`
+nil the path pays one test of the word; the line kept the file's line
+count). `jitPrimCallsTaken` on the run line. The test
+`aPrimitiveMethodNativeCodeCallsIsAskedFor` runs `primUntil:` (bound at
+start) sending `klass` (primitive 5) until the publication is seen, with a
+ceiling; with the call site removed it fails at the ceiling (`groups=0
+nativePrimCalls=0`, `prim/without-call-site.txt`).
+
+Measured under a rule written first (`rule/prim-calls-rule.txt`), two
+release binaries (f4ea983 and bb11344) under `--jit hot`, three launches
+interleaved (`prim/run1/read.txt`; medians in ms, spread the before
+binary's):
+
+| Row | before | after | ratio | spread | read |
+|---|--:|--:|--:|--:|---|
+| sends 1w | 963 | 894 | 0.929 | 0.004 | gain |
+| sends 8w | 144 | 139 | 0.968 | 0.061 | within |
+| closures 1w | 1573 | 1479 | 0.940 | 0.005 | gain |
+| closures 8w | 225 | 209 | 0.927 | 0.043 | gain |
+| walk 1w | 3317 | 3197 | 0.964 | 0.006 | gain |
+| walk 8w | 438 | 439 | 1.002 | 0.025 | within |
+| alloc 1w | 2136 | 2047 | 0.958 | 0.009 | gain |
+| alloc 8w | 370 | 364 | 0.983 | 0.028 | within |
+| st-sends 1w | 340 | 327 | 0.962 | 0.025 | gain (no primitive call either side) |
+| st-sends 8w | 67 | 70 | 1.051 | 0.172 | within |
+| kernel's 268 tests 1w (s, wall) | 4.13 | 4.07 | 0.985 | 0.010 | gain |
+| development tests (61) 1w (s, wall) | 0.22 | 0.23 | 1.045 | 0.045 | within |
+
+`nativePrimCalls` went from 0 to 39 to 61 million on the four kasm
+kernels. By the rule's letter the change stays (rows gain, none costs past
+its spread). The tier's A/B measures the whole part, so its clause was read
+on the addition alone, by an addendum written after that table was read:
+f4ea983 against bb11344 in the A/B's aligned build, five runs interleaved,
+`sends` 0.999, `storeheavy` 0.999, `st-sends` 0.998, `st-closures` 1.010
+against a bound of 1.029 (`prim/ab/`): no row costs, and the addition
+stays. Against `--compile all`
+(`measure/run1/`) the kernels are now 894 against 872 (`sends`), 1479
+against 1461 (`closures`), 3197 against 3162 (`walk`), 2047 against 2051
+(`alloc`). `st-sends` makes no primitive call, so its gain is not this
+change's (a row the change cannot move, read as a gain by the rule: the
+spread of three launches is narrower than the machine's).
+
 ### Options, switches, counters, seams
 
 - `kajo run|test --jit hot`; `KAJO_JIT_TICKS`, `KAJO_JIT_CALLS`,
@@ -3609,3 +3615,46 @@ On 58e68e1's code (`gates/run1/summary.txt`):
 | `scripts/check-tier-test.sh` | 240 checks, ok |
 | Linux `build golden kernel-test stop vm-tests` | rc 0 (`gates/run1/linux.txt`): `vm-tests tests=647`, `golden kernels=22 lowered=10 memory=10`, `stop cases=4/4` |
 | the start against itself (`ab-control/table.md`) | 1 worker 0.997 to 1.003, 8 workers 0.951 to 1.036 |
+
+### The main session's check of part 3a
+
+2026-12-11, under a rule written first
+(`~/kajo-scratch/native-tier-compile/verify-3a/rule.txt`, 07:08, before
+the hand-back and before any table of the part was opened); the record
+is `docs/decisions/104-native-tier-compile-part-3a.md`.
+
+- The second tier's log reads `failed=0` on b2e9ab4, one doc commit
+  after the final code commit bb11344. The disassembly diff and the
+  loaded sanitizer run of the new suites are later than bb11344.
+- R3: `just model-check` by the main session on b96164d: rc 0, 87 tests in five runs (31, 7, 5, 15 and 29), as the doc says (`verify-3a/r3-model-check.txt`).
+- R4: the part's new and changed suites by the main session on b96164d, plain build: rc 0, 80 tests in 5 suites in 79 s (`verify-3a/r4-suites.txt`; the agent's loaded sanitizer run has the same 80). The evidence lines read: `hot calls leafBound=true nativeSends=109512 callRequests=1`; `hot primCalls klassBound=true primCallsTaken=4778 nativePrimCalls=1558`; `hot entry entered=100000` of 100 000 and `hot entry-off entered=0 entryMisses=0`; the two step 0 counts are asserted (`whileRunning`, `deferred`); under `stopEveryPoll` the hot suite took 13 seeds for its one entry at a send and the replacing one 10 for 8.
+- R5: the main session's own rows on b96164d (a release `kajo` it built, the agent's images, three launches an arm interleaved, 12:05 to 12:07 with nothing else of Kajo running; `verify-3a/r5/read.txt`). Every row agrees with the agent's median within 2.4 percent, where the rule asked 10: the kernel's 268 tests interpreted 5258 ms (the agent's 5264), `--jit all` 4547 (4548), `--jit hot` 3948 (3989, before the addition), hot with the entry off 4437 (4452), all 268 passed in all twelve launches; wall and CPU of the command 5.31 and 5.18 s interpreted, 4.07 and 4.89 s under `--jit hot`. `st-sends` 1400 ms interpreted and 328 hot (1406, 333), `st-closures` 3200 and 1469 (3204, 1479), `st-ivars` 1809 and 466 (1813, 478), checksums and send counts the interpreter's in every launch. Entries at a send under `--jit hot`: 3.9 to 4.5 million on the kernel's tests, 45 700 on `st-closures`, 31 000 on `st-ivars`, and 0 in every launch with `KAJO_JIT_ENTRY=0`. On `st-sends` they are 0 with the entry on too: its loop is taken over at a budget check and its callees are sent to from native code, so no interpreted send reaches compiled code there, and the row reads the same with the entry off (328 against 330 ms).
+- The reading of `Sources/KajoVM/Native/NativeHot.swift` and what it
+  touches (the tick, the request under `requestLock`, the entry's
+  conditions and its second read of the line, the flush, the off side):
+  no fault found. The record has what was read.
+- Found in the agent's rows and not in its first draft, both in the doc
+  now: `--jit all` with the entry is slower than interpreted on
+  `st-sends`; a primitive method native code calls was never asked for
+  (the agent then built the addition).
+- By rate the hot suite under `stopEveryPoll` is still thin: six soak
+  runs took 73 to 285 seeds of a ceiling of 300, a mean of 143, so
+  about one run in eight passes the ceiling if seeds are independent
+  tries (an estimate, not counted).
+- Two of the agent's doc hunks had landed in earlier sections (under
+  part 1's "What is not met" and inside part 2c's record); the main
+  session moved them here, and the doc before this section is the
+  start's again byte for byte.
+- The addition's "before" binary was f4ea983, not the 595a7e6 its rule
+  named; the commit between adds counters only.
+
+Decided by the main session (the owner may reverse each): recorded as
+built with the A/B bar item not met; the next part (3b) starts by
+finding the interpreted cost under a rule written first, drives the hot
+suite under `stopEveryPoll` to under one failure in a thousand and moves
+the relocation test's wait from a clock to the kernel's progress, then
+builds the entry at a block's `value`; inlining (ADR 0016, the owner's
+yes of 2026-12-11) is the part after it; nothing is built for `--jit
+all` on `st-sends`; a worker's line is not re-armed now; the compile
+thread's QoS raise is not measured on a device (iOS runs no code made at
+run time).
