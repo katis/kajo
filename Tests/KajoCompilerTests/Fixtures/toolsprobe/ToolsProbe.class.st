@@ -16,7 +16,9 @@ Class {
 		'timerSeen',
 		'holdMs',
 		'defineAt',
-		'holdLoopMs'
+		'holdLoopMs',
+		'removeAsks',
+		'removeRefusals'
 	]
 }
 
@@ -198,6 +200,15 @@ ToolsProbe class >> stops [
 ToolsProbe class >> holdLoop: aMilliseconds [
 	"The weekly run's two failures forced (docs/modules/weekly-1123-failures.md): the next defineInTag: first sends a package.list request whose reply holds the tools' event loop aMilliseconds (a Delay in its dispatch), so the define's reply, which comes after it, is dispatched that much later while the target has answered it and the host has written its file, as an event loop busy with earlier replies would leave it. Once: the define clears it."
 	holdLoopMs := aMilliseconds.
+	^ true
+]
+
+{ #category : #forcing }
+ToolsProbe class >> holdTagProbe: aMilliseconds [
+	"Step 0a of docs/modules/loop-pin-hot-default.md, by hand (KAJO_TOOLS_HOLD_CLASS=<ms>): a Process at priority 1 holds ToolsTagProbe on its stack for aMilliseconds, so a class.remove asked meanwhile is refused as the last tier's was ('the Process N holds ToolsTagProbe on its stack ...: try again when it has let go')."
+	| c |
+	c := Smalltalk at: #ToolsTagProbe ifAbsent: [^ false].
+	[| held | held := c. (Delay forMilliseconds: aMilliseconds) wait. held yourself] forkAt: 1.
 	^ true
 ]
 
@@ -525,13 +536,34 @@ ToolsProbe class >> removeTagProbe [
 	| m |
 	m := self browser model.
 	m selectClass: 'ToolsTagProbe'.
+	removeAsks := 1.
+	removeRefusals := OrderedCollection new.
 	m removeClass.
 	^ true
 ]
 
 { #category : #tags }
+ToolsProbe class >> removeAsksNow [
+	"How often removeTagProbe's class.remove was asked, then each refusal's text (the Process and the frame that held the class), for the test's line."
+	^ String streamContents: [:s |
+		s nextPutAll: 'asks='; print: (removeAsks ifNil: [0]); nextPutAll: ' refusals='; print: (removeRefusals ifNil: [0] ifNotNil: [:r | r size]).
+		(removeRefusals ifNil: [#()]) asSet do: [:r | s nextPutAll: ' refused: '; nextPutAll: r]]
+]
+
+{ #category : #tags }
 ToolsProbe class >> tagProbeRemoved [
-	^ (Smalltalk includesKey: #ToolsTagProbe) not and: [self browser model status beginsWith: 'removed']
+	"Step 0a of docs/modules/loop-pin-hot-default.md: a removal refused because a Process holds the class on its stack ('try again when it has let go', or a frame of the class running: 'when it has left') is asked again, inside the test's wait, each time the browser shows that refusal (the last tier's tsan-load run asked once and waited out its quiet bound); each refusal's text is kept for removeAsksNow."
+	| m st |
+	m := self browser model.
+	st := m status.
+	((Smalltalk includesKey: #ToolsTagProbe) and: [(st includesSubstring: 'try again when it has let go') or: [st includesSubstring: 'try again when it has left']]) ifTrue: [
+		removeRefusals isNil ifTrue: [removeRefusals := OrderedCollection new].
+		removeRefusals add: st.
+		removeAsks := (removeAsks ifNil: [1]) + 1.
+		m status: 'asking class.remove again'.
+		m removeClass.
+		^ false].
+	^ (Smalltalk includesKey: #ToolsTagProbe) not and: [st beginsWith: 'removed']
 ]
 
 { #category : #project }

@@ -634,10 +634,17 @@ final class LocalTools: @unchecked Sendable, CustomReflectable, CustomStringConv
         let moved = try listing("2-moved-to-Moved")
         #expect(moved == (before + ["Moved/ToolsTagProbe.class.st"]).sorted())
         #expect(!FileManager.default.fileExists(atPath: project.appendingPathComponent("Probes").path))
+        // Step 0a of docs/modules/loop-pin-hot-default.md, by hand:
+        // KAJO_TOOLS_HOLD_CLASS=<ms> keeps a Process on the class while
+        // the removal is asked, as the last tier's tsan-load run had one.
+        if let ms = ProcessInfo.processInfo.environment["KAJO_TOOLS_HOLD_CLASS"].flatMap({ Int64($0) }) {
+            #expect(try t.probe("holdTagProbe:", [.int(ms)]) == .bool(true))
+        }
         #expect(try t.probe("removeTagProbe") == .bool(true))
         step("removeTagProbe")
         #expect(t.until("tagProbeRemoved"))
         step("tagProbeRemoved")
+        print("tools-tags remove \((try? t.probe("removeAsksNow"))??.string ?? "?")")
         let after = try listing("3-removed")
         #expect(after == before)
         #expect(!FileManager.default.fileExists(atPath: project.appendingPathComponent("Moved").path))
