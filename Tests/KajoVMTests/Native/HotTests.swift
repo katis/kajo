@@ -78,7 +78,7 @@ extension Runtime {
     var hot: NativeJitWorkerCounters { vm.nativeJitWorkerCounters }
     var hotLine: String {
         let h = hot
-        return "ticks=\(h.ticks) tickRequests=\(h.tickRequests) calls=\(h.calls) callRequests=\(h.callRequests) refused=\(h.refused) flushes=\(h.flushes) entryMisses=\(h.entryMisses) entered=\(h.entered) duplicates=\(counter(.nativeJitDuplicates)) \(jitLine)"
+        return "ticks=\(h.ticks) tickRequests=\(h.tickRequests) calls=\(h.calls) callRequests=\(h.callRequests) refused=\(h.refused) flushes=\(h.flushes) entryMisses=\(h.entryMisses) entered=\(h.entered) lineEvictions=\(h.lineEvictions) pastAsked=\(h.pastAsked) duplicates=\(counter(.nativeJitDuplicates)) \(jitLine)"
     }
 }
 

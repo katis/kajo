@@ -101,6 +101,12 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     /// budget checks whose frame is such a block (a sample, not a count of
     /// activations).
     var boundBlockTicks: UInt64 = 0
+    /// A line taken over by another method (two methods on one line replace
+    /// each other's counts), and ticks or calls counted on a line that had
+    /// already asked for its method, which still had no code (a request
+    /// queued, or refused, declined or dropped: a line asks once for good).
+    var lineEvictions: UInt64 = 0
+    var pastAsked: UInt64 = 0
     /// The first entry at a send, nanoseconds since the VM's start (0:
     /// none).
     var firstEntryNs: UInt64 = 0
@@ -204,7 +210,10 @@ func jitCallOut(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _
 private func jitCount(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ j: UnsafeMutablePointer<NativeJitWorker>,
                       _ m: UInt64, call: Bool) {
     let e = unsafe j.pointee.hot + Int(truncatingIfNeeded: (m &>> 4) & UInt64(nativeHotEntries &- 1))
-    if unsafe e.pointee.method != m { unsafe e.pointee = NativeHotEntry(method: m) }
+    if unsafe e.pointee.method != m {
+        if unsafe e.pointee.method != 0 { unsafe j.pointee.counters.lineEvictions &+= 1 }
+        unsafe e.pointee = NativeHotEntry(method: m)
+    }
     let reached: Bool
     if call {
         unsafe j.pointee.counters.calls &+= 1
@@ -215,7 +224,8 @@ private func jitCount(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
         if unsafe e.pointee.ticks < UInt32.max { unsafe e.pointee.ticks &+= 1 }
         reached = unsafe e.pointee.ticks >= j.pointee.tickThreshold
     }
-    guard reached, unsafe e.pointee.asked == 0 else { return }
+    guard reached else { return }
+    guard unsafe e.pointee.asked == 0 else { unsafe j.pointee.counters.pastAsked &+= 1; return }
     unsafe e.pointee.asked = 1
     if unsafe jitAsk(vm, b, m) {
         if call { unsafe j.pointee.counters.callRequests &+= 1 } else { unsafe j.pointee.counters.tickRequests &+= 1 }
@@ -265,6 +275,7 @@ func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompile
             ("jitDeclinedInterrupt", "\(t.declinedInterrupt)"), ("jitDeclinedHost", "\(t.declinedHost)"),
             ("jitDeclinedNoResume", "\(t.declinedNoResume)"), ("jitDeclinedOther", "\(t.declinedOther)"),
             ("jitBoundBlockTicks", "\(t.boundBlockTicks)"),
+            ("jitLineEvictions", "\(t.lineEvictions)"), ("jitPastAsked", "\(t.pastAsked)"),
             ("jitToFirstPublishedMs", ms(first)), ("jitToFirstEntryMs", t.firstEntryNs == 0 ? "-" : ms(t.firstEntryNs))]
 }
 
@@ -280,6 +291,7 @@ func nativeJitWorkerTotals(_ vm: VMPointer) -> NativeJitWorkerCounters {
         t.declinedInterrupt &+= c.declinedInterrupt; t.declinedHost &+= c.declinedHost
         t.declinedNoResume &+= c.declinedNoResume; t.declinedOther &+= c.declinedOther
         t.boundBlockTicks &+= c.boundBlockTicks
+        t.lineEvictions &+= c.lineEvictions; t.pastAsked &+= c.pastAsked
         t.enteredInsideNative &+= c.enteredInsideNative; t.enteredWhileStepping &+= c.enteredWhileStepping
         if c.firstEntryNs != 0 && (t.firstEntryNs == 0 || c.firstEntryNs < t.firstEntryNs) { t.firstEntryNs = c.firstEntryNs }
     }
