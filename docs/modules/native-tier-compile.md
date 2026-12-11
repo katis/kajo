@@ -22,11 +22,15 @@ follows is split in three ("The machinery after part 2a", at the end).
 Part 2b is built (decision 99, "Part 2b as built" and the main session's
 check after it): a request holds its method weakly and the native
 verifier runs at the stops that follow its events. Part 2c, the compile
-thread, is briefed ("Part 2c: the compile thread", at the end) under the
-owner's direction of 2026-12-10 ("The direction after part 2b"; decision
-100) and is with a build agent since 2026-12-10. Hot counters and the
-interpreter's entry are the part after it, split off by the main
-session so that part 2c stays one part; the owner may reverse that.
+thread, is built (decision 103, "Part 2c as built" and the main
+session's check after it) under the owner's direction of 2026-12-10
+("The direction after part 2b"; decision 100): `kajo run|test --jit
+all|product` compiles an image's methods on a thread of the VM while the
+program runs. Compiled code is reached late, since nothing decides what
+is hot and the interpreter does not enter it at a send. Hot counters and
+the interpreter's entry are the part after it, split off by the main
+session so that part 2c stayed one part; the owner may reverse that. It
+is next and not briefed yet.
 
 ## What it is
 
@@ -2200,6 +2204,7 @@ The order:
    that names its likely reason, `kajo_lower_object`'s whole-entry
    catch). Then units made at run time and a method's facts read from
    the running heap. Briefed below; `kajo run|test --jit all|product`.
+   Built 2026-12-11 (decision 103).
 3. **Hot counters and the interpreter's entry into compiled code.**
    Split from part 2c by the main session when part 2c was briefed: the
    compile thread with its protocol change is one part's work, and
@@ -2906,3 +2911,48 @@ wrong, no fallback; the Mac's oracle ring rows missed 6, 5 and 4 frames of
   at utility and 0.9 to 17 ms raised (`jitInsideMaxMs`); its facts loop
   polls between methods, a publication is one participation each.
 - The arena takes 256 KiB a half a batch: part 2d's allocator.
+
+### The main session's check of part 2c
+
+2026-12-11, under a rule written first
+(`~/kajo-scratch/native-tier-compile/verify-2c/rule.txt`, 03:06:21,
+before any run of its own and before the code was read); the record is
+`docs/decisions/103-native-tier-compile-part-2c.md`.
+
+- The tier's log reads `failed=0` on d66403f, one test file after the
+  final code commit; every by-hand output is later than that commit; the
+  disassembly list names `interpret` as found and the same.
+- `just model-check` on the head: 81 tests in five runs, rc 0. The three
+  compile-thread configurations read the doc's state counts (19 472,
+  633 032 and 246 329, no violation, under sequential consistency too),
+  and each rule's test, read in the source, asserts a named claim with
+  the rule off, not only a difference.
+- `swift test --filter JitTests` in a plain build: 19 tests passed. The
+  five broken variants' lines read `failures=` 1, 1, 1, 63 and
+  `releasedInside=1`; their unbroken twins read 0.
+- `NATIVE_CONFIGS=jit scripts/native-check.sh golden`, then `kernel-test`:
+  rc 0 each. Twelve kernels right at 1 and 8 workers with sends as
+  interpreted, 6966 groups published while workers ran; the kernel's 271
+  and the tools' 332 tests passed under `--jit all` and `--jit product`
+  (2089 to 4616 groups published a run, 29 to 43 units retired, the
+  native verifier silent).
+- The reading of `Sources/KajoVM/Native/NativeCompile.swift` and what it
+  calls, for six things named in the rule (what the thread reads of the
+  heap and when; `requestLock` across no wait; a span back only on words
+  read after the unit's state; the unit before `made` before the line;
+  the join before the release; a never-registered unit's span and arena
+  freed once): no finding. The record has each with its lines.
+- Corrected against the agent's own table: `st-ivars` at 1 worker ran
+  26 percent faster under `--jit all` (1338 ms against 1804) with no
+  native send, through 22 433 hand-overs at a poll, so "their time is
+  the interpreter's" holds for two Smalltalk kernels of three and the
+  CPU ratio there is 1.52, not 2; "14 percent of the wall clock" on the
+  kernel's tests is 13 (4.60 of 5.28 s), 14 being the tests' own time.
+
+Decided by the main session (the owner may reverse each): the agent's
+three questions as it recommended; the next part's step 0 sizes
+`jit.running.end` for the sanitizer, makes two tests assert the count
+they print (`deferred` in the mid-batch test, `whileRunning` in the
+running one), gives the model's unit two groups if its state count
+allows (so that the mid-batch retirement has a claim that finds it) and
+adds a counter of spans a later unit took from a retired one.
