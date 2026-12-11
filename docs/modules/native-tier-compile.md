@@ -2406,3 +2406,503 @@ hot mode joins it in the next part); a module file bound at start beside
 `--jit` allowed (recommended yes, it is how a part of an image stays
 compiled ahead); the thread at utility QoS, raised for a participation
 only if the measurement asks (recommended).
+
+## Part 2c as built
+
+2026-12-10 and 11, by part 2c's build agent, from 05d5915. Work files under
+`~/kajo-scratch/native-tier-compile/part2c/` (paths below are relative to
+it). Toolchain: swift.org 6.4.2 (swiftly) first on PATH; Rust 1.100.1 for
+the lowering, built offline through `scripts/lower-build.sh`
+(`CARGO_NET_OFFLINE=true`; nothing fetched, `lower/Cargo.toml` and
+`Cargo.lock` unchanged). Commits: ed350c7 (step 0), b431bf6 (the model),
+64de156 (step 2, with the compile thread's code), 3f7a05f (step 3: `kajo
+--jit`, the random programs, the configuration `jit`), b46b13d (a unit
+that retires mid-batch, the raise, the gate `native-jit`; the final code
+commit); d66403f (the stop records' name, a test-only fix the Linux gate
+found by hand). The tier on d66403f: `check-tier done core failed=0
+9818s`.
+
+### What is not met, said first
+
+- **Compiled code is reached late, as the brief expected.** With no entry
+  from the interpreter a method runs natively only when it is reached from
+  native code, at a Process's start or resume, or at a poll inside a loop
+  of a bound method. On the three Smalltalk kernels `--jit all` ran no
+  native send at all (`nativeSends=0`, `runs/rule-times/golden-jit.txt`):
+  the thread compiles the image's 3554 methods in heap order and reaches
+  the kernel's own methods after the program's loop has started. Their
+  time is the interpreter's (1419 ms against 1403 at 1 worker on
+  st-sends) and their CPU 2 to 2.3 times it (the compile thread's). On the
+  development tests (61 tests, 70 ms) the thread compiled 160 methods of
+  4490 before they ended.
+- **The random programs reach little compiled code by themselves.** A
+  program ends in milliseconds while the thread lowers a hundred methods;
+  so the even seeds start once the bind's requests have ended (the code
+  published) and the odd seeds at once. Published while workers ran is
+  printed and not asserted in the plain test (0 in four of the eight
+  configurations, `runs/random-jit-2.txt`); the replacing test publishes
+  installs while the program runs in every configuration.
+- **No seeded scenario was built.** The compile thread's rules are three
+  existing switches (their seeded variants hold for the vehicle at their
+  gate seeds) and two new ones (`jitFactsReadOutside`,
+  `jitPublishIntoRetired`), which are forcing tests through the hook and
+  have no seeded scenario; the seeded build compiles and passes its gate
+  with this part's code (below), and runs no compile thread.
+- **The time to a safepoint with the compile thread as the last parker,
+  under twelve busy loops** (`runs/qos-1/`, `runs/qos-2/`, the kernel's
+  tests under `--jit all`, three runs each): at utility throughout, the
+  thread was the last parker of the longest stop in two runs of three,
+  9.6 and 13.9 ms where every stop's median read 0.0 ms; raised to
+  user-initiated for each participation (built, counted `jitRaises`), its
+  longest read 0.07, 8.5 and 1.8 ms. Six runs; a command-line process's
+  user-initiated is the busy loops' priority (AGENTS.md), so the raise
+  can do little in `kajo` and more in an app. The raise is kept; the
+  measurement does not show it settles the question.
+- **The facts reader's starting position was wrong.** The brief said a
+  Symbol's or a class's body may be read inside a participation. The
+  publisher keeps no epoch word, so the relocator can free an evacuated
+  block under its read whatever the participation. The reader reads the
+  method and the objects pinned for good with it only: a send's arity is
+  the instruction's own operand, a closure's literal is a pinned block
+  method, the instance-variable range is not checked again, the name is
+  the oop. Its facts equal the image file's for every method but the name
+  (`theLiveFactsAreTheImagesFacts`: 71 of 71).
+- **A unit can retire while its batch is still being published**, which
+  the model (one group a unit) cannot show: found by the random programs
+  that replace methods under `stopEveryPoll` (the verifier: "names a group
+  of unit 5, which is retired"), fixed in b46b13d with a forcing test and
+  a broken variant.
+- **Under load the thread falls behind**: beside twelve loops it compiled
+  1184 to 1600 of the kernel image's 3708 requests in the 13 s of the
+  kernel's tests.
+- **Code memory is spent by the arena**: each batch takes a run of at
+  least 256 KiB a half, so the kernel's tests under `--jit all` reached a
+  code high-water mark of 31.5 MB for 14.3 MB of code (`--compile all`:
+  13.9 MB for 13.4). Part 2d's allocator.
+- The development tests row is the 95 non-kernel names of part 1's list;
+  61 of them exist in today's development image and ran.
+
+### What was built
+
+**Step 0: the lowering answers its errors** (ed350c7). Tests first; their
+failing runs on the start's code are `runs/step0-start-test.txt` (the
+object entry's seam: the test binary aborted, "panic in a function that
+cannot unwind") and `runs/step0-start-test-2.txt` (with the catch moved:
+4 of 22 failed: the unwraps' table, a full arena handed out memory, the
+refused region's message, a failing method ended the compile).
+
+a. `lower_all` answers `Result<Lowered, String>`; the define steps answer
+   `Result<(), Fail>` with `Fail::Method` (the group's own: a planning
+   invariant's panic, caught per step, or a function the code generator
+   refused) and `Fail::Batch` (a shared function, a table, an allocation:
+   the compile's). No `unwrap` or `expect` is left on a result of
+   Cranelift, of the provider or of the facts; the code generator's
+   settings are results too. Three stay, each a row of `LOWER_UNWRAPS`
+   with its reason, and the test `the_unwraps_left_are_the_tables` reads
+   `lib.rs` and `memory.rs` (outside their tests) and fails on an unwrap
+   with no row and on a row the sources lack.
+b. The provider's `allocate` answers a full region as an error
+   (`ErrorKind::OutOfMemory`); cranelift-jit hands it back from
+   `define_function` and `define_data` as `ModuleError::Allocation`, which
+   is the batch's failure: the compile stops at the first allocation that
+   does not fit. The heap overflow is gone.
+c. A group whose lowering fails is declined with its reason
+   ("name: the lowering failed: why", in the report's declines); the
+   functions it did not define become traps (`define_stub`) so its other
+   functions and its resume entries name defined code, it has no group
+   record, and the rest of the batch stands. `compileFailed` on the run
+   line counts them (`MemoryReport.failed`).
+d. A refused region's message ends "(likely a hardened process signed
+   without the com.apple.security.cs.allow-jit entitlement, which refuses
+   memory mapped for JIT use)" on macOS.
+e. `kajo_lower_object`'s whole body, the C strings' reading included, is
+   inside its one `catch_unwind`.
+f. The objects: `kajo aot` of the kernel image and the Sample's, in
+   `lowered-subset`, `lowered` and `lowered-plain`, with 05d5915's
+   lowering and with this part's, equal byte for byte (`cmp`, six objects,
+   `runs/step0-objects.txt`, and again after the facts' writer moved into
+   KajoVM, `runs/step0-objects-2.txt`).
+
+**Step 1: the model** (b431bf6; `docs/models/native-tier.md`, "Part 2c of
+the compiling module"). The configuration `compileThread`: a request names
+a method only, the facts are read inside a participation of the
+publisher's own (the slot, then the entry's bytes, two steps), a unit is
+made at run time in the next slot with a span from an allocator (first
+free, else the high-water mark), a retired unit's span goes back after the
+code epoch and may go to a later unit, an unpublished unit gives its span
+back at once. Three configurations (`compileOnly`, `compileAndForward`,
+`compileAndDie`): 19 472, 633 032 and 246 329 states, no violation, under
+sequential consistency too; the old configurations keep their counts. A
+later unit takes a released span in 210 012 and 68 661 states (the probe
+`witnessSpanReuse`). Each rule off finds its claim with units made at run
+time: `unitBeforeLine` claim 2, `epochBeforeReuse` claim 4,
+`readRequestInside` claim 4, `factsInside` (new) claim 4, `recheck`
+claim 3. `just model-check` 81 tests (74 before), rc 0. Item 7's "no new
+step" holds for the workers and the stops; the compile thread has five
+steps of its own.
+
+Where the model is weaker than the code, found after it: its unit holds
+one group, so it cannot show a unit that retires while its batch is still
+being published (below, "A unit that retires mid-batch"). Its drop path
+writes the trap over the span by the publisher's store; the code never
+writes a never-registered unit's entries (it registers at its first
+publication), a narrower case of the same.
+
+**Step 2: units made at run time** (64de156). Item 7's eighteen sites:
+
+| # | Site | What became of it |
+|---|---|---|
+| 1 | `units`, `unitCount` | `units` allocated with `unitCapacity` slots (the bind's units and `NativeJitConfig.unitCapacity`, 4096); `unitCount` stays the bind's count; `made` (an `Atomic<Int>`, a row in `CoreWordRuleTests`) is the slots in use, written by the compile thread alone with a releasing store inside its participation, read acquiring by every loop that used `unitCount` |
+| 2 | `lives` | allocated and initialized for every slot at the bind |
+| 3 | `generation0` | stays, for the module files' vehicle only (`resolve`, `registerUnits`, `nativeRequestAtInstall` without `--jit`) |
+| 4 | `NativeUnit.range`, `.next` | stay for the vehicle; a unit made at run time has `range` its own index, `next` -1 and `atRunTime` true |
+| 5 | `base`, `count` from `RESUME_BASE` | the thread takes a span of the batch's instruction count plus one (each resume point is an instruction's pc, so the lowering's resume count cannot pass it) before it lowers, and gives the tail past the unit's resume count back after; read from `lower_all` (position 3: the bound, not a count answered first) |
+| 6 | `NativePublisherOwn.holder` | the vehicle's; no holder for a span |
+| 7 | `NativeRequest.unit`, `.group` | a compile request has unit -1 and group 0; the group is found by hash in the new unit after the lowering |
+| 8 | `NativePublisher.requests` | with `--jit`, the bind's requests are every method no module bound (or the subset `--jit product` chose, by content); installs add to the queue |
+| 9 | `resolve`, `registerUnits` | the vehicle's; a unit made at run time is registered by `publishCompiled` before its first line, inside the participation |
+| 10 | `nativeRequestAtInstall` | with `--jit` every installed method and its block methods are requests of their own |
+| 11 | `unbindBound`'s search | over `made` slots |
+| 12 | `serviceRetired` | a unit made at run time gives its span to the allocator after the code epoch (recorded as a reuse for the verifier); the vehicle's next generation as before |
+| 13 | `verifyNativeNow` | over `made`; a retired run-time unit's span is the trap's except where a registered unit's span now covers it |
+| 14 | the table's capacity | unchanged; spans inside it |
+| 15 | code epoch words | with `--jit` one per worker, as late binding |
+| 16 | `unbindNative` | frees by capacity and `made`; releases every unit's arena |
+| 17 | descriptors | each unit's descriptor, groups, tables and code in an arena of the region the unit owns (`kajo_lower_memory`), released at the VM's end |
+| 18 | the publisher's 10 s wait for a worker | not the compile thread's: it compiles at once and waits untimed when idle |
+
+Starting positions: 1 kept (4096 slots, not used again); 2 kept (first
+fit else high-water; `generation0` and `next` stay for the vehicle); 3
+answered by a bound given back, not a count first; 4 kept (an arena a
+unit, released at the VM's end); 5: a module file beside `--jit` binds at
+start as unit 0 and the rest is compiled; `--compile` beside `--jit` is
+refused. The module files' vehicle passes the late check on 64de156
+(`runs/native-late-step2.txt`, rc 0).
+
+**Step 3: the compile thread** (64de156, 3f7a05f, b46b13d). Its loop:
+
+    while not shutdown:
+        serviceRetired            # spans back after the code epoch
+        take up to 32 requests    # the bind's, then the queue's
+        if none: wait on requestCond (untimed; 100 µs while a retirement waits for the epoch)
+        if compiling stopped: free their slots, count, continue
+        enter (raised to user-initiated); per request, a poll between two:
+            slot -> method (0: dead), checks, liveNativeMethodInfo
+        leave
+        take a span (instructions + 1); lower into memory outside the VM, no lock
+        full or refused region, no span, no slot: stop compiling with a line
+        give the span's tail back; per method: publishCompiled (enter, slot again,
+            unit still registered, hash again, register the unit before its first line,
+            two releasing line stores, bound list, leave)
+        no group published: the unit is never registered, its span back
+
+Waits: one, on `requestCond` under `requestLock`, untimed when idle. Its
+wake paths, each a signal under the lock: a request made at an install
+(`nativeRequestAtInstall`), a retirement (`retireUnit`, `wakePublisher`),
+the shutdown (`stopPublisherThread`). The bind's requests exist before the
+thread starts, so its first step finds them without a wake. While a
+retired unit waits for the code epoch the wait is 100 µs at a time (the
+vehicle's form). `requestLock` is taken only around a slot's read or
+release and the queue; never across `enterVM` or a lowering.
+
+**A unit that retires mid-batch** (b46b13d). A batch's groups are
+published one participation each; between two of them a stop can unbind
+every group published so far (a death, a forward) and the unit retires in
+that stop. The next group would then be published into a retired unit:
+the random programs that replace methods found it under `stopEveryPoll`
+(seed 2: "the bound line of entry 28784 names a group of unit 5, which is
+retired | unit 5 counts 1 live groups, the bound list 0",
+`runs/jit-tests-4.txt`). `publishCompiled` reads the unit's state inside
+its participation, as `publishNext` does for the vehicle, and sends the
+request back to the queue (counted `nativeRequestsDeferred`), so it goes
+into a later unit. The model's unit holds one group and cannot show this;
+said here, not added to the model.
+
+**The QoS.** The thread is made at utility and runs each participation at
+user-initiated (`ThreadPriority.setCurrent`, restored after `leaveVM`,
+counted `jitRaises`): the numbers are under "What is not met".
+
+### The tests
+
+In `Tests/KajoVMTests/Native/JitTests.swift` (the suite `JitTests`, 19
+tests; most drive the thread's steps on the test's own thread with
+`VM.compileNativeNext`, so that a hook at the publisher's points runs
+where the test is), the lines from `runs/jit-tests-5.txt`:
+
+| Test | What it shows | Line |
+|---|---|---|
+| `theLiveFactsAreTheImagesFacts` | the facts from the running heap equal the image file's for every method (blocks too) but the name | `jit live-facts methods=71 same=71 differ=0` |
+| `theSpanAllocatorTakesFirstFitAndMerges` | first fit, the high-water mark, merging, a tail back to the mark | |
+| `methodsAreCompiledAndPublishedWhileAProcessRunsThem` | a Process runs while batches are published (65 of 65 while running), answer right, verifier silent | `jit running answer=20000000 whileRunning=65 batches=9` |
+| `theCompileThreadCompilesWhileWorkersRun` | the thread itself, three background workers, four Processes | `jit thread ok=true ... published=65` |
+| `aMethodForwardedAfterItsFactsWereReadIsDroppedNeverBoundToOldContent` | a forward at `lowered`: the request follows it and the comparison drops it | `dropped=1 failures=0` |
+| `withoutTheComparisonTheForwardedMethodIsBoundToOldContent` | `publishWithoutRecheck`: "the bound line of entry 6976 names a group other than the one its publication wrote" | `failures=1` |
+| `aMethodThatDiesWhileItsBatchIsLoweredIsDroppedAsDead` | a death at `lowered`: dropped as dead, the copy's install a request of its own | `dead=1 atRunTime=1 failures=0` |
+| `aMethodThatDiesBeforeItsFactsAreReadIsFoundDead` | a death at `factsRequested`: the slot read inside reads 0 | `dead=1 failures=0` |
+| `withTheFactsReadOutsideTheCompileThreadReadsAFreedEntry` | `jitFactsReadOutside` (skipped under the sanitizer: a data race by construction): "the compile thread's request names entry 6768, which holds no method (a freed entry read for the facts)" | `failures=1` |
+| `aUnitMadeAtRunTimeIsRegisteredBeforeItsFirstLine` | a stop at `lined` finds nothing in order | `failures=0` |
+| `withTheLineBeforeTheUnitAStopSeesAGroupOfNoRegisteredUnit` | `publishLineBeforeUnit` for a unit made at run time: "the bound line of entry 2832 names a group of no registered unit" | `failures=1` |
+| `aUnitWithNoGroupPublishedIsNeverRegistered` | a batch of one whose method dies while lowered: no slot taken, the span back | `unpublished=1 units=66 registered=65` |
+| `aUnitThatRetiresMidBatchSendsItsLaterRequestsToALaterUnit` | the batch's groups unbound after its second (the seam, in a stop): the unit retires, 62 later requests go back to the queue | `deferred=62 failures=0` |
+| `publishedIntoItsRetiredUnitALineNamesARetiredGroup` | `jitPublishIntoRetired`: "the bound line of entry 6848 names a group of unit 1, which is retired" | `failures=63` |
+| `aRetiredUnitsSpanIsNotGivenBackWhileAWorkerIsInsideIt` | batches of one; a worker inside `pid:`'s VT_INVOKE wrapper; `pid:` forwarded, its unit retires; its span goes back only after the worker left | `releasedInside=0 releasedAfter=1 failures=0` |
+| `withoutTheCodeEpochARetiredUnitsSpanIsGivenBackUnderAWorkerInside` | `nativeReuseWithoutCodeEpoch` for a span: "the range of unit 57 (retired at code epoch 1) was given to the span allocator while worker 1's code epoch word read 1", and the check at the reuse | `releasedInside=1 failures=2` |
+| `aFullRegionStopsTheCompilingAndTheProgramEndsRight` | a region of 1 MiB: the second batch finds it full, compiling stops ("the code region of 1 MiB is full"), 57 requests dropped after, answer right, every arena back | `jit full answer=100000 ... stopped=the code region of 1 MiB is full` |
+| `severalVMsEachCompileAndGiveBackTheirUnits` | four VMs one after another and two at once, each with its thread, one region of 64 MiB: answers right, 25 compiles, 25 given back, none live | `jit several answers=[200010, 200011] compiles=25 givenBack=25 live=0` |
+| `aVMEndedWhileItsThreadIsMidBatchEndsInOrder` | the thread held 300 ms before a lowering: the shutdown waits for the batch (344 ms), every arena back | `jit mid-batch shutdownMs=344.2 liveBeforeEnd=2 live=0` |
+
+The random programs (`Tests/KajoVMTests/Workers/RandomPrograms.swift`):
+`randomProgramsAgreeWithTheirModelUnderTheCompileThread` and
+`...ReplacingMethods`, the eight configurations of the bound-late tests,
+ten seeds each, in every test gate; tallies of their own (rows in
+`TallyRuleTests`). Every answer the model's, no verifier failure, no
+publication stop; published 379 to 822 groups a configuration, the
+replacing step 42 to 200 rounds, 190 to 900 requests at run time, 2 to 15
+units retired (`runs/random-jit-2.txt`).
+
+The kernels and the images' tests under `--jit`: the configuration `jit`
+of `scripts/native-check.sh` (golden: the twelve kernels at 1 and 8
+workers, checksums and sends as interpreted, 6966 groups published while
+workers ran; kernel-test: the kernel's 271 and the tools' 332 tests under
+`--jit all` and `--jit product`, the verifier silent, 30 to 43 units
+retired), the weekly gate `native-jit`.
+
+Broken variants, each a test switch with its row in `SwitchTableTests`:
+the span given out before the code epoch (`nativeReuseWithoutCodeEpoch`,
+part 3's, now also for a span), the line before the unit
+(`publishLineBeforeUnit`, part 2's), the facts read outside a
+participation (`jitFactsReadOutside`, new), the hash not compared again
+(`publishWithoutRecheck`, part 2's), a later group into a retired unit
+(`jitPublishIntoRetired`, new). Each fails a named check of the native
+verifier (quoted above).
+
+### Measured after it was built (reported; no gate)
+
+`runs/measure-1/` (`scripts/measure.sh`, 23:26 to 23:33 on b46b13d's
+code; `table.md` holds every launch; `beside.txt`: `spotlightknowledged`
+at 98 percent of a core from start to end, the machine not quiet). Three
+launches an arm, the arms interleaved; checksums equal in all 216 kernel
+runs. Medians, wall ms of the run line (1 worker / 8 workers):
+
+| Kernel | interpreted | `--compile all` | `--jit all` | jit thread CPU ms (1w) |
+|---|--:|--:|--:|--:|
+| arith | 1827 / 254 | 212 / 30 | 228 / 64 | 17 |
+| fib | 1414 / 185 | 402 / 53 | 426 / 82 | 18 |
+| sends | 1695 / 226 | 870 / 115 | 879 / 136 | 20 |
+| alloc | 2928 / 453 | 2033 / 357 | 2036 / 366 | 20 |
+| ivars | 1807 / 237 | 436 / 62 | 459 / 101 | 23 |
+| walk | 3604 / 484 | 3178 / 426 | 3161 / 434 | 18 |
+| storeheavy | 2098 / 277 | 626 / 82 | 644 / 122 | 21 |
+| closures | 3128 / 418 | 1456 / 199 | 1468 / 217 | 21 |
+| floats | 1841 / 243 | 437 / 59 | 458 / 97 | 18 |
+| st-sends | 1403 / 187 | 299 / 38 | 1419 / 187 | 1451 |
+| st-ivars | 1804 / 237 | 438 / 56 | 1338 / 242 | 1340 |
+| st-closures | 3196 / 419 | 1442 / 198 | 3219 / 423 | 3247 |
+
+- On the kasm kernels (some 35 methods) the thread publishes in 17 to 25
+  ms at 1 worker (to the last publication, `jitToLastPublishedMs`), and
+  the run is 1 to 8 percent behind `--compile all` at 1 worker (arith the
+  most, 228 against 212 ms); at 8 workers 8 to 40 ms behind, the first
+  part of the run interpreted.
+- On the Smalltalk kernels (the kernel image, 3554 methods) the program's
+  methods are reached after the loop started, and no native send runs:
+  the time is the interpreter's, the process's CPU 2.0 to 2.1 times it at
+  1 worker (the thread's 1.3 to 3.2 s). `--compile all` pays its 3.4 s
+  before the start (its CPU 3.9 to 5.0 s).
+- Stops: none in most kernel runs, 9 to 12 in `alloc`; the thread was the
+  last parker of none.
+
+The two test rows (`kajo test` with the tests named; the test run's own
+ms, then the process's CPU s):
+
+| Row (1 worker) | interpreted | `--compile all` | `--jit all` |
+|---|--:|--:|--:|
+| the kernel's 268 tests that do not sleep | 5231 ms, 5.16 s | 3409 ms (and 3.4 s before), 6.90 s | 4476 ms, 8.31 s |
+| the development tests (61) | 69 ms, 0.11 s | 44 ms (and 4.4 s before), 4.72 s | 72 ms, 0.29 s |
+
+At 8 workers the same within 1 percent (5254, 3421, 4497 ms). The
+kernel's tests under `--jit all`: 3554 methods lowered in 127 batches,
+3.85 s of the thread's CPU, the last publication 4.11 s after the
+thread's start, 14.3 MB of code at a code high-water mark of 31.5 MB;
+`--compile all` 13.4 MB at 13.9. Of the wall clock, `--jit` saves 14
+percent on the kernel's tests (4.60 s against 5.28) for 61 percent more
+CPU; `--compile all` saves 35 percent of the tests' own time and costs 33
+percent in wall clock with the compile in front. The development tests
+end before the thread compiled more than 160 methods. This is the next
+part's number to move (hot counters and the interpreter's entry): with
+nothing deciding what is hot, the thread compiles in heap order.
+
+Stops on the kernel's tests under `--jit all` (unloaded): the thread the
+last parker of 113 and 79 of 7601 stops recorded, the longest 0.027 and
+0.032 ms. Beside twelve busy loops: above, "What is not met".
+
+### Options, switches, counters, seams
+
+- `kajo run|test --jit all|product` (`Sources/kajo/Compile.swift`,
+  `JitRequest`, `jitBeforeStart`); `--native <unit 0>` beside it binds a
+  module file at start and compiles the rest; refused beside `--compile`
+  (exit 2), while serving (exit 2), with `--bind-late` (exit 2), with more
+  than one module file, for a release image (exit 1). A refused or full
+  region at the start: a line, the run interpreted. Compiling that stops
+  while the program runs: `kajo: --jit: the code region is full;
+  compiling stopped and the program went on`. `KAJO_JIT_BATCH` (32) and
+  `KAJO_JIT_HOLD_US` (0) for runs by hand; `KAJO_COMPILE_REGION_MIB` and
+  `KAJO_COMPILE_REFUSE=1` as for `--compile`.
+- `NativeJitConfig` (behind `VMConfig.nativeTier`: no offset of `VMConfig`
+  moves), `VMConfig.nativeJit`, `Headless.Options.jit`.
+- The run line and `kajo test`'s native event end with `jit jitBatch
+  jitBatches jitMethodsRead jitLowered jitDeclined jitFailed jitUnreadable
+  jitBatchesFailed jitUnitsUnpublished jitSpans jitSpansGivenBack
+  jitSpanHigh jitCodeBytes jitDataBytes jitRegionBytes jitRegionCodeHigh
+  jitRegionDataHigh jitCpuMs jitFactsMs jitLowerMs jitInsideMs
+  jitInsideMaxMs jitToLastPublishedMs jitStopped jitRaises
+  jitLastParkerStops jitLastParkerTtspP50Ms jitLastParkerTtspMaxMs
+  jitStopsSeen jitStopsTtspP50Ms jitStopsTtspMaxMs`, there only with
+  `--jit`; `compileFailed` ends the `compile*` fields.
+- Counters (at the end of `Counter`): `nativeJitBatches`,
+  `nativeJitMethodsLowered`, `nativeJitUnitsUnpublished`,
+  `nativeJitRequestsAfterStop`, `nativeJitStopped`, `nativeJitRaises`.
+- Test switches (`NativeCompileTestSwitches`, rows in `SwitchTableTests`):
+  `jitFactsReadOutside`, `jitPublishIntoRetired`.
+- Seams: `VM.compileNativeNext()`, `nativeRequestSlotsLive`,
+  `nativeJitOwn`, `nativeJitStopped`; `NativePublishPoint.factsRequested`
+  and `.lowered`; `NativeTest.jit`, `jitUnit0(for:)`, `jitConfig(...)`.
+- The stop records name participant `workerCount + 2` `compiler`.
+- The gate `native-jit` (`env NATIVE_CONFIGS=jit scripts/native-check.sh
+  golden`, then `kernel-test`) is the weekly run's and in no tier's own
+  list, by the rule written first (`rule/rule.txt`, 23:07:19): 95 s
+  against native-golden's 177 (0.54) and 103 s against
+  native-kernel-test's 96 (1.07), both over the quarter
+  (`runs/rule-times/`, on 3f7a05f, `spotlightknowledged` at a core beside).
+  A change to `scripts/native-check.sh` owes it (`script_owes`);
+  `check-tier-test.sh` has 240 checks.
+
+### The hot path
+
+The disassembly diff of the hot path's objects against 05d5915 on
+b46b13d's code (`gates/disasm-1/list.txt`): `functions compared=411
+same=409 differ=2 unpaired=0`, `interpret` the same. The two are
+`Interpreter.bind(native:)` and `Interpreter.destroy()`, the standalone
+interpreter's, which copy `NativeBinding` by value and see its three new
+fields (`unitCapacity`, `made`, `jit`), as part 2b's saw its one. No
+settings struct the hot path reads through grew: the compile thread's
+settings are a field of `NativeTierConfig` (a class behind
+`VMConfig.nativeTier`), its test switches fields of
+`NativeCompileTestSwitches`, its counters at the end of `Counter`.
+`VM.swift` kept its line count. `just arc-check`: `names: 162 of 162
+found`.
+
+The start against itself (`ab-control/table.md`, 00:00 to 00:20, the
+start tree's own `scripts/ab.sh 05d5915`): 1 worker 0.994 to 1.002
+(`st-closures` 0.999), 8 workers 0.953 to 1.051, instructions 0.999 to
+1.001.
+
+### The checks by hand (on b46b13d's code, 23:34 to 00:20, `gates/run1/summary.txt`)
+
+| Check | Result |
+|---|---|
+| `just model-check` | rc 0 in 49 s, 81 tests in five suites |
+| `scripts/lower-build.sh test` | `lower-test: passed=22 defined=22` (17 before) |
+| `just arc-check` | rc 0, `names: 162 of 162 found (157 symbols of 147 functions, 15 of 15 atomics probes)`, `interpret` 1403 instructions, one jump table |
+| `just seeded` | rc 0 in 105 s, its suites passed, no symbol of the scheduler in the default `kajo` (`seeded-2.txt`; the first run failed at once on `script: tcgetattr/ioctl: Operation not supported on socket`, the lesson's standard input, and ran again with `</dev/null`) |
+| native-golden, native-kernel-test, native-cc | rc 0 in 179, 96, 138 s; product text 3 488 300 bytes under the unchanged ceiling; `scripts/native-sends.txt` unchanged |
+| `native-check.sh late` (lowered) | rc 0 in 102 s; the kernel's tests bound late, 3607 published |
+| `NATIVE_CONFIGS=memory` golden, kernel-test | rc 0 in 70 and 30 s |
+| `NATIVE_CONFIGS=jit` golden, kernel-test | rc 0 in 54 and 46 s; 7062 groups published while workers ran |
+| `just ios-check` | rc 0 |
+| `scripts/check-tier-test.sh` | 240 checks, ok |
+| the objects | equal byte for byte, six (step 0) |
+| the disassembly diff against 05d5915 (`gates/disasm-1/list.txt`) | `functions compared=411 same=409 differ=2 unpaired=0`: `Interpreter.bind(native:)` and `Interpreter.destroy()`, which copy `NativeBinding` by value and see its three new fields (`unitCapacity`, `made`, `jit`); `interpret` the same |
+| Linux `build golden kernel-test stop vm-tests` (`gates/linux.txt`) | rc 1 in 627 s: `vm-tests tests=626`, one failure: `StopsByKindTests` asserted that participant 9 of 7 workers prints as "9", which this part names "compiler" (fixed in d66403f, a test-only commit); `golden kernels=22 lowered=10 memory=10`, `kernel-test 271 of 271`, `stop cases=4/4`; `kajovm_warnings=39` (38 in part 2a's run; an incremental build's count, the new one not named) |
+| the new and changed suites under ThreadSanitizer beside twelve loops (`runs/tsan-new/summary.txt`) | rc 0, 79 tests, `reports=0 loops_alive=12/12`, 450 s |
+
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/native-tier-compile/part2c/check just check`
+on d66403f (a test-only commit after the final code commit b46b13d), 00:20
+to 03:04 (`check/gates.log`, `check/env.txt`): the core tier, 30 gate
+lines (the core's 21, `check-tier-test` for the changed gate scripts,
+`native-late`, `native-memory` and `native-jit` owed by
+`scripts/native-check.sh`, `lower-test` owed by `lower/`), `check-tier done
+core failed=0 9818s` (part 2b's 9127 s with 23). Against part 2b's tier:
+`tsan-load` 3083 s against 2983, `swift-test-load` 583 against 571, `seeded`
+113 against 44 (its build cold), `linux` 1145 against 1057, `soak` 314
+against 247; every other gate within 10 s; the owed gates 150 + 100 + 101 +
+0 s. Test counts: the VM shard 618 (599 before: the nineteen of
+`JitTests`), the random shard 7 (5: the two compile-thread suites), the
+compiler shard 185, tools 39, resume 2; the Linux VM pieces 626 (605). The
+fuzzers' libFuzzer builds ok, 0.8 to 3.1 million runs each.
+
+Margins: two THIN rows, both in `tsan-load`. `jit.running.end` 512 of
+600 s: `methodsAreCompiledAndPublishedWhileAProcessRunsThem` runs
+`loopP:` twenty million times, 39 s in a plain build and 512 under the
+loaded sanitizer, a size this part chose and did not shrink for the
+sanitizer (the tier ran on it; left so, said here).
+`relocation.runKernel.true.stw` 740 of 900 s (571 in part 2b's tier, 770
+in part 2a's).
+
+The aligned A/B against 05d5915 (`check/ab/table.md`), read beside the
+start against itself (`ab-control/table.md`): at 1 worker 0.993 to 1.002
+(the control 0.994 to 1.002; `st-closures` 0.993 and `st-sends` 0.993,
+0.001 past the control on the fast side); at 8 workers 0.982 to 1.081
+(the control 0.953 to 1.051): `st-sends` 1.081 is past it, at
+instructions 1.001 and cycles 1.014, with `interpret` and every checked
+function but the two named the same; cause not established (decisions 66
+and 72: the 8-worker rows of one binary spread so). Instructions 0.999 to
+1.008.
+
+The matrices (`shell-report.py --bar`): no launch failed, no checksum
+wrong, no fallback; the Mac's oracle ring rows missed 6, 5 and 4 frames of
+1200, the iPhone's 2, 5 and 5 (the hog rows miss by design).
+
+### Deviations
+
+- The compile thread's code landed in step 2's commit (64de156): units
+  made at run time have no other producer, and the module files' vehicle
+  passed the late check on that commit (`runs/native-late-step2.txt`).
+- The facts reader reads no Symbol's and no class's body (above); the
+  name in a decline reason is the method's oop.
+- A unit none of whose groups was published is never registered (the
+  brief's "or never registered"); its span goes back at once and its slot
+  is not used.
+- Three of the brief's four broken variants are existing switches
+  (`nativeReuseWithoutCodeEpoch`, `publishLineBeforeUnit`,
+  `publishWithoutRecheck`), now also reaching the compile thread's path;
+  one new (`jitFactsReadOutside`), and one more for the mid-batch
+  retirement (`jitPublishIntoRetired`).
+- `--compile` beside `--jit` is refused (the brief: refused or the same).
+- The compile thread is raised to user-initiated for each participation
+  (the brief: if the number asks; it read so in two of three loaded runs,
+  above).
+- The random programs under the compile thread start even seeds after
+  the bind's requests ended; published while running is not asserted in
+  the plain test.
+- `AOTLowering.facts` is now the VM's `nativeFactsText` (one writer for
+  the object file and the thread); the objects are equal byte for byte.
+
+### Open questions (none blocks the next part)
+
+1. Is the raise for a participation kept? Recommended yes: it costs
+   nothing measurable and an app's user-initiated sits above utility;
+   decide again with the next part's hot counters on a device.
+2. Should the compile thread order its work by the program rather than
+   the heap? Recommended: the next part's hot counters decide it; nothing
+   here.
+3. A seeded scenario for the compile thread? Recommended: with the next
+   part, when the entry adds a path from the interpreter into code the
+   thread published.
+
+### What the next part (hot counters and the interpreter's entry) should know
+
+- Compiled code is reached late: on the Smalltalk kernels no native send
+  ran under `--jit all`, and on the kernel's tests `--jit all` saves 14
+  percent of the wall clock for 61 percent more CPU.
+- A request names a method only (unit -1); `nativeRequestAtInstall`
+  queues every install under `--jit`; a hot counter's request is the same.
+- `publishCompiled` checks, inside its participation, that the unit is
+  still registered; the entry will add a reader of lines inside the
+  interpreter, which the model's steps for a send already cover.
+- The thread's longest participation read 4 to 90 ms under twelve loops
+  at utility and 0.9 to 17 ms raised (`jitInsideMaxMs`); its facts loop
+  polls between methods, a publication is one participation each.
+- The arena takes 256 KiB a half a batch: part 2d's allocator.
