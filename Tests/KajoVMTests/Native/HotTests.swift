@@ -102,17 +102,31 @@ extension Runtime {
     }
 
     /// A method with no send and no loop (`leafOne:`) that native code
-    /// (`callLoop:`, bound at start) leaves for is asked for where it
-    /// leaves (calls: 16), compiled, and then sent natively.
+    /// (`callUntil:`, bound at start) leaves for is asked for where it
+    /// leaves (calls: 16), compiled, and published while the loop runs. The
+    /// loop runs until the test has seen the group published and a budget
+    /// check after the publication, then the flag: the first tier's fixed
+    /// 200 000 iterations of `callLoop:` ended in a release build before the
+    /// compile thread's first batch (3 runs of 3, part3a/thin/before/). The
+    /// wait has a ceiling under the terminate wait and fails with its own
+    /// message.
     @Test func aMethodNativeCodeLeavesForIsAskedFor() throws {
-        let rt = try hotRuntime(atStart: ["callLoop:"], ticks: 1 << 20, calls: 16, thread: true)
-        let p = rt.spawn("callLoop:", [Oop(smallInteger: 200_000)])
+        let rt = try hotRuntime(entrySrc, atStart: ["callUntil:"], ticks: 1 << 20, calls: 16, thread: true)
+        let flag = rt.vm.newArray(1)
+        let p = rt.spawn("callUntil:", [flag])
+        let ceiling: Double = underThreadSanitizer ? 600 : 120
+        if !eventually(ceiling, margin: "hot.calls.published", {
+            rt.counter(.nativeGroupsPublished) > 0 && rt.counter(.nativeJitPublicationsSeen) > 0
+        }) {
+            Issue.record("leafOne: was not published and seen within \(ceiling) s: groups=\(rt.counter(.nativeGroupsPublished)) seen=\(rt.counter(.nativeJitPublicationsSeen))")
+        }
+        rt.spawn("raise:", [flag])
         rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.calls.end")
         rt.vm.shutdown()
         let answer = rt.result(p)
         let leaf = rt.vm.isNativeBound(rt.method("leafOne:"))
         print("hot calls answer=\(answer) leafBound=\(leaf) nativeSends=\(rt.vm.nativeCounters.nativeSends) \(rt.hotLine)")
-        #expect(answer == 200_000 * 199_999 / 2 + 200_000)
+        #expect(answer > 0)
         #expect(rt.hot.calls > 0 && rt.hot.callRequests > 0 && rt.hot.tickRequests == 0, "no call asked for leafOne:")
         #expect(leaf, "leafOne: was not bound")
         #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")

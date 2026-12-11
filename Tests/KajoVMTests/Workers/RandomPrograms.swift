@@ -940,6 +940,16 @@ func randomSeedBound(_ config: RandomConfig, count n: Int) -> Int {
     return max(n, Int(ProcessInfo.processInfo.environment["KAJO_EXHAUSTED_SEED_BOUND"] ?? "") ?? 100)
 }
 
+/// Part 3a: the hot random programs' entries at a send are few under
+/// `stopEveryPoll` (a Process resumed after a stop is entered at the resume,
+/// not at a send): in the release soak 0 over ten seeds in 3 runs of 3, 5
+/// and 10 over a hundred (part3a/thin/). The hot runs take seeds past their
+/// count while none was counted, up to this ceiling
+/// (`KAJO_HOT_ENTRY_SEED_BOUND` overrides); the assertion is unchanged.
+func hotEntrySeedBound(count n: Int) -> Int {
+    max(n, Int(ProcessInfo.processInfo.environment["KAJO_HOT_ENTRY_SEED_BOUND"] ?? "") ?? 300)
+}
+
 /// A hundred seeds (KAJO_SEEDS overrides; `just soak` runs a thousand)
 /// under every configuration: each answer is the model's.
 @Test(arguments: RandomConfig.allCases)
@@ -1021,7 +1031,7 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
 }
 
 func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scavenges: ScavengeTally,
-                          label: String, seeds: Int? = nil) throws {
+                          label: String, seeds: Int? = nil, hotEntries: HotTally? = nil) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
     // Each seed's image is lowered and linked: the soak's thousand
@@ -1037,9 +1047,12 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     // asserts the same claim, only where its seeds are not given (the
     // bound-late and replacing runs pass `seeds` and keep their own claims).
     let edge = seeds == nil && (config == .exhaustedReserve || config == .exhaustedReserveOffload)
-    let bound = edge ? randomSeedBound(config, count: n) : n
+    // Part 3a: the hot runs take seeds past their count while no entry at
+    // a send was counted over the configuration (`hotEntrySeedBound`).
+    let hotEdge = hotEntries != nil && config != .preemptEveryPoll
+    let bound = edge ? randomSeedBound(config, count: n) : hotEdge ? hotEntrySeedBound(count: n) : n
     var ran = 0
-    while ran < n || (ran < bound && scavenges.peek(config) == 0) {
+    while ran < n || (ran < bound && (hotEdge ? hotEntries!.peek(config).entered == 0 : scavenges.peek(config) == 0)) {
         let p = randomProgram(randomSeedBase &+ UInt64(ran))
         ran += 1
         let v = try runRandom(p, config, native: true)
@@ -1059,6 +1072,10 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
             printMargin("random.exhaustedEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
         }
         #expect(taken > 0)
+    }
+    if hotEdge {
+        print("random-hot edge config=\(config) \(label) seeds=\(ran) count=\(n) bound=\(bound) entered=\(hotEntries!.peek(config).entered)")
+        printMargin("random.hotEntryEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
     }
     let c = counters.take(config)
     // The iPhone's speed on `walk`, part 2: the programs reach the
@@ -1289,7 +1306,8 @@ func randomProgramsAgreeWithTheirModelUnderTheCompileThreadReplacingMethods(_ co
 /// every stop silent; over a configuration's seeds, entries at a send, ticks
 /// and requests from workers each counted above 0. Thresholds of one tick
 /// and two calls (a program lasts milliseconds). Ten seeds a configuration
-/// (`KAJO_NATIVE_SEEDS` overrides).
+/// (`KAJO_NATIVE_SEEDS` overrides), and past them while no entry was
+/// counted (`hotEntrySeedBound`).
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelUnderTheHotJit(_ config: RandomConfig) throws {
@@ -1299,7 +1317,8 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJit(_ config: RandomConfig) thr
     try NativeTest.$jit.withValue(true) {
         try NativeTest.$jitMode.withValue("hot") {
             try nativeRandomPrograms(config, counters: randomHotNative, scavenges: randomScavengesHot, label: "hot",
-                                     seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+                                     seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10,
+                                     hotEntries: randomHotCounts)
         }
     }
     let t = randomHot.take(config)
@@ -1327,7 +1346,8 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitReplacingMethods(_ config: R
             try NativeTest.$replacing.withValue(true) {
                 try nativeRandomPrograms(config, counters: randomHotReplacingNative, scavenges: randomScavengesHotReplacing,
                                          label: "hot-replacing",
-                                         seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+                                         seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10,
+                                         hotEntries: randomHotReplacingCounts)
             }
         }
     }
@@ -1363,6 +1383,10 @@ final class HotTally: @unchecked Sendable {
     }
     func take(_ k: RandomConfig) -> NativeJitWorkerCounters {
         lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }
+        return c[k.rawValue] ?? NativeJitWorkerCounters()
+    }
+    func peek(_ k: RandomConfig) -> NativeJitWorkerCounters {
+        lock.lock(); defer { lock.unlock() }
         return c[k.rawValue] ?? NativeJitWorkerCounters()
     }
 }
