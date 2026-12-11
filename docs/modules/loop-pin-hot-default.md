@@ -249,3 +249,251 @@ The owner may reverse each.
 4. The gates name their engines, and the default is run by a gate in
    every tier that runs the kernel's tests.
 5. No device is measured here.
+
+## As built
+
+Built 2026-12-11 by a build agent from 20e6b05. Work files under
+`~/kajo-scratch/loop-pin-hot-default/` (named below by their path
+there). Toolchain: swift.org 6.4.2 first on PATH.
+
+### What is not met, said first
+
+- **Nothing pins the loop.** Step 1's rule reads the product's own build
+  SENSITIVE (the five places of `interpret` 1.2 to 1.9 percent apart on
+  `sends`, `st-closures` and `arith`) and chooses 48 mod 64; no mechanism
+  that holds 48 was found (it needs an order file in every link), and the
+  two pins measured (every `KajoVM` function aligned to 64 bytes; the
+  loop in a section of its own that the link aligns) each cost the
+  product's build more than the spread on `arith` (1.2 and 2.6 percent)
+  and `floats` (1.1 and 1.2 percent). By the rule nothing is pinned, and
+  the gate is a printed line that fails nothing (`just arc-check`,
+  `scripts/ab.sh`, `just new-check`).
+- **The explanation the owner asked for is "where the code lies", one
+  level further and no deeper.** The product's build, unaligned, moves 1
+  to 2 percent on some rows when everything after `Headless.o` moves by
+  4 to 100 bytes, in both directions by row; the start's own layout is
+  the best of the five on `arith`, `storeheavy`, `ivars`, `st-ivars` and
+  `floats`, and the worst on `sends`, `alloc` and `closures`. Which line
+  or branch in the CPU is behind it is not shown (no counter below
+  cycles was read).
+- The A/B's own builds (`-enable-testing` and the two alignment flags)
+  remain where decision 105 found them: the loop's place moves their
+  interpreted rows by up to 3 percent, and nothing holds it. The A/B
+  now prints both sides' places and marks the table when they differ.
+### Step 0
+
+a. The tools tag test asks for the removal again, inside the wait it
+   already has, each time the browser's status is a removal refused
+   because a Process holds the class ("try again when it has let go", or
+   "when it has left"). The seam `KAJO_TOOLS_HOLD_CLASS=<ms>` (by hand)
+   holds `ToolsTagProbe` on a Process at priority 1 while the removal is
+   asked (`ToolsProbe class>>holdTagProbe:`). Forced with 5000 ms: 3 of 3
+   failed on the start (quiet bound 60 s, `asks=1`, the status "the Process
+   40 holds ToolsTagProbe on its stack (ToolsProbe class>>[])"), 0 of 3
+   after (157 to 160 asks in 5.1 s); unforced `asks=1`. The test prints
+   `tools-tags remove asks= refusals= refused: <text>`, so a refusal in a
+   gate names its Process and frame. Which request's Process held the
+   class in part 3b's tier is not shown: the forced run shows the hold.
+   A reading, not shown: `removeTagProbe` sends `selectClass:` first,
+   which asks `class.selectors`, `class.definition` and `diagnostics`,
+   and the browser's refresh after each define asks `class.hierarchy`;
+   each runs in a Process of its own at priority 1 beside `class.remove`,
+   and `DevSession>>classHierarchy`'s block `[:c | ...]` holds each class
+   on its stack in turn (15 to 27 s a reply under the loaded sanitizer).
+b. The round trip's two digests (the method listing and the sources of
+   five classes) are made class by class, and the target writes a
+   Transcript line after each class and every 25 methods. The client
+   waits with `ProtocolClient.send(_:_:quiet:ceiling:)`: activity is any
+   event from the target; quiet bound 60 s (300 under the sanitizer),
+   ceiling 600 s (3600), each with its own message. Each wait prints
+   `roundtrip-wait step= total_s= longest_quiet_s= events=` and the
+   margins `protocol.evaluate.aSessionsProjectRebuildsTheImageItEdited.quiet`
+   and `.total`; the authors' evaluate keeps the old clock and name. The
+   assertion is the same claim made per class (the five digests of each
+   side compared, quotes removed on both). Forced with
+   `KAJO_ROUNDTRIP_SLOW_MS=15000`: the start's test with the same total
+   delay in its one evaluate (a seam patch never committed,
+   `step0/0b/patches/before-seam.diff`) failed 3 of 3 at its 60 s clock;
+   the new wait passed 3 of 3 (76 s a step, longest quiet 15.7 s). Plain
+   debug, idle: the two waits 1.0 and 0.3 s (the start's one evaluate 0.93
+   s). What the 290 s of part 3b's gate were made of is not shown here:
+   the evaluates do little work (digests of 4.4 to 9.7 KB a class), so the
+   loaded sanitizer gate's line will say whether the time is quiet
+   stretches (the target not running the evaluate's Process) or steady
+   lines.
+### Step 1: what the product's own build pays (measured under a rule)
+
+The rule: `~/kajo-scratch/loop-pin-hot-default/rule/step1-rule.txt`,
+written 2026-12-11 18:14:31 (`rule/step1-rule-time.txt`), before the
+first row (18:33:12). Eight arms of 20e6b05, each `git archive`d and
+built in the product's form (`swift build -c release --product kajo`,
+`scripts/build-plain.sh`); the twelve kernels at 1 worker, five runs
+with the arms' order rotated, 480 launches, checksums equal on every
+launch (`step1/run1.txt`, read by `scripts/read-step1.py` into
+`step1/read1.txt`, every launch printed before the medians). Beside it:
+load 7.8 at the start (the builds just ended) and 2.3 at the end;
+`lghub_updater` 10 to 19 percent of a core, `lghub_agent` 8, `syspolicyd`
+and `trustd` 4 to 7.
+
+| arm | how | `interpret` | mod 64 |
+|---|---|--:|--:|
+| P | the start | 0x10003100c | 12 |
+| P2 | built again, a fresh export (not byte-identical: the paths) | 0x10003100c | 12 |
+| P0 | P + a dead function in Headless.swift (K=2) | 0x100031040 | 0 |
+| P16 | (K=2, 4 words) | 0x100031050 | 16 |
+| P32 | (K=3, 2 words) | 0x100031060 | 32 |
+| P48 | (K=4) | 0x100031070 | 48 |
+| A0 | P with the A/B's two -Xllvm flags, no -enable-testing | 0x1000378c0 | 0 |
+| A32 | A0 + a dead function (K=1) | 0x1000378e0 | 32 |
+
+Disassembly (part 3b's script on the plain build's 133 hot-path
+functions, `step1/disasm/`): P2, P0, P16, P32, P48 against P and A32
+against A0: 133 of 133 the same; A0 against P with nops and labels
+removed: 132 of 133, `contextPrimitive` differs (the flags change its
+code; A0 is read as the flags' form, not as placement).
+
+Median cycles over P, 1 worker (fastest launch over P's fastest in
+brackets; instructions within 0.03 percent of P's on every row and arm,
+so every difference is placement):
+
+| kernel | P2 | P0 | P16 | P32 | P48 | A0 | A32 |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| alloc | 1.001 | 0.988 | 0.976 | 0.980 | 0.980 | 0.988 | 0.982 |
+| arith | 1.000 | 1.013 | 1.013 | 1.015 | 1.013 | 0.999 | 1.000 |
+| closures | 0.998 | 0.983 | 0.983 | 0.983 | 0.977 | 0.991 | 0.994 |
+| fib | 0.997 | 1.000 | 0.978 | 0.996 | 0.987 | 0.990 | 0.993 |
+| floats | 0.999 | 1.009 | 1.012 | 1.011 | 1.012 | 1.002 | 1.000 |
+| ivars | 0.998 | 1.006 | 1.006 | 1.006 | 1.006 | 1.003 | 1.003 |
+| sends | 1.000 | 1.000 [0.989] | 0.989 | 0.986 | 0.981 | 0.987 | 0.986 |
+| storeheavy | 1.000 | 1.010 | 1.008 | 1.009 | 1.009 | 1.006 | 1.004 |
+| walk | 0.994 | 0.993 | 0.995 | 0.999 | 0.995 | 0.992 | 0.986 |
+| st-closures | 1.000 | 0.999 | 0.998 | 0.999 | 0.986 | 0.997 | 1.003 |
+| st-ivars | 1.000 | 1.007 | 1.007 | 1.009 | 1.008 | 1.006 | 1.003 |
+| st-sends | 0.999 | 0.997 | 0.995 | 0.997 | 0.991 | 0.993 | 0.996 |
+
+By the rule (`step1/read1.txt`, its last lines):
+
+- E, the spread (P2 against P) = 0.0060.
+- Clause 1: R over the five plain places is 0.0190 (`sends`), 0.0094
+  (`st-sends`), 0.0146 (`st-closures`), 0.0097 (`storeheavy`), 0.0152
+  (`arith`), 0.0065 (`ivars`): three rows past max(2E, 0.01), so the
+  plain build is **SENSITIVE**.
+- Clause 2: the geometric means over the six rows (P 1.0000, P0 1.0041,
+  P16 1.0013, P32 1.0020, P48 0.9975); no place is within E of P48 on all
+  six, so the place is **48 mod 64**.
+- Clause 3: A0 against P48 is faster past E on 1 of the six rows and
+  slower past E on 3 of the twelve (`alloc` 1.009, `closures` 1.014,
+  `st-closures` 1.011): **the product does not take the A/B's flags**.
+- Clause 4, read: A32 against A0 within 0.6 percent on every row (the
+  product with the flags but no `-enable-testing` is not sensitive to the
+  loop's place as the A/B's builds are); `floats` 1.009 to 1.012 in every
+  padded plain arm; decision 90's rows `arith`, `ivars`, `st-ivars` read
+  1.006 to 1.015 in every padded arm and 1.000 in P: the start's layout
+  is the lucky one there.
+
+What this says the product's build pays: nothing that the start's own
+layout pays more than the other four places on average (P's geometric
+mean is the second best); its rows move by up to 1.9 percent with the
+layout after `Headless.o`, and which rows win follows the layout, not the
+loop's line offset alone (P0 and P48 differ by 1.9 percent on `sends`
+and by nothing on `arith`). Not read: the Mac shell's, a generated app's
+and `dist.sh`'s binaries (below, from the gates by hand). No device was
+measured in this module.
+
+### Step 2: the pin and its gate
+
+The addendum to the rule, written after step 1's table and before
+step 2's first row: `rule/step2-addendum.txt` (18:52:42; the first row
+19:00:07).
+
+Probes (`probes/section/`, swiftc 6.4.2):
+
+- `@_section` is renamed `@section` and needs no experimental feature; a
+  function in `__TEXT,__kajo_loop,regular,pure_instructions` compiles on
+  the Mac (`a.swift`, `b.swift`), for `arm64-apple-ios18.0` (the section
+  in the object) and in Swift 6 mode with strict memory safety, under a
+  conditional attribute `#if canImport(Darwin)`; `-sectalign __TEXT
+  __kajo_loop 0x40` at the link puts it on a 64-byte line (0x...7c0;
+  without the flag 0x...7a8). objdump disassembles it by its symbol (nm
+  type `S`, not `T`: every script that looks functions up by `T`/`t`
+  must read `S` too for a sectioned function).
+- 48 mod 64 (the rule's place) by layout alone: a 64-byte-aligned
+  constant cannot be given to `@section` (a struct initializer "is not
+  supported in a literal expression"), and a kept (`@_used`) lead
+  function of 48 bytes in the same section is placed after the loop, not
+  before (`e.swift`). Only an order file in every link would hold 48; it
+  was not built.
+- Not probed, since no candidate passed: `unsafeFlags` in a package that
+  Xcode builds as a local dependency (the shells), the frameworks' spec,
+  a generated app's link, Linux (`#if canImport(Darwin)` leaves the
+  attribute out there).
+
+Candidates, each in the product's form (against P) and the A/B's form
+(against ABs, 20e6b05 with the A/B's flags and `-enable-testing`), one
+run of step 1's form, 420 launches (`step2/run1.txt`, `step2/read1.txt`):
+
+| arm | patch | `interpret` | mod 64 | kajo bytes | `__text` |
+|---|---|--:|--:|--:|--:|
+| P | - | 0x10003100c | 12 | 4 107 656 | 1 960 068 |
+| C1p | `patches/C1.diff`: `-Xllvm -align-all-functions=6` on `KajoVM` | 0x100037b80 | 0 | 4 308 152 | 2 157 988 |
+| C2p | `patches/C2.diff`: `interpret` in `__kajo_loop`, `-sectalign` on kajo's link | 0x1001de780 | 0 | 4 108 120 | 1 954 568 (+5612 in `__kajo_loop`) |
+| ABs | - | 0x10003ad80 | 0 | 7 702 472 | 2 682 344 |
+| C1a | C1 | 0x100057140 | 0 | 8 515 848 | 3 481 640 |
+| C2a | C2 | 0x10028e640 | 0 | 7 702 440 | 2 675 080 |
+
+Disassembly (`step2/disasm/`): C2 against its base, with local labels
+and nops removed, 133 of 133 (product) and 411 of 411 (A/B form) the
+same; without that removal `interpret` differs only in its local labels'
+numbers (the base has one more label, at its first instruction). C1
+against its base with nops removed: 133 of 133 and 411 of 411.
+
+Median cycles over the form's base (instructions within 0.05 percent):
+
+| kernel | P2/P | C1p/P | C2p/P | C1a/ABs | C2a/ABs |
+|---|--:|--:|--:|--:|--:|
+| alloc | 0.994 | 0.973 | 0.971 | 1.010 | 1.000 |
+| arith | 0.997 | **1.012** | **1.026** | 0.999 | 0.999 |
+| closures | 1.001 | 0.984 | 0.978 | 0.986 | 0.997 |
+| fib | 0.999 | 0.989 | 0.990 | **1.014** | 0.996 |
+| floats | 1.000 | **1.011** | **1.012** | **1.018** | 0.948 |
+| ivars | 1.001 | 1.007 | **1.009** | 1.001 | 1.002 |
+| sends | 0.999 | 0.995 | 0.985 | 0.999 | 1.001 |
+| storeheavy | 1.000 | 1.007 | 1.007 | 1.001 | 0.998 |
+| walk | 0.993 | 0.996 | 0.991 | 1.000 | 0.995 |
+| st-closures | 0.998 | 0.994 | 0.990 | 0.991 | 0.996 |
+| st-ivars | 1.001 | 1.009 | 1.006 | 1.000 | 0.998 |
+| st-sends | 0.997 | 0.992 | 0.990 | 1.003 | 1.002 |
+
+Every launch of C2p's `arith` (6261 to 6370 million cycles) is slower
+than every launch of P's (6124 to 6191). By the bar (`E` = 0.006, past
+1.5E fails; between E and 1.5E run again): C1p fails (`arith`, `floats`),
+C2p fails (`arith`, `floats`, `ivars`), C1a fails (`alloc`, `fib`,
+`floats`), C2a passes (no row past E; `floats` 5.2 percent faster). No
+candidate passes in both forms, so **nothing is pinned**; the near rows
+were not run again (each candidate already failed on a row past 1.5E).
+Beside the run: load 2.1 at the start and 2.4 at the end;
+`lghub_updater` 28 then 10 percent of a core, `mediaanalysisd` 19,
+`trustd` 16 then 7.
+
+The gate, built as printed lines that fail nothing:
+
+- `just arc-check` (`scripts/check-hot-path-arc.sh`, its check 5) builds
+  the product's form as well (`swift build -c release --product kajo`)
+  and prints `loop: <binary> interpret=0x... mod64=<n>` for its own
+  `-enable-testing` build's linked `kajo` and for `.build/release/kajo`.
+  `KAJO_ARC_LOOP_MOD=<n>`, by hand, makes any other offset fail the gate
+  (exit 3), the check a pin would turn on. On this module's working tree
+  with step 3's code (`gates/arc-check-1.txt`, 71 s): `interpret` at
+  0x100036ef8 (56 mod 64) and 0x100032c08 (8 mod 64), where the start's
+  were 44 and 12: step 3 adds code to `kajo`'s own module, which links
+  before `KajoVM`, and the loop moved by 7164 bytes in the product's
+  build (8844 in the `-enable-testing` one) with no change to the VM. With `KAJO_ARC_LOOP_MOD=0` (`gates/arc-check-broken-mod0.txt`): two
+  `FAIL: interpret starts at <n> mod 64 in <binary>, not 0` lines, `FAIL:
+  the loop's place`, exit 3.
+- `scripts/ab.sh` writes `# loop base|head interpret=0x... mod64=<n>`
+  into its `bench.txt` and prints it; `scripts/ab-table.py` prints the
+  two places above the table and marks **THE LOOP'S PLACES DIFFER** when
+  they do.
+- `just new-check` ends each product's row with `interpret=0x...
+  mod64=<n>` (or `interpret=none` when the symbol is not kept), and the
+  `macos-release` row with the checkout's `kajo`'s.

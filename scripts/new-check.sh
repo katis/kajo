@@ -102,6 +102,14 @@ types() {
   print -n "checker_classes=$(LC_ALL=C grep -c -a -E 'TypeChecker|MethodTypeCheck' $1) "
   print -n "signature_text=$(LC_ALL=C grep -c -a -F 'bitXor: anInteger <Integer> ^<Integer>' $1) "
 }
+# The loop's place (docs/modules/loop-pin-hot-default.md, step 1): where
+# `interpret` starts in the binary and its offset in a 64-byte line, or
+# none when the symbol is not kept. Printed, asserted nowhere: nothing pins
+# the loop (steps 1 and 2).
+loop_of() {
+  local a=$(nm $1 2>/dev/null | grep ' _\$s6KajoVM9interpretyy' | awk '{print $1}' | head -1)
+  [[ -n $a ]] && print -n "interpret=0x$a mod64=$(( 16#$a % 64 ))" || print -n "interpret=none"
+}
 refuses() {
   local sock=$work/check-$$.sock
   gtimeout 20 $kajo run $1 --protocol $sock > $work/refuse.out 2>&1
@@ -112,7 +120,7 @@ check() {
   local tag=$1 bin=$2 plist=$3 img=$4 want=$5
   local sy=$(symbols $bin) st=$(strs $bin) pk=$(plistkeys $plist) rf=$(refuses $img) ty=$(types $img)
   local bytes=$(stat -f %z $bin) imgbytes=$(stat -f %z $img)
-  print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}plist_keys=$pk image_refuses_to_serve=$rf"
+  print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
   if [[ $want == release ]]; then
     [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
       || { print "$tag: FAILED the release checks"; fail=1; }
@@ -196,7 +204,7 @@ entries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(abi
 mentries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(memory_abi|memory|memory_release|region_new|region_free|region_stats)$')
 rm -rf $work/support && mkdir -p $work/support && ditto $ck $work/support/copied
 copied=$(env -u KAJO_LOWER_LIB $work/support/copied/Prebuilt/bin/kajo aot $proj/.build/kajo/app-release.img -o $work/support/lowered 2>&1 | grep -o 'lowering=[a-z]*')
-print "macos-release: c_files=$cfiles clang_or_c_in_script=$inscript kajo_lowering_entries=$entries kajo_memory_entries=$mentries copied_checkout_${copied:-lowering=none}"
+print "macos-release: c_files=$cfiles clang_or_c_in_script=$inscript kajo_lowering_entries=$entries kajo_memory_entries=$mentries copied_checkout_${copied:-lowering=none} checkout_kajo_$(loop_of $ck/Prebuilt/bin/kajo)"
 [[ $cfiles == 0 && $inscript == 0 && $entries == 2 && $mentries == 6 && $copied == lowering=linked ]] \
   || { print "macos-release: FAILED the phase is not the lowering's alone, or the checkout's kajo does not have it linked in"; fail=1; }
 # The allow-jit entitlement (decision 98's answer; scripts/kajo.entitlements,

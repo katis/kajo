@@ -34,6 +34,12 @@ for n in sends ivars closures; do
   (cd $root && gtimeout 600 $B build-image -o $out/img-head/$n.img kernel Tests/KajoVMTests/Fixtures/smalltalk/$n > /dev/null) || print "ab: head image $n failed"
 done
 raw=$out/bench.txt
+# The loop's place on each side (docs/modules/loop-pin-hot-default.md,
+# step 2): interpret's address and its offset in a 64-byte line.
+loop_of() { local a=$(nm $1 | grep ' _\$s6KajoVM9interpretyy' | awk '{print $1}' | head -1); [[ -n $a ]] && print "interpret=0x$a mod64=$(( 16#$a % 64 ))" || print "interpret=none mod64=-" }
+print "# loop base $(loop_of $A)" >> $raw
+print "# loop head $(loop_of $B)" >> $raw
+print "loop: base $(loop_of $A), head $(loop_of $B)"
 print "# $(date '+%F %T') base $(git -C $root rev-parse --short $base) head $(git -C $root rev-parse --short HEAD)+wt load $(sysctl -n vm.loadavg)" >> $raw
 for run in $(seq 1 $RUNS); do
   for w in $WORKERS; do

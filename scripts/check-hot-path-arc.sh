@@ -30,6 +30,8 @@
 #  4. foundations, part 5: the heap words' atomics (ObjectMemory/
 #     HeapAtomics.swift's probes) compile to the instructions the rule there
 #     names, with no call (below).
+#  5. the loop's place: where `interpret` starts in this build's linked
+#     kajo and in the product's, printed (below; nothing pins it).
 # Every name of the table below is looked up by its exact demangled name,
 # argument labels and count included, in the object file it is listed
 # under. A name that no symbol of that file has is printed (`NOT FOUND`)
@@ -175,6 +177,28 @@ done
 for name in ${(ko)shapes}; do
   (( ${+pseen[$name]} )) || missing+=("HeapAtomics $name")
 done
+# 5. The loop's place (docs/modules/loop-pin-hot-default.md, steps 1 and 2):
+#    where `interpret` starts, in the linked kajo of this build and in the
+#    product's own build (`swift build -c release --product kajo`,
+#    .build/release), printed on every run. Nothing pins it: step 1 found
+#    the product's build sensitive to where its code lies (the five places
+#    of the loop 1 to 2 percent apart on three rows), and both pins tried
+#    (every KajoVM function aligned to 64 bytes; the loop in a section of
+#    its own aligned by the link) cost the product's build more than its
+#    spread on `arith` and `floats`, so by the rule the line fails nothing.
+#    KAJO_ARC_LOOP_MOD=<n>, by hand, makes a loop at any other offset in a
+#    64-byte line fail the gate (exit 3): the check a pin would turn on.
+want_mod=${KAJO_ARC_LOOP_MOD-}
+swift build -c release --product kajo >/dev/null || exit 2
+loopfail=0
+for bin in .build/release-testing/release/kajo .build/release/kajo; do
+  a=$(nm $bin | grep ' _\$s6KajoVM9interpretyy' | awk '{print $1}' | head -1)
+  if [[ -z $a ]]; then print "loop: $bin: no interpret symbol"; [[ -n $want_mod ]] && loopfail=1; continue; fi
+  m=$(( 16#$a % 64 ))
+  print "loop: $bin interpret=0x$a mod64=$m${want_mod:+ (wanted mod64=$want_mod)}"
+  [[ -n $want_mod ]] && (( m != want_mod )) && { print "FAIL: interpret starts at $m mod 64 in $bin, not $want_mod"; loopfail=1; }
+done
+(( loopfail )) && { print "FAIL: the loop's place"; exit 3; }
 # A function may be emitted twice (a specialization beside the original), so
 # the symbols matched are not the names found: every name is accounted for.
 print "names: $((total + ${#shapes} - ${#missing})) of $((total + ${#shapes})) found ($found symbols of $total functions, ${#pseen} of ${#shapes} atomics probes)"

@@ -11,7 +11,15 @@ import statistics
 import sys
 
 rows = collections.defaultdict(list)
+# The loop's place (docs/modules/loop-pin-hot-default.md, step 2): ab.sh
+# writes `# loop <side> interpret=0x... mod64=<n>` for each side; the table
+# says where each side's loop starts and marks a difference, which moves
+# the interpreted rows by itself (decision 105).
+loops = {}
 for line in open(sys.argv[1]):
+    if line.startswith("# loop "):
+        w = line.split()
+        loops[w[2]] = " ".join(w[3:])
     if line.startswith("#"):
         continue
     kv = dict(t.split("=", 1) for t in line.split() if "=" in t)
@@ -30,6 +38,11 @@ def ratio(a, b):
 
 
 bad = 0
+if loops:
+    mods = {s: v.split("mod64=")[-1] for s, v in loops.items()}
+    print(f"loop: base {loops.get('base', '-')}, head {loops.get('head', '-')}"
+          + ("" if len(set(mods.values())) == 1 else " **THE LOOP'S PLACES DIFFER: the interpreted rows move with the place alone**"))
+    print()
 print("| kernel | workers | base ms | head ms | ratio | base cycles/send | head cycles/send | cycles ratio | instructions ratio | checksums |")
 print("|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")
 for k, w in sorted({(k, w) for k, w, _ in rows}):
