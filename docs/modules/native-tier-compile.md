@@ -386,6 +386,17 @@ through the clone's own `scripts/lower-build.sh`.
   (`reloc/read.txt`). By the rule written first (`rule/relocation-rule.txt`)
   "it was thin before"; not fixed. The counted layout is not the gate's
   (the gate's is the four shards side by side, 54 minutes a run).
+- **The part costs interpreted code 1 to 3.4 percent in cycles at 1
+  worker on the send-heavy rows, at equal instructions.** The second
+  tier's aligned A/B (dc5278c against b2e9ab4, no `--jit`): `sends` 1.028,
+  `st-sends` 1.034, `st-closures` 1.019, `storeheavy` 1.017, `arith` 1.014,
+  `ivars` 1.011, instructions 1.000 on every row, against the start's own
+  spread of 0.997 to 1.003 (`ab-control/`); at 8 workers 0.968 to 1.044,
+  inside that side's spread. `interpret` is the start's instruction for
+  instruction, so the cost is in what it calls or in placement; the cause
+  is not established. It is the part's before the addition (f4ea983
+  already reads 72.1 cycles a send on `sends` against the start's 70.0,
+  `prim/ab/read.txt`).
 - **`--jit all` with the entry is slower than interpreted on `st-sends`**:
   1719 against 1406 ms at 1 worker and 234 against 190 at 8 (part 2c read
   1419 at 1 worker). The compile thread lowers every method for 1.7 s
@@ -2833,7 +2844,12 @@ binary's):
 
 `nativePrimCalls` went from 0 to 39 to 61 million on the four kasm
 kernels. By the rule's letter the change stays (rows gain, none costs past
-its spread), pending the tier's A/B, below. Against `--compile all`
+its spread). The tier's A/B measures the whole part, so its clause was read
+on the addition alone, by an addendum written after that table was read:
+f4ea983 against bb11344 in the A/B's aligned build, five runs interleaved,
+`sends` 0.999, `storeheavy` 0.999, `st-sends` 0.998, `st-closures` 1.010
+against a bound of 1.029 (`prim/ab/`): no row costs, and the addition
+stays. Against `--compile all`
 (`measure/run1/`) the kernels are now 894 against 872 (`sends`), 1479
 against 1461 (`closures`), 3197 against 3162 (`walk`), 2047 against 2051
 (`alloc`). `st-sends` makes no primitive call, so its gain is not this
@@ -3538,12 +3554,46 @@ At 8 workers the rows read alike (`read.md`).
 
 ### The hot path
 
-`interpret` the same, instruction for instruction (`runs/disasm-2`, on
-595a7e6's code, against dc5278c); the differing functions and their
-reasons are under "What is not met". `just arc-check`: rc 0, `interpret`
+`interpret` the same, instruction for instruction (`runs/disasm-3`, on
+bb11344's code, the final code commit, against dc5278c: `functions
+compared=411 same=370 differ=41 unpaired=0`); the forty of `runs/disasm-2`
+(on 595a7e6) and their reasons are under "What is not met", and the
+forty-first is `nativeSendSlow` (the addition's call site). `just arc-check`: rc 0, `interpret`
 1403 instructions, one jump table (`gates/run1/arc-check.txt`).
 
-### The checks by hand (on 58e68e1's code, `gates/run1/summary.txt`)
+### The tier
+
+The first, on 595a7e6 (`check/`), was stopped from outside at `fuzz` with
+`test-release`, `soak` and `tsan-load` failed (above). The second, on
+b2e9ab4 (code bb11344), `KAJO_CHECK_OUT=.../part3a/check-2 just check`:
+core, `failed=0` in 10 328 s (`check-2/gates.log`), every gate rc 0 with
+`leftover=0`: clean-build 20 s, swift-test-load 668, tsan-load 3179, ios-check
+22, arc-check 65, seeded 231, golden 80, native-golden 179,
+native-kernel-test 96, native-cc 139, test-release 216, model-check 56,
+soak 285, fuzz 668 (2.07, 3.20, 0.77 and 1.85 million runs, each build ok),
+apps 151, kernel-test 132, linux 1293, new-check 307, ab 344, matrix-mac
+869, matrix-iphone 939 (46 rows each, as part 2c's), and, owed by
+`scripts/native-check.sh`, native-late 150, native-memory 101, native-jit
+137, lower-test 0 (22 of 22, built warm). Two THIN margins
+(`check-2/margins.md`): `relocation.runKernel.true.stw` 751 of 900 s (the
+first tier's 900.001; above), and
+`protocol.evaluate.aSessionsProjectRebuildsTheImageItEdited` 262 of 300 s
+in the sanitizer gate (251 once before in the kept tables; not the part's
+code, not read further). The hot random programs' ceiling of seeds read 10
+of 300 in every configuration of the sanitizer gate.
+
+### The checks by hand
+
+Again after the final code commit (bb11344): the disassembly diff
+(`runs/disasm-3`, above); the new and changed suites under
+ThreadSanitizer beside twelve loops (`runs/tsan-new/summary.txt`: rc 0, 80
+tests, 0 reports, 12 of 12 loops alive, 533 s; the first run, on 58e68e1's
+code, is `runs/tsan-new-1/`); `native-check.sh late`, `NATIVE_CONFIGS=memory`
+and `jit`, `lower-build.sh test` and the Linux pieces `build golden
+kernel-test stop vm-tests vm-tests-load` ran as gates of the second tier on
+the same code (above).
+
+On 58e68e1's code (`gates/run1/summary.txt`):
 
 | Check | Result |
 |---|---|
