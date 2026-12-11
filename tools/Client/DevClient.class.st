@@ -51,7 +51,7 @@ DevClient >> connection [
 
 { #category : #accessing }
 DevClient >> info [
-	"session.open's answer: the protocol version, the client, the package, the image kind, the number of requests."
+	"session.open's answer: the protocol version, the client, the package, the image kind, the engine that runs the target's code (interpreter, jit-hot, ...; absent from a target older than serving under the JIT), the number of requests."
 	^ info
 ]
 

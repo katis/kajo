@@ -285,15 +285,27 @@ public struct ShellCloseReport: Sendable, Equatable, CustomStringConvertible {
     /// Processes made after the close's first termination round (a fork
     /// by a Process still running then) and terminated by a later round.
     public let lateProcesses: Int
+    /// Serving under the JIT (docs/modules/jit-serving.md): with a native
+    /// module or a compile thread, `kajo run`'s native fields
+    /// (`nativeGroupsPublished=...`, the compile thread's `jit*`), each
+    /// `name=value`, read after the VM's threads were joined and before it
+    /// was freed; empty with no native code.
+    public let nativeFields: [String]
 
     public init(destroyed: Bool, pendingRoots: Int = 0, timersPending: Int = 0, undeliveredSignals: Int = 0,
-                liveProcesses: [ShellLiveProcess] = [], lateProcesses: Int = 0) {
+                liveProcesses: [ShellLiveProcess] = [], lateProcesses: Int = 0, nativeFields: [String] = []) {
         self.destroyed = destroyed
         self.pendingRoots = pendingRoots
         self.timersPending = timersPending
         self.undeliveredSignals = undeliveredSignals
         self.liveProcesses = liveProcesses
         self.lateProcesses = lateProcesses
+        self.nativeFields = nativeFields
+    }
+
+    /// The native field `name`'s value, or nil.
+    public func nativeField(_ name: String) -> String? {
+        nativeFields.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) }
     }
 
     public var description: String {
@@ -507,6 +519,9 @@ public final class ShellVM: @unchecked Sendable {
             }
             vm.shutdown()
         }
+        // Serving under the JIT: the native fields, the compile thread's
+        // among them, once every thread of the VM was joined.
+        let native = vm.config.native == nil ? [] : Headless.nativeRunReport(vm).map { "\($0.0)=\($0.1)" }
         afterShutdownForTests?()
         let h = bridge.unregister()
         if h >= 0 { unsafe unregisterPending(vm.state, h) }
@@ -522,7 +537,8 @@ public final class ShellVM: @unchecked Sendable {
         let end = vm.destroy()
         image.destroy()
         let report = ShellCloseReport(destroyed: true, pendingRoots: pending, timersPending: end.timersPending,
-                                      undeliveredSignals: end.undeliveredSignals, liveProcesses: live, lateProcesses: late)
+                                      undeliveredSignals: end.undeliveredSignals, liveProcesses: live, lateProcesses: late,
+                                      nativeFields: native)
         if !live.isEmpty, !expectsLiveAtClose, let hook = ShellVM.liveAtCloseHook.withLock({ $0 }) { hook(report) }
         return report
     }
@@ -554,6 +570,23 @@ public final class ShellVM: @unchecked Sendable {
 
     /// Requests posted and not yet taken by the protocol Process.
     public var queuedRequests: Int { bridge.queuedRequests }
+
+    /// Serving under the JIT (docs/modules/jit-serving.md): what runs this
+    /// VM's code, as the host says it (`Headless.Options.engine`:
+    /// `interpreter`, `jit-hot`, `jit-all`, `jit-product`, `compiled`,
+    /// `module`); primitive 172 answers it to the image (`session.open`'s
+    /// `engine`), `interpreter` until a host sets it and in a release image.
+    /// The host's fact: no request of the protocol sets it. Any thread.
+    public var engine: String {
+        get {
+            checkOpen("engine")
+            return bridge.engine.withLock { $0 }
+        }
+        set {
+            checkOpen("engine")
+            bridge.engine.withLock { $0 = newValue }
+        }
+    }
 
     /// The development answers (docs/modules/development-answers.md): an
     /// unhandled error in this development image stops its Process for the

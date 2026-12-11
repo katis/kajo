@@ -57,6 +57,10 @@ public final class DevTarget: @unchecked Sendable {
         } catch {
             throw Failure(description: "\(error)")
         }
+        // Serving under the JIT (docs/modules/jit-serving.md): the engine is
+        // the host's fact, said to the image before it serves (primitive
+        // 172, `session.open`'s `engine`).
+        vm.engine = options.engine
         let shell = vm
         do {
             switch listen {

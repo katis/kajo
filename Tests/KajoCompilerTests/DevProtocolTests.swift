@@ -7,6 +7,7 @@ import Testing
 @testable import KajoCompiler
 @testable import KajoDev
 @testable import KajoVM
+import KajoAOT
 
 let projectFixtureDirectory: String = {
     var url = URL(fileURLWithPath: #filePath)
@@ -37,11 +38,24 @@ final class RunningTarget: @unchecked Sendable {
     let path: String
     private let done = DispatchSemaphore(value: 0)
 
-    init(_ image: [UInt8] = projectImage, workers: Int = 2) throws {
+    /// Serving under the JIT (docs/modules/jit-serving.md): `jit` names a
+    /// mode (`hot`, `all`, `product`) set up as `kajo run --jit` sets it up
+    /// (`JitSetups.make` over the checkout's lowering library), with
+    /// `jitEnvironment` as its settings (the tests' low thresholds);
+    /// `configure` edits the options last (a stress flag, a test switch).
+    init(_ image: [UInt8] = projectImage, workers: Int = 2, jit: String? = nil, jitEnvironment: [String: String] = [:],
+         configure: (inout Headless.Options) -> Void = { _ in }) throws {
         path = socketNames.next()
         var o = Headless.Options()
         o.workers = workers
         o.heapMiB = 512
+        if let jit {
+            switch JitSetups.make(mode: jit, image: image, environment: jitEnvironment, library: checkoutLowerLibrary) {
+            case .success(let setup): setup.apply(to: &o)
+            case .failure(let r): throw ProtocolError("the JIT's set-up: \(r.word): \(r.message)")
+            }
+        }
+        configure(&o)
         target = try DevTarget(image: image, options: o, socket: path)
         let t = target, d = done
         let th = Thread {

@@ -25,11 +25,12 @@ DevSession >> conn [
 
 { #category : #accessing }
 DevSession >> info [
-	"session.open's answer: the protocol, the client, the package, the image kind, the number of requests, and every standing stop as its process.stopped event said (the development answers: a client that connects after a Process stopped, with no client or another one, finds it here and opens its debugger)."
+	"session.open's answer: the protocol, the client, the package, the image kind, the engine that runs its code (the host's word, DevProtocol hostEngine; serving under the JIT), the number of requests, and every standing stop as its process.stopped event said (the development answers: a client that connects after a Process stopped, with no client or another one, finds it here and opens its debugger)."
 	| o |
 	o := JsonObject new.
 	o at: 'protocol' put: 1; at: 'client' put: client; at: 'package' put: sessionPackage;
 		at: 'image' put: (Smalltalk isReleaseImage ifTrue: ['release'] ifFalse: ['development']);
+		at: 'engine' put: DevProtocol hostEngine;
 		at: 'requests' put: DevProtocol requestCount;
 		at: 'stopped' put: ((Debugger stops sort: [:a :b | a process id <= b process id]) collect: [:s | s notedSummary]).
 	^ o

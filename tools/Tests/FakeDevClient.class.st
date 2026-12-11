@@ -135,9 +135,11 @@ FakeDevClient >> requestTimers [
 { #category : #link }
 FakeDevClient >> sessionOpened [
 	"The new session's reply."
-	| reply |
+	| reply result |
+	result := JsonObject new.
+	result at: 'engine' put: 'interpreter'.
 	reply := JsonObject new.
-	reply at: 'v' put: 1; at: 'kind' put: 'reply'; at: 'id' put: 'session'; at: 'ok' put: true; at: 'result' put: JsonObject new.
+	reply at: 'v' put: 1; at: 'kind' put: 'reply'; at: 'id' put: 'session'; at: 'ok' put: true; at: 'result' put: result.
 	self receive: reply
 ]
 

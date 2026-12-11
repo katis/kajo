@@ -137,11 +137,28 @@ public enum Headless {
         /// `test` (the forcing test of a request held in the queue). No
         /// option of `kajo` sets them.
         var nativeSwitches = NativeCompileTestSwitches()
+        /// Serving under the JIT (docs/modules/jit-serving.md): the native
+        /// tier's core switches (`nativeDeathKeepsLine` and the rest), for
+        /// the tests of a serving target under the JIT. No option of `kajo`
+        /// sets them.
+        var nativeTierSwitches = NativeTierTestSwitches()
         /// The native tier, compiling in the process, part 2c: the compile
         /// thread (`kajo run|test --jit all|product`); `native` is then its
         /// trampoline unit (a batch of no method compiled before the start)
         /// or a module file bound at start beside it.
         package var jit: NativeJitConfig? = nil
+
+        /// What runs a program with these options (step 3 of
+        /// docs/modules/loop-pin-hot-default.md; since serving under the JIT
+        /// also a serving target's `engine`): `jit-<mode>` under a compile
+        /// thread, `compiled` (`--compile`), `module` (`--native`), else
+        /// `interpreter`.
+        public var engine: String {
+            if let jit { return "jit-\(jit.mode)" }
+            if nativeCode != nil { return "compiled" }
+            if native != nil { return "module" }
+            return "interpreter"
+        }
 
         public init() {}
     }
@@ -358,7 +375,10 @@ public enum Headless {
         vc.nativeBindLate = options.bindLate
         vc.nativePublishIntervalUs = options.bindLateUs
         vc.nativeCodeOwner = options.nativeCode
-        if options.native != nil { vc.nativeCompileSwitches = options.nativeSwitches }
+        if options.native != nil {
+            vc.nativeCompileSwitches = options.nativeSwitches
+            vc.nativeTestSwitches = options.nativeTierSwitches
+        }
         if options.bindLate && options.native == nil { return .failure(.unsupported("--bind-late: needs --native")) }
         if options.jit != nil && (options.native == nil || options.bindLate) {
             return .failure(.unsupported("--jit: needs its trampoline unit, and binds no module late"))

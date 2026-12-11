@@ -29,6 +29,10 @@ import Synchronization
     /// by the host before the image resumes, and by a host that starts
     /// serving; read by any worker.
     let stopsForDebugger: Atomic<Bool>
+    /// Serving under the JIT (docs/modules/jit-serving.md): what runs this
+    /// VM's code, as the host says it (`ShellVM.engine`): read by primitive
+    /// 172 for `session.open`'s answer. The host's fact, never the image's.
+    let engine = Mutex<String>("interpreter")
     /// Tests (the review fixes, item 19): this many of primitives 154's and
     /// 160's allocations fail as a full heap's would.
     let failAllocations = Atomic<Int>(0)

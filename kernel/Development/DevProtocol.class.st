@@ -61,6 +61,12 @@ DevProtocol class >> describe [
 ]
 
 { #category : #describing }
+DevProtocol class >> hostEngine [
+	"What runs this image's code, as the host said it (primitive 172, ShellVM.engine; serving under the JIT, docs/modules/jit-serving.md): interpreter, jit-hot, jit-all, jit-product, compiled or module. The host's fact: no request sets it; interpreter in a release image and with no shell."
+	^ self primHostEngine ifNil: ['interpreter']
+]
+
+{ #category : #describing }
 DevProtocol class >> kindOf: aSelector [
 	"process.retrySend for processRetrySend:: the first keyword, split before its first capital, the capital lowered."
 	| word colon i b |
@@ -115,6 +121,13 @@ DevProtocol class >> emit: aKind with: aJsonObject [
 DevProtocol class >> primEmit: aString [
 	"A line to the host's transport as it is: a reply (with its conn) or an event; a String, or an Array of Strings and ByteArrays the host joins (module 9c: a line longer than one object can be)."
 	<primitive: 161>
+	^ nil
+]
+
+{ #category : #primitives }
+DevProtocol class >> primHostEngine [
+	"The engine the host said runs this VM's code, a String; fails with no shell."
+	<primitive: 172>
 	^ nil
 ]
 

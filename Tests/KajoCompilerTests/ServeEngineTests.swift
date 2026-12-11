@@ -172,3 +172,116 @@ func servedDirectory(_ name: String) throws -> String {
         #expect(!FileManager.default.fileExists(atPath: dir + "/t.sock"))
     }
 }
+
+/// What one round of a served `kajo` gave: it serves on a Unix socket, a
+/// session opens, `work` runs over it, SIGTERM ends it.
+struct ServeRound {
+    var started = false
+    var engineLine = ""
+    var sessionEngine: String? = nil
+    var endLine = ""
+    var status: Int32 = -1
+    var exited = false
+    var out: [String] = []
+    var err: [String] = []
+
+    /// The end line's field `name`.
+    func endField(_ name: String) -> String? {
+        endLine.split(separator: " ").first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) }
+    }
+}
+
+/// A served `kajo run <image> --protocol <socket> <extra>` with `environment`,
+/// one session, `work` over it, then SIGTERM; bounded throughout.
+func serveRound(_ name: String, image: [UInt8], extra: [String] = [], environment: [String: String] = [:],
+                work: (ProtocolClient) throws -> Void = { _ in }) throws -> ServeRound {
+    let dir = try servedDirectory(name)
+    let path = dir + "/image.img"
+    #expect(FileManager.default.createFile(atPath: path, contents: Data(image)))
+    let socket = dir + "/t.sock"
+    let p = try ServedProcess(["run", path, "--protocol", socket] + extra, environment: environment, directory: dir)
+    var r = ServeRound()
+    let startBound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
+    let t0 = Date()
+    let token = p.token(within: startBound)
+    printLargestMargin("serve.engine.tokenLine", .deadline, value: Date().timeIntervalSince(t0), bound: startBound)
+    r.engineLine = p.out.first { $0.hasPrefix("kajo: engine=") } ?? ""
+    if let token {
+        r.started = true
+        let c = try ProtocolClient(path: socket)
+        let info = try c.open(token: token, client: "agent:serve-engine", timeout: compilerTestsUnderThreadSanitizer ? 300 : 60, margin: name)
+        r.sessionEngine = info["engine"]?.string
+        try work(c)
+        c.close()
+        let exitBound: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
+        let t1 = Date()
+        r.exited = p.signal(SIGTERM, within: exitBound)
+        printLargestMargin("serve.engine.exit", .deadline, value: Date().timeIntervalSince(t1), bound: exitBound)
+    } else {
+        r.exited = p.waitExit(startBound)
+    }
+    if r.exited { r.status = p.process.terminationStatus }
+    r.out = p.out
+    r.err = p.err
+    r.endLine = r.out.last { $0.hasPrefix("kajo: end ") } ?? ""
+    print("serve-engine \(name) exited=\(r.exited) status=\(r.status) engine_line=[\(r.engineLine)] session_engine=\(r.sessionEngine ?? "-") end=[\(r.endLine)] err=\(r.err.prefix(3))")
+    return r
+}
+
+/// Work that runs compiled code under `--jit hot`: a send-heavy doit and a
+/// loop, a few times (the default thresholds: 64 ticks, 256 calls).
+func compiledWork(_ c: ProtocolClient) throws {
+    for _ in 0..<4 {
+        _ = try c.request("evaluate", [("source", .string("(1 to: 30) inject: 0 into: [:a :k | a + ((Smalltalk methodListsOf: #(#Object)) first byteSize)]"))],
+                          timeout: compilerTestsUnderThreadSanitizer ? 1800 : 300)
+        _ = try c.request("evaluate", [("source", .string("| s | s := 0. 1 to: 3000000 do: [:i | s := s + (i \\\\ 7)]. s"))],
+                          timeout: compilerTestsUnderThreadSanitizer ? 1800 : 300)
+    }
+}
+
+@Suite(.serialized) struct ServeJitTests {
+    /// Step 1: `--jit hot` serves; the engine is said at start, in
+    /// session.open's answer and at the end with the compile thread's
+    /// counters (read after the close joined it).
+    @Test func aServingKajoUnderTheJitSaysItsEngineAndWhatItCompiled() throws {
+        let r = try serveRound("jit-hot", image: kernelImage, extra: ["--jit", "hot"], work: compiledWork)
+        #expect(r.engineLine == "kajo: engine=jit-hot", "\(r.out)")
+        #expect(r.sessionEngine == "jit-hot")
+        #expect(r.exited && r.status == 0, "\(r.err)")
+        #expect(r.endField("engine") == "jit-hot", "\(r.endLine)")
+        #expect((Int(r.endField("jitLowered") ?? "") ?? 0) > 0, "\(r.endLine)")
+        #expect((Int(r.endField("nativeGroupsPublished") ?? "") ?? 0) > 0, "\(r.endLine)")
+        #expect((Int(r.endField("jitEntered") ?? "") ?? 0) > 0, "\(r.endLine)")
+        #expect(r.endField("jitStopped") == "-", "\(r.endLine)")
+        // The engine line comes before the address line.
+        let e = r.out.firstIndex { $0.hasPrefix("kajo: engine=") }, a = r.out.firstIndex { $0.hasPrefix("kajo: development protocol on") }
+        #expect(e != nil && a != nil && e! < a!, "\(r.out)")
+    }
+
+    /// `--jit off` names the interpreter: no compile thread, and the lines
+    /// say so.
+    @Test func jitOffServesInterpreted() throws {
+        let r = try serveRound("jit-off", image: kernelImage, extra: ["--jit", "off"]) { c in
+            let v = try c.request("evaluate", [("source", .string("3 + 4"))])
+            #expect(v["value"] == .string("7"))
+        }
+        #expect(r.engineLine == "kajo: engine=interpreter", "\(r.out)")
+        #expect(r.sessionEngine == "interpreter")
+        #expect(r.endLine == "kajo: end engine=interpreter", "\(r.out)")
+        #expect(r.exited && r.status == 0)
+    }
+
+    /// An explicit `--jit hot` that cannot start stops `kajo` with its line,
+    /// as `kajo run` without `--protocol` does; `--compile` beside
+    /// `--protocol` stays refused.
+    @Test func anExplicitJitThatCannotStartStopsAndCompileStaysRefused() throws {
+        var r = try serveRound("jit-no-lowering", image: kernelImage, extra: ["--jit", "hot"],
+                               environment: ["KAJO_LOWER_LIB": "/nonexistent/libkajo_lower.dylib"])
+        #expect(!r.started && r.exited && r.status == 1, "\(r.err)")
+        #expect(r.err.contains { $0.hasPrefix("kajo: --jit: KAJO_LOWER_LIB names /nonexistent") }, "\(r.err)")
+        r = try serveRound("compile-serving", image: kernelImage, extra: ["--compile", "all"])
+        #expect(!r.started && r.exited && r.status == 2, "\(r.err)")
+        #expect(r.err.contains { $0.contains("--compile does not serve yet") }, "\(r.err)")
+    }
+}
+

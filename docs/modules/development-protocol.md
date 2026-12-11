@@ -226,6 +226,16 @@ standing stops for a client that connects later. The hosts:
 | an app's development build, from before its `open` | stops |
 | the shells' `mode=dev`, `devsession`, `serve`, `debugstop=1`, `debugstop=noclient`, and any shell once it serves | stops |
 
+**Since serving under the JIT** (`docs/modules/jit-serving.md`)
+`session.open`'s answer also carries `engine`: what runs the target's code
+as its host says it (`interpreter`, `jit-hot`, `jit-all`, `jit-product`,
+`compiled`, `module`), read by the kernel through primitive 172
+(`DevProtocol hostEngine`, `ShellVM.engine`); `interpreter` in a release
+image and from a host that set nothing. It is the host's fact: no request
+sets it. A serving `kajo` prints `kajo: engine=<e>` before its address
+line and `kajo: end engine=<e> ...` last, and on macOS serves under the hot
+JIT unless told otherwise (`--jit off`).
+
 The stopped Process runs every command itself, on its own stack: the
 request's Process queues `{selector. arguments. replyTo}` in the DebugStop
 and signals it, and the stopped Process wakes, runs the command, answers

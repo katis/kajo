@@ -101,7 +101,7 @@ TargetPickerModel >> connect: aName [
 	c := connectAction value: aName value: (t at: 2).
 	c isNil ifTrue: [^ self status: 'no transport: this image runs without a shell'].
 	self status: aName , ': connecting'.
-	c on: 'connection.open' do: [:i | self status: aName , ': connected (' , ((i at: 'requests') ifNil: [0]) printString , ' requests)'. self changed: #targets].
+	c on: 'connection.open' do: [:i | self status: aName , ': connected (' , ((i at: 'requests') ifNil: [0]) printString , ' requests' , ((i at: 'engine') ifNil: [''] ifNotNil: [:e | ', ' , e]) , ')'. self changed: #targets].
 	c on: 'connection.refused' do: [:e | self status: aName , ': refused: ' , e displayString. self changed: #targets].
 	c on: 'connection.lost' do: [:e | self status: aName , ': ' , e displayString. self changed: #targets].
 	c on: 'connection.reconnecting' do: [:ms | self status: aName , ': reconnecting in ' , (ms // 1000) printString , ' s (' , c lostReason displayString , ')'. self changed: #targets].

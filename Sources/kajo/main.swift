@@ -55,7 +55,12 @@ the Transcript and every stopped Process on stderr. Release images refuse.
 --protocol tcp[:port] (module 9d) serves on TCP instead, on every
 interface, advertised with Bonjour as _kajo-dev._tcp (--name, or this
 Mac's name), and prints the port and the addresses with the token. --release marks it a release
-image: Smalltalk cannot make, install or remove methods in it.
+image: Smalltalk cannot make, install or remove methods in it. Since
+serving under the JIT, --jit hot|all|product serves under the compile
+thread (not with --compile or --snapshot-at), a line `kajo: engine=<e>`
+comes before the address line, session.open's answer carries the engine,
+and the last line on stdout is `kajo: end engine=<e>` with the compile
+thread's counters.
 
 new (module 11a, 11b): writes a Kajo app project into <dir> (default
 ./<Name>, which must be empty or absent): an xcodegen spec with
@@ -242,11 +247,14 @@ case "run":
             fail("kajo: --snapshot-at does not serve: a serving kajo saves only through Smalltalk snapshot: (--snapshot-at and --snapshot-to are kajo run's without --protocol)", 2)
         }
         if compile.mode != nil { compileBeforeStart(compile, files: [], image: nil, serving: true, options: &options) }
-        if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: nil, serving: true, options: &options) }
         guard paths.count == 1, let data = FileManager.default.contents(atPath: paths[0]), Headless.isImage([UInt8](data)) else {
             fail("--protocol serves an image")
         }
-        serveTarget(image: [UInt8](data), options: options, socket: socket, name: serviceName)
+        // Serving under the JIT, step 1 (docs/modules/jit-serving.md): the
+        // image is read first, then the JIT's set-up, as for kajo run.
+        let bytes = [UInt8](data)
+        if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: bytes, options: &options) }
+        serveTarget(image: bytes, options: options, socket: socket, name: serviceName)
     }
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
@@ -472,7 +480,7 @@ func runAOT(_ args: [String]) {
 }
 
 /// `kajo run <image> --protocol <socket>`: serve until SIGINT or SIGTERM.
-func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name: String?) -> Never {
+func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name: String?, fallback: String? = nil) -> Never {
     let target: DevTarget
     var listen = DevTarget.Listen.unix(socket)
     if socket == "tcp" || socket.hasPrefix("tcp:") {
@@ -493,6 +501,10 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // killed a target that had not reached these lines yet.
     signal(SIGINT, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
+    // Serving under the JIT, step 1: the engine, a line of its own before
+    // the address line (every reader of this output takes the address and
+    // token lines by their prefix).
+    print("kajo: engine=\(target.vm.engine)" + (fallback.map { " fallback=\($0)" } ?? ""))
     let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
         let s = DispatchSource.makeSignalSource(signal: sig, queue: .global())
         s.setEventHandler { target.stop() }
@@ -523,11 +535,28 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // A shell-close answer: a line only when signals were left undelivered
     // (a request or an event that came after the last drain); Delays still
     // pending are a sleeping Process's normal state and say nothing.
+    let engine = target.vm.engine
     let closed = target.close()
     if closed.undeliveredSignals > 0 {
         FileHandle.standardError.write("kajo: closed with \(closed.undeliveredSignals) signals undelivered (\(closed))\n".data(using: .utf8)!)
     }
+    // Serving under the JIT, step 1: the end line, the engine and, under a
+    // compile thread, its counters, read after the close joined it.
+    print(serveEndLine(engine: engine, closed))
+    unsafe fflush(stdout)
+    jitStoppedLine(closed.nativeField("jitStopped"))
     exit(0)
+}
+
+/// A serving `kajo`'s last line (docs/modules/jit-serving.md, step 1): the
+/// engine and, under a compile thread, what it did: methods lowered, groups
+/// published, entries into compiled code at a send and at a block, the
+/// code's bytes, the thread's CPU, and why compiling stopped (`-`: it did
+/// not). With a module or code compiled before the start, its native sends.
+func serveEndLine(engine: String, _ closed: ShellCloseReport) -> String {
+    let jitNames = ["jitLowered", "nativeGroupsPublished", "jitEntered", "jitBlockEntered", "jitCodeBytes", "jitCpuMs", "jitStopped"]
+    let names = engine.hasPrefix("jit-") ? jitNames : closed.nativeFields.isEmpty ? [] : ["nativeBound", "nativeSends"]
+    return (["kajo: end engine=\(engine)"] + names.map { "\($0)=\(closed.nativeField($0) ?? "-")" }).joined(separator: " ")
 }
 
 /// `x` with one decimal, as `%.1f` wrote it (String(format:) takes C

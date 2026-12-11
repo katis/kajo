@@ -124,7 +124,10 @@ let package = Package(
         ),
         .testTarget(
             name: "KajoCompilerTests",
-            dependencies: ["KajoVM", "KajoCompiler", "KajoShellCore", "KajoDev", "KajoApp", "KajoAppDevelopment", "KajoGenerator"],
+            // Serving under the JIT (docs/modules/jit-serving.md): KajoAOT
+            // for the JIT's set-up of a target under test; no app target
+            // links it.
+            dependencies: ["KajoVM", "KajoCompiler", "KajoShellCore", "KajoDev", "KajoApp", "KajoAppDevelopment", "KajoGenerator", "KajoAOT"],
             exclude: ["Fixtures"]
         ),
     ]
