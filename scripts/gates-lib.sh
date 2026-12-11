@@ -135,7 +135,10 @@ gl_spec() {
     # in the debug kajo the tier already built, after the lowering's library
     # (the one place cargo is called); each summary must name the hot JIT,
     # so a default that fell back fails the gate.
-    jit-default)     spec_cmd="scripts/lower-build.sh && swift run kajo build-image -o $o/dev-default.img --with tools --with types && swift run kajo test --no-verify && swift run kajo test $o/dev-default.img --no-verify"
+    # Serving under the JIT, step 2 (docs/modules/jit-serving.md): and a
+    # serving kajo on that image with no engine named, which must serve
+    # under the hot JIT (scripts/serve-default.sh).
+    jit-default)     spec_cmd="scripts/lower-build.sh && swift run kajo build-image -o $o/dev-default.img --with tools --with types && swift run kajo test --no-verify && swift run kajo test $o/dev-default.img --no-verify && scripts/serve-default.sh $o/dev-default.img"
                      spec_check=jitdefault ;;
     compiler-tests)  spec_cmd="swift test --filter KajoCompilerTests" ;;
     mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests; cat $o/mac-tests-rows.txt"
@@ -238,12 +241,15 @@ gl_weekly_previous_dir() {
   return 0
 }
 
-# jit-default: both runs' summaries name the hot JIT and no fallback.
+# jit-default: both runs' summaries name the hot JIT and no fallback, and
+# (serving under the JIT, step 2) the serving kajo's check passed.
 gl_check_jitdefault() {
   local n=$(grep -cE '^kajo test: engine=jit-hot verify=' $1)
   local fb=$(grep -c 'the default engine is the hot JIT, and' $1)
-  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb" >> $1
-  [[ $n == 2 && $fb == 0 ]]
+  local fs=$(grep -c 'the default engine of a serving kajo is the hot JIT, and' $1)
+  local sv=$(grep -c '^serve-default ok ' $1)
+  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb, serving default ok $sv of 1, its fallbacks $fs" >> $1
+  [[ $n == 2 && $fb == 0 && $sv == 1 && $fs == 0 ]]
 }
 
 gl_check_mactests() {

@@ -167,7 +167,11 @@ struct JitDefault {
 /// `kajo test`'s default: `--jit hot` when it can be had, else the
 /// interpreter and, for a reason other than a release image or another
 /// system, the line that says why. Nothing when an engine option was given.
-func jitByDefault(_ jit: JitRequest, compile: CompileRequest, image bytes: [UInt8], options: inout Headless.Options) -> JitDefault {
+/// Since serving under the JIT (docs/modules/jit-serving.md, step 2) a
+/// serving `kajo run` takes the same default (`serving`), with its own
+/// sentence: a default never stops a target that would have served.
+func jitByDefault(_ jit: JitRequest, compile: CompileRequest, image bytes: [UInt8], serving: Bool = false,
+                  options: inout Headless.Options) -> JitDefault {
     guard jit.mode == nil, !jit.off, compile.mode == nil, options.native == nil, options.nativeUnits.isEmpty, !options.bindLate else {
         return JitDefault()
     }
@@ -178,7 +182,10 @@ func jitByDefault(_ jit: JitRequest, compile: CompileRequest, image bytes: [UInt
     hot.take("hot")
     if let why = jitBeforeStart(hot, compile: compile, files: [], image: bytes, byDefault: true, options: &options) {
         d.fallback = why.word
-        FileHandle.standardError.write("kajo test: the default engine is the hot JIT, and \(why.line); the tests run interpreted (--jit off names the interpreter)\n".data(using: .utf8)!)
+        let line = serving
+            ? "kajo run: the default engine of a serving kajo is the hot JIT, and \(why.line); it serves interpreted (--jit off names the interpreter)"
+            : "kajo test: the default engine is the hot JIT, and \(why.line); the tests run interpreted (--jit off names the interpreter)"
+        FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
     }
     #endif
     return d

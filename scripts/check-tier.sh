@@ -113,6 +113,9 @@ script_owes() {
     # Mac matrix runs all but the device's own lines of them.
     scripts/(mac-shell.sh|shell-matrix.sh|shell-report.py)) print matrix-mac ;;
     scripts/(device-rows.sh|device.sh)) print matrix-iphone ;;
+    # Serving under the JIT, step 2: the serving default's check, run by
+    # jit-default (every tier that runs the kernel's tests has it).
+    scripts/serve-default.sh) print jit-default ;;
     # Run by a gate every Swift and core tier has (apps, new-check, the
     # test gates, linux).
     scripts/(apps-check.sh|new-check.sh|dist.sh|dist-frameworks.yml|test-bundles.sh|linux.sh|linux-inside.sh)) print none ;;

@@ -285,3 +285,53 @@ func compiledWork(_ c: ProtocolClient) throws {
     }
 }
 
+/// Step 2 (docs/modules/jit-serving.md): a serving `kajo` with no engine
+/// named runs the hot JIT on macOS, and when it cannot compile it serves
+/// interpreted with one line that says why; a default never stops a target
+/// that would have served.
+@Suite(.serialized) struct ServeDefaultTests {
+    /// The default: the hot JIT, no line about a fallback.
+    @Test func aServingKajoRunsTheHotJitByDefault() throws {
+        let r = try serveRound("default", image: kernelImage, work: compiledWork)
+        #if os(macOS)
+        #expect(r.engineLine == "kajo: engine=jit-hot", "\(r.out)")
+        #expect(r.sessionEngine == "jit-hot")
+        #expect(r.endField("engine") == "jit-hot" && (Int(r.endField("jitLowered") ?? "") ?? 0) > 0, "\(r.endLine)")
+        #expect(!r.err.contains { $0.contains("the default engine of a serving kajo") }, "\(r.err)")
+        #endif
+        #expect(r.exited && r.status == 0)
+    }
+
+    /// Each way the default cannot compile: it serves interpreted, the
+    /// start line names the fallback, one line on stderr says why, and the
+    /// target answers.
+    @Test(arguments: [("no-lowering", ["KAJO_LOWER_LIB": "/nonexistent/libkajo_lower.dylib"]),
+                      ("refused", ["KAJO_COMPILE_REFUSE": "1"]),
+                      ("interface", ["KAJO_JIT_DEFAULT_SEAM": "interface"]),
+                      ("full", ["KAJO_JIT_DEFAULT_SEAM": "full"]),
+                      ("setting", ["KAJO_JIT_TICKS": "0"])])
+    func theDefaultFallsBackAndServes(_ word: String, _ environment: [String: String]) throws {
+        let r = try serveRound("fallback-\(word)", image: kernelImage, environment: environment) { c in
+            let v = try c.request("evaluate", [("source", .string("3 + 4"))])
+            #expect(v["value"] == .string("7"))
+        }
+        #if os(macOS)
+        #expect(r.engineLine == "kajo: engine=interpreter fallback=\(word)", "\(r.out)")
+        #expect(r.err.filter { $0.hasPrefix("kajo run: the default engine of a serving kajo is the hot JIT, and ") && $0.hasSuffix("; it serves interpreted (--jit off names the interpreter)") }.count == 1, "\(r.err)")
+        #endif
+        #expect(r.sessionEngine == "interpreter")
+        #expect(r.endLine == "kajo: end engine=interpreter", "\(r.out)")
+        #expect(r.exited && r.status == 0, "\(r.err)")
+    }
+
+    /// A release image is refused by the target as before, with no line
+    /// about engines.
+    @Test func aReleaseImageIsRefusedWithNoLineAboutEngines() throws {
+        guard case .success(let sealed) = Headless.seal(image: kernelImage) else { Issue.record("seal"); return }
+        let r = try serveRound("release", image: sealed)
+        #expect(!r.started && r.exited && r.status == 1, "\(r.err)")
+        #expect(r.err.contains { $0.contains("a release image serves no development protocol") }, "\(r.err)")
+        #expect(!r.err.contains { $0.contains("default engine") || $0.contains("--jit") }, "\(r.err)")
+        #expect(!r.out.contains { $0.hasPrefix("kajo: engine=") }, "\(r.out)")
+    }
+}

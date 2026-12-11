@@ -147,6 +147,12 @@ check_gates "$sw matrix-iphone" scripts/device.sh
 check_gates "$sw arc-check golden ab" scripts/ab.sh scripts/golden.sh scripts/check-hot-path-arc.sh
 check_gates "$sw fuzz arc-check" Sources/KajoDev/Client.swift scripts/check-hot-path-arc.sh
 check_gates "$sw" scripts/new-check.sh
+# Serving under the JIT, step 2: the serving default's check owes
+# jit-default, which the Swift tier has; the gate runs it and its check
+# reads its line.
+check_gates "$sw" scripts/serve-default.sh
+n=$((n + 1)); [[ $(print kernel/Object.class.st | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  jit-default: ') == *"scripts/serve-default.sh "* ]] \
+  || { print "FAIL: jit-default does not run scripts/serve-default.sh"; fail=1 }
 check_gates "$sw" scripts/release.sh
 # Before the answer a change to the speed-path check's script ran a tier
 # without the speed-path check; the dry run names the gate's command.

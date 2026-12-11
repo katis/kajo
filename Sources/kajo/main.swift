@@ -60,7 +60,11 @@ serving under the JIT, --jit hot|all|product serves under the compile
 thread (not with --compile or --snapshot-at), a line `kajo: engine=<e>`
 comes before the address line, session.open's answer carries the engine,
 and the last line on stdout is `kajo: end engine=<e>` with the compile
-thread's counters.
+thread's counters. On macOS, with none of --jit, --compile, --native and
+--bind-late, a serving kajo runs as --jit hot when the lowering is found;
+when it cannot compile it serves interpreted, one line on stderr says why
+and the engine line says fallback=<word>. --jit off names the
+interpreter; on Linux the default is the interpreter.
 
 new (module 11a, 11b): writes a Kajo app project into <dir> (default
 ./<Name>, which must be empty or absent): an xcodegen spec with
@@ -254,7 +258,11 @@ case "run":
         // image is read first, then the JIT's set-up, as for kajo run.
         let bytes = [UInt8](data)
         if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: bytes, options: &options) }
-        serveTarget(image: bytes, options: options, socket: socket, name: serviceName)
+        // Step 2: with no engine named, the hot JIT on macOS when it can be
+        // had, else the interpreter and a line that says why (a release
+        // image is the target's own refusal, with no line about engines).
+        let byDefault = jitByDefault(jit, compile: compile, image: bytes, serving: true, options: &options)
+        serveTarget(image: bytes, options: options, socket: socket, name: serviceName, fallback: byDefault.fallback)
     }
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
