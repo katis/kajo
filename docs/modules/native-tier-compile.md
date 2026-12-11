@@ -3829,6 +3829,52 @@ cost bounded at a day.
 it). Toolchain: swift.org 6.4.2 (swiftly) first on PATH; the lowering's
 library as built (`lower/` unchanged).
 
+### Part 3b: what is not met, said first
+
+- **The interpreted cost of part 3a is explained and not removed.** It is
+  where `interpret` lies (step 0a, below): at 32 mod 64 the six rows read 1
+  to 3.3 percent slower in cycles at equal instructions, at 0 mod 64 they
+  read inside the start's spread. Nothing pins the place; the proposal (an
+  alignment flag, an order file, a check in `just arc-check`) is the
+  owner's to take. This part's own code moved `interpret` back to 0 mod 64
+  in the aligned build (`0x3ad80` against the start's `0x3ad60`; no
+  instruction of it changed), so the tier's A/B, bcbcac2 against the
+  head, reads the head faster on the interpreted rows for that reason and
+  not for its code (below, "The tier").
+- **Entering blocks bought about 1 percent on the two test rows and nothing
+  on the kernels** (`measure/run2/`): every interpreted activation of a
+  bound block is now entered (603 000 on the kernel's tests, none left
+  interpreted), but each entered block returns to an interpreted caller
+  and leaves native code again (crossings out 6.51 against 5.88 million).
+  The kernels reach their blocks from native code and enter at most eight.
+- **The check costs `closures` 1.1 percent in cycles interpreted** (form A
+  at 1.0095 of the instructions, against its placement twin; `st-closures`
+  0.998, the other rows within 0.002; `step1/forms-read.txt`): two loads
+  and a branch after each interpreted closure activation, and
+  `specialSend`'s frame grows from 208 to 272 bytes (spills 7 to 10). The
+  out-of-line form C costs more (4.2 and 2.1 percent).
+- **The random programs enter no block** in any configuration (0 in twenty
+  release runs of both hot suites): a block there is reached from its
+  home's native code. No assertion is made on them; the forcing tests hold
+  the entry.
+- **Step 0b's rate after is an arithmetic bound from twenty runs**, not a
+  thousand runs: the configuration that failed is excepted, and the others
+  took their ten seeds in every run. The forcing test that replaces the
+  assertion read 437 of 600 s under the sanitizer beside twelve loops at
+  2000 iterations (d1c66e2 sized it to 200 there, 24 s), and then failed
+  the first tier's `swift-test-load`: in the loaded debug suite 2000
+  iterations, each poll a stop, did not end in 120 s (`check/`, stopped
+  there by the agent). The final code commit f1bc09d runs 200 in every
+  build with a 600 s wait (2.8 s alone beside twelve loops,
+  `runs/stopEveryPoll-debug-loaded.txt`), and the tier ran again into
+  `check-2/`.
+- **Step 0c's quiet case is not forced**: the forced slow run shows the old
+  deadline failing a kernel that still progressed and the new wait passing
+  it; a kernel that stops making progress was not built.
+- **No row was measured on a quiet machine**: `lghub_updater` at 9 to 26
+  percent, `trustd` 5 to 16, and once `mediaanalysisd` at 114 percent at the
+  end of a measurement (`measure/run1/beside.txt`).
+
 ### Part 3b, step 0a: the interpreted cost is where `interpret` lies
 
 Under a rule written before any number (`rule/hunt-rule.txt`, 12:15:57,
@@ -4087,3 +4133,154 @@ instruction. The three that differ are the brief's, each with the block
 entry's check: `specialSend` (with `specialFastPath` inlined),
 `specialFastPath` (its standalone copy) and `activationPrimitive`.
 `stackOverflow` is the start's (above).
+
+### Part 3b: options, switches, counters, seams
+
+- Counters (`NativeJitWorkerCounters`, summed; on the run line and the
+  native event under `--jit`): `jitBlockEntered`, `jitBlockInterpreted`.
+  Quoted: `kajo run st-closures.img --jit hot` and the kernel's tests
+  (`measure/run2/read.md`: `jitBlockEntered=602951 jitBlockInterpreted=0`
+  on the kernel's tests).
+- The hook kind `jitBlockEntryHookKind` (7), the tests' seam between a
+  block's activation and the entry's checks.
+- `blockEntry` and `enterBoundBlock` (`Native/NativeHot.swift`); `enterDecide`
+  takes `block:`.
+- No new option, test switch or environment variable of the product. The
+  tests gain `KAJO_RELOC_PERTURB_SLEEP_US` (a run by hand of the relocation
+  kernels, step 0c), `hotRuntime(blocksOf:)` with `isBlockName`,
+  `Runtime.blockMethods(of:)` and `EntryHookBox(kind:)`.
+- Margins: `relocation.runKernel.<relocate>.<young>.quiet` (kind quiet,
+  new) beside `relocation.runKernel.<relocate>.<young>` (now the whole wait
+  against the ceiling); `hot.entryStopEveryPoll.end`, `blockEntry.*.end`,
+  `blockEntry.unbound.inside`, `blockEntry.flush.*`.
+
+### Part 3b: deviations
+
+- `stackOverflow` is unchanged where the brief expected it to change (its
+  retry returns through `activateClosure`'s callers, which check).
+- The forms were read against a placement twin (Hpad2) and not against the
+  start, because the new builds moved `interpret` (step 0a's finding).
+- Step 0a stopped at clause 2 of its rule (placement); part 3a's commits
+  were not measured one by one, by the rule.
+- The disassembly diff's controls were compared with `disasm-cmp.sh`, a
+  copy of the diff over the measured builds' own objects (no rebuild), and
+  for Halign with nops and local labels removed (`disasm-cmp-nonop.sh`).
+- The 0c change covers the three tests that share `runKernel`, not only
+  `theRelocatorNeverParksWhileRelocating`: the wait is the helper's.
+- The measurement's tests rows ran at 1 worker only, the kernel rows at 1
+  and 8.
+
+### Part 3b: open questions (none blocks inlining)
+
+1. Pin `interpret`'s place? Recommended: yes, as a small core module:
+   `-align-all-functions=6` for `KajoVM` in release plus a `just
+   arc-check` line that fails when `interpret` is not at 0 mod 64, both
+   measured in the aligned A/B; an order file only if the flag does not
+   hold the rows.
+2. Keep the block entry though it bought about 1 percent? Recommended:
+   yes; it is the half of the entry part 3a left, it costs `closures` 1
+   percent interpreted, and inlining (next) removes the crossings that eat
+   its gain where a block's caller is interpreted.
+
+### Part 3b: what the next part (inlining, ADR 0016) should know
+
+- An entered block or method returns to an interpreted caller through a
+  crossing (`toInterpreterUnbound`, then `toNativeAtReturn` when the caller
+  is bound later); on the kernel's tests these are 6.5 and 1.9 million a
+  run under `--jit hot`. Inlining a leaf into a compiled caller removes a
+  call and its crossing only where the caller is compiled; the interpreted
+  callers stay as they are.
+- `specialSend` already saves every callee-saved register and spills 7 to
+  10 words; a new check in it costs a register (`closures` 1 percent).
+  Keep the inliner's decisions out of the interpreter's out-of-line paths.
+- The send's own lookup as the check: native code's cache (`W_CACHE`, a
+  cache of its own under `--jit` with the entry on) holds bound methods;
+  the interpreter's never does. An inlined callee's guard can read the
+  same cache line the send reads today.
+- Where code lies moves interpreted rows by up to 3 percent; any A/B of the
+  next part reads `interpret`'s address mod 64 on both sides first.
+
+### Part 3b: the tier
+
+The first run, on d1c66e2 (`check/`, kept as it stopped): `swift-test-load`
+failed on this part's own forcing test
+(`HotTests.anInterpretedSendEntersWithAStopAtEveryPoll`, 2000 iterations
+with a stop at every poll did not end in 120 s in the loaded debug suite);
+the agent stopped the tier during `tsan-load`, sized the test (f1bc09d)
+and ran the tier again.
+
+The second, on f1bc09d (the final code commit, a test file),
+`KAJO_CHECK_OUT=.../part3b/check-2 just check`: core, **`failed=1`** in
+9846 s (`check-2/gates.log`), every gate rc 0 with `leftover=0` but
+`tsan-load` (below). Times against part 3a's second tier
+(`part3a/check-2/gates.log`): clean-build 20 s (20), swift-test-load 632
+(668), tsan-load 3372 (3179), ios-check 21 (22), arc-check 7 (65; its build
+was warm), seeded 116 (231; warm), golden 77 (80), native-golden 179 (179),
+native-kernel-test 97 (96), native-cc 138 (139), test-release 147 (216),
+model-check 56 (56), soak 337 (285), fuzz 669 (668; 2.09, 3.05, 0.78 and
+1.88 million runs, each build ok), apps 149 (151), kernel-test 132 (132),
+linux 1242 (1293), new-check 308 (307), ab 345 (344), matrix-mac 865 (869),
+matrix-iphone 936 (939). No gate script changed, so the four weekly gates
+part 3a owed are not in this tier (`native-late`, `native-memory`,
+`native-jit` ran by hand, below). The VM shard has 651 tests (16 new:
+`BlockEntryTests` and the forcing test of step 0b); the compiler shard 185,
+the tools phase 39.
+
+- **`tsan-load` failed on a tools test this part does not touch**:
+  `ToolsTests.aClassDefinedIntoATagFromTheBrowserMovesWithItsTag`,
+  `tagProbeRemoved` never held (quiet 60.05 of 60 s): the class removal was
+  refused once, "the Process 203 holds ToolsTagProbe on its stack
+  (DevSession>>[]): try again when it has let go", and the test does not
+  ask again (`check-2/bundles/tsan-load.tools.txt`). No `--jit` runs there.
+  Counted under a rule written first (`thin-tools/rule.txt`): the test
+  alone under the sanitizer beside twelve loops, bcbcac2 and the head
+  interleaved, three runs each (`thin-tools/summary.txt`): 0 of 3 failed
+  on either, `tagProbeRemoved.quiet` 2.6 to 2.8 s on the start and 2.2 to
+  3.0 on the head, no refusal. By the rule "not the part's"; the tier was
+  not run again. Read in the test: `removeTagProbe` asks once, and a
+  removal refused because another Process (a `DevSession` block, a
+  request's Process that still holds the class) is not asked again, so
+  the wait can only run out; which request held it is not established.
+  The counted layout is not the gate's (the tools phase beside its load).
+- **The A/B** (bcbcac2 against f1bc09d, `check-2/ab/table.md`) reads the
+  head faster on the interpreted rows at 1 worker: `sends` 0.970 in cycles,
+  `st-sends` 0.967, `storeheavy` 0.982, `arith` 0.989, `ivars` 0.991,
+  `st-closures` 0.990 (instructions 1.010: the block entry's check), at
+  equal instructions elsewhere. That is step 0a's placement, not this
+  part's code: the base's `interpret` is at `0x3ad60` (32 mod 64), the
+  head's at `0x3ad80` (0 mod 64), and the step's control arm read the
+  same rows at 1.000 with `interpret` moved alone (Hpad). The start
+  against itself (`ab-control/table.md`, a `git clone --local` at bcbcac2
+  running its own `scripts/ab.sh bcbcac2`) reads 0.998 to 1.009 at 1
+  worker and 0.969 to 1.018 in cycles at 8.
+- **Margins** (`check-2/margins.md`): PAST
+  `tools...tagProbeRemoved.quiet` (the failure above); THIN
+  `protocol.evaluate.aSessionsProjectRebuildsTheImageItEdited` 290 of 300 s
+  in the sanitizer gate (262 and 251 before; not this part's). The
+  relocation margin `relocation.runKernel.true.stw` now reads against its
+  ceiling (step 0c); its quiet stretch is `.quiet`.
+- **`just arc-check`**: `names: 162 of 162 found`, `interpret` 1403
+  instructions, one jump table (`check-2/arc-check.txt`).
+
+### Part 3b: the checks by hand
+
+On 9753373 (b29d05d's code; the later code commits d1c66e2 and f1bc09d
+change `HotTests.swift` only), `gates/run1/summary.txt`, 13:47 to 14:06:
+`just arc-check` rc 0; `scripts/seeded.sh` rc 0 (234 s); native-golden,
+native-kernel-test, native-cc rc 0 (230, 96, 138 s; the fixture of native
+sends unchanged); `NATIVE_CONFIGS=lowered ... late` rc 0 (102 s); `memory`
+golden and kernel-test rc 0 (70, 30 s); `jit` golden and kernel-test rc 0
+(70, 67 s: the twelve kernels under `--jit all` and `hot` at 1 and 8
+workers and the kernel's and the tools' tests); `just ios-check` rc 0.
+`just model-check` was not run by hand: the model did not change (the tier
+ran it, rc 0). Linux `build golden kernel-test stop vm-tests` on d1c66e2
+(`gates/linux/run.txt`): rc 0, `vm-tests tests=661`, `golden kernels=22
+lowered=10 memory=10`, `stop cases=4/4`. The new and changed suites under
+ThreadSanitizer beside twelve loops (`runs/tsan-new/summary.txt`, on
+9753373's tests): rc 0, 37 tests, 0 reports, 12 of 12 loops alive, 518 s;
+the largest margin `hot.entryStopEveryPoll.end` 437 of 600 s, which d1c66e2
+and f1bc09d sized (24 s under the sanitizer alone,
+`runs/tsan-new/test-stopEveryPoll-2.txt`; 2.8 s in debug beside twelve
+loops, `runs/stopEveryPoll-debug-loaded.txt`). The disassembly diff again
+on d1c66e2 (`runs/disasm-2/list.txt`, 14:35): 411 compared, 408 the same,
+the three of step 1.
