@@ -3886,3 +3886,29 @@ every row of every arm. The start's own spread E is 0.0047.
   arc-check` that fails when `interpret` is not at 0 mod 64, so the next
   change that moves it is seen at the change. Nothing is tuned here: the
   product's `interpret` stays where part 3a left it.
+
+### Part 3b, step 0b: the hot random suites under `stopEveryPoll`
+
+Counted first under a rule written before the count (`rule/thin-0b-rule.txt`):
+the two hot suites alone in a release build of bcbcac2
+(`build/tests-start`), twenty runs, 14 s each (`runs/0b-before/`, the
+reading `runs/0b-before/read.txt`). No run failed. The seeds each run took
+for its first entry at a send:
+
+- hot: 26, 26, 26, 28, 30, 30, 30, 48, 49, 55, 61, 70, 86, 86, 95, 95,
+  110, 126, 192, 207 (p = 0.0154 a seed; e^(-300p) = 0.0098 a run);
+- hot-replacing: 15, 15, 26, 26, 26, 30, 30, 41, 44, 60, 86, 86, 86, 86,
+  86, 86, 95, 125, 136, 194 (p = 0.0167; 0.0067 a run);
+- every other configuration took its ten seeds in every run.
+
+So a run failed about once in 60 (1.6e-2 by the rule's arithmetic, if seeds
+are independent tries; the seeds repeat the same few values, so they are
+not quite). Built as the brief recommends: `stopEveryPoll` is excepted from
+the entries assertion and from the seed ceiling, as `preemptEveryPoll` is,
+with its reason in the test, and
+`HotTests.anInterpretedSendEntersWithAStopAtEveryPoll` forces the entry
+there (an interpreted caller, a callee bound at start, a stop at every
+poll: `entered=2000` of 2000 sends, `stops=4035`, `runs/block-tests-2.txt`).
+After: twenty runs of the two suites on the working tree's release build,
+none failed, and by the same arithmetic the remaining configurations sum
+to 2.3e-24 a run (`runs/0b-after/read.txt`), under the target of 1e-3.

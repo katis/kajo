@@ -1049,7 +1049,9 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     let edge = seeds == nil && (config == .exhaustedReserve || config == .exhaustedReserveOffload)
     // Part 3a: the hot runs take seeds past their count while no entry at
     // a send was counted over the configuration (`hotEntrySeedBound`).
-    let hotEdge = hotEntries != nil && config != .preemptEveryPoll
+    // Part 3b, step 0b: not under `stopEveryPoll`, whose entries are no
+    // longer asserted (below; a forcing test in HotTests holds them).
+    let hotEdge = hotEntries != nil && config != .preemptEveryPoll && config != .stopEveryPoll
     let bound = edge ? randomSeedBound(config, count: n) : hotEdge ? hotEntrySeedBound(count: n) : n
     var ran = 0
     while ran < n || (ran < bound && (hotEdge ? hotEntries!.peek(config).entered == 0 : scavenges.peek(config) == 0)) {
@@ -1327,9 +1329,14 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJit(_ config: RandomConfig) thr
     // Under `preemptEveryPoll` a Process is resumed at every second budget
     // check, and the driver enters its bound frames at the resume
     // (`nativeEntries` 9802 over ten seeds, `entryMisses` 0 in part 3a's
-    // runs): no interpreted send reached a bound method there.
-    #expect(t.published > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0 && (h.entered > 0 || config == .preemptEveryPoll),
-            "hot: \(h)")
+    // runs): no interpreted send reached a bound method there. Part 3b,
+    // step 0b: nor is it asserted under `stopEveryPoll`, for the same
+    // reason (a Process resumed after each stop is entered at the resume and
+    // its callers are compiled at a tick of one, so an interpreted send to a
+    // bound method is rare: 73 to 285 seeds for one in part 3a's soak runs);
+    // `HotTests.anInterpretedSendEntersWithAStopAtEveryPoll` forces it.
+    #expect(t.published > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0
+            && (h.entered > 0 || config == .preemptEveryPoll || config == .stopEveryPoll), "hot: \(h)")
 }
 
 /// Part 3a: the same with the method-replacing step beside the hot compile
@@ -1356,7 +1363,7 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitReplacingMethods(_ config: R
     let h = randomHotReplacingCounts.take(config)
     print("random programs \(config) hot-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) entered=\(h.entered) flushes=\(h.flushes)")
     #expect(t.published > 0 && r[0] > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0
-            && (h.entered > 0 || config == .preemptEveryPoll), "hot-replacing: \(h)")
+            && (h.entered > 0 || config == .preemptEveryPoll || config == .stopEveryPoll), "hot-replacing: \(h)")
 }
 let randomHot = LateTally()
 let randomHotNative = NativeTally()

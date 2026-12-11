@@ -375,6 +375,26 @@ extension HotTests {
         rt.stop()
     }
 
+    /// Part 3b, step 0b: the same with a stop requested at every poll
+    /// (`stopEveryPoll`), the configuration the hot random suites no longer
+    /// assert entries in (their callers are compiled at a tick of one and a
+    /// Process resumed after a stop is entered at the resume, so an
+    /// interpreted send to a bound method is rare there). Here the caller
+    /// stays interpreted and every stop flushes the caches: sends between
+    /// stops miss and enter, and the stops are counted.
+    @Test func anInterpretedSendEntersWithAStopAtEveryPoll() throws {
+        let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535) { c in c.stress = .stopEveryPoll }
+        let p = rt.spawn("callLoop:", [Oop(smallInteger: 2000)])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.entryStopEveryPoll.end")
+        rt.vm.withWorldStopped {}
+        let stops = rt.vm.counters.stops
+        print("hot entry stopEveryPoll answer=\(rt.result(p)) stops=\(stops) \(rt.hotLine)")
+        #expect(rt.result(p) == leafSum(2000))
+        #expect(stops > 10 && rt.hot.entered > 0 && rt.hot.enteredInsideNative == 0, "stops=\(stops) \(rt.hotLine)")
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop()
+    }
+
     /// The entry off (`KAJO_JIT_ENTRY=0`, here the configuration's `entry`):
     /// the same program runs with no entry and no entry miss, through the
     /// interpreter's own cache.
