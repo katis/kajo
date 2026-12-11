@@ -2212,7 +2212,9 @@ The order:
    is reached today.
 4. **Type records at call sites.**
 5. **Inlining with the way back.** Its ADR first, for the owner: ADR
-   0015's "a native frame is an interpreter frame" changes.
+   0015's "a native frame is an interpreter frame" changes. Drafted
+   2026-12-10 (`docs/adr/0016-inlined-sends.md`, five questions open);
+   the draft proposes inlining before type records.
 6. **Part 2d and kept code** as follow-ups: code memory given out again
    and handed back to the system, code kept across launches.
 
