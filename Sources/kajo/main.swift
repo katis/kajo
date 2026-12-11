@@ -35,7 +35,7 @@ runs one Process per worker sending run: i of: workers to nil (to the
 image's entry point), and prints one key=value line: the sum of their
 answers, the run time, the counters, per-worker QoS and the stops.
 --snapshot-at N saves the image with every Process in it at the run's N-th
-slow poll to --snapshot-to. An image with saved Processes is resumed
+slow poll to --snapshot-to (not with --protocol). An image with saved Processes is resumed
 instead: its Processes run until nothing can happen without the host, and
 the checksum is the sum of what those that ended answered. --sources dir
 opens a directory to Smalltalk's file primitives (Smalltalk writeTonel:,
@@ -235,6 +235,12 @@ case "run":
     if paths.isEmpty { fail(usage) }
     refuseJitOff(jit, compile: compile, options: options)
     if let socket = protocolSocket {
+        // Serving under the JIT, step 0d (docs/modules/jit-serving.md): a
+        // serving target takes no poll trigger (it reached nothing before
+        // and said nothing); it saves through `Smalltalk snapshot:`.
+        if options.snapshotAt != 0 || options.snapshotTo != nil {
+            fail("kajo: --snapshot-at does not serve: a serving kajo saves only through Smalltalk snapshot: (--snapshot-at and --snapshot-to are kajo run's without --protocol)", 2)
+        }
         if compile.mode != nil { compileBeforeStart(compile, files: [], image: nil, serving: true, options: &options) }
         if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: nil, serving: true, options: &options) }
         guard paths.count == 1, let data = FileManager.default.contents(atPath: paths[0]), Headless.isImage([UInt8](data)) else {
