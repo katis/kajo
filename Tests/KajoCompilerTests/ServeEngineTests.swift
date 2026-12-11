@@ -40,38 +40,14 @@ enum AOTLoweringName {
     #endif
 }
 
-/// A `kajo` started with arguments, its two outputs read on threads of
-/// their own as lines (the token line kept apart), ended by its pid on
-/// every path (`end`, or `deinit`).
-final class ServedProcess: @unchecked Sendable {
-    let process = Process()
-    private let state = Mutex<(out: [String], err: [String], token: String?, outEnded: Bool, errEnded: Bool)>(([], [], nil, false, false))
-    private let exited = DispatchSemaphore(value: 0)
-    private let tokenSeen = DispatchSemaphore(value: 0)
-    let directory: String
+/// What the reader threads of a `ServedProcess` fill: held by them, not by
+/// the process object, so that the object's `deinit` (which kills the
+/// `kajo`) is not held back by a thread that reads until the `kajo` ends.
+final class ServedOutput: @unchecked Sendable {
+    let state = Mutex<(out: [String], err: [String], token: String?, outEnded: Bool, errEnded: Bool)>(([], [], nil, false, false))
+    let tokenSeen = DispatchSemaphore(value: 0)
 
-    /// `arguments` after `kajo`; `environment` added to this process's, with
-    /// KAJO_LOWER_LIB naming the checkout's library unless it is given.
-    init(_ arguments: [String], environment: [String: String] = [:], directory: String) throws {
-        let kajo = try #require(servedKajo(), "no kajo beside the test bundle; swift build --build-tests builds it")
-        self.directory = directory
-        process.executableURL = URL(fileURLWithPath: kajo)
-        process.arguments = arguments
-        var env = ProcessInfo.processInfo.environment
-        if env["KAJO_LOWER_LIB"] == nil, FileManager.default.fileExists(atPath: checkoutLowerLibrary) { env["KAJO_LOWER_LIB"] = checkoutLowerLibrary }
-        for (k, v) in environment { env[k] = v }
-        process.environment = env
-        let out = Pipe(), err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-        let e = exited
-        process.terminationHandler = { _ in e.signal() }
-        try process.run()
-        read(out.fileHandleForReading, isOut: true)
-        read(err.fileHandleForReading, isOut: false)
-    }
-
-    private func read(_ handle: FileHandle, isOut: Bool) {
+    func read(_ handle: FileHandle, isOut: Bool) {
         let t = Thread { [self] in
             var pending = Data()
             while true {
@@ -94,23 +70,55 @@ final class ServedProcess: @unchecked Sendable {
         t.name = "kajo-test-served-\(isOut ? "out" : "err")"
         t.start()
     }
+}
+
+/// A `kajo` started with arguments, its two outputs read on threads of
+/// their own as lines (the token line kept apart), ended by its pid on
+/// every path (`deinit` kills one still running).
+final class ServedProcess: @unchecked Sendable {
+    let process = Process()
+    private let output = ServedOutput()
+    private let exited = DispatchSemaphore(value: 0)
+    let directory: String
+
+    /// `arguments` after `kajo`; `environment` added to this process's, with
+    /// KAJO_LOWER_LIB naming the checkout's library unless it is given.
+    init(_ arguments: [String], environment: [String: String] = [:], directory: String) throws {
+        let kajo = try #require(servedKajo(), "no kajo beside the test bundle; swift build --build-tests builds it")
+        self.directory = directory
+        process.executableURL = URL(fileURLWithPath: kajo)
+        process.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        if env["KAJO_LOWER_LIB"] == nil, FileManager.default.fileExists(atPath: checkoutLowerLibrary) { env["KAJO_LOWER_LIB"] = checkoutLowerLibrary }
+        for (k, v) in environment { env[k] = v }
+        process.environment = env
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        let e = exited
+        process.terminationHandler = { _ in e.signal() }
+        try process.run()
+        output.read(out.fileHandleForReading, isOut: true)
+        output.read(err.fileHandleForReading, isOut: false)
+    }
 
     /// The token line's token, waiting at most `bound` seconds (nil when the
     /// output ended first or the bound ran out).
     func token(within bound: Double) -> String? {
-        _ = tokenSeen.wait(timeout: .now() + bound)
-        return state.withLock { $0.token }
+        _ = output.tokenSeen.wait(timeout: .now() + bound)
+        output.tokenSeen.signal()
+        return output.state.withLock { $0.token }
     }
 
-    var out: [String] { state.withLock { $0.out } }
-    var err: [String] { state.withLock { $0.err } }
+    var out: [String] { output.state.withLock { $0.out } }
+    var err: [String] { output.state.withLock { $0.err } }
 
     /// Waits for the exit at most `bound` seconds; true when it exited.
     func waitExit(_ bound: Double) -> Bool {
         guard exited.wait(timeout: .now() + bound) == .success else { return false }
         exited.signal()
         // The outputs end after the exit; wait for both readers (bounded).
-        for _ in 0..<500 where !state.withLock({ $0.outEnded && $0.errEnded }) { usleep(10_000) }
+        for _ in 0..<500 where !output.state.withLock({ $0.outEnded && $0.errEnded }) { usleep(10_000) }
         return true
     }
 
@@ -120,11 +128,15 @@ final class ServedProcess: @unchecked Sendable {
         return waitExit(bound)
     }
 
+    /// Kills a `kajo` still running (SIGKILL) and waits for it.
+    func kill9() {
+        guard process.isRunning else { return }
+        kill(process.processIdentifier, SIGKILL)
+        _ = exited.wait(timeout: .now() + 60)
+    }
+
     deinit {
-        if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
-            _ = exited.wait(timeout: .now() + 60)
-        }
+        kill9()
         try? FileManager.default.removeItem(atPath: directory)
     }
 }
