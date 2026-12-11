@@ -108,7 +108,7 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
 
 /// A worker's own part 3a state (`Worker.jit`), written by its thread only
 /// while it runs; read after it ended.
-struct NativeJitWorker {
+@unsafe struct NativeJitWorker {
     let hot: UnsafeMutablePointer<NativeHotEntry>
     /// `--jit hot`: ticks and calls are counted.
     let ticksOn: Bool
@@ -138,7 +138,7 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
                                             callThreshold: UInt16(jit.calls), entryOn: jit.entry, startNs: nanoseconds()))
     unsafe w.pointee.jit = j
     if jit.entry {
-        let cache = UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
+        let cache = unsafe UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
         unsafe cache.initialize(repeating: CacheEntry(classIndex: 0, selector: 0, method: 0), count: InterpreterState.cacheEntries)
         unsafe w.pointee.nativeCache = cache
     }

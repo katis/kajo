@@ -780,6 +780,7 @@ func nativeJitReport(_ vm: VMPointer) -> [(String, String)] {
     let c = unsafe ps.pointee.own.pointee.compile
     func ms(_ ns: UInt64) -> String { String(Double(Int((Double(ns) / 1e5).rounded())) / 10) }
     let toLast = c.lastPublishedNs > c.startNs ? c.lastPublishedNs &- c.startNs : 0
+    let hot = unsafe nativeHotReport(vm, jit, c)
     return [("jit", jit.mode), ("jitBatch", "\(jit.batch)"), ("jitBatches", "\(c.batches)"), ("jitMethodsRead", "\(c.methodsRead)"),
             ("jitLowered", "\(c.lowered)"), ("jitDeclined", "\(c.declined)"), ("jitFailed", "\(c.failed)"),
             ("jitUnreadable", "\(c.unreadable)"), ("jitBatchesFailed", "\(c.batchesFailed)"),
@@ -790,7 +791,7 @@ func nativeJitReport(_ vm: VMPointer) -> [(String, String)] {
             ("jitLowerMs", ms(c.lowerNs)), ("jitInsideMs", ms(c.insideNs)), ("jitInsideMaxMs", ms(c.insideMaxNs)),
             ("jitToLastPublishedMs", ms(toLast)), ("jitStopped", c.stopped == nil ? "-" : c.stoppedCause),
             ("jitRaises", "\(unsafe vm.pointee.counters[Counter.nativeJitRaises.rawValue].load(ordering: .relaxed))")]
-            + nativeHotReport(vm, jit, c)
+            + hot
 }
 
 /// Why compiling stopped, for the host's line; nil while it compiled.
