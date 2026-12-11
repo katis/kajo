@@ -42,14 +42,41 @@ import Testing
 
     /// Item 1: a chain of 20 000 unary sends over the protocol is a reply
     /// (compiled, or refused), never a stack overflow or a lost request.
+    ///
+    /// Serving under the JIT, step 0a (docs/modules/jit-serving.md): the
+    /// wait is on what the target does, not a clock on the whole reply. The
+    /// target emits nothing while it compiles, but its compiling Process
+    /// runs out its budget slice after slice (the VM's `preemptions`), so
+    /// the wait fails when that counter stands still for `quiet` seconds or
+    /// after `ceiling` in all, saying where it stood. The reply's time is
+    /// printed beside the workers' CPU over it: alone under the loaded
+    /// sanitizer 156 s with 149 s of CPU (the compile itself), and the
+    /// gates' 714 to 1016 s were the shards beside it. Forced by hand:
+    /// KAJO_LONG_CHAIN_SENDS (the chain's length) and KAJO_LONG_CHAIN_BOUND
+    /// (the quiet bound, seconds; on the start the same number was the
+    /// clock, ~/kajo-scratch/jit-serving/step0/a-seam.diff).
     @Test func aLongChainOverTheProtocolIsAReply() throws {
         let t = try RunningTarget()
         defer { t.close() }
         let s = try t.session()
         defer { s.close() }
-        let source = "foo ^ 1" + String(repeating: " abs", count: 20_000)
-        let r = try s.send("method.compile", [("className", .string("SampleCounter")), ("source", .string(source))],
-                           timeout: compilerTestsUnderThreadSanitizer ? 1200 : 300, margin: #function)
+        let env = ProcessInfo.processInfo.environment
+        let n = env["KAJO_LONG_CHAIN_SENDS"].flatMap { Int($0) } ?? 20_000
+        let source = "foo ^ 1" + String(repeating: " abs", count: n)
+        let quiet = env["KAJO_LONG_CHAIN_BOUND"].flatMap { Double($0) } ?? (compilerTestsUnderThreadSanitizer ? 300 : 60)
+        let ceiling: Double = compilerTestsUnderThreadSanitizer ? 3600 : 1200
+        let vm = t.target.vm.vm
+        let cpu0 = vm.workerCPUNanoseconds().reduce(0, +)
+        let w = try sendWatching(s, "method.compile", [("className", .string("SampleCounter")), ("source", .string(source))],
+                                 quiet: quiet, ceiling: ceiling) { vm.counters[.preemptions] }
+        let cpu = Double(vm.workerCPUNanoseconds().reduce(0, +) - cpu0) / 1e9
+        print("long-chain sends=\(n) total=\(f1(w.total)) workerCpu=\(f1(cpu)) longestQuiet=\(f1(w.longestQuiet)) progress=\(w.progress)")
+        printMargin("protocol.method.compile.aLongChainOverTheProtocolIsAReply.quiet", .quiet, value: w.longestQuiet, bound: quiet)
+        printMargin("protocol.method.compile.aLongChainOverTheProtocolIsAReply.total", .deadline, value: w.total, bound: ceiling)
+        guard let r = w.reply else {
+            Issue.record("method.compile of \(n) sends: \(w.failure ?? "no reply")")
+            return
+        }
         #expect(r["ok"] != nil, "\(r)")
         #expect(try s.eval("3 + 4")["value"] == .string("7"))
     }
@@ -493,3 +520,67 @@ final class HoldingTarget: @unchecked Sendable {
     #expect(vm.bridge.failAllocations.load(ordering: .relaxed) == 0)
     #expect(try run(vm, "evaluate:", on: "Compiler", [.string("UIEventLoop nextEvent at: 3")]) == .string("kept"))
 }
+
+/// A request's wait on a progress counter the test reads from the target
+/// (serving under the JIT, step 0a): the request is sent on a thread of its
+/// own with `ceiling` as its timeout; this thread reads `progress` every
+/// quarter second and gives up when it stood still for `quiet` seconds,
+/// closing the client so the sending thread returns. Answers the reply (nil
+/// when the wait failed, with `failure` saying where it stood).
+struct WatchedReply {
+    var reply: JSONValue?
+    var total: Double
+    var longestQuiet: Double
+    var progress: UInt64
+    var failure: String?
+}
+
+final class WatchedBox: @unchecked Sendable {
+    let lock = NSLock()
+    var reply: JSONValue?
+    var error: String?
+    var done = false
+}
+
+func sendWatching(_ s: ProtocolClient, _ kind: String, _ args: [(String, JSONValue)], quiet: Double, ceiling: Double,
+                  progress: () -> UInt64) throws -> WatchedReply {
+    let box = WatchedBox()
+    let ended = DispatchSemaphore(value: 0)
+    let sendArgs = args
+    let th = Thread {
+        do {
+            let r = try s.send(kind, sendArgs, timeout: ceiling)
+            box.lock.lock(); box.reply = r; box.done = true; box.lock.unlock()
+        } catch {
+            box.lock.lock(); box.error = "\(error)"; box.done = true; box.lock.unlock()
+        }
+        ended.signal()
+    }
+    th.name = "kajo-test-watched-send"
+    let t0 = Date()
+    th.start()
+    var last = progress(), lastChange = t0, longest = 0.0, failure: String? = nil
+    while ended.wait(timeout: .now() + 0.25) == .timedOut {
+        let now = Date(), p = progress()
+        if p != last {
+            longest = max(longest, now.timeIntervalSince(lastChange))
+            last = p
+            lastChange = now
+        }
+        if now.timeIntervalSince(lastChange) >= quiet {
+            failure = "no reply to \(kind) and the progress counter still for \(quiet) s (at \(last), \(f1(now.timeIntervalSince(t0))) s in)"
+            s.close()
+            _ = ended.wait(timeout: .now() + 60)
+            break
+        }
+    }
+    let now = Date()
+    longest = max(longest, now.timeIntervalSince(lastChange))
+    box.lock.lock(); defer { box.lock.unlock() }
+    if failure == nil, box.reply == nil { failure = box.error ?? "the sending thread ended with no reply" }
+    return WatchedReply(reply: failure == nil ? box.reply : nil, total: now.timeIntervalSince(t0), longestQuiet: longest,
+                        progress: last, failure: failure)
+}
+
+/// `x` with one decimal.
+func f1(_ x: Double) -> String { String(format: "%.1f", x) }
