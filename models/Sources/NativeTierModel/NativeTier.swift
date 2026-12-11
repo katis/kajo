@@ -60,6 +60,33 @@
 // resume entry into the same words. A unit none of whose groups was
 // published (the comparison dropped its request) gives its span back at
 // once: no line ever named it, so no worker can be inside it.
+//
+// Part 3a of docs/modules/native-tier-compile.md (2026-12-11): what is hot,
+// and the interpreter's entry. Three configurations of the compile thread
+// gain steps of their own, each off by default so the earlier ones keep
+// their states:
+//  - `workerRequests`: a request is made by a worker while it runs (at a
+//    budget check or where native code leaves for an unbound method), not
+//    by the publisher; it is a slot of the weak list (`requestHasSlot`;
+//    off: a raw method id the stops neither clear nor rewrite, the broken
+//    variant "the request made with no slot"). A second worker may ask for
+//    the method again: a second slot, taken after the first ended; the
+//    publisher drops a request whose method is bound already
+//    (`dropAlreadyBound`).
+//  - `interpreterEntry`: a worker's send may run in the interpreter, which
+//    enters the method's code at pc 0 through the driver: it reads `group`
+//    (the cache's miss, then the driver's `nativeResume`) and the unit's
+//    words, with no poll between the read and the entry
+//    (`entryWithoutStop`; off: a stop may fall between them).
+//  - `twoGroups` (step 0d): one batch makes one unit with two groups, the
+//    method's and a second method N's (its own line, never forwarded), and
+//    publishes them one participation each; a worker sends N. A forward of
+//    the method between the two publications retires the unit (its one
+//    live group unbound) unless N's group is published; the publisher
+//    reads the unit's state inside N's participation and sends N's request
+//    to a later batch when the unit retired (`publishReadsUnitState`; off:
+//    N is published into the retired unit, part 2c's
+//    `jitPublishIntoRetired`).
 
 import ModelKit
 
@@ -154,6 +181,25 @@ public struct Configuration: Sendable {
     /// Part 2c's probe (not a rule): the explorer's witnesses are the
     /// states in which a later unit holds a span an earlier unit held.
     public var witnessSpanReuse = false
+    /// Part 3a (configurations, with the compile thread): requests made by
+    /// workers while they run; the interpreter's entry at a send; a unit of
+    /// two groups.
+    public var workerRequests = false
+    public var interpreterEntry = false
+    public var twoGroups = false
+    /// Part 3a's rules. A worker's request is a slot of the weak list (off:
+    /// a raw method id across stops).
+    public var requestHasSlot = true
+    /// A request whose method is bound already is dropped (asked twice).
+    public var dropAlreadyBound = true
+    /// No stop between the entry's read of the line and the entry.
+    public var entryWithoutStop = true
+    /// N's publication reads the unit's state inside its participation.
+    public var publishReadsUnitState = true
+    /// Part 3a's probe (not a rule): the witnesses are the states in which
+    /// a request for a bound method was taken (asked twice), or in which N's
+    /// group shares the unit of the method's (two groups).
+    public var witnessAskedTwice = false
 
     public init(rounds: [Int], requests: Int) {
         self.rounds = rounds
@@ -194,16 +240,50 @@ public struct Configuration: Sendable {
         c.compileThread = true
         return c
     }
+    /// Part 3a: requests made by two workers while they run (the same
+    /// method asked for twice), the interpreter's entry at a send, and the
+    /// method forwarded or dead at any point.
+    public static var hotAndForward: Configuration {
+        var c = compileAndForward
+        c.workerRequests = true
+        c.interpreterEntry = true
+        return c
+    }
+    public static var hotAndDie: Configuration {
+        var c = compileAndDie
+        c.workerRequests = true
+        c.interpreterEntry = true
+        return c
+    }
+    /// Part 3a, step 0d: one unit of two groups and a forward between them.
+    public static var twoGroupsAndForward: Configuration {
+        var c = Configuration(rounds: [1], requests: 1)
+        c.forward = true
+        c.compileThread = true
+        c.twoGroups = true
+        return c
+    }
 }
 
 // MARK: - state
 
-enum WorkerPC: UInt8, Hashable { case idle, entering, inFrame, resuming, inWrapper, done }
+enum WorkerPC: UInt8, Hashable {
+    case idle, entering, inFrame, resuming, inWrapper, done
+    /// Part 3a: the interpreter read `group` at a send (the entry's read);
+    /// the entry follows with no poll between.
+    case entryRead
+    /// Part 3a, step 0d: N's worker (before its send, after its poll), and
+    /// its native send that read N's `activate`.
+    case nIdle, nSend, nEntering
+}
 enum PublisherPC: UInt8, Hashable {
     case request, writeRecord, writeResume, take, enter, recheck, publishFirst, publishSecond, leave, done
     /// Part 2c: the compile thread's facts (enter, the slot, the bytes,
     /// leave) and the unit made at run time.
     case factsEnter, factsSlot, factsRead, factsLeave, lower
+    /// Part 3a, step 0d: N's group record, then N's publication: enter, the
+    /// unit's state read, the two line stores, leave.
+    case writeRecordN, enterN, checkN, publishN1, publishN2, leaveN
 }
 
 struct Worker: Hashable {
@@ -221,6 +301,8 @@ struct Worker: Hashable {
     var wrapped = false
     /// The unit whose shared function is on the C stack under a wrapper.
     var onStack: Int8 = -1
+    /// Part 3a: this worker asked for the method (once).
+    var asked = false
 }
 
 struct Publisher: Hashable {
@@ -273,6 +355,17 @@ public struct State: Hashable {
     var spanOwner: [Int8]
     var spansUsed: Int8 = 0
     var made: Int8 = 0
+    /// Part 3a: a second request's entry (the method asked for again,
+    /// queued behind `req`), and whether the requests are raw ids
+    /// (`requestHasSlot` off: the stops leave them).
+    var req2: Int8 = 0
+    var rawReq = false
+    /// A request for a bound method was taken (the probe's witness).
+    var askedTwiceTaken = false
+    /// Step 0d: N bound, its unit, each unit's live groups.
+    var boundN = false
+    var boundUnitN: Int8 = -1
+    var unitGroups: [Int8] = []
 }
 
 /// Where a request's entry leads (part 2b).
@@ -291,28 +384,47 @@ struct Model: ExplorableModel {
 
     init(_ c: Configuration) {
         self.c = c
-        workerCount = c.rounds.count
+        workerCount = c.rounds.count + (c.twoGroups ? 1 : 0)
         units = c.requests
     }
 
     // Memory layout: the line, then each unit's record and each span's
-    // resume entry (unit u's span is u but with the compile thread).
+    // resume entry (unit u's span is u but with the compile thread). Part
+    // 3a, step 0d: then N's line and each unit's record of N's group.
     let activate = 0, group = 1
     func record(_ u: Int) -> Int { 2 + 2 * u }
     func resumeSlot(_ span: Int) -> Int { 3 + 2 * span }
     func resume(_ u: Int, _ s: State) -> Int { resumeSlot(Int(s.span[u])) }
+    var activateN: Int { 2 + 2 * units }
+    var groupN: Int { 3 + 2 * units }
+    func recordN(_ u: Int) -> Int { 4 + 2 * units + u }
+    /// N's content (never forwarded, never dead).
+    let contentN = 4
+    /// N's worker is the last worker (step 0d).
+    func sendsN(_ w: Int) -> Bool { c.twoGroups && w == workerCount - 1 }
 
     func initialState() -> State {
-        var words = Array(repeating: garbage, count: 2 + 2 * units)
+        var words = Array(repeating: garbage, count: 2 + 2 * units + (c.twoGroups ? 2 + units : 0))
         words[activate] = 0
         words[group] = 0
-        return State(mem: Memory(words: words, threads: workerCount + 1, sequentiallyConsistent: c.sequentiallyConsistent),
-                     workers: c.rounds.map { Worker(rounds: Int8($0)) },
+        if c.twoGroups {
+            words[activateN] = 0
+            words[groupN] = 0
+        }
+        var workers = c.rounds.map { Worker(rounds: Int8($0)) }
+        if c.twoGroups {
+            var n = Worker(rounds: 1)
+            n.pc = .nIdle
+            workers.append(n)
+        }
+        return State(mem: Memory(words: words, threads: workers.count + 1, sequentiallyConsistent: c.sequentiallyConsistent),
+                     workers: workers,
                      pub: Publisher(requestsLeft: Int8(c.requests)),
                      unitLife: Array(repeating: 0, count: units),
-                     needs: Array(repeating: false, count: workerCount),
+                     needs: Array(repeating: false, count: workers.count),
                      span: Array(repeating: -1, count: units),
-                     spanOwner: Array(repeating: -1, count: units))
+                     spanOwner: Array(repeating: -1, count: units),
+                     unitGroups: Array(repeating: 0, count: units))
     }
 
     func fingerprint(_ s: State) -> UInt64 {
@@ -325,6 +437,10 @@ struct Model: ExplorableModel {
         // Part 2c's probe: a state in which a later unit holds a span an
         // earlier one held (the allocator's reuse is reached).
         if c.witnessSpanReuse { return (0..<units).contains { s.span[$0] >= 0 && Int(s.span[$0]) < $0 } }
+        if c.witnessAskedTwice {
+            if c.twoGroups { return s.boundN && s.bound && s.boundUnitN == s.boundUnit }
+            return s.askedTwiceTaken
+        }
         return s.workers.contains { $0.inUnit >= 0 }
     }
 
@@ -343,6 +459,16 @@ struct Model: ExplorableModel {
             case .factsRead: return .factsLeave
             case .factsLeave: return .lower
             case .lower: return c.unitBeforeLine ? .writeRecord : enter
+            // Step 0d: N's record after the method's, and N's publication
+            // after the method's leave.
+            case .writeRecord where c.twoGroups: return .writeRecordN
+            case .writeRecordN: return .writeResume
+            case .leave where c.twoGroups: return .enterN
+            case .enterN: return .checkN
+            case .checkN: return .publishN1
+            case .publishN1: return .publishN2
+            case .publishN2: return .leaveN
+            case .leaveN: return .request
             default: break
             }
         }
@@ -358,6 +484,7 @@ struct Model: ExplorableModel {
             case .publishSecond: return .leave
             case .leave, .done: return .request
             case .factsEnter, .factsSlot, .factsRead, .factsLeave, .lower: return .request
+            case .writeRecordN, .enterN, .checkN, .publishN1, .publishN2, .leaveN: return .request
             }
         }
         switch pc {
@@ -371,6 +498,7 @@ struct Model: ExplorableModel {
         case .writeResume: return .leave
         case .leave, .done: return .request
         case .factsEnter, .factsSlot, .factsRead, .factsLeave, .lower: return .request
+        case .writeRecordN, .enterN, .checkN, .publishN1, .publishN2, .leaveN: return .request
         }
     }
 
@@ -389,7 +517,26 @@ struct Model: ExplorableModel {
 
     func stopEnabled(_ s: State) -> Bool {
         if s.pub.participating { return false }
-        return s.workers.allSatisfy { $0.pc == .idle || $0.pc == .inWrapper || $0.pc == .done }
+        return s.workers.allSatisfy {
+            $0.pc == .idle || $0.pc == .inWrapper || $0.pc == .done || $0.pc == .nIdle || $0.pc == .nSend
+                || ($0.pc == .entryRead && !c.entryWithoutStop)
+        }
+    }
+
+    /// Part 3a: the unit an unbind of the method leaves: its live groups
+    /// drop by one and it retires at none (step 0d's unit holds N's group
+    /// too; without it a unit holds one group and retires at once).
+    func unbindM(_ n: inout State, _ s: State) {
+        let u = Int(s.boundUnit)
+        n.unitGroups[u] -= 1
+        if n.unitGroups[u] <= 0 { retire(&n, u) }
+    }
+
+    /// Part 3a: the request queue moves on (the second slot to the front).
+    func nextRequest(_ n: inout State) {
+        n.req = n.req2
+        n.req2 = 0
+        if n.req == 0 { n.rawReq = false }
     }
 
     /// A stop empties the line in memory and tells every frame so.
@@ -435,6 +582,29 @@ struct Model: ExplorableModel {
                 break
             case .idle:
                 if wk.rounds > 0 && s.reachable {
+                    // Part 3a: the interpreter's entry at a send: the miss
+                    // and the driver read `group`, then the unit's words,
+                    // with no poll between (`entryRead`).
+                    if c.interpreterEntry {
+                        var m = s
+                        let g = s.mem.load(w, group, .relaxed)!
+                        if g != 0 {
+                            m.workers[w].reg = Int8(g - 1)
+                            m.workers[w].pc = .entryRead
+                            add("W\(w) sends in the interpreter: group names unit \(g - 1), it enters through the driver", m)
+                        }
+                    }
+                    // Part 3a: a worker asks for the method of the frame
+                    // that ticks (alive: its frame runs) while it runs: a
+                    // slot of the weak list, or with the rule off a raw id.
+                    if c.workerRequests && !wk.asked && s.content != 0 && s.mem.load(w, group, .relaxed)! == 0
+                        && (s.req == 0 || s.req2 == 0) {
+                        var m = s
+                        m.workers[w].asked = true
+                        if s.req == 0 { m.req = s.content } else { m.req2 = s.content }
+                        if !c.requestHasSlot { m.rawReq = true }
+                        add("W\(w) asks for method \(s.content) at a budget check (\(c.requestHasSlot ? "a slot" : "a raw id"))", m)
+                    }
                     let v = s.mem.load(w, activate, .relaxed)!
                     if v == 0 {
                         n.workers[w].hasFrame = true
@@ -455,7 +625,7 @@ struct Model: ExplorableModel {
                     n.needs[w] = false
                     add("W\(w) is done", n)
                 }
-            case .entering:
+            case .entering, .entryRead:
                 let u = Int(wk.reg)
                 if let v = into(u, "enters") { add("W\(w) enters unit \(u)", n, v); continue }
                 n.workers[w].hasFrame = true
@@ -513,6 +683,45 @@ struct Model: ExplorableModel {
                 n.workers[w].reg = -1
                 n.workers[w].pc = .inFrame
                 add("W\(w) resumes in unit \(u)", n)
+            case .nIdle:
+                // Step 0d: N's worker passes a poll (the code epoch's point).
+                n.needs[w] = false
+                n.workers[w].pc = .nSend
+                add("W\(w) (N's) passes a poll", n)
+            case .nSend:
+                let v = s.mem.load(w, activateN, .relaxed)!
+                if v == 0 {
+                    n.workers[w].pc = .done
+                    n.needs[w] = false
+                    add("W\(w) sends N: activate is empty, N runs interpreted", n)
+                } else {
+                    n.workers[w].reg = Int8(v - 1)
+                    n.workers[w].pc = .nEntering
+                    add("W\(w) sends N: activate names unit \(v - 1)", n)
+                }
+            case .nEntering:
+                let u = Int(wk.reg)
+                n.workers[w].pc = .done
+                n.needs[w] = false
+                if s.unitLife[u] == 3 {
+                    add("W\(w) enters N's code", n, bad(.nothingFreedIsUsed, "W\(w) enters N's group in unit \(u), whose span was given out again"))
+                    continue
+                }
+                let r = s.mem.load(w, recordN(u), .relaxed)!
+                let q = s.mem.load(w, resume(u, s), .relaxed)!
+                if r == garbage || q == garbage {
+                    add("W\(w) enters N's code", n, bad(.wholeBeforeFindable, "W\(w) enters N's group in unit \(u) before its words were written"))
+                    continue
+                }
+                if q != u + 1 {
+                    add("W\(w) enters N's code", n, bad(.nothingFreedIsUsed, "W\(w) enters N's group in unit \(u) through a span that names unit \(q - 1)"))
+                    continue
+                }
+                if r != contentN {
+                    add("W\(w) enters N's code", n, bad(.codeMatchesMethod, "W\(w) enters N's group compiled from method \(r)"))
+                    continue
+                }
+                add("W\(w) enters N's group in unit \(u)", n)
             case .inWrapper:
                 if wk.onStack >= 0 && s.unitLife[Int(wk.onStack)] == 3 {
                     add("W\(w) returns from the VM", n,
@@ -545,7 +754,14 @@ struct Model: ExplorableModel {
                 var stop = s
                 stop.pub.pc = .done
                 add("P asks for nothing more", stop)
-                if c.compileThread && p.requestsLeft > 0 && s.reachable && s.content != 0 && !s.bound {
+                if c.workerRequests {
+                    // Part 3a: the next request a worker made.
+                    if p.requestsLeft > 0 && s.req != 0 {
+                        n.pub.requestsLeft -= 1
+                        n.pub.pc = next(.request)
+                        add("P takes a worker's request (its entry names method \(s.req))", n)
+                    }
+                } else if c.compileThread && p.requestsLeft > 0 && s.reachable && s.content != 0 && !s.bound {
                     // Part 2c: the request names the method only.
                     n.pub.requestsLeft -= 1
                     n.req = s.content
@@ -584,6 +800,7 @@ struct Model: ExplorableModel {
                 func drop(_ why: String, dead: Bool = false) {
                     n.pub.participating = false
                     n.req = 0
+                    nextRequest(&n)
                     if dead { n.dead = true }
                     n.pub.pc = .request
                     add("P \(why): the request is dropped, no unit made", n)
@@ -593,6 +810,9 @@ struct Model: ExplorableModel {
                 case .freed:
                     add("P reads the facts", n, bad(.nothingFreedIsUsed, "the compile thread reads the facts of an entry that was freed (its request named method \(p.held))"))
                 case .other: drop("reads the facts of the object the request's entry leads to: not the method")
+                case .live where s.bound && c.dropAlreadyBound:
+                    n.askedTwiceTaken = true
+                    drop("finds the method bound already (asked for twice)")
                 case .live:
                     n.pub.hash = s.content
                     n.pub.epoch = s.methodEpoch
@@ -631,6 +851,7 @@ struct Model: ExplorableModel {
                     n.pub.participating = false
                     n.rootHeld = false
                     n.req = 0
+                    nextRequest(&n)
                     if dead { n.dead = true }
                     if c.compileThread {
                         // Part 2c: a unit with no group published gives its
@@ -662,6 +883,9 @@ struct Model: ExplorableModel {
                     case .live:
                         if compares && s.content != p.hash {
                             drop("compares the method's hash: it changed")
+                        } else if c.workerRequests && c.dropAlreadyBound && s.bound {
+                            n.askedTwiceTaken = true
+                            drop("finds the method bound already (asked for twice)")
                         } else {
                             n.pub.pc = next(.recheck)
                             add(compares ? "P reads the request's method and compares its hash: the same" : "P reads the request's method and does not compare its hash", n)
@@ -696,12 +920,51 @@ struct Model: ExplorableModel {
                 if c.leaveIsAFence && !s.mem.isDrained(publisher) { break }
                 n.bound = true
                 n.boundUnit = p.unit
+                n.unitGroups[Int(p.unit)] += 1
                 n.rootHeld = false
                 n.req = 0
+                nextRequest(&n)
+                n.pub.participating = false
+                if c.twoGroups {
+                    // Step 0d: N's publication follows, into the same unit.
+                    n.pub.pc = .enterN
+                } else {
+                    n.pub.unit = -1
+                    n.pub.pc = .request
+                }
+                add("P adds the method to the bound list, lets its root go and leaves", n)
+            case .writeRecordN:
+                n.mem.store(publisher, recordN(Int(p.unit)), contentN, .relaxed)
+                n.pub.pc = next(.writeRecordN)
+                add("P writes unit \(p.unit)'s group record of N", n)
+            case .enterN:
+                n.pub.participating = c.publisherParticipates
+                n.pub.pc = .checkN
+                add("P becomes a participant to publish N", n)
+            case .checkN:
+                if c.publishReadsUnitState && s.unitLife[Int(p.unit)] != 1 {
+                    n.pub.participating = false
+                    n.pub.unit = -1
+                    n.pub.pc = .request
+                    add("P reads unit \(p.unit)'s state: retired, N's request goes to a later batch", n)
+                } else {
+                    n.pub.pc = .publishN1
+                    add("P reads unit \(p.unit)'s state\(c.publishReadsUnitState ? ": registered" : " (not: the rule is off)")", n)
+                }
+            case .publishN1, .publishN2:
+                let word = p.pc == .publishN1 ? groupN : activateN
+                n.mem.store(publisher, word, Int(p.unit) + 1, publishOrder)
+                n.pub.pc = p.pc == .publishN1 ? .publishN2 : .leaveN
+                add("P stores N's line.\(word == groupN ? "group" : "activate") := unit \(p.unit)", n)
+            case .leaveN:
+                if c.leaveIsAFence && !s.mem.isDrained(publisher) { break }
+                n.boundN = true
+                n.boundUnitN = p.unit
+                n.unitGroups[Int(p.unit)] += 1
                 n.pub.participating = false
                 n.pub.unit = -1
                 n.pub.pc = .request
-                add("P adds the method to the bound list, lets its root go and leaves", n)
+                add("P adds N to the bound list and leaves", n)
             }
         }
 
@@ -721,12 +984,15 @@ struct Model: ExplorableModel {
                 n.fState = 1
                 // Part 2b: the request's entry follows the forward (or, with
                 // the rule off, still names method 1, now in the freed F).
-                if c.weakRequest && c.forwardRewritesRequest && s.req == 1 { n.req = 2 }
+                if c.weakRequest && c.forwardRewritesRequest && !s.rawReq {
+                    if s.req == 1 { n.req = 2 }
+                    if s.req2 == 1 { n.req2 = 2 }
+                }
                 emptyLine(&n)
                 if s.bound {
                     n.bound = false
                     n.boundUnit = -1
-                    retire(&n, Int(s.boundUnit))
+                    unbindM(&n, s)
                 }
                 add("STOP forward: the entry holds other bytes, the line is emptied\(s.bound ? ", unit \(s.boundUnit) retired" : "")", n)
             }
@@ -737,12 +1003,15 @@ struct Model: ExplorableModel {
                 n.died = true
                 n.content = 0
                 // Part 2b: the dead method's request entry is cleared.
-                if c.weakRequest && c.deathClearsRequest && s.req != 0 && s.req == s.content { n.req = 0 }
+                if c.weakRequest && c.deathClearsRequest && !s.rawReq {
+                    if s.req != 0 && s.req == s.content { n.req = 0 }
+                    if s.req2 != 0 && s.req2 == s.content { n.req2 = 0 }
+                }
                 if s.bound && c.weakBoundList {
                     emptyLine(&n)
                     n.bound = false
                     n.boundUnit = -1
-                    retire(&n, Int(s.boundUnit))
+                    unbindM(&n, s)
                 }
                 add("STOP final mark: the method is dead\(s.bound && c.weakBoundList ? ", its line is emptied and unit \(s.boundUnit) retired" : "")", n)
             }

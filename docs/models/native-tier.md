@@ -497,3 +497,90 @@ What the model says for the code:
 4. **A span given to a later unit is safe under the same code epoch**: a
    retired unit's span is the old range, and the later unit is its next
    holder. Nothing more is needed (no epoch of its own, no second word).
+
+## Part 3a of the compiling module: requests from workers, the interpreter's entry, two groups (2026-12-11)
+
+`docs/modules/native-tier-compile.md`, "Part 3a: what is hot, and the
+interpreter's entry", steps 0d and 1, written by part 3a's build agent
+before any code of its steps 2 and 3. Run:
+`~/kajo-scratch/native-tier-compile/part3a/runs/model-hot-1.txt` and
+`model-all-1.txt` (`swift test -c release --filter NativeTier`, 29 tests in
+seven suites, 9 s; `just model-check` 87 tests in five runs, rc 0, `model-check-1.txt`).
+
+What the model gains, as three configuration switches off by default (the
+earlier configurations keep their state counts: `publishOnly` 17 597,
+`publishAndForward` 998 635, `publishAndDie` 323 182, `compileOnly` 19 472,
+`compileAndForward` 633 032, `compileAndDie` 246 329):
+
+| Step | Production (part 3a) |
+|---|---|
+| a worker asks (`workerRequests`) | a worker, at a budget check whose frame's method has no line, or where native code leaves for an unbound method, takes a slot of the requests' weak list under `requestLock` and queues it (no stop: the worker is a participant). It reads the line first (empty) and asks once; a second worker may ask for the same method, a second slot queued behind the first |
+| the publisher takes it | the compile thread takes the queued request; the facts and the publication as part 2c's, and a request whose method is bound by then is dropped (`dropAlreadyBound`), at the facts' read and again at the comparison |
+| the interpreter's entry (`interpreterEntry`) | an interpreted send's miss and the driver's `nativeResume` read `group` of the line; then the unit's words, as a return or a resume reads them, and the frame runs the unit's code from pc 0. No poll lies between the read and the entry (`entryWithoutStop`) |
+| two groups (`twoGroups`, step 0d) | one batch makes one unit holding the method's group and a second method N's (N has its own line and is never forwarded); the two are published one participation each, the method's first; a forward of the method between them unbinds its group and retires the unit when its count falls to none; N's publication reads the unit's state inside its participation and sends N's request to a later batch when it reads `retired` (`publishReadsUnitState`). A last worker sends N once, after a poll |
+
+The new configurations: `hotAndForward` and `hotAndDie` (part 2c's
+`compileAndForward` and `compileAndDie` with requests made by two workers
+and the interpreter's entry at their sends), `twoGroupsAndForward` (one
+worker of the method, N's worker, one batch of the two groups, a forward
+at any point).
+
+### Results
+
+Every claim holds in each new configuration, under the store-buffer model
+and under sequential consistency:
+
+| Configuration | States | Transitions | Longest trace | Under sequential consistency |
+|---|--:|--:|--:|--:|
+| `hotAndForward` | 1 089 510 | 4 636 662 | 56 | 525 626 states |
+| `hotAndDie` | 553 571 | 2 055 993 | 57 | 306 965 |
+| `twoGroupsAndForward` | 23 663 | 91 907 | 39 | 9 230 |
+
+The new states are reached (the probe `witnessAskedTwice`): a request for a
+method bound already is taken and dropped in 32 272 states of
+`hotAndForward` and 17 316 of `hotAndDie`; N's group and the method's are
+bound in one unit in 1 250 states of `twoGroupsAndForward`.
+
+Each rule off:
+
+| Rule off | Found | In |
+|---|---|---|
+| `requestHasSlot` (a worker's request a raw method id across stops) | claim 4: the compile thread reads the facts of a freed entry | `hotAndDie`, `hotAndForward` |
+| `entryWithoutStop` (a stop between the entry's read of the line and the entry) | claim 3: the worker enters the unit of the method before its forward | `hotAndForward` |
+| `publishReadsUnitState` (N published into the unit a forward retired: part 2c's `jitPublishIntoRetired`) | claim 4: the unit's span goes back after the code epoch and N's worker enters N's group there | `twoGroupsAndForward` |
+| `dropAlreadyBound` (a request for a bound method published again, over the line, into a second unit) | none (866 273 and 1 643 789 states) | `hotAndDie`, `hotAndForward` |
+
+What the model says for the code:
+
+1. **A request a worker makes is a slot, as an install's is.** A raw oop
+   in the queue across a stop is claim 4 in both configurations: the stop
+   that kills or forwards the method does not see it. The worker takes the
+   slot inside its participation, so no stop falls between its read of
+   the line and the slot.
+2. **The method asked for twice is not a safety rule.** Publishing a bound
+   method again into a second unit breaks no claim: the line names the
+   second unit, whose code is the method's, and the first unit keeps one
+   live group no line names, so it never retires (a unit and its span
+   leaked, which no claim of the model counts). The code drops such a
+   request at the facts' read and at the comparison, and a batch lowers a
+   method once; that is for the memory, not for safety.
+3. **The entry needs only the rule every entry has: no stop between the
+   read of the line and the entry.** The interpreter's entry is the
+   model's resume step taken from an interpreted send: the line's `group`,
+   the unit's words, the frame at pc 0. The decision's read in the miss
+   is not trusted; the driver's `nativeResume` reads the line again before
+   it enters, and nothing between that read and the call polls. With a
+   stop allowed there, a forward makes the worker run the old method's
+   code (claim 3).
+4. **Step 0d's two groups fit**: 23 663 states with the forward, and the
+   mid-batch retirement is found by claim 4 when N's publication does not
+   read the unit's state. The model's unit can hold two groups only in
+   that configuration; the other configurations keep one group a unit.
+
+Not modelled: the interpreter's lookup cache. A method bound while a
+worker holds it in its cache is activated interpreted until the worker
+flushes it (a lost entry, not a fault: the frame is the method's own); the
+flush after a publication is a matter of speed, held by a test and a
+counter in the code, not by a claim. Ticks and thresholds are below the
+model's grain: they decide when a worker asks, and the model lets a worker
+ask at any send.

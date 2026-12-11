@@ -20,6 +20,9 @@ func configuration(_ name: String) -> Configuration {
     case "compileOnly": .compileOnly
     case "compileAndForward": .compileAndForward
     case "compileAndDie": .compileAndDie
+    case "hotAndForward": .hotAndForward
+    case "hotAndDie": .hotAndDie
+    case "twoGroupsAndForward": .twoGroupsAndForward
     default: .publishAndDie
     }
 }
@@ -268,5 +271,78 @@ func configuration(_ name: String) -> Configuration {
         c.recheck = false
         let r = check("compile: no comparison", c)
         #expect(r.violations[.codeMatchesMethod] != nil)
+    }
+}
+
+/// Part 3a of docs/modules/native-tier-compile.md: requests made by workers
+/// while they run (the method asked for twice), the interpreter's entry at a
+/// send through the driver, and (step 0d) a unit of two groups with a
+/// forward between their publications.
+@Suite struct TheHotClaimsHold {
+    @Test(arguments: ["hotAndForward", "hotAndDie", "twoGroupsAndForward"])
+    func inEveryConfiguration(_ name: String) {
+        let c = configuration(name)
+        let r = check(name, c)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(name)")
+        var sc = c
+        sc.sequentiallyConsistent = true
+        let r2 = check(name + " (sequentially consistent)", sc)
+        #expect(r2.violations.isEmpty && r2.finishedRuns > 0, "\(name) sc")
+    }
+
+    /// The method asked for twice is reached and the second request is
+    /// dropped as bound (hot configurations); N's group shares the method's
+    /// unit (two groups).
+    @Test(arguments: ["hotAndForward", "hotAndDie", "twoGroupsAndForward"])
+    func theNewStatesAreReached(_ name: String) {
+        var c = configuration(name)
+        c.witnessAskedTwice = true
+        let r = check(name + " (witnesses: asked twice, or two groups in one unit)", c)
+        #expect(r.violations.isEmpty && r.witnesses > 0, "\(name): \(r.witnesses) witnesses")
+    }
+}
+
+@Suite struct EachHotRuleIsNeeded {
+    /// A worker's request made with no slot (a raw method id the stops
+    /// neither clear nor rewrite): the compile thread reads a freed entry.
+    @Test(arguments: ["hotAndDie", "hotAndForward"])
+    func aWorkersRequestIsASlot(_ name: String) {
+        var c = configuration(name)
+        c.requestHasSlot = false
+        let r = check("hot: a raw request (\(name))", c)
+        #expect(r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// A stop between the entry's read of the line and the entry: the
+    /// worker enters a unit the stop retired (its method forwarded).
+    @Test func theEntryHasNoStopAfterItsRead() {
+        var c = Configuration.hotAndForward
+        c.entryWithoutStop = false
+        let r = check("hot: a stop between the entry's read and the entry", c)
+        #expect(r.violations[.codeMatchesMethod] != nil || r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// N published into the unit a forward retired between the two
+    /// publications (part 2c's `jitPublishIntoRetired`): its span is given
+    /// out and N's worker enters it.
+    @Test func thePublicationReadsTheUnitsState() {
+        var c = Configuration.twoGroupsAndForward
+        c.publishReadsUnitState = false
+        let r = check("two groups: N published into a retired unit", c)
+        #expect(r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// The method asked for twice and the second request not dropped: it is
+    /// published over the bound line into a second unit. Printed, not
+    /// asserted: the model says which claim, if any, it breaks.
+    @Test(arguments: ["hotAndForward", "hotAndDie"])
+    func aRequestForABoundMethodIsDropped(_ name: String) {
+        var c = configuration(name)
+        c.dropAlreadyBound = false
+        let r = check("hot: a bound method asked for twice, published again (\(name))", c)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
     }
 }
