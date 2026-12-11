@@ -392,12 +392,15 @@ extension HotTests {
     /// stops miss and enter, and the stops are counted.
     @Test func anInterpretedSendEntersWithAStopAtEveryPoll() throws {
         let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535) { c in c.stress = .stopEveryPoll }
-        let p = rt.spawn("callLoop:", [Oop(smallInteger: 2000)])
+        // Every poll is a stop: 2000 iterations took 437 s of 600 under the
+        // sanitizer beside twelve loops; 200 there.
+        let n: Int64 = underThreadSanitizer ? 200 : 2000
+        let p = rt.spawn("callLoop:", [Oop(smallInteger: n)])
         rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.entryStopEveryPoll.end")
         rt.vm.withWorldStopped {}
         let stops = rt.vm.counters.stops
         print("hot entry stopEveryPoll answer=\(rt.result(p)) stops=\(stops) \(rt.hotLine)")
-        #expect(rt.result(p) == leafSum(2000))
+        #expect(rt.result(p) == leafSum(n))
         #expect(stops > 10 && rt.hot.entered > 0 && rt.hot.enteredInsideNative == 0, "stops=\(stops) \(rt.hotLine)")
         #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
         rt.stop()
