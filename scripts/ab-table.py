@@ -13,8 +13,12 @@ import sys
 rows = collections.defaultdict(list)
 # The loop's place (docs/modules/loop-pin-hot-default.md, step 2): ab.sh
 # writes `# loop <side> interpret=0x... mod64=<n>` for each side; the table
-# says where each side's loop starts and marks a difference, which moves
-# the interpreted rows by itself (decision 105).
+# says where each side's loop starts and marks a difference. What is known
+# (decisions 105 and 106): the same code at another address can run 1 to 3
+# percent faster or slower on some rows, and which rows follow which layout
+# is not decided; so a row that differs at equal instructions while the
+# places differ is read against a control (the base built twice, or the
+# base with its code moved), never as the change's cost or gain alone.
 loops = {}
 for line in open(sys.argv[1]):
     if line.startswith("# loop "):
@@ -41,7 +45,7 @@ bad = 0
 if loops:
     mods = {s: v.split("mod64=")[-1] for s, v in loops.items()}
     print(f"loop: base {loops.get('base', '-')}, head {loops.get('head', '-')}"
-          + ("" if len(set(mods.values())) == 1 else " **THE LOOP'S PLACES DIFFER: the interpreted rows move with the place alone**"))
+          + ("" if len(set(mods.values())) == 1 else " **THE LOOP'S PLACES DIFFER: a row that differs at equal instructions is read against a control (the base built twice, or the base with its code moved)**"))
     print()
 print("| kernel | workers | base ms | head ms | ratio | base cycles/send | head cycles/send | cycles ratio | instructions ratio | checksums |")
 print("|---|--:|--:|--:|--:|--:|--:|--:|--:|---|")

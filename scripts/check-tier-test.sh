@@ -478,6 +478,23 @@ print 'at=9 mode=scenario run=1 tag=- scenario=storm young=offload workers=5 fra
 rep=$($root/scripts/shell-report.py $bars/df); rc=$?
 n=$((n + 1)); [[ $rc == 0 && $(print -r -- $rep | grep -cE '^\| idle \| 20 \| 100 \| 2 \| 0 \| 2 \|') == 2 && $(print -r -- $rep | grep '^| idle | 20 |' | grep -cF '| strict | 902 [901–902] / 502 [501–502] | 121.5 [121.0–122.0] |') == 1 && $(print -r -- $rep | grep '^| idle | 20 |' | grep -cF '| now | 802 [801–802] / 502 [501–502] |') == 1 && $(print -r -- $rep | grep '^| storm ' | grep -cF '| - | - / - | - |') == 2 && $(print -r -- $rep | grep '^| idle | 2 | 2150 ' | grep -cF '| strict | 902 / 502 | 122.0 |') == 1 ]] || { print "FAIL: the delays tables' timer form and wake-ups: rc=$rc"; print -r -- $rep | grep -E '^\| (idle|storm) '; fail=1 }
 rm -rf $bars
+# Serving under the JIT, step 0c (docs/modules/jit-serving.md): the A/B's
+# table over a small fixture is the committed expected.md byte for byte
+# (two places, the mark that says what is known); with equal places it
+# prints no mark; a checksum that differs is exit 1.
+af=$root/Tests/KajoCompilerTests/Fixtures/ab-table
+at=$(mktemp -d ${TMPDIR:-/tmp}/kajo-abtable-XXXXXX)
+$root/scripts/ab-table.py $af/bench.txt > $at/got.md; rc=$?
+n=$((n + 1)); [[ $rc == 0 ]] && cmp -s $at/got.md $af/expected.md \
+  || { print "FAIL: ab-table.py over its fixture differs from expected.md (rc=$rc):"; diff $at/got.md $af/expected.md | head -10; fail=1 }
+sed 's/0x000000010003d360 mod64=32$/0x000000010003ad80 mod64=0/' $af/bench.txt > $at/same.txt
+got=$($root/scripts/ab-table.py $at/same.txt); rc=$?
+n=$((n + 1)); [[ $rc == 0 && $got != *"PLACES DIFFER"* && $got == "loop: base interpret=0x000000010003ad80 mod64=0, head interpret=0x000000010003ad80 mod64=0"* ]] \
+  || { print "FAIL: ab-table.py marks equal places (rc=$rc): $(print -r -- $got | head -1)"; fail=1 }
+sed 's/side=head ms=990.0 checksum=24682992/side=head ms=990.0 checksum=24682993/' $af/bench.txt > $at/diff.txt
+got=$($root/scripts/ab-table.py $at/diff.txt); rc=$?
+n=$((n + 1)); [[ $rc == 1 && $got == *"DIFF 24682992,24682993"* ]] || { print "FAIL: ab-table.py with a checksum that differs: rc=$rc"; fail=1 }
+rm -rf $at
 # The weekly margins (docs/modules/weekly-margins.md): margins.py over its
 # fixtures (a plain row, a row over THIN, a value past its bound, a line
 # with a field missing and one quoted inside another line, two lines of one

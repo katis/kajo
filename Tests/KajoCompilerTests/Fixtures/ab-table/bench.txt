@@ -1,0 +1,9 @@
+# loop base interpret=0x000000010003ad80 mod64=0
+# loop head interpret=0x000000010003d360 mod64=32
+# 2026-12-12 00:00:00 base aaaaaaa head bbbbbbb+wt load { 1.00 1.00 1.00 }
+run=1 workers=1 kernel=alloc side=start ms=2834.2 checksum=41950911 sends=125852734 cycles=9488956852 instructions=44038326065
+run=1 workers=1 kernel=alloc side=head ms=2859.3 checksum=41950911 sends=125852734 cycles=9559320549 instructions=44039047809
+run=2 workers=1 kernel=alloc side=start ms=2830.0 checksum=41950911 sends=125852734 cycles=9480000000 instructions=44038326065
+run=2 workers=1 kernel=alloc side=head ms=2850.0 checksum=41950911 sends=125852734 cycles=9550000000 instructions=44039047809
+run=1 workers=1 kernel=fib side=start ms=1000.0 checksum=24682992 sends=100000000 cycles=3000000000 instructions=10000000000
+run=1 workers=1 kernel=fib side=head ms=990.0 checksum=24682992 sends=100000000 cycles=2970000000 instructions=10000000000
