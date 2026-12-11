@@ -375,7 +375,7 @@ log "spctl app on the quarantined dmg: $(tr '\n' ' ' < $out/spctl-app-quarantine
 # bundled checkout.
 k=$app/Contents/Helpers/kajo
 gtimeout 600 $k build-image -o $work/kernel.img $app/Contents/Resources/Kajo-$version/kernel > $out/kajo-test.txt 2>&1 \
-  && gtimeout 900 $k test $work/kernel.img > $work/kajo-test-events.ndjson 2>> $out/kajo-test.txt
+  && gtimeout 900 $k test $work/kernel.img --jit off > $work/kajo-test-events.ndjson 2>> $out/kajo-test.txt
 rc=$?
 log "bundled kajo test: exit=$rc $(tail -1 $out/kajo-test.txt)"
 # The Release module's part 4: the bundled kajo lowers (the lowering linked

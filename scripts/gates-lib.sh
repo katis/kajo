@@ -122,11 +122,21 @@ gl_spec() {
     # of 2026-11-20 puts the heap verifiers in the release build's kernel
     # gate only (test-release; 3 times the debug run here), so the debug
     # kernel gates say --no-verify.
-    kernel-test)     spec_cmd="just kernel-test --no-verify" ;;
+    # Since docs/modules/loop-pin-hot-default.md (step 3) `kajo test` runs
+    # the hot JIT by default on macOS; the debug kernel gates mean the
+    # interpreter and say so (--jit off); jit-default runs the default.
+    kernel-test)     spec_cmd="just kernel-test --no-verify --jit off" ;;
     new-check)       spec_cmd="just new-check" ;;
     build-image)     spec_cmd="swift run kajo build-image -o $o/kernel.img" ;;
     dev-image)       spec_cmd="swift run kajo build-image -o $o/dev.img --with tools --with types" ;;
-    tools-test)      spec_cmd="swift run kajo test $o/dev.img --no-verify" ;;
+    tools-test)      spec_cmd="swift run kajo test $o/dev.img --no-verify --jit off" ;;
+    # The default itself (step 3 of docs/modules/loop-pin-hot-default.md):
+    # the kernel's and the development image's tests with no engine named,
+    # in the debug kajo the tier already built, after the lowering's library
+    # (the one place cargo is called); each summary must name the hot JIT,
+    # so a default that fell back fails the gate.
+    jit-default)     spec_cmd="scripts/lower-build.sh && swift run kajo build-image -o $o/dev-default.img --with tools --with types && swift run kajo test --no-verify && swift run kajo test $o/dev-default.img --no-verify"
+                     spec_check=jitdefault ;;
     compiler-tests)  spec_cmd="swift test --filter KajoCompilerTests" ;;
     mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests; cat $o/mac-tests-rows.txt"
                      spec_check=mactests ;;
@@ -226,6 +236,14 @@ gl_weekly_previous_dir() {
            END { print last }' $log)
   [[ -n $d && -d $d ]] && print -r -- $d
   return 0
+}
+
+# jit-default: both runs' summaries name the hot JIT and no fallback.
+gl_check_jitdefault() {
+  local n=$(grep -cE '^kajo test: engine=jit-hot verify=' $1)
+  local fb=$(grep -c 'the default engine is the hot JIT, and' $1)
+  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb" >> $1
+  [[ $n == 2 && $fb == 0 ]]
 }
 
 gl_check_mactests() {

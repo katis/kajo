@@ -80,19 +80,19 @@ check_gates() {
   n=$((n + 1))
   [[ ${got% } == $want ]] || { print "FAIL: gates for $* are '$got', want '$want'"; fail=1 }
 }
-check_gates "build-image dev-image kernel-test tools-test compiler-tests golden mac-shell-tests" kernel/Object.class.st
+check_gates "build-image dev-image kernel-test tools-test jit-default compiler-tests golden mac-shell-tests" kernel/Object.class.st
 # Gate speed (docs/modules/gate-speed.md): a gate script owes
 # check-tier-test first (change 8), the fuzzers are one gate (change 2),
 # plain swift-test is out of the core tier (change 7).
 # Check time (docs/modules/check-time.md): one sanitizer gate a tier, the
 # loaded one. Before: the Swift tier's was tsan, the core tier ran both.
-check_gates "check-tier-test clean-build swift-test tsan-load kernel-test linux apps new-check" scripts/gates-lib.sh
-check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check" Package.swift
-check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check fuzz" Sources/KajoDev/Client.swift
-check_gates "check-tier-test clean-build swift-test tsan-load kernel-test linux apps new-check fuzz" scripts/fuzz.sh
-check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check model-check" models/Package.swift
-check_gates "clean-build swift-test tsan-load kernel-test linux apps new-check" Tests/KajoCompilerTests/TestSize.swift
-core="clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak fuzz apps kernel-test linux new-check ab matrix-mac matrix-iphone"
+check_gates "check-tier-test clean-build swift-test tsan-load kernel-test jit-default linux apps new-check" scripts/gates-lib.sh
+check_gates "clean-build swift-test tsan-load kernel-test jit-default linux apps new-check" Package.swift
+check_gates "clean-build swift-test tsan-load kernel-test jit-default linux apps new-check fuzz" Sources/KajoDev/Client.swift
+check_gates "check-tier-test clean-build swift-test tsan-load kernel-test jit-default linux apps new-check fuzz" scripts/fuzz.sh
+check_gates "clean-build swift-test tsan-load kernel-test jit-default linux apps new-check model-check" models/Package.swift
+check_gates "clean-build swift-test tsan-load kernel-test jit-default linux apps new-check" Tests/KajoCompilerTests/TestSize.swift
+core="clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc native-jit test-release model-check soak fuzz apps kernel-test jit-default linux new-check ab matrix-mac matrix-iphone"
 for l in "$(gates Package.swift)" "$(gates Sources/KajoVM/Marking/X.swift)"; do
   n=$((n + 1)); [[ " $l " != *" tsan "* && $(print -r -- " $l " | grep -o ' tsan-load ' | wc -l | tr -d ' ') == 1 ]] \
     || { print "FAIL: a tier does not run exactly one sanitizer gate, the loaded one: $l"; fail=1 }
@@ -106,7 +106,7 @@ n=$((n + 1)); [[ $(gates scripts/device.sh) != *check-tier-test* ]] || { print "
 # Decision 65's answer (2026-12-02): a gate's own script owes that gate,
 # after the tier's own gates, in the core tier's order, each once; the core
 # tier, which has them all, is unchanged.
-sw="clean-build swift-test tsan-load kernel-test linux apps new-check"
+sw="clean-build swift-test tsan-load kernel-test jit-default linux apps new-check"
 check_gates "$sw arc-check" scripts/check-hot-path-arc.sh
 check_gates "$sw golden" scripts/golden.sh
 check_gates "$sw native-golden native-kernel-test native-cc native-late native-memory native-jit" scripts/native-check.sh
@@ -117,9 +117,17 @@ n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-late "
 # The native tier's part 2a: the configuration memory likewise (its rule).
 n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" native-memory "* ]] || { print "FAIL: the weekly run lacks native-memory"; fail=1 }
 n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-memory "* ]] || { print "FAIL: the core tier runs native-memory of its own"; fail=1 }
-# Part 2c: the configuration jit likewise (its rule).
+# Part 2c: the configuration jit was the weekly run's alone; since
+# docs/modules/loop-pin-hot-default.md (its tiers rule) the core tier runs it
+# too, and every tier that runs the kernel's tests runs jit-default.
 n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" native-jit "* ]] || { print "FAIL: the weekly run lacks native-jit"; fail=1 }
-n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " != *" native-jit "* ]] || { print "FAIL: the core tier runs native-jit of its own"; fail=1 }
+n=$((n + 1)); [[ " $(gates Sources/KajoVM/Marking/X.swift) " == *" native-jit "* ]] || { print "FAIL: the core tier does not run native-jit"; fail=1 }
+n=$((n + 1)); [[ " $($root/scripts/weekly.sh --gates) " == *" jit-default "* ]] || { print "FAIL: the weekly run lacks jit-default"; fail=1 }
+for f in kernel/Object.class.st Package.swift Sources/KajoVM/Marking/X.swift; do
+  n=$((n + 1)); [[ " $(gates $f) " == *" kernel-test jit-default "* || " $(gates $f) " == *" tools-test jit-default "* ]] || { print "FAIL: the tier of $f runs the kernel's tests without jit-default"; fail=1 }
+done
+# The kernel gates name the interpreter (--jit off), jit-default the default.
+n=$((n + 1)); [[ $(print kernel/Object.class.st | $root/scripts/check-tier.sh --dry-run --paths - | grep -E '^  (kernel-test|tools-test): ' | grep -c -- '--jit off') == 2 ]] || { print "FAIL: kernel-test and tools-test do not name the interpreter"; fail=1 }
 check_gates "$sw native-golden native-kernel-test native-cc lower-test" scripts/lower-build.sh
 # Part 2b, step 0b: the lowering's unit tests are the weekly run's, owed by
 # a change under lower/ (after the core tier's own) and by lower-build.sh.

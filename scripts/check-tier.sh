@@ -202,12 +202,17 @@ case $tier in
     print "nothing owed: docs only"
     exit 0 ;;
   smalltalk)
-    gates=(build-image dev-image kernel-test tools-test compiler-tests golden mac-shell-tests) ;;
+    # Since docs/modules/loop-pin-hot-default.md (step 3; its rule,
+    # ~/kajo-scratch/loop-pin-hot-default/rule/tiers-rule.txt) kernel-test
+    # and tools-test name the interpreter and jit-default runs `kajo
+    # test`'s default (the hot JIT) in every tier that runs the kernel's
+    # tests; native-jit joined the core tier's list.
+    gates=(build-image dev-image kernel-test tools-test jit-default compiler-tests golden mac-shell-tests) ;;
   swift)
     # Check time (docs/modules/check-time.md, decided under the owner's
     # delegation): a tier runs one sanitizer gate, the loaded one, at the
     # tiers' sizes; the weekly run keeps tsan and every full size.
-    gates=(clean-build swift-test tsan-load kernel-test linux apps new-check)
+    gates=(clean-build swift-test tsan-load kernel-test jit-default linux apps new-check)
     (( ${#fuzzers} )) && gates+=(fuzz)
     (( models )) && gates+=(model-check) ;;
   core)
@@ -215,8 +220,8 @@ case $tier in
     # 2026-11-13; the Swift tier and the weekly run keep it), the four
     # fuzzers are one gate, and test-release leaves the random programs to
     # soak, which must follow it (scripts/check-tier-test.sh checks that).
-    gates=(clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc test-release model-check soak
-           fuzz apps kernel-test linux new-check ab matrix-mac matrix-iphone) ;;
+    gates=(clean-build swift-test-load tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc native-jit test-release model-check soak
+           fuzz apps kernel-test jit-default linux new-check ab matrix-mac matrix-iphone) ;;
 esac
 if [[ $tier == (swift|core) ]]; then
   # In the core tier's order, each once, after the tier's own gates.

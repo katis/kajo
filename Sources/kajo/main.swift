@@ -20,13 +20,13 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo run <image.img> --protocol <socket>|tcp[:port] [--name <Bonjour name>] [the options above]
        kajo build-image [-o kernel.img] [--no-init] [--release] [--with <dir>]... [<dir or file.st>...]   (default: kernel/)
        kajo seal <in.img> <out.img>
-       kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent]
+       kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent] [--jit off]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo run|test ... --compile all|product [--compile-verify]
-       kajo run|test ... --jit all|product|hot [--native <unit 0.dylib>]
+       kajo run|test ... --jit all|product|hot|off [--native <unit 0.dylib>]
        kajo version
 \(clientUsage)
 
@@ -133,7 +133,16 @@ saves it to <out.img>. Nothing clears the mark.
 
 test: runs the image's TestCases (built from kernel/ when no image is given)
 and writes the NDJSON event stream on stdout, a summary on stderr, and JUnit
-XML with --junit. Exit status 0 when every test passed, 1 otherwise.
+XML with --junit. Exit status 0 when every test passed, 1 otherwise. On
+macOS, with none of --jit, --compile, --native and --bind-late, the tests
+run under the hot JIT (as --jit hot) when the image is a development image
+and the lowering is found with this kajo's memory front; otherwise they run
+interpreted, and every reason but a release image says why in one line.
+--jit off names the interpreter. On Linux and other systems the default is
+the interpreter. The summary's engine= says what ran them (interpreter,
+jit-hot, jit-all, jit-product, compiled, module) and fallback= why a
+default fell back; run's line ends with engine= too, and run stays
+interpreted unless an engine is named.
 """
 
 func fail(_ message: String, _ code: Int32 = 2) -> Never {
@@ -224,6 +233,7 @@ case "run":
         i += 1
     }
     if paths.isEmpty { fail(usage) }
+    refuseJitOff(jit, compile: compile, options: options)
     if let socket = protocolSocket {
         if compile.mode != nil { compileBeforeStart(compile, files: [], image: nil, serving: true, options: &options) }
         if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: nil, serving: true, options: &options) }
@@ -257,7 +267,8 @@ case "run":
     case .success(let checksum):
         let counters = outcome.counters.map { "\($0.name)=\($0.value)" }.joined(separator: " ")
         let report = outcome.report.map { "\($0.name)=\($0.value)" }.joined(separator: " ")
-        print("checksum=\(checksum) ms=\(oneDecimal(outcome.milliseconds)) workers=\(options.workers) \(counters) \(report)")
+        // Step 3 of docs/modules/loop-pin-hot-default.md: the engine, last.
+        print("checksum=\(checksum) ms=\(oneDecimal(outcome.milliseconds)) workers=\(options.workers) \(counters) \(report) engine=\(engineName(options))")
         jitStoppedLine(outcome.report.first { $0.name == "jitStopped" }?.value)
     case .failure(let f):
         fail("kajo: \(f)", 1)

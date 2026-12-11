@@ -44,6 +44,9 @@ func runTests(_ args: [String]) -> Never {
         case "--compile": compile.take(value())
         case "--compile-verify": compile.verify = true
         // The native tier, compiling in the process, part 2c.
+        // Step 3 of docs/modules/loop-pin-hot-default.md: `off` names the
+        // interpreter; with none of --jit, --compile, --native and
+        // --bind-late the hot JIT is the default on macOS.
         case "--jit": jit.take(value())
         // The third review's small fixes, item 1: the heap verifiers at
         // every pause (off by default here, above).
@@ -71,8 +74,14 @@ func runTests(_ args: [String]) -> Never {
             fail("kajo test: building kernel/: \(error)", 2)
         }
     }
+    refuseJitOff(jit, compile: compile, options: options)
     if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: bytes, options: &options) }
+    // Step 3 of docs/modules/loop-pin-hot-default.md: with no engine named,
+    // the hot JIT on macOS when it can be had, else the interpreter (a
+    // listing runs nothing and takes no default).
+    let byDefault = listing ? JitDefault() : jitByDefault(jit, compile: compile, image: bytes, options: &options)
     compileBeforeStart(compile, files: [], image: bytes, options: &options)
+    let engine = "engine=\(engineName(options))" + (byDefault.fallback.map { " fallback=\($0)" } ?? "")
     let collector = EventCollector()
     let outcome = Headless.test(image: bytes, arguments: arguments, options: options) { collector.add($0) }
     options.nativeCode?.end()
@@ -94,7 +103,7 @@ func runTests(_ args: [String]) -> Never {
     // The third review's small fixes, part 2, item 4: the weak-only copies
     // beside the young collections' promotions.
     let weakOnly = summary?["weakOnlyCopies"] as? Int, promoted = summary?["ycPromoted"] as? Int
-    FileHandle.standardError.write("kajo test: verify=\(options.level.name) verifies=\(verifies.map(String.init) ?? "-") weakOnlyCopies=\(weakOnly.map(String.init) ?? "-") ycPromoted=\(promoted.map(String.init) ?? "-")\n".data(using: .utf8)!)
+    FileHandle.standardError.write("kajo test: \(engine) verify=\(options.level.name) verifies=\(verifies.map(String.init) ?? "-") weakOnlyCopies=\(weakOnly.map(String.init) ?? "-") ycPromoted=\(promoted.map(String.init) ?? "-")\n".data(using: .utf8)!)
     // The known faults, part 1: how late the VM's Delays fired.
     // Since the strict timer, the form the Delays' timers were armed in first.
     let delays = "delayTimer=\(summary?["delayTimer"] as? String ?? "-") " + ["delaysFired", "delayLateMaxUs", "delaysLate10ms", "delaysLate100ms"]

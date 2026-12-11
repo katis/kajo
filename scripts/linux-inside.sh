@@ -103,20 +103,24 @@ golden)
 kernel-test)
   # The kernel image and its SUnit tests at verify=all; the count must
   # equal the one given (the Mac's), with 0 failures and verifies above 0.
+  # Since docs/modules/loop-pin-hot-default.md (step 3) no engine is named
+  # on purpose: Linux's default is the interpreter, and the summary must
+  # say engine=interpreter with no fallback (the Mac's is the hot JIT).
   want=${1:?the test count on the Mac}
   $kajo build-image -o $B/kernel.img > $B/build-image.log 2>&1 || end 1 "build-image failed"
   $kajo test $B/kernel.img --verify-level all > $B/kernel-test.ndjson 2> $B/kernel-test.err
   rc=$?
   sum=$(grep '^kajo test: [0-9]* tests' $B/kernel-test.err)
   ver=$(grep -o 'verify=[a-z]* verifies=[0-9]*' $B/kernel-test.err)
+  engine=$(grep -o '^kajo test: engine=[a-z-]*\( fallback=[a-z-]*\)\{0,1\} verify=' $B/kernel-test.err | sed 's/^kajo test: //; s/ verify=$//')
   tests=$(echo "$sum" | sed -n 's/^kajo test: \([0-9]*\) tests, \([0-9]*\) passed, \([0-9]*\) failed, \([0-9]*\) errored.*/\1 \2 \3 \4/p')
   set -- $tests
   img=$(sha256sum $B/kernel.img | cut -c1-16)
   if [ $rc -eq 0 ] && [ "${1:-}" = "$want" ] && [ "${2:-}" = "$want" ] && [ "${3:-1}" = 0 ] && [ "${4:-1}" = 0 ] \
-     && echo "$ver" | grep -q 'verify=all' && [ "${ver##*verifies=}" -gt 0 ]; then
-    end 0 "tests=$1 passed=$2 $ver image=$img"
+     && echo "$ver" | grep -q 'verify=all' && [ "${ver##*verifies=}" -gt 0 ] && [ "$engine" = "engine=interpreter" ]; then
+    end 0 "tests=$1 passed=$2 $ver $engine image=$img"
   fi
-  end 1 "FAILED rc=$rc '$sum' '$ver' want=$want image=$img"
+  end 1 "FAILED rc=$rc '$sum' '$ver' '$engine' want=$want image=$img"
   ;;
 stop)
   # Small faults the Linux module found (docs/modules/linux-small-faults.md):
