@@ -277,9 +277,33 @@ there). Toolchain: swift.org 6.4.2 first on PATH.
   or branch in the CPU is behind it is not shown (no counter below
   cycles was read).
 - The A/B's own builds (`-enable-testing` and the two alignment flags)
-  remain where decision 105 found them: the loop's place moves their
-  interpreted rows by up to 3 percent, and nothing holds it. The A/B
-  now prints both sides' places and marks the table when they differ.
+  have nothing that holds the loop either. The A/B now prints both
+  sides' places and marks the table when they differ; in the tier's
+  A/B the head's loop sits at 32 mod 64 and the base's at 0, and the
+  rows decision 105 found 3 percent slower there read 1.000 (the cost
+  follows the whole layout, not the line offset alone).
+- The one candidate that holds the A/B's form (C2, the loop in a section
+  of its own) is not built, because it costs the product's form; pinning
+  the A/B's builds alone (a flag only `scripts/ab.sh` passes) is a
+  question for the owner, not built.
+- `kajo test`'s default is the hot JIT on macOS only for the CLI; the
+  development target (`kajo run --protocol`) keeps its refusal and the
+  Mac apps link no lowering (not in this module, as briefed).
+- The step 3 measurement ran on e403ecd; the final code commit c72a455
+  changes one line of `Sources/KajoDev/Client.swift` (21a5c94, a message
+  text) and a test file, nothing `kajo test` runs.
+- The debug rows of step 3's measurement run `--no-verify`, as the debug
+  gates do; at the debug build's own level (`verify=all`) one launch of
+  the kernel's 268 tests took 363 s and the rows were not run so.
+- Which request's Process held the class in part 3b's failing tag test is
+  not shown: the forced run shows the hold, and no gate of this tier was
+  refused (asks 1 everywhere). The reading below names the likely one.
+- In the loaded sanitizer gate the round trip's listing still has one
+  quiet stretch of 117 s (0.39 of its 300 s bound): one class's line,
+  Object's, made by `Smalltalk methodListsOf:`, which concatenates a line
+  per method. Not changed (the kernel is not this module's).
+- No device was measured in this module (the iPhone ran only the tier's
+  own matrix).
 ### Step 0
 
 a. The tools tag test asks for the removal again, inside the wait it
@@ -316,11 +340,15 @@ b. The round trip's two digests (the method listing and the sources of
    `step0/0b/patches/before-seam.diff`) failed 3 of 3 at its 60 s clock;
    the new wait passed 3 of 3 (76 s a step, longest quiet 15.7 s). Plain
    debug, idle: the two waits 1.0 and 0.3 s (the start's one evaluate 0.93
-   s). What the 290 s of part 3b's gate were made of is not shown here:
-   the evaluates do little work (digests of 4.4 to 9.7 KB a class), so the
-   loaded sanitizer gate's line will say whether the time is quiet
-   stretches (the target not running the evaluate's Process) or steady
-   lines.
+   s). Under the sanitizer beside twelve loops by hand
+   (`runs/tsan-new/test.txt`): the listing 40.3 s with its longest quiet
+   stretch 22.3 s, the sources 10.5 s (6.9); in a release build both
+   under 0.1 s. So the listing's one long stretch is one class's line:
+   `Smalltalk methodListsOf:` builds each class's text by concatenating
+   a line per method (`out := out , ...`), quadratic in the methods, and
+   Object has the most. That is a reading of what the wait is made of,
+   not a measurement of part 3b's 290 s, which the tier's own line will
+   read. The kernel's method is not changed here.
 ### Step 1: what the product's own build pays (measured under a rule)
 
 The rule: `~/kajo-scratch/loop-pin-hot-default/rule/step1-rule.txt`,
@@ -497,3 +525,204 @@ The gate, built as printed lines that fail nothing:
 - `just new-check` ends each product's row with `interpret=0x...
   mod64=<n>` (or `interpret=none` when the symbol is not kept), and the
   `macos-release` row with the checkout's `kajo`'s.
+### Step 3: `--jit hot` as `kajo test`'s default
+
+- `kajo test <image>` with none of `--jit`, `--compile`, `--native` and
+  `--bind-late` runs as `--jit hot` on macOS when the image is a
+  development image and the lowering is found with this kajo's memory
+  front (`jitByDefault` in `Sources/kajo/Compile.swift`, which calls
+  `jitBeforeStart` with `byDefault: true`: each failure after the option
+  checks is answered as a `JitFallback` and nothing is set). A listing
+  (`--list`) takes no default.
+- When the default cannot compile, the tests run interpreted and one line
+  says why, on the standard error:
+  `kajo test: the default engine is the hot JIT, and <why>; the tests run
+  interpreted (--jit off names the interpreter)`, and the summary says
+  `engine=interpreter fallback=<word>`. The words: `no-lowering` (no
+  library: `KAJO_LOWER_LIB` naming no file, or none found),
+  `no-memory-front`, `interface` (another memory front's interface),
+  `refused` and `full` (the first unit's region), `facts`, `lowering`,
+  `nolowering` (the first unit's other causes), `image` (the image cannot
+  be read for compiling), `region` (a `KAJO_COMPILE_REGION_MIB` with no
+  region). A release image runs interpreted with no line and no
+  `fallback=`. On Linux and other systems the default is the interpreter,
+  with no line (`#if os(macOS)`; the usage text says so).
+- `KAJO_JIT_DEFAULT_SEAM=interface|full`: the two causes no environment of
+  a real run makes for the default, read by the default only (tests).
+- `--jit off` names the interpreter for `kajo test` and `kajo run`; beside
+  `--compile` or `--native` it is refused (exit 2).
+- An explicit `--jit hot` keeps its refusals (no lowering: exit 1).
+- Every `kajo test` summary's line `kajo test: engine=<e>[ fallback=<w>]
+  verify=...` and every `kajo run` line's last field `engine=<e>` name the
+  engine: `interpreter`, `jit-hot`, `jit-all`, `jit-product`, `compiled`
+  (`--compile`), `module` (`--native`). `kajo run` stays interpreted by
+  default.
+
+Tests (`Tests/KajoCompilerTests/TestEngineTests.swift`, eight, each
+running the `kajo` beside the test bundle on the kernel and the fixture
+project with `--filter BooleanTest`; `KAJO_ENGINE_TEST_KAJO` names another
+`kajo`): the default picks `jit-hot` and the summary and the native event
+say so; with `KAJO_LOWER_LIB` naming no file the default falls back,
+says why and every test passes; the same with `KAJO_COMPILE_REFUSE=1`;
+the seam's `interface` and `full`; a release image runs interpreted with
+no line; `--jit off` runs no compile thread (no native event) and is
+refused beside `--compile`; an explicit `--jit hot` with no library still
+exits 1; a `kajo run` line ends `engine=interpreter`. On the start's
+`kajo` (`step0/engine-tests-on-start.txt`, P's binary): 7 of 8 fail, the
+explicit-exits-1 test passes, as it should. On the head: 8 of 8
+(`step0/engine-tests-1.txt`, 9.4 s).
+
+The gates (rule first: `rule/tiers-rule.txt`, 2026-12-11, before any gate
+of this module was timed):
+
+- `kernel-test` (`just kernel-test --no-verify --jit off`) and
+  `tools-test` (`... --no-verify --jit off`) name the interpreter, which
+  is what they ran before.
+- `jit-default`, new (`scripts/gates-lib.sh`): `scripts/lower-build.sh`,
+  the development image with tools and types, then `swift run kajo test
+  --no-verify` on the kernel and on that image with no engine named; the
+  check `gl_check_jitdefault` fails unless both summaries read
+  `engine=jit-hot` and no fallback line was printed. By hand on e403ecd
+  (`gates/jit-default/out.txt`): 226 s, 271 of 271 and 366 of 366 passed
+  under the debug `kajo`'s default. It joins the Smalltalk, Swift and core
+  tiers' lists (after `tools-test`, `kernel-test` and `kernel-test`) and
+  the weekly run's.
+- `native-jit` joins the core tier's list (after `native-cc`): 184 s by
+  hand (`gates/native-jit.txt`), under the rule's 492 s (5 percent of
+  part 3b's 9846 s).
+- What each tier gains in seconds: the Smalltalk tier 226 (its last time
+  not known here), the Swift tier 226 (3656 to 4173 s before: 5 to 6
+  percent), the core tier 410 (9846 s before: 4.2 percent).
+- The Linux gate's `kernel-test` piece names no engine on purpose and
+  asserts `engine=interpreter` with no fallback (Linux's default);
+  `dist.sh`'s bundled `kajo test` says `--jit off` (that path runs in a
+  dmg build only; `dist.sh checkout` does not reach it); `native-check.sh`
+  names an engine on every `kajo test` already (`--native`, `--compile`,
+  `--jit`, `--bind-late`). `check-tier-test.sh` has 247 checks (240
+  before): `jit-default` in each tier that runs the kernel's tests and in
+  the weekly run, `native-jit` in the core tier, the kernel gates' `--jit
+  off`.
+
+Measured after it was built, reported and not a gate
+(`scripts/step3-measure.sh`, `step3/rows.txt`): the kernel's 268 tests
+that do not sleep and the development image's 366 (kernel, tools, types)
+at 1 worker, under `--jit off` and the default, three launches an arm
+alternating, the checkout's release and debug `kajo` of e403ecd (the debug
+rows `--no-verify` as the debug gates run; one debug launch at the
+build's `verify=all` read 363 s and was stopped and is kept as a line).
+Every launch passed every test.
+
+| build | row | `--jit off` wall / CPU s | default wall / CPU s | ratio wall / CPU |
+|---|---|--:|--:|--:|
+| release | kernel 268 | 5.31 5.30 5.30 / 5.19 5.19 5.17 | 4.16 4.06 4.08 / 4.92 4.90 4.91 | 0.770 / 0.946 |
+| release | development 366 | 13.39 13.42 13.39 / 7.36 7.41 7.40 | 11.67 11.69 11.67 / 6.69 6.76 6.80 | 0.872 / 0.914 |
+| debug | kernel 268 | 121.22 121.46 121.35 / 121.11 121.33 121.22 | 88.33 88.18 88.31 / 89.46 89.29 89.42 | 0.728 / 0.738 |
+| debug | development 366 | 172.74 172.89 172.79 / 166.93 167.09 166.94 | 124.39 125.12 124.59 / 120.07 120.77 120.23 | 0.721 / 0.720 |
+
+(Ratios of the medians.) The release rows agree with part 3b's R7 (5273
+and 3941 ms of test run there, 5258 and 3948 here). Beside it: load 2.4
+to 3.1, `lghub_updater` 10 percent of a core, `trustd` 8.
+
+### Checks by hand
+
+On 21a5c94 (`gates/run2/summary.txt`, 20:25 to 20:58; the code of the
+final commit c72a455, which changes one test file): `just arc-check` rc 0
+(20 s; `loop:` 0x100036ef8, 56 mod 64, and 0x100032c08, 8 mod 64; names
+162 of 162), the same with `KAJO_ARC_LOOP_MOD=63` rc 3 (its two `FAIL:`
+lines), `scripts/seeded.sh` rc 0 (58 s), the three native gates rc 0
+(179, 96, 138 s), `NATIVE_CONFIGS=memory` golden and kernel-test rc 0
+(70, 30 s), `NATIVE_CONFIGS=jit` golden and kernel-test rc 0 (70, 66 s),
+`just ios-check` rc 0, `scripts/check-tier-test.sh` rc 0 (247 checks),
+`just apps` rc 0 (0 warnings; on e403ecd it had failed on one warning,
+`String(format:)` in the new client wait, which Xcode's toolchain reads
+as unsafe and swift.org's does not; fixed in 21a5c94), `just new-check`
+rc 0 (`lowering=0` in every app binary; it runs `dist.sh checkout`, so
+that ran too; the changed `dist.sh` line is in the dmg path, which no
+gate and no by-hand run reached), the Linux gate's `build golden
+kernel-test stop vm-tests` rc 0 (791 s; `kernel-test ... engine=interpreter`,
+`vm-tests` 661 tests, `failed_tests=0`, `findings_skipped=1`).
+
+The loop's place in each product's binary (every one keeps the local
+symbol; `gates/run2/new-check.txt`, `gates/shells-loop.txt`): a generated
+app's macOS Debug dylib 0x999f8 (56), macOS Release 0x1003aa6c4 (4),
+macOS Release with no native code 0x100056bb8 (56), iOS Release
+0x10039d660 (32), iOS Release with no native code 0x100049ba4 (36);
+`dist.sh checkout`'s `kajo` 0x100032d70 (48); the Mac shell's Release
+`Kajo` 0x1000583e4 (36); the iOS shell's Release `KajoShell`
+0x1000553e0 (32). Eight builds, seven places.
+
+The new and changed suites under ThreadSanitizer beside twelve loops
+(`scripts/tsan-new.sh`, `runs/tsan-new/`): the first run failed five
+engine tests (`runs/tsan-new-1/`): its `kajo` lay in a scratch path
+outside `.build` and found no lowering, so the default fell back as
+designed; c72a455 has the tests name the checkout's library. Then rc 0,
+10 tests, 0 reports, 12 of 12 loops alive, 183 s; the margins: the tag
+test's `tagProbeRemoved` quiet 2.0 of 60 s (asks 1), the round trip's
+quiet 22.3 of 300 s and total 40.3 of 3600 s, each `kajo` run of the
+engine tests 5.9 to 12.8 of 1800 s. The same suites in a release build
+(`runs/release-new.txt`): rc 0, 10 tests. `TestEngineTests` plainly on
+c72a455 (`step0/engine-tests-2.txt`): 8 of 8, 9.1 s.
+
+The start against itself (`ab-control/`, `scripts/ab.sh 20e6b05` from a
+`git clone --local` at 20e6b05 with this module's `ab.sh` and
+`ab-table.py` copied in, 21:10 to 21:14, load 4.2 at the start after the builds): both sides' `interpret` at
+0x10003ad80, 0 mod 64; at 1 worker every row within 0.995 to 1.002 in
+time and 0.997 to 1.001 in cycles; at 8 workers 0.941 to 1.072 in time.
+
+The hot path's disassembly, 20e6b05 against c72a455 (`runs/disasm-final/`,
+the copied script that reads sectioned functions too): 411 functions
+compared, 411 the same, `interpret` among them.
+
+### The tier
+
+`KAJO_CHECK_OUT=~/kajo-scratch/loop-pin-hot-default/check just check
+--tier core` on c72a455 (`check/gates.log`): `check-tier core failed=0
+9884s`, 24 gates, every one `rc=0 leftover=0`. The tier tool's own
+choice for this diff is the Swift tier (no file under a core directory
+changed, the pin not being built); the prompt asks for the core tier and
+`--tier core` gave it. `env` in `check/env.txt`.
+
+Gate times against part 3b's `check-2/gates.log` (9846 s): `arc-check`
+55 s against 7 (it now builds the product's form too: +48 s),
+`native-jit` 137 s (new in the tier), `jit-default` 226 s (new),
+`kernel-test` 132 (132), `test-release` 92 (147; its scratch path had
+been built by the by-hand release run an hour before, which may be the
+difference, not read), `seeded` 82 (116), `tsan-load` 3272 (3372), `swift-test-load` 610
+(632), `linux` 1248 (1242), `new-check` 309 (308), `ab` 342 (345),
+`matrix-mac` 831 (865), `matrix-iphone` 895 (936). The tier with its two
+new gates took 38 s more than part 3b's.
+
+Test counts: the compiler shard 232 tests in 43 suites (224 before; the
+eight engine tests), the VM shard 651, the random shard 9, the resume
+shard 2, the tools phase 39; 0 sanitizer reports in the five `tsan-load`
+files.
+
+Margins (`check/margins.md`): one THIN row,
+`protocol.method.compile.aLongChainOverTheProtocolIsAReply` 1016 of 1200
+s (0.85) under the loaded sanitizer (0.73 in part 3b's tier; not this
+module's), and no PAST row. This module's: the round trip's quiet 117 of
+300 s (0.39) and total 227 of 3600 s under the loaded sanitizer (the old
+clock read 251, 262 and 290 of 300); its two waits there: the listing
+226.6 s with its longest quiet stretch 116.6 s, the sources 96.9 s
+(56.0). The tag test's `tagProbeRemoved` 2.0 of 60 s quiet, asks 1 in
+every gate (no refusal came). `engine.run` 82 of 1800 s at most.
+
+The tier's A/B (`check/ab/table.md`): the base's `interpret` at
+0x10003ad80 (0 mod 64), the head's at 0x10003d360 (32 mod 64), so the
+table is marked. At 1 worker in cycles: 0.999 to 1.006, instructions
+1.000 on every row; against the start's own spread (`ab-control/`,
+0.997 to 1.001 in cycles at 1 worker, both sides at 0 mod 64) `alloc`
+(1.006), `arith` (1.004) and `fib` (1.003) are past it by at most 0.005,
+with the loops' places differing; `sends` 1.000 and `st-sends` 1.000
+where decision 105 read 3 percent for a loop at 32 mod 64 in the same
+form of build. So in this A/B a loop at 32 mod 64 costs nothing on the
+rows where it cost 3 percent in part 3a: as in step 1, the cost follows
+the whole layout, not the loop's line offset alone. At 8 workers 0.953 to
+1.017 in time (the control 0.941 to 1.072).
+
+The matrices (`shell-report.py --bar` over every raw row): Mac and
+iPhone 159 rows each, 0 launches failed, 0 checksums not ok, 0
+fallbacks, 0 unjustified; frames missed only in the oracle ring rows
+(`young=stw`: 6, 3, 8 of 1200 on the Mac; 3, 3, 3 on the iPhone) and in
+the `hog` rows with the budget off (1192 to 1193, by design) and one
+`hog` row with the budget on (1 on the Mac). Delays 100 ms late: 0.
