@@ -408,8 +408,7 @@ struct CacheEntry {
         return c.collections &+ c.compactions
     }
 
-    /// Every pause flushes the lookup cache (its entries are oops) and
-    /// tells the loop to re-derive its cached bases.
+    /// Every pause flushes the lookup cache (its entries are oops) and tells the loop to re-derive its cached bases.
     func afterPause(collections: UInt64) {
         flushCache()
         unsafe state.pointee.pauses &+= 1
@@ -421,6 +420,7 @@ struct CacheEntry {
 
     func flushCache() {
         unsafe Bytes.set(state.pointee.cache, 0, InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride)
+        if let nc = unsafe workerOf(state).pointee.nativeCache, unsafe nc != state.pointee.cache { unsafe flushNativeCache(nc) }
         unsafe state.pointee.counters.cacheFlushes &+= 1
     }
 

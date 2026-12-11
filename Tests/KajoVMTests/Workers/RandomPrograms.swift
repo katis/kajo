@@ -525,7 +525,10 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                c.nursery.bytes = 512 << 10
                                // Part 2c: the compile thread compiles every
                                // method while the program runs.
-                               if native && NativeTest.jit, let jit = try? NativeTest.jitConfig() { c.nativeJit = jit }
+                               if native && NativeTest.jit, let jit = try? NativeTest.jitConfig(mode: NativeTest.jitMode, ticks: NativeTest.hot ? 1 : 64,
+                                                                                                 calls: NativeTest.hot ? 2 : 256) {
+                                   c.nativeJit = jit
+                               }
                                switch self {
                                case .stopEveryPoll: c.stress = .stopEveryPoll
                                case .preemptEveryPoll: c.stress = .preemptEveryPoll
@@ -705,7 +708,8 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
+    let tally = native ? (NativeTest.hot ? (NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
+                          : NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
                           : NativeTest.lateBinding ? (NativeTest.replacing ? randomScavengesReplacing : randomScavengesLate) : randomScavengesNative)
         : randomScavenges
     // Part 2c: the programs end in a few milliseconds, the compile thread
@@ -716,6 +720,25 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     if native && NativeTest.jit && p.seed % 2 == 0 {
         if !eventually(underThreadSanitizer ? 600 : 120, margin: "random.jit.published") { rt.vm.nativeRequestSlotsLive == 0 } {
             Issue.record("seed \(p.seed) \(config): the compile thread did not take every request")
+        }
+    }
+    // Part 3a: under `--jit hot` the program runs once to warm (its workers
+    // ask for what they spend their time in; the root makes its globals
+    // anew, so a second run answers the same), the compile thread ends every
+    // request, and the program runs again with that code published: entries
+    // at a send and native code in the run that is checked.
+    if native && NativeTest.hot {
+        let warm = rt.spawn("root")
+        guard rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "random.hot.warm") else {
+            Issue.record("seed \(p.seed) \(config): the warm run did not finish")
+            rt.vm.terminateAll()
+            rt.waitAllTerminated(margin: "random.hot.warm.afterFailure")
+            rt.stop()
+            return nil
+        }
+        if let e = rt.vm.error(of: warm) { Issue.record("seed \(p.seed) \(config) warm run: \(e)") }
+        if !eventually(underThreadSanitizer ? 600 : 120, margin: "random.hot.drained", { rt.vm.nativeRequestSlotsLive == 0 }) {
+            Issue.record("seed \(p.seed) \(config): the compile thread did not end the warm run's requests")
         }
     }
     let root = rt.spawn("root")
@@ -765,12 +788,15 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             // seeds); no publication took a stop and the verifier saw
             // nothing.
             let v = rt.vm.counters
-            #expect(r?.refused == nil && (r?.requests ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
+            // Part 3a: `--jit hot` asks for nothing at the bind.
+            #expect(r?.refused == nil && ((r?.requests ?? 0) > 0) != NativeTest.hot, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            (NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
-                                                                        whileRunning: v[.nativePublishedWhileRunning],
-                                                                        cross: v[.nativeJitBatches])
+            (NativeTest.hot ? (NativeTest.replacing ? randomHotReplacing : randomHot)
+                : NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
+                                                                             whileRunning: v[.nativePublishedWhileRunning],
+                                                                             cross: v[.nativeJitBatches])
+            if NativeTest.hot { (NativeTest.replacing ? randomHotReplacingCounts : randomHotCounts).add(config, rt.vm.nativeJitWorkerCounters) }
         } else if NativeTest.lateBinding {
             // Late: every match a request, the program may end before the
             // publisher has bound any (counted over the seeds instead); no
@@ -788,7 +814,8 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
+        (NativeTest.hot ? (NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
+            : NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
             : NativeTest.lateBinding ? (NativeTest.replacing ? randomReplacingNative : randomLateNative) : randomNative).add(config, n)
         randomHelper.add(HelperTally.key(config), rt.vm.goOnCounters)
     }
@@ -799,7 +826,8 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     }
     // the stress really happened
     let c = rt.vm.counters
-    #expect(c.forks == UInt64(p.tasks + 1) && c.processErrors == 0)
+    // (Part 3a: under `--jit hot` the program ran twice, its warm run first.)
+    #expect(c.forks == UInt64(p.tasks + 1) * (native && NativeTest.hot ? 2 : 1) && c.processErrors == 0)
     // The stop verifiers (every stop's parked count, the barrier word).
     #expect(c.stopVerifierFailures == 0, "seed \(p.seed) \(config)")
     switch config {
@@ -967,7 +995,7 @@ final class HelperTally: @unchecked Sendable {
     private let lock = NSLock()
     private var c: [String: NativeGoOn] = [:]
     static func key(_ k: RandomConfig) -> String {
-        "\(k.rawValue)-\(NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        "\(k.rawValue)-\(NativeTest.hot ? "hot" : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()
@@ -1091,7 +1119,7 @@ final class RandomReplacer: @unchecked Sendable {
         stop.store(true, ordering: .relaxed)
         thread?.join()
         let v = rt.vm.counters
-        (NativeTest.jit ? randomJitReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
+        (NativeTest.hot ? randomHotReplaced : NativeTest.jit ? randomJitReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
                                     NativeTest.jit ? v[.nativeSpansReused] : v[.nativeRangesReused], v[.nativeRetiredWhileInNative],
                                     v[.nativeRequestsDead]])
     }
@@ -1248,9 +1276,97 @@ func randomProgramsAgreeWithTheirModelUnderTheCompileThreadReplacingMethods(_ co
     print("random programs \(config) jit-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5]) dead=\(r[6])")
     #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
     // Part 3a, step 0c: `reused` is the spans a later unit took over a
-    // retired unit's (`nativeSpansReused`); where units retired, one is.
-    #expect(r[3] == 0 || r[4] > 0, "units retired (\(r[3])) and no later unit took a retired unit's span")
+    // retired unit's (`nativeSpansReused`), printed and not asserted: in the
+    // VM bundle's load a retired unit's span came back after the run's last
+    // batch in 3 configurations of 8 (part3a/runs/vm-suite-1.txt), against
+    // 1 to 12 alone. JitTests' `aRetiredUnitsSpanIsTakenByALaterUnit` forces
+    // the order and asserts it.
 }
+/// Part 3a (docs/modules/native-tier-compile.md, "Part 3a: what is hot,
+/// and the interpreter's entry"): the same programs under `--jit hot`, with
+/// and without the replacing step, in the stress configurations: every
+/// answer the model's, no publication took a stop, the native verifier at
+/// every stop silent; over a configuration's seeds, entries at a send, ticks
+/// and requests from workers each counted above 0. Thresholds of one tick
+/// and two calls (a program lasts milliseconds). Ten seeds a configuration
+/// (`KAJO_NATIVE_SEEDS` overrides).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheHotJit(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomHot.take(config)
+    _ = randomHotCounts.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$jitMode.withValue("hot") {
+            try nativeRandomPrograms(config, counters: randomHotNative, scavenges: randomScavengesHot, label: "hot",
+                                     seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+        }
+    }
+    let t = randomHot.take(config)
+    let h = randomHotCounts.take(config)
+    print("random programs \(config) hot: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) (ticks \(h.tickRequests), calls \(h.callRequests)) entered=\(h.entered) entryMisses=\(h.entryMisses) declinedInNative=\(h.declinedInNative) flushes=\(h.flushes) boundBlockTicks=\(h.boundBlockTicks)")
+    // Under `preemptEveryPoll` a Process is resumed at every second budget
+    // check, and the driver enters its bound frames at the resume
+    // (`nativeEntries` 9802 over ten seeds, `entryMisses` 0 in part 3a's
+    // runs): no interpreted send reached a bound method there.
+    #expect(t.published > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0 && (h.entered > 0 || config == .preemptEveryPoll),
+            "hot: \(h)")
+}
+
+/// Part 3a: the same with the method-replacing step beside the hot compile
+/// thread (installs are ticked like any other method, not asked for).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheHotJitReplacingMethods(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomHotReplacing.take(config)
+    _ = randomHotReplaced.take(config)
+    _ = randomHotReplacingCounts.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$jitMode.withValue("hot") {
+            try NativeTest.$replacing.withValue(true) {
+                try nativeRandomPrograms(config, counters: randomHotReplacingNative, scavenges: randomScavengesHotReplacing,
+                                         label: "hot-replacing",
+                                         seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+            }
+        }
+    }
+    let t = randomHotReplacing.take(config)
+    let r = randomHotReplaced.take(config)
+    let h = randomHotReplacingCounts.take(config)
+    print("random programs \(config) hot-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) entered=\(h.entered) flushes=\(h.flushes)")
+    #expect(t.published > 0 && r[0] > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0
+            && (h.entered > 0 || config == .preemptEveryPoll), "hot-replacing: \(h)")
+}
+let randomHot = LateTally()
+let randomHotNative = NativeTally()
+let randomScavengesHot = ScavengeTally()
+let randomHotReplacing = LateTally()
+let randomHotReplacingNative = NativeTally()
+let randomScavengesHotReplacing = ScavengeTally()
+let randomHotReplaced = ReplaceTally()
+let randomHotCounts = HotTally()
+let randomHotReplacingCounts = HotTally()
+
+/// Part 3a: the workers' counters over a configuration's seeds.
+final class HotTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var c: [String: NativeJitWorkerCounters] = [:]
+    func add(_ k: RandomConfig, _ x: NativeJitWorkerCounters) {
+        lock.lock()
+        var o = c[k.rawValue] ?? NativeJitWorkerCounters()
+        o.ticks &+= x.ticks; o.tickRequests &+= x.tickRequests; o.calls &+= x.calls; o.callRequests &+= x.callRequests
+        o.entered &+= x.entered; o.entryMisses &+= x.entryMisses; o.declinedInNative &+= x.declinedInNative; o.flushes &+= x.flushes
+        o.boundBlockTicks &+= x.boundBlockTicks
+        c[k.rawValue] = o
+        lock.unlock()
+    }
+    func take(_ k: RandomConfig) -> NativeJitWorkerCounters {
+        lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }
+        return c[k.rawValue] ?? NativeJitWorkerCounters()
+    }
+}
+
 let randomJit = LateTally()
 let randomJitNative = NativeTally()
 let randomScavengesJit = ScavengeTally()

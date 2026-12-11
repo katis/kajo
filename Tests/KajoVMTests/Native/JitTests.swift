@@ -373,6 +373,27 @@ end
         #expect(r.fired && r.failures > 0, "\(r.messages)")
     }
 
+    /// Part 3a, step 0c: a later unit takes a retired unit's span. Every
+    /// group is unbound in a stop (the tests' seam, as a death would), so
+    /// every unit retires; an install asks for a copy of f1:, and the
+    /// compile thread's next step gives the retired spans back (no worker is
+    /// inside native code) and lowers the copy into one of them
+    /// (`nativeSpansReused`, on the run line).
+    @Test func aRetiredUnitsSpanIsTakenByALaterUnit() throws {
+        let rt = try jitRuntime(batch: 8)
+        rt.compileAll()
+        let all = rt.image.nativeMethodInfos().map { Oop(raw: $0.oop) }
+        _ = rt.vm.unbindNativeForTest(all)
+        let retired = rt.counter(.nativeUnitsRetired)
+        rt.vm.replaceMethods([rt.method("f1:")])
+        rt.compileAll()
+        rt.vm.withWorldStopped {}
+        print("jit span-reused retired=\(retired) reused=\(rt.counter(.nativeSpansReused)) \(rt.jitLine)")
+        #expect(retired > 0 && rt.counter(.nativeSpansReused) >= 1)
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop()
+    }
+
     // MARK: - a retired unit's span while a worker is inside it
 
     /// The ring's primitive method `pid:` in a unit of its own (batches of

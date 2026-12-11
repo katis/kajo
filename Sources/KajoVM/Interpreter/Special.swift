@@ -236,7 +236,7 @@ func isArray(_ om: ObjectMemory, _ v: UInt64) -> Bool {
 func isSelectorOf(_ s: StatePointer, _ sel: UInt64, arity n: Int, receiver rcv: UInt64) -> Bool {
     let om = unsafe s.pointee.om
     guard sel & Oop.objectTagMask == 0, sel != 0, om.headerWord(sel) & Header.classMask == WellKnown.symbol else { return false }
-    let method = unsafe lookupMiss(s, classIndexOf(om, rcv), sel)
+    let method = unsafe lookupPlain(s, classIndexOf(om, rcv), sel)
     if method != 0 { return untagged(om.load(Oop(raw: method), MethodLayout.argc).raw) == n }
     // No method: the arity as the bytes spell it (binary 1, else colons).
     let o = Oop(raw: sel)

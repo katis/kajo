@@ -11,15 +11,15 @@
 // - The method facts the generator emits from (`NativeMethodInfo`): the
 //   plain instructions with the verifier's traced depth before each.
 
-/// The interface's version: the descriptor's and the vtable's shape. A
-/// module of another version is refused whole. 2 since the native tier's
-/// core, part 2 (docs/modules/native-tier-core.md): the descriptor ends
-/// with its unit's resume base and number, a group record with its unit.
-/// 3 since the iPhone's speed on `walk`, part 2 (docs/modules/
-/// iphone-walk.md): a primitive method's activation tail-calls `k_prim`,
-/// which calls the vtable's slot 14 (VT_PRIM, `nativePrimitive`), and
-/// `k_send_rest` takes the answer "go on" from VT_SEND_SLOW.
-package let nativeFormatVersion: UInt64 = 3
+/// The interface's version: the descriptor's and the vtable's shape. A module of another version is refused
+/// whole. 2 since the native tier's core, part 2 (docs/modules/native-tier-core.md): the descriptor ends with
+/// its unit's resume base and number, a group record with its unit. 3 since the iPhone's speed on `walk`, part
+/// 2 (docs/modules/iphone-walk.md): a primitive method's activation tail-calls `k_prim`, which calls the
+/// vtable's slot 14 (VT_PRIM, `nativePrimitive`), and `k_send_rest` takes the answer "go on" from VT_SEND_SLOW.
+/// 4 since part 3a of docs/modules/native-tier-compile.md: `W_CACHE` names native
+/// code's own lookup cache (`Worker.nativeCache`, at the worker's end).
+/// (The layout hash moved with it, so every older module is refused at the bind.)
+package let nativeFormatVersion: UInt64 = 4
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -45,7 +45,7 @@ package enum NativeLayout {
             ("W_FLAG", off(\Worker.interp.safepointFlag)),
             ("FLAG_BARRIER_WORD", UInt64(barrierWordIndex)),
             ("W_SENDS", off(\Worker.interp.counters.sends)),
-            ("W_CACHE", off(\Worker.interp.cache)),
+            ("W_CACHE", off(\Worker.nativeCache)),
             ("W_STACKBASE", off(\Worker.interp.stackBase)),
             ("W_STACKEND", off(\Worker.interp.stackEnd)),
             ("W_TABLE", off(\Worker.interp.om.table)),

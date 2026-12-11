@@ -35,6 +35,16 @@ let tallyRows: [(tally: String, function: String, reason: String)] = [
     ("randomJitReplacingNative", "runRandom", "adds; the compile thread's replacing test takes it"),
     ("randomScavengesJitReplacing", "runRandom", "adds; the compile thread's replacing test takes it"),
     ("randomJitReplaced", "RandomReplacer", "adds at its finish under the compile thread; its replacing test takes it"),
+    // Part 3a: the hot compile thread's two tests have tallies of their own.
+    ("randomHot", "runRandom", "adds; the hot test takes it"),
+    ("randomHotNative", "runRandom", "adds; the hot test takes it"),
+    ("randomScavengesHot", "runRandom", "adds; the hot test takes it"),
+    ("randomHotCounts", "runRandom", "adds the workers' counters; the hot test takes it"),
+    ("randomHotReplacing", "runRandom", "adds; the hot replacing test takes it"),
+    ("randomHotReplacingNative", "runRandom", "adds; the hot replacing test takes it"),
+    ("randomScavengesHotReplacing", "runRandom", "adds; the hot replacing test takes it"),
+    ("randomHotReplacingCounts", "runRandom", "adds the workers' counters; the hot replacing test takes it"),
+    ("randomHotReplaced", "RandomReplacer", "adds at its finish under the hot compile thread; its replacing test takes it"),
 ]
 
 /// What the rule found in `files` (path and text): the tallies, and each

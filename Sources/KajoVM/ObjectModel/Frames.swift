@@ -217,12 +217,12 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
     let r = unsafe restore(s)
     let rcv = unsafe (r.sp - argc).pointee
     let cls = classIndexOf(om, rcv)
-    var method = unsafe lookupMiss(s, cls, sel)
+    var method = unsafe lookupPlain(s, cls, sel)
     var n = argc
     var out: Regs
     if method == 0 {
         // doesNotUnderstand: — the Message replaces the arguments.
-        let handler = unsafe lookupMiss(s, cls, s.pointee.doesNotUnderstand.raw)
+        let handler = unsafe lookupPlain(s, cls, s.pointee.doesNotUnderstand.raw)
         if handler == 0 {
             return unsafe failAt(s, r.pc, r.sp, r.fp, r.hdr, 0, .doesNotUnderstand, sel, rcv)
         }

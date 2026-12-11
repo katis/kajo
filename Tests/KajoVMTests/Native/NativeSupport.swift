@@ -53,6 +53,11 @@ enum NativeTest {
     /// programs' runtimes compile with the compile thread
     /// (`randomProgramsAgreeWithTheirModelUnderTheCompileThread`).
     @TaskLocal static var jit = false
+    /// Part 3a: the compile thread's mode for the random programs (`hot`:
+    /// workers ask for what they spend their time in, at thresholds of one
+    /// tick and two calls, since a program lasts milliseconds).
+    @TaskLocal static var jitMode = "all"
+    static var hot: Bool { jit && jitMode == "hot" }
 
     /// Part 2c: unit 0 for the compile thread (a batch of no method: the
     /// trampoline and the shared functions) for an image's nil, true and

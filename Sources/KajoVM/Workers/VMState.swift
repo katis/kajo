@@ -442,6 +442,10 @@ enum Counter: Int, CaseIterable {
     /// Part 3a: requests a batch dropped because the same method was asked
     /// for twice in it (lowered once).
     case nativeJitDuplicates
+    /// Part 3a: budget checks that found a publication since the worker's
+    /// last (each flushes the worker's caches, but in the broken variant
+    /// `jitNoFlushAfterPublication`).
+    case nativeJitPublicationsSeen
 }
 
 /// A snapshot of the counters.

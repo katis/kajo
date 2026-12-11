@@ -178,3 +178,360 @@ extension Runtime {
         rt.stop()
     }
 }
+
+// MARK: - the interpreter's entry (step 3)
+
+/// `nil callUntil: flag` sends `leafOne:` until slot 1 of `flag` is not
+/// nil, answering the last answer; `nil performLoop: n` and `nil
+/// viaPerform: i` send `leafOne:` through `perform:with:` (primitive 87,
+/// whose `send` runs inside the primitive: inside native code when the
+/// sender is native); `nil stepped` steps itself into `plus:` (primitive
+/// 158, as StepTokenTests).
+let entrySrc = hotSrc + jitSpinSrc + """
+
+method UndefinedObject callUntil: temps=1
+  push_int 0
+  store_temp 1
+again:
+  push_temp 0
+  push_int 1
+  at
+  is_nil
+  jump_if_false done
+  push_nil
+  push_temp 1
+  send leafOne: 1
+  store_temp 1
+  jump again
+done:
+  push_temp 1
+  return_top
+end
+method UndefinedObject perform:with: temps=0 prim=87
+  push_nil
+  return_top
+end
+method UndefinedObject viaPerform: temps=0
+  push_nil
+  push_lit #leafOne:
+  push_temp 0
+  send perform:with: 2
+  return_top
+end
+method UndefinedObject performLoop: temps=2
+  push_int 0
+  store_temp 1
+  push_int 0
+  store_temp 2
+again:
+  push_temp 2
+  push_temp 0
+  lt
+  jump_if_false done
+  push_nil
+  push_temp 2
+  send viaPerform: 1
+  push_temp 1
+  add
+  store_temp 1
+  push_temp 2
+  push_int 1
+  add
+  store_temp 2
+  jump again
+done:
+  push_temp 1
+  return_top
+end
+method Process primStep:frame: temps=0 prim=158
+  push_nil
+  return_top
+end
+method Process stopForDebugger temps=0
+  push_self
+  push_int 0
+  push_nil
+  send primStep:frame: 2
+  return_top
+end
+method UndefinedObject plus: temps=0
+  push_nil
+  push_temp 0
+  send leafOne: 1
+  return_top
+end
+method UndefinedObject stepped temps=0
+  push_nil
+  send activeProcess 0
+  push_int 1
+  push_this_context
+  send primStep:frame: 2
+  pop
+  push_nil
+  push_int 40
+  send plus: 1
+  push_nil
+  push_int 0
+  send plus: 1
+  add
+  return_top
+end
+"""
+
+/// The sum `callLoop:` and `performLoop:` answer for n.
+func leafSum(_ n: Int64) -> Int64 { n * (n + 1) / 2 }
+
+extension HotTests {
+    /// An interpreted send to a bound method enters its code at pc 0
+    /// (`callLoop:` interpreted, `leafOne:` bound at start; no tick asks for
+    /// anything): the answer right, every send but the first few through
+    /// the entry, the native verifier silent.
+    @Test func anInterpretedSendToABoundMethodEntersItsCode() throws {
+        let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535)
+        let p = rt.spawn("callLoop:", [Oop(smallInteger: 100_000)])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.entry.end")
+        rt.vm.withWorldStopped {}
+        print("hot entry answer=\(rt.result(p)) entries=\(rt.vm.nativeCounters.entries) \(rt.hotLine)")
+        #expect(rt.result(p) == leafSum(100_000))
+        #expect(rt.hot.entered > 90_000 && rt.hot.entryMisses >= rt.hot.entered, "\(rt.hotLine)")
+        #expect(rt.hot.enteredInsideNative == 0 && rt.hot.enteredWhileStepping == 0)
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop()
+    }
+
+    /// The entry off (`KAJO_JIT_ENTRY=0`, here the configuration's `entry`):
+    /// the same program runs with no entry and no entry miss, through the
+    /// interpreter's own cache.
+    @Test func withTheEntryOffNothingEnters() throws {
+        let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535, entry: false)
+        let p = rt.spawn("callLoop:", [Oop(smallInteger: 100_000)])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.entryOff.end")
+        rt.vm.withWorldStopped {}
+        print("hot entry-off answer=\(rt.result(p)) entries=\(rt.vm.nativeCounters.entries) \(rt.hotLine)")
+        #expect(rt.result(p) == leafSum(100_000))
+        let h = rt.hot
+        #expect(h.entered == 0 && h.entryMisses == 0 && h.declinedInNative == 0 && h.declinedOther == 0 && h.declinedNoResume == 0)
+        rt.stop()
+    }
+
+    /// Inside native code's slow paths the miss answers the method and the
+    /// send activates it inline (`viaPerform:` bound: its `perform:with:`
+    /// runs in VT_INVOKE, whose `send` misses for `leafOne:`, bound):
+    /// `declinedInNative` counts them, no entry is decided there. The broken
+    /// variant `jitEntryInsideNative` decides the entry inside the wrapper,
+    /// and its own count says so (the driver then enters the frame at pc 0,
+    /// so the program's answer stays right: the variant shows as the
+    /// count).
+    func insideNative(broken: Bool) throws -> NativeJitWorkerCounters {
+        let rt = try hotRuntime(entrySrc, atStart: ["leafOne:", "viaPerform:", "perform:with:"], ticks: 1 << 20, calls: 65535) { c in
+            c.nativeCompileSwitches.jitEntryInsideNative = broken
+        }
+        let p = rt.spawn("performLoop:", [Oop(smallInteger: 20_000)])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.inNative.end")
+        rt.vm.withWorldStopped {}
+        print("hot in-native broken=\(broken) answer=\(rt.result(p)) \(rt.hotLine)")
+        #expect(rt.result(p) == leafSum(20_000))
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        let h = rt.hot
+        rt.stop()
+        return h
+    }
+
+    @Test func insideNativeCodeTheSendActivatesInline() throws {
+        let h = try insideNative(broken: false)
+        #expect(h.declinedInNative > 0 && h.enteredInsideNative == 0 && h.entered > 0, "\(h)")
+    }
+
+    @Test func theBrokenEntryInsideNativeCodeIsCounted() throws {
+        let h = try insideNative(broken: true)
+        #expect(h.enteredInsideNative > 0, "the broken variant decided no entry inside native code: \(h)")
+    }
+
+    /// A method bound while a worker holds it in its lookup cache is
+    /// entered after the worker's next budget check (the flush after a
+    /// publication). `callUntil:` interpreted sends `leafOne:`, unbound and
+    /// in the worker's cache; `leafOne:` is then compiled and published
+    /// (the test's own steps); a second publication's sighting says a
+    /// budget check came after the first; then the flag. The broken variant
+    /// `jitNoFlushAfterPublication` never flushes: nothing enters (no stop
+    /// runs meanwhile, which would flush).
+    func boundWhileCached(broken: Bool) throws -> (answer: Int64, h: NativeJitWorkerCounters, seen: UInt64) {
+        let rt = try hotRuntime(entrySrc, ticks: 1 << 20, calls: 65535) { c in c.nativeCompileSwitches.jitNoFlushAfterPublication = broken }
+        let flag = rt.vm.newArray(1)
+        let p = rt.spawn("callUntil:", [flag])
+        _ = eventually(60, margin: "hot.cached.running") { rt.vm.liveProcessCount > 0 }
+        usleep(5000)
+        #expect(rt.vm.jitAskForTest(rt.method("leafOne:")))
+        rt.compileAll()
+        let bound = eventually(underThreadSanitizer ? 600 : 120, margin: "hot.cached.seen1") { rt.counter(.nativeJitPublicationsSeen) >= 1 }
+        #expect(rt.vm.jitAskForTest(rt.method("plus:")))
+        rt.compileAll()
+        let again = eventually(underThreadSanitizer ? 600 : 120, margin: "hot.cached.seen2") { rt.counter(.nativeJitPublicationsSeen) >= 2 }
+        rt.spawn("raise:", [flag])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.cached.end")
+        rt.vm.withWorldStopped {}
+        let r = (rt.result(p), rt.hot, rt.counter(.nativeJitPublicationsSeen))
+        print("hot bound-while-cached broken=\(broken) seen=\(bound) \(again) answer=\(r.0) \(rt.hotLine)")
+        #expect(bound && again)
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop()
+        return r
+    }
+
+    @Test func aMethodBoundWhileCachedIsEnteredAfterTheNextBudgetCheck() throws {
+        let r = try boundWhileCached(broken: false)
+        #expect(r.answer > 0 && r.h.flushes >= 1 && r.h.entered > 0, "\(r.h)")
+    }
+
+    @Test func withoutTheFlushABoundMethodInTheCacheIsNeverEntered() throws {
+        let r = try boundWhileCached(broken: true)
+        #expect(r.answer > 0 && r.h.flushes == 0 && r.h.entered == 0, "\(r.h)")
+    }
+
+    /// A stepped Process never enters (rule 11): stepping into a bound
+    /// method (`plus:`, bound at start, whose send of `leafOne:` is a poll)
+    /// stops in its frame as interpreted stepping does (the same step stops
+    /// as with no native code). The
+    /// broken variant `jitEntryIgnoresStepping` decides the entry while the
+    /// Process steps; the driver refuses it again (rule 11 is the driver's
+    /// too), so it shows as its count.
+    func steppedEntry(broken: Bool, native: Bool = true) throws -> (answer: Int64, stepStops: UInt64, h: NativeJitWorkerCounters) {
+        let rt = native
+            ? try hotRuntime(entrySrc, atStart: ["plus:"], ticks: 1 << 20, calls: 65535) { c in c.nativeCompileSwitches.jitEntryIgnoresStepping = broken }
+            : try Runtime(entrySrc, background: 1, native: false)
+        let p = rt.spawn("stepped")
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.stepped.end")
+        rt.vm.withWorldStopped {}
+        let r = (rt.result(p), rt.vm.counters[.stepStops], rt.hot)
+        print("hot stepped native=\(native) broken=\(broken) answer=\(r.0) stepStops=\(r.1) \(rt.hotLine)")
+        rt.stop()
+        return r
+    }
+
+    @Test func aSteppedProcessNeverEntersAndStepsIntoTheBoundMethodsFrame() throws {
+        let plain = try steppedEntry(broken: false, native: false)
+        let r = try steppedEntry(broken: false)
+        #expect(r.answer == 42 && plain.answer == 42)
+        // The first send of `plus:` is made while the Process steps (into:
+        // its stop comes at the poll inside `plus:`); the second after the
+        // step ended, and enters.
+        #expect(r.h.declinedStepping > 0 && r.h.enteredWhileStepping == 0, "\(r.h)")
+        #expect(r.stepStops == plain.stepStops && r.stepStops > 0, "step stops \(r.stepStops), interpreted \(plain.stepStops)")
+    }
+
+    @Test func theBrokenEntryWhileSteppingIsCounted() throws {
+        let r = try steppedEntry(broken: true)
+        #expect(r.answer == 42 && r.h.enteredWhileStepping > 0, "\(r.h)")
+    }
+
+    /// A terminate waiting for the worker's next budget check: the entries
+    /// in between are declined (`declinedInterrupt`), so the Process goes
+    /// no further into native code. Repeated until one round sees the window
+    /// (a terminate set just before a budget check leaves none).
+    @Test func aPendingTerminateDeclinesTheEntry() throws {
+        var declined: UInt64 = 0
+        for round in 0..<10 where declined == 0 {
+            let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535)
+            let flag = rt.vm.newArray(1)
+            let p = rt.spawn("callUntil:", [flag])
+            _ = eventually(60, margin: "hot.terminate.running") { rt.vm.liveProcessCount > 0 }
+            usleep(2000)
+            rt.vm.terminate(p)
+            rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.terminate.end")
+            rt.vm.withWorldStopped {}
+            declined = rt.hot.declinedInterrupt
+            print("hot terminate round=\(round) state=\(rt.state(p)) \(rt.hotLine) declinedInterrupt=\(declined)")
+            rt.stop()
+        }
+        #expect(declined > 0)
+    }
+
+    /// The line read again after the activation: a test's hook between the
+    /// activation and the entry's checks unbinds `leafOne:` in a stop (the
+    /// tests' seam, as a death would); the entry finds no resume point and
+    /// the frame runs interpreted, the answer right.
+    @Test func aMethodUnboundBetweenTheMissAndTheEntryRunsInterpreted() throws {
+        let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535, start: false)
+        let leaf = rt.method("leafOne:")
+        let box = EntryHookBox(rt.vm, leaf)
+        box.install()
+        rt.start()
+        let p = rt.spawn("callLoop:", [Oop(smallInteger: 1000)])
+        if eventually(underThreadSanitizer ? 600 : 120, margin: "hot.unbound.inside", { box.inside.load(ordering: .acquiring) }) {
+            _ = rt.vm.unbindNativeForTest([leaf])
+        }
+        box.release.store(true, ordering: .releasing)
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.unbound.end")
+        rt.vm.setNativeWrapperHook(nil)
+        rt.vm.withWorldStopped {}
+        print("hot unbound-at-entry fired=\(box.fired.load(ordering: .relaxed)) answer=\(rt.result(p)) bound=\(rt.vm.isNativeBound(leaf)) \(rt.hotLine)")
+        #expect(box.fired.load(ordering: .relaxed) && rt.result(p) == leafSum(1000))
+        #expect(rt.hot.declinedNoResume >= 1 && !rt.vm.isNativeBound(leaf), "\(rt.hotLine)")
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop()
+    }
+
+    /// `perform:` from interpreted code of a bound method: `isSelectorOf`
+    /// takes the plain lookup (the method, never the entry's 0), and the
+    /// `send` inside the primitive enters (`performLoop:` and `viaPerform:`
+    /// interpreted, `leafOne:` bound).
+    @Test func aPerformFromInterpretedCodeFindsTheBoundMethodAndEntersIt() throws {
+        let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535)
+        let p = rt.spawn("performLoop:", [Oop(smallInteger: 20_000)])
+        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.perform.end")
+        rt.vm.withWorldStopped {}
+        print("hot perform answer=\(rt.result(p)) \(rt.hotLine)")
+        #expect(rt.result(p) == leafSum(20_000) && rt.hot.entered > 0)
+        #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
+        rt.stop()
+    }
+
+    /// A module made for interface version 3 (`W_CACHE` the interpreter's
+    /// cache) is refused whole by this VM, and the program runs interpreted.
+    @Test func aModuleOfInterfaceVersion3IsRefused() throws {
+        #expect(nativeFormatVersion == 4)
+        let module = try moduleLowered(from: hotSrc, editingFacts: editingConstant("FORMAT_VERSION") { _ in 3 })
+        let rt = try Runtime(hotSrc, background: 1, native: false, module: module)
+        let r = try #require(rt.vm.nativeReport)
+        print("hot version3: refused=\(r.refused ?? "-") bound=\(r.bound)")
+        #expect(r.refused?.contains("interface version 3") == true && r.bound == 0, "\(r)")
+        let p = rt.spawn("callLoop:", [Oop(smallInteger: 100)])
+        #expect(rt.waitAllTerminated())
+        #expect(rt.result(p) == leafSum(100))
+        rt.stop()
+    }
+}
+
+/// The entry's test hook: at the first entry of `leafOne:`, worker 1 is held
+/// (parking for any stop, its registers saved) until the test, which unbinds
+/// the method in a stop meanwhile, releases it.
+final class EntryHookBox: @unchecked Sendable {
+    let vm: VM
+    let method: Oop
+    let inside = Atomic<Bool>(false)
+    let release = Atomic<Bool>(false)
+    let fired = Atomic<Bool>(false)
+    let cell = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+    init(_ vm: VM, _ method: Oop) {
+        self.vm = vm
+        self.method = method
+    }
+    deinit { cell.deallocate() }
+    func at(_ kind: Int32, _ m: UInt64) {
+        guard kind == jitEntryHookKind, m == method.raw, !fired.load(ordering: .relaxed) else { return }
+        fired.store(true, ordering: .relaxed)
+        inside.store(true, ordering: .releasing)
+        let t0 = now()
+        let bound: UInt64 = underThreadSanitizer ? 600_000_000_000 : 120_000_000_000
+        while !release.load(ordering: .acquiring) && now() &- t0 < bound {
+            if !vm.parkIfStopRequested(worker: 1) { usleep(100) }
+        }
+    }
+    func install() {
+        var hook = unsafe NativeWrapperHook()
+        unsafe hook.context = Unmanaged.passUnretained(self).toOpaque()
+        unsafe hook.at = { ctx, kind, m in unsafe Unmanaged<EntryHookBox>.fromOpaque(ctx!).takeUnretainedValue().at(kind, m) }
+        unsafe cell.initialize(to: hook)
+        vm.setNativeWrapperHook(cell)
+    }
+}

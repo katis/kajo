@@ -205,9 +205,16 @@ func theRingBoundLateAnswersAsBoundAtStart(_ workers: Int) throws {
 /// A forward before the publication: with the comparison the request is
 /// dropped; without it the old method's group is bound to the new method,
 /// and the verifier at the next stop says so.
+///
+/// Part 3a: `b` is a copy of f4: made by an install (its request queued after
+/// the bind's), so `a`'s request, rewritten to `b`, meets the comparison
+/// whatever order the bind's requests take. With f4: itself the order
+/// decided it: a content hash covers the interface version, so version 4
+/// moved the methods between units, f4:'s own request came first, and `a`'s
+/// was dropped as bound already, the comparison never reached.
 func forwardBeforePublication(recheck: Bool) throws -> (dropped: UInt64, failures: UInt64) {
     let rt = try unitRuntime(late: true, thread: false, start: false) { $0.publishWithoutRecheck = !recheck }
-    let a = rt.method("f1:"), b = rt.method("f4:")
+    let a = rt.method("f1:"), b = try #require(rt.vm.replaceMethods([rt.method("f4:")]).first)
     #expect(rt.vm.forwardMethods([a], to: [b]))
     while rt.vm.publishNativeNext() != .none {}
     rt.vm.withWorldStopped {}

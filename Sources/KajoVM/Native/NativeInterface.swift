@@ -97,7 +97,7 @@ func nativeContinue(_ s: StatePointer, _ r: Regs, _ h0: Int, _ expected: UInt64)
     guard let (fn, pc) = unsafe nativeResume(s, r) else {
         // An interpreted frame the slow path activated above this one (its return leaves for the driver); part 3a: a call.
         unsafe markCaller(s, r, h0)
-        if let j = unsafe w.pointee.jit { unsafe jitCallOut(s, j, r.hdr == base ? 0 : r.hdr.pointee) }
+        if let j = unsafe w.pointee.jit, unsafe r.hdr - base > h0 { unsafe jitCallOut(s, j, r.hdr.pointee) }
         unsafe save(s, r.pc, r.sp, r.fp, r.hdr)
         unsafe w.pointee.native.counters.toInterpreterUnbound &+= 1
         return nil
@@ -180,9 +180,9 @@ func nativePollJump(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
 }
 
 /// A lookup cache miss: the full lookup, the line filled; 0 when nothing
-/// understands the selector. No pause.
+/// understands the selector. No pause. Part 3a: native code's cache.
 func nativeLookup(_ w: UnsafeMutableRawPointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
-    unsafe lookupMiss(nState(w), cls, sel)
+    unsafe lookupForNative(nState(w), cls, sel)
 }
 
 /// `doesNotUnderstand:` for the send that ended at `pc`.
@@ -231,7 +231,7 @@ func nativeSendSlow(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     var m = method
     let om = unsafe s.pointee.om
     if m == 0 {
-        m = unsafe lookupMiss(s, classIndexOf(om, (sp - argc).pointee), sel)
+        m = unsafe lookupForNative(s, classIndexOf(om, (sp - argc).pointee), sel)
         if m == 0 {
             return unsafe nativeContinue(s, doesNotUnderstand(s, code, sp, fp, hdr, sel, argc, length), h0, UInt64.max)
         }

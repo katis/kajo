@@ -435,6 +435,22 @@ struct NativeCompileTestSwitches: Sendable {
     /// facts reader's check that the request names a method (a native
     /// verifier failure) is what fails.
     var jitRequestNoSlot = false
+    /// Part 3a, the broken variant of the flush after a publication: a
+    /// worker's budget check never flushes its caches after a publication,
+    /// so a bound method it holds in its interpreter's cache from before is
+    /// never entered at a send (the counter of entries stays 0; no fault).
+    var jitNoFlushAfterPublication = false
+    /// Part 3a, the broken variant of the entry's stepping check: the entry
+    /// at a send does not ask whether the Process steps, so a stepped
+    /// Process's send enters native code (the stepping test fails: the
+    /// step does not stop in the callee's frame).
+    var jitEntryIgnoresStepping = false
+    /// Part 3a, the broken variant of the entry's in-native check: a
+    /// lookup's miss inside native code's slow paths answers the entry's 0
+    /// and the entry runs inside a wrapper (`switchToNative` set while
+    /// native code runs; the check that fails is the entry's own count of
+    /// entries made inside native code).
+    var jitEntryInsideNative = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

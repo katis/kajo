@@ -231,9 +231,10 @@ func bottomReturn(_ s: StatePointer, _ sp: UnsafeMutablePointer<UInt64>, _ fp: U
     return unsafe restoreLeaving(s)
 }
 
-/// A miss: full lookup, fill the line. 0 when nothing understands `sel`.
+/// A miss: full lookup, fill the line. 0 when nothing understands `sel` (part 3a: or the entry's pending method, NativeHot.swift).
 @inline(never)
 func lookupMiss(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
+    if let j = unsafe workerOf(s).pointee.jit, unsafe j.pointee.entryOn { return unsafe lookupMissEntry(s, j, cls, sel) }
     unsafe s.pointee.counters.cacheMisses &+= 1
     let m = unsafe lookupMethod(s.pointee.om, nilObject: s.pointee.nilObject, classIndex: cls, selector: Oop(raw: sel))
     if m == .none { return 0 }
@@ -444,19 +445,18 @@ func grown(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMutablePoi
 func doesNotUnderstand(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMutablePointer<UInt64>,
                        _ fp: UnsafeMutablePointer<UInt64>, _ hdr: UnsafeMutablePointer<UInt64>,
                        _ sel: UInt64, _ argc: Int, _ length: Int) -> Regs {
+    // Part 3a: the bound method the send's miss left pending (NativeHot.swift).
+    if let j = unsafe workerOf(s).pointee.jit, unsafe j.pointee.pendingMethod != 0, let r = unsafe jitTakePending(s, j, pc, sp, fp, hdr, sel, argc, length) { return r }
     let rcv = unsafe (sp - argc).pointee
     let m = unsafe Machine(state: s)
     let cls = m.classIndex(of: Oop(raw: rcv))
-    let handler = unsafe lookupMiss(s, cls, s.pointee.doesNotUnderstand.raw)
+    let handler = unsafe lookupPlain(s, cls, s.pointee.doesNotUnderstand.raw)
     if handler == 0 { return unsafe failAt(s, pc, sp, fp, hdr, length, .doesNotUnderstand, sel, rcv) }
     unsafe save(s, pc, sp, fp, hdr)
-    // The iPhone's speed on `walk`, part 2, step 0 (docs/modules/
-    // iphone-walk.md): the two allocations below can stall, park for a stop
-    // or stop the world, and nothing else holds the handler meanwhile but
-    // its class's method dictionary; the worker's word that holds a
-    // primitive's method (a root of every stop, rewritten by a forwarding
-    // stop) holds it too, and it is read back after. No primitive runs
-    // here, so the word is free.
+    // The iPhone's speed on `walk`, part 2, step 0 (docs/modules/iphone-walk.md): the two allocations below can
+    // stall, park for a stop or stop the world, and nothing else holds the handler meanwhile but its class's
+    // method dictionary; the worker's word that holds a primitive's method (a root of every stop, rewritten by a
+    // forwarding stop) holds it too, and it is read back after. No primitive runs here, so the word is free.
     let w = unsafe workerOf(s)
     unsafe w.pointee.primitiveMethod = handler
     // A test's hook before the Message's allocations (nil but in that test).

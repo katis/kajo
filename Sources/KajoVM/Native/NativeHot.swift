@@ -91,6 +91,11 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     var declinedHost: UInt64 = 0
     var declinedNoResume: UInt64 = 0
     var declinedOther: UInt64 = 0
+    /// The broken variants' own counts: entries decided inside native code
+    /// (`jitEntryInsideNative`) and while the Process stepped
+    /// (`jitEntryIgnoresStepping`); 0 but in their tests.
+    var enteredInsideNative: UInt64 = 0
+    var enteredWhileStepping: UInt64 = 0
     /// Interpreted activations of a bound block method (a closure's
     /// `value` in the interpreter enters nothing in this part), counted at
     /// budget checks whose frame is such a block (a sample, not a count of
@@ -132,6 +137,11 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     unsafe j.initialize(to: NativeJitWorker(hot: hot, ticksOn: jit.hot, tickThreshold: UInt32(jit.ticks),
                                             callThreshold: UInt16(jit.calls), entryOn: jit.entry, startNs: nanoseconds()))
     unsafe w.pointee.jit = j
+    if jit.entry {
+        let cache = UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
+        unsafe cache.initialize(repeating: CacheEntry(classIndex: 0, selector: 0, method: 0), count: InterpreterState.cacheEntries)
+        unsafe w.pointee.nativeCache = cache
+    }
 }
 
 /// Release what `attachJit` allocated (`Worker.destroy`).
@@ -159,8 +169,11 @@ func jitBudgetCheck(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker
     let pub = unsafe b.pointee.shared.pointee.published.load(ordering: .relaxed)
     if unsafe pub != j.pointee.published {
         unsafe j.pointee.published = pub
-        unsafe Machine(state: s).flushCache()
-        unsafe j.pointee.counters.flushes &+= 1
+        unsafe vm.count(.nativeJitPublicationsSeen)
+        if unsafe !vm.pointee.config.nativeCompileSwitches.jitNoFlushAfterPublication {
+            unsafe Machine(state: s).flushCache()
+            unsafe j.pointee.counters.flushes &+= 1
+        }
     }
     guard unsafe j.pointee.ticksOn, unsafe w.pointee.native.inNative == 0, unsafe s.pointee.regs.hdr > 0,
           unsafe !nativeStepping(s) else { return }
@@ -174,8 +187,9 @@ func jitBudgetCheck(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker
     unsafe jitCount(vm, b, j, m, call: false)
 }
 
-/// `nativeContinue`'s part 3a (`--jit hot`): native code left for method
-/// `m`'s frame, which has no code: a call counted (out of line).
+/// `nativeContinue`'s part 3a (`--jit hot`): native code called method
+/// `m`, which has no code (its frame above the native one; a return into an
+/// unbound caller is not a call): a call counted (out of line).
 @inline(never)
 func jitCallOut(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ m: UInt64) {
     let w = unsafe workerOf(s)
@@ -266,9 +280,212 @@ func nativeJitWorkerTotals(_ vm: VMPointer) -> NativeJitWorkerCounters {
         t.declinedInterrupt &+= c.declinedInterrupt; t.declinedHost &+= c.declinedHost
         t.declinedNoResume &+= c.declinedNoResume; t.declinedOther &+= c.declinedOther
         t.boundBlockTicks &+= c.boundBlockTicks
+        t.enteredInsideNative &+= c.enteredInsideNative; t.enteredWhileStepping &+= c.enteredWhileStepping
         if c.firstEntryNs != 0 && (t.firstEntryNs == 0 || c.firstEntryNs < t.firstEntryNs) { t.firstEntryNs = c.firstEntryNs }
     }
     return t
+}
+
+// MARK: - the interpreter's entry (step 3)
+//
+// Under `--jit` (every mode; `KAJO_JIT_ENTRY=0` off) the interpreter enters
+// compiled code at a send to a bound method, through the lookup cache's
+// miss (decision 97's form M2), with `interpret` itself unchanged:
+//
+//   - native code has a lookup cache of its own (`Worker.nativeCache`, the
+//     facts' `W_CACHE`), so a bound method with no primitive never enters
+//     the interpreter's cache and an interpreted send to it misses;
+//   - the miss (`lookupMiss`, a call the loop already makes) finds the
+//     method through native code's cache and, when it is bound and has no
+//     primitive, leaves it in the worker's pending word and answers 0; the
+//     send then calls `doesNotUnderstand` (the loop's other call), which
+//     takes the pending method first (its selector compared) and enters it
+//     (`enterBoundSend`): the VM's own `activate`, then the entry's checks,
+//     then the loop leaves for the driver (`switchToNative`), which reads
+//     the line again (`nativeResume`) and enters at pc 0 with the code
+//     epoch stored and the early answer's token taken, as at a poll;
+//   - inside native code's slow paths (a wrapper's `send`: `perform:`, a
+//     special send's fallback, a super send) the miss answers the method
+//     itself and the send activates it inline: `nativeContinue` then finds
+//     its resume point at pc 0 (M2's one line against M);
+//   - every other caller of the lookup (`isSelectorOf`, `markedSend`, the
+//     handler lookup of `doesNotUnderstand`) calls `lookupPlain`, which
+//     answers the method and never the pending 0.
+//
+// With the entry off (no `--jit`, or `KAJO_JIT_ENTRY=0`) `Worker.nativeCache`
+// is the interpreter's cache, `Worker.jit` is nil or its `entryOn` false,
+// and `lookupMiss` takes the path it took before part 3a after one test of
+// the worker's `jit` word: the counters of the entry read 0 and a module
+// bound at start makes the fixture's native sends.
+
+/// The hook's kind in `enterBoundSend`, after the activation and before the
+/// entry's checks (the registers saved), so that a test can run a stop that
+/// unbinds the method there: the driver reads the line again.
+let jitEntryHookKind: Int32 = 6
+
+/// Part 3a: the interpreter's miss with the entry on (`lookupMiss`, out of
+/// line): native code's cache, else the full lookup; a bound method with no
+/// primitive is left pending and the answer is 0, or (inside native code)
+/// the method itself; anything else fills the interpreter's cache.
+@inline(never)
+func lookupMissEntry(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
+    let w = unsafe workerOf(s)
+    let m = unsafe lookupNative(s, cls, sel)
+    if m == 0 { return 0 }
+    if let table = unsafe w.pointee.native.table, unsafe enterable(s, table, m) {
+        unsafe j.pointee.counters.entryMisses &+= 1
+        if unsafe w.pointee.native.inNative != 0
+            && !(w.pointee.vm?.pointee.config.nativeCompileSwitches.jitEntryInsideNative ?? false) {
+            // Inside a wrapper: the send activates it inline, and
+            // `nativeContinue` finds its resume point at pc 0.
+            unsafe j.pointee.counters.declinedInNative &+= 1
+            return m
+        }
+        unsafe j.pointee.pendingMethod = m
+        unsafe j.pointee.pendingSelector = sel
+        return 0
+    }
+    unsafe fillInterp(s, cls, sel, m)
+    return m
+}
+
+/// Part 3a: a lookup for a caller that is not the interpreter's send: the
+/// method, never the entry's 0, and never a bound method in the
+/// interpreter's cache while the entry is on.
+@inline(never)
+func lookupPlain(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
+    let w = unsafe workerOf(s)
+    guard let j = unsafe w.pointee.jit, unsafe j.pointee.entryOn else { return unsafe lookupMiss(s, cls, sel) }
+    let m = unsafe lookupNative(s, cls, sel)
+    if m != 0, let table = unsafe w.pointee.native.table, unsafe !enterable(s, table, m) { unsafe fillInterp(s, cls, sel, m) }
+    return m
+}
+
+/// Part 3a: native code's lookup (VT_LOOKUP, `nativeSendSlow`): the cache
+/// `W_CACHE` names, which is the interpreter's own with the entry off.
+@inline(never)
+func lookupForNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
+    if let j = unsafe workerOf(s).pointee.jit, unsafe j.pointee.entryOn { return unsafe lookupNative(s, cls, sel) }
+    return unsafe lookupMiss(s, cls, sel)
+}
+
+/// Part 3a: native code's own cache probed, else the full lookup filling
+/// it (`W_CACHE`'s cache).
+@inline(never)
+func lookupNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
+    let nc = unsafe workerOf(s).pointee.nativeCache.unsafelyUnwrapped
+    let e = unsafe nc + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
+    if unsafe e.pointee.classIndex == cls && e.pointee.selector == sel { return unsafe e.pointee.method }
+    unsafe s.pointee.counters.cacheMisses &+= 1
+    let m = unsafe lookupMethod(s.pointee.om, nilObject: s.pointee.nilObject, classIndex: cls, selector: Oop(raw: sel))
+    if m == .none { return 0 }
+    unsafe e.pointee = CacheEntry(classIndex: cls, selector: sel, method: m.raw)
+    return m.raw
+}
+
+@inline(__always)
+func fillInterp(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64, _ m: UInt64) {
+    let e = unsafe s.pointee.cache + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
+    unsafe e.pointee = CacheEntry(classIndex: cls, selector: sel, method: m)
+}
+
+/// Bound (a line) and no primitive.
+@inline(__always)
+func enterable(_ s: StatePointer, _ table: UnsafeMutableRawPointer, _ m: UInt64) -> Bool {
+    let om = unsafe s.pointee.om
+    return unsafe nativeGroup(table, m) != nil && om.loadAtomic(bodyOffset: om.stateWord(m), MethodLayout.primitive) == tagged(0)
+}
+
+/// Part 3a: `doesNotUnderstand`'s first step: the bound method the send's
+/// miss left pending, entered when its selector is the send's; nil for the
+/// ordinary `doesNotUnderstand:`.
+@inline(never)
+func jitTakePending(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ pc: UnsafePointer<UInt8>,
+                    _ sp: UnsafeMutablePointer<UInt64>, _ fp: UnsafeMutablePointer<UInt64>, _ hdr: UnsafeMutablePointer<UInt64>,
+                    _ sel: UInt64, _ argc: Int, _ length: Int) -> Regs? {
+    let m = unsafe j.pointee.pendingMethod
+    unsafe j.pointee.pendingMethod = 0
+    guard unsafe j.pointee.pendingSelector == sel else { return nil }
+    return unsafe enterBoundSend(s, j, pc, sp, fp, hdr, m, argc, length)
+}
+
+/// Part 3a: activate the bound `method` for the send that ended at `pc`
+/// with the VM's own `activate`, then leave for the driver when native code
+/// may take the new frame. Each check has a reason, a counter and a test
+/// (HotTests): the Process runs; the activation pushed the method's frame
+/// at pc 0 (not the stack-overflow error); the worker is not inside native
+/// code (a wrapper activates inline); the caller is not the host's frame
+/// (the driver's rule; no send runs from the host's frame in a VM, a
+/// Process's first activation being `invoke`); the Process does not step
+/// (rule 11); no terminate or interrupt waits for this worker's next
+/// budget check; `nativeResume` finds the line and a resume point at pc 0
+/// with the traced depth. The driver then reads the line again and stores
+/// the code epoch before it enters, as at a poll; the early answer's token
+/// is the driver's too.
+@inline(never)
+func enterBoundSend(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ pc: UnsafePointer<UInt8>,
+                    _ sp: UnsafeMutablePointer<UInt64>, _ fp: UnsafeMutablePointer<UInt64>, _ hdr: UnsafeMutablePointer<UInt64>,
+                    _ method: UInt64, _ argc: Int, _ length: Int) -> Regs {
+    let w = unsafe workerOf(s)
+    let om = unsafe s.pointee.om
+    let out = unsafe activate(s, om, regsAt(s, pc, sp, fp, hdr), method, argc, length)
+    let leave = unsafe UnsafePointer(s.pointee.leaveCode)
+    guard unsafe s.pointee.exit == .running, unsafe out.pc != leave, unsafe out.pc == out.code,
+          unsafe out.hdr != s.pointee.stackBase, unsafe out.hdr[Frame.method] == method else {
+        unsafe j.pointee.counters.declinedOther &+= 1
+        return out
+    }
+    let sw = unsafe w.pointee.vm.map { unsafe $0.pointee.config.nativeCompileSwitches } ?? NativeCompileTestSwitches()
+    // A test's hook (nil but in that test): the registers saved, so it may
+    // park the worker for a stop that unbinds the method.
+    if let hook = unsafe w.pointee.nativeTier.wrapperHook, let f = unsafe hook.pointee.at {
+        unsafe save(s, out.pc, out.sp, out.fp, out.hdr)
+        unsafe f(hook.pointee.context, jitEntryHookKind, method)
+        let r = unsafe restore(s)
+        return unsafe enterDecide(s, j, w, r, hdr, sw)
+    }
+    return unsafe enterDecide(s, j, w, out, hdr, sw)
+}
+
+/// The entry's checks on the new frame `out` over the caller's header
+/// `callerHdr` (above).
+@inline(__always)
+private func enterDecide(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ w: WorkerPointer, _ out: Regs,
+                         _ callerHdr: UnsafeMutablePointer<UInt64>, _ sw: NativeCompileTestSwitches) -> Regs {
+    if unsafe w.pointee.native.inNative != 0 {
+        if !sw.jitEntryInsideNative {
+            unsafe j.pointee.counters.declinedInNative &+= 1
+            return out
+        }
+        // The broken variant: the entry decided inside a wrapper.
+        unsafe j.pointee.counters.enteredInsideNative &+= 1
+    }
+    if unsafe callerHdr == s.pointee.stackBase {
+        unsafe j.pointee.counters.declinedHost &+= 1
+        return out
+    }
+    if unsafe nativeStepping(s) {
+        if !sw.jitEntryIgnoresStepping {
+            unsafe j.pointee.counters.declinedStepping &+= 1
+            return out
+        }
+        // The broken variant: the entry decided while the Process steps
+        // (the driver refuses it again: rule 11 is the driver's too).
+        unsafe j.pointee.counters.enteredWhileStepping &+= 1
+    }
+    if let vm = unsafe w.pointee.vm, unsafe vm.shared(w.pointee.index).pointee.attention.load(ordering: .relaxed) != 0 {
+        unsafe j.pointee.counters.declinedInterrupt &+= 1
+        return out
+    }
+    guard unsafe nativeResume(s, out) != nil else {
+        unsafe j.pointee.counters.declinedNoResume &+= 1
+        return out
+    }
+    unsafe save(s, out.pc, out.sp, out.fp, out.hdr)
+    unsafe w.pointee.native.switchToNative = true
+    unsafe j.pointee.counters.entered &+= 1
+    if unsafe j.pointee.counters.firstEntryNs == 0 { unsafe j.pointee.counters.firstEntryNs = nanoseconds() &- j.pointee.startNs }
+    return unsafe leaving(s, out)
 }
 
 extension VM {
@@ -287,4 +504,11 @@ extension VM {
         guard let b = unsafe state.pointee.native else { return false }
         return unsafe nativeGroup(b.pointee.table, m.raw) != nil
     }
+}
+
+/// Part 3a: native code's own lookup cache cleared (`flushCache`, at every
+/// pause and after a publication; out of line).
+@inline(never)
+func flushNativeCache(_ nc: UnsafeMutablePointer<CacheEntry>) {
+    unsafe Bytes.set(nc, 0, InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride)
 }
