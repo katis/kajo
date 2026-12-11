@@ -35,6 +35,16 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // cleared) or forwards f1: to f4: (its slot is rewritten); the
     // publisher's check and the verifier at the next stop are the check.
     case nativeDeathLeavesRequest, nativeRequestReadOutside, nativeForwardLeavesRequest
+    // Part 3a of docs/modules/native-tier-compile.md: the compile thread's
+    // scenarios (part 2c built none). One thread runs the compile thread's
+    // steps (`compileNativeNext`) while another replaces f1: and collects
+    // after a worker's request for it was queued: with the request a raw
+    // oop (`jitRequestNoSlot`) the facts reader's check is the check. And
+    // one thread compiles a batch of the ring (every method a request) while
+    // another unbinds every group published so far in a stop (the tests'
+    // seam, as a death): with `jitPublishIntoRetired` a later group goes
+    // into the retired unit and the verifier at the next stop says so.
+    case jitRequestNoSlot, jitPublishIntoRetired
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -363,6 +373,36 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["dead"] = rt.counter(.nativeRequestsDead)
             r.numbers["dropped"] = rt.counter(.nativeRequestsDropped)
             seededStop(rt, verifyHeap: f == 0, &r)
+        case .jitRequestNoSlot:
+            let rt = try hotRuntime(start: false) { c in c.nativeCompileSwitches.jitRequestNoSlot = broken }
+            let a = rt.method("f1:")
+            guard rt.vm.jitAskForTest(a) else { r.failures.append("no request"); break }
+            let compiler = toySpawn { rt.compileAll() }
+            let other = toySpawn {
+                rt.vm.replaceMethods([a])
+                rt.vm.collect()
+            }
+            compiler.join()
+            other.join()
+            rt.compileAll()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["dead"] = rt.counter(.nativeRequestsDead)
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .jitPublishIntoRetired:
+            let rt = try jitRuntime(batch: 64, start: false) { c in c.nativeCompileSwitches.jitPublishIntoRetired = broken }
+            let all = rt.image.nativeMethodInfos().map { Oop(raw: $0.oop) }
+            let compiler = toySpawn { rt.compileAll() }
+            let other = toySpawn { _ = rt.vm.unbindNativeForTest(all) }
+            compiler.join()
+            other.join()
+            rt.compileAll()
+            rt.vm.withWorldStopped {}
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["deferred"] = rt.counter(.nativeRequestsDeferred)
+            seededStop(rt, verifyHeap: f == 0, &r)
         case .handshakeStackScan:
             // YoungCollectionTests.withoutTheHandshakeStackScanTheValueIsLost:
             // worker 2 (a helper thread) runs a Process that takes Y off
@@ -488,6 +528,12 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // first at seed 1; nativeRequestReadOutside 19, first at seed 10.
     .nativeDeathLeavesRequest: [1, 2, 3], .nativeForwardLeavesRequest: [1, 2, 3],
     .nativeRequestReadOutside: [8, 9, 10],
+    // Part 3a of docs/modules/native-tier-compile.md: the compile thread's
+    // scenarios (part3a/runs/seeded-search-*.txt): jitRequestNoSlot hits 65
+    // of 200, first at seed 2; jitPublishIntoRetired is not found in 1...2000
+    // and has no row (its window needs the whole unbinding stop between two
+    // publications of one batch); JitTests forces that order with a hook.
+    .jitRequestNoSlot: [1, 2, 3],
 ]
 
 @Suite struct SeededVariantTests {
