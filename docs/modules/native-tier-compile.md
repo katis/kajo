@@ -30,7 +30,8 @@ program runs. Compiled code is reached late, since nothing decides what
 is hot and the interpreter does not enter it at a send. Hot counters and
 the interpreter's entry are the part after it, split off by the main
 session so that part 2c stayed one part; the owner may reverse that. It
-is next and not briefed yet.
+is briefed as part 3a ("Part 3a: what is hot, and the interpreter's
+entry", at the end) and is with a build agent since 2026-12-11.
 
 ## What it is
 
@@ -2209,7 +2210,8 @@ The order:
    Split from part 2c by the main session when part 2c was briefed: the
    compile thread with its protocol change is one part's work, and
    until the entry exists compiled code is reached only as bound code
-   is reached today.
+   is reached today. Briefed 2026-12-11 as part 3a, at the end: `kajo
+   run|test --jit hot`.
 4. **Type records at call sites.**
 5. **Inlining with the way back.** Its ADR first, for the owner: ADR
    0015's "a native frame is an interpreter frame" changes. Drafted
@@ -2958,3 +2960,200 @@ they print (`deferred` in the mid-batch test, `whileRunning` in the
 running one), gives the model's unit two groups if its state count
 allows (so that the mid-batch retirement has a claim that finds it) and
 adds a counter of spans a later unit took from a retired one.
+
+## Part 3a: what is hot, and the interpreter's entry (briefed 2026-12-11, under the direction of decision 100)
+
+**What it is.** `kajo run|test --jit hot` starts a program interpreted
+and compiles what the program spends its time in, where `--jit all`
+compiles the whole image in heap order. And under `--jit` (every mode)
+the interpreter enters compiled code at a send to a bound method, where
+today compiled code is reached only from compiled code, at a Process's
+start or resume and at a budget check inside a loop.
+
+By the owner's direction this is built and then measured: no measuring
+part first, no rule that may refuse to build it. The checks are the
+house's: the model before the protocol's code, tests before the code
+with their broken variants, `interpret` in the disassembly, the core
+tier on the final code commit, a hand-back that says first what is not
+met.
+
+The facts this brief is written from, each with its file and line, read
+at f71aea4: `~/kajo-scratch/native-tier-compile/hot/facts.md` (a
+read-only reader's). Check each before building on it.
+
+**The main session's choices, which the owner may reverse.**
+
+1. *Hot is told by ticks at the budget check, not by a counter at every
+   send.* Both engines count one word down at every send and backward
+   jump and reach `pollSlow`'s budget part every 1024 of them
+   (`Workers/Poll.swift:46-51`, `VMConfig.pollEvery`). A tick there for
+   the frame's method costs the dispatch loop nothing. A counter at
+   every activation would change `interpret`. (V8 tells hot functions
+   the same way, by an interrupt budget.)
+2. *A method that compiled code calls and that has no code is asked for
+   where the call leaves native code* (`nativeContinue`'s unbound
+   answer, `toInterpreterUnbound`). A method with no send and no loop is
+   never the frame at a budget check, so ticks alone never see it (part
+   1's sampler had this fault); this path does.
+3. *The entry is decision 97's cache-miss form M2*, under `--jit` only.
+   A module bound at start in an app stays as it is: the entry ran 13.6
+   percent more instructions in 3.3 percent fewer cycles on the Mac and
+   no device has run it.
+4. *A block's `value` from interpreted code does not enter compiled
+   code in this part.* It reads no cache and no line today
+   (`Interpreter/Special.swift:105-106`). Its count is reported; it is
+   built next if the count asks.
+
+**Step 0: what part 2c left** (decision 103). Each with its failing or
+thin run first.
+
+a. `methodsAreCompiledAndPublishedWhileAProcessRunsThem` is sized for
+   the sanitizer (`jit.running.end` read 512 of 600 s in the loaded
+   sanitizer gate) and asserts `whileRunning` above 0.
+b. `aUnitThatRetiresMidBatchSendsItsLaterRequestsToALaterUnit` asserts
+   `deferred` above 0.
+c. A counter of spans a later unit took from a retired unit (the random
+   programs print `reused=0`, the module files' form only), on the run
+   line, asserted above 0 in the replacing random programs where units
+   retire, or said why it cannot be.
+d. The model's unit gets two groups if its state count allows, with a
+   claim that finds the mid-batch retirement when `publishCompiled` does
+   not read the unit's state (part 2c's `jitPublishIntoRetired`). If
+   the states do not allow it, say the count and leave it.
+
+**Step 1: the model first**, in a commit of its own. New against the
+model as it stands: a request made by a worker while it runs (not in a
+stop, as an install's is); the same method asked for twice; the
+interpreter reading a line at a send and entering through the driver.
+The facts say the entry goes through `drive` and `nativeResume`, which
+the model's resume step covers; show it or add the step. Each rule the
+new code leans on has its switch finding a claim.
+
+**Step 2: ticks and requests.** Starting positions; say where one was
+wrong.
+
+1. A small table a worker (method, count), direct mapped, at the
+   worker's end or behind a pointer there, so that no offset the
+   interpreter or a module reads moves. A key is a number: it is
+   compared, never followed, so a stale one only miscounts. The request
+   is always for the method of the frame that ticks, which is alive.
+2. At a budget check, after everything `pollSlow` does today and only
+   when the Process stays: if the frame's method has a line, today's
+   hand-over; else a tick, and at the threshold a request. The threshold
+   is a setting (`KAJO_JIT_TICKS`; start at 64, about 0.6 ms on top;
+   measured at 1, 16, 64 and 256).
+3. Where native code leaves for an unbound method, a count for that
+   method in the same table with a threshold of its own
+   (`KAJO_JIT_CALLS`; start at 256).
+4. A request from a worker: a slot under `requestLock`, the queue, the
+   wake, as an install's. Nothing that allocates Swift objects on the
+   poll's path (`nativeRequestAtInstall` builds arrays and a set: not
+   that function as it is). Write the lock order where the lock is
+   declared and in the doc: `requestLock` is a leaf, nothing is taken
+   while it is held and a holder never polls or parks; `pollSlow` takes
+   it holding no other lock.
+5. Asked twice: a worker's table marks what it asked for; two workers
+   may still ask for one method, so a batch compiles a method once
+   (today both copies are lowered and the second is dropped at its
+   publication).
+6. Requests now come a few at a time, and a batch is a unit with an
+   arena of at least 256 KiB a half and one of 4096 slots
+   (`lower/src/memory.rs:56-62`; 2048 one-method batches fill the
+   region's half). So: the thread gathers, waiting until a batch is full
+   or 2 ms have passed since its first request (a timed wait only while
+   a request is pending; idle stays untimed); an arena's run is what the
+   unit needs, rounded up to a block; the unit slots are raised if a
+   development session can pass them. Report code bytes against the
+   region's high-water mark for each mode. Giving memory out again stays
+   part 2d's.
+7. `--jit hot` makes no request at the bind (`Native/NativeBinding.swift:383-389`);
+   an install's method is ticked like any other and not asked for at
+   once in this mode. `all` and `product` stay as they are.
+
+**Step 3: the entry.** Decision 97's form M2
+(`~/kajo-scratch/native-tier-compile/entry/patches/M2.diff` on 6a65ff7,
+`results/step1/forms.md`; never reviewed: evidence, not code to paste).
+Starting positions:
+
+1. Native code gets a lookup cache of its own (`W_CACHE` names a pointer
+   at the worker's end). With the entry off the pointer names the
+   interpreter's cache, so a module bound at start behaves as it does
+   today. With it on, a bound method with no primitive never enters the
+   interpreter's cache, so an interpreted send to it misses, and the
+   miss (`lookupMiss`, out of line already) hands it to the entry. The
+   interface version and the layout hash change; every older module is
+   refused at the bind.
+2. The entry activates the method with the VM's own `activate` and
+   leaves for the driver when native code may take the frame: the
+   Process running, a frame pushed, pc 0, not inside native code, the
+   caller not the host's frame, not stepping, no interrupt pending, not
+   a slice's first instruction, `nativeResume` answering. Each condition
+   has a test that reaches it. The code epoch and the early answer's
+   token stay the driver's.
+3. A method bound while the program runs is in the interpreter's cache
+   from before. The caches are flushed at pauses only, and a kernel runs
+   with no pause. So a publication bumps a word, and a worker whose copy
+   is behind flushes its own cache at its next budget check. Nobody
+   writes another worker's cache.
+4. Every other caller of the lookup (`isSelectorOf`, `markedSend`, the
+   handler lookups) gets the method itself, never the entry's answer.
+5. On for every `--jit` mode; `KAJO_JIT_ENTRY=0` turns it off for a run
+   by hand and for the measurement's off arm, which must make no check
+   at all (decision 97's lesson: read what the off side still does).
+
+**Tests**, before the code where they can fail on the start. The twelve
+kernels at 1 and 8 workers under `--jit hot`, right, with native sends
+above 0 on every kernel that sends (the three Smalltalk kernels ran none
+under `--jit all`). The kernel's and the tools' tests under `--jit hot`.
+The random programs under `--jit hot` with and without the replacing
+thread, in every test gate, with entries at a send, ticks and requests
+from a worker each counted above 0 over a configuration. Forcing tests:
+each condition of the entry; a method bound while a worker holds it in
+its cache is entered after the worker's next budget check; a method
+that dies between its request and its facts (its frame returned, the
+method replaced and collected); a stepped Process never enters and
+stepping into a bound method shows its frames; a method asked for by two
+workers is lowered once.
+Broken variants, each a test switch with its row, each failing a named
+check: the entry with no stepping test; a bound method left in the
+interpreter's cache after a publication (never entered: a counter); the
+request made with no slot (a raw oop in the queue across a stop); the
+entry taken inside native code. Seeded scenarios for what the scheduler
+reaches, seeds inside the gate's budget or said not found, part 2c's
+missing scenario for the compile thread among them.
+
+**The bar.** `interpret` byte for byte the start's (its symbol's bytes
+and relocations, as decision 97 compared them), and no checked function
+differs but by a named reason (`lookupMiss`, `doesNotUnderstand` and
+`pollSlow` will); no struct the hot path reads through grows but at its
+end; interpreted kernels in the A/B inside the start's own spread at 1
+worker; a module bound at start with no `--jit` makes the fixture's
+native sends (`scripts/native-sends.txt` unchanged); every existing gate
+as it was; `just model-check`; the seeded gate inside its budget; `just
+arc-check`'s names; the core tier on the final code commit. The `jit`
+configuration of `scripts/native-check.sh` gains `hot`; where its gate
+runs is decided by part 2a's rule, written before its time is measured.
+
+**Measured after it is built, reported and not a gate.** Arms:
+interpreted; `--compile product`; `--compile all`; `--jit all`; `--jit
+hot` at each threshold; `--jit hot` with the entry off. Rows: the twelve
+kernels at 1 and 8 workers; the kernel's 268 tests that do not sleep;
+the development image's tests whole (332; 11 s under `--jit all`); the
+61 development tests. Every launch printed before a median. For each: wall
+clock, the process's CPU with the compile thread's apart, methods
+compiled, code bytes and the region's high-water mark, entries at a
+send, crossings in each direction, ticks and requests, the time to the
+first native entry, interpreted closure activations of bound block
+methods. Then one sentence a row: is `--jit hot` faster than
+interpreted in wall clock and in CPU, and how far from `--compile all`
+is it.
+
+**Not in this part.** A default that turns the tier on; the entry for a
+module bound at start in an app; the entry at a block's `value`; a
+counter in the dispatch loop; code memory given out again; type records;
+inlining; the iPhone; a cache of code on disk.
+
+**Questions the part builds the recommended answer to** (the owner may
+reverse each): ticks at the budget check in place of a counter at every
+send; the entry under `--jit` only; blocks' `value` left for the next
+part; `--jit hot` as the mode's name.
