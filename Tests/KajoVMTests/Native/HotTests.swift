@@ -393,10 +393,12 @@ extension HotTests {
     @Test func anInterpretedSendEntersWithAStopAtEveryPoll() throws {
         let rt = try hotRuntime(entrySrc, atStart: ["leafOne:"], ticks: 1 << 20, calls: 65535) { c in c.stress = .stopEveryPoll }
         // Every poll is a stop: 2000 iterations took 437 s of 600 under the
-        // sanitizer beside twelve loops; 200 there.
-        let n: Int64 = underThreadSanitizer ? 200 : 2000
+        // sanitizer beside twelve loops and did not end in 120 s in the
+        // loaded debug suite (the first tier, part3b/check/); 200 (about
+        // 400 stops) in every build.
+        let n: Int64 = 200
         let p = rt.spawn("callLoop:", [Oop(smallInteger: n)])
-        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "hot.entryStopEveryPoll.end")
+        rt.waitAllTerminated(600, margin: "hot.entryStopEveryPoll.end")
         rt.vm.withWorldStopped {}
         let stops = rt.vm.counters.stops
         print("hot entry stopEveryPoll answer=\(rt.result(p)) stops=\(stops) \(rt.hotLine)")
