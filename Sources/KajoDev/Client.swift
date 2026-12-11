@@ -201,6 +201,73 @@ public final class ProtocolClient: @unchecked Sendable {
         return replies.removeValue(forKey: key)!
     }
 
+    /// What a quiet-bounded wait for one reply was made of (`send(_:_:quiet:ceiling:)`).
+    public struct QuietWait: Sendable {
+        public var reply: JSONValue
+        /// Seconds from the request to its reply.
+        public var total: Double
+        /// The longest stretch with no event and no reply from the target.
+        public var longestQuiet: Double
+        /// Events that arrived while the request waited.
+        public var events: Int
+    }
+
+    /// `send`, waiting on what the target does instead of on a clock on the
+    /// whole request (docs/modules/loop-pin-hot-default.md, step 0b): every
+    /// event that arrives from the target while the request waits (a
+    /// Transcript line the request's own code writes, any other event) is
+    /// activity. The wait fails when no event and no reply came for `quiet`
+    /// seconds ("quiet"), or after `ceiling` seconds in all with events
+    /// still coming ("ceiling"), each with its own message.
+    public func send(_ kind: String, _ args: [(String, JSONValue)] = [], quiet: Double, ceiling: Double) throws -> QuietWait {
+        lock.lock()
+        let id = nextId
+        nextId += 1
+        lock.unlock()
+        let key = "\(id)"
+        changed.lock()
+        let discarded = discardedLines
+        let events0 = eventCount
+        waiting.insert(key)
+        changed.unlock()
+        defer {
+            changed.lock()
+            waiting.remove(key)
+            replies.removeValue(forKey: key)
+            changed.unlock()
+        }
+        try write(DevRequest(id: .int(Int64(id)), kind: kind, arguments: args).line)
+        let t0 = Date()
+        let end = Date(timeIntervalSinceNow: ceiling)
+        var lastChange = t0, seen = events0, longest = 0.0
+        changed.lock()
+        defer { changed.unlock() }
+        while replies[key] == nil {
+            if closed { throw ProtocolError("the target closed the connection") }
+            if discardedLines > discarded {
+                throw ProtocolError("a line from the target passed \(lineLimit) bytes and was discarded (it may have been the reply to \(kind))")
+            }
+            _ = changed.wait(until: min(lastChange.addingTimeInterval(quiet), end))
+            let now = Date()
+            if eventCount != seen {
+                longest = max(longest, now.timeIntervalSince(lastChange))
+                seen = eventCount
+                lastChange = now
+            }
+            if replies[key] != nil { break }
+            if now.timeIntervalSince(lastChange) >= quiet {
+                throw ProtocolError("no reply to \(kind) and no event from the target for \(quiet) s (quiet; \(eventCount - events0) events in \(String(format: "%.1f", now.timeIntervalSince(t0))) s)")
+            }
+            if now >= end {
+                throw ProtocolError("no reply to \(kind) within the ceiling of \(ceiling) s, with \(eventCount - events0) events from the target meanwhile")
+            }
+        }
+        let now = Date()
+        longest = max(longest, now.timeIntervalSince(lastChange))
+        return QuietWait(reply: replies.removeValue(forKey: key)!, total: now.timeIntervalSince(t0), longestQuiet: longest,
+                         events: eventCount - events0)
+    }
+
     /// `send`, answering the result or throwing the error.
     public func request(_ kind: String, _ args: [(String, JSONValue)] = [], timeout: Double = 60) throws -> JSONValue {
         let r = try send(kind, args, timeout: timeout)

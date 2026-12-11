@@ -54,12 +54,46 @@ func projectCopy(_ name: String) throws -> URL {
                                       ("category", .string("instance creation"))])
         try change("class.comment", [("className", .string("SampleNew")), ("comment", .string("Made by a \"session\"."))])
         let names = ["SampleCounter", "SampleNew", "String", "Object", "SampleDebug"]
-        // Compared by size and hash (a reply's printString stops at 4000 bytes).
-        let listingExpr = "(Smalltalk methodListsOf: #(\(names.joined(separator: " ")))) printString"
-        let sourcesExpr = "(#(\(names.joined(separator: " "))) collect: [:n | (Smalltalk at: n) selectors asArray sort collect: [:sel | Smalltalk sourceOf: (Smalltalk at: n) >> sel]]) printString"
+        // Step 0b of docs/modules/loop-pin-hot-default.md: the listing and the
+        // sources are digested class by class (by size and hash: a reply's
+        // printString stops at 4000 bytes), and the target writes a
+        // Transcript line after each class and every 25 methods, so the wait
+        // for a reply is on those lines (a quiet bound) and not a clock on the
+        // whole evaluate, which read 251, 262 and 290 of its 300 s in three
+        // loaded sanitizer gates. KAJO_ROUNDTRIP_SLOW_MS=<ms>, by hand: each
+        // class's digest waits that much first (a slow target forced).
+        let slowMs = ProcessInfo.processInfo.environment["KAJO_ROUNDTRIP_SLOW_MS"].flatMap { Int($0) } ?? 0
+        func listingOf(_ n: String) -> String { "(Smalltalk methodListsOf: #(\(n))) printString" }
+        func sourcesOf(_ n: String, progress: Bool) -> String {
+            let tick = progress ? "box at: 1 put: (box at: 1) + 1. (box at: 1) \\\\ 25 = 0 ifTrue: [Transcript showLine: 'roundtrip \(n) ' , (box at: 1) printString]. " : ""
+            return "([:box | (Smalltalk at: #\(n)) selectors asArray sort collect: [:sel | \(tick)Smalltalk sourceOf: (Smalltalk at: #\(n)) >> sel]] value: (Array with: 0)) printString"
+        }
         func digest(_ e: String) -> String { "[:t | t byteSize printString , ' ' , t hash printString] value: (\(e))" }
-        let listing = try s.eval(digest(listingExpr))["value"]?.string ?? ""
-        let sources = try s.eval(digest(sourcesExpr))["value"]?.string ?? ""
+        func digests(_ part: (String) -> String, progress: Bool) -> String {
+            "(#(\(names.joined(separator: " "))) collect: [:n | | d | "
+                + (progress && slowMs > 0 ? "(Delay forMilliseconds: \(slowMs)) wait. " : "")
+                + "d := " + names.map { "n = #\($0) ifTrue: [\(digest(part($0)))] ifFalse: [" }.joined() + "nil" + String(repeating: "]", count: names.count) + ". "
+                + (progress ? "Transcript showLine: 'roundtrip ' , n , ' done'. " : "") + "d]) printString"
+        }
+        // What each wait is made of: its time, its longest quiet stretch and
+        // the target's lines meanwhile (the weekly margins:
+        // protocol.evaluate.<test>.quiet against the quiet bound and .total
+        // against the ceiling).
+        let testName = marginTest(#function)
+        let quiet = compilerTestsUnderThreadSanitizer ? 300.0 : 60.0, ceiling = compilerTestsUnderThreadSanitizer ? 3600.0 : 600.0
+        func waited(_ step: String, _ source: String) throws -> String {
+            let w: ProtocolClient.QuietWait
+            do { w = try s.send("evaluate", [("source", .string(source))], quiet: quiet, ceiling: ceiling) } catch {
+                throw ProtocolError("roundtrip \(step): \(error)")
+            }
+            print("roundtrip-wait step=\(step) total_s=\(String(format: "%.1f", w.total)) longest_quiet_s=\(String(format: "%.1f", w.longestQuiet)) events=\(w.events)")
+            printLargestMargin("protocol.evaluate.\(testName).quiet", .quiet, value: w.longestQuiet, bound: quiet)
+            printLargestMargin("protocol.evaluate.\(testName).total", .deadline, value: w.total, bound: ceiling)
+            guard w.reply["ok"] == .bool(true) else { throw ProtocolError("roundtrip \(step): \(w.reply["error"]?.string ?? "an error reply")") }
+            return w.reply["result"]?["value"]?.string ?? ""
+        }
+        let listing = try waited("listing", digests(listingOf, progress: true))
+        let sources = try waited("sources", digests({ sourcesOf($0, progress: true) }, progress: true))
         let authors = try s.eval("SampleNew class selectors asArray collect: [:sel | Smalltalk authorOfSelector: sel in: SampleNew class]")["value"]?.string ?? ""
         #expect(authors.contains("agent:roundtrip"))
         // The project's files build an image with the same methods.
@@ -67,12 +101,13 @@ func projectCopy(_ name: String) throws -> URL {
         let image = try Image.load(image: rebuilt)
         defer { image.destroy() }
         let again = try smalltalkStrings(image, "evaluateStrings:", [
-            digest(listingExpr), digest(sourcesExpr),
+            digests(listingOf, progress: false), digests({ sourcesOf($0, progress: false) }, progress: false),
             "(SampleNew class selectors asArray collect: [:sel | Smalltalk authorOfSelector: sel in: SampleNew class]) printString",
             "SampleNew comment",
         ]).map { $0 }
-        #expect(again[0] == listing.replacingOccurrences(of: "'", with: ""))
-        #expect(again[1] == sources.replacingOccurrences(of: "'", with: ""))
+        // The digests' printString has its strings quoted on both sides.
+        #expect(again[0].replacingOccurrences(of: "'", with: "") == listing.replacingOccurrences(of: "'", with: ""))
+        #expect(again[1].replacingOccurrences(of: "'", with: "") == sources.replacingOccurrences(of: "'", with: ""))
         #expect(again[2] == authors)
         #expect(again[3] == "Made by a \"session\".")
         // And writes the same files back, each in its tag's directory.
