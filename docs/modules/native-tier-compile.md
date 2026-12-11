@@ -4284,3 +4284,56 @@ and f1bc09d sized (24 s under the sanitizer alone,
 loops, `runs/stopEveryPoll-debug-loaded.txt`). The disassembly diff again
 on d1c66e2 (`runs/disasm-2/list.txt`, 14:35): 411 compared, 408 the same,
 the three of step 1.
+
+### The main session's check of part 3b
+
+2026-12-11, under a rule written before the hand-back came
+(`~/kajo-scratch/native-tier-compile/verify-3b/rule.txt`, 14:22; ten
+clauses). The record is `docs/decisions/105-native-tier-compile-part-3b.md`.
+
+- **The tier** (`check-2/gates.log`): as the agent says, `failed=1` on
+  the tools tag test under `tsan-load`, counted 0 of 3 on each commit;
+  not run again.
+- **The dispatch loop**: `interpret` is the start's; the three functions
+  that differ carry the block check.
+- **Step 0a, the explanation.** By the main session's rule: explained as
+  placement, the mechanism not named. The rule's time (12:15:57) is
+  before the first row (12:31); the cost reproduces with a
+  start-against-start spread of 0.47 percent; three layouts of the head
+  with identical checked functions remove it; and the start's own code
+  at the head's address carries it, which stands in for the rule's
+  clause on part 3a's commits one by one (not run).
+
+  R3, the main session's own run (r3-rows.txt, 2026-12-11 17:49, read by scripts/r3-read.py into r3-read.txt): part 3a's head (bcbcac2) built twice by the main session as the A/B builds are, as it is (H, `interpret` at 0x10003ad60, 32 mod 64) and with the agent's `Hpad.diff` (a dead function in `Headless.swift`; `interpret` at 0x10003b3c0, 0 mod 64); `sends` and `st-sends` at 1 worker, five launches an arm, the arms alternating. H over Hpad in median cycles: `sends` 1.030 (the agent's rows 1.029 against 1.000), `st-sends` 1.027 (1.032 against 1.005); instructions 1.0000 and 0.9997; checksums and send counts equal; no launch of H is as fast as any launch of Hpad on either kernel. It agrees by the rule (the same sign, within half the effect). Beside it at the start: OrbStack's helper at 34 percent of a core and a load of 8 from the builds just ended.
+
+  Read by the main session and not in the agent's text: the plain
+  release `kajo` of the head, the build that ships, has `interpret` at
+  `0x10003100c`, 12 mod 64, where the aligned builds have 0 or 32; no
+  row says what the product pays. And the 64-byte function alignment
+  the agent proposes costs `floats` 2 percent (1.019 with the loop at 0
+  mod 64, where the two padded heads read 1.000 and 1.004): with every
+  function aligned, some other function's place costs it.
+- **Steps 0b and 0c**: the forcing test asserts its entries and stops
+  (102 of 600 s in the loaded sanitizer gate); 0c is test code only.
+- **Step 1, by reading**: no fault found (the entry's decision is the
+  send's, in its order; a stack overflow's second activation is checked
+  by the same callers; with no `--jit` the check is one load).
+- **Step 1, by running.**
+
+  R7, the main session's own run (r7/, 2026-12-11 17:50 to 17:51, the checkout's plain release `kajo` built from a62fa7a): the kernel's 268 tests at 1 worker, three launches an arm alternating, every test passing in every launch: interpreted 5273 ms of test run (5.32 s wall, 5.20 s CPU; the agent's 5265, 5.31, 5.19), `--jit hot` 3941 ms (4.09 s wall, 4.88 s CPU; the agent's 3980, 4.11, 4.94), blocks entered 473 000 to 595 000 a launch and none left interpreted (the agent's 603 000), crossings out 6.3 to 7.3 million; with `KAJO_JIT_ENTRY=0` one launch read 4408 ms with no block and no send entered. `st-closures` at 1 worker, three launches an arm: interpreted 3231 ms, `--jit hot` 1470 ms (the agent's 3248 and 1579; 7 percent under, inside the rule's 10), checksum 210210000 and 240 004 sends in every launch of both arms, no block entered (its blocks are reached from compiled code), 1843 ms with the entry off. It agrees by the rule.
+- **The model and the suites.** `just model-check` rc 0, 87 tests.
+
+  The part's suites by the main session in a plain debug build of a62fa7a (`swift test --filter BlockEntryTests --filter HotTests --filter RelocationKernelTests`, `r8-suites.txt`): rc 0, 35 tests in 2 suites and the relocation kernels' three, none failed; the forcing test read `entered=200` of 200 sends with `stops=401` in 3.4 s; the relocation kernel's wait read 46 s with a longest quiet stretch of 4.6 s of 120.
+- **The doc**: one hunk at the file's end; the text above "Part 3b as
+  built" is bcbcac2's.
+
+Decided by the main session (the owner may reverse each): recorded with
+the tier at `failed=1`; the block entry stays; the next module, a small
+core one, measures the product's own build first, pins the main loop's
+place with a gate that fails when it moves, and makes `--jit hot` the
+default for `kajo test` and the command-line development target on the
+Mac (the owner's answer of 2026-12-11: "yes it should, but I do want an
+explanation for the slowdown"); the Mac apps, which link no lowering
+and are not signed to run generated code, go to the owner as a question
+first; the tools tag test's single ask and the protocol margin at 290
+of 300 s are that module's step 0; inlining (ADR 0016) follows it.
