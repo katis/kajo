@@ -25,6 +25,14 @@ private func engineKajo() -> String? {
 /// and read after the group's wait.
 private final class PipeText: @unchecked Sendable { var data = Data() }
 
+/// `.build/lower/release/libkajo_lower.dylib` of the checkout this file is in
+/// (scripts/lower-build.sh builds it; the test gates build it first).
+private let engineLowerLibrary: String = {
+    var url = URL(fileURLWithPath: #filePath)
+    for _ in 0..<3 { url.deleteLastPathComponent() }
+    return url.appendingPathComponent(".build/lower/release/libkajo_lower.dylib").path
+}()
+
 /// What one `kajo` run gave: its exit status and its standard error.
 private struct EngineRun {
     var status: Int32
@@ -42,6 +50,11 @@ private func runKajo(_ arguments: [String], environment: [String: String] = [:])
     p.executableURL = URL(fileURLWithPath: kajo)
     p.arguments = arguments
     var env = ProcessInfo.processInfo.environment
+    // The lowering's library of this checkout, named outright: a `kajo`
+    // finds it only under the `.build` above itself, and a build whose
+    // scratch path lies elsewhere (a sanitizer build by hand) would fall
+    // back for that reason alone. A test that hides it names another file.
+    if env["KAJO_LOWER_LIB"] == nil, FileManager.default.fileExists(atPath: engineLowerLibrary) { env["KAJO_LOWER_LIB"] = engineLowerLibrary }
     for (k, v) in environment { env[k] = v }
     p.environment = env
     let out = Pipe(), err = Pipe()
