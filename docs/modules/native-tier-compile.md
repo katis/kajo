@@ -354,6 +354,61 @@ through the clone's own `scripts/lower-build.sh`.
 
 ### What is not met, said first
 
+- **The first tier was stopped from outside** (07:20, during its `fuzz`
+  gate, on 595a7e6) with three gates failed: `test-release`, `soak` and
+  `tsan-load` (`check/gates.log`, kept as it was). The second tier is
+  `check-2/` (below).
+- **Three of the part's own tests asserted what the program's length did
+  not make happen**, and failed the first tier. `HotTests.
+  aMethodNativeCodeLeavesForIsAskedFor` ran a fixed 200 000 iterations,
+  which a release build ended before the compile thread's first batch
+  (`batches=0`, 3 runs of 3 of `just test-release` on 595a7e6). The two hot
+  random-program suites asserted an entry at a send under `stopEveryPoll`,
+  which read 0 over ten seeds in the release soak (3 runs of 3; 5 and 10
+  over a hundred seeds): a Process resumed after a stop is entered at the
+  resume, so entries at a send there are rare. Fixed in aa44650 under a rule
+  written first (`rule/thin-tests-rule.txt`, with an addendum after one
+  probe): the first runs until `leafOne:`'s group is published and seen at
+  a budget check, with a ceiling that fails with its own message; the two
+  take seeds past their ten while no entry was counted, up to 300. After:
+  0 of 5 `just test-release`, 0 of 5 `just soak` (`thin/read.txt`); the
+  seeds taken under `stopEveryPoll` were 73 to 285 (hot) and 13 to 110
+  (hot-replacing), one run 285 of 300: near its ceiling, which the margin
+  `random.hotEntryEdge.stopEveryPoll.hot` prints on every run.
+- **The relocation test ran out of its 900 s in the first tier's
+  `tsan-load`** (`theRelocatorNeverParksWhileRelocating`, margin
+  `relocation.runKernel.true.stw` 900.001, the four Processes still live,
+  their four results read as `@1`): its kernel is a fixed amount of work
+  under a wall clock. Its kept history in that gate reached 0.8 of the
+  bound before this part (791, 770, 740, 724, 704 s), and alone under the
+  sanitizer beside twelve loops, dc5278c and the head interleaved, it read
+  169.7, 166.5, 166.4 s against 169.7, 163.1, 171.8 s
+  (`reloc/read.txt`). By the rule written first (`rule/relocation-rule.txt`)
+  "it was thin before"; not fixed. The counted layout is not the gate's
+  (the gate's is the four shards side by side, 54 minutes a run).
+- **`--jit all` with the entry is slower than interpreted on `st-sends`**:
+  1719 against 1406 ms at 1 worker and 234 against 190 at 8 (part 2c read
+  1419 at 1 worker). The compile thread lowers every method for 1.7 s
+  while the kernel runs, and 13.47 million entries at a send each enter a
+  bound callee whose interpreted caller is not yet compiled, so each leaves
+  again for the interpreter at its return; `st-closures` reads 3232 against
+  3204. `--jit hot` reads 333 there (`measure/run1/read.md`).
+- **A worker's line asks once for good.** A line keeps `asked` until
+  another method takes it: a request refused, declined or dropped, or an
+  entry freed and reused for another method on the same line, is not asked
+  again by that worker; and two hot methods on one line replace each
+  other's counts. f4ea983 counts both (`jitLineEvictions`, `jitPastAsked`:
+  ticks and calls on a line that had asked and whose method still has no
+  code, the request's time in the queue included). On `sends` under
+  `--jit hot` at 1 worker: 0 evictions, 212 869 past asked
+  (`prim/run1/`); in the hot tests' line `pastAsked` is the loop's calls
+  while its request waited.
+- **Under the first tier's `--jit hot` a primitive method native code calls
+  was never asked for**: `nativeSendSlow` runs it in the VM and goes on at
+  the send's resume point, so `nativeContinue`'s unbound answer never saw
+  it (`sends`: `nativeSendSlowPrims` 39.4 million, `nativePrimCalls` 0).
+  Fixed in bb11344; below, "The addition".
+
 - **By the rule no compiling policy wins** (item 4, clause P4). Every
   policy that gains on the kernel's tests in wall clock pays for it in
   process cycles once its compile CPU is counted: background compiling of
@@ -2745,6 +2800,46 @@ Stops on the kernel's tests under `--jit all` (unloaded): the thread the
 last parker of 113 and 79 of 7601 stops recorded, the longest 0.027 and
 0.032 ms. Beside twelve busy loops: above, "What is not met".
 
+### The addition: primitive methods native code calls (bb11344)
+
+The primitive path of `nativeSendSlow` counts the call as `jitCallOut`
+does (`jitPrimCallOut`, out of line, only with ticks on; with `Worker.jit`
+nil the path pays one test of the word; the line kept the file's line
+count). `jitPrimCallsTaken` on the run line. The test
+`aPrimitiveMethodNativeCodeCallsIsAskedFor` runs `primUntil:` (bound at
+start) sending `klass` (primitive 5) until the publication is seen, with a
+ceiling; with the call site removed it fails at the ceiling (`groups=0
+nativePrimCalls=0`, `prim/without-call-site.txt`).
+
+Measured under a rule written first (`rule/prim-calls-rule.txt`), two
+release binaries (f4ea983 and bb11344) under `--jit hot`, three launches
+interleaved (`prim/run1/read.txt`; medians in ms, spread the before
+binary's):
+
+| Row | before | after | ratio | spread | read |
+|---|--:|--:|--:|--:|---|
+| sends 1w | 963 | 894 | 0.929 | 0.004 | gain |
+| sends 8w | 144 | 139 | 0.968 | 0.061 | within |
+| closures 1w | 1573 | 1479 | 0.940 | 0.005 | gain |
+| closures 8w | 225 | 209 | 0.927 | 0.043 | gain |
+| walk 1w | 3317 | 3197 | 0.964 | 0.006 | gain |
+| walk 8w | 438 | 439 | 1.002 | 0.025 | within |
+| alloc 1w | 2136 | 2047 | 0.958 | 0.009 | gain |
+| alloc 8w | 370 | 364 | 0.983 | 0.028 | within |
+| st-sends 1w | 340 | 327 | 0.962 | 0.025 | gain (no primitive call either side) |
+| st-sends 8w | 67 | 70 | 1.051 | 0.172 | within |
+| kernel's 268 tests 1w (s, wall) | 4.13 | 4.07 | 0.985 | 0.010 | gain |
+| development tests (61) 1w (s, wall) | 0.22 | 0.23 | 1.045 | 0.045 | within |
+
+`nativePrimCalls` went from 0 to 39 to 61 million on the four kasm
+kernels. By the rule's letter the change stays (rows gain, none costs past
+its spread), pending the tier's A/B, below. Against `--compile all`
+(`measure/run1/`) the kernels are now 894 against 872 (`sends`), 1479
+against 1461 (`closures`), 3197 against 3162 (`walk`), 2047 against 2051
+(`alloc`). `st-sends` makes no primitive call, so its gain is not this
+change's (a row the change cannot move, read as a gain by the rule: the
+spread of three launches is narrower than the machine's).
+
 ### Options, switches, counters, seams
 
 - `kajo run|test --jit all|product` (`Sources/kajo/Compile.swift`,
@@ -3157,3 +3252,310 @@ inlining; the iPhone; a cache of code on disk.
 reverse each): ticks at the budget check in place of a counter at every
 send; the entry under `--jit` only; blocks' `value` left for the next
 part; `--jit hot` as the mode's name.
+
+## Part 3a as built
+
+2026-12-11, by part 3a's build agent, from dc5278c. Work files under
+`~/kajo-scratch/native-tier-compile/part3a/` (paths below are relative to
+it). Toolchain: swift.org 6.4.2 (swiftly) first on PATH; Rust 1.100.1 for
+the lowering through `scripts/lower-build.sh`, offline; `lower/Cargo.toml`
+and `Cargo.lock` unchanged. Commits: 6243de2 (step 0 a to c), 9a4ddaf (the
+model, with 0d), 823f256 (step 2), 6788d91 (step 3), 878c2c4 (the seeded
+scenarios), 58e68e1 (two warnings), 595a7e6 (`native-check.sh`'s hot
+condition), then after the first tier: aa44650 (three tests driven to
+what they assert), f4ea983 (a line's evictions and calls past its one
+request counted), bb11344 (a primitive method native code calls is asked
+for; the final code commit).
+
+### What is not met, said first
+
+- **`interpret` is the start's, but three more checked functions differ
+  than the brief named.** Besides `lookupMiss`, `doesNotUnderstand` and
+  `pollSlow`: `nativeContinue` (the call count where native code leaves
+  for an unbound method), and every function that inlines `flushCache`
+  (`enterVM`, `parkLocked`, 31 specializations of `stopWorld`,
+  `Interpreter.runToReturn`), because a pause now clears native code's own
+  cache too; `Interpreter.init` and `destroy` see the worker's two new
+  fields. `runs/disasm-2/list.txt`: `functions compared=411 same=371
+  differ=40 unpaired=0`.
+- **The entry's conditions are not all reachable.** "The caller is not the
+  host's frame" is kept and counted but no test reaches it: in a VM no send
+  runs from the host's frame (a Process's first activation is `invoke`, not
+  a send). "Not a slice's first instruction" is not a condition (below,
+  where the brief was wrong).
+- **Two broken variants show only as a count.** The driver refuses a
+  stepped Process again (rule 11 is the driver's too), so
+  `jitEntryIgnoresStepping` fails `enteredWhileStepping == 0`, and the
+  stepped frames stay interpreted either way. `jitEntryInsideNative` fails
+  `enteredInsideNative == 0`: the driver enters the frame at pc 0 when the
+  wrapper's continuation leaves, so the program's answer stays right.
+- **The random programs' entries under `preemptEveryPoll` read 0** (both
+  hot suites, ten seeds each): a Process there is resumed at every second
+  budget check and the driver enters its bound frames at the resume
+  (`nativeEntries` 9802), so no interpreted send reached a bound method.
+  The assertion excepts that configuration and says why.
+- **`native-check.sh`'s `--jit hot` asks for native code entered, not for
+  native sends.** On `ivars`, `storeheavy` and `st-ivars` a hot loop entered
+  at a poll or a send whose callees are never hot enough makes no native
+  send (the first by-hand run failed there, `gates/run1/jit-golden.txt`).
+- **The span-reuse counter is asserted by a forcing test, not by the random
+  programs.** In the VM bundle's load a retired unit's span came back after
+  the run's last batch in 3 configurations of 8 (`runs/vm-suite-1.txt`);
+  alone every configuration read 1 to 12 (`runs/step0c-random-*.txt`).
+- **`jitPublishIntoRetired` is not found under seeds** in 2000 (part 2c's
+  missing scenario, built here): its window needs the whole unbinding stop
+  between two publications of one batch. JitTests' hook test holds it.
+- **The model's step 0d unit holds two groups only in its own
+  configuration.** The others keep one group a unit.
+- **Code memory is still spent in blocks.** An arena's run is now one block
+  (64 KiB) where it was four, but a hot unit holds a few methods: on the
+  kernel's tests under `--jit hot` 3.4 MB of code sat at a code high-water
+  mark of 13.0 MB (`measure/run1/read.md`). Part 2d's allocator.
+- **Interpreted closure activations of bound block methods are many and
+  not entered** (by the brief: the next part's): 1.01 million on the
+  kernel's tests under `--jit hot` against 4.08 million entries at a send
+  (a scratch counting build, never committed, `measure/blocks/`).
+- **No measurement runs on a quiet machine**: `mds` at half a core at the
+  kernels' end, `lghub_updater` and `trustd` at 5 to 13 percent
+  (`measure/run1/beside.txt`).
+
+### Step 0: what part 2c left
+
+| Item | On the start | Now |
+|---|---|---|
+| a | `jit.running.end` 512 of 600 s in the loaded sanitizer gate, 38.6 of 120 plain (part 2c's `check/margins.md`, `runs/step0-start-evidence.txt`) | the Process spins until the test raises a flag after the last batch (`spinUntil:`, `raise:`); `whileRunning` asserted; 0.078 s plain (`runs/step0ab-1.txt`, `whileRunning=67`) |
+| b | `deferred=62` printed, not asserted | asserted above 0 |
+| c | the random programs printed the vehicle's `reused=0` | `nativeSpansReused` (`NativeSpans.retired`, `reusedFromRetired`; on the run line), asserted by `aRetiredUnitsSpanIsTakenByALaterUnit` (`retired=9 reused=1`) and printed by the jit-replacing random programs (1 to 12 a configuration alone) |
+| d | the model's unit held one group | `twoGroupsAndForward`, 23 663 states; `publishReadsUnitState` off finds claim 4 |
+
+### Step 1: the model (9a4ddaf)
+
+`docs/models/native-tier.md`, "Part 3a of the compiling module". Three
+configurations: `hotAndForward` 1 089 510 states, `hotAndDie` 553 571,
+`twoGroupsAndForward` 23 663, every claim held, under sequential
+consistency too; the earlier configurations keep their counts. Rules off:
+`requestHasSlot` claim 4 (both configurations), `entryWithoutStop` claim 3,
+`publishReadsUnitState` claim 4; `dropAlreadyBound` breaks no claim (a
+method asked for twice is a matter of memory, not safety). The entry is the
+model's resume step taken from an interpreted send (`entryRead`), no new
+kind of step. `just model-check` 87 tests in five runs, rc 0
+(`runs/model-check-1.txt`; again on 58e68e1, `gates/run1/model-check.txt`).
+
+### Step 2: ticks and requests (823f256)
+
+- **The tick.** At the end of `pollSlow`, after everything it did and only
+  when the Process stays: one load of `Worker.jit` and a branch, then the
+  out-of-line `jitBudgetCheck` (113 instructions) with `--jit` only. It
+  flushes the worker's caches when a publication came since its last
+  (every `--jit` mode), then, under `--jit hot`, ticks the frame's method
+  when it has no line and the worker is not in native code and not
+  stepping. `pollSlow` 407 to 408 instructions.
+- **The table.** 512 lines a worker of (method, ticks, calls, asked),
+  direct mapped by oop, behind `Worker.jit` (the worker's last field). A
+  key is compared, never followed; a collision replaces the line.
+- **Thresholds.** `KAJO_JIT_TICKS` 64 and `KAJO_JIT_CALLS` 256 (both
+  settings of `NativeJitConfig`). A call is counted in `nativeContinue`'s
+  unbound answer when the frame the slow path made lies above the native
+  one (a callee; a return into an unbound caller is not a call).
+- **The request** (`jitAsk`): a slot of the weak list, the queue, the wake,
+  under `requestLock`, with no allocation: the list's and the queue's
+  arrays get room for 16 384 requests at the bind, and a request that
+  finds none is refused and counted (`jitRequestsRefused`, 0 in every
+  measured run).
+- **The lock order** (`Native/NativeHot.swift` and here): `requestLock` is
+  a leaf; nothing is taken while it is held, and a holder never polls,
+  parks, waits for a stop or compiles. A worker takes it holding no other
+  lock (the end of `pollSlow`; a wrapper's `nativeContinue`); stops take it
+  inside the stop.
+- **Asked twice.** A worker's line marks what it asked for; a batch lowers
+  a method once (`nativeJitDuplicates`: 2 to 29 a test row).
+- **The gather.** The compile thread waits, timed, while fewer requests
+  than a batch are queued and the first is younger than
+  `KAJO_JIT_GATHER_US` (2000); idle it waits untimed. Wake paths, each a
+  signal under `requestLock`: a worker's request, an install's request, a
+  retirement, the shutdown.
+- **The arena's run** is one block (64 KiB) at least, where it was four
+  (`lower/src/memory.rs`, `RUN_BLOCKS`); the lowering's unit tests 22 of
+  22. Unit slots 16 384 (4096 before); the development tests used at most
+  219 units.
+- **`--jit hot`** asks for nothing at the bind, and an install's method is
+  ticked, not asked for.
+
+Starting positions: 1 to 5 and 7 kept; 6 kept with the arena's run at one
+block (not "what the unit needs": the provider sees one allocation at a
+time).
+
+### Step 3: the entry (6788d91)
+
+- `lookupMiss`: one load of `Worker.jit` and its `entryOn`, then the
+  out-of-line `lookupMissEntry`: native code's cache, else the full
+  lookup; a bound method with no primitive is left pending and the answer
+  is 0, or inside native code the method itself (M2); anything else fills
+  the interpreter's cache. 28 to 40 instructions.
+- `doesNotUnderstand`: its first line takes the pending method
+  (`jitTakePending`, the selector compared) and enters it
+  (`enterBoundSend`, 420 instructions with the VM's inlined `activate`);
+  its handler lookup is `lookupPlain`. 616 to 620 instructions.
+- `isSelectorOf` and `markedSend` call `lookupPlain`; `nativeLookup` and
+  `nativeSendSlow` call `lookupForNative`.
+- The cache: `W_CACHE` names `Worker.nativeCache`, the interpreter's own
+  cache with the entry off and a cache of its own with it on. Interface
+  version 4; the layout hash and every method's content hash moved (the
+  hash covers the version). A module bound at start with no `--jit` makes
+  the fixture's native sends (`native-golden` rc 0, `scripts/native-sends.txt`
+  unchanged); only the immediate of the cache pointer's load moves in
+  generated code.
+- The flush: every publication bumps `NativeUnitsShared.published`
+  (relaxed, a hint); a budget check that sees it moved flushes the worker's
+  two caches (`nativeJitPublicationsSeen`).
+- The off side: `KAJO_JIT_ENTRY=0` or no `--jit`: `lookupMiss` takes its
+  old path after the one test; `withTheEntryOffNothingEnters` reads every
+  entry counter 0.
+
+The entry's conditions, each with its test (`HotTests`): the Process runs
+and the activation pushed the method's frame at pc 0
+(`anInterpretedSendToABoundMethodEntersItsCode`, 100 000 of 100 000 sends
+entered); not inside native code (`insideNativeCodeTheSendActivatesInline`,
+`declinedInNative` 20 000); not stepping
+(`aSteppedProcessNeverEntersAndStepsIntoTheBoundMethodsFrame`, the step
+stops the interpreted run's); no terminate or interrupt waiting
+(`aPendingTerminateDeclinesTheEntry`, `declinedInterrupt` 4); the line read
+again after the activation
+(`aMethodUnboundBetweenTheMissAndTheEntryRunsInterpreted`, a stop at the
+hook unbinds the method, `declinedNoResume` 1); the host's frame (kept, not
+reachable, above).
+
+### Where the brief was wrong
+
+- "Not a slice's first instruction" is not needed: the entry follows an
+  activation, so the slice ran a send, and native code's first budget check
+  of a slice never preempts. The random programs under `preemptEveryPoll`
+  (the livelock's configuration) pass.
+- "Native sends above 0 on every kernel that sends" under `--jit hot`: a
+  hot loop entered at a poll makes none when its callees are never asked
+  for; the gate asks for native code entered.
+- The random programs end before the compile thread has anything to
+  publish: under `--jit hot` each seed runs its program once to warm and
+  then the checked run (the root makes its globals anew, so both answer the
+  model's), at thresholds of one tick and two calls.
+- The version in the content hash: the late-binding test of a forward
+  before publication depended on the order the bind's requests took, which
+  the hashes decide; it now forwards to a copy made by an install.
+
+### The tests
+
+`Tests/KajoVMTests/Native/HotTests.swift` (18 tests,
+`runs/hot-tests-3.txt`): the six of step 2 (ticks, calls, twice, death
+before the facts and its broken variant, nothing at the bind) and the
+twelve of step 3 above, with `aModuleOfInterfaceVersion3IsRefused`. The
+random programs (`randomProgramsAgreeWithTheirModelUnderTheHotJit` and
+`...ReplacingMethods`, eight configurations, ten seeds, tallies of their
+own in `TallyRuleTests`): every answer the model's; over a configuration
+ticks, requests and entries above 0 but under `preemptEveryPoll`
+(`runs/random-hot-3.txt`: entered 2 to 293, requests 113 to 578). `JitTests`: step 0's three. Seeded:
+`jitRequestNoSlot` 65 of 200, gate seeds 1 to 3; `jitPublishIntoRetired`
+not found in 2000.
+
+Broken variants (each a row of `SwitchTableTests`): `jitRequestNoSlot`
+("the compile thread's request names entry 6768, which holds no method"),
+`jitNoFlushAfterPublication` (`entered=0`, `flushes=0` with a publication
+seen), `jitEntryIgnoresStepping` (`enteredWhileStepping` above 0),
+`jitEntryInsideNative` (`enteredInsideNative` 40 000).
+
+ThreadSanitizer: the new and changed suites beside twelve loops,
+`runs/tsan-new/summary.txt`: rc 0, 79 tests, `reports=0 loops_alive=12/12`,
+519 s; no margin past 0.3 of its bound. It sees the Swift side (the
+tables, the slots, the queue, the pending words); not the generated code,
+the region's memory or the lowering.
+
+### Measured after it was built (reported; no gate)
+
+`measure/run1/` (`scripts/measure.sh`, 05:26 to 05:51 on 595a7e6's code,
+three launches an arm interleaved, every launch in `read.md`, checksums
+equal in all 648 kernel runs, every test passed in all 162 test runs).
+Medians; wall ms of the run line (tests: the test run's ms, then the
+process's wall and CPU s).
+
+| Row | interpreted | `--compile all` | `--jit all` | `--jit hot` (64) | hot, entry off |
+|---|--:|--:|--:|--:|--:|
+| st-sends 1w | 1406 | 299 | 1719 | 333 | 334 |
+| st-ivars 1w | 1813 | 441 | 845 | 478 | 1165 |
+| st-closures 1w | 3204 | 1456 | 3233 | 1479 | 1827 |
+| ivars 1w | 1818 | 452 | 455 | 467 | 956 |
+| sends 1w | 1685 | 872 | 882 | 968 | - |
+| kernel's 268 tests 1w | 5264, 5.3/5.2 s | 3440, 7.1/6.9 s | 4548, 4.7/8.4 s | 3989, 4.1/4.9 s | 4452, 4.6/5.1 s |
+| development tests whole 1w | 12344, 12.4/6.4 s | 10173, 14.9/8.9 s | 11332, 11.5/10.5 s | 10891, 11.1/6.0 s | 11399, 11.6/6.2 s |
+| development tests (61) 1w | 70, 0.1/0.1 s | 43, 4.8/4.7 s | 76, 0.3/0.3 s | 71, 0.2/0.2 s | 73, 0.2/0.2 s |
+
+- The kernel's tests: `--jit hot` is faster than interpreted in wall clock
+  (4.1 against 5.3 s) and in CPU (4.9 against 5.2 s, the compile thread's
+  0.93 s among it); against `--compile all`'s test run it is 16 percent
+  slower (3989 against 3440 ms) and 42 percent faster in wall clock with
+  the compile in front (4.1 against 7.1 s). 496 methods compiled, 3.4 MB
+  of code at a high-water mark of 13.0 MB; 4.09 million entries at a send.
+- The development tests whole: faster than interpreted in wall (11.1
+  against 12.4 s) and CPU (6.0 against 6.4 s); `--compile all` takes 14.9.
+- The 61 development tests end in 70 ms: nothing gains.
+- The thresholds: lower thresholds help the test rows (hot1 3768 ms,
+  hot256 4319 on the kernel's tests) at more compile CPU (1.35 s against
+  0.92); the kernels are within a few percent of each other.
+- The entry off loses most on rows whose hot callees are called from
+  interpreted code (st-ivars 2.4 times slower, the kernel's tests 12
+  percent).
+- The time from the compile thread's start to the first publication under
+  `--jit hot` (64): 8 to 27 ms on the kernels (the gather's 2 ms included);
+  196 and 30 ms on the kernel's and the development tests, whose first
+  entry at a send came 196 and 122 ms after the VM's start.
+
+At 8 workers the rows read alike (`read.md`).
+
+### Options, switches, counters, seams
+
+- `kajo run|test --jit hot`; `KAJO_JIT_TICKS`, `KAJO_JIT_CALLS`,
+  `KAJO_JIT_ENTRY=0`, `KAJO_JIT_GATHER_US` (refused out of range, exit 2).
+  `NativeJitConfig` gains `hot`, `ticks`, `calls`, `entry`, `gatherUs`;
+  `unitCapacity` defaults to 16 384.
+- Test switches (`NativeCompileTestSwitches`): `jitRequestNoSlot`,
+  `jitNoFlushAfterPublication`, `jitEntryIgnoresStepping`,
+  `jitEntryInsideNative`.
+- Counters: `nativeSpansReused`, `nativeJitDuplicates`,
+  `nativeJitPublicationsSeen`; the workers' `NativeJitWorkerCounters`
+  (summed). Run line and native event, with `--jit`: `jitTicks jitCalls
+  jitEntry jitGatherUs jitTicksTaken jitTickRequests jitCallsTaken
+  jitCallRequests jitRequestsRefused jitDuplicates jitGatherWaits
+  jitFlushes jitEntryMisses jitEntered jitEntryDeclined
+  jitDeclinedInNative jitDeclinedStepping jitDeclinedInterrupt
+  jitDeclinedHost jitDeclinedNoResume jitDeclinedOther jitBoundBlockTicks
+  jitLineEvictions jitPastAsked jitToFirstPublishedMs jitToFirstEntryMs`
+  and `jitPrimCallsTaken` after `jitCallsTaken`; `nativeSpansReused`
+  always. Test environment: `KAJO_HOT_ENTRY_SEED_BOUND` (the hot random
+  programs' ceiling of seeds, 300).
+- Seams: `VM.jitAskForTest`, `isNativeBound`, `nativeJitWorkerCounters`;
+  the hook kind `jitEntryHookKind` (6); `NativeTest.jitMode`, `hot`.
+- Worker fields at the end: `nativeCache`, `jit`. `NativeUnitsShared`
+  gains `published` (a row in `CoreWordRuleTests`). `NativeRequest` gains
+  `raw`, `NativeRequestQueue` `firstAt`. `NativeBinding` unchanged.
+
+### The hot path
+
+`interpret` the same, instruction for instruction (`runs/disasm-2`, on
+595a7e6's code, against dc5278c); the differing functions and their
+reasons are under "What is not met". `just arc-check`: rc 0, `interpret`
+1403 instructions, one jump table (`gates/run1/arc-check.txt`).
+
+### The checks by hand (on 58e68e1's code, `gates/run1/summary.txt`)
+
+| Check | Result |
+|---|---|
+| `just model-check` | rc 0, 53 s |
+| `scripts/lower-build.sh test` | rc 0, 22 of 22 |
+| `just arc-check` | rc 0 |
+| `just seeded` | rc 0, 228 s; the earlier variants at their gate seeds |
+| native-golden, native-kernel-test, native-cc | rc 0 in 231, 96, 138 s |
+| `native-check.sh late` (lowered) | rc 0, 102 s |
+| `NATIVE_CONFIGS=memory` golden, kernel-test | rc 0, 70 and 30 s |
+| `NATIVE_CONFIGS=jit` golden, kernel-test | golden rc 1 on the native-sends condition, then rc 0 on 595a7e6 (`jit-golden-2.txt`, 70 s); kernel-test rc 0, 67 s (part 2c's 54 and 46) |
+| `just ios-check` | rc 0 |
+| `scripts/check-tier-test.sh` | 240 checks, ok |
+| Linux `build golden kernel-test stop vm-tests` | rc 0 (`gates/run1/linux.txt`): `vm-tests tests=647`, `golden kernels=22 lowered=10 memory=10`, `stop cases=4/4` |
+| the start against itself (`ab-control/table.md`) | 1 worker 0.997 to 1.003, 8 workers 0.951 to 1.036 |
