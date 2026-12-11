@@ -3989,3 +3989,101 @@ progress) is not forced.
   bound block's interpreted activations the entry left interpreted, inside
   native code excepted). The entry's declines by reason share part 3a's
   counters.
+
+### Part 3b: the tests
+
+`Tests/KajoVMTests/Native/BlockEntryTests.swift` (12 tests, 16 cases,
+`runs/block-tests-5.txt` in a release build, every one passing; the lines
+`block entry way=`, `block in-native`, `block stepped`, `block
+unbound-at-entry`, `block nlr`, `block tv`, `block ensure`, `block
+bound-while-running`):
+
+- each way in, the home interpreted and the block bound at start
+  (`hotRuntime(blocksOf:)`): the special `value`, `value:` and
+  `value:value:`, `value:value:value:` (primitive 83) and
+  `valueWithArguments:` (84): `blockEntered=20000` of 20 000 activations
+  on each, `blockInterpreted=0`, the entry's sum asserted exact
+  (`blockEntered + blockInterpreted == n`);
+- the entry off: `blockEntered=0 blockInterpreted=0 entered=0`;
+- inside native code (`run:` and its block bound, `value:` through
+  primitive 81 in a wrapper): `declinedInNative` above 0, no block entry;
+  the broken `jitEntryInsideNative` counts `enteredInsideNative`;
+- a stepped Process steps into a block's frame: `stepStops=1` as
+  interpreted, `declinedStepping` above 0, the answer 42; the broken
+  `jitEntryIgnoresStepping` counts `enteredWhileStepping`;
+- a block unbound between its activation and the entry (the hook, kind 7,
+  holds the worker while a stop unbinds it): `declinedNoResume=1`,
+  `blockInterpreted=1`, the answer right;
+- a non-local return from an entered block through its interpreted home
+  (`blockEntered=5000`, 7 x 5000); a block that reads and writes its home's
+  temp vector and reads a copied value (`blockEntered=5000`, 3 x 5000); an
+  error signalled and an `ensure:` run through entered blocks on the
+  object-model kernel's `on:do:`, `ensure:` and `signal`
+  (`blockEntered=2000` over 500 rounds, every round 1007);
+- a block asked for and published while its interpreted home loops is
+  entered at its next `value`, with and without `jitNoFlushAfterPublication`
+  (`blockEntered=100550` with `flushes=0`: a block reads no lookup cache, so
+  part 3a's flush switch does not reach it; the send's flush test keeps it).
+
+The random programs under `--jit hot` print `blockEntered` and
+`blockInterpreted` beside part 3a's counts: 0 and 0 in every configuration
+of both suites in twenty release runs (`runs/0b-after/`). A block there is
+reached from its home's native code (the home is compiled at a tick of
+one, before its blocks are asked for, and native code calls a bound block
+directly), so no configuration reaches an interpreted `value` of a bound
+block; no assertion is made, the forcing tests hold it. `jitBoundBlockTicks`
+read 0 in every run of the measurement below and in part 3a's binary too:
+the counter counts a bound block's frame at a budget check, and those are
+taken over at that check by the hand-over to native code.
+
+### Part 3b: measured after it was built (reported; no gate)
+
+`measure/run2/` (`scripts/measure-step1.sh`, 13:38 to 13:44, three launches
+an arm with the arms' order rotated each run, every launch in
+`measure/run2/read.md`; checksums equal in every launch of a row, every test
+passed in all 24 test runs; beside it `lghub_updater` 14 to 19 percent).
+Arms: interpreted and `--compile all` (the head's release `kajo`), `--jit
+hot` on part 3a's head (bcbcac2's `kajo`, `build/tests-start`) and after.
+Medians; ms of the run line or of the test run, then the command's wall
+and CPU s.
+
+| Row | interpreted | `--compile all` | hot, part 3a | hot, after | block entries after | send entries after |
+|---|--:|--:|--:|--:|--:|--:|
+| kernel's 268 tests 1w | 5265, 5.31/5.19 | 3460, 7.08/6.96 | 3989, 4.11/4.96 | 3980, 4.11/4.94 | 602 951 | 3.91 million |
+| development tests whole 1w | 12330, 12.39/6.40 | 10181, 14.94/8.96 | 10906, 11.06/6.03 | 10792, 10.95/5.96 | 491 961 | 4.51 million |
+| st-closures 1w | 3248 | 1597 | 1584 | 1579 | 0 | 44 902 |
+| st-closures 8w | 435 | 220 | 225 | 244 | 0 | 114 720 |
+| closures 1w | 3197 | 1458 | 1467 | 1471 | 1 | 33 947 |
+| closures 8w | 431 | 201 | 209 | 203 | 8 | 115 796 |
+| st-sends 1w | 1394 | 304 | 332 | 328 | 0 | 0 |
+| st-sends 8w | 195 | 38 | 72 | 76 | 0 | 0 |
+| st-ivars 1w | 1816 | 443 | 468 | 464 | 0 | 31 301 |
+| st-ivars 8w | 232 | 64 | 87 | 82 | 0 | 26 408 |
+
+- **Entering blocks bought about 1 percent on the test rows and nothing on
+  the kernels.** The kernel's tests: 3980 against 3989 ms, the same wall
+  and CPU; 603 000 bound blocks entered that part 3a ran interpreted, and
+  none left interpreted (`jitBlockInterpreted` 0), but each entered block
+  returns to an interpreted caller and leaves native code again: crossings
+  out (`toInterpreterUnbound`) 6.51 million against 5.88, back in at a
+  return 1.87 against 1.61. The development tests whole: 10.79 against
+  10.91 s of test run, 10.95 against 11.06 s wall, 5.96 against 6.03 s CPU.
+  The four kernels enter at most eight blocks (their blocks are reached
+  from native code), and their rows move inside the 8-worker spread
+  (st-closures 244 against 225, st-sends 76 against 72, closures 203
+  against 209, st-ivars 82 against 87).
+- **`--jit hot` against `--compile all`**: the kernel's tests 15 percent
+  slower in the test run (3980 against 3460 ms) and 42 percent faster in
+  wall clock (4.11 against 7.08 s); the development tests whole 6 percent
+  slower in the run and 27 percent faster in wall clock; the kernels 0 to
+  10 percent slower at 1 worker.
+
+### Part 3b: the hot path
+
+The disassembly diff of the hot path's objects (`runs/disasm-1/list.txt`,
+bcbcac2 against b29d05d's code): `functions compared=411 same=408
+differ=3 unpaired=0`. `interpret` is the start's instruction for
+instruction. The three that differ are the brief's, each with the block
+entry's check: `specialSend` (with `specialFastPath` inlined),
+`specialFastPath` (its standalone copy) and `activationPrimitive`.
+`stackOverflow` is the start's (above).
