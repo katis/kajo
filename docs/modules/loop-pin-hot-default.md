@@ -726,3 +726,114 @@ fallbacks, 0 unjustified; frames missed only in the oracle ring rows
 (`young=stw`: 6, 3, 8 of 1200 on the Mac; 3, 3, 3 on the iPhone) and in
 the `hog` rows with the budget off (1192 to 1193, by design) and one
 `hog` row with the budget on (1 on the Mac). Delays 100 ms late: 0.
+
+## The main session's check
+
+2026-12-12, under a rule written when the build agent was started
+(`~/kajo-scratch/loop-pin-hot-default/verify/rule.txt`, 2026-12-11
+18:05; ten clauses) and an addendum written after reading the agent's
+tables and before any row of the main session's (00:07). The record is
+`docs/decisions/106-loop-pin-hot-default.md`.
+
+- **The tier** (`check/gates.log`): 24 gates on c72a455, each `rc=0
+  leftover=0`, `failed=0` in 9884 s; the list is the dry run's for a
+  core change with `check-tier-test`.
+- **The dispatch loop**: no file under `Sources/KajoVM` changed; the
+  disassembly diff is newer than the final code commit and reads 411
+  of 411 the same.
+- **Steps 1 and 2 on the raw launches.** The tables above are the raw
+  files' to the digit, the rule's time is before the first row, and
+  the verdicts follow from the rule's clauses. Read by the main session
+  and not in the text above: the four padded builds and both pins read
+  alike against the start on `arith`, `floats`, `ivars`, `storeheavy`,
+  `st-ivars`, `alloc` and `closures`, and every one of them has the
+  loop at 0 mod 16 where the start has it at 12; the four pads each
+  move the code behind `Headless.o` by 4 mod 16 (52, 68, 84 and 100
+  bytes). So the "five plain places" are the start and four places of
+  one phase. And by the geometric mean over the twelve kernels the
+  two pins read 0.997 and 0.996 of the start: a trade between rows.
+
+The main session's own run (`verify/rows/run1.txt`, `rows/read1.txt`;
+the addendum of 00:07:10, the first row 00:12:39): five builds in the
+product's form, five kernels at 1 worker, five runs with the arms'
+order rotated, 125 launches, checksums and sends equal on every launch,
+instructions within 0.02 percent of P's; load 4.8 at the start (the
+builds had just ended) and 2.4 at the end. P, P16 and P48 are the
+agent's arms built again (its patches); P28 is the main session's pad
+(`verify/patches/P28.diff`), the start's phase mod 16 at another offset
+in the line; H is the head c72a455 as it is. Median cycles over P:
+
+| kernel | P16 (16 mod 64) | P28 (28 mod 64) | P48 (48 mod 64) | H (8 mod 64) |
+|---|--:|--:|--:|--:|
+| sends | 0.989 | 0.991 | 0.982 | 0.982 |
+| st-sends | 0.997 | 0.999 | 0.992 | 0.993 |
+| arith | 1.014 | 1.002 | 1.015 | 1.013 |
+| alloc | 0.976 | 0.980 | 0.977 | 0.980 |
+| floats | 1.011 | 1.001 | 1.011 | 1.012 |
+
+- The agent's rows repeat: P48 over P reads `sends` 0.982 and
+  `st-sends` 0.992 where its table has 0.981 and 0.991, and P16 reads
+  0.989, 0.997, 1.014, 0.976 and 1.011 where it has 0.989, 0.995,
+  1.013, 0.976 and 1.012. By R3 the two runs agree.
+- The phase reading (the addendum's M16) is not decided by its rule:
+  P28 lies within the spread of P on `arith` and `floats` and past it
+  on `alloc`, in P16's direction. Row by row: `arith` and `floats`
+  read fast in the three builds whose code lies at 12 mod 16 (P, the
+  agent's second build of P, P28) and 0.9 to 2.6 percent slower in the
+  seven that lie at 0 or 8 mod 16 (the four pads, the two pins, the
+  head); `alloc` reads 1.2 to 2.9 percent faster in every build but
+  the start's two, whatever the phase, and `sends` 0.5 to 1.9 percent
+  faster in all but one (the loop at 0 mod 64: 1.000 by the median,
+  0.989 by its fastest launch).
+- Nothing is built from this. It says where a next look would start:
+  two rows follow a 16-byte phase of the code behind `Headless.o`, and
+  no arm yet tells the loop's own phase from another function's.
+- **The default, by running the head's release `kajo`.**
+
+  On the kernel image that `kajo` built (`verify/r5/`, 271 tests; the
+  binary is of 21a5c94, and the commit after it changes a test file):
+  with no engine named, `engine=jit-hot`, 271 passed, a native event
+  with `"jit":"hot"`, 10.1 s where `--jit off` took 11.4 s; `--jit
+  off`: `engine=interpreter`, 271 passed, no native event;
+  `KAJO_LOWER_LIB` naming no file: 271 passed, `engine=interpreter
+  fallback=no-lowering` and one line ("the default engine is the hot
+  JIT, and no lowering was found (KAJO_LOWER_LIB names ..., which does
+  not exist); the tests run interpreted (--jit off names the
+  interpreter)"); `KAJO_COMPILE_REFUSE=1`: 271 passed,
+  `fallback=refused` and one line; an explicit `--jit hot` with no
+  library: exit 1 with its own line; `--jit off --compile all`: exit
+  2; `kajo run` of `sends` and `fib` with no engine named:
+  `engine=interpreter`, checksums 1066666666666668 and 24682992, the
+  fixture's. A release image runs with `engine=interpreter` and no
+  line, and 265 of its 271 tests pass with 6 errored (exit 1); the
+  start's `kajo` reads the same 265 and 6 on the same image, so the
+  rule's "a release image passes" was the main session's wrong
+  expectation and not the module's doing.
+- **The scripts**: every `kajo test` in a gate names its engine but the
+  three that mean not to (`jit-default`, the Linux piece, a listing);
+  `just kernel-test` by hand runs the default; `just golden` does not
+  assert `engine=interpreter`.
+- **Step 0**: the forced runs' files hold the counts given; the round
+  trip's wait added a public method to `ProtocolClient`
+  (`Sources/KajoDev/Client.swift`), which is product code a Debug app
+  links.
+- **The suites, by the main session.**
+
+  `swift test --filter` over `TestEngineTests`, the tag test and the
+  round trip in a plain debug build (`verify/r8-suites.txt`): rc 0, 10
+  tests in 3 suites passed in 9.3 s; the tag test asked once
+  (`asks=1 refusals=0`), the round trip's two waits took 1.0 and 0.3 s
+  with a longest quiet stretch of 0.5 s.
+- **The margins**: `protocol.method.compile.aLongChainOverTheProtocolIsAReply`
+  read 714, 870, 889, 875 and 1016 of 1200 s in the last five tiers'
+  loaded sanitizer gates (parts 2b, 2c, 3a, 3b and this one): growing,
+  and the next module's step 0.
+- **The doc**: every hunk is inside "As built"; the text above it is
+  20e6b05's.
+
+Decided by the main session (the owner may reverse each): recorded with
+nothing pinned; pinning the A/B's own builds is an idea row, measured
+first; no order file; `native-jit` in the core tier and `jit-default`
+in three tiers as built; next is serving under the JIT from the command
+line, then the Mac apps (the owner on 2026-12-11: "they should"), then
+inlining.
