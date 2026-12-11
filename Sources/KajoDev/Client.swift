@@ -256,7 +256,7 @@ public final class ProtocolClient: @unchecked Sendable {
             }
             if replies[key] != nil { break }
             if now.timeIntervalSince(lastChange) >= quiet {
-                throw ProtocolError("no reply to \(kind) and no event from the target for \(quiet) s (quiet; \(eventCount - events0) events in \(String(format: "%.1f", now.timeIntervalSince(t0))) s)")
+                throw ProtocolError("no reply to \(kind) and no event from the target for \(quiet) s (quiet; \(eventCount - events0) events in \(Int(now.timeIntervalSince(t0).rounded())) s)")
             }
             if now >= end {
                 throw ProtocolError("no reply to \(kind) within the ceiling of \(ceiling) s, with \(eventCount - events0) events from the target meanwhile")
