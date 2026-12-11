@@ -568,6 +568,7 @@ extension Headless {
         out += [("nativeUnboundForward", "\(v[.nativeUnboundForward])"), ("nativeUnboundDeath", "\(v[.nativeUnboundDeath])"),
                 ("nativeUnitsRetired", "\(v[.nativeUnitsRetired])"), ("nativeRetiredWhileInNative", "\(v[.nativeRetiredWhileInNative])"),
                 ("nativeRangesReused", "\(v[.nativeRangesReused])"), ("nativeRangesReleased", "\(v[.nativeRangesReleased])"),
+                ("nativeSpansReused", "\(v[.nativeSpansReused])"),
                 ("nativeCodeEpochWaits", "\(v[.nativeCodeEpochWaits])"),
                 ("nativeCodeEpochWaitMs", unsafe String(format: "%.3f", Double(v[.nativeCodeEpochWaitNs]) / 1e6)),
                 ("nativeCodeEpochWaitMaxMs", unsafe String(format: "%.3f", Double(vm.nativeCodeEpochWaitMaxNs) / 1e6)),

@@ -436,6 +436,9 @@ enum Counter: Int, CaseIterable {
     /// Part 2c: participations the compile thread ran raised to
     /// user-initiated from its utility QoS.
     case nativeJitRaises
+    /// Part 3a, step 0c: spans of the resume table a later unit took over
+    /// entries a retired unit made at run time had given back.
+    case nativeSpansReused
 }
 
 /// A snapshot of the counters.

@@ -1092,7 +1092,8 @@ final class RandomReplacer: @unchecked Sendable {
         thread?.join()
         let v = rt.vm.counters
         (NativeTest.jit ? randomJitReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
-                                    v[.nativeRangesReused], v[.nativeRetiredWhileInNative], v[.nativeRequestsDead]])
+                                    NativeTest.jit ? v[.nativeSpansReused] : v[.nativeRangesReused], v[.nativeRetiredWhileInNative],
+                                    v[.nativeRequestsDead]])
     }
 }
 
@@ -1246,6 +1247,9 @@ func randomProgramsAgreeWithTheirModelUnderTheCompileThreadReplacingMethods(_ co
     let r = randomJitReplaced.take(config)
     print("random programs \(config) jit-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5]) dead=\(r[6])")
     #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
+    // Part 3a, step 0c: `reused` is the spans a later unit took over a
+    // retired unit's (`nativeSpansReused`); where units retired, one is.
+    #expect(r[3] == 0 || r[4] > 0, "units retired (\(r[3])) and no later unit took a retired unit's span")
 }
 let randomJit = LateTally()
 let randomJitNative = NativeTally()

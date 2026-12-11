@@ -327,7 +327,7 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
             // Part 2c: a unit made at run time gives its span back to the
             // allocator (the trap stays over it until a later unit takes
             // it); recorded for the verifier as a reuse.
-            unsafe own.pointee.compile.spans.give(b.pointee.units[u].base, b.pointee.units[u].count)
+            unsafe own.pointee.compile.spans.give(b.pointee.units[u].base, b.pointee.units[u].count, fromRetired: true)
             unsafe vm.count(.nativeRangesReleased)
             unsafe b.pointee.requestLock.lock()
             unsafe b.pointee.queue.pointee.reuses.append(NativeReuse(unit: -1, from: u, retiredAt: r, smallestWord: s.word, worker: s.worker,

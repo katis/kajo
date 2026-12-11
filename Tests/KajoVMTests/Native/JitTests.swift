@@ -80,6 +80,41 @@ final class JitHook: @unchecked Sendable {
     }
 }
 
+/// Part 3a, step 0a: `nil spinUntil: flag` sends `pid:` until slot 1 of the
+/// Array `flag` is not nil and answers the rounds; `nil raise: flag` sets it.
+let jitSpinSrc = """
+
+method UndefinedObject spinUntil: temps=1
+  push_int 0
+  store_temp 1
+again:
+  push_temp 0
+  push_int 1
+  at
+  is_nil
+  jump_if_false done
+  push_nil
+  push_nil
+  send pid: 1
+  pop
+  push_temp 1
+  push_int 1
+  add
+  store_temp 1
+  jump again
+done:
+  push_temp 1
+  return_top
+end
+method UndefinedObject raise: temps=0
+  push_temp 0
+  push_int 1
+  push_int 1
+  at_put
+  return_top
+end
+"""
+
 @Suite struct JitTests {
     // MARK: - the facts from the running heap
 
@@ -125,19 +160,29 @@ final class JitHook: @unchecked Sendable {
     /// The ring under the compile thread's steps while a Process runs it:
     /// every method lowered into units made at run time and published while a
     /// worker ran, the answers right, the native verifier silent.
+    ///
+    /// Part 3a, step 0a: the Process spins until the test raises its flag
+    /// after the last batch (`spinUntil:`), not for a fixed count: twenty
+    /// million rounds of `loopP:` took 39 s plain and 512 of the 600 s bound
+    /// under the loaded sanitizer (part 2c's tier). `whileRunning` is
+    /// asserted, not only printed.
     @Test func methodsAreCompiledAndPublishedWhileAProcessRunsThem() throws {
-        let rt = try jitRuntime(batch: 8)
-        let p = rt.spawn("loopP:", [Oop(smallInteger: 20_000_000)])
+        let rt = try jitRuntime(retireSrc + jitSpinSrc, batch: 8)
+        let flag = rt.vm.newArray(1)
+        let p = rt.spawn("spinUntil:", [flag])
         // The Process runs before the first batch: a publication while a worker
         // is inside the VM.
         _ = eventually(60, margin: "jit.running") { rt.vm.liveProcessCount > 0 }
         usleep(2000)
         rt.compileAll()
+        let whileRunning = rt.counter(.nativePublishedWhileRunning)
+        rt.spawn("raise:", [flag])
         rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "jit.running.end")
         let answer = rt.result(p)
         rt.vm.withWorldStopped {}
-        print("jit running answer=\(answer) whileRunning=\(rt.counter(.nativePublishedWhileRunning)) \(rt.jitLine)")
-        #expect(answer == 20_000_000)
+        print("jit running answer=\(answer) whileRunning=\(whileRunning) \(rt.jitLine)")
+        #expect(answer > 0)
+        #expect(whileRunning > 0, "no group was published while the Process ran")
         #expect(rt.counter(.nativeGroupsPublished) > 0 && rt.counter(.nativeUnitsRegistered) > 1)
         #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
         rt.stop()
@@ -319,6 +364,8 @@ final class JitHook: @unchecked Sendable {
     @Test func aUnitThatRetiresMidBatchSendsItsLaterRequestsToALaterUnit() throws {
         let r = try retiredMidBatch(broken: false)
         #expect(r.fired && r.failures == 0, "\(r.messages)")
+        // Part 3a, step 0b: the count it prints is what it shows.
+        #expect(r.deferred > 0, "no later request of the batch went back to the queue")
     }
 
     @Test func publishedIntoItsRetiredUnitALineNamesARetiredGroup() throws {

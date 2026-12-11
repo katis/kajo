@@ -112,6 +112,12 @@ struct NativeSpans {
     var high = 0
     var given = 0
     var givenBack = 0
+    /// Part 3a, step 0c: the entries a retired unit gave back that no later
+    /// unit has taken yet, and the spans a later unit took that overlap
+    /// them (a retired unit's span in a later unit's hands; the run line's
+    /// `nativeSpansReused`).
+    var retired: [(base: Int, count: Int)] = []
+    var reusedFromRetired = 0
 
     /// A span of `n` entries, or nil when the table has no room.
     mutating func take(_ n: Int, capacity: Int) -> Int? {
@@ -119,12 +125,42 @@ struct NativeSpans {
             let base = free[i].base
             if free[i].count == n { free.remove(at: i) } else { free[i] = (base + n, free[i].count - n) }
             given += 1
+            noteTaken(base, n)
             return base
         }
         guard high + n <= capacity else { return nil }
         high += n
         given += 1
+        noteTaken(high - n, n)
         return high - n
+    }
+
+    /// Part 3a, step 0c: a span taken over entries a retired unit gave back
+    /// is counted once, and those entries are no longer the retired unit's.
+    private mutating func noteTaken(_ base: Int, _ n: Int) {
+        guard !retired.isEmpty else { return }
+        var hit = false
+        var kept: [(base: Int, count: Int)] = []
+        for r in retired {
+            let lo = max(r.base, base), hi = min(r.base + r.count, base + n)
+            if lo < hi {
+                hit = true
+                if r.base < lo { kept.append((r.base, lo - r.base)) }
+                if hi < r.base + r.count { kept.append((hi, r.base + r.count - hi)) }
+            } else {
+                kept.append(r)
+            }
+        }
+        retired = kept
+        if hit { reusedFromRetired += 1 }
+    }
+
+    /// `n` entries from `base` back, merged with their neighbours. Part 3a:
+    /// `fromRetired` for a retired unit's span (`serviceRetired`).
+    mutating func give(_ base: Int, _ n: Int, fromRetired: Bool) {
+        guard n > 0 else { return }
+        if fromRetired { retired.append((base, n)) }
+        give(base, n)
     }
 
     /// `n` entries from `base` back, merged with their neighbours.
@@ -506,11 +542,13 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
         dropAll()
         return
     }
+    let reusedBefore = unsafe own.pointee.compile.spans.reusedFromRetired
     guard let base = unsafe own.pointee.compile.spans.take(bound, capacity: nativeResumeCapacity) else {
         unsafe stopCompiling(vm, own, cause: "spans", "the resume table has no span of \(bound) entries left")
         dropAll()
         return
     }
+    if unsafe own.pointee.compile.spans.reusedFromRetired != reusedBefore { unsafe vm.count(.nativeSpansReused) }
     // 3. The lowering, outside the VM with no lock held.
     if jit.holdUs > 0 { Sleep.microseconds(UInt32(min(jit.holdUs, 10_000_000))) }
     let text = unsafe nativeFactsText(infos, nilOop: vm.pointee.image.nilObject.raw, trueOop: vm.pointee.image.trueObject.raw,
