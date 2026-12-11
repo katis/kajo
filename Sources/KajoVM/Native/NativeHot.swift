@@ -110,6 +110,13 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     var primCalls: UInt64 = 0
     var lineEvictions: UInt64 = 0
     var pastAsked: UInt64 = 0
+    /// Part 3b: the entry at a block's `value` (`enterBoundBlock`): blocks
+    /// entered, and interpreted activations of a block method that has code
+    /// and that the entry left interpreted (declined but inside native code,
+    /// where native code goes on in the block's code itself). Counted in the
+    /// out-of-line part only.
+    var blockEntered: UInt64 = 0
+    var blockInterpreted: UInt64 = 0
     /// The first entry at a send, nanoseconds since the VM's start (0:
     /// none).
     var firstEntryNs: UInt64 = 0
@@ -293,6 +300,7 @@ func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompile
             ("jitDeclinedInterrupt", "\(t.declinedInterrupt)"), ("jitDeclinedHost", "\(t.declinedHost)"),
             ("jitDeclinedNoResume", "\(t.declinedNoResume)"), ("jitDeclinedOther", "\(t.declinedOther)"),
             ("jitBoundBlockTicks", "\(t.boundBlockTicks)"),
+            ("jitBlockEntered", "\(t.blockEntered)"), ("jitBlockInterpreted", "\(t.blockInterpreted)"),
             ("jitLineEvictions", "\(t.lineEvictions)"), ("jitPastAsked", "\(t.pastAsked)"),
             ("jitToFirstPublishedMs", ms(first)), ("jitToFirstEntryMs", t.firstEntryNs == 0 ? "-" : ms(t.firstEntryNs))]
 }
@@ -310,6 +318,7 @@ func nativeJitWorkerTotals(_ vm: VMPointer) -> NativeJitWorkerCounters {
         t.declinedNoResume &+= c.declinedNoResume; t.declinedOther &+= c.declinedOther
         t.boundBlockTicks &+= c.boundBlockTicks
         t.lineEvictions &+= c.lineEvictions; t.pastAsked &+= c.pastAsked; t.primCalls &+= c.primCalls
+        t.blockEntered &+= c.blockEntered; t.blockInterpreted &+= c.blockInterpreted
         t.enteredInsideNative &+= c.enteredInsideNative; t.enteredWhileStepping &+= c.enteredWhileStepping
         if c.firstEntryNs != 0 && (t.firstEntryNs == 0 || c.firstEntryNs < t.firstEntryNs) { t.firstEntryNs = c.firstEntryNs }
     }
@@ -472,16 +481,18 @@ func enterBoundSend(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker
         unsafe save(s, out.pc, out.sp, out.fp, out.hdr)
         unsafe f(hook.pointee.context, jitEntryHookKind, method)
         let r = unsafe restore(s)
-        return unsafe enterDecide(s, j, w, r, hdr, sw)
+        return unsafe enterDecide(s, j, w, r, hdr, sw, block: false)
     }
-    return unsafe enterDecide(s, j, w, out, hdr, sw)
+    return unsafe enterDecide(s, j, w, out, hdr, sw, block: false)
 }
 
 /// The entry's checks on the new frame `out` over the caller's header
-/// `callerHdr` (above).
+/// `callerHdr` (above). `block`: the frame is a closure's (part 3b,
+/// `enterBoundBlock`): its entries and the activations it leaves
+/// interpreted are counted apart from the sends'.
 @inline(__always)
 private func enterDecide(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ w: WorkerPointer, _ out: Regs,
-                         _ callerHdr: UnsafeMutablePointer<UInt64>, _ sw: NativeCompileTestSwitches) -> Regs {
+                         _ callerHdr: UnsafeMutablePointer<UInt64>, _ sw: NativeCompileTestSwitches, block: Bool) -> Regs {
     if unsafe w.pointee.native.inNative != 0 {
         if !sw.jitEntryInsideNative {
             unsafe j.pointee.counters.declinedInNative &+= 1
@@ -490,6 +501,8 @@ private func enterDecide(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitW
         // The broken variant: the entry decided inside a wrapper.
         unsafe j.pointee.counters.enteredInsideNative &+= 1
     }
+    // Past this point a declined block stays interpreted.
+    if block { unsafe j.pointee.counters.blockInterpreted &+= 1 }
     if unsafe callerHdr == s.pointee.stackBase {
         unsafe j.pointee.counters.declinedHost &+= 1
         return out
@@ -513,9 +526,70 @@ private func enterDecide(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitW
     }
     unsafe save(s, out.pc, out.sp, out.fp, out.hdr)
     unsafe w.pointee.native.switchToNative = true
-    unsafe j.pointee.counters.entered &+= 1
+    if block {
+        unsafe j.pointee.counters.blockInterpreted &-= 1
+        unsafe j.pointee.counters.blockEntered &+= 1
+    } else {
+        unsafe j.pointee.counters.entered &+= 1
+    }
     if unsafe j.pointee.counters.firstEntryNs == 0 { unsafe j.pointee.counters.firstEntryNs = nanoseconds() &- j.pointee.startNs }
     return unsafe leaving(s, out)
+}
+
+// MARK: - the entry at a block's `value` (part 3b)
+//
+// A block's body is a method of its own, activated at its first bytecode by
+// `activateClosure`, which the interpreter reaches only from out-of-line
+// functions: `specialSend`'s `value`, `value:` and `value:value:` (through
+// `specialFastPath`), `activationPrimitive` for primitives 80 to 83 and
+// `valueWithArguments:` (84), and through either of them `stackOverflow`'s
+// retry after a stack growth (its activation returns to them). Each of
+// those calls `blockEntry` on what the activation answered: with the entry
+// on, one load of `Worker.jit` and of its `entryOn`, then the out-of-line
+// `enterBoundBlock`; with no `--jit` or `KAJO_JIT_ENTRY=0`, that one test and
+// today's path. `interpret` is unchanged. The frame is a method's frame, so
+// what decides the entry is the send's `enterDecide`: not inside native code,
+// not stepping, no terminate or interrupt waiting, the method's line read
+// after the activation (`nativeResume`); then the loop leaves for the driver,
+// which reads the line again and enters at pc 0. The entry is the model's
+// resume step taken from an interpreted activation, as the send's is
+// (docs/models/native-tier.md, `entryRead`).
+
+/// The hook's kind in `enterBoundBlock`, after the activation and before
+/// the entry's checks (the registers saved), as `jitEntryHookKind`.
+let jitBlockEntryHookKind: Int32 = 7
+
+/// Part 3b: the entry's check after a closure's activation (`out`; also
+/// any answer `activateClosure` gave, a stack overflow's error or a
+/// leaving register set among them, which go back as they came).
+@inline(__always)
+func blockEntry(_ s: StatePointer, _ out: Regs) -> Regs {
+    if let j = unsafe workerOf(s).pointee.jit, unsafe j.pointee.entryOn { return unsafe enterBoundBlock(s, j, out) }
+    return out
+}
+
+/// Part 3b: the entry at a block's `value` (above): a closure's frame at pc
+/// 0 whose method has a line is entered when `enterDecide` allows it. Any
+/// other answer of the activation (an error, a leave, an unbound block)
+/// goes back unchanged and is not counted.
+@inline(never)
+func enterBoundBlock(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _ out: Regs) -> Regs {
+    let w = unsafe workerOf(s)
+    let base = unsafe s.pointee.stackBase
+    guard unsafe s.pointee.exit == .running, unsafe out.pc != UnsafePointer(s.pointee.leaveCode), unsafe out.pc == out.code,
+          unsafe out.hdr != base, let table = unsafe w.pointee.native.table else { return out }
+    let method = unsafe out.hdr[Frame.method]
+    guard unsafe nativeGroup(table, method) != nil else { return out }
+    let callerHdr = unsafe base + untagged(out.hdr[Frame.callerHdr])
+    let sw = unsafe w.pointee.vm.map { unsafe $0.pointee.config.nativeCompileSwitches } ?? NativeCompileTestSwitches()
+    // A test's hook (nil but in that test), as in `enterBoundSend`.
+    if let hook = unsafe w.pointee.nativeTier.wrapperHook, let f = unsafe hook.pointee.at {
+        unsafe save(s, out.pc, out.sp, out.fp, out.hdr)
+        unsafe f(hook.pointee.context, jitBlockEntryHookKind, method)
+        let r = unsafe restore(s)
+        return unsafe enterDecide(s, j, w, r, callerHdr, sw, block: true)
+    }
+    return unsafe enterDecide(s, j, w, out, callerHdr, sw, block: true)
 }
 
 extension VM {

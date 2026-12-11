@@ -3943,3 +3943,49 @@ slow run, the one test alone in a release build with
 its longest quiet stretch 6.4 s of 120, progress 79 stops and one cycle
 (`runs/0c/after-400000.txt`). The quiet case (a kernel that stops making
 progress) is not forced.
+
+### Part 3b, step 1: the entry at a block's `value`
+
+- **Where the check sits.** `activateClosure`'s callers now call
+  `blockEntry` on what it answered: `specialFastPath`'s `value`, `value:`
+  and `value:value:` case (inlined into `specialSend`), and
+  `activationPrimitive`'s primitives 80 to 83 and 84 (`valueWithArguments:`).
+  `blockEntry` (`Native/NativeHot.swift`, `@inline(__always)`) is one load
+  of `Worker.jit` and of its `entryOn`, then the out-of-line
+  `enterBoundBlock`; with no `--jit` or with `KAJO_JIT_ENTRY=0` that one
+  test and today's path. Each edit of `Special.swift` kept its line, so the
+  file's line count and every line operand stand. `interpret`,
+  `stackOverflow` and every other checked function are the head's.
+- **`enterBoundBlock`** returns any answer that is not a closure's fresh
+  frame at pc 0 (an error, a leave, a stack overflow's error) and an
+  unbound block's frame as they came, uncounted; for a bound block it runs
+  the send's `enterDecide` (a parameter `block:` counts apart): not inside
+  native code, not the host's frame, not stepping, no terminate or
+  interrupt waiting, `nativeResume` answering; then the loop leaves for the
+  driver, which reads the line again. A hook of kind 7
+  (`jitBlockEntryHookKind`) between the activation and the checks is the
+  tests' seam, as kind 6 is the send's.
+- **Starting position 1 was wrong in one place**: `stackOverflow`'s retry
+  needs no check of its own. It is reached for a closure only from
+  `activateClosure`, whose callers check what the retry answered; so
+  `stackOverflow` is unchanged. Positions 2 to 6 held: no lowering, interface
+  or model change (the entry is the model's resume step after an
+  interpreted activation, as the send's, with no poll between the line's
+  read and the entry).
+- **Forms tried** (`step1/forms.txt`, `step1/forms-read.txt`, aligned
+  builds, 1 worker, five runs rotated, against the placement twin Hpad2
+  since both new builds put `interpret` at `0x3ad80`, 0 mod 64). A, the
+  check after the inline activation: `specialSend`'s frame from `0xd0` to
+  `0x110` bytes, spills 7 to 10 and reloads 32 to 38
+  (`hunt/specialSend-H.txt`, `-B1.txt`); `closures` 1.011 in cycles at 1.0095
+  in instructions, `st-closures` 0.998 at 1.0100; the other five rows
+  within 0.002. C, the special `value`'s activation moved out of line
+  (`blockValue`): `specialSend`'s frame as before, but `closures` 1.042 and
+  `st-closures` 1.021 in cycles at 5.5 and 5.8 percent more instructions.
+  A is kept. No form rides a branch the path already takes: the closure
+  path has none that could carry the check.
+- **Counters** (`NativeJitWorkerCounters`, the run line and the native
+  event under `--jit`): `jitBlockEntered` and `jitBlockInterpreted` (a
+  bound block's interpreted activations the entry left interpreted, inside
+  native code excepted). The entry's declines by reason share part 3a's
+  counters.

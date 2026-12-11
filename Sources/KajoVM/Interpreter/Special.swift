@@ -103,7 +103,7 @@ func specialFastPath(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Unsafe
         unsafe (sp - 2).pointee = v
         return unsafe regsAt(s, pc, sp - 2, fp, hdr)
     case SpecialIndex.value, SpecialIndex.value1, SpecialIndex.value2:
-        return unsafe activateClosure(s, om, regsAt(s, pc, sp, fp, hdr), argc, 1)
+        return unsafe activateClosure(s, om, regsAt(s, pc, sp, fp, hdr), argc, 1).map { unsafe blockEntry(s, $0) }  // part 3b
     default:
         return nil
     }
@@ -138,11 +138,11 @@ func activationPrimitive(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Un
     let r = unsafe regsAt(s, pc, sp, fp, hdr)
     switch prim {
     case 80...83:
-        if prim - 80 == argc, let out = unsafe activateClosure(s, om, r, argc, length) { return out }
+        if prim - 80 == argc, let out = unsafe activateClosure(s, om, r, argc, length) { return unsafe blockEntry(s, out) }  // part 3b
     case ActivationPrimitive.valueWithArguments:
         if argc == 1, let n = unsafe spreadArray(s, sp, extra: 0) {
             if let out = unsafe activateClosure(s, om, Regs(pc: r.pc, sp: sp + n - 1, fp: fp, hdr: hdr, code: r.code, lits: r.lits),
-                                                n, length) { return out }
+                                                n, length) { return unsafe blockEntry(s, out) }  // part 3b
             unsafe unspread(s, sp, n)
         }
     case ActivationPrimitive.valueWithReceiver:

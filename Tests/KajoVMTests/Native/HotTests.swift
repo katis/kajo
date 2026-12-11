@@ -50,16 +50,24 @@ done:
 end
 """
 
+/// Part 3b: whether a method's name is a block's of class `cls`, or with
+/// `Class>>selector` of that method only (the loader names a block
+/// `Class>>selector[block]`).
+func isBlockName(_ name: String, of cls: String) -> Bool {
+    name.hasPrefix(cls.contains(">>") ? cls + "[" : cls + ">>") && name.hasSuffix("]")
+}
+
 /// A runtime over `src` with `--jit hot`: unit 0 holds the methods whose
-/// selectors `atStart` names (bound at start, as a module file beside
-/// `--jit` is), nothing is asked for at the bind.
-func hotRuntime(_ src: String = retireSrc + hotSrc, atStart: [String] = [], ticks: Int = 64, calls: Int = 256, entry: Bool = true,
+/// selectors `atStart` names and (part 3b) the block methods of the classes
+/// `blocksOf` names (`isBlockName`; bound at start, as a module file beside `--jit` is),
+/// nothing is asked for at the bind.
+func hotRuntime(_ src: String = retireSrc + hotSrc, atStart: [String] = [], blocksOf: [String] = [], ticks: Int = 64, calls: Int = 256, entry: Bool = true,
                 batch: Int = 32, gatherUs: Int = 2000, thread: Bool = false, background: Int = 1, start: Bool = true,
                 configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
     let lib = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
     let probe = try Runtime(src, background: 1, start: false, native: false)
     let im = probe.image
-    let infos = im.nativeMethodInfos().filter { i in atStart.contains { i.name.hasSuffix(">>" + $0) } }
+    let infos = im.nativeMethodInfos().filter { i in atStart.contains { i.name.hasSuffix(">>" + $0) } || blocksOf.contains { isBlockName(i.name, of: $0) } }
     let (unit0, owner, r) = AOTLowering.memory(infos, nilOop: im.nilObject.raw, trueOop: im.trueObject.raw, falseOop: im.falseObject.raw,
                                                specialSelectors: [:], options: CompileMode.all.options, library: lib)
     probe.stop(verifyHeap: false)
@@ -604,17 +612,20 @@ extension HotTests {
 final class EntryHookBox: @unchecked Sendable {
     let vm: VM
     let method: Oop
+    /// The hook's kind it acts at (part 3b: `jitBlockEntryHookKind` too).
+    let kind: Int32
     let inside = Atomic<Bool>(false)
     let release = Atomic<Bool>(false)
     let fired = Atomic<Bool>(false)
     let cell = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
-    init(_ vm: VM, _ method: Oop) {
+    init(_ vm: VM, _ method: Oop, kind: Int32 = jitEntryHookKind) {
         self.vm = vm
         self.method = method
+        self.kind = kind
     }
     deinit { cell.deallocate() }
     func at(_ kind: Int32, _ m: UInt64) {
-        guard kind == jitEntryHookKind, m == method.raw, !fired.load(ordering: .relaxed) else { return }
+        guard kind == self.kind, m == method.raw, !fired.load(ordering: .relaxed) else { return }
         fired.store(true, ordering: .relaxed)
         inside.store(true, ordering: .releasing)
         let t0 = now()

@@ -1325,7 +1325,7 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJit(_ config: RandomConfig) thr
     }
     let t = randomHot.take(config)
     let h = randomHotCounts.take(config)
-    print("random programs \(config) hot: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) (ticks \(h.tickRequests), calls \(h.callRequests)) entered=\(h.entered) entryMisses=\(h.entryMisses) declinedInNative=\(h.declinedInNative) flushes=\(h.flushes) boundBlockTicks=\(h.boundBlockTicks)")
+    print("random programs \(config) hot: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) (ticks \(h.tickRequests), calls \(h.callRequests)) entered=\(h.entered) entryMisses=\(h.entryMisses) declinedInNative=\(h.declinedInNative) flushes=\(h.flushes) boundBlockTicks=\(h.boundBlockTicks) blockEntered=\(h.blockEntered) blockInterpreted=\(h.blockInterpreted)")
     // Under `preemptEveryPoll` a Process is resumed at every second budget
     // check, and the driver enters its bound frames at the resume
     // (`nativeEntries` 9802 over ten seeds, `entryMisses` 0 in part 3a's
@@ -1361,7 +1361,7 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitReplacingMethods(_ config: R
     let t = randomHotReplacing.take(config)
     let r = randomHotReplaced.take(config)
     let h = randomHotReplacingCounts.take(config)
-    print("random programs \(config) hot-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) entered=\(h.entered) flushes=\(h.flushes)")
+    print("random programs \(config) hot-replacing: published=\(t.published) whileRunning=\(t.whileRunning) batches=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) ticks=\(h.ticks) requests=\(h.tickRequests + h.callRequests) entered=\(h.entered) flushes=\(h.flushes) blockEntered=\(h.blockEntered) blockInterpreted=\(h.blockInterpreted)")
     #expect(t.published > 0 && r[0] > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0
             && (h.entered > 0 || config == .preemptEveryPoll || config == .stopEveryPoll), "hot-replacing: \(h)")
 }
@@ -1385,6 +1385,7 @@ final class HotTally: @unchecked Sendable {
         o.ticks &+= x.ticks; o.tickRequests &+= x.tickRequests; o.calls &+= x.calls; o.callRequests &+= x.callRequests
         o.entered &+= x.entered; o.entryMisses &+= x.entryMisses; o.declinedInNative &+= x.declinedInNative; o.flushes &+= x.flushes
         o.boundBlockTicks &+= x.boundBlockTicks
+        o.blockEntered &+= x.blockEntered; o.blockInterpreted &+= x.blockInterpreted
         c[k.rawValue] = o
         lock.unlock()
     }
