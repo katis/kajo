@@ -303,3 +303,40 @@ The owner may reverse each.
    signed ad hoc only.
 6. A generated Release app's `session.open` says `module` when its
    native module is bound.
+
+## As built
+
+Built by a build agent from a3b83ef, 2026-12-12. This section is written
+as the work goes and finished after the tier; what is not met comes first
+in its final form.
+
+### Step 0
+
+**0a. The forked-loop tests assert what they claim** (1447d40). The look
+taken in a host stop (`ShellNativeLook`, `Sources/KajoVM/Shell/ShellInspection.swift`)
+has `inside`: for each Process on a worker, whether that worker's code
+epoch word is not quiescent (the word is stored around the driver's
+native entry only, so it is that Process's own frames running compiled
+code). The six forked-loop tests of `JitProtocolTests` wait for
+`inside[pid]` (`RunningTarget.waitInside`, quiet-bounded on entries,
+hand-overs at a poll and groups, since an interpreted loop ticks for ever)
+and assert it; each prints `jit-serve inside test= process= inside=
+entriesRose=`, the second the old assertion's value. The restart test
+stops the restarted frame again at a send that finds nothing and asserts
+a native marker on the Process's stack.
+
+- Head, plain debug build: the six read `inside=true` (`~/kajo-scratch/mac-apps-jit/step0/0a/head-on.txt`).
+- The brief's failing run did not show what it was to show: with the
+  entry off (`KAJO_JIT_SERVE_ENTRY=0`, `KAJO_JIT_ENTRY=0` in the targets'
+  settings) the forked loops still reached compiled code, through the
+  interpreter leaving for native code at a poll, so the new assertion
+  read `inside=true` in all six and the old one `entriesRose=false`
+  (`head-entry-off.txt`): the reverse of the brief's expectation.
+- The failing run that shows it: `KAJO_JIT_SERVE_FORK=idle` (by hand)
+  forks a Process that waits on a Semaphore and runs no loop. All six
+  assertions failed (7 readings `inside=false`) while the old assertion
+  read `entriesRose=true` in all seven (`head-fork-idle.txt`, 552 s).
+- The restart test's new assertion fails on the interpreted target
+  (`KAJO_JIT_SERVE_ENGINE=off`, `head-restart-interpreted.txt`, line 319)
+  and passes 3 of 3 under the JIT (`toNativeAtPoll` 1 to 3: the
+  restarted frame goes back in at a poll).
