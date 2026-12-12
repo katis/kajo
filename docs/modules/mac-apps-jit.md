@@ -940,3 +940,34 @@ module's whole-kernel test (no event for 60 s, 78 events in 122 s; every
 other shard rc 0). The run was stopped at the start of `tsan-load`, its
 loops and its test process killed by pid; the test's wait was changed
 (dc33038) and the tier run again into `check-2/`.
+
+The second run (`~/kajo-scratch/mac-apps-jit/check-2/gates.log`, on
+4b8a5f2: the code of dc33038, the commits after it doc-only): `check-tier
+done core failed=0 10185s` (10176 s the last tier), 24 gates, each `rc=0
+leftover=0`. Gate times against the last tier's (`~/kajo-scratch/jit-serving/check/gates.log`):
+`swift-test-load` 677 s (676), `tsan-load` 3344 (3405), `test-release` 216
+(111: a release rebuild, the tests' own run 81.5 s against 95.9), `seeded`
+90 (44: a rebuild, its tests 42.7 s against 40.1), `apps` 147 (137: the
+two binary checks and one launch), `matrix-mac` 811 (870), `matrix-iphone`
+935 (934), the rest within a few seconds. Test counts: the compiler shard
+220 tests (211), the tools phase 40 (39), the VM shard 651 (651);
+`check-tier-test` 257 checks. The compiler shard took 514 s plain (335):
+the whole-kernel test ran 448 s there beside the other shards, with 9.4 s
+of quiet against its 120; the gate's length did not move, the VM shard
+being the longest. The margins table (`check-2/margins.md`) has no THIN
+and no PAST row. The matrices: the Mac's 159 rows, 0 fallbacks, frames
+missed in the `stw` ring rows (1, 4, 6 of 1200) and the `hog` rows with the
+budget off only (the `events` row's 1 of the by-hand run did not repeat);
+the iPhone's 160 rows, 0 fallbacks, frames missed in two `stw` ring rows
+(1, 4) and the three `hog` rows only. The A/B (`check-2/ab/table.md`):
+the head's loop moved 288 bytes, from 0 to 32 mod 64 (`interpret` the
+start's instruction for instruction, the disassembly diff above); at 1
+worker cycles 0.988 to 1.004 at instructions 1.000, against the start's
+own 0.997 to 1.002 (`ab-control/`): `alloc` 0.988 (faster) and `ivars`
+1.004 lie outside the control's spread, at equal instructions and a new
+loop place, read as placement (the lessons of decisions 105 and 106), not
+shown.
+
+The checks by hand ran on 318d0b8 (above); dc33038 changed one test file,
+whose final form ran in the tier's `swift-test-load` and `test-release`
+and by hand beside twelve loops and on the start (0b above).
