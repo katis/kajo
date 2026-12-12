@@ -3933,8 +3933,9 @@ decides again, changed only in its typing instrument; the default
 turns on without asking again if the rule reads yes (it read no). The
 save-path brief builds
 five: the image gives a name only, no sub-folders; the command-line
-`kajo` has a default folder (`~/Library/Application Support/kajo/Images`
-on the Mac, the XDG data directory on Linux) and `--saves <dir>` names
+`kajo` has a default folder (`~/Library/Application Support/kajo-cli/Images`
+on the Mac, a name of its own since the Mac's file system ignores case and
+`kajo` would be the Kajo app's folder, the XDG data directory on Linux) and `--saves <dir>` names
 another; a release image may save a name into its app's folder; the
 Kajo app saves under `Application Support/Kajo` and a generated app
 under its bundle identifier; saved images are not listed, pruned or

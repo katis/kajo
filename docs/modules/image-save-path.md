@@ -82,7 +82,7 @@ host's folder.
 | the Kajo app (product mode) | `<support>/Images`, where `<support>` is its existing `Application Support/Kajo` (`KAJO_SUPPORT_DIR` in tests) |
 | a generated app on the Mac | `Application Support/<bundle identifier>/Images`, found through `FileManager.urls(for:in:)` |
 | a generated app on iOS, and the iOS shell | `Library/Application Support/Images` in the app's container |
-| `kajo run`, `kajo test` and a serving `kajo` | `--saves <dir>` when given; else the user's data folder: `~/Library/Application Support/kajo/Images` on the Mac, `$XDG_DATA_HOME/kajo/images` or `~/.local/share/kajo/images` on Linux |
+| `kajo run`, `kajo test` and a serving `kajo` | `--saves <dir>` when given; else the user's data folder: `~/Library/Application Support/kajo-cli/Images` on the Mac, `$XDG_DATA_HOME/kajo/images` or `~/.local/share/kajo/images` on Linux |
 | the shells' measuring modes (`mode=tests`, `scenario`, `golden`, ...) | none unless `saves=<dir>` is given: a name is refused |
 
 One function a system decides the default folder, outside the core, and
@@ -201,3 +201,13 @@ test first, before anything of the above.
   (the JIT's second half never ran). A run that made no VM names no
   engine as run; `TestEngineTests` gets the rows, and the refusal table
   differs from the set-up module's in those rows only.
+
+## A correction, 2026-12-12, before the build
+
+The table first gave the command-line `kajo` the folder `~/Library/Application
+Support/kajo/Images` on the Mac. On the Mac's default file system, which
+ignores case, that is the Kajo app's own `Application Support/Kajo/Images`:
+two hosts would have shared one folder, and a name saved by one would have
+replaced the other's file. The command-line tool's folder is
+`~/Library/Application Support/kajo-cli/Images`. A test shows that no two
+hosts of the table name the same folder when case is ignored.
