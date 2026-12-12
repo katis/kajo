@@ -340,3 +340,118 @@ a native marker on the Process's stack.
   (`KAJO_JIT_SERVE_ENGINE=off`, `head-restart-interpreted.txt`, line 319)
   and passes 3 of 3 under the JIT (`toNativeAtPoll` 1 to 3: the
   restarted frame goes back in at a poll).
+
+**0b. `test.run` of the whole kernel replies in a serving target**
+(f3548a0). What the request waited for: nothing. Every test passed and
+`run.finished` came 130 s in (debug `kajo` of the start, interpreted,
+`~/kajo-scratch/mac-apps-jit/step0/0b/start-off-2.txt`); the reply never
+did, because one kernel test,
+`DevelopmentTest>>testARequestWhoseMethodIsGoneIsAnErrorReply`, ran
+`DevProtocol run:in:with:replyTo:` in its own Process. In a serving target
+that Process is the `test.run` request's own, so its pending entry
+(`pending at: activeProcess`) was replaced by the test's (reply to
+connection -1), the test's error reply took it, and the request's own
+`finishActive:` found nothing to answer. The facts' suspect
+(`TranscriptTest`'s forked Process, stopped for the debugger) was not the
+cause: it stays stopped and listed (`start-off-3.txt`: Process 576,
+`stopped=error`, its frames in `Transcript class>>show:`), as a client
+should see it. The fix is in the test alone: it runs the request in a
+Process of its own and waits for it (an `ensure:` signals). No protocol
+code changed.
+
+Test: `WholeKernelTestRunTests.testRunOfTheWholeKernelReplies`
+(`Tests/KajoCompilerTests/TargetWaitTests.swift`) runs the whole project
+image's tests through one `test.run` in a real target, waiting with
+`ProtocolClient.send(_:_:quiet:ceiling:)` (quiet 60 s, 300 under the
+sanitizer; ceiling 1800, 7200). On the start (the kernel test put back):
+"no reply to test.run and no event from the target for 60.0 s (quiet;
+555 events in 182 s)", with `run.finished` seen (`start-test.txt`). On the
+head: the reply in 121 to 122 s, longest quiet 27.2 to 27.5 s, 555 events
+(`head-test.txt`, `head-test-2.txt`). The reply says one failure:
+`TonelTest>>testTheReaderReadsWhatTheWriterWrote` fails in a serving target
+over the project image (the kernel image alone passed 271 of 271 through
+`kajo test --target` on the start); it is not this module's and is listed
+under "Found".
+
+**0c. A headless target's main loop waits untimed** (40d6a97).
+`DevTarget.run` turns, and waits untimed only after a turn that found no
+main-affine Process ready and was not preempted. The reasons a turn is
+needed, and what signals each:
+
+- a main-affine Process made ready on any thread but the main worker
+  (`makeReadyLocked` answers true, `wake` calls the VM's `wakeMain`): a
+  host spawn, a Process another worker readies, a Delay of a main-affine
+  Process (its timer pushes an external signal, an idle background worker
+  drains it and readies the Process) and an external signal with no
+  background worker (`pushExternal` calls `wakeMain` itself); `wakeMain`
+  signals the loop's semaphore;
+- `stop()`: signals the semaphore;
+- work the last turn left (it ran a slice or was preempted): the loop turns
+  again before it waits, so a Process readied by the main worker itself, or
+  one the budget cut off, is never waiting on a clock;
+- nothing on a clock: a headless target has no frame account and calls no
+  stuck check.
+
+`DevTarget.runCounts` (turns, empty turns, waits). Tests
+(`TargetWaitTests`): an idle target makes at most one empty turn in half a
+second (head: 0); work after idling completes, a main-affine spawn
+(`SampleDebug twNow`, 2 turns) and a main-affine Process that waits on a
+50 ms Delay first (`twPause`, 4 turns), each waited on quiet-bounded on the
+counters and the Process's state. Broken variants by hand
+(`KAJO_BROKEN_TARGET_WAIT`): `timed` (the start's 20 ms bound) fails the
+idle test with 19 empty turns in 0.5 s; `nowake` fails the work test
+("the loop stood still 60.0 s with the Process .ready")
+(`~/kajo-scratch/mac-apps-jit/step0/0c/`).
+
+The wake-ups, measured as decision 107 measured them (its `idle.sh` with
+the start's and the head's release `kajo` alternating within each run,
+the development image, a burst of three evaluates, one client connected,
+3 s to settle, then 30 s; `~/kajo-scratch/mac-apps-jit/measure/0c/`,
+07:14 to 07:31, a short `swift build` beside the first run's first
+minute):
+
+| kajo | arm | idle wake-ups/s | interrupt wake-ups/s | CPU in 30 s |
+|---|---|---|---|---|
+| start (a3b83ef) | `--jit off` | 0.77, 1.67, 1.33, 2.17, 1.30 | 36.6 to 37.0 | 20 to 25 ms |
+| start | default | 0.80, 1.70, 1.60, 1.70, 1.33 | 36.5 to 36.9 | 21 to 26 ms |
+| head (09c660c) | `--jit off` | 0, 0, 0, 0, 0 | 0.03 | 0 ms |
+| head | default | 0.03, 0, 0, 0.03, 0 | 0.03 | 0 ms |
+
+`idle-1.txt` (three runs; the archive builds found no lowering, so its
+default arm read `fallback=no-lowering` and ran interpreted) and
+`idle-2-jit.txt` (two runs with `KAJO_LOWER_LIB` naming the checkout's
+library: the default arm read `engine=jit-hot`). An idle serving `kajo`
+woke about 37 times a second and now wakes about once in 30 s, under the
+hot JIT too.
+
+**0d. Stepping under a preemption at every poll: a lost step, fixed in the
+debugger's path** (74f2f36). Not the flag's artifact. A stepped Process
+polls at every send; for a step into or over, its first poll in the
+stepped frame is the stopped send run again, and `stepPoll` clears the
+step's `stepFresh` there and does not stop. `pollSlow` then preempts at
+that same poll (under the flag at every poll; without it whenever the
+slice's deadline has passed there) and rewinds the pc to the send. When
+the Process runs again, the poll of that send runs again, finds
+`stepFresh` false and stops: the step into stops at the send it started
+from, and a step over stops where it was. A deadline passing at that one
+poll loses the step without the flag; the flag makes it every time.
+
+The fix: `ProcessRecord.stepRewound` (an `Int32` in the padding after
+`stepFresh`, so the record keeps its size and every later field its
+offset) holds the rewound pc of the poll that cleared `stepFresh`; a poll
+in the stepped frame at that pc again is that send, not the next poll, and
+does not stop. Any other poll forgets it (a backward jump or a callee
+polls before execution can reach the same pc again). `primitive 158`
+resets it. `Sources/KajoVM/Processes/Debugging.swift` keeps its line count.
+The poll, the stop and the save's hold are not changed; no model covers
+stepping, and none was needed for a change inside `stepPoll`.
+
+Forcing test: `DebuggerProtocolTests.aStoppedProcessStepsUnderAPreemptionAtEveryPoll`
+(the steps of `aStoppedProcessSteps` in a target under `preempt`): on the
+start 3 of 3 failed (the into stopped in `stepped:`, not `first:`; four
+assertions and a compile error follow), on the head 3 of 3 passed
+(`~/kajo-scratch/mac-apps-jit/step0/0d/start-*.txt`, `fix-*.txt`).
+`JitProtocolTests.aStopInACompiledMethodSteps...` under
+`KAJO_JIT_SERVE_STRESS=preempt` passes on the head under the JIT; served
+interpreted it fails only its three assertions about compiled code, every
+stepping assertion passing (`jit-step-preempt-on.txt`, `-off.txt`).
