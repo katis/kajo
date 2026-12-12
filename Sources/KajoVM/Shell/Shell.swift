@@ -253,8 +253,6 @@ public struct ShellThread: Sendable {
     public let qos: UInt32
 }
 
-/// A stop of the world (a collection's pause): its kind, when it was
-/// requested (uptime ns) and how long it took.
 /// The hot JIT's set-up, step 2b (docs/modules/jit-setup.md): what
 /// `ShellVM.jitWindow` reads, cumulative since the VM started. `Main` fields
 /// are the main worker's (worker 0) alone; the others are summed over every
@@ -270,6 +268,8 @@ public struct ShellJitWindow: Sendable {
     public var compileCpuNs: UInt64 = 0
 }
 
+/// A stop of the world (a collection's pause): its kind, when it was
+/// requested (uptime ns) and how long it took.
 public struct ShellPause: Sendable {
     public let kind: String
     public let atNs: UInt64
