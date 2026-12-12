@@ -381,6 +381,46 @@ extension ProtocolClient {
         try steps(stress: "preempt")
     }
 
+    /// The main session's check of step 0d: a Process suspended inside a
+    /// loop whose only poll is its backward jump stops again at each step,
+    /// over and into, plain and under a preemption at every poll. On b60783b
+    /// the first step never stopped (0 of 3, plain): the poll that cleared
+    /// the step's "fresh" state remembered the jump's pc as the rewound one,
+    /// and the next turn of the loop came to the same pc with no poll
+    /// between, so every later poll read as that poll run again. A jump's
+    /// poll is not rewound (the saved pc is the target), so only a send's
+    /// poll is remembered. The loop with a send in it is the control.
+    @Test(arguments: ["", "preempt"]) func aProcessSuspendedInALoopSteps(stress: String) throws {
+        let t = try RunningTarget { $0.vmStress = stress }
+        defer { t.close() }
+        let s = try t.session()
+        for (label, body) in [("no-send", "n := n + 1"), ("send", "n := n + 1. SampleDebug result: #looping")] {
+            for mode in ["over", "into"] {
+                _ = try s.eval("SampleDebug result: nil")
+                let id = try s.eval("([| n | n := 0. SampleDebug result: #looping. [true] whileTrue: [\(body)]] forkAt: 0) id")["value"]?.string ?? ""
+                let pid = JSONValue.int(Int64(id) ?? -1)
+                // The Process is in its loop (the flag is set by its own send).
+                try s.waitForResult("#looping")
+                var mark = s.eventMark
+                _ = try s.request("process.suspend", [("process", pid)])
+                #expect(try s.stopped(since: mark, process: pid)["reason"] == .string("suspended"))
+                var stops = 0
+                for _ in 0..<3 {
+                    mark = s.eventMark
+                    _ = try s.request("process.step", [("process", pid), ("mode", .string(mode)), ("frame", .int(1))])
+                    guard let e = s.waitForEvent(since: mark, timeout: compilerTestsUnderThreadSanitizer ? 300 : 60, {
+                        $0["kind"]?.string == "process.stopped" && $0["process"] == pid
+                    }) else { break }
+                    #expect(e["reason"] == .string("step"))
+                    stops += 1
+                }
+                print("step-in-loop stress=\(stress.isEmpty ? "-" : stress) loop=\(label) mode=\(mode) stops=\(stops) of 3")
+                #expect(stops == 3, "a step in the \(label) loop (\(mode)) did not stop")
+                _ = try s.request("process.terminate", [("process", pid)])
+            }
+        }
+    }
+
     private func steps(stress: String) throws {
         let t = try RunningTarget { $0.vmStress = stress }
         defer { t.close() }

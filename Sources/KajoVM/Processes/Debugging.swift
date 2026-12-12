@@ -229,8 +229,8 @@ func stepPoll(_ vm: VMPointer, _ w: WorkerPointer, _ s: StatePointer, rewind: In
     let hdr = unsafe s.pointee.regs.hdr
     let f = unsafe rec.pointee.stepFrame, at = unsafe Int32(truncatingIfNeeded: s.pointee.regs.pc &- rewind)
     var stop = false
-    // Step 0d of mac-apps-jit: the poll that cleared "fresh", preempted and rewound, polls again
-    // at the same frame and pc (nothing else gets there without another poll): not the next poll.
+    // Step 0d of mac-apps-jit: a send's poll that cleared "fresh", preempted and rewound, polls again at the same
+    // frame and pc: not the next poll. Only a send's (rewind > 0): a backward jump's pc comes round with no poll between.
     let again = unsafe hdr == f && rec.pointee.stepRewound == at
     if !again { unsafe rec.pointee.stepRewound = -1 }
     switch unsafe rec.pointee.stepMode {
@@ -239,14 +239,14 @@ func stepPoll(_ vm: VMPointer, _ w: WorkerPointer, _ s: StatePointer, rewind: In
         // (on the way back to the frame) and the first poll in it is the
         // send the Process stopped at, run again; the next poll stops.
         if unsafe rec.pointee.stepFresh {
-            if hdr == f { unsafe rec.pointee.stepFresh = false; unsafe rec.pointee.stepRewound = at }
+            if hdr == f { unsafe rec.pointee.stepFresh = false; unsafe rec.pointee.stepRewound = rewind > 0 ? at : -1 }
             stop = hdr < f
         } else { stop = !again }
     case StepMode.over:
         if hdr > f {
             stop = false
         } else if unsafe hdr == f && rec.pointee.stepFresh {
-            unsafe rec.pointee.stepFresh = false; unsafe rec.pointee.stepRewound = at
+            unsafe rec.pointee.stepFresh = false; unsafe rec.pointee.stepRewound = rewind > 0 ? at : -1
         } else { stop = !again }
     default:
         stop = hdr < f

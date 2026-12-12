@@ -11,7 +11,7 @@
 // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the app
 // links the lowering (a static library, scripts/lower-build.sh) and
 // KajoAppJit; `jit=hot|all|product|off` chooses the engine of any mode, and
-// the product and `mode=dev` run the hot JIT when none is given.
+// with none every mode runs interpreted (step 2's rule: `DevMode.hotByDefault`).
 
 import AppKit
 import IOKit.pwr_mgt

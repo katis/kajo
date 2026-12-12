@@ -29,8 +29,8 @@ func devSocketPath(_ options: LaunchOptions) -> String {
 /// open, and the image never names a directory (the project directory,
 /// docs/modules/project-directory.md). Runs until the app quits.
 /// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): `jit=`
-/// names the engine (the hot JIT by default where the host carries the
-/// compiler); `quit=1` or `quit-after-ms=<n>` end it.
+/// names the engine (the interpreter with none: `hotByDefault`, which step
+/// 2's rule decided); `quit=1` or `quit-after-ms=<n>` end it.
 @MainActor public final class DevMode {
     let options: LaunchOptions
     let platform: ShellPlatform
@@ -70,8 +70,8 @@ func devSocketPath(_ options: LaunchOptions) -> String {
         o.logCapacity = options.int("logs", Headless.Options.appLogCapacity)
         do {
             // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md):
-            // the developer UI's default engine is the hot JIT where the
-            // host carries the compiler (step 2's rule decides it).
+            // the developer UI's default engine is `hotByDefault`'s (the
+            // interpreter, by step 2's rule); `jit=` names another.
             let rt = try makeShellRuntime(imagePath: options.string("image", resources.devImage), options: o, platform: platform,
                                        events: devTranscriptSink(), pairing: pairing, launch: options,
                                        hotByDefault: DevMode.hotByDefault)
