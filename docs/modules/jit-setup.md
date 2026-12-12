@@ -342,7 +342,7 @@ same (word, line, exit status) but these:
 | `kajo test` default, an image that does not load | the line "the default engine is the hot JIT, and the image cannot be read for compiling (load error: ...)", `engine=interpreter fallback=image`, then the load error, exit 2 | no fallback line; `engine=jit-hot` on the summary (the second half never ran), then the same load error, exit 2 |
 | `kajo test --jit hot`, an image that does not load | `kajo: --jit: load error: ...`, exit 1 | `kajo test: load error: ...`, exit 2 |
 | `kajo run x --jit hot`, a file that does not load | `kajo: --jit: load error: ...`, exit 1 | `kajo: load error: ...`, exit 1 |
-| a serving `kajo`, an image that does not load | `kajo run: ...` from the target, exit 1 (the set-up refused first, its line) | the same target's error, exit 1, no `--jit` line |
+| a serving `kajo`, a file that is not an image | `--protocol serves an image`, exit 2, before any set-up | the same |
 | any caller with `KAJO_JIT_UNIT0_FAIL=1` | the start has no such seam | the cause `lowering` in the second half: a default falls back with it, an explicit `--jit` stops with exit 1 |
 
 So the refusal `image` is gone from `JitSetups.make` (the host's own load
