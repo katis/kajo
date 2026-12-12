@@ -96,8 +96,16 @@ import Testing
 /// testARequestWhoseMethodIsGoneIsAnErrorReply`) ran `DevProtocol run:...`
 /// in its own Process, which is the request's Process in a serving target,
 /// and took the place of the request's pending entry. The wait is
-/// quiet-bounded on the target's events (every test sends some), with a
-/// ceiling.
+/// quiet-bounded on the target's progress: its events (every test sends
+/// some) and its sends (a test that runs long sends no event, and in the
+/// loaded plain gate one ran past 60 s with none), with a ceiling.
+final class ReplyBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var r: Result<JSONValue, Error>?
+    var value: Result<JSONValue, Error>? { lock.lock(); defer { lock.unlock() }; return r }
+    func set(_ v: Result<JSONValue, Error>) { lock.lock(); r = v; lock.unlock() }
+}
+
 @Suite(.serialized) struct WholeKernelTestRunTests {
     @Test(.plainGatesOnly("WholeKernelTestRunTests.testRunOfTheWholeKernelReplies"))
     func testRunOfTheWholeKernelReplies() throws {
@@ -106,26 +114,36 @@ import Testing
         let s = try t.session()
         defer { s.close() }
         let mark = s.eventMark
-        let quiet: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
-        let ceiling: Double = compilerTestsUnderThreadSanitizer ? 7200 : 1800
-        let w: ProtocolClient.QuietWait
-        do {
-            w = try s.send("test.run", [("filter", .null), ("tag", .null)], quiet: quiet, ceiling: ceiling)
-        } catch {
-            let finished = s.waitForEvent(since: mark, timeout: 1) { $0["kind"]?.string == "run.finished" }
-            Issue.record("test.run of the whole kernel: \(error); run.finished \(finished.map { "\($0)" } ?? "not seen")")
-            return
+        let quiet: Double = 120
+        let ceiling: Double = 1800
+        let box = ReplyBox()
+        Thread { box.set(Result { try s.send("test.run", [("filter", .null), ("tag", .null)], timeout: ceiling) }) }.start()
+        let vm = t.target.vm.vm
+        func progress() -> (Int, UInt64) { (s.eventMark, vm.interpreterCounters.sends) }
+        var last = progress(), t0 = Date(), lastChange = t0, longest = 0.0
+        while box.value == nil {
+            usleep(200_000)
+            let p = progress(), now = Date()
+            if p != last { longest = max(longest, now.timeIntervalSince(lastChange)); last = p; lastChange = now }
+            if now.timeIntervalSince(lastChange) >= quiet || now.timeIntervalSince(t0) >= ceiling {
+                let finished = s.waitForEvent(since: mark, timeout: 1) { $0["kind"]?.string == "run.finished" }
+                Issue.record("test.run of the whole kernel: no reply, and the target stood still \(f1(now.timeIntervalSince(lastChange))) s (no event, no send) \(f1(now.timeIntervalSince(t0))) s in, \(s.eventMark - mark) events; run.finished \(finished.map { "\($0)" } ?? "not seen")")
+                return
+            }
         }
+        let total = Date().timeIntervalSince(t0)
+        longest = max(longest, Date().timeIntervalSince(lastChange))
+        guard case .success(let reply)? = box.value else { Issue.record("test.run: \(String(describing: box.value))"); return }
         let finished = s.waitForEvent(since: mark, timeout: 60) { $0["kind"]?.string == "run.finished" }
         let failing = s.events(since: mark).filter { ["test.failed", "test.errored"].contains($0["kind"]?.string ?? "") }
             .map { "\($0["test"]?.string ?? "?")" }
         print("whole-kernel test.run failing=\(failing)")
-        print("whole-kernel test.run total_s=\(f1(w.total)) longest_quiet_s=\(f1(w.longestQuiet)) events=\(w.events) reply=\(w.reply) finished=\(finished.map { "\($0)" } ?? "-")")
-        printLargestMargin("wholeKernel.testRun.quiet", .quiet, value: w.longestQuiet, bound: quiet)
-        printLargestMargin("wholeKernel.testRun.total", .deadline, value: w.total, bound: ceiling)
-        #expect(w.reply["ok"] == .bool(true), "\(w.reply)")
+        print("whole-kernel test.run total_s=\(f1(total)) longest_quiet_s=\(f1(longest)) events=\(s.eventMark - mark) reply=\(reply) finished=\(finished.map { "\($0)" } ?? "-")")
+        printLargestMargin("wholeKernel.testRun.quiet", .quiet, value: longest, bound: quiet)
+        printLargestMargin("wholeKernel.testRun.total", .deadline, value: total, bound: ceiling)
+        #expect(reply["ok"] == .bool(true), "\(reply)")
         #expect((finished?["total"]?.int ?? 0) >= 271, "\(finished.map { "\($0)" } ?? "no run.finished")")
         let fe = (finished?["failed"]?.int ?? -1) + (finished?["errored"]?.int ?? -1)
-        #expect(w.reply["result"]?["failuresAndErrors"]?.int == fe, "the reply and run.finished disagree: \(w.reply) \(finished.map { "\($0)" } ?? "-")")
+        #expect(reply["result"]?["failuresAndErrors"]?.int == fe, "the reply and run.finished disagree: \(reply) \(finished.map { "\($0)" } ?? "-")")
     }
 }
