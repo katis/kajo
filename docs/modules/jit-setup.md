@@ -213,3 +213,42 @@ The owner may reverse each.
    typing instrument if step 2a shows a phase.
 3. If the rule reads yes the default turns on in this module without
    asking again ("they should").
+
+## As built
+
+Built by a build agent from b1a89b0, 2026-12-12. Work files under
+`~/kajo-scratch/jit-setup/`. This section grows with the work; what is not
+met is said first when the module ends.
+
+### Step 0
+
+**0a. A gate that asks for code.** The rule was written first
+(`rule/step0a-rule.txt`, 16:19:24): a gate gets the Mac shell's `mode=tests
+jit=hot` launch when its command line with the launch takes no more than
+1.25 times its time without. Read (`step0/0a/time.txt`): `mac-shell-tests`
+47 s without and 56 s with (the launch 14 s), 1.19; `apps` 157 s without
+and 156 s with (the launch 15 s), 0.99. Both pass, so both gates have it.
+The check (`gl_check_hottests` in `scripts/gates-lib.sh`, called by
+`gl_check_mactests` and by `scripts/apps-check.sh`) fails unless the
+`mode=tests` line under the JIT says `engine=jit-hot` with no `fallback=`,
+`failed=0`, `errored=0`, `vm_error=0`, a total above 0, and `jit_lowered`
+and `jit_entered` above 0. `gl_check_mactests` now reads the interpreted
+tests line as the last `mode=tests` line that is not a JIT's. The start's
+launch read `total=271 failed=0 ... engine=jit-hot jit_lowered=511
+jit_entered=4464203` (`step0/0a/with.txt`).
+
+**0b. The launch trace before** (the start's Release shell,
+`step0/0b/trace-start.txt`, `mode=dev kajo-launch-report quit-after-ms=3000`,
+off and hot alternating; the first launch was cold, 466 ms to `main`):
+
+```
+jit=hot: engine-chosen 196.4, engine-image-read 198.5, engine-set-up 312.1, runtime-made 372.2, first frame 502.2
+jit=hot: engine-chosen 192.6, engine-image-read 194.9, engine-set-up 314.8, runtime-made 379.2, first frame 503.3
+jit=off: engine-chosen 183.5, runtime-made 239.1, first frame 341.0
+```
+
+So on the start the set-up's own part (`engine-image-read` to
+`engine-set-up`: its second load, every method's facts, unit 0) was 114 and
+120 ms, the read of the file 2 ms, and the `ShellVM` with its own load 60
+and 64 ms after it; `engine-chosen` to `runtime-made` 176 and 187 ms against
+56 interpreted.
