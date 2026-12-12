@@ -257,8 +257,8 @@ collection opened) for that long, `KAJO_WAIT_GAP_MS` apart.
 The suite read for the same shape: every `waitAllTerminated(...,
 margin:)` of `Tests/KajoVMTests` (`step0/a/names.txt`), its history in
 every kept Mac margin line under `~/kajo-scratch` and `~/kajo-weekly`
-(`step0/a/mac-margins.txt`, Linux's sanitizer pieces left out: they
-cannot pass, decision 63), the largest fraction of its bound per name
+(`step0/a/mac-margins.txt`; every path under a `linux` directory left
+out, since Linux's sanitizer pieces cannot pass, decision 63), the largest fraction of its bound per name
 (`step0/a/history-mac.txt`, by `scripts/wait-history.py`). Moved to the
 new wait, each past half its bound in a kept gate run:
 - `generational.sharedYoungObjectsAreClaimedOnceByParallelScavengers` (both

@@ -38,7 +38,9 @@ private func tree(_ dir: String) -> [String] {
         defer { t.close() }
         let s = try t.session()
         defer { s.close() }
-        #expect(try s.eval("Smalltalk saveDirectory")["value"] == .string("'\(folder)'") || (try s.eval("Smalltalk saveDirectory")["value"] == .string(folder)))
+        let dirReply = try s.eval("Smalltalk saveDirectory")
+        print("save-serve saveDirectory reply=\(dirReply["value"] ?? .null)")
+        #expect(dirReply["value"] == .string("'\(folder)'"), "\(dirReply)")
         #expect(tree(d) == [], "the folder was made before the first save: \(tree(d))")
         let refused = try s.send("evaluate", [("source", .string("Smalltalk snapshot: '\(d)/a.img'"))], timeout: 120)
         print("save-serve path reply=\(refused)")
