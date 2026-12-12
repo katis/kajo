@@ -455,3 +455,56 @@ assertions and a compile error follow), on the head 3 of 3 passed
 `KAJO_JIT_SERVE_STRESS=preempt` passes on the head under the JIT; served
 interpreted it fails only its three assertions about compiled code, every
 stepping assertion passing (`jit-step-preempt-on.txt`, `-off.txt`).
+
+### The linking probe
+
+Tried in a scratch copy of the working tree (`~/kajo-scratch/mac-apps-jit/probe/tree`,
+rsync without `.build`, `.git` and `experiments`) before the project was
+changed, with the shape the brief recommends: the lowering's static
+library, built by `scripts/lower-build.sh` in a build phase of the app,
+linked in whole for arm64 (`OTHER_LDFLAGS[arch=arm64]`: `-force_load` and
+`-u` for its eight entries, as `dist.sh` links it into `kajo`), and
+`KajoAppJit` among the app's package products.
+
+- First try: the link failed, "Build input file cannot be found:
+  .../libkajo_lower.a": the build phase ran (cargo built the crate in
+  87 s in the fresh copy) but Xcode had not been told the library is its
+  output. Declared as the phase's `outputFiles`, the link waits for it.
+- Debug (`ENABLE_DEBUG_DYLIB: NO` in the spec): 0 warnings, the
+  executable 18.8 MB with the 8 entries (`nm -gU`), arm64. Release: 0
+  warnings, 11.8 MB, 8 entries, arm64. Both configurations build with
+  `DEAD_CODE_STRIPPING=NO` (the project's default); built again with
+  `DEAD_CODE_STRIPPING=YES` (`-dead_strip` on the link line) the Release
+  executable is 8.75 MB and keeps the 8 entries.
+- The lookup: each built app copied to a directory of its own
+  (`ditto`, nothing beside it, `KAJO_LOWER_LIB` unset) and launched as
+  `mode=tests jit=hot`: 271 of 271 passed and the line read
+  `engine=jit-hot` with code compiled and entered, in Debug (500 to 520
+  methods lowered, 112 s: the package is unoptimized in Debug), Release
+  (14.2 s) and Release with dead stripping (14.2 s)
+  (`probe/<conf>/run-tests/run.out`). `RTLD_MAIN_ONLY` finds the entries
+  in the app's executable: no change to `NativeLoading.swift`.
+- A debug dylib: with `ENABLE_DEBUG_DYLIB=YES` on the command line the
+  Debug build still wrote one executable and no `Kajo.debug.dylib`, and
+  compiled; so where the lowering lands in a debug dylib, and whether
+  `RTLD_MAIN_ONLY` then misses it, was not shown here (part B's question;
+  the spec keeps the debug dylib off).
+- `lower-build.sh` from the build phase runs with Xcode's
+  `MACOSX_DEPLOYMENT_TARGET`, `SDKROOT` and `ARCHS` removed, so cargo sees
+  the environment the gates give it and does not rebuild the crate for
+  the app (0 s on a built `.build/lower`).
+
+The shape chosen: that one. `KAJO_LOWER_DIR` (a build setting, the
+checkout's `.build/lower` by default; `dist.sh` passes its own) is where
+the phase builds and where the link reads.
+
+**Quitting while compiling.** `scripts/quits.sh` (scratch): the built
+shell as `mode=dev jit=all quit-after-ms=1500` with
+`KAJO_JIT_HOLD_US=200000 KAJO_JIT_BATCH=4`, so the compile thread holds
+each batch of four 0.2 s; the line printed at the quit
+(`mode=dev ... quitting=1`) read 24 methods lowered and 38 to 45 ms of the
+compile thread's CPU in every launch, so the thread was inside its
+seventh batch when the app called `exit(0)`. 20 launches of 20 ended with
+status 0, and no crash report was written (`~/Library/Logs/DiagnosticReports/`
+held no `Kajo*` before or after; `step1/quits-2.txt`). The host does not
+stop the compile thread before it exits.

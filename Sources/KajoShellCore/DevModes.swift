@@ -109,7 +109,12 @@ func devSocketPath(_ options: LaunchOptions) -> String {
             // after n ms of running.
             if options["quit"] == "1" { finish(0) }
             if let ms = options["quit-after-ms"].flatMap({ Int($0) }) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { finish(0) }
+                // The line at the quit says where the compile thread stood.
+                let o = options
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) {
+                    Output.shared.emit(resultLine("dev", o, "quitting=1"))
+                    finish(0)
+                }
             }
         } catch {
             platform.showStatus("dev: \(error)")
