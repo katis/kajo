@@ -437,7 +437,7 @@ flushed its caches 95 to 98 times in a session (one flush is two 1024-line
 tables cleared, at a budget check), entered compiled code 380 000 to
 430 000 times and declined 939 000 to 946 000 entries; the compile thread
 used 828 to 887 ms of CPU in a 3.4 to 3.5 s window, about a quarter of one
-core, with seven of eight performance cores otherwise idle. In this run
+core (what the other cores did meanwhile was not recorded per launch). In this run
 the JIT's arm missed no more frames than the interpreted one (median 42
 against 44; part A's idle row read 64 against 59.5, the interpreted
 launches spanning 57 to 76 there and 35 to 59 here), and the three steps'
