@@ -15,6 +15,15 @@
 //                              every poll, a preemption at every poll).
 //   KAJO_JIT_SERVE_BROKEN=jitEntryIgnoresStepping|jitNoFlushAfterPublication
 //                              a broken variant of the entry.
+//   KAJO_JIT_SERVE_FORK=idle   a forked Process waits on a Semaphore and
+//                              runs no loop: the six forked-loop tests must
+//                              fail on their assertion that the Process is
+//                              inside compiled code (the Mac apps' module,
+//                              step 0a).
+//   KAJO_JIT_SERVE_ENTRY=0     the interpreter's entry at a send off
+//                              (KAJO_JIT_ENTRY=0 in the targets' settings):
+//                              the forked loops start interpreted (the Mac
+//                              apps' module, step 0a).
 
 import Foundation
 import Testing
@@ -36,7 +45,8 @@ private var jitServeOn: Bool { jitEnv["KAJO_JIT_SERVE_ENGINE"] != "off" }
 /// stress flag or broken variant), or interpreted under
 /// KAJO_JIT_SERVE_ENGINE=off.
 func jitServeTarget(settings: [String: String] = [:]) throws -> RunningTarget {
-    let s = jitServeSettings.merging(settings) { _, b in b }
+    var s = jitServeSettings.merging(settings) { _, b in b }
+    if let entry = jitEnv["KAJO_JIT_SERVE_ENTRY"] { s["KAJO_JIT_ENTRY"] = entry }
     return try RunningTarget(jit: jitServeOn ? "hot" : nil, jitEnvironment: s) { o in
         if let stress = jitEnv["KAJO_JIT_SERVE_STRESS"] { o.vmStress = stress }
         switch jitEnv["KAJO_JIT_SERVE_BROKEN"] {
@@ -56,6 +66,7 @@ extension RunningTarget {
         return "bound=\(l.bound.count) groups=\(l.groupsPublished) entered=\(l.jit.entered) blockEntered=\(l.jit.blockEntered) "
             + "ticks=\(l.jit.ticks) requests=\(l.jit.tickRequests + l.jit.callRequests) toNativeAtPoll=\(l.native.toNativeAtPoll) "
             + "nativeSends=\(l.native.nativeSends) declinedStepping=\(l.jit.declinedStepping) enteredWhileStepping=\(l.jit.enteredWhileStepping) "
+            + "inside=\(l.inside.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")) "
             + "unboundDeath=\(l.unboundDeath) markers=\(l.markers) places=\(l.places.sorted { $0.key < $1.key }.map { "\($0.key):[\($0.value)]" }.joined(separator: " "))"
     }
 
@@ -64,15 +75,20 @@ extension RunningTarget {
     /// requests, entries, the interpreter leaving for native code), with a
     /// ceiling; runs `drive` between looks when given. Records an issue that
     /// says where it stood when the wait fails. Answers the last look.
+    /// `progress` replaces what counts as the engine moving (a wait for one
+    /// Process to be inside native code counts entries and hand-overs only:
+    /// an interpreted loop ticks for ever).
     @discardableResult
     func waitEngine(_ why: String, test: String = #function, drive: (() throws -> Void)? = nil,
+                    progress custom: ((ShellNativeLook) -> UInt64)? = nil,
                     _ done: (ShellNativeLook) -> Bool) throws -> ShellNativeLook {
         let quiet: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
         let ceiling: Double = compilerTestsUnderThreadSanitizer ? 3600 : 600
         let t0 = Date()
         var lastChange = t0, longest = 0.0
         func progress(_ l: ShellNativeLook) -> UInt64 {
-            l.groupsPublished &+ l.jit.ticks &+ l.jit.tickRequests &+ l.jit.callRequests &+ l.jit.entered &+ l.native.toNativeAtPoll
+            if let custom { return custom(l) }
+            return l.groupsPublished &+ l.jit.ticks &+ l.jit.tickRequests &+ l.jit.callRequests &+ l.jit.entered &+ l.native.toNativeAtPoll
         }
         var l = look, p = progress(l)
         while !done(l) {
@@ -102,6 +118,25 @@ extension RunningTarget {
     }
 }
 
+extension RunningTarget {
+    /// Waits until the Process `pid` is inside native code in a look (its
+    /// worker's code epoch word is not quiescent), quiet-bounded on entries
+    /// and hand-overs at a poll, and answers that look. The Mac apps'
+    /// module, step 0a: the VM's count of entries is no evidence about one
+    /// Process, since the session's own evaluate raises it too.
+    /// Prints both readings: `inside=` (this assertion) and
+    /// `entriesRose=` (the old one: the VM's entries rose after `before`,
+    /// the look taken before the fork).
+    func waitInside(_ pid: JSONValue, _ why: String, before: ShellNativeLook, test: String = #function) throws -> ShellNativeLook {
+        let id = pid.int ?? -1
+        let l = try waitEngine(why, test: test, progress: { $0.jit.entered &+ $0.native.toNativeAtPoll &+ $0.groupsPublished }) {
+            $0.inside[id] == true
+        }
+        print("jit-serve inside test=\(marginTest(test)) process=\(id) inside=\(l.inside[id] == true) entriesRose=\(l.jit.entered > before.jit.entered)")
+        return l
+    }
+}
+
 extension ProtocolClient {
     /// A class of the test's own, with its methods (instance side, or the
     /// class side for a source that begins `class `).
@@ -118,9 +153,13 @@ extension ProtocolClient {
         }
     }
 
-    /// A Process forked at priority 0 running `source`; its id.
+    /// A Process forked at priority 0 running `source`; its id. Under
+    /// KAJO_JIT_SERVE_FORK=idle (by hand, the Mac apps' module, step 0a) the
+    /// Process waits on a Semaphore instead and never runs `source`: a test
+    /// that asserts its Process met compiled code must then fail.
     func fork(_ source: String) throws -> JSONValue {
-        let id = try eval("([\(source)] forkAt: 0) id")["value"]?.string ?? ""
+        let body = jitEnv["KAJO_JIT_SERVE_FORK"] == "idle" ? "Semaphore new wait" : source
+        let id = try eval("([\(body)] forkAt: 0) id")["value"]?.string ?? ""
         return .int(Int64(id) ?? -1)
     }
 
@@ -265,8 +304,21 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         guard let k = frames.firstIndex(where: { $0["method"] == .string("SJRetry>>calcB:") }) else {
             Issue.record("no calcB: frame in \(frames)"); return
         }
-        try s.compile("SJRetry", "zorkB: x\n\t^ x * 1000")
+        // After the restart the frame runs its loop again and sends zorkB:,
+        // which stops at a send that finds nothing once more: a native
+        // marker on the Process's stack in that second stop says that this
+        // Process's restarted frame went back into compiled code (the Mac
+        // apps' module, step 0a: the VM's count of entries says nothing of
+        // one Process).
+        try s.compile("SJRetry", "zorkB: x\n\t^ self zorkB2: x")
+        let mark = s.eventMark
         _ = try s.request("process.restart", [("process", p), ("frame", .int(Int64(k + 1)))])
+        _ = try s.stopped(since: mark, process: p)
+        l = t.look
+        print("jit-serve restart stopped again \(t.lookLine(l))")
+        #expect((l.markers[p.int ?? -1] ?? 0) > 0, "after the restart no native marker on the Process's stack: \(t.lookLine(l))")
+        try s.compile("SJRetry", "zorkB2: x\n\t^ x * 1000")
+        _ = try s.request("process.retrySend", [("process", p)])
         try s.waitForResult("200017000")
         let after = t.look
         print("jit-serve restart \(t.lookLine(after))")
@@ -284,9 +336,9 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         try t.waitEngine("spinFor: bound", drive: { _ = try s.eval("SJLoop new spinFor: 200000") }) { $0.isBound("SJLoop>>spinFor:") }
         let before = t.look
         let pid = try s.fork("SampleDebug result: (SJLoop new spinFor: 2000000000)")
-        let l = try t.waitEngine("the fork entered spinFor:") { $0.jit.entered > before.jit.entered }
+        let l = try t.waitInside(pid, "the fork is inside spinFor:'s code", before: before)
         print("jit-serve suspend running \(t.lookLine(l))")
-        #expect(l.isBound("SJLoop>>spinFor:") && l.jit.entered > before.jit.entered, "\(t.lookLine(l))")
+        #expect(l.isBound("SJLoop>>spinFor:") && l.inside[pid.int ?? -1] == true, "the forked Process is not inside compiled code: \(t.lookLine(l))")
         let mark = s.eventMark
         _ = try s.request("process.suspend", [("process", pid)])
         let e = try s.stopped(since: mark, process: pid)
@@ -312,9 +364,9 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         try t.waitEngine("spinFor: bound", drive: { _ = try s.eval("SJLoop new spinFor: 200000") }) { $0.isBound("SJLoop>>spinFor:") }
         let before = t.look
         let pid = try s.fork("[SJLoop new spinFor: 2000000000] ensure: [SampleDebug result: #ensured]")
-        let l = try t.waitEngine("the fork entered spinFor:") { $0.jit.entered > before.jit.entered }
+        let l = try t.waitInside(pid, "the fork is inside spinFor:'s code", before: before)
         print("jit-serve terminate running \(t.lookLine(l))")
-        #expect(l.isBound("SJLoop>>spinFor:") && l.jit.entered > before.jit.entered, "\(t.lookLine(l))")
+        #expect(l.isBound("SJLoop>>spinFor:") && l.inside[pid.int ?? -1] == true, "the forked Process is not inside compiled code: \(t.lookLine(l))")
         _ = try s.request("process.terminate", [("process", pid)])
         try s.waitForResult("#ensured")
         #expect(!(try s.request("process.list").array ?? []).contains { $0["process"] == pid })
@@ -338,10 +390,11 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
             $0.isBound("SJCall>>callLoop:") && $0.isBound("SJCall>>leaf")
         }
         let before = t.look
-        _ = try s.fork("SJCall new callLoop: 2000000000")
-        let l = try t.waitEngine("the fork entered callLoop:") { $0.jit.entered > before.jit.entered && $0.native.nativeSends > before.native.nativeSends }
+        let pid = try s.fork("SJCall new callLoop: 2000000000")
+        let l = try t.waitInside(pid, "the fork is inside callLoop:'s code", before: before)
         print("jit-serve replace running \(t.lookLine(l))")
-        #expect(l.isBound("SJCall>>callLoop:") && l.isBound("SJCall>>leaf") && l.jit.entered > before.jit.entered, "\(t.lookLine(l))")
+        #expect(l.isBound("SJCall>>callLoop:") && l.isBound("SJCall>>leaf") && l.inside[pid.int ?? -1] == true,
+                "the forked Process is not inside compiled code: \(t.lookLine(l))")
         try s.compile("SJCall", "leaf\n\t^ 2")
         var twos = 0
         for _ in 0..<3000 {
@@ -380,10 +433,11 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
             $0.isBound("SJBase>>callLoop:") && $0.isBound("SJSub>>leaf")
         }
         let before = t.look
-        _ = try s.fork("SJSub new callLoop: 2000000000")
-        let l = try t.waitEngine("the fork entered callLoop:") { $0.jit.entered > before.jit.entered && $0.native.nativeSends > before.native.nativeSends }
+        let pid = try s.fork("SJSub new callLoop: 2000000000")
+        let l = try t.waitInside(pid, "the fork is inside callLoop:'s code", before: before)
         print("jit-serve remove running \(t.lookLine(l))")
-        #expect(l.isBound("SJBase>>callLoop:") && l.isBound("SJSub>>leaf") && l.jit.entered > before.jit.entered, "\(t.lookLine(l))")
+        #expect(l.isBound("SJBase>>callLoop:") && l.isBound("SJSub>>leaf") && l.inside[pid.int ?? -1] == true,
+                "the forked Process is not inside compiled code: \(t.lookLine(l))")
         _ = try s.request("method.remove", [("className", .string("SJSub")), ("selector", .string("leaf"))])
         // Counts at: 1 counts the inherited method's answers from here on.
         var ones = 0
@@ -420,9 +474,9 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         }
         var before = t.look
         var pid = try s.fork("SJHold new spinFor: 2000000000")
-        var l = try t.waitEngine("the fork entered SJHold>>spinFor:") { $0.jit.entered > before.jit.entered }
+        var l = try t.waitInside(pid, "the fork is inside SJHold>>spinFor:'s code", before: before)
         print("jit-serve reshape running \(t.lookLine(l))")
-        #expect(l.isBound("SJHold>>spinFor:") && l.jit.entered > before.jit.entered, "\(t.lookLine(l))")
+        #expect(l.isBound("SJHold>>spinFor:") && l.inside[pid.int ?? -1] == true, "the forked Process is not inside compiled code: \(t.lookLine(l))")
         var r = try s.send("class.define", [("name", .string("SJHold")), ("superclass", .string("Object")), ("instanceVariables", .string("extra"))])
         print("jit-serve reshape reply \(r)")
         #expect(r["ok"] == .bool(false) && r["error"]?.string?.contains("the Process \(pid.int ?? -1) runs SJHold>>spinFor:") == true, "\(r)")
@@ -431,9 +485,9 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         // class: the doit finds it by name).
         before = t.look
         pid = try s.fork("(Smalltalk at: #SJHold) spinFor: 2000000000")
-        l = try t.waitEngine("the fork entered SJHold class>>spinFor:") { $0.jit.entered > before.jit.entered }
+        l = try t.waitInside(pid, "the fork is inside SJHold class>>spinFor:'s code", before: before)
         print("jit-serve remove-class running \(t.lookLine(l))")
-        #expect(l.isBound("SJHold class>>spinFor:") && l.jit.entered > before.jit.entered, "\(t.lookLine(l))")
+        #expect(l.isBound("SJHold class>>spinFor:") && l.inside[pid.int ?? -1] == true, "the forked Process is not inside compiled code: \(t.lookLine(l))")
         r = try s.send("class.remove", [("className", .string("SJHold"))])
         print("jit-serve remove-class reply \(r)")
         #expect(r["ok"] == .bool(false) && r["error"]?.string?.contains("the Process \(pid.int ?? -1) runs SJHold class>>spinFor:") == true, "\(r)")

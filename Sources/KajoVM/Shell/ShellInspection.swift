@@ -31,6 +31,13 @@ struct ShellNativeLook: Sendable {
     /// runs on (-1: none), its affinity (1: main), its state, and the method
     /// of its top frame.
     var places: [Int64: String] = [:]
+    /// Whether each Process that is on a worker in the look runs inside
+    /// native code, by id: its worker's code epoch word is not quiescent
+    /// (the word is stored around the driver's native entry only, so it
+    /// says that this Process's own frames run compiled code, which no
+    /// other Process's evaluate can make true; the Mac apps' module, step
+    /// 0a). A Process on no worker has no entry.
+    var inside: [Int64: Bool] = [:]
 
     func isBound(_ name: String) -> Bool { bound.contains(name) }
 }
@@ -81,6 +88,7 @@ extension ShellVM {
                     h = c
                 }
                 if n > 0 { look.markers[id.smallIntegerValue] = n }
+                if w >= 0 { look.inside[id.smallIntegerValue] = vm.nativeCodeEpochWord(worker: Int(w)) != codeQuiescent }
                 let th = unsafe w >= 0 ? s.worker(w).pointee.interp.regs.hdr : intSlot(om, p, ProcessLayout.hdr)
                 let meth = unsafe th > 0 ? Oop(raw: base[th + Frame.method]) : Oop.none
                 look.places[id.smallIntegerValue] = "worker=\(w) affinity=\(om.load(p, ProcessLayout.affinity).smallIntegerValue) state=\(om.load(p, ProcessLayout.state).smallIntegerValue) top=\(image.methodName(meth) ?? "-")"
