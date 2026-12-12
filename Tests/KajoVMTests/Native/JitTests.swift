@@ -177,7 +177,7 @@ end
         rt.compileAll()
         let whileRunning = rt.counter(.nativePublishedWhileRunning)
         rt.spawn("raise:", [flag])
-        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "jit.running.end")
+        rt.waitAllTerminatedOnProgress("jit.running.end")
         let answer = rt.result(p)
         rt.vm.withWorldStopped {}
         print("jit running answer=\(answer) whileRunning=\(whileRunning) \(rt.jitLine)")

@@ -406,7 +406,11 @@ func sharedYoungObjectsAreClaimedOnceByParallelScavengers(_ mode: YoungMode) thr
     for _ in 0..<3 {
         var ps: [Oop] = []
         for i in 0..<8 { ps.append(rt.spawn("sharer:", [int(Int64(i))])) }
-        rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "generational.sharedYoungObjectsAreClaimedOnceByParallelScavengers.\(mode)")
+        // Where an image may be saved, step 0a: the wait fails on a quiet
+        // stretch of the VM's progress, not on a clock (600 s ran out once
+        // in fifty loaded sanitizer runs, with nothing to tell late from
+        // stuck).
+        rt.waitAllTerminatedOnProgress("generational.sharedYoungObjectsAreClaimedOnceByParallelScavengers.\(mode)")
         for p in ps { #expect(rt.result(p) == 3000 * 32) }
         if mode != .stw || rt.vm.scavengeLog.contains(where: { $0.participants >= 4 }) { break }
     }
