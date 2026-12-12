@@ -1,0 +1,305 @@
+# The Mac apps under the hot JIT, part A: the Kajo app and the Mac shell
+
+Brief, 2026-12-12, by the main session while the owner was away, from a
+reader's facts (`~/kajo-scratch/mac-apps-jit/facts.md`, read at 22dda47;
+each fact has a file and a line). The owner's decision of 2026-12-11:
+the Mac apps (the Kajo app, and a generated app's Debug build on macOS)
+carry the compiler and run the hot JIT in development ("they should").
+A generated app's Release build never does, and nothing on iOS does.
+
+The command-line `kajo` serves under the hot JIT since decision 107.
+This module does the same for the apps, in two parts, each a build
+agent's module of its own:
+
+- **Part A (this brief):** four leftovers of decision 107, then the Mac
+  shell and the Kajo app, which build the package from its sources.
+- **Part B (briefed after part A is verified):** a generated app's
+  Debug build on macOS, which links the prebuilt frameworks
+  (`scripts/dist.sh`, the templates, `new-check`, the round trip).
+
+Built and then measured (the owner's direction, decision 100). What
+stays: tests before the code, each failing on the start or with a
+broken variant; the gates; `interpret` in the disassembly; a rule
+written before numbers wherever a rule decides something.
+
+## Where things stand (from the facts)
+
+- One constructor makes every app's and shell's `ShellVM`:
+  `ShellRuntime.init` (`Sources/KajoApp/ShellRuntime.swift:58-67`). It
+  takes its options as given. The options are made in nine places
+  (facts A1.2 to A1.12): a generated app (`KajoAppRunner.start`), the
+  Kajo app and `mode=dev` (`DevMode.start`), `mode=devsession`,
+  `mode=scenario` and `mode=serve`, `mode=tests`, the demo, and two
+  that call `Headless.run` with no `ShellVM`.
+- No app or shell code sets `jit` or calls `JitSetups.make`, and no
+  `jit=` launch argument exists (A1.15, A6.4). `KajoShellCore` is shared
+  by the Mac shell and the iOS shell and does not depend on `KajoAOT`
+  (A6.6, B7.2).
+- `ShellVM.engine` has one writer, `DevTarget.init` (A5.3), and the apps
+  do not use `DevTarget` (A1.14). So in every app `session.open` answers
+  `"engine":"interpreter"`, a generated Release app's native module
+  included (A5.8).
+- The Mac shell is not hardened and has no entitlements file
+  (C12.1). The dmg's Kajo app is the Mac shell built Release and signed
+  with the hardened runtime and no entitlement; `scripts/dist.sh` stops
+  when the app has `allow-jit` (C12.4, C13.3). A hardened process
+  without `allow-jit` is refused memory mapped for JIT use (C14).
+- The lowering is found by `dlsym` in the main executable only
+  (`RTLD_MAIN_ONLY`, B8.3), then beside the executable or under a
+  `.build` ancestor (B8.2). The distributed `kajo` has it linked in by
+  `-force_load` and `-u` flags (B8.6). The lowering is arm64 only
+  (B8.10).
+- The compile thread waits untimed when idle and is joined by
+  `VM.shutdown` (A4.3, A4.4). No app closes its VM: an app ends by
+  `exit(0)` (A4.7), so the compile thread can be working when the
+  process exits.
+- The shells' images are all development images (A2.2).
+- A budget check that is not its slice's first, with the slice's
+  deadline passed, preempts before the interpreter tries to leave for
+  native code (`Sources/KajoVM/Workers/Poll.swift:81-95`, E22). This is
+  recorded for the inlining module's step 0 and is not this module's.
+
+## Step 0: four leftovers of decision 107
+
+Each small, each with its test first.
+
+**0a. The forked-loop tests assert what they claim.** Six tests of
+`JitProtocolTests` (suspend, terminate, the class reshape and removal,
+the method replaced and removed) assert that the VM's count of entries
+rose after a fork, which the session's own evaluate also raises. Each
+asserts instead that the forked Process's worker is inside native code
+in the look taken before the operation (the worker's code epoch word is
+not quiescent; the main session's scratch diff is
+`~/kajo-scratch/jit-serving/verify/scratch-inside.diff`). The restart
+test asserts an entry after the restart, or the table's sentence goes.
+Shown by a run in which the loop is interpreted on purpose (the entry
+off, `KAJO_JIT_ENTRY=0` through the test's settings) and each of the six
+fails on the new assertion while the old one passes.
+
+**0b. `test.run` of the whole kernel replies in a serving target.**
+Every one of the 271 tests passes and the request never ends, with or
+without the JIT (`~/kajo-scratch/jit-serving/measure/fullkernel-testrun.txt`).
+Find first what the request waits for (a suspect, not a finding:
+`TranscriptTest` forks a Process whose error stops for the debugger in
+a serving target, facts E21). The fix is the smallest that makes the
+reply come and keeps a stopped Process a thing a client can see. A test
+in a real target runs the whole kernel through one `test.run`, fails on
+the start, and waits on the target's progress, not on a clock.
+
+**0c. A headless target's main loop waits untimed.** `DevTarget.run`
+waits at most 20 ms between turns (`Sources/KajoDev/Target.swift:107`),
+so an idle serving `kajo` wakes 37 times a second. List every reason a
+turn is needed (the `wakeMain` callback, `stop()`, a Delay of a main
+Process, a frame account, anything `runTurn` does on a clock) and what
+signals each; then wait untimed, or timed only until the next thing
+that is due. Tests: work that arrives after the target idled completes
+within a bound that is not a clock on the machine (a counter says the
+turn ran); and the idle target's wake-ups, measured as decision 107
+measured them, before and after. If a reason has no signal and cannot
+be given one cheaply, the wait stays, the reason is said, and the
+number is reported.
+
+**0d. Stepping under a preemption at every poll.** `KAJO_JIT_SERVE_STRESS=preempt`
+fails the stepping test, interpreted too: the step into does not stop
+in the callee. Read first whether it is the flag's artifact (a slice's
+first poll is let through) or a step that is lost when a preemption
+comes between the step's request and its stop. A lost step gets a
+forcing test and a fix here if the fix is in the debugger's path; a
+fault in a core protocol is shown, said first, and not fixed without
+its model. An artifact is written down beside the flag with the reason.
+
+## Step 1: the Mac shell and the Kajo app compile
+
+**The seam.** `KajoShellCore` and `KajoApp` gain no dependency on
+`KajoAOT`. The JIT's set-up reaches them as a value the host hands in,
+as the development half does (`KajoApplication.main`'s `Development`):
+the Mac shell's own Swift passes it, the iOS shell passes nothing. The
+set-up itself is `JitSetups.make`, called once, in one place that
+every maker of options goes through; what an app's own target needs of
+it is a small public surface (the set-up types are `package` today,
+A1.15). A new library product for it, linked by the Mac shell only, is
+the recommended shape; the agent may choose another that keeps the
+three properties: one place, nothing for iOS, nothing in a generated
+app's Release build.
+
+**The engine is said.** `ShellRuntime.init` sets `ShellVM.engine` from
+its options, so every app and shell answers `session.open` with what
+runs it (`module` for a Release app's native module, where it says
+`interpreter` today). The launch report gains the engine
+(`kajo-launch-report`: an `engine=<e>` field or line, with
+`fallback=<word>` when a default fell back), and so do the shells'
+result lines (`mode=tests`, `mode=scenario`, `mode=devsession`): a row
+that does not say its engine cannot be compared with one that does.
+
+**The launch argument.** `jit=hot|all|product|off` for the Mac shell's
+modes, parsed where `native=` is. `jit=` beside `native=1` is refused
+with a line, as the shells refuse an unknown `native=` value. On iOS
+any `jit=` but `off` prints `jit=refused` and the mode runs
+interpreted.
+
+**The defaults.**
+
+- The Kajo app (no `mode=`) and `mode=dev`: the hot JIT, if step 2's
+  rule allows it. When it cannot compile, the app launches all the
+  same, runs interpreted, logs one line that says why and reports
+  `engine=interpreter fallback=<word>`. A default never stops an app
+  that would have launched.
+- Every measuring mode (`mode=tests`, `mode=scenario`, `mode=serve`,
+  `mode=devsession`, `mode=golden`, the demo): interpreted unless
+  `jit=` says otherwise. Their rows are the baselines of the VM's work.
+
+**The lowering in the app.** The Mac shell links the lowering so that
+the app finds it with nothing beside it and nothing in the environment:
+a copy of the built app moved to another directory still compiles. Try
+the shape first in both configurations and with dead stripping on (the
+lesson "a pin is what the build system can resolve"): the static
+library linked in as `dist.sh` links it into `kajo` is the recommended
+shape; a library inside the bundle is the other, and it must then load
+under the hardened runtime with the signature the dmg uses. The build
+calls cargo only through `scripts/lower-build.sh`. `KAJO_LOWER_LIB`
+still wins when set. If the lookup must change (`RTLD_MAIN_ONLY` in
+`Sources/KajoVM/Platform/NativeLoading.swift`), that file is a core
+directory's: the change is made there, kept as small as the probe
+shows is needed, and the core tier is owed.
+
+**The dmg's Kajo app.** `scripts/dist.sh` signs the app with the one
+entitlement (`scripts/kajo.entitlements`, `allow-jit`), and its check
+turns round: it stops when the app lacks it. This replaces decision
+102's "the app carries none", by the owner's "they should". A scratch
+dmg signed ad hoc (`KAJO_SIGN_IDENTITY=-`) is built, its app is copied
+out and launched in a scripted mode, and it must report
+`engine=jit-hot` with code compiled; the same app signed ad hoc with
+the hardened runtime and no entitlement is the control and must report
+`engine=interpreter fallback=refused`. No Developer ID signature, no
+notarization and no release: those are the owner's.
+
+**Quitting while compiling.** An app ends by `exit(0)` with the compile
+thread possibly inside a batch. A scripted launch that quits while the
+thread works (its batches held with `KAJO_JIT_HOLD_US`) ends with
+status 0 and no crash report, 20 launches of 20. If it does not, the
+host stops the compile thread before it exits, and that is said.
+
+**Tests** (each fails on the start, or has a broken variant):
+
+1. The Mac shell's `mode=tests jit=hot` runs the kernel's tests with
+   code compiled and entered, and its line says `engine=jit-hot`.
+2. `mode=dev` with no `jit=` serves, and a client's `session.open`
+   reads `engine=jit-hot`; with `jit=off` it reads `interpreter`.
+3. Each fallback has its test: no lowering (a seam, since the lowering
+   is linked in), a refused region (`KAJO_COMPILE_REFUSE=1`), another
+   interface, a full region: the app launches, the line is printed
+   once, the engine line says the word.
+4. The iOS shell: `jit=hot` is refused with its line, and the iOS
+   shell's binary holds no `KajoAOT` symbol and no string of the
+   lowering (checked on the binary `just apps` builds, as `new-check`
+   checks an app's).
+5. A generated app is unchanged: `new-check` still reads `lowering=0`
+   and `KajoAOT=0` in every app row.
+6. `jit=hot` beside `native=1` is refused.
+7. The debugger in the app's own VM under the JIT: one scripted
+   devsession step that stops at an error inside a method the session
+   made hot, reads its frames and proceeds (the table of decision 107
+   covers the operations; this shows the app's path reaches them).
+
+## Step 2: measured, and the rule for the default
+
+Write the rule before the first row (`~/kajo-scratch/mac-apps-jit/rule/`,
+with its time). It decides one thing: whether the Kajo app and
+`mode=dev` run the hot JIT by default now.
+
+- **The developer UI under the JIT** (`mode=devsession`, the scripted
+  session and the typing measurement), `jit=off` against `jit=hot`,
+  arms alternating launch by launch, at least five launches an arm,
+  idle and beside the storm load both (the lesson: the idle machine is
+  not the easy case): frames missed, the typing rows' median and p99,
+  the VM's longest main turn, the main thread's busy fraction, the
+  compile thread's CPU, the process's CPU. The control is `jit=off`
+  against itself (its launches split in two).
+- **The scenario matrix once under `jit=hot`** (`EXTRA_ARGS=jit=hot
+  scripts/shell-matrix.sh mac`), read with `shell-report.py --bar`
+  beside the interpreted matrix of the same commit: frames missed,
+  fallbacks, the stop rows. Reported; a row that falls back or misses
+  frames where the interpreted one does not is said first.
+- **The first frame**: `mode=dev` and the Kajo app's launch, `jit=off`
+  against the default, ten launches an arm alternating: the launch
+  report's first-frame time and the launch trace's steps.
+- **Idle**: the Kajo app (`mode=dev`) left alone for 30 s after a burst,
+  both arms: the process's wake-ups and CPU.
+- **Memory**: resident size after the scripted session, both arms, and
+  the code's bytes.
+
+The rule's clauses, to be made exact by the agent before any row:
+the default is the hot JIT when, against `jit=off`, no devsession row
+misses more frames or has a worse typing p99 than the control's own
+spread allows, the first frame is no more than 20 ms later, and the
+idle app wakes within one wake-up a second of the interpreted one.
+A clause that the control itself fails has measured its own bound and
+is said so. If the rule reads no: the default stays interpreted,
+`jit=hot` is the option, the failing rows are said first, and the
+owner is asked (the owner's "they should" stands; the question is what
+to fix first).
+
+## The gates
+
+A gate fails when the Mac shell's default silently runs interpreted,
+as `jit-default` fails for `kajo`. Where it goes and what it costs is
+decided under a rule written before any timing
+(`rule/tiers-rule.txt`): `mac-shell-tests` (the Smalltalk tier) and
+`apps` and `new-check` (the Swift and core tiers) are the candidates,
+and a gate that grows by more than a quarter says so and gets the
+check in the weekly run instead. `scripts/check-tier.sh`'s table has a
+row for every script added or changed, and `check-tier-test.sh` its
+checks. `just apps` stays at 0 warnings.
+
+Run on the final code commit whatever the tier: `just apps`, `just
+new-check`, the Mac shell's tests mode, `scripts/shell-matrix.sh mac`
+interpreted (the shell's code changed: its rows are the bar's), and
+`scripts/app-roundtrip.sh mac`.
+
+## The bar
+
+- Every gate of the tier `just check` chooses passes on the final code
+  commit, and the runs above pass.
+- If any file under a core directory changed: `interpret` is the
+  start's instruction for instruction (the disassembly diff on the
+  final code commit), and the A/B is read with both loop places and
+  the start against itself.
+- The interpreted matrix on the Mac reads as the last tier's: no row
+  falls back, frames missed only where they were (the `stw` ring rows,
+  the `hog` rows with the budget off).
+- The Kajo app and `mode=dev` say their engine; every fallback has its
+  line and its test; a gate fails on a silent fallback.
+- The iOS shell and a generated app's binaries hold nothing of the
+  compiler.
+- The scratch dmg's app compiles under its signature, and its control
+  is refused and runs interpreted.
+- Step 0's four items: each built with its test, or said with its
+  reason.
+- The new suites pass under the sanitizer beside twelve loops, read
+  for their margins.
+
+## Not in this part
+
+A generated app's Debug build (part B). The Developer ID signature,
+notarization, a release. Any device. Inlining (ADR 0016). The loop that
+does not reach its compiled code under load (inlining's step 0). Where
+a save may write. Code kept across launches. `--compile` in an app.
+
+## Choices this brief builds as recommended
+
+The owner may reverse each.
+
+1. Two parts: the Kajo app and the Mac shell first, generated apps
+   second.
+2. The measuring modes stay interpreted unless `jit=` is given; only
+   the Kajo app and `mode=dev` take the default.
+3. The default in the app is decided by step 2's rule: when the
+   developer UI is less smooth under the JIT, the default stays
+   interpreted and the owner is asked what to fix first.
+4. The lowering is linked into the Mac shell statically; the app calls
+   cargo only through `scripts/lower-build.sh`, so `just apps` and the
+   Mac shell's build need the pinned Rust toolchain.
+5. The dmg's Kajo app is signed with `allow-jit`; the scratch dmg is
+   signed ad hoc only.
+6. A generated Release app's `session.open` says `module` when its
+   native module is bound.
