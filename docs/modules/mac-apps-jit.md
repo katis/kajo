@@ -971,3 +971,127 @@ shown.
 The checks by hand ran on 318d0b8 (above); dc33038 changed one test file,
 whose final form ran in the tier's `swift-test-load` and `test-release`
 and by hand beside twelve loops and on the start (0b above).
+
+## The main session's check
+
+2026-12-12, under `~/kajo-scratch/mac-apps-jit/verify/rule.txt` (06:27,
+when the agent was started). The files are under
+`~/kajo-scratch/mac-apps-jit/verify/`.
+
+**Found: the step fix of 0d was wrong for a loop with no send.** The
+fix remembered the pc of the poll that cleared the step's fresh state
+and took a later poll at the same frame and pc for that poll run again
+after a preemption. A send's poll is rewound and its pc is not met
+again without another poll. A backward jump's poll is not rewound (its
+saved pc is the target), and the loop comes round to it with no poll
+between. So a Process suspended in `[true] whileTrue: [n := n + 1]` and
+then stepped never stopped:
+
+| the step poll | no-send loop, over | no-send loop, into | loop with a send |
+|---|---|---|---|
+| a3b83ef's, in the head's tree (`step/oldpoll-1.txt`) | 3 of 3 | 3 of 3 | 3 of 3 |
+| b60783b (`step/head-1.txt`) | 0 of 3 | 0 of 3 | 3 of 3 |
+| the correction (`step/fixed-2.txt`) | 3 of 3 | 3 of 3 | 3 of 3 |
+
+The correction is one expression in `stepPoll` (the pc is remembered
+only when `rewind > 0`); `Debugging.swift` keeps its line count. The
+test is `DebuggerProtocolTests.aProcessSuspendedInALoopSteps`, plain and
+under a preemption at every poll: on b60783b's file it reads 0 of 3 in
+the four no-send cases and 3 of 3 in the four with a send
+(`step/head-2.txt`), with the correction 3 of 3 in all eight. The
+agent's `aStoppedProcessStepsUnderAPreemptionAtEveryPoll` still passes
+(`step/fixed-1.txt`). Two comments that said the default is the hot JIT
+(`MacShell.swift`, `DevModes.swift`) were corrected in the same commit.
+
+**Step 2's rule, read from the raw launches** (`rd2.py` over
+`measure/step2/run1/`; the rule's file is 07:15, its first row 08:04).
+Each clause reads as the agent read it:
+
+| row | interpreted (six launches) | hot JIT (six launches) | bound | reads |
+|---|---|---|---|---|
+| session idle, missed | 59, 76, 72, 59, 60, 57: 59.5 | 64, 64, 64, 66, 85, 63: 64.0 | 2 | no |
+| session storm, missed | 64.0 | 64.5 | 2 | yes |
+| typing idle, missed | 24.5 | 26.5 | 2 | yes |
+| typing idle, p99 ms | 9.5 | 8.6 | 2 | yes |
+| typing storm, missed | 28.5 | 26.5 | 2 | yes |
+| typing storm, p99 ms | 55.5, 6.2, 2.4, 1.7, 2.1, 3.4: 2.9 | 6.3, 6.8, 6.4, 7.1, 4.9, 1.6: 6.3 | 2 | no |
+| first frame, `mode=dev`, ms (ten) | 478.9 | 603.9 | 20 | no |
+| first frame, product, ms (ten) | 438.9 | 575.7 | 20 | no |
+| idle wake-ups a second (five) | 0.50 | 0.50 | 1 | yes |
+
+The first frame is the clear one (the set-up step 59 ms against 188).
+Typing beside the storm reads a per-launch constant: each launch's p99
+is within 0.4 ms of its own p50 in 11 of 12 launches (p50s 1.3, 2.0,
+2.4, 3.3, 5.8, 6.1 interpreted and 1.4, 4.8, 6.2, 6.3, 6.7, 7.1 under
+the JIT), all under one frame, with a typing timer of exactly six
+frames; so that clause compared two medians of six launches drawn from
+about the same range, and is not shown to be the engine's.
+The session's idle clause failed by 2.5 frames with the interpreted
+arm's own launches spanning 19. The session is shorter under the JIT
+(idle 3.7 to 3.9 s against 4.3 to 4.5; beside the storm 4.1 to 4.4 s
+against 4.6 s in three interpreted launches and 11.6 to 12.9 s in the
+other three), so "17 frames a second against 14" is about the same
+misses over less time.
+
+**The head's Mac shell, launched by the main session** (built with
+`scripts/mac-shell.sh build` from the tree with the correction;
+`r5/summary.txt`):
+
+| launch | reads |
+|---|---|
+| `mode=tests jit=hot` | 271 of 271, `engine=jit-hot`, 507 methods lowered, 4.48 million entries |
+| `mode=tests` | 271 of 271, `engine=interpreter` |
+| `mode=tests jit=off` | 271 of 271, `engine=interpreter` |
+| `mode=dev quit=1` | `session_engine=interpreter engine=interpreter` (the rule's default) |
+| `mode=dev jit=hot quit=1` | `session_engine=jit-hot engine=jit-hot`, 0 methods lowered at the quit |
+| `KAJO_COMPILE_REFUSE=1 mode=tests jit=hot` | one line, then 271 of 271, `engine=interpreter fallback=refused` |
+| `mode=tests jit=warm` | one line, then 271 of 271, `engine=interpreter fallback=mode` |
+| `mode=tests jit=hot native=1` | not refused: the plain shell has no native module, so nothing is bound and it ran `engine=jit-hot` |
+| a copy of the app in another directory, no environment but `HOME`, `TMPDIR` and `PATH` | 271 of 271, `engine=jit-hot`, 507 methods lowered |
+
+`git status` after the build's `xcodegen generate` showed only the main
+session's four edited files, so the committed project is what xcodegen
+makes from the spec.
+
+**Step 0.** 0a: `JitProtocolTests` passes 11 of 11 plain; with
+`KAJO_JIT_SERVE_ENGINE=off` all 11 fail (`r8/engine-off.txt`); with
+`KAJO_JIT_SERVE_FORK=idle` the six forked-loop tests fail and the
+other five pass, each failing line reading `inside=false
+entriesRose=true`, so the new assertion sees what the old one did not
+(`r8/fork-idle.txt`). 0b: on the start the request stood still 120.2 s
+after 555 events with `run.finished` seen (the agent's
+`step0/0b/start-test-2.txt`); on the head it replied in 123.3 s in the
+main session's run. The cause is named by the code: a kernel test ran
+the protocol's request runner in the request's own Process and replaced
+its pending entry. 0c: the main session's own probe run, two launches
+an arm with the kept binaries (`idle-mine.txt`): the start woke 37.4 to
+37.6 times a second on interrupts and 0.7 to 1.5 idle, 21 to 28 ms of
+CPU in 30 s; the commit with the untimed wait 0.03 and 0 to 0.03, 0 ms.
+0d: read in `stepPoll` and `pollSlow`, where the fault above was found.
+
+**The suites** (a plain debug build, `r8/`): `JitProtocolTests`, `TargetWaitTests`, `WholeKernelTestRunTests`,
+`ShellEngineTests`, `DebuggerProtocolTests`, `ClosedShellCallsTests`,
+`DistributionTests` and the three serve suites: 44 tests in 10 suites,
+rc 0 (`plain.txt`; the whole kernel's `test.run` replied in 123.3 s with
+555 events, its longest quiet stretch 2.9 s, one test failing in it,
+`TonelTest>>testTheReaderReadsWhatTheWriterWrote`).
+
+**By reading.** `KajoShellCore`, `KajoApp` and `KajoAppDevelopment`
+gained no dependency (`Package.swift`); `JitSetups.make` is called by
+`kajo` and by `KajoAppJit.compiler`; `ShellVM.engine` is set in
+`ShellRuntime.init` and in `DevTarget.init`; no request, image method
+or launch argument can hand a host a compiler; `scripts/kajo.entitlements`
+is unchanged; `scripts/dist.sh` signs the app with it and stops when the
+app lacks the key or xcodegen has it; nothing in the agent's files shows
+a Developer ID identity, a notarization or a prompt. The doc above "As
+built" is a3b83ef's text (one hunk, no line removed). The untimed wait
+of `DevTarget.run` was read against the VM's two callers of the wake
+hook (`wake` in `Scheduling.swift`, `pushExternal` in `External.swift`)
+and no way was found to make a main-affine Process ready without a
+signal or a turn already running.
+
+**Left running by the agent.** Three `until grep ...; do sleep 10; done`
+loops, started about five hours before the hand-back and waiting on a
+line of `step1/suites-1.txt` that never came; ended by pid.
+
+**The tier.** The agent's core tier read `failed=0` in 10 185 s on 4b8a5f2 (24 gates; `~/kajo-scratch/mac-apps-jit/check-2/gates.log`; b60783b after it is a doc commit). The main session's correction of the step fix is a core change after that commit, so the core tier was run again on 508a778, the final code commit: `failed=0` in 10 290 s, every gate's end line `leftover=0` (`~/kajo-scratch/mac-apps-jit/check-3/gates.log`). `check-tier-test` 257 checks; no THIN and no PAST row in the margins table; the compiler shard 220 tests in 44 suites, the tools phase 41, the VM shard 651, the Linux gate's VM pieces 661 with twelve loops alive of twelve; `apps` reads `compiler macos: KajoAOT=972 KajoAppJit=13 lowering=10 lower_entries=8` and `compiler ios:` 0 of each, and its `mode=dev jit=hot quit=1` launch says `session_engine=jit-hot engine=jit-hot`. The A/B against a3b83ef: every 1-worker row within 0.5 percent in time and in cycles at equal instructions, with the loop at 0 mod 64 on the base and 32 on the head; at 8 workers `sends` 1.039, `fib` 1.029 and `st-ivars` 1.025 in time with cycles at 1.013, 1.006 and 1.005, which decides nothing there (the start against itself read `fib` 0.943 at 8 workers). The Mac's matrix: 159 rows, no fallback, the oracle ring rows missed 5, 5 and 2 frames of 1200 and the `hog` rows with the budget off nearly all, as before, no other row any. The iPhone's: no fallback, the oracle ring rows 4, 4 and 3. By hand on 508a778, after the tier: the disassembly diff of the hot path's objects against a3b83ef, 411 functions compared, 411 the same, `interpret` (1543 instructions) among them (`~/kajo-scratch/mac-apps-jit/verify/disasm-head/list.txt`, 16:16 against the commit's 13:21); `stepPoll` is in `Debugging.swift`, which is not one of the ten objects the diff reads. Not run again on 508a778: the agent's other checks by hand (the round trip, the scratch dmg, the twenty quits, step 2's rows), which the correction does not reach.
