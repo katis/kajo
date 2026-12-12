@@ -16,9 +16,13 @@ import KajoVM
 /// result line says the engine (`Telemetry.suffix`).
 @MainActor func makeShellRuntime(imagePath: String, options: Headless.Options, platform: ShellPlatform,
                                  events: @escaping @Sendable ([UInt8]) -> Void, pairing: PairingPresenter?,
-                                 launch: LaunchOptions = LaunchOptions(), hotByDefault: Bool = false) throws -> ShellRuntime {
+                                 launch: LaunchOptions = LaunchOptions(), hotByDefault: Bool = false,
+                                 saveHost: SaveHost = .measuring) throws -> ShellRuntime {
     let host = ClientHost()
     var options = options
+    let (saves, savesLine) = shellSaveFolder(launch, host: saveHost)
+    if let savesLine { Output.shared.emit(savesLine) }
+    options.saves = saves
     if options.native == nil { options.native = shellNativeModule(for: imagePath) }
     let (choice, refusal) = shellEngineChoice(launch, hotByDefault: hotByDefault, native: options.native != nil)
     if let refusal { Output.shared.emit(refusal) }
@@ -32,6 +36,24 @@ import KajoVM
     let vm = rt.vm
     Telemetry.noteEngine(rt.engine, fallback: rt.engineResult.fallback) { [weak vm] in vm?.engineReport() ?? "" }
     return rt
+}
+
+/// Where an image may be saved (docs/modules/image-save-path.md): the
+/// shell's save folder. `saves=<dir>` (absolute) names it; else the host's
+/// default (`ImageFolders.folder`): none for the measuring modes, the
+/// container's `Library/Application Support/Images` for the iOS shell's
+/// own modes, `<support>/Images` for the Kajo app (its product mode passes
+/// it as `saves=`). A refused `saves=` is a line and no folder.
+func shellSaveFolder(_ launch: LaunchOptions, host: SaveHost,
+                     environment: [String: String] = ProcessInfo.processInfo.environment) -> (ImageFolder?, line: String?) {
+    if let given = launch["saves"] {
+        guard let f = ImageFolder(given) else { return (nil, "saves=refused \(ImageFolder.refusal(of: given) ?? given)") }
+        return (f, nil)
+    }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path
+    guard let path = ImageFolders.folder(for: host, home: NSHomeDirectory(), environment: environment, applicationSupport: support,
+                                         bundleIdentifier: Bundle.main.bundleIdentifier) else { return (nil, nil) }
+    return (ImageFolder(path), nil)
 }
 
 /// What `jit=` asks for (`hot`, `all`, `product`, `off`; with none, the

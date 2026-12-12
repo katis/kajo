@@ -30,7 +30,7 @@ import KajoVM
         o.logCapacity = options.int("logs", Headless.Options.appLogCapacity)
         do {
             let rt = try makeShellRuntime(imagePath: resources.shellImage, options: o, platform: platform,
-                                       events: demoSink(pending), pairing: pairing, launch: options)
+                                       events: demoSink(pending), pairing: pairing, launch: options, saveHost: DevMode.saveHost)
             runtime = rt
             rt.start()
             guard let p = rt.vm.spawn("open", receiver: "ShellDemo", main: true, priority: 2) else {

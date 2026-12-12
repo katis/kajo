@@ -105,6 +105,10 @@ public struct KajoAppConfiguration: Sendable {
         // native module on links it into the executable; it is bound when
         // the VM starts. None (Debug, the module off): interpreted.
         o.native = NativeModule.linkedInMainImage()
+        // Where an image may be saved (docs/modules/image-save-path.md): a
+        // name a program gives `Smalltalk snapshot:` goes into the app's
+        // own folder, made on the first save.
+        o.saves = KajoApplication.saveFolder()
         let rt: ShellRuntime
         do {
             rt = try ShellRuntime(imagePath: imagePath ?? configuration.imagePath, options: o, platform: platform,
@@ -508,4 +512,24 @@ func nativeBindLine(_ vm: ShellVM) -> String {
     if let why = r.refused { return "native=refused reason=\"\(why)\" (the image runs interpreted)" }
     let g = vm.nativeGenerated
     return "native=bound methods=\(r.methods) bound=\(r.bound) unbound=\(r.unboundNoMatch + r.unboundUnreadable) generated=\(g?.generated ?? 0) declined=\(g?.declined ?? 0) groups=\(r.groupsUsed) bind_ms=\(Double(r.bindNs / 1000) / 1000)"
+}
+
+extension KajoApplication {
+    /// A generated app's save folder (docs/modules/image-save-path.md): on
+    /// the Mac `Application Support/<bundle identifier>/Images`, on iOS the
+    /// container's `Library/Application Support/Images`, both from the
+    /// system's own answer for Application Support. nil when the system
+    /// gives none (a name is then refused).
+    public static func saveFolder(applicationSupport: String? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path,
+                                  bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> ImageFolder? {
+        #if os(iOS)
+        let host = SaveHost.iosApp
+        #else
+        let host = SaveHost.macApp
+        #endif
+        guard let support = applicationSupport,
+              let path = ImageFolders.folder(for: host, home: NSHomeDirectory(), environment: [:], applicationSupport: support,
+                                             bundleIdentifier: bundleIdentifier) else { return nil }
+        return ImageFolder(path)
+    }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import KajoDev
 import KajoGenerator
+import KajoVM
 
 // Module 11b (docs/modules/distribution.md, part 1): the Kajo app, the macOS
 // shell launched with no `mode=`. It copies the checkout it carries
@@ -48,6 +49,11 @@ public struct ProductPaths: Sendable, Equatable {
     /// (/usr/local/bin, or KAJO_CLI_LINK_DIR).
     public let linkDirectory: String
 
+    /// Where an image may be saved (docs/modules/image-save-path.md):
+    /// `<support>/Images`, the folder a program's `Smalltalk snapshot:
+    /// 'name'` goes to in the Kajo app (made on the first save).
+    public let imagesFolder: String
+
     /// `<support>/<version>`: the checkout generated projects pin.
     public var installedCheckout: String { supportRoot + "/" + version }
 
@@ -68,7 +74,8 @@ public struct ProductPaths: Sendable, Equatable {
     public init(version: String, bundle: String, environment: [String: String] = [:], home: String = NSHomeDirectory()) {
         self.version = version
         bundledCheckout = bundle + "/Contents/Resources/Kajo-" + version
-        supportRoot = environment["KAJO_SUPPORT_DIR"] ?? home + "/Library/Application Support/Kajo"
+        supportRoot = ImageFolders.kajoAppSupport(home: home, environment: environment)
+        imagesFolder = ImageFolders.folder(for: .kajoApp, home: home, environment: environment) ?? supportRoot + "/Images"
         cli = bundle + "/Contents/Helpers/kajo"
         xcodegen = bundle + "/Contents/Resources/xcodegen/bin/xcodegen"
         linkDirectory = environment["KAJO_CLI_LINK_DIR"] ?? "/usr/local/bin"
@@ -335,6 +342,8 @@ import KajoAppDevelopment
         var o = options
         o.values["mode"] = "dev"
         o.values["product"] = "1"
+        // Where an image may be saved: the Kajo app's own folder.
+        if o.values["saves"] == nil { o.values["saves"] = paths.imagesFolder }
         // The local target's directory goes to the host's transport through
         // the one setter (DevMode), the remembered ones with it.
         if o.values["project"] == nil, let tools = paths.toolsProject(after: install) {

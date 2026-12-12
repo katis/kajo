@@ -58,6 +58,19 @@ func devSocketPath(_ options: LaunchOptions) -> String {
     /// the owner is asked what to fix first.
     public static let hotByDefault = false
 
+    /// Where an image may be saved (docs/modules/image-save-path.md): the
+    /// iOS shell's own modes (the developer UI, the demo) save into its
+    /// container's `Library/Application Support/Images`; on the Mac the
+    /// Kajo app's product mode passes its folder as `saves=`, and any other
+    /// launch gives none unless `saves=` names one.
+    nonisolated static var saveHost: SaveHost {
+        #if os(iOS)
+        return .iosApp
+        #else
+        return .measuring
+        #endif
+    }
+
     public func start(resources: ShellResources = .main) {
         var o = Headless.Options()
         o.workers = options.int("workers", 2)
@@ -74,7 +87,7 @@ func devSocketPath(_ options: LaunchOptions) -> String {
             // interpreter, by step 2's rule); `jit=` names another.
             let rt = try makeShellRuntime(imagePath: options.string("image", resources.devImage), options: o, platform: platform,
                                        events: devTranscriptSink(), pairing: pairing, launch: options,
-                                       hotByDefault: DevMode.hotByDefault)
+                                       hotByDefault: DevMode.hotByDefault, saveHost: DevMode.saveHost)
             runtime = rt
             rt.clientHost?.readTargetsFile()
             rt.start()
