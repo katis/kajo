@@ -314,11 +314,11 @@ operation met compiled code by one of those, read before and after it.
 | an error inside a compiled method stops for the debugger | the stop's frames are the VM's frames with the compiled method among them, its source range is the failing send's text, its variables read right through `process.evaluate` | AOT rules 1 and 2 (`docs/modules/aot.md:65-73`): native frames are VM frames and no pc names a native address; a native send that finds no method goes through `nativeDNU` (`Sources/KajoVM/Native/NativeInterface.swift:189`) into the VM's own `doesNotUnderstand`, and the interpreted frame above a native caller gets its marker (`markCaller`, `:122`) | `anErrorInACompiledMethodStopsWithItsFramesAndVariables`: the method bound, an entry at the doit's send, a native marker on the stopped Process's stack |
 | step into, over and out from that stop, through bound methods | the step stops in the bound callee's frame and back in the caller after the send; the stepped Process runs interpreted; after `proceed` it enters compiled code again | rule 11 (`aot.md:128-129`): `nativeStepping` (`NativeInterface.swift:74`); the entry at a send declines while stepping (`Sources/KajoVM/Native/NativeHot.swift:510-514`); primitive 158 puts the step marker over a native marker (`Sources/KajoVM/Processes/Debugging.swift:101-134`) | `aStopInACompiledMethodStepsThroughBoundMethodsAndProceedsCompiled`: `jitDeclinedStepping` up while stepping, `jitEntered` up after `proceed`; broken variant `jitEntryIgnoresStepping` |
 | `process.restart` and `process.retrySend` of a frame whose method is bound | the send runs again and answers what the defined method answers | rule 6 (`aot.md:93-100`): `terminateTo`'s move of the running frame (`Sources/KajoVM/ObjectModel/Frames.swift:507`); the frames are VM frames (rule 1) | `restartAndRetryInAFrameOfABoundMethod`: the frame's method bound and a native marker on the stack at the stop; an entry after the restart |
-| `process.suspend` of a Process inside a compiled loop | it stops at a poll, reason `suspended`, its top frames are the loop's method with its variables | an interrupt is taken at `pollSlow` (`Sources/KajoVM/Workers/Poll.swift:60-72`), which the native polls call (`NativeInterface.swift:142-180`); the entry declines with the attention word set (`NativeHot.swift:520-523`) | `suspendStopsACompiledLoopAtAPoll`: the loop's method bound and the interpreter left for it at a poll (`toNativeAtPoll`) before the suspend |
-| `process.terminate` | the unwind blocks run through compiled frames | rule 6 and rule 1: one frame kind for the unwind walks | `terminateUnwindsThroughACompiledLoop`: the loop bound and run natively before the terminate, `#ensured` after |
+| `process.suspend` of a Process inside a compiled loop | it stops at a poll, reason `suspended`, its top frames are the loop's method with its variables | an interrupt is taken at `pollSlow` (`Sources/KajoVM/Workers/Poll.swift:60-72`), which the native polls call (`NativeInterface.swift:142-180`); the entry declines with the attention word set (`NativeHot.swift:520-523`) | `suspendStopsACompiledLoopAtAPoll`: the loop's method bound before the fork, and the fork's send entered it (`jitEntered`) before the suspend |
+| `process.terminate` | the unwind blocks run through compiled frames | rule 6 and rule 1: one frame kind for the unwind walks | `terminateUnwindsThroughACompiledLoop`: the loop bound before the fork and entered by it, `#ensured` after |
 | `method.compile` replacing a method another Process calls in a compiled loop | the next call runs the new method, no call runs neither, the old method's code is unbound when it dies | the install primitive is a stop: every worker's caches are flushed at a pause (`Sources/KajoVM/Interpreter/InterpreterState.swift:423`); under `--jit hot` an install queues nothing (`Sources/KajoVM/Native/NativeRetirement.swift:375-397`); a dead method is unbound in the stop that finds it dead (`nativeDeathPass`, `:168`, from a full collection too, `Sources/KajoVM/ObjectMemory/Collector.swift:160`) | `aMethodReplacedUnderACompiledLoopIsCalledNextAndTheOldOneUnbound`: the caller and the callee bound before, calls counted by version, `nativeUnboundDeath` up after a collection; broken variant `jitNoFlushAfterPublication` |
 | `method.remove` the same | the next call runs the inherited method, no call runs neither | as above, primitive 98 | `aMethodRemovedUnderACompiledLoopFallsToTheInheritedOne` |
-| a class redefined or removed while a Process is inside a compiled method of it | refused, the refusal names the Process | the running-frame rule (`runningMethod`, `Sources/KajoVM/ObjectModel/LiveClasses.swift:320-349`) scans every Process's stack words up to its `sp` and a running one's registers; native code flushes its registers before every call into the VM (`flushForPoll` at its polls, ADR 0015) so a worker stopped inside native code has its `sp` and frame header on the stack; the facts' "not sure" is this test | `aClassIsNotReshapedOrRemovedUnderItsCompiledLoop`: the loop bound and entered at a poll; on a fault the redefine would answer ok |
+| a class redefined or removed while a Process is inside a compiled method of it | refused, the refusal names the Process | the running-frame rule (`runningMethod`, `Sources/KajoVM/ObjectModel/LiveClasses.swift:320-349`) scans every Process's stack words up to its `sp` and a running one's registers; native code flushes its registers before every call into the VM (`flushForPoll` at its polls, ADR 0015) so a worker stopped inside native code has its `sp` and frame header on the stack; the facts' "not sure" is this test | `aClassIsNotReshapedOrRemovedUnderItsCompiledLoop`: the loop bound before the fork and entered by it; on a fault the redefine would answer ok |
 | `evaluate` and `process.evaluate` in a frame of a bound method | a read and a write of the frame's variables | a Context made from a native frame carries its marker (`Machine.materialize`, `Frames.swift:87`) and evaluates as any Context | in the first test (`s`, `i`, `n`, and an assignment read back) and `evaluateSendsIntoABoundMethod` (a plain `evaluate` whose send enters compiled code) |
 | `test.run` of the kernel's tests | they pass, with compiled code running them | rule 7 (`aot.md:101-107`): the same observable behaviour | `kernelTestsRunThroughTheProtocolUnderTheJit`: a subset of the kernel's TestCases by filter, groups published and entries made during it |
 | `Smalltalk snapshot: '<path>'` through `evaluate` while the compile thread works | the save completes, the saved image loads and its Processes resume interpreted | the save's hold waits for the workers that run Processes only (`otherRunnersInside`, `Sources/KajoVM/Processes/SavedProcesses.swift:115-121`) and saves in a stop; native markers are stripped (`:244-262`); the compile thread is a participant (`workerCount + 2`) and reads the heap only inside its participation, so in the save's stop it is parked or outside the VM and publishes nothing until the stop ends | `aSaveWhileTheCompileThreadWorksLoadsAndResumesInterpreted`: the compile thread held in its batches (`KAJO_JIT_HOLD_US`) and lowering across the save, the saved image resumed in an interpreted target whose Process goes on |
@@ -336,3 +336,222 @@ it, and nothing the compile thread publishes is in the saved image: the
 saved stacks carry no native marker and the bound list, units and
 resume table are the process's, not the image's. No protocol changes and
 `docs/models/save-hold.md` is unchanged.
+
+The table's evidence column changed once after it was written: the four
+tests with a forked loop first waited for the interpreter to leave for the
+loop's compiled code at a poll (`toNativeAtPoll`). Beside twelve busy loops
+that wait did not hold in 2 of 3 runs (the Process on worker 1 in the
+loop's bound method, running interpreted for 60 s, `step1/loaded-3.txt`
+and `loaded-4.txt`); they now warm the method first and fork the loop
+after, so the fork's send enters compiled code (`jitEntered`), and pass 3
+of 3 beside twelve loops (`step1/loaded-5.txt`). Why a running loop did not
+leave for its code there is found and not established (below).
+
+### Step 1 as built (957d861)
+
+- **The set-up.** `JitSetups.make(mode:image:files:hasUnit0:environment:seam:library:)`
+  in `Sources/KajoAOT/Jit.swift` answers a `JitSetup` (the compile
+  thread's `NativeJitConfig`, unit 0 and its owner, a region) or a
+  `JitRefusal` (a word, the default's clause, the explicit option's line,
+  its exit status, whether it goes on interpreted); nothing in it exits.
+  `JitSetup.apply(to:)` puts it into `Headless.Options`. kajo's
+  `jitBeforeStart` (`Sources/kajo/Compile.swift`) keeps the option checks
+  and what a refusal does, and calls it; so do `kajo test`'s default, a
+  serving `kajo` and the tests (`RunningTarget(jit:jitEnvironment:configure:)`
+  in `DevProtocolTests.swift`). The environment is handed in, so a test
+  sets its thresholds without touching the process's. One change of
+  behaviour: the settings (`KAJO_JIT_TICKS`, `CALLS`, `GATHER_US`) are
+  read first, and a bad one is now a fallback of a default (word
+  `setting`) where it stopped `kajo test`'s default before; an explicit
+  `--jit` still stops with exit 2.
+- `KajoCompilerTests` links `KajoAOT` (`Package.swift`); no app target
+  does.
+- **Serving.** `kajo run <image> --protocol <socket> --jit hot|all|product`
+  reads the image first and serves; the refusal "--jit does not serve
+  yet" is gone. `--compile` beside `--protocol` stays refused (exit 2);
+  an explicit `--jit` that cannot start stops `kajo` with its line
+  (exit 1 with no lowering). `--native` beside `--protocol` is unchanged.
+- **The engine.** `Headless.Options.engine` (moved from kajo's
+  `engineName`) names it; `DevTarget` sets `ShellVM.engine` from its
+  options before the VM starts; primitive 172 (`DevProtocol class
+  primHostEngine`, `Sources/KajoVM/Shell/ShellPrimitives.swift`) answers it
+  to the image, `interpreter` in a release image and from a host that set
+  nothing; `DevSession>>info` puts it in `session.open`'s answer as
+  `engine`. Readers checked: `DevClient>>info`'s comment,
+  `FakeDevClient>>sessionOpened` (answers `engine`), the target picker's
+  status ("connected (N requests, jit-hot)"), the CLI's client commands and
+  the MCP server (they do not print the answer), the protocol fuzzer's
+  seeds (requests only), `protocol.describe` (no new request), and
+  `docs/modules/development-protocol.md` (a paragraph). `ShellVM.engine` is
+  a checked member (`ClosedShellCallsTests`' table).
+- **A serving `kajo`'s lines.** At start, after the signals are set and
+  before the address line: `kajo: engine=jit-hot` (and since step 2
+  `kajo: engine=interpreter fallback=<word>`). At the end, on stdout after
+  the close: `kajo: end engine=jit-hot jitLowered=62
+  nativeGroupsPublished=62 jitEntered=175052 jitBlockEntered=654
+  jitCodeBytes=286196 jitCpuMs=105.4 jitStopped=-` (a run of
+  `ServeJitTests`), `kajo: end engine=interpreter` with no JIT, and
+  `nativeBound=` and `nativeSends=` with a module; then `jitStoppedLine`'s
+  text when compiling stopped. The counters are `ShellCloseReport.nativeFields`,
+  read in `ShellVM.closeOnce` after `vm.shutdown()` joined every thread and
+  before `vm.destroy()`. Readers checked: `ServeSignalTests` (by prefix and
+  `contains`), `scripts/linux-inside.sh`'s `stop` piece (by prefix; it now
+  prints the engine line in its own line), `scripts/canonical-tonel.sh`
+  (`awk '/token/'`), `scripts/remote-session.sh` (`sed -n 's/^kajo: token //p'`),
+  `scripts/new-check.sh`'s `refuses` (greps "elease image"), and
+  `scripts/device.sh` and `scripts/link-probe.sh`, which read the phone's
+  and the shells' token files, not a `kajo`'s output. No reader needed a
+  change, so the line stays before the address line.
+- **The tests.** `JitProtocolTests` (11 tests, the table above) and
+  `ServeJitTests` (3: `--jit hot` says its engine and what it compiled,
+  `--jit off` serves interpreted, an explicit `--jit` that cannot start
+  stops and `--compile` stays refused), in `ServeEngineTests.swift` with
+  the served `kajo`'s helpers (`ServedProcess`, `serveRound`).
+  `ShellVM.nativeLook()` (`Sources/KajoVM/Shell/ShellInspection.swift`,
+  internal) reads the bound list's names, the workers' jit and native
+  counters, the unbinding counters, native markers and each Process's
+  place in one host stop.
+  - Plain debug: 11 of 11 (`step1/jit-protocol-3.txt`, 27.6 s); beside
+    twelve loops 3 runs of 11 of 11 (`step1/loaded-5.txt`, 44 to 46 s).
+  - The start's equivalent: with `KAJO_JIT_SERVE_ENGINE=off` (the targets
+    serve interpreted, as the start's could only) every test fails, each on
+    its assertion that compiled code was met, while the operation's own
+    assertions pass (11 of 11 failed, 20 issues,
+    `step1/jit-protocol-engine-off-2.txt`).
+  - Broken variant `jitEntryIgnoresStepping`: the stepping test fails
+    (`declinedStepping` does not move and `enteredWhileStepping` is 1,
+    `step1/jit-protocol-broken-jitEntryIgnoresStepping-2.txt`); the step
+    still stops in the callee's frame, because the driver refuses a
+    stepped Process again (rule 11 is the driver's too).
+    `jitNoFlushAfterPublication` fails nothing in the final tests (it
+    failed the first form of the replace test's wait,
+    `jit-protocol-broken-jitNoFlushAfterPublication.txt`) and is claimed
+    for no test.
+  - Under a stress flag (the brief's "once under a stress configuration"):
+    with a preemption at every poll (`KAJO_JIT_SERVE_STRESS=preempt`,
+    `step1/jit-protocol-stress-preempt.txt`) the error stop, retry and
+    restart, terminate, the class rule, evaluate, test.run and the save
+    pass; stepping fails, and fails the same way interpreted
+    (`step1/step-interp-preempt.txt`); suspend, replace and remove waited
+    for the interpreter to leave for native code at a poll, which a
+    preemption at every poll never lets happen (the first form of those
+    tests). With a stop at every poll (`stop`) no `session.open` is
+    answered in 60 s, interpreted too (`jit-protocol-stress-stop.txt`), so
+    that flag says nothing of a serving target.
+- **What the reader was not sure of.**
+  - The running-frame rule and a worker inside native code: it holds. The
+    redefine was refused with "the Process 8 runs SJHold>>spinFor:, a
+    method of a class being reshaped" and the remove with "the Process 13
+    runs SJHold class>>spinFor:: try again when it has left", each while
+    the Process ran the compiled loop, and the same reshape went through
+    once the Process was gone (`step1/jit-protocol-1.txt`). The rule reads
+    the frame headers on the Process's stack up to the worker's `sp`,
+    which the native polls flush (`flushForPoll`) before they park.
+  - The compile thread in the save's hold and stop: as argued above, with
+    no protocol change; the test saved while a batch was held, a group
+    was published after the save (73 groups at the save, more after), and
+    the saved image loaded in an interpreted `ShellVM` whose Process went
+    on (rounds 1796 then 1800, `step1/jit-protocol-2.txt`).
+- **Faults found.** None in the engine's rules the table leans on. One
+  thing not established (below): a running loop's bound method not
+  entered at a poll under load.
+
+### Step 2 as built (254fa75)
+
+- `kajo run <image> --protocol <socket>` with none of `--jit`,
+  `--compile`, `--native` and `--bind-late` runs as `--jit hot` on macOS
+  (`jitByDefault(..., serving: true)`, the same non-failing path as `kajo
+  test`'s default). When it cannot compile it serves interpreted, the
+  start line says `kajo: engine=interpreter fallback=<word>` and one line
+  on stderr says why: "kajo run: the default engine of a serving kajo is
+  the hot JIT, and <why>; it serves interpreted (--jit off names the
+  interpreter)". `--jit off` names the interpreter. Linux's default stays
+  the interpreter (`#if os(macOS)`). A release image is refused by the
+  target as before ("kajo run: a release image serves no development
+  protocol", exit 1) with no line about engines.
+- Each fallback with its test (`ServeDefaultTests.theDefaultFallsBackAndServes`,
+  five cases, each serving and answering `3 + 4`, `step2/serve-default-head.txt`):
+  `no-lowering` (`KAJO_LOWER_LIB` naming no file), `refused`
+  (`KAJO_COMPILE_REFUSE=1`), `interface` and `full` (`KAJO_JIT_DEFAULT_SEAM`),
+  `setting` (`KAJO_JIT_TICKS=0`). The default itself:
+  `aServingKajoRunsTheHotJitByDefault`; the release image:
+  `aReleaseImageIsRefusedWithNoLineAboutEngines`. On step 1's `kajo`
+  (`KAJO_ENGINE_TEST_KAJO`, `step2/serve-default-on-step1.txt`) the default
+  test and the five fallbacks fail; the release test passes there, as it
+  should.
+- **The gate.** Under a rule written before anything of it was timed
+  (`~/kajo-scratch/jit-serving/rule/tiers-rule.txt`, 2026-12-12 01:12:45):
+  `jit-default` also runs `scripts/serve-default.sh` on the development
+  image it builds: a serving `kajo` with no engine named, its start line
+  exactly `kajo: engine=jit-hot`, `session.open`'s answer read off the
+  socket with `"engine":"jit-hot"`, three `test.run` subsets and a
+  send-heavy evaluate through the protocol, SIGTERM, exit 0 and an end line
+  with `engine=jit-hot`, `jitLowered` and `jitEntered` above 0 and
+  `jitStopped=-`; `gl_check_jitdefault` also needs its `serve-default ok`
+  line and no serving fallback line. The target's output lies in a
+  directory of its own removed at the end; the token line is never
+  printed. By hand: ok in 6.1 s (`step2/serve-default-1.txt`); with
+  `KAJO_LOWER_LIB` naming no file it fails ("the start line is 'kajo:
+  engine=interpreter fallback=no-lowering'", exit 1,
+  `step2/serve-default-fallback.txt`). No tier's list changes (the rule's
+  clause 2); `scripts/serve-default.sh` has its row in the tier tool
+  (owes `jit-default`), and `check-tier-test.sh` has 252 checks.
+- `KAJO_LINUX_JIT=hot` (196b620), by hand only, runs the Linux gate's
+  lowered kernels and its serving `kajo` under `--jit hot`; no gate sets it.
+
+### Measured (release `kajo` of 254fa75, the development image)
+
+Under the rule written before any of them (`rule/measure-rule.txt`,
+2026-12-12 01:14:22). Every launch is in its file.
+
+- **Idle** (`measure/idle-1.txt`, 01:51 to 01:54; load 2.2 at the start
+  and 1.9 at the end, nothing else above 0 percent of a core). A burst,
+  then one client connected and 30 s of nothing:
+
+  | run | arm | idle wake-ups/s | interrupt wake-ups/s | CPU ms in 30 s |
+  |---|---|--:|--:|--:|
+  | 1 | off | 1.33 | 36.7 | 21 |
+  | 1 | default | 1.43 | 36.9 | 22 |
+  | 2 | off | 1.63 | 36.7 | 21 |
+  | 2 | default | 1.70 | 36.6 | 21 |
+  | 3 | off | 1.37 | 36.6 | 21 |
+  | 3 | default | 0.93 | 37.2 | 20 |
+
+  Medians: idle wake-ups 1.37 (off) and 1.43 (default) a second, so the
+  bar (the default within one of the interpreter) is met. Every default
+  launch read `engine=jit-hot` and compiled 39 to 44 methods in the burst.
+  The waits read before it: the compile thread waits untimed on its
+  condition with nothing to do, timed only while a request is gathered
+  (2 ms) or a retired unit waits for a worker's code epoch (100 µs at a
+  time); this module adds no wait. Both arms wake about 37 times a second
+  on interrupts: `DevTarget.run`'s main loop waits at most 20 ms between
+  turns, interpreted as under the JIT (`Sources/KajoDev/Target.swift`), a
+  timed wait older than this module and the same in both arms.
+- **The scripted session** (`measure/session-1.txt`, read by
+  `scripts/read-session.py` into `session-1-read.txt`; three launches an
+  arm alternating, five rounds each; each request is a client command, its
+  launch included):
+
+  | kind | off median ms | off longest | default median ms | default longest | default / off |
+  |---|--:|--:|--:|--:|--:|
+  | call (300 000 sends into a compiled method) | 48 | 50 | 37 | 46 | 0.778 |
+  | compile | 10 | 11 | 11 | 11 | 1.047 |
+  | define | 12 | 13 | 12 | 14 | 1.016 |
+  | hierarchy | 14 | 15 | 14 | 16 | 1.010 |
+  | listing | 15 | 15 | 15 | 16 | 1.009 |
+  | tests (IntegerTest) | 12 | 13 | 12 | 14 | 1.004 |
+
+  The target's CPU over a launch: 332 to 349 ms interpreted, 464 to 481 ms
+  under the default, of which the compile thread's 61.1 to 62.5 ms; 42 or
+  43 methods compiled, 196 to 198 KB of code. Reported, not a bar.
+- **Memory** (`measure/memory-2.txt` and `memory-2-off.txt`; the kernel
+  image, seven `test.run` subsets a round, 44 tests): resident 54, 173,
+  263 and 350 MB after none, one, two and three rounds under the default,
+  44, 136, 222 and 307 MB interpreted; the code 1.9 MB after one round
+  (285 methods) and 2.9 MB after three (449). The resident size grows about
+  86 to 90 MB a round in both arms, so the growth is the heap's, not the
+  code's; the JIT adds about 40 MB and its code about 1 MB a round of new
+  methods. The whole kernel's 271 tests through one `test.run` pass and
+  their reply never comes, interpreted too (`measure/fullkernel-testrun.txt`;
+  the first try under the default stood at the same place,
+  `memory-1-stuck.txt`), so the subsets are used.
