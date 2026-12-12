@@ -608,7 +608,7 @@ gates `apps` and `mac-shell-tests` also launch the Mac shell as `mode=tests
 jit=hot` and fail unless its line says `engine=jit-hot` with no fallback,
 every test passed and `jit_lowered` and `jit_entered` above 0
 (`gl_check_hottests`; the failing run is `KAJO_COMPILE_REFUSE=1`);
-`scripts/check-tier-test.sh` has 262 checks; `JitSetupTests` (6 tests) run
+`scripts/check-tier-test.sh` has 262 checks; `JitSetupTests` (5 tests, 6 cases) run
 in every test gate and the compiler shard has 230 tests; no tier's gate
 list changes."
 
@@ -619,8 +619,8 @@ end line `leftover=0`. The failure is `tsan-load` (3522 s): in the VM shard
 waited its 600 s for eight sharers and found seven Processes still live
 (`check/bundles/tsan-load.vm.txt`, lines 1721 to 1752). That test makes its
 VM through the tests' own `Runtime` (`VM(image:config:)` directly): no file
-this module changed is on its path. Its margin in 48 kept loaded sanitizer
-tables under `~/kajo-scratch/` read 191 to 442 s; this one 600.
+this module changed is on its path. Its margin in the 47 other kept loaded
+sanitizer tables under `~/kajo-scratch/` read 191 to 442 s; this one 600.
 Counted under a rule written first (`thin/rule.txt`, 18:41:41): see
 "The thin test, counted" below. The tier was not run again.
 
