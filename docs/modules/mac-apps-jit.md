@@ -306,9 +306,50 @@ The owner may reverse each.
 
 ## As built
 
-Built by a build agent from a3b83ef, 2026-12-12. This section is written
-as the work goes and finished after the tier; what is not met comes first
-in its final form.
+Built by a build agent from a3b83ef, 2026-12-12. The final code commit
+is 318d0b8 (2026-12-12 08:25:22 +0200); the commits after it change this
+doc only.
+
+### What is not met, said first
+
+- **The default is not the hot JIT.** Step 2's rule, written before the
+  rows, read no on four of nine clauses: the JIT's set-up holds the first
+  frame of `mode=dev` and of the Kajo app about 125 ms (603.9 against
+  478.9 ms, 575.7 against 439.0, the bound 20), the scripted session idle
+  missed 64.0 frames against 59.5 (the bound 2), and typing beside the
+  storm had a p99 median of 6.3 ms against 2.9 (the bound 2). So the Kajo
+  app and `mode=dev` run interpreted unless `jit=hot` is given
+  (`DevMode.hotByDefault = false`), and the owner is asked what to fix
+  first. Everything else of step 1 is built for `jit=` and for a default
+  that a later rule may turn on.
+- **The set-up was not moved after the first frame.** The prompt asks for
+  it when the set-up is over the rule's bound. The VM takes its compile
+  thread when it is made; giving a running VM one is a core change this
+  part did not make. With the default interpreted, no default launch
+  waits for it; a `jit=hot` launch does (about 130 ms, the launch trace's
+  `engine-chosen` to `runtime-made`).
+- **0a's failing run is not the brief's:** with the entry off the forked
+  loops still reached compiled code at a poll; the failing run is a fork
+  that runs no loop (`KAJO_JIT_SERVE_FORK=idle`, all six fail on the new
+  assertion while the old one reads true).
+- **0b's test is in the plain gates only**, against the rule's clause that
+  named the weekly run under the sanitizer: under the sanitizer beside
+  twelve loops one kernel test ran 300 s with no event.
+- **The interpreted matrix missed one frame where the last tier's did
+  not**: the `events` row (idle, 1000 events, run 3) missed 1 of 1200
+  (the last tier's three `events` rows missed none). Not repeated; cause
+  not established. Every other missing row is a `stw` ring row (4, 2 and
+  8 of 1200) or a `hog` row with the budget off (1193 each), as before;
+  no row fell back.
+- **Not shown:** where the lowering lands in a debug dylib (the Mac
+  shell's Debug build made none); the refusal of `jit=` beside a bound
+  native module in the built app (the plain shell has no module: shown by
+  the in-process test only); the iOS shell's binary check failing on a
+  binary that holds the compiler (no such binary was built).
+- Golden is a second caller of `AppEngine.prepare` (said under
+  "Deviations").
+- No Developer ID signature, no notarization, no device run under the JIT
+  (not this part's).
 
 ### Step 0
 
@@ -716,3 +757,167 @@ did not raise it), 0.9 s of its CPU in a scripted session; footprint
 after the session 671 MB against 571 (idle) and 970 against 890 (storm),
 the code 3.0 MB (idle) and 0.84 MB (storm); idle, the app wakes 0.5 times
 a second in both arms and uses 14 to 20 ms of CPU in 30 s.
+
+### The gates
+
+**Where the check of the shell's engine went.** Under a rule written
+before any timing (`~/kajo-scratch/mac-apps-jit/rule/tiers-rule.txt`,
+07:06, with its reading appended): `apps` took 137 s without the check
+and 139 s with it (`KAJO_APPS_ENGINE_CHECK=0` against the default, one
+after the other; the launch itself 2 s), `mac-shell-tests`'s command line
+41 s without and 42 s with; both got it. `new-check` builds no Mac shell
+(the check there would add the shell's build, 87 s, to 253 to 311 s,
+more than a quarter), so it did not; `apps` is in every tier `new-check`
+is in. The check launches the built shell as `mode=dev jit=hot quit=1`
+and fails unless its line says `session_engine=jit-hot` and
+`engine=jit-hot` with no `fallback=`: since step 2 kept the default
+interpreted, the launch names the hot JIT (when the default is the hot
+JIT, the launch names none, as the rule's text has it). `apps-check.sh`
+prints `engine jit=hot: session_engine=jit-hot engine=jit-hot s=<n>`;
+`gl_check_mactests` adds `jit=hot jit-hot` to its line. Its failing run:
+the fallbacks above (every one of them reads `fallback=` on that line);
+`check-tier-test.sh` checks `gl_check_mactests` on four fixtures (a
+missing `mode=dev` line and a line with `fallback=no-lowering` fail).
+
+`apps-check.sh` also reads the binaries for the compiler (above). The
+lowering's build adds to `just apps` only `scripts/lower-build.sh` on a
+built `.build/lower` (0 s); from a fresh checkout it builds the crate
+(87 s in the probe's copy, 107 s for `dist.sh`'s `cli` step with it).
+
+**Scripts changed, with their rows in `scripts/check-tier.sh`.**
+`apps-check.sh` and `dist.sh` (row `none`: run by `apps` and `new-check`,
+gates of every Swift and core tier), `gates-lib.sh` and
+`check-tier-test.sh` (row `none`, owe `check-tier-test`); no script was
+added. `scripts/check-tier-test.sh` has 257 checks (253 before).
+
+### Deviations
+
+- **0a's failing run.** The brief named the entry off (`KAJO_JIT_ENTRY=0`)
+  as the run in which the loop is interpreted on purpose; with the entry
+  off the forked loops still went into compiled code at a poll, so that
+  run showed the reverse (the new assertion held, the old one failed).
+  The failing run is a fork that runs no loop (`KAJO_JIT_SERVE_FORK=idle`).
+- **0b's place under the sanitizer.** The rule written first sent the
+  whole-kernel test to the weekly run under the sanitizer if it failed
+  under the sanitizer beside twelve loops; it failed there (300 s with no
+  event), and the weekly's sanitizer gate would read the same silence, so
+  it is skipped under the sanitizer at every size (`plainGatesOnly`, a row
+  of `sizedTests`), and the plain gates of every tier and of the weekly run
+  run it.
+- **Golden calls the set-up too.** `AppEngine.prepare` has two callers:
+  `ShellRuntime.init` and the shells' golden mode, which runs
+  `Headless.run` with no `ShellVM`. The brief asks for one place every
+  maker of options goes through; the one place is `prepare` (and
+  `JitSetups.make` has one caller, `KajoAppJit.compiler`), with golden its
+  second caller rather than a mode that refuses `jit=`.
+- **The default.** The brief's default (the hot JIT for the Kajo app and
+  `mode=dev`) was conditional on step 2's rule, which read no: the default
+  stays the interpreter and the gates' checks name `jit=hot`.
+- **A change outside the brief's list:** `scripts/apps-check.sh` reads the
+  lowering's entry names, not `kajo_lower` and `cranelift` as words, which
+  the app generator's templates in `KajoShellCore` hold as text (the iOS
+  shell read 3 the first way, on the start as well).
+- `TestSize.swift` gained a trait (`plainGatesOnly`) and its table test
+  reads it.
+
+### Found and not this module's
+
+- `TonelTest>>testTheReaderReadsWhatTheWriterWrote` fails in a serving
+  target over the project image (the kernel and the Sample package) in
+  `WholeKernelTestRunTests` (its one failure, 2 of 2 runs); the kernel
+  image alone passed all 271 through `kajo test --target`. Not read further.
+- In the scripted developer session under the JIT the app misses about 17
+  frames a second against 14 interpreted, with the main thread less busy;
+  the cause is not established.
+- `ENABLE_DEBUG_DYLIB=YES` on `xcodebuild`'s command line made no debug
+  dylib for the Mac shell's Debug build.
+
+### Open questions
+
+1. **What to fix first for the default** (the brief's question when the
+   rule reads no; the owner's "they should" stands). Recommended: the
+   first frame first, by making the set-up cheap rather than moving it:
+   for `hot` it reads the image a second time and every method's facts,
+   which only `product` uses (about 130 ms of the 188 before the tools'
+   window); then measure the scripted session's idle misses again, whose
+   cause is not established, before deciding the default again under the
+   same rule.
+2. **Should the Mac shell's project turn dead stripping on?** Its Release
+   build links with `DEAD_CODE_STRIPPING=NO` (the project's default); with
+   it on the executable is 8.75 MB against 11.8 and the lowering's entries
+   stay. Recommended: not in this part (a change of every Release build of
+   the app, measured by nobody here); a row for part B, which builds apps
+   the same way.
+3. **Golden's call of the set-up** (a second caller of `AppEngine.prepare`).
+   Recommended: keep it (the goldens under `jit=hot` are the matrix's
+   compiled rows); the alternative is a golden mode that refuses `jit=`.
+
+### What part B should know
+
+- The lookup in a debug dylib was not shown: the Mac shell's Debug build
+  wrote no `Kajo.debug.dylib` even with `ENABLE_DEBUG_DYLIB=YES` on the
+  command line, so whether `RTLD_MAIN_ONLY` misses a lowering linked into
+  a generated app's `Sample.debug.dylib` is still open. The shell's spec
+  keeps the debug dylib off.
+- A static Rust library in a prebuilt framework was not tried. In the
+  shell the static library is linked straight from `.build/lower` with
+  `-force_load` and `-u` for each entry, arm64 only; Xcode needs the
+  library declared as the build phase's output or the link runs first.
+- The entitlement in a project that is not hardened: the shell (not
+  hardened, signed `-`) maps its code region with no entitlement in Debug
+  and Release; a hardened copy without `allow-jit` is refused and runs
+  interpreted (`fallback=refused`), with it compiles.
+- Cargo from an Xcode build phase: run it with `MACOSX_DEPLOYMENT_TARGET`,
+  `SDKROOT` and `ARCHS` removed from the environment, or the crate is
+  rebuilt for the app and again for the gates.
+
+### The scenario matrix under `jit=hot` (step 2, reported)
+
+`EXTRA_ARGS=jit=hot scripts/shell-matrix.sh mac` on 318d0b8's shell
+(`gates/run1/matrix-mac-jit/`, 09:16 to 09:28) beside the interpreted
+matrix of the same build (`gates/run1/matrix-mac/`, 09:03 to 09:16),
+`shell-report.py --bar` over each: 159 rows each, 0 launches failed, 0
+checksums not ok, 0 fallbacks, 0 unjustified. Every row of the JIT's
+matrix says `engine=jit-hot` (no `fallback=`). Frames missed: the JIT's in
+the `stw` ring rows (4, 7, 3 of 1200) and the `hog` rows with the budget
+off (1193, 1193, 1192) only; no row misses frames where the interpreted
+one does not (the interpreted `events` row's 1 is above). Read beside it:
+under the JIT the allocation stalls were 1516 (longest 38.60 ms) against
+705 (22.08) and the sweep stops 484 (longest 0.95 ms) against 0, the main
+flips 715 against 714, the longest stop 12.12 ms against 12.13, Delays
+late at 10 ms 11 and 13 against 10 and 12. A faster mutator is a heavier
+load on the collector (a lesson of `AGENTS.md`); the stalls are the
+counted waits that replaced fallbacks, and none fell back.
+
+### Checks by hand on the final code commit
+
+`~/kajo-scratch/mac-apps-jit/scripts/by-hand.sh` into `gates/run1/`, each
+on 318d0b8 (08:25:22), one after another (`summary.txt`); each file's
+time:
+
+| check | rc | s | file's time | reading |
+|---|---|---|---|---|
+| `scripts/check-tier-test.sh` | 0 | 33 | 08:26 | 257 checks, ok |
+| the gate `jit-default`'s command line | 0 | 233 | 08:30 | both summaries `engine=jit-hot`, serving default ok |
+| `just apps` | 0 | 141 | 08:32 | 0 warnings both; `compiler ios: KajoAOT=0 KajoAppJit=0 lowering=0 lower_entries=0 KajoVM=7650`; `engine jit=hot: session_engine=jit-hot engine=jit-hot s=2` |
+| `just new-check` | 0 | 311 | 08:37 | `KajoAOT=0 lowering=0` in the five app rows; a generated Release app's launch line now ends `engine=module` (the round trip below) |
+| the Mac shell's tests mode (the gate's command line) | 0 | 38 | 08:38 | 271 passed; `gate check: mac shell tests mode ok, jit=hot jit-hot` |
+| `just arc-check` | 0 | 122 | 08:40 | 162 of 162 names; no retain or release; one jump table; loops at 56 mod 64 (`-enable-testing`) and 16 mod 64 (the product) |
+| `just seeded` | 0 | 232 | 08:44 | ok; 0 symbols of the scheduler in the default `kajo` |
+| the new and changed suites under the sanitizer beside twelve loops | 0 | 555 | 08:53 | 38 tests in 8 suites, 0 reports, 12 of 12 loops alive; no THIN or PAST margin, the largest 33.7 of 60 s (`protocol.process.frames.steps`, the preempt-every-poll stepping test) (`tsan/margins.md`) |
+| `scripts/app-roundtrip.sh mac` | 0 | 367 | 08:59 | 0 failures; Debug launches `engine=interpreter`, Release `engine=module` |
+| the disassembly diff (start against 318d0b8) | 0 | 184 | 09:02 | `functions compared=411 same=411 differ=0 unpaired=0`, `interpret` among them |
+| `scripts/shell-matrix.sh mac` interpreted with `--bar` | 0 | 819 | 09:16 | above |
+| the same with `EXTRA_ARGS=jit=hot` | 0 | 744 | 09:28 | above |
+| the start against itself (`ab-control/`) | 0 | 346 | 09:34 | both loops at 0x10003b200 (0 mod 64); 1 worker: cycles 0.997 to 1.002, instructions 1.000; 8 workers: cycles 0.980 to 1.020, time 0.943 to 1.046 |
+
+The sanitizer's suites: `JitProtocolTests`, `TargetWaitTests`,
+`WholeKernelTestRunTests` (skipped there, its row), `ShellEngineTests`,
+`DebuggerProtocolTests`, `DistributionTests`, `ClosedShellCallsTests`,
+`TestSizeTests`. The round trip's targets file (which holds the Sample's
+token) was removed from the scratch directory after the run.
+
+The check of the shell's engine failing: the gate's rows with the
+`mode=dev jit=hot quit=1` launch made under `KAJO_COMPILE_REFUSE=1` read
+`gate check: mac shell tests mode ok, jit=hot FAILED`, rc 1
+(`gates/run1/broken-check/`).
