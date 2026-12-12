@@ -177,3 +177,27 @@ The owner may reverse each.
 5. Saved images are not listed, pruned or limited in number or size by
    the host; a program that saves in a loop fills the folder as any
    program that writes files does.
+
+## Step 0, added 2026-12-12 after decision 109
+
+Three things the set-up's module left, each a commit of its own with its
+test first, before anything of the above.
+
+- **0a. A wait on a clock.**
+  `GenerationalTests.sharedYoungObjectsAreClaimedOnceByParallelScavengers(.offload)`
+  waits 600 s for eight Processes. In forty-nine kept loaded sanitizer
+  tables the wait read 127 to 442 s, and in the set-up module's tier it
+  ran out with seven Processes live and nothing in its line to tell late
+  from stuck. The wait fails on a quiet stretch of the VM's own progress
+  with a ceiling, prints its margin in both kinds, and its failure line
+  says where each live Process stood and what the collector was doing. A
+  forced slow run, by hand, shows the new wait bears it. The suite is
+  read for the same shape, and what is found is listed.
+- **0b. A comment that moved.** The doc comment of `ShellPause` in
+  `Sources/KajoVM/Shell/Shell.swift` sits above `ShellJitWindow`; it goes
+  back.
+- **0c. An engine named for a run that loaded nothing.** `kajo test` on
+  an image that does not load prints `engine=jit-hot` on its summary
+  (the JIT's second half never ran). A run that made no VM names no
+  engine as run; `TestEngineTests` gets the rows, and the refusal table
+  differs from the set-up module's in those rows only.
