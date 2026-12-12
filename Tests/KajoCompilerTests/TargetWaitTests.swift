@@ -99,7 +99,8 @@ import Testing
 /// quiet-bounded on the target's events (every test sends some), with a
 /// ceiling.
 @Suite(.serialized) struct WholeKernelTestRunTests {
-    @Test func testRunOfTheWholeKernelReplies() throws {
+    @Test(.plainGatesOnly("WholeKernelTestRunTests.testRunOfTheWholeKernelReplies"))
+    func testRunOfTheWholeKernelReplies() throws {
         let t = try RunningTarget()
         defer { t.close() }
         let s = try t.session()

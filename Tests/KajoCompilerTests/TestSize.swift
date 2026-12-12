@@ -36,6 +36,13 @@ extension Trait where Self == ConditionTrait {
         .disabled(if: compilerTestsUnderThreadSanitizer && testSize == .tier,
                   "check time: under the sanitizer in the weekly run only (\(id))")
     }
+
+    /// Skipped under the sanitizer at every size: the plain gates of every
+    /// tier and of the weekly run run it (the Mac apps under the hot JIT,
+    /// step 0b). `id` is a row of `sizedTests`.
+    static func plainGatesOnly(_ id: String) -> Self {
+        .disabled(if: compilerTestsUnderThreadSanitizer, "in the plain gates only (\(id))")
+    }
 }
 
 /// One row: what the test claims and what each size runs.
@@ -58,6 +65,10 @@ let sizedTests: [String: SizedTest] = [
         claim: "the types package builds without warnings and its 34 SUnit tests pass in the development image",
         tier: "the plain gate only (29 s); under the sanitizer and twelve loops 1132 to 1532 s, the end of the compiler tests' shard",
         full: "every gate, the sanitizer's included"),
+    "WholeKernelTestRunTests.testRunOfTheWholeKernelReplies": SizedTest(
+        claim: "test.run of the whole kernel through one request replies in a serving target (the Mac apps under the hot JIT, step 0b)",
+        tier: "the plain gates only (121 s alone in a debug build); under the sanitizer beside twelve loops one kernel test ran 300 s with no event and the quiet bound ended it 589 s in (~/kajo-scratch/mac-apps-jit/step0/0b/tsan-load.txt)",
+        full: "the plain gates only, as in a tier: the sanitizer adds nothing to a claim about the protocol's bookkeeping, and the kernel's own sanitizer runs cover its tests"),
 ]
 
 /// The ids this target's sources name through the switch, file by file.
@@ -66,7 +77,7 @@ func sizedIdsInSources(_ root: String) throws -> [String: [String]] {
     let files = FileManager.default.enumerator(atPath: root)?.compactMap { $0 as? String }.filter { $0.hasSuffix(".swift") } ?? []
     for f in files where !f.hasPrefix("Fixtures/") && f != "TestSize.swift" {
         let text = try String(contentsOfFile: root + "/" + f, encoding: .utf8)
-        for m in text.matches(of: /(?:sized|weeklyUnderSanitizer)\(\s*"([^"]+)"/) { out[String(m.1), default: []].append(f) }
+        for m in text.matches(of: /(?:sized|weeklyUnderSanitizer|plainGatesOnly)\(\s*"([^"]+)"/) { out[String(m.1), default: []].append(f) }
     }
     return out
 }
