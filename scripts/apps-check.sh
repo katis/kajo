@@ -61,5 +61,14 @@ if [[ ${KAJO_APPS_ENGINE_CHECK:-1} == 1 ]]; then
   print "engine jit=hot:$eng s=$(( SECONDS - t0 ))"
   [[ $line == *" session_engine=jit-hot "* && $line == *" engine=jit-hot "* && $line != *"fallback="* ]] \
     || { print "engine jit=hot: FAILED the Mac shell does not run the hot JIT"; fail=1; }
+  # The hot JIT's set-up, step 0a (docs/modules/jit-setup.md): the tests
+  # mode under jit=hot must pass every test and compile and enter code.
+  t0=$SECONDS
+  tline=$(gtimeout 600 $DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo mode=tests jit=hot outdir=$DD-hottests 2> $DD-hottests.err \
+    | grep -E '^mode=tests run=' | tail -1)
+  print "tests jit=hot:$(print -r -- $tline | grep -oE ' (total|failed|errored|engine|fallback|jit_lowered|jit_entered)=[^ ]+' | tr -d '\n') s=$(( SECONDS - t0 ))"
+  print -r -- $tline > $DD-hottests.line
+  ( source $root/scripts/gates-lib.sh > /dev/null 2>&1; gl_check_hottests $DD-hottests.line ) \
+    || { print "tests jit=hot: FAILED the Mac shell's tests did not compile and enter code under the hot JIT"; fail=1; }
 fi
 exit $fail

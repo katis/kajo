@@ -592,7 +592,12 @@ mt=$(mktemp -d ${TMPDIR:-/tmp}/kajo-mactests-XXXXXX)
 tl='at=1 mode=tests run=1 tag=- total=271 passed=271 failed=0 errored=0 answer=0 vm_error=0 ms=1 image=development engine=interpreter'
 dl='at=1 mode=dev run=1 tag=- opened=1 protocol=/x.sock session_engine=jit-hot image=development engine=jit-hot jit_lowered=0'
 fb='at=1 mode=dev run=1 tag=- opened=1 protocol=/x.sock session_engine=interpreter image=development engine=interpreter fallback=no-lowering'
-for c in "0 $tl\n$dl" "1 $tl" "1 $tl\n$fb" "1 ${tl/failed=0/failed=1}\n$dl"; do
+# The hot JIT's set-up, step 0a: the tests mode under jit=hot, compiled
+# (passes), compiling nothing, fallen back, and with a failed test (fail).
+hl='at=1 mode=tests run=2 tag=- total=271 passed=271 failed=0 errored=0 answer=0 vm_error=0 ms=1 image=development engine=jit-hot jit_lowered=507 jit_groups=507 jit_entered=4483617 jit_stopped=-'
+for c in "0 $tl\n$dl\n$hl" "1 $tl\n$dl" "1 $tl" "1 $tl\n$fb\n$hl" "1 ${tl/failed=0/failed=1}\n$dl\n$hl" \
+         "1 $tl\n$dl\n${hl/jit_lowered=507/jit_lowered=0}" "1 $tl\n$dl\n${hl/jit_entered=4483617/jit_entered=0}" \
+         "1 $tl\n$dl\n${hl/failed=0/failed=1}" "1 $tl\n$dl\n${hl/jit_stopped=-/jit_stopped=- fallback=refused}"; do
   print -- "${c#* }" > $mt/rows.txt
   ( source $root/scripts/gates-lib.sh > /dev/null 2>&1; gl_check_mactests $mt/rows.txt ); rc=$?
   n=$((n + 1)); [[ $rc == 0 && ${c%% *} == 0 || $rc != 0 && ${c%% *} == 1 ]] \

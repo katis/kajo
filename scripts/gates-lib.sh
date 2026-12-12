@@ -141,7 +141,9 @@ gl_spec() {
     jit-default)     spec_cmd="scripts/lower-build.sh && swift run kajo build-image -o $o/dev-default.img --with tools --with types && swift run kajo test --no-verify && swift run kajo test $o/dev-default.img --no-verify && scripts/serve-default.sh $o/dev-default.img"
                      spec_check=jitdefault ;;
     compiler-tests)  spec_cmd="swift test --filter KajoCompilerTests" ;;
-    mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=dev jit=hot quit=1; cat $o/mac-tests-rows.txt"
+    # The hot JIT's set-up, step 0a (docs/modules/jit-setup.md): and the
+    # tests mode under jit=hot, which must compile and enter code.
+    mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=dev jit=hot quit=1 && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests jit=hot; cat $o/mac-tests-rows.txt"
                      spec_check=mactests ;;
     ab)              spec_cmd="scripts/ab.sh ${GL_AB_BASE:-<merge base>} $o/ab"; spec_timeout=7200 ;;
     # Every step's status counts (the review fixes, part 2, item 11): the
@@ -252,8 +254,18 @@ gl_check_jitdefault() {
   [[ $n == 2 && $fb == 0 && $sv == 1 && $fs == 0 ]]
 }
 
+# The hot JIT's set-up, step 0a: the tests mode's line under jit=hot must
+# say engine=jit-hot with no fallback, every test passed, and methods
+# lowered and entered (a run that compiled nothing fails).
+gl_check_hottests() {
+  local hot=$(grep -E 'mode=tests ' $1 | grep -v FAILED | grep -E ' engine=jit-hot( |$)' | tail -1)
+  local lowered=$(print -r -- $hot | grep -oE ' jit_lowered=[0-9]+' | cut -d= -f2) entered=$(print -r -- $hot | grep -oE ' jit_entered=[0-9]+' | cut -d= -f2)
+  [[ -n $hot && $hot == *" failed=0 "* && $hot == *" errored=0 "* && $hot == *" vm_error=0 "* && $hot != *" total=0 "* \
+     && $hot != *"fallback="* && ${lowered:-0} -gt 0 && ${entered:-0} -gt 0 ]]
+}
+
 gl_check_mactests() {
-  local line=$(grep -E 'mode=tests ' $1 | grep -v FAILED | tail -1)
+  local line=$(grep -E 'mode=tests ' $1 | grep -v FAILED | grep -v ' engine=jit-' | tail -1)
   local ok=0
   [[ -n $line && $line == *" failed=0 "* && $line == *" errored=0 "* && $line == *" vm_error=0 "* && $line != *" total=0 "* ]] && ok=1
   # The Mac apps under the hot JIT: mode=dev (the Kajo app's DevMode) with
@@ -263,8 +275,10 @@ gl_check_mactests() {
   local dev=$(grep -E 'mode=dev ' $1 | grep -v FAILED | tail -1)
   local eok=0
   [[ $dev == *" session_engine=jit-hot "* && $dev == *" engine=jit-hot "* && $dev != *"fallback="* ]] && eok=1
-  print -r -- "gate check: mac shell tests mode $([[ $ok == 1 ]] && print ok || print FAILED), jit=hot $([[ $eok == 1 ]] && print jit-hot || print FAILED)" >> $1
-  [[ $ok == 1 && $eok == 1 ]]
+  local hok=0
+  gl_check_hottests $1 && hok=1
+  print -r -- "gate check: mac shell tests mode $([[ $ok == 1 ]] && print ok || print FAILED), jit=hot $([[ $eok == 1 ]] && print jit-hot || print FAILED), tests under jit=hot $([[ $hok == 1 ]] && print compiled || print FAILED)" >> $1
+  [[ $ok == 1 && $eok == 1 && $hok == 1 ]]
 }
 
 gl_kill_tree() {
