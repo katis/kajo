@@ -255,6 +255,21 @@ public struct ShellThread: Sendable {
 
 /// A stop of the world (a collection's pause): its kind, when it was
 /// requested (uptime ns) and how long it took.
+/// The hot JIT's set-up, step 2b (docs/modules/jit-setup.md): what
+/// `ShellVM.jitWindow` reads, cumulative since the VM started. `Main` fields
+/// are the main worker's (worker 0) alone; the others are summed over every
+/// worker. `entered` counts the interpreter's entries at a send and at a
+/// block's `value`; `declined` every entry it declined, by any reason.
+public struct ShellJitWindow: Sendable {
+    public var flushes: UInt64 = 0, flushesMain: UInt64 = 0
+    public var entered: UInt64 = 0, enteredMain: UInt64 = 0
+    public var declined: UInt64 = 0, declinedMain: UInt64 = 0
+    public var ticks: UInt64 = 0, ticksMain: UInt64 = 0
+    public var lowered: UInt64 = 0, groups: UInt64 = 0
+    /// The compile thread's CPU (the kernel's, by its port).
+    public var compileCpuNs: UInt64 = 0
+}
+
 public struct ShellPause: Sendable {
     public let kind: String
     public let atNs: UInt64
@@ -623,6 +638,45 @@ public final class ShellVM: @unchecked Sendable {
         return " jit_lowered=\(f("jitLowered")) jit_groups=\(f("nativeGroupsPublished")) jit_entered=\(f("jitEntered"))"
             + " jit_block_entered=\(f("jitBlockEntered")) jit_code_bytes=\(f("jitCodeBytes")) jit_cpu_ms=\(cpu)"
             + " jit_stopped=\(f("jitStopped")) jit_pri=\(pri)"
+    }
+
+    /// The hot JIT's set-up, step 2b (docs/modules/jit-setup.md): the compile
+    /// thread's and the workers' counters as they stand, for a host that
+    /// reads them at the two ends of a window and subtracts (nil without a
+    /// compile thread). Read in a host stop, as `engineReport` reads: the
+    /// workers are parked; the compile thread's own counters may be a
+    /// batch's in progress. Nothing here is on a hot path.
+    public func jitWindow() -> ShellJitWindow? {
+        checkOpen("jitWindow")
+        guard vm.config.nativeJit != nil else { return nil }
+        var w = ShellJitWindow()
+        vm.withWorldStopped {
+            let s = unsafe vm.state
+            func declined(_ c: NativeJitWorkerCounters) -> UInt64 {
+                c.declinedInNative &+ c.declinedStepping &+ c.declinedInterrupt &+ c.declinedHost &+ c.declinedNoResume &+ c.declinedOther
+            }
+            let t = unsafe nativeJitWorkerTotals(s)
+            w.flushes = t.flushes
+            w.entered = t.entered &+ t.blockEntered
+            w.declined = declined(t)
+            w.ticks = t.ticks
+            if let j = unsafe s.pointee.workers[0].pointee.jit {
+                let m = unsafe j.pointee.counters
+                w.flushesMain = m.flushes
+                w.enteredMain = m.entered &+ m.blockEntered
+                w.declinedMain = declined(m)
+                w.ticksMain = m.ticks
+            }
+            let fields = Headless.nativeRunReport(vm)
+            func n(_ k: String) -> UInt64 { UInt64(fields.first { $0.0 == k }?.1 ?? "") ?? 0 }
+            w.lowered = n("jitLowered")
+            w.groups = n("nativeGroupsPublished")
+        }
+        if let b = unsafe vm.state.pointee.native, let ps = unsafe b.pointee.publisher, let t = unsafe ps.pointee.thread,
+           let s = unsafe ThreadTelemetry.sample(port: t.port) {
+            w.compileCpuNs = s.cpuNs
+        }
+        return w
     }
 
     /// The development answers (docs/modules/development-answers.md): an

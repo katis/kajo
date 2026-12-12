@@ -62,6 +62,30 @@ import KajoAppJit
         rt.vm.release(p)
     }
 
+    /// Step 2b: the window's counters. Interpreted there are none; under
+    /// the hot JIT they read and only grow.
+    @Test @MainActor func theJitWindowIsReadUnderTheJitAndIsNilInterpreted() throws {
+        var o = Headless.Options()
+        o.workers = 2
+        o.heapMiB = 512
+        let plain = try ShellRuntime(imagePath: shellEngineImageFile, options: o, platform: Self.platform, events: { _ in })
+        #expect(plain.vm.jitWindow() == nil)
+        plain.vm.close()
+        let (rt, _) = try runtime("hot")
+        defer { rt.vm.close() }
+        rt.start()
+        let a = try #require(rt.vm.jitWindow())
+        for _ in 0..<3 {
+            let p = try #require(rt.vm.spawn("classCount", receiver: "Smalltalk"))
+            rt.vm.waitUntilTerminated(p)
+            rt.vm.release(p)
+        }
+        let b = try #require(rt.vm.jitWindow())
+        print("jit-setup window a=\(a) b=\(b)")
+        #expect(b.ticks >= a.ticks && b.entered >= a.entered && b.lowered >= a.lowered && b.compileCpuNs >= a.compileCpuNs)
+        #expect(b.ticksMain <= b.ticks && b.flushesMain <= b.flushes)
+    }
+
     /// `kajo test`'s way: the set-up, then `Headless.test` over the same
     /// bytes. One load, no walk, and the tests ran under the compile thread.
     @Test func aTestRunUnderTheJitLoadsItsImageOnce() throws {

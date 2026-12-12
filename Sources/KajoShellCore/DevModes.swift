@@ -196,6 +196,13 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
     /// turns over the session (its busy fraction) and the process's usage.
     var turnNsTotal: UInt64 = 0
     var usage0 = ProcessUsage()
+    /// The hot JIT's set-up, step 2b (docs/modules/jit-setup.md): what tells
+    /// a stop from a flush from a compile in the session. The compile
+    /// thread's and the workers' counters at the window's start (nil
+    /// interpreted), and each turn's end and length (for each named step's
+    /// own longest turn), read at the window's ends only.
+    var jit0: ShellJitWindow?
+    var turnEnds: [(endNs: UInt64, ns: UInt64)] = []
     var viewNs: [String: (n: Int, total: UInt64, max: UInt64)] = [:]
 
     // typing
@@ -256,7 +263,10 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         }
         runtime.onTurn = { [unowned self] t, _ in
             self.turns += 1
-            if !self.finished && self.startTs > 0 { self.turnNsTotal &+= t.ns }
+            if !self.finished && self.startTs > 0 {
+                self.turnNsTotal &+= t.ns
+                self.turnEnds.append((ShellVM.now(), t.ns))
+            }
             if t.preempted { self.preempted += 1 }
             if t.ns > self.maxTurnNs { self.maxTurnNs = t.ns; self.maxTurn = t }
             if t.ns > 8_333_333 { self.longTurns += 1 }
@@ -276,6 +286,7 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             runtime.vm.release(l)
         }
         runtime.ticking = true
+        jit0 = runtime.vm.jitWindow()
         usage0 = ProcessUsage.now()
         startTs = Double(ShellVM.now()) / 1e9
         platform.startDisplayLink { [unowned self] ts, _ in
@@ -374,7 +385,7 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         typingStart = Double(ShellVM.now()) / 1e9
         let keys = Array("abc ")
         let t = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
-        t.schedule(deadline: .now() + 0.5, repeating: .nanoseconds(1_000_000_000 / rate), leeway: .nanoseconds(0))
+        t.schedule(deadline: .now() + 0.5, repeating: .nanoseconds(typingIntervalNs), leeway: .nanoseconds(0))
         t.setEventHandler { [unowned self] in
             MainActor.assumeIsolated {
                 if self.typed >= self.typing {
@@ -393,10 +404,20 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         typeTimer = t
     }
 
+    /// The typing timer's interval: `1e9 / rate` ns (50 ms at the default
+    /// rate=20), or `typing-interval-us=<n>` (the hot JIT's set-up, step 2a:
+    /// an interval that is no multiple of a frame, so that successive keys
+    /// fall at phases that walk through the frame; the default stays).
+    var typingIntervalNs: Int {
+        options["typing-interval-us"].flatMap { Int($0) }.map { max(1000, $0) * 1000 } ?? 1_000_000_000 / rate
+    }
+
     func end(_ json: String?, _ failure: String?) {
         if finished { return }
         finished = true
         let endTs = Double(ShellVM.now()) / 1e9
+        let stops = runtime.vm.pauses
+        let jit1 = runtime.vm.jitWindow()
         platform.stopDisplayLink()
         typeTimer?.cancel()
         let nominal = Double(platform.maximumFramesPerSecond)
@@ -420,6 +441,27 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             }
             line += " typed=\(typed) type_n=\(typingLatencies.count) type_p50_ms=\(f3(percentile(typingLatencies, 0.5))) type_p99_ms=\(f3(percentile(typingLatencies, 0.99))) type_max_ms=\(f3(typingLatencies.max() ?? 0))"
             line += " colour_p50_ms=\(f3(percentile(colourLatencies, 0.5))) colour_p99_ms=\(f3(percentile(colourLatencies, 0.99)))"
+            line += " type_interval_us=\(typingIntervalNs / 1000)"
+        }
+        // The hot JIT's set-up, step 2b: the stops inside the window by
+        // kind (count and longest), and under a compile thread what it and
+        // the workers did inside the window.
+        let (w0, w1) = (UInt64(startTs * 1e9), UInt64(endTs * 1e9))
+        var byKind: [String: (n: Int, max: UInt64)] = [:]
+        for p in stops where p.atNs >= w0 && p.atNs <= w1 {
+            var k = byKind[p.kind] ?? (0, 0)
+            k.n += 1
+            k.max = max(k.max, p.pauseNs)
+            byKind[p.kind] = k
+        }
+        line += " stops_window=" + (byKind.isEmpty ? "-" : byKind.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.n):\(f2(Double($0.value.max) / 1e6))" }.joined(separator: ","))
+        if let a = jit0, let b = jit1 {
+            func d(_ x: UInt64, _ y: UInt64) -> UInt64 { y >= x ? y - x : 0 }
+            line += " jitw_flushes_main=\(d(a.flushesMain, b.flushesMain)) jitw_flushes=\(d(a.flushes, b.flushes))"
+            line += " jitw_entered_main=\(d(a.enteredMain, b.enteredMain)) jitw_entered=\(d(a.entered, b.entered))"
+            line += " jitw_declined_main=\(d(a.declinedMain, b.declinedMain)) jitw_declined=\(d(a.declined, b.declined))"
+            line += " jitw_ticks_main=\(d(a.ticksMain, b.ticksMain)) jitw_lowered=\(d(a.lowered, b.lowered)) jitw_groups=\(d(a.groups, b.groups))"
+            line += " jitw_cpu_ms=\(f1(Double(d(a.compileCpuNs, b.compileCpuNs)) / 1e6))"
         }
         // The slowest view ops (AppKit's time inside the hop): op:count:total_ms:max_ms.
         let slow = viewNs.sorted { $0.value.max > $1.value.max }.prefix(8)
@@ -437,14 +479,20 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             // (`Smalltalk microsecondClock`, the uptime clock the display
             // link's timestamps count too).
             if let d = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let steps = d["steps"] as? [[Any]] {
-                var parts: [String] = []
+                var parts: [String] = [], turnParts: [String] = []
                 for st in steps where st.count >= 3 {
                     guard let name = st[0] as? String, let us = (st[1] as? NSNumber)?.doubleValue, let at = (st[2] as? NSNumber)?.doubleValue else { continue }
                     let a = at / 1e6, b = a + us / 1e6
                     let w = FrameAccount(timestamps: frameTimes.filter { $0 >= a && $0 <= b }, start: a, end: b, nominalHz: nominal)
                     parts.append("\(name):\(f1(us / 1000)):\(w.missed)")
+                    // Step 2b: the step's own longest main turn (a turn
+                    // that ended inside the step).
+                    let (ta, tb) = (UInt64(a * 1e9), UInt64(b * 1e9))
+                    let longest = turnEnds.filter { $0.endNs >= ta && $0.endNs <= tb }.map(\.ns).max() ?? 0
+                    turnParts.append("\(name):\(f2(Double(longest) / 1e6))")
                 }
                 line += " steps_ms_missed=" + parts.joined(separator: ",")
+                line += " steps_max_turn_ms=" + turnParts.joined(separator: ",")
             }
             line += " session=" + json.replacingOccurrences(of: " ", with: "_")
         }
