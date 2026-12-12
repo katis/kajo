@@ -25,6 +25,11 @@ public protocol ImageSaver: AnyObject, Sendable {
     func save(name: String, bytes: [UInt8]) -> ImageSaveAnswer
 }
 
+/// The confined write's broken variants (tests only): the names joined to
+/// the folder's path instead of opened through its descriptor, and the
+/// image written in place under its name instead of renamed over it.
+enum ImageFolderBroken: Sendable { case none, pathNotDescriptor, inPlace }
+
 /// A host's folder for the images a program names.
 public final class ImageFolder: ImageSaver, Sendable {
     public let folder: String
@@ -32,6 +37,7 @@ public final class ImageFolder: ImageSaver, Sendable {
     /// written and synced, before the rename (a link planted there, the
     /// folder moved away).
     let beforeRename: (@Sendable (String) -> Void)?
+    let broken: ImageFolderBroken
 
     /// The mode of a saved image: the user's alone (an image holds the
     /// program's state).
@@ -55,12 +61,13 @@ public final class ImageFolder: ImageSaver, Sendable {
     /// nil when `path` is refused (`refusal(of:)` says why).
     public convenience init?(_ path: String) { self.init(path, beforeRename: nil) }
 
-    init?(_ path: String, beforeRename: (@Sendable (String) -> Void)?) {
+    init?(_ path: String, beforeRename: (@Sendable (String) -> Void)?, broken: ImageFolderBroken = .none) {
         guard ImageFolder.refusal(of: path) == nil else { return nil }
         var p = path
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
         folder = p
         self.beforeRename = beforeRename
+        self.broken = broken
     }
 
     public func save(name: String, bytes: [UInt8]) -> ImageSaveAnswer {
@@ -73,9 +80,11 @@ public final class ImageFolder: ImageSaver, Sendable {
         // The temporary name starts with `.`, which no saved name can.
         for _ in 0..<8 {
             let hex = String(PlatformFiles.randomWord(), radix: 16)
-            let tmp = ".kajo-save-" + String(repeating: "0", count: 16 - hex.count) + hex
+            let tmp = broken == .inPlace ? name : ".kajo-save-" + String(repeating: "0", count: 16 - hex.count) + hex
             let fd: Int32
-            switch PlatformFiles.createExclusive(tmp, in: dir, mode: ImageFolder.mode) {
+            let made = broken == .pathNotDescriptor ? PlatformFiles.createExclusive(folder + "/" + tmp)
+                : PlatformFiles.createExclusive(tmp, in: dir, mode: ImageFolder.mode)
+            switch made {
             case .opened(let d): fd = d
             case .exists: continue
             case .failed: return .refused("the host's save folder \(folder) took no file")
@@ -91,10 +100,14 @@ public final class ImageFolder: ImageSaver, Sendable {
             PlatformFiles.close(fd)
             if ok {
                 beforeRename?(tmp)
-                ok = PlatformFiles.rename(tmp, name, in: dir)
+                switch broken {
+                case .none: ok = PlatformFiles.rename(tmp, name, in: dir)
+                case .pathNotDescriptor: ok = PlatformFiles.rename(folder + "/" + tmp, folder + "/" + name)
+                case .inPlace: break
+                }
             }
             if !ok {
-                PlatformFiles.remove(tmp, in: dir)
+                if broken == .none { PlatformFiles.remove(tmp, in: dir) }
                 return .refused("the image could not be written into the host's save folder \(folder)")
             }
             return .written

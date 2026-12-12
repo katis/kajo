@@ -286,6 +286,37 @@ final class RecordingSaver: ImageSaver, @unchecked Sendable {
         #expect(!treeOf(d).contains { $0.contains(".kajo-save-") }, "\(treeOf(d))")
     }
 
+    /// The broken variants show what each guard holds: with the names
+    /// joined to the folder's path the swapped folder's image is not in the
+    /// moved folder (the rename goes through the link and fails); written in
+    /// place under its name, a link at the name refuses the save.
+    @Test(arguments: [ImageFolderBroken.pathNotDescriptor, .inPlace])
+    func theLinkTestsFailOnTheirBrokenVariants(_ broken: ImageFolderBroken) throws {
+        let d = saveTestDirectory("broken")
+        defer { try? FileManager.default.removeItem(atPath: d) }
+        let outside = outsideFile(d)
+        try FileManager.default.createDirectory(atPath: d + "/elsewhere", withIntermediateDirectories: true)
+        switch broken {
+        case .pathNotDescriptor:
+            guard let swapped = ImageFolder(d + "/swap", beforeRename: { _ in
+                try? FileManager.default.moveItem(atPath: d + "/swap", toPath: d + "/moved")
+                try? FileManager.default.createSymbolicLink(atPath: d + "/swap", withDestinationPath: d + "/elsewhere")
+            }, broken: broken) else { Issue.record("no folder"); return }
+            let answer = swapped.save(name: "b.img", bytes: [9])
+            print("save-broken pathNotDescriptor answer=\(answer) moved=\(treeOf(d + "/moved")) elsewhere=\(treeOf(d + "/elsewhere"))")
+            #expect(FileManager.default.contents(atPath: d + "/moved/b.img") == nil)
+        case .inPlace:
+            try FileManager.default.createDirectory(atPath: d + "/saves", withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: d + "/saves/a.img", withDestinationPath: outside)
+            guard let f = ImageFolder(d + "/saves", beforeRename: nil, broken: broken) else { Issue.record("no folder"); return }
+            let answer = f.save(name: "a.img", bytes: [1, 2, 3])
+            print("save-broken inPlace answer=\(answer)")
+            #expect(answer != .written)
+        case .none:
+            break
+        }
+    }
+
     /// The host's folder itself: an absolute path; a name checked again.
     @Test func aFolderIsAnAbsolutePathAndANameIsCheckedAgain() throws {
         #expect(ImageFolder("relative/saves") == nil)

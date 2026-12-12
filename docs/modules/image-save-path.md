@@ -297,3 +297,78 @@ head (`refusals-head.txt`), differs in two lines, the summaries of
 `default-bad-image` and `explicit-bad-image`:
 `kajo test: engine=jit-hot` became
 `kajo test: engine=none jit=hot jitState=never-ran`.
+
+### The name rule (item 1)
+
+One function: `ImageSaveName.refusal(_:)` in
+`Sources/KajoVM/Processes/SaveName.swift` (core), over bytes or a Swift
+String. Its callers: primitive 142 (`savePrimitive`, before anything is
+saved), `ImageFolder.save(name:bytes:)` (the name checked again where it
+is used) and `ImageFolders.folder` (a generated Mac app's bundle
+identifier as one component). Primitive 142 answers the reason as a String;
+`Smalltalk snapshot:` signals `the image was not saved: <reason>`. The
+table (`SavePathTests.everyNameTheRuleRefusesIsAValueAndNothingIsWritten`,
+a watched temporary tree, `snapshots` unchanged and `savesRefused` up by
+one in every row):
+
+| row | reason | the start (`table-start/start.txt`, by `scripts/table-on.sh`) |
+|---|---|---|
+| absolute path | the name holds a /: an image gives a file name, never a folder | wrote the file |
+| relative path with `/` | the same | wrote the file under the process's directory |
+| `..`, `.` | the name is . or .. | primitive failed |
+| `.hidden.img` | the name starts with . | wrote it in the process's directory |
+| empty | the name is empty | primitive failed |
+| 256 bytes | the name is longer than 255 bytes | primitive failed |
+| a NUL | the name holds a NUL | (not a kasm literal) |
+| invalid UTF-8 | the name is not valid UTF-8 | (not a kasm literal) |
+| 42, an Array | the name is not a String or a Symbol | primitive failed |
+
+The same rows through the head's `kajo` (`table-start/head.txt`) answer a
+String and leave one file, the good name's, under the run's own
+`Library/Application Support/kajo-cli/Images`. A host with no folder
+answers `this host gives no place to save`. `ExtremeIntegerTests` calls
+primitive 142 with minVal, maxVal, -1, 0 and 1: refused as values.
+
+### Who writes (item 2): the hook
+
+A hook, not a confined write inside the primitive. `SavedImages`, the
+reference `VMState` already holds, carries the host's saver
+(`ImageSaver`, a protocol in `Sources/KajoVM/Shell/ImageFolder.swift`)
+beside the kept images; the primitive calls `saver.save(name:bytes:)` in
+a module 7 blocking region, as it called Foundation's write before, and
+answers what it answered. No settings struct grew (`VMConfig` and
+`VMState` are unchanged; the setting is `Headless.Options.saves`, applied
+by `VM.setImageHost` after the VM is made), the write lives outside the
+core, and `Processes/SavedProcesses.swift` no longer imports Foundation
+(its row left `PlatformRuleTests.foundationFiles`). A confined write in
+the primitive would have needed a directory in `VMConfig` (as
+`--sources` has) and the write's code in a core file.
+
+`ImageFolder` writes into its folder and nowhere else: the folder (and
+each missing parent) made on the first save with `mkdirat` on a parent
+opened without following a link, refused when its last component is a
+link, then held by a descriptor (`PlatformFiles.openDirectory`, `O_NOFOLLOW
+| O_DIRECTORY`); a temporary name `.kajo-save-<16 hex>` (a leading dot no
+saved name can have) created in it with `openat(O_CREAT | O_EXCL |
+O_NOFOLLOW)`, mode 0600, written, `fsync`ed and renamed over the name with
+`renameat`, all relative to the descriptor. The platform module gained
+`openDirectory`, `createExclusive(_:in:mode:)`, `rename(_:_:in:)`,
+`remove(_:in:)` and `sync` on Darwin and Linux, and `PlatformRuleTests`
+lists `openat`, `renameat`, `unlinkat` and `fsync` as platform-only names.
+
+The link tests (`ImageFolderTests`): a link at the name to a file outside
+is replaced and the outside file untouched; a folder whose last component
+is a link is refused and nothing lands where it points; a link planted at
+the name between the write and the rename is replaced; the folder moved
+away and a link to another folder put in its place between the write and
+the rename leaves the image in the moved folder (the descriptor's) and
+nothing in the other.
+Their broken variants (`ImageFolderBroken`, an argument of the internal
+initializer, in the suite as `theLinkTestsFailOnTheirBrokenVariants`):
+with the names joined to the folder's path (`pathNotDescriptor`) the
+swapped folder's save is refused (the rename goes through the link) and
+the moved folder keeps only the temporary file; written in place under its
+name (`inPlace`) a link at the name refuses the save (`gave no temporary
+name`). The folder-link refusal has two guards, the `lstat` check and
+`O_NOFOLLOW` on the descriptor; no variant breaks both, because the
+platform module has no call that follows a link.
