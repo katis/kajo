@@ -15,12 +15,12 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
                 [--stress everyblock,everycycle] [--reloc-threshold 0.5]
                 [--reloc-cap 0.5] [--sample-ms N] [--young stw|offload]
                 [--stress everyhalf,everypoll,barrieron] [--main-ms N|-1 --main-alloc N --main-work N]
-                [--snapshot-at N --snapshot-to out.img] [--sources dir] [--delay-timer now|strict|percent]
+                [--snapshot-at N --snapshot-to out.img] [--saves dir] [--sources dir] [--delay-timer now|strict|percent]
        kajo run <image.img> [the options above]
        kajo run <image.img> --protocol <socket>|tcp[:port] [--name <Bonjour name>] [the options above]
        kajo build-image [-o kernel.img] [--no-init] [--release] [--with <dir>]... [<dir or file.st>...]   (default: kernel/)
        kajo seal <in.img> <out.img>
-       kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent] [--jit off]
+       kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--saves dir] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent] [--jit off]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
@@ -41,6 +41,16 @@ the checksum is the sum of what those that ended answered. --sources dir
 opens a directory to Smalltalk's file primitives (Smalltalk writeTonel:,
 readTonelFile:): they read and write under it and nowhere else; without
 it they fail.
+
+saves (run, test, run --protocol): a program saves its image with
+Smalltalk snapshot: 'name', where name is a file name and never a path
+(1 to 255 bytes of UTF-8, no / or NUL, not starting with .). The image
+is written into the save folder and nowhere else: --saves dir, else the
+user's data folder, ~/Library/Application Support/kajo-cli/Images on the
+Mac, $XDG_DATA_HOME/kajo/images or ~/.local/share/kajo/images on Linux.
+The folder is made on the first save. Anything else is refused with its
+reason as an Error; Smalltalk saveDirectory answers the folder.
+Smalltalk snapshot: nil hands the image to kajo (--snapshot-to).
 
 build-image: compiles Tonel class files (a directory's *.st) with the
 bootstrap compiler into a verified image. --with <dir> (repeatable) adds a
@@ -172,6 +182,7 @@ case "run":
     var jit = JitRequest()
     var paths: [String] = []
     var protocolSocket: String? = nil
+    var savesArgument: String? = nil
     var serviceName: String? = nil
     var i = 0
     func value() -> String {
@@ -224,6 +235,7 @@ case "run":
         case "--snapshot-at": options.snapshotAt = Int(value()) ?? 0
         case "--snapshot-to": options.snapshotTo = value()
         case "--sources": options.sourcesDirectory = value()
+        case "--saves": savesArgument = value()
         case "--protocol": protocolSocket = value()
         case "--name": serviceName = value()
         case "--native":
@@ -243,6 +255,7 @@ case "run":
     }
     if paths.isEmpty { fail(usage) }
     refuseJitOff(jit, compile: compile, options: options)
+    options.saves = commandLineSaves(savesArgument)
     if let socket = protocolSocket {
         // Serving under the JIT, step 0d (docs/modules/jit-serving.md): a
         // serving target takes no poll trigger (it reached nothing before

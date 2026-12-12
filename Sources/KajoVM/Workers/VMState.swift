@@ -452,6 +452,11 @@ enum Counter: Int, CaseIterable {
     /// last (each flushes the worker's caches, but in the broken variant
     /// `jitNoFlushAfterPublication`).
     case nativeJitPublicationsSeen
+    /// Where an image may be saved (docs/modules/image-save-path.md): named
+    /// saves the host wrote, saves refused with a reason (the name rule, no
+    /// folder, the host's write), and `snapshot: nil` images dropped by a
+    /// host that takes none. `snapshots` counts saves made.
+    case savesWritten, savesRefused, savesDropped
 }
 
 /// A snapshot of the counters.

@@ -63,7 +63,7 @@ them first, so the image and the running system agree), and outstanding
 
 ## The save
 
-`Smalltalk snapshot: aPathOrNil` (kernel) sends primitive 142
+`Smalltalk snapshot: aNameOrNil` (kernel) sends primitive 142
 (`savePrimitive`); `VMConfig.snapshotAtPoll` (tests, `kajo run
 --snapshot-at`) makes the n-th slow poll save the same way. Both call
 `saveImageWithProcesses(vm, w, form)`:
@@ -116,10 +116,27 @@ Frame pins: module 1's snapshot strips frame pins in the bytes it writes
 (unchanged) and its loader refuses them; the running system keeps its own.
 At the save's stop no worker runs a Process, so no frame holds an address.
 
-The image goes to the file the String names (written after the stop, in
-a module 7 blocking region), or for nil to the VM's host
-(`VM.takeSavedImages`, the last eight). The primitive fails when the file
-cannot be written; the save happened all the same.
+Since where an image may be saved (2026-12-12,
+`docs/modules/image-save-path.md`), the argument is nil or a file name,
+never a path: one component of valid UTF-8, 1 to 255 bytes, no `/` and no
+NUL, not `.` or `..`, not starting with `.` (`ImageSaveName`, the one
+rule). Anything else, and a name on a host that gives no save folder, is
+refused before anything is saved: the primitive answers the reason as a
+String and the kernel signals an Error that says it. A name goes, after
+the stop and in a module 7 blocking region, to the host's saver
+(`ImageSaver`, set with `Headless.Options.saves`), which writes it into
+its folder and nowhere else (`ImageFolder`: the folder made on the first
+save, held by a descriptor opened without following a link, a temporary
+file created exclusively without following a link, synced and renamed
+over the name); a write the host refused answers its reason too, after
+the save. nil hands the bytes to the VM's host (`VM.takeSavedImages`, the
+last eight for `kajo run` and `kajo test`; a `ShellVM` keeps none unless
+`Headless.Options.keepSavedImages` asks, and `ShellVM.snapshot(to:)`, the
+host's own save, takes its image as bytes and writes the host's path
+itself). With no argument the primitive answers the host's folder
+(`Smalltalk saveDirectory`). `snapshots` counts saves made; `savesWritten`,
+`savesRefused` and `savesDropped` count named saves written, saves refused
+with a reason, and nil saves no host kept.
 
 ## The load and the resume
 

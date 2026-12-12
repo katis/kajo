@@ -44,11 +44,12 @@ private var jitServeOn: Bool { jitEnv["KAJO_JIT_SERVE_ENGINE"] != "off" }
 /// A target under `--jit hot` with the tests' thresholds (and the by-hand
 /// stress flag or broken variant), or interpreted under
 /// KAJO_JIT_SERVE_ENGINE=off.
-func jitServeTarget(settings: [String: String] = [:]) throws -> RunningTarget {
+func jitServeTarget(settings: [String: String] = [:], saves: String? = nil) throws -> RunningTarget {
     var s = jitServeSettings.merging(settings) { _, b in b }
     if let entry = jitEnv["KAJO_JIT_SERVE_ENTRY"] { s["KAJO_JIT_ENTRY"] = entry }
     return try RunningTarget(jit: jitServeOn ? "hot" : nil, jitEnvironment: s) { o in
         if let stress = jitEnv["KAJO_JIT_SERVE_STRESS"] { o.vmStress = stress }
+        if let saves { o.saves = ImageFolder(saves) }
         switch jitEnv["KAJO_JIT_SERVE_BROKEN"] {
         case "jitEntryIgnoresStepping": o.nativeSwitches.jitEntryIgnoresStepping = true
         case "jitNoFlushAfterPublication": o.nativeSwitches.jitNoFlushAfterPublication = true
@@ -542,13 +543,18 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         #expect(after.groupsPublished > before.groupsPublished && after.jit.entered > before.jit.entered, "\(t.lookLine(after))")
     }
 
-    /// `Smalltalk snapshot: <path>` through `evaluate` while the compile
+    /// `Smalltalk snapshot: 'saved.img'` through `evaluate` while the compile
     /// thread works (held 20 ms in each batch, and asked for a method at every
     /// round of a forked Process): the save completes, groups are
     /// published after it, and the saved image resumes interpreted with
     /// its Process going on.
     @Test func aSaveWhileTheCompileThreadWorksLoadsAndResumesInterpreted() throws {
-        let t = try jitServeTarget(settings: ["KAJO_JIT_HOLD_US": "20000", "KAJO_JIT_BATCH": "1"])
+        // Where an image may be saved: the image gives a name, the target's
+        // folder (a directory of this test) takes it.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kajo-jit-save-\(getpid())").path
+        try? FileManager.default.removeItem(atPath: dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let t = try jitServeTarget(settings: ["KAJO_JIT_HOLD_US": "20000", "KAJO_JIT_BATCH": "1"], saves: dir)
         defer { t.close() }
         let s = try t.session()
         defer { s.close() }
@@ -561,12 +567,8 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         ])
         _ = try s.fork("SJSave new spin")
         let l0 = try t.waitEngine("a first group published") { $0.groupsPublished > 0 && $0.bound.contains { $0.hasPrefix("SJSave>>m") } }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kajo-jit-save-\(getpid())").path
-        try? FileManager.default.removeItem(atPath: dir)
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(atPath: dir) }
         let path = dir + "/saved.img"
-        let saved = try s.request("evaluate", [("source", .string("Smalltalk snapshot: '\(path)'"))], timeout: compilerTestsUnderThreadSanitizer ? 1800 : 300)
+        let saved = try s.request("evaluate", [("source", .string("Smalltalk snapshot: 'saved.img'"))], timeout: compilerTestsUnderThreadSanitizer ? 1800 : 300)
         let l1 = t.look
         print("jit-serve save answered=\(saved["value"] ?? .null) before=\(t.lookLine(l0)) at=\(t.lookLine(l1))")
         #expect(saved["value"] == .string("false"), "the saver's answer: \(saved)")

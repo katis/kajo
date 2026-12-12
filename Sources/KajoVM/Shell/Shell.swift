@@ -415,6 +415,9 @@ public final class ShellVM: @unchecked Sendable {
         }
         bridge = ShellBridge(callbacks, stopsForDebugger: options.stopsForDebugger)
         vm = VM(image: image, config: vc2)
+        // Where an image may be saved: the host's folder, and no
+        // `snapshot: nil` image kept unless the host takes them.
+        vm.setImageHost(saver: options.saves, keep: options.keepSavedImages ?? 0)
         bridge.ref = vm.ref
         let ctx = unsafe Unmanaged.passUnretained(bridge).toOpaque()
         var hooks = unsafe vm.hooks
@@ -863,17 +866,37 @@ public final class ShellVM: @unchecked Sendable {
 
     // MARK: snapshot
 
-    /// The shell's save command: `Smalltalk snapshot: path` in a new
-    /// Process on a background worker, waited for. True when the image was
-    /// written. The saved image resumes every Process, the saver answering
-    /// true there. Call it off the main thread when main-affine Processes
-    /// must run for the save to finish.
+    /// The shell's save command, the host's own save: `Smalltalk snapshot:
+    /// nil` in a new Process on a background worker, waited for, and the
+    /// bytes it handed the host written to `path` by host code (the host's
+    /// path is the host's business; no path passes through the image).
+    /// True when the image was written. The saved image resumes every
+    /// Process, the saver answering true there. Call it off the main thread
+    /// when main-affine Processes must run for the save to finish. A
+    /// `snapshot: nil` of another Process made while this one waits can be
+    /// the image this one takes.
     public func snapshot(to path: String) -> Bool {
         checkOpen("snapshot")
-        guard let p = spawn("snapshot:", arguments: [.string(path)]) else { return false }
+        vm.claimSavedImage()
+        guard let p = spawn("snapshot:", arguments: [.nil]) else { return false }
         defer { release(p) }
         waitUntilTerminated(p)
-        return failure(of: p) == nil && result(of: p) == .bool(false) && FileManager.default.fileExists(atPath: path)
+        guard failure(of: p) == nil, result(of: p) == .bool(false), let bytes = vm.takeSavedImages().last else { return false }
+        return (try? Data(bytes).write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+    }
+
+    /// The images `snapshot: nil` handed this host and it has not taken,
+    /// oldest first (none unless `Headless.Options.keepSavedImages` asked
+    /// the VM to keep some).
+    public func takeSavedImages() -> [[UInt8]] {
+        checkOpen("takeSavedImages")
+        return vm.takeSavedImages()
+    }
+
+    /// The host's save folder as the image reads it, or nil.
+    public var saveDirectory: String? {
+        checkOpen("saveDirectory")
+        return vm.imageSaver?.folder
     }
 
     // MARK: telemetry

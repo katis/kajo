@@ -10,6 +10,7 @@ func runTests(_ args: [String]) -> Never {
     var arguments: [String] = []
     var junit: String? = nil
     var listing = false
+    var savesArgument: String? = nil
     var options = Headless.Options()
     var compile = CompileRequest()
     var jit = JitRequest()
@@ -35,6 +36,7 @@ func runTests(_ args: [String]) -> Never {
         // A strict timer for a Delay (docs/modules/strict-delay-timer.md).
         case "--delay-timer": options.delayTimer = value()
         case "--sources": options.sourcesDirectory = value()
+        case "--saves": savesArgument = value()
         case "--native":
             // The native tier's core, part 2: given again, another unit.
             if options.native == nil { options.native = loadNative(value()) } else { options.nativeUnits.append(loadNative(value())) }
@@ -75,6 +77,7 @@ func runTests(_ args: [String]) -> Never {
         }
     }
     refuseJitOff(jit, compile: compile, options: options)
+    options.saves = commandLineSaves(savesArgument)
     if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: bytes, options: &options) }
     // Step 3 of docs/modules/loop-pin-hot-default.md: with no engine named,
     // the hot JIT on macOS when it can be had, else the interpreter (a

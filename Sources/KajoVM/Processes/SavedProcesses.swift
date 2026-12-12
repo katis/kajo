@@ -1,4 +1,3 @@
-import Foundation
 import Synchronization
 
 // Module 8c: Processes saved in the image (docs/modules/image-processes.md).
@@ -40,19 +39,31 @@ enum SaverForm {
 }
 
 /// Images a VM saved for its host (a `snapshot: nil`, a poll trigger): the
-/// last few, taken by the host (tests, measurements).
+/// last `keep` (8 unless the host says), taken by the host, or dropped when
+/// it keeps none and claimed none; and the host's saver for a named save
+/// (docs/modules/image-save-path.md), nil where it gives no place to save.
 final class SavedImages: Sendable {
-    private let images = Mutex<[[UInt8]]>([])
+    private struct Held { var images: [[UInt8]] = [], keep = SavedImages.kept, claims = 0, saver: ImageSaver? = nil }
+    private let held = Mutex(Held())
     static let kept = 8
 
-    func add(_ b: [UInt8]) {
-        images.withLock { list in
-            list.append(b)
-            if list.count > SavedImages.kept { list.removeFirst() }
+    /// False when the bytes were dropped.
+    func add(_ b: [UInt8]) -> Bool {
+        held.withLock { h in
+            let room = max(h.keep, h.claims)
+            if room == 0 { return false }
+            if h.claims > 0 { h.claims -= 1 }
+            h.images.append(b)
+            if h.images.count > room { h.images.removeFirst(h.images.count - room) }
+            return true
         }
     }
 
-    func take() -> [[UInt8]] { images.withLock { list in defer { list = [] }; return list } }
+    func take() -> [[UInt8]] { held.withLock { h in defer { h.images = [] }; return h.images } }
+    /// The host's own save will take the next image (a host that keeps none).
+    func claim() { held.withLock { $0.claims += 1 } }
+    func setHost(saver: ImageSaver?, keep: Int?) { held.withLock { $0.saver = saver; if let keep { $0.keep = max(0, keep) } } }
+    var saver: ImageSaver? { held.withLock { $0.saver } }
 }
 
 // MARK: - the save
@@ -321,32 +332,54 @@ private func saveInStop(_ vm: VMPointer, _ w: WorkerPointer, _ stop: StopContext
 
 // MARK: - primitive 142
 
-/// `Smalltalk primSnapshot: aStringOrNil` (primitive 142): save the image
-/// with every Process in it, to the file the String names, or, for nil, to
-/// the VM's host (`VM.takeSavedImages`). Answers false here; the image
-/// resumes this Process after the send with true. Fails outside a VM, when
-/// another save is in progress, when the stacks do not fit the heap, or
-/// when the file cannot be written.
+/// `Smalltalk primSnapshot: aNameOrNil` (primitive 142): save the image with
+/// every Process in it, under the name in the host's folder (the host's
+/// saver writes it), or, for nil, to the VM's host (`VM.takeSavedImages`).
+/// Answers false here; the image resumes this Process after the send with
+/// true. A name the rule refuses (`ImageSaveName`), a host with no folder
+/// and a write the host refused answer the reason as a String, the first
+/// two before anything is saved (docs/modules/image-save-path.md). Fails
+/// outside a VM, when another save is in progress or the stacks do not fit
+/// the heap. With no argument (`Smalltalk primSaveDirectory`): the host's
+/// folder as a String, or nil where it gives none.
 func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     let w = unsafe workerOf(m.state)
-    guard let vm = unsafe w.pointee.vm, unsafe w.pointee.current != .none, c.argc == 1 else { return .none }
-    var path: String? = nil
+    guard let vm = unsafe w.pointee.vm, unsafe w.pointee.current != .none else { return .none }
+    let held = unsafe vm.pointee.savedImages
+    if c.argc == 0 { return held.saver.map { m.newString(Array($0.folder.utf8)) } ?? m.nilObject }
+    guard c.argc == 1 else { return .none }
+    var name: String? = nil, saver: ImageSaver? = nil, why: String? = nil
     if c.arg0 != m.nilObject {
-        guard c.arg0.isObject, m.om.isBytes(c.arg0),
-              m.classIndex(of: c.arg0) == WellKnown.string || m.classIndex(of: c.arg0) == WellKnown.symbol,
-              let b = m.om.bytesIfShort(of: c.arg0), let s = String(validating: b, as: UTF8.self), !s.isEmpty else { return .none }
-        path = s
+        let ci = c.arg0.isObject && m.om.isBytes(c.arg0) ? m.classIndex(of: c.arg0) : 0
+        if ci != WellKnown.string && ci != WellKnown.symbol {
+            why = "the name is not a String or a Symbol"
+        } else if let b = m.om.bytesIfShort(of: c.arg0) {
+            why = ImageSaveName.refusal(b)
+            name = String(decoding: b, as: UTF8.self)
+        } else {
+            why = "the name is longer than \(ImageSaveName.maxBytes) bytes"
+        }
+        saver = held.saver
+        if why == nil && saver == nil { why = "this host gives no place to save" }
+    }
+    if let why {
+        unsafe vm.count(.savesRefused)
+        return m.newString(Array(why.utf8))
     }
     guard let bytes = unsafe saveImageWithProcesses(vm, w, .primitive(argc: c.argc)) else { return .none }
-    if let path {
+    if let name, let saver {
         // A long write touches no heap object: a blocking region for module
         // 7's rounds.
         unsafe blockingBegin(vm, w)
-        let ok = (try? Data(bytes).write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
+        let answer = saver.save(name: name, bytes: bytes)
         unsafe blockingEnd(vm, w)
-        if !ok { return .none }
-    } else {
-        unsafe vm.pointee.savedImages.add(bytes)
+        if case .refused(let r) = answer {
+            unsafe vm.count(.savesRefused)
+            return m.newString(Array(r.utf8))
+        }
+        unsafe vm.count(.savesWritten)
+    } else if !held.add(bytes) {
+        unsafe vm.count(.savesDropped)
     }
     return m.falseObject
 }
@@ -360,7 +393,7 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
 func snapshotAtPoll(_ vm: VMPointer, _ w: WorkerPointer, rewind: Int) {
     let n = unsafe vm.pointee.slowPolls.pointee.wrappingAdd(1, ordering: .relaxed).newValue
     guard unsafe n == vm.pointee.config.snapshotAtPoll else { return }
-    if let b = unsafe saveImageWithProcesses(vm, w, .poll(rewind: rewind)) { unsafe vm.pointee.savedImages.add(b) }
+    if let b = unsafe saveImageWithProcesses(vm, w, .poll(rewind: rewind)), unsafe !vm.pointee.savedImages.add(b) { unsafe vm.count(.savesDropped) }
 }
 
 // MARK: - the resume

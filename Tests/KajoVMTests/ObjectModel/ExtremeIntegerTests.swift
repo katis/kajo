@@ -86,6 +86,9 @@ private let cases: [PrimitiveCase] = {
     // The review fixes, part 2, item 2: the identifier rule's primitive
     // (171) takes a scalar's integer; anything that is no scalar answers 0.
     c.append(PrimitiveCase(prim: 171, receiver: "  push_nil\n", args: [nil], count: 0x10FFFF))
+    // Where an image may be saved: primitive 142 takes nil or a file name;
+    // an integer is refused as a value (a String) before anything is saved.
+    c.append(PrimitiveCase(prim: 142, receiver: "  push_nil\n", args: [nil], count: 0))
     return c
 }()
 

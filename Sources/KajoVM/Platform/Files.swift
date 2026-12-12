@@ -78,5 +78,30 @@ enum PlatformFiles {
     static func read(_ fd: Int32, _ p: UnsafeMutableRawPointer, _ n: Int) -> Int { unsafe Darwin.read(fd, p, n) }
 
     static func close(_ fd: Int32) { _ = Darwin.close(fd) }
+
+    // Where an image may be saved (docs/modules/image-save-path.md): a
+    // folder held by a descriptor, and names created, renamed and removed
+    // relative to it, so a link put in the folder's place after it was
+    // opened does not move a write.
+
+    /// Open the directory `path` without following a link in its last
+    /// component (negative on failure).
+    static func openDirectory(_ path: String) -> Int32 { unsafe open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW) }
+
+    /// Create `name` in the directory `dir` for writing, only if nothing is
+    /// there, without following a link, with `mode`.
+    static func createExclusive(_ name: String, in dir: Int32, mode: UInt16) -> Created {
+        let fd = unsafe openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(mode))
+        if fd >= 0 { return .opened(fd) }
+        return errno == EEXIST ? .exists : .failed
+    }
+
+    /// Rename `from` over `to`, both names in `dir`, in one step.
+    static func rename(_ from: String, _ to: String, in dir: Int32) -> Bool { unsafe renameat(dir, from, dir, to) == 0 }
+
+    static func remove(_ name: String, in dir: Int32) { _ = unsafe unlinkat(dir, name, 0) }
+
+    /// Write a file's bytes to its device before it is renamed into place.
+    static func sync(_ fd: Int32) -> Bool { fsync(fd) == 0 }
 }
 #endif // canImport(Darwin)

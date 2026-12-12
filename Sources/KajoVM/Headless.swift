@@ -98,6 +98,14 @@ public enum Headless {
         /// poll of the run (0: never), to `snapshotTo`.
         public var snapshotAt = 0
         public var snapshotTo: String? = nil
+        /// Where an image may be saved (docs/modules/image-save-path.md): the
+        /// host's saver for a name a program gives `Smalltalk snapshot:`
+        /// (nil: the host gives no place, and a name is refused), and how
+        /// many `snapshot: nil` images the VM keeps for its host (nil: 8 for
+        /// `run` and `test`, 0 for a `ShellVM`, which drops them unless its
+        /// host takes them).
+        public var saves: ImageSaver? = nil
+        public var keepSavedImages: Int? = nil
         /// Module 8e: the directory Smalltalk's file primitives may read
         /// and write under (`--sources`); nil, they fail.
         public var sourcesDirectory: String? = nil
@@ -300,6 +308,7 @@ public enum Headless {
         if let f = afterLoad(image, &options, &made) { return .failure(f) }
         let sink = EventSink(events)
         let vm = VM(image: image, config: made)
+        vm.setImageHost(saver: options.saves, keep: options.keepSavedImages)
         var hooks = unsafe vm.hooks
         unsafe hooks.context = Unmanaged.passUnretained(sink).toOpaque()
         unsafe hooks.event = eventHook
@@ -441,6 +450,7 @@ public enum Headless {
         vc.snapshotAtPoll = options.snapshotAt
         if image.hasSavedProcesses { return resume(image, vc, options) }
         let vm = VM(image: image, config: vc)
+        vm.setImageHost(saver: options.saves, keep: options.keepSavedImages)
         let sink = options.events.map { EventSink($0) }
         if let sink {
             var hooks = unsafe vm.hooks
@@ -554,6 +564,9 @@ public enum Headless {
             ("collections", m.collections), ("compactions", m.compactions), ("allocations", m.allocations),
             ("allocatedBytes", m.allocatedBytes), ("weakSlotsNiled", m.weakSlotsNiled), ("ephemeronsQueued", m.ephemeronsQueued),
             ("verifies", m.verifierRuns),
+            // Where an image may be saved: saves made, written, refused, dropped.
+            ("snapshots", v[.snapshots]), ("savesWritten", v[.savesWritten]), ("savesRefused", v[.savesRefused]),
+            ("savesDropped", v[.savesDropped]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),
@@ -646,6 +659,7 @@ extension Headless {
     /// checksum is the sum of what the resumed Processes that ended answered.
     static func resume(_ image: Image, _ vc: VMConfig, _ options: Options) -> Outcome {
         let vm = VM(image: image, config: vc)
+        vm.setImageHost(saver: options.saves, keep: options.keepSavedImages)
         let sink = options.events.map { EventSink($0) }
         if let sink {
             var hooks = unsafe vm.hooks
@@ -678,7 +692,7 @@ extension Headless {
         if case .success = checksum, ended == 0 { checksum = .success(0) }
         let v = vm.counters
         return Outcome(checksum: checksum, milliseconds: ms, counters: v.named.filter {
-            ["processesResumed", "slices", "preemptions", "stops", "snapshots"].contains($0.name)
+            ["processesResumed", "slices", "preemptions", "stops", "snapshots", "savesWritten", "savesRefused", "savesDropped"].contains($0.name)
         }, report: [("verify", options.level.name), ("verifies", "\(image.om.counters.verifierRuns)"),
                     ("resumed", "\(vm.resumedProcesses.count)"), ("answered", "\(ended)"), ("leftWaiting", "\(waiting)")])
     }

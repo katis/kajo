@@ -486,8 +486,15 @@ Smalltalk class >> primWriteFile: aPath contents: aString [
 ]
 
 { #category : #snapshots }
-Smalltalk class >> primSnapshot: aPathOrNil [
-	"Fails outside a VM, while another save is in progress, when the saved stacks do not fit the heap, or when the file cannot be written."
+Smalltalk class >> primSaveDirectory [
+	"The host's save folder as a String, or nil where the host gives none (primitive 142 with no argument)."
+	<primitive: 142>
+	^ nil
+]
+
+{ #category : #snapshots }
+Smalltalk class >> primSnapshot: aNameOrNil [
+	"Answers false, true in the resumed image, or a String: the reason a name was refused (the name rule, a host with no save folder, the host's write). Fails outside a VM, while another save is in progress, or when the saved stacks do not fit the heap."
 	<primitive: 142>
 	^ self error: 'the image could not be saved'
 ]
@@ -509,11 +516,18 @@ Smalltalk class >> resumeCount [
 ]
 
 { #category : #snapshots }
-Smalltalk class >> snapshot: aPathOrNil [
-	"Save the image with every Process in it: to the file aPathOrNil names, or, given nil, to the VM's host. Answers false here; the saved image resumes this Process with true, after the hook that re-arms what the VM does not save (module 8c)."
+Smalltalk class >> saveDirectory [
+	"The folder the host writes a named save into (Smalltalk snapshot: 'name'), or nil where it gives none. The host decides it; the image only reads it."
+	^ self primSaveDirectory
+]
+
+{ #category : #snapshots }
+Smalltalk class >> snapshot: aNameOrNil [
+	"Save the image with every Process in it: given a file name, into the host's save folder (Smalltalk saveDirectory) under that name; given nil, to the VM's host. A name is one path component, never a path: 1 to 255 bytes of UTF-8, no / and no NUL, not . or .., not starting with a dot. A name the rule refuses, a host with no save folder and a write the host refused signal an Error with the reason. Answers false here; the saved image resumes this Process with true, after the hook that re-arms what the VM does not save (module 8c)."
 	| resumed |
 	Delay prepareSnapshot.
-	resumed := self primSnapshot: aPathOrNil.
+	resumed := self primSnapshot: aNameOrNil.
+	resumed isString ifTrue: [^ self error: 'the image was not saved: ' , resumed].
 	resumed ifTrue: [self resumeAfterSnapshot].
 	^ resumed
 ]

@@ -18,6 +18,19 @@ SnapshotTest >> testADelayIsPendingOnlyWhileWaitedOn [
 ]
 
 { #category : #accessing }
+SnapshotTest >> testAPathIsRefusedWithItsReasonAndNothingIsSaved [
+	"An image gives a file name, never a folder: a path is refused before anything is saved, with the rule's reason."
+	| why |
+	why := [Smalltalk snapshot: '/tmp/kajo-never-saved.img'. nil] on: Error do: [:e | e return: e messageText].
+	self assert: (why beginsWith: 'the image was not saved: ').
+	self assert: (why includesSubstring: 'never a folder').
+	why := [Smalltalk snapshot: '..'. nil] on: Error do: [:e | e return: e messageText].
+	self assert: (why includesSubstring: 'the name is . or ..').
+	why := [Smalltalk snapshot: 42. nil] on: Error do: [:e | e return: e messageText].
+	self assert: (why includesSubstring: 'not a String or a Symbol')
+]
+
+{ #category : #accessing }
 SnapshotTest >> testPrepareSnapshotTakesTheTimeLeft [
 	| d |
 	d := (Delay forMilliseconds: 5000) pendingFor: 5000000.
