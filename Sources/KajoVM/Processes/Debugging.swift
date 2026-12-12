@@ -232,14 +232,14 @@ func stepPoll(_ vm: VMPointer, _ w: WorkerPointer, _ s: StatePointer, rewind: In
     // Step 0d of mac-apps-jit: the poll that cleared "fresh", preempted and rewound, polls again
     // at the same frame and pc (nothing else gets there without another poll): not the next poll.
     let again = unsafe hdr == f && rec.pointee.stepRewound == at
-    if unsafe !again { rec.pointee.stepRewound = -1 }
+    if !again { unsafe rec.pointee.stepRewound = -1 }
     switch unsafe rec.pointee.stepMode {
     case StepMode.into:
         // While fresh, the polls above the frame are the debugger's own
         // (on the way back to the frame) and the first poll in it is the
         // send the Process stopped at, run again; the next poll stops.
         if unsafe rec.pointee.stepFresh {
-            if hdr == f { unsafe rec.pointee.stepFresh = false; rec.pointee.stepRewound = at }
+            if hdr == f { unsafe rec.pointee.stepFresh = false; unsafe rec.pointee.stepRewound = at }
             stop = hdr < f
         } else { stop = !again }
     case StepMode.over:
