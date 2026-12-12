@@ -44,20 +44,22 @@ print "compiler ios: $ci"
   || { print "compiler macos: FAILED the Mac shell does not carry the compiler"; fail=1; }
 [[ $ci == "KajoAOT=0 KajoAppJit=0 lowering=0 lower_entries=0 KajoVM="* && $ci != *"KajoVM=0" ]] \
   || { print "compiler ios: FAILED the iOS shell carries something of the compiler (or no symbol table)"; fail=1; }
-# The default engine of the Kajo app (docs/modules/mac-apps-jit.md, "The
-# gates"): the built Mac shell launched once as mode=dev with no jit= (the
-# product's own DevMode), the tools opened and the app ended (quit=1); its
-# line must say the hot JIT, in the host's words and in the image's
-# (session_engine, what session.open answers), with no fallback. A default
-# that silently runs interpreted fails the gate, as jit-default fails for
-# kajo. KAJO_APPS_ENGINE_CHECK=0 leaves it out (by hand, for its timing).
+# The Kajo app's engine (docs/modules/mac-apps-jit.md, "The gates"): the
+# built Mac shell launched once as mode=dev (the product's own DevMode)
+# with the hot JIT asked for (jit=hot: step 2's rule kept the default
+# interpreted; when the default is the hot JIT this launch names no jit=),
+# the tools opened and the app ended (quit=1); its line must say the hot
+# JIT, in the host's words and in the image's (session_engine, what
+# session.open answers), with no fallback. An app that silently runs
+# interpreted fails the gate, as jit-default fails for kajo.
+# KAJO_APPS_ENGINE_CHECK=0 leaves it out (by hand, for its timing).
 if [[ ${KAJO_APPS_ENGINE_CHECK:-1} == 1 ]]; then
   t0=$SECONDS
-  line=$(gtimeout 300 $DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo mode=dev quit=1 outdir=$DD-engine 2> $DD-engine.err \
+  line=$(gtimeout 300 $DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo mode=dev jit=hot quit=1 outdir=$DD-engine 2> $DD-engine.err \
     | grep -E '^mode=dev run=' | tail -1)
   eng=$(print -r -- $line | grep -oE ' engine=[^ ]+( fallback=[^ ]+)?| session_engine=[^ ]+' | tr -d '\n')
-  print "engine default:$eng s=$(( SECONDS - t0 ))"
+  print "engine jit=hot:$eng s=$(( SECONDS - t0 ))"
   [[ $line == *" session_engine=jit-hot "* && $line == *" engine=jit-hot "* && $line != *"fallback="* ]] \
-    || { print "engine default: FAILED the Mac shell's default does not run the hot JIT"; fail=1; }
+    || { print "engine jit=hot: FAILED the Mac shell does not run the hot JIT"; fail=1; }
 fi
 exit $fail

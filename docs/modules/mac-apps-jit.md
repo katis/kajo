@@ -508,3 +508,211 @@ seventh batch when the app called `exit(0)`. 20 launches of 20 ended with
 status 0, and no crash report was written (`~/Library/Logs/DiagnosticReports/`
 held no `Kajo*` before or after; `step1/quits-2.txt`). The host does not
 stop the compile thread before it exits.
+
+### Step 1 as built (ce50dc0, 1477286, e973fd6)
+
+**The seam.** `KajoApp` gains `Sources/KajoApp/Engine.swift`: `AppJit`
+(a value with one function, the JIT's set-up for a mode over an image's
+bytes or kasm files and an environment), `AppJitOutcome`
+(`.ready(AppJitSetup)` or `.refused(word:line:)`), `AppEngineChoice`
+(the mode, whether it is a default, the host's `AppJit`, the environment)
+and `AppEngine.prepare`, which gives a `Headless.Options` the JIT or
+answers why not (`AppEngineResult`: `fallback`, `line`) and never stops.
+The new library product `KajoAppJit` (`Sources/KajoAppJit/Compiler.swift`,
+target dependencies `KajoApp`, `KajoAOT`, `KajoVM`) is `KajoAppJit.compiler`,
+the `AppJit` over `JitSetups.make`; the Mac shell links it and no other
+product does (`apps/KajoShell-macOS/project.yml`; `Package.swift` leaves it
+out on Linux; `KajoCompilerTests` links it). `KajoApp`, `KajoAppDevelopment`
+and `KajoShellCore` gain no dependency on `KajoAOT`.
+
+- The host hands the compiler in: `LaunchOptions.compiler` (not a launch
+  argument), set by `MacShell.swift` (`options.compiler = KajoAppJit.compiler`)
+  and handed to `ShellApp` and `ProductMode`; the iOS shell sets nothing.
+- The one place the set-up is made: `AppEngine.prepare`, called by
+  `ShellRuntime.init` (every app's and shell's VM; its new `engine:`
+  argument) and by the shells' golden mode (`goldenEngine` in
+  `Sources/KajoShellCore/Modes.swift`), which runs `Headless.run` and no
+  `ShellVM`. `JitSetups.make` is called from `KajoAppJit.compiler` alone.
+  A second caller of `prepare` is there for golden: that is a finding said
+  here, the alternative being to refuse `jit=` in golden.
+- The one place the engine is set: `ShellRuntime.init` (`vm.engine =
+  options.engine`), so every app and shell answers `session.open` with what
+  runs it: `jit-<mode>`, `module` for a bound native module (a generated
+  Release app with its module, choice 6 of the brief), else `interpreter`.
+  `DevTarget.init` keeps its own line for `kajo` (no `ShellRuntime` there).
+- `shellEngineChoice` (`Sources/KajoShellCore/Runtime.swift`) reads
+  `jit=`: `off` is the interpreter; `hot`, `all`, `product` ask for the
+  JIT; any other word falls back with `fallback=mode`. A host with no
+  compiler refuses any `jit=` but `off` with `jit=refused jit=<v>: this
+  host carries no compiler; the mode runs interpreted`; beside a bound
+  native module (`native=1` that found its file) `jit=refused jit=<v>: not
+  beside native=1 ...`. No `jit=`: the hot JIT where the mode's default is
+  (`hotByDefault`: `mode=dev`, and the product, which makes a `DevMode`),
+  else the interpreter.
+- `KajoAppJit.compiler` reads `KAJO_LOWER_LIB` from the environment it is
+  handed: a name of no file is `no-lowering`, a file is the library it
+  uses; unset, the lookup finds the lowering linked into the app.
+
+**What each mode says.** Every shell result line ends with
+`engine=<e>` and, when a choice fell back, `fallback=<word>`
+(`Telemetry.suffix`, set by `makeShellRuntime` and `goldenEngine`); under a
+compile thread it adds `jit_lowered= jit_groups= jit_entered=
+jit_block_entered= jit_code_bytes= jit_cpu_ms= jit_stopped=
+jit_pri=<base>/<current>` (`ShellVM.engineReport()`, read in a host stop;
+the CPU and the priority are the kernel's for the compile thread, by its
+port). `mode=dev`'s line also says `session_engine=` (what the image
+answers a client, `DevProtocol hostEngine`, primitive 172). The launch
+report (`kajo-launch-report`) ends `engine=<e>[ fallback=<w>]` in a
+generated app and, since this part, in the shells' `mode=dev` and the
+product (`LaunchReport.armShell`, armed after the tools' window; the
+launch trace gains `engine-chosen`, `runtime-made` and `tools-opened`).
+`mode=devsession` gains `main_busy_frac=` and the process's usage
+(`ru_cpu_ms=` and the rest) over the session. `mode=dev` takes `quit=1`
+and `quit-after-ms=<n>` (a `quitting=1` line at the quit).
+
+**The defaults.** The Kajo app (no `mode=`, a `DevMode` with
+`product=1`) and `mode=dev` take the hot JIT when no `jit=` is given
+(`DevMode.hotByDefault`, which step 2's rule decides); every measuring
+mode (`tests`, `scenario`, `serve`, `devsession`, `golden`, the demo)
+runs interpreted unless `jit=` says otherwise, so a matrix row with no
+`jit=` is the interpreter's as before. The built shell's checks by hand
+(`~/kajo-scratch/mac-apps-jit/step1/app-checks-*.txt`): `mode=dev` with
+no `jit=` reads `session_engine=jit-hot ... engine=jit-hot`, with
+`jit=off` `session_engine=interpreter ... engine=interpreter`, with
+`jit=all` `jit-all`; `mode=tests jit=hot` passed 271 of 271 with
+`engine=jit-hot jit_lowered=499 ... jit_entered=4574112` in 14.2 s
+(interpreted 15.4 s); `mode=golden kind=kasm kernel=fib jit=hot` and
+`kind=st kernel=sends jit=hot` matched their checksums with
+`engine=jit-hot`.
+
+**Every fallback, with its line and its test.** The app launches all the
+same and runs interpreted; the line goes to the console once
+(`engine: <who>, and <why>; the image runs interpreted (jit=off names the
+interpreter)`); the result line and the launch report say the word.
+In-process tests: `ShellEngineTests.aDefaultThatCannotCompileRunsInterpretedWithItsLine`
+(five cases, a `ShellRuntime` made the shells' way with each seam, then a
+Process that answers), `aBadModeAndNoCompilerFallBack`,
+`theLaunchArgumentIsReadAndRefused`; in the built app, by hand
+(`app-checks-1.txt`), each as `mode=dev` with no `jit=`:
+
+| cause | how | word | the line's clause |
+|---|---|---|---|
+| no lowering | `KAJO_LOWER_LIB=/nonexistent/...` (the seam: the lowering is linked in) | `no-lowering` | "no lowering was found (KAJO_LOWER_LIB names ..., which does not exist)" |
+| a refused region | `KAJO_COMPILE_REFUSE=1` | `refused` | "its first unit was not made: the code region of 1024 MiB was refused: the test seam refuses it (likely a hardened process signed without ... allow-jit ...)" |
+| another interface | `KAJO_JIT_DEFAULT_SEAM=interface` | `interface` | "the lowering's memory front speaks another interface than this kajo's" |
+| a full region | `KAJO_JIT_DEFAULT_SEAM=full` | `full` | "its first unit was not made: the code region is full (KAJO_JIT_DEFAULT_SEAM)" |
+| a bad setting | `KAJO_JIT_TICKS=0` | `setting` | "KAJO_JIT_TICKS: a number from 1 to 1000000, not 0" |
+| a mode `jit=` does not take | `jit=warm` | `mode` | "jit= takes hot, all, product or off, not warm" |
+| a host with no compiler | the iOS shell, or `AppEngineChoice(jit: nil)` | `no-compiler` (a default) or `jit=refused` (an argument) | "this host carries no compiler" |
+| a native module bound | `native=1` that found its module, beside `jit=` | `jit=refused` | "not beside native=1 ..." |
+| a hardened app without `allow-jit` | the scratch dmg's control below | `refused` | "Invalid argument (os error 22) (likely a hardened process ...)" |
+
+`jit=hot native=1` in the plain shell build found no module
+(`native=refused no kernel.img.native.dylib`, the shell was not built with
+`KAJO_SHELL_AOT=1`) and so ran the JIT: the refusal beside a bound module
+is shown by the in-process test only.
+
+**The iOS shell and a generated app.** `scripts/apps-check.sh` reads the
+binaries `just apps` builds: `compiler macos: KajoAOT=972 KajoAppJit=13
+lowering=10 lower_entries=8` and `compiler ios: KajoAOT=0 KajoAppJit=0
+lowering=0 lower_entries=0 KajoVM=7650`, and fails on anything of the
+compiler in the iOS shell. The first form counted `kajo_lower` and
+`cranelift` as strings, as `new-check` does, and read 3 in the iOS shell:
+the app generator's templates (`KajoGenerator`, linked by `KajoShellCore`
+for the Kajo app's New App...) hold a generated project's
+`build-native.sh` as text. It now counts the lowering's entry names
+(`kajo_lower_(abi|object|memory|region)`), which KajoAOT looks up by name.
+A generated app: `new-check`'s rows are under "Checks by hand".
+
+**The dmg's Kajo app.** `scripts/dist.sh` signs the app with the one
+entitlement (`--entitlements $ent`, `scripts/kajo.entitlements`), passes
+the app's build `KAJO_LOWER_DIR=$work/lower` (the lowering it built for
+`kajo`), and its check turned round: the two copies of `kajo` and the app
+must carry `allow-jit` and xcodegen must not
+(`DistributionTests.bothSignedCopiesOfKajoAndTheAppCarryAllowJITAndXcodegenDoesNot`
+reads the script). The scratch dmg (`KAJO_SIGN_IDENTITY=- KAJO_DIST_OUT=~/kajo-scratch/mac-apps-jit/dist/0.0.108
+scripts/dist.sh 0.0.108`, from e973fd6, 5 min 38 s; `dist/run.txt`): "allow-jit:
+in both signed copies of kajo and in the app, not in xcodegen";
+`codesign --verify --deep --strict` ok; `spctl` rejects it, as every ad
+hoc dmg before. The script's own check step mounts a quarantined copy for
+`spctl`, as it did in decision 102; nothing else mounted it. Its app,
+copied out of the staging directory (`dist/app-runs.txt`; launched as
+`mode=dev`, not as the product, which would copy its checkout into
+Application Support):
+
+- signed by the script (`flags=0x10002(adhoc,runtime)`, `allow-jit` in its
+  entitlements): `mode=dev quit=1` read `session_engine=jit-hot
+  engine=jit-hot`; `mode=dev jit=all quit-after-ms=3000` compiled 3040
+  methods (11.8 MB of code, 3.2 s of the compile thread's CPU) by the quit;
+- the control, the same app signed again ad hoc with the hardened runtime
+  and no entitlement: both launches read `engine=interpreter
+  fallback=refused` with the line "the code region of 1024 MiB was
+  refused: Invalid argument (os error 22) (likely a hardened process
+  signed without the com.apple.security.cs.allow-jit entitlement ...)".
+
+No Developer ID signature and no notarization were tried (the owner's).
+
+### Step 2 as measured: the rule reads no, and the default stays interpreted
+
+The rule was written at 07:15 (`~/kajo-scratch/mac-apps-jit/rule/step2-rule.txt`,
+`step2-rule-time.txt`), before the first row; the rows ran 08:04 to 08:21
+(`measure/step2/run1/`, read by `scripts/read-step2.py` into `read.txt`,
+which prints every launch before any median). Five trial launches
+(`measure/step2/try/`, 07:59 to 08:01, after the rule) were not rows. The
+same Release build of the shell (e973fd6), the bundled images, arms
+alternating launch by launch, a warm-up first; load average 3.5 to 6.2,
+nothing above 0 percent of a core in top's six busiest at each start and
+end. The control is `jit=off` split by run (odd against even).
+
+| row | column | `jit=off` | `jit=hot` (the default under test) | control spread | bound | clause |
+|---|---|---|---|---|---|---|
+| D idle | frames missed | 59.5 | 64.0 | 1.0 | 2 | C1 **fails** |
+| D storm | frames missed | 64.0 | 64.5 | 0.0 | 2 | C1 holds |
+| T idle | frames missed | 24.5 | 26.5 | 1.0 | 2 | C1 holds |
+| T storm | frames missed | 28.5 | 26.5 | 1.0 | 2 | C1 holds |
+| T idle | typing p99 (ms) | 9.51 | 8.62 | 0.82 | 2 | C2 holds |
+| T storm | typing p99 (ms) | 2.93 | 6.33 | 0.97 | 2 | C2 **fails** |
+| F `mode=dev` | first frame (ms) | 478.9 (fastest 470.9) | 603.9 (599.9) | 6.5 | 20 | C3 **fails** |
+| F the Kajo app | first frame (ms) | 439.0 (397.8) | 575.7 (555.4) | 1.9 | 20 | C3 **fails** |
+| I `mode=dev` idle 30 s | wake-ups a second | 0.50 | 0.50 | 0.02 | 1.0 | C4 holds |
+
+Medians of 6 launches an arm (D, T), 10 (F), 5 (I). No control failed
+its fixed bound. By the rule's last clause C3's remedy (the set-up after
+the first frame) applies when C3 alone fails; it does not stand alone.
+So `DevMode.hotByDefault` is false: the Kajo app and `mode=dev` run
+interpreted unless `jit=hot` is given, and the owner is asked what to
+fix first.
+
+What each failing row says:
+
+- **The first frame.** The launch trace puts the whole difference in the
+  JIT's set-up: from `engine-chosen` to `runtime-made` 59 ms interpreted
+  and 188 to 192 ms under the JIT in the launches above (`read.txt`'s F
+  lines), about 130 ms, before the tools' window. The set-up reads the
+  image file again, loads it as an `Image` for its facts, reads every
+  method's facts (only the product subset needs them; `hot` does not),
+  compiles unit 0 and maps the region. It was not moved after the first
+  frame: the VM takes its compile thread when it is made, and giving a
+  running VM one is a change of the core this part did not make. The
+  launch trace now splits it (`engine-image-read`, `engine-set-up`) for
+  whoever fixes it.
+- **The scripted session, idle.** Under the JIT the session is shorter
+  (3.74 s against 4.36 s) and misses 64 frames against 59.5: about 17 a
+  second against 14. The main thread's busy fraction is lower (0.215
+  against 0.231), the longest main turn the same (15.3 against 15.9 ms);
+  the process spent 5.2 s of CPU against 4.7 (the compile thread's 0.93
+  s). The misses are not the main thread's turns; what the extra misses
+  are is not established.
+- **Typing beside the storm.** The p99 of the interpreted arm spread from
+  1.6 to 55.5 ms across its six launches (its median 2.9), the JIT's from
+  1.6 to 7.1 (6.3); the JIT's longest key (6.6 to 7.3 ms) is below the
+  interpreted arm's (6.3 to 155.5 ms). By the rule's median it fails.
+
+Read and reported, not deciding: under the JIT the storm's session took
+4.1 s against 8.1 s and the process 22.4 s of CPU against 42.1; typing
+idle used 6.6 s of CPU against 7.7; the compile thread ran at base
+priority 20 (utility, `jit_pri=20/20` on every line: the app's ceiling
+did not raise it), 0.9 s of its CPU in a scripted session; footprint
+after the session 671 MB against 571 (idle) and 970 against 890 (storm),
+the code 3.0 MB (idle) and 0.84 MB (storm); idle, the app wakes 0.5 times
+a second in both arms and uses 14 to 20 ms of CPU in 30 s.

@@ -50,8 +50,13 @@ func devSocketPath(_ options: LaunchOptions) -> String {
 
     /// The Mac apps under the hot JIT, step 2: whether the Kajo app and
     /// `mode=dev` take the hot JIT when no `jit=` is given (on a host that
-    /// carries the compiler), as the rule written before the rows decided.
-    public static let hotByDefault = true
+    /// carries the compiler). The rule written before the rows
+    /// (docs/modules/mac-apps-jit.md, "Step 2 as measured") read no: the
+    /// JIT's set-up holds the first frame about 125 ms, the scripted session
+    /// missed 4.5 more frames and typing beside the storm had a worse p99.
+    /// So the default stays the interpreter, `jit=hot` is the option, and
+    /// the owner is asked what to fix first.
+    public static let hotByDefault = false
 
     public func start(resources: ShellResources = .main) {
         var o = Headless.Options()

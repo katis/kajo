@@ -93,7 +93,12 @@ public enum AppEngine {
             guard let data = FileManager.default.contents(atPath: imagePath) else { return no("image", "the image \(imagePath) cannot be read") }
             bytes = [UInt8](data)
         }
-        switch jit.make(mode, bytes, files, choice.environment) {
+        // The launch trace splits the set-up (step 2: it holds the first
+        // frame when it comes before the window).
+        LaunchTrace.step("engine-image-read")
+        let made = jit.make(mode, bytes, files, choice.environment)
+        LaunchTrace.step("engine-set-up")
+        switch made {
         case .ready(let setup):
             setup.give(&options)
             return AppEngineResult()
