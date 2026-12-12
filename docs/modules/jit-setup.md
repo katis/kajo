@@ -488,9 +488,9 @@ What the failing rows say, from the same rows:
   `applicationDidFinishLaunching`, before any engine code runs. The other
   five JIT launches read 375.4 to 392.6 ms, within 20 ms of the interpreted
   median. `mode=dev`, the same app's other launch, holds. Why five product
-  launches started late is not established (the product mode copies its
-  checkout into Application Support at each start, after the first frame's
-  trace step; the late step lies before it). By the bar's wording the
+  launches started late is not established (the product mode installs its
+  checkout at each start, but from a block queued after
+  `did-finish-launching`; the late step lies before it). By the bar's wording the
   trace says where the rest is.
 - **Typing idle, frames missed.** Every JIT launch missed more than every
   interpreted launch but one (66 to 73 against 50 to 65), and drew about 15
