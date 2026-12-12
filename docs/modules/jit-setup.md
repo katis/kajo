@@ -664,3 +664,16 @@ The sanitizer's suites: `JitSetupTests`, `ShellEngineTests`,
 `ClosedShellCallsTests`, `JitProtocolTests`. They ran once before the tier
 too (`gates/tsan-pre/`, 45 tests, 0 reports, 12 of 12 loops), and `just apps`
 before the tier found the warning 3b6de6d fixes (`gates/apps-pre.txt`).
+
+**The thin test, counted** (`thin/rule.txt`, 18:41:41, before any count;
+`thin/counts.txt` and `thin/<side>-<run>.txt`, 21:04 to 21:20): the test
+alone under the sanitizer beside twelve loops, three runs on b1a89b0 and
+three on 3b6de6d, alternating, each side from its own sanitizer build.
+Start 0 of 3, head 0 of 3. The `.offload` case's margin read 111.5 to
+114.4 s on the start and 112.5 to 114.7 s on the head (the `.stw` case 67
+to 72 s), every run with 12 of 12 loops alive: alone it is a third of what
+it reads beside the other shards (191 to 442 s in 47 kept tables, 600 in
+this tier). So the failure was not reproduced on either commit; whether
+that run was slow or stuck is not shown (the line says seven Processes
+live and nothing of where they stood), and no mechanism of this module's
+diff reaches the test. A build agent's prompt should name it as thin.
