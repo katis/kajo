@@ -210,18 +210,33 @@ nonisolated func appTranscriptSink() -> @Sendable ([UInt8]) -> Void {
 /// output with the time from the process's start to the first frame after
 /// the app's `open` (module 11a's cold-launch measurement; a line, not a
 /// mode, so the release build has it too).
-@MainActor enum LaunchReport {
+/// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the line
+/// ends with the engine the app's VM runs on, `engine=<e>`, and
+/// `fallback=<word>` when a default fell back; a row that does not say its
+/// engine cannot be compared with one that does. The shells' `mode=dev`
+/// and the Kajo app arm it too (`armShell`), after their tools' window.
+@MainActor public enum LaunchReport {
     static var link: AnyObject?
 
-    static func arm(build: String) {
+    /// `engine=<e>` and, when it fell back, ` fallback=<word>`.
+    public static func engineFields(_ rt: ShellRuntime?) -> String {
+        guard let rt else { return "engine=-" }
+        return "engine=\(rt.engine)" + (rt.engineResult.fallback.map { " fallback=\($0)" } ?? "")
+    }
+
+    /// A shell's launch: the same line, its `build=` naming the mode.
+    public static func armShell(build: String, runtime: ShellRuntime?) { arm(build: build, runtime: runtime) }
+
+    static func arm(build: String, runtime: ShellRuntime?) {
         guard CommandLine.arguments.contains("kajo-launch-report"), let start = processStart() else { return }
         #if os(macOS)
         AppKitHost.wakeDisplay()
         #endif
+        let engine = engineFields(runtime)
         let target = LinkTarget { ts in
             let now = Date().timeIntervalSince1970
             let ms = ((now - start) * 10_000).rounded() / 10
-            appLog("mode=app run=launch build=\(build) first_frame_ms=\(ms) thermal=\(ProcessInfo.processInfo.thermalState.rawValue)")
+            appLog("mode=app run=launch build=\(build) first_frame_ms=\(ms) thermal=\(ProcessInfo.processInfo.thermalState.rawValue) \(engine)")
             (link as? Invalidating)?.stop()
             link = nil
         }
@@ -229,7 +244,7 @@ nonisolated func appTranscriptSink() -> @Sendable ([UInt8]) -> Void {
     }
 
     /// The process's start (wall clock, seconds).
-    nonisolated static func processStart() -> Double? {
+    nonisolated public static func processStart() -> Double? {
         var info = unsafe kinfo_proc()
         var size = unsafe MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
@@ -334,7 +349,7 @@ public enum KajoApplication {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard r.start() else { return }
-                LaunchReport.arm(build: d == nil ? "release" : "debug")
+                LaunchReport.arm(build: d == nil ? "release" : "debug", runtime: r.runtime)
                 // `kajo-frames=<s>`: a release build counts its frames from
                 // here (a development build counts them beside its server).
                 if d == nil, let secs = FrameWindow.requested() { frames = FrameWindow(seconds: secs, build: "release") }

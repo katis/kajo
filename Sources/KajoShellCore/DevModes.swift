@@ -28,6 +28,9 @@ func devSocketPath(_ options: LaunchOptions) -> String {
 /// `tools/`): the host sets it in its client transport before the tools
 /// open, and the image never names a directory (the project directory,
 /// docs/modules/project-directory.md). Runs until the app quits.
+/// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): `jit=`
+/// names the engine (the hot JIT by default where the host carries the
+/// compiler); `quit=1` or `quit-after-ms=<n>` end it.
 @MainActor public final class DevMode {
     let options: LaunchOptions
     let platform: ShellPlatform
@@ -45,6 +48,11 @@ func devSocketPath(_ options: LaunchOptions) -> String {
         self.platform = platform
     }
 
+    /// The Mac apps under the hot JIT, step 2: whether the Kajo app and
+    /// `mode=dev` take the hot JIT when no `jit=` is given (on a host that
+    /// carries the compiler), as the rule written before the rows decided.
+    public static let hotByDefault = true
+
     public func start(resources: ShellResources = .main) {
         var o = Headless.Options()
         o.workers = options.int("workers", 2)
@@ -56,8 +64,12 @@ func devSocketPath(_ options: LaunchOptions) -> String {
         // records only (their sums cover the whole run).
         o.logCapacity = options.int("logs", Headless.Options.appLogCapacity)
         do {
+            // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md):
+            // the developer UI's default engine is the hot JIT where the
+            // host carries the compiler (step 2's rule decides it).
             let rt = try makeShellRuntime(imagePath: options.string("image", resources.devImage), options: o, platform: platform,
-                                       events: devTranscriptSink(), pairing: pairing)
+                                       events: devTranscriptSink(), pairing: pairing, launch: options,
+                                       hotByDefault: DevMode.hotByDefault)
             runtime = rt
             rt.clientHost?.readTargetsFile()
             rt.start()
@@ -77,8 +89,28 @@ func devSocketPath(_ options: LaunchOptions) -> String {
             let end = ShellVM.now() + 10_000_000_000
             while rt.vm.state(of: p) != .terminated && ShellVM.now() < end { rt.turn(.wake) }
             rt.vm.release(p)
+            LaunchTrace.step("tools-opened")
+            // The first frame after the tools' window (kajo-launch-report).
+            LaunchReport.armShell(build: options["product"] == "1" ? "product" : "dev", runtime: rt)
             platform.showStatus("dev: protocol \(s.path) token \(s.token)")
-            Output.shared.emit(resultLine("dev", options, "opened=1 protocol=\(s.path)"))
+            // What `session.open` answers a client of this image for its
+            // engine (primitive 172 through `DevProtocol hostEngine`).
+            var sessionEngine = "-"
+            if let q = rt.vm.spawn("hostEngine", receiver: "DevProtocol") {
+                let end = ShellVM.now() + 10_000_000_000
+                while rt.vm.state(of: q) != .terminated && ShellVM.now() < end { rt.turn(.wake) }
+                if case .string(let e)? = rt.vm.result(of: q) { sessionEngine = e }
+                rt.vm.release(q)
+            }
+            Output.shared.emit(resultLine("dev", options, "opened=1 protocol=\(s.path) session_engine=\(sessionEngine)"))
+            // The Mac apps under the hot JIT: `quit=1` (the gates' check of
+            // the default, and the quits while compiling) ends the app once
+            // the tools are open and the line is out; `quit-after-ms=<n>`
+            // after n ms of running.
+            if options["quit"] == "1" { finish(0) }
+            if let ms = options["quit-after-ms"].flatMap({ Int($0) }) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { finish(0) }
+            }
         } catch {
             platform.showStatus("dev: \(error)")
         }
@@ -150,6 +182,10 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
     var turns = 0
     var preempted = 0
     var viewCalls = 0
+    /// The Mac apps under the hot JIT, step 2: the main thread's time in
+    /// turns over the session (its busy fraction) and the process's usage.
+    var turnNsTotal: UInt64 = 0
+    var usage0 = ProcessUsage()
     var viewNs: [String: (n: Int, total: UInt64, max: UInt64)] = [:]
 
     // typing
@@ -185,7 +221,8 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         let classes = options.int("classes", 2000)
         let image = options.string("image", classes > 0 ? resources.dev2000Image : resources.devImage)
         do {
-            runtime = try makeShellRuntime(imagePath: image, options: o, platform: platform, events: sessionSink(), pairing: pairing)
+            runtime = try makeShellRuntime(imagePath: image, options: o, platform: platform, events: sessionSink(), pairing: pairing,
+                                           launch: options)
         } catch {
             Output.shared.emit(resultLine("devsession", options, "FAILED=1 error=\("\(error)".replacingOccurrences(of: " ", with: "_"))"))
             finish(2)
@@ -209,6 +246,7 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         }
         runtime.onTurn = { [unowned self] t, _ in
             self.turns += 1
+            if !self.finished && self.startTs > 0 { self.turnNsTotal &+= t.ns }
             if t.preempted { self.preempted += 1 }
             if t.ns > self.maxTurnNs { self.maxTurnNs = t.ns; self.maxTurn = t }
             if t.ns > 8_333_333 { self.longTurns += 1 }
@@ -228,6 +266,7 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             runtime.vm.release(l)
         }
         runtime.ticking = true
+        usage0 = ProcessUsage.now()
         startTs = Double(ShellVM.now()) / 1e9
         platform.startDisplayLink { [unowned self] ts, _ in
             if !self.finished && ts >= self.startTs { self.frameTimes.append(ts) }
@@ -355,6 +394,10 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         var line = "target=\(target == nil ? "local" : "remote") classes=\(options.int("classes", 2000)) load=\(load) workers=\(options.int("workers", 5)) typing=\(typing)"
         line += " seconds=\(f3(endTs - startTs)) nominal_hz=\(f2(nominal)) frames=\(fa.frames) expected=\(fa.expected) missed=\(fa.missed) drops=\(fa.drops)"
         line += " gap_p99_ms=\(f3(fa.gapP99Ms)) gap_max_ms=\(f3(fa.gapMaxMs)) turns=\(turns) preempted_turns=\(preempted) max_turn_ms=\(f3(Double(maxTurnNs) / 1e6)) view_calls=\(viewCalls)"
+        // The Mac apps under the hot JIT, step 2: the main thread's busy
+        // fraction (its turns' time over the session) and the process's CPU
+        // and wake-ups over the session.
+        line += " main_busy_frac=\(f3(endTs > startTs ? Double(turnNsTotal) / 1e9 / (endTs - startTs) : 0))" + ProcessUsage.now().fields(since: usage0)
         // The longest turn: what stopped it from ending at its budget.
         if let t = maxTurn {
             func ms(_ ns: UInt64) -> String { f1(Double(ns) / 1e6) }

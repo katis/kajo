@@ -141,7 +141,7 @@ gl_spec() {
     jit-default)     spec_cmd="scripts/lower-build.sh && swift run kajo build-image -o $o/dev-default.img --with tools --with types && swift run kajo test --no-verify && swift run kajo test $o/dev-default.img --no-verify && scripts/serve-default.sh $o/dev-default.img"
                      spec_check=jitdefault ;;
     compiler-tests)  spec_cmd="swift test --filter KajoCompilerTests" ;;
-    mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests; cat $o/mac-tests-rows.txt"
+    mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=dev quit=1; cat $o/mac-tests-rows.txt"
                      spec_check=mactests ;;
     ab)              spec_cmd="scripts/ab.sh ${GL_AB_BASE:-<merge base>} $o/ab"; spec_timeout=7200 ;;
     # Every step's status counts (the review fixes, part 2, item 11): the
@@ -256,8 +256,14 @@ gl_check_mactests() {
   local line=$(grep -E 'mode=tests ' $1 | grep -v FAILED | tail -1)
   local ok=0
   [[ -n $line && $line == *" failed=0 "* && $line == *" errored=0 "* && $line == *" vm_error=0 "* && $line != *" total=0 "* ]] && ok=1
-  print -r -- "gate check: mac shell tests mode $([[ $ok == 1 ]] && print ok || print FAILED)" >> $1
-  [[ $ok == 1 ]]
+  # The Mac apps under the hot JIT: mode=dev with no jit= is the Kajo app's
+  # default and must run the hot JIT, said by the host and by the image, with
+  # no fallback (a default that silently runs interpreted fails the gate).
+  local dev=$(grep -E 'mode=dev ' $1 | grep -v FAILED | tail -1)
+  local eok=0
+  [[ $dev == *" session_engine=jit-hot "* && $dev == *" engine=jit-hot "* && $dev != *"fallback="* ]] && eok=1
+  print -r -- "gate check: mac shell tests mode $([[ $ok == 1 ]] && print ok || print FAILED), default engine $([[ $eok == 1 ]] && print jit-hot || print FAILED)" >> $1
+  [[ $ok == 1 && $eok == 1 ]]
 }
 
 gl_kill_tree() {

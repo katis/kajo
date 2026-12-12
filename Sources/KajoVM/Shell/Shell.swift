@@ -588,6 +588,35 @@ public final class ShellVM: @unchecked Sendable {
         }
     }
 
+    /// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md, step
+    /// 1): what the shells' result lines say of the compile thread while an
+    /// app runs (an app does not close its VM, so `kajo`'s end line has no
+    /// counterpart there). ` jit_lowered= jit_groups= jit_entered=
+    /// jit_block_entered= jit_code_bytes= jit_cpu_ms= jit_stopped=
+    /// jit_pri=<base>/<current>` under a compile thread (its CPU and
+    /// priority from the kernel, by its thread's port) (leading space), else
+    /// the empty string. Read in a host stop: the workers are parked and
+    /// their counters still; the compile thread is parked or outside the VM,
+    /// so its own counters may be a batch's in progress (a report, not a
+    /// check). The priority is the kernel's for its thread, as the process's
+    /// ceiling let it be.
+    public func engineReport() -> String {
+        checkOpen("engineReport")
+        guard vm.config.nativeJit != nil else { return "" }
+        var fields: [(String, String)] = []
+        vm.withWorldStopped { fields = Headless.nativeRunReport(vm) }
+        func f(_ k: String) -> String { fields.first { $0.0 == k }?.1 ?? "-" }
+        var pri = "-", cpu = "-"
+        if let b = unsafe vm.state.pointee.native, let ps = unsafe b.pointee.publisher, let t = unsafe ps.pointee.thread,
+           let s = unsafe ThreadTelemetry.sample(port: t.port) {
+            pri = "\(s.basepri)/\(s.curpri)"
+            cpu = "\(Double(Int((Double(s.cpuNs) / 1e5).rounded())) / 10)"
+        }
+        return " jit_lowered=\(f("jitLowered")) jit_groups=\(f("nativeGroupsPublished")) jit_entered=\(f("jitEntered"))"
+            + " jit_block_entered=\(f("jitBlockEntered")) jit_code_bytes=\(f("jitCodeBytes")) jit_cpu_ms=\(cpu)"
+            + " jit_stopped=\(f("jitStopped")) jit_pri=\(pri)"
+    }
+
     /// The development answers (docs/modules/development-answers.md): an
     /// unhandled error in this development image stops its Process for the
     /// debugger (a client can still come) rather than being reported and

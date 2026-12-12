@@ -7,11 +7,17 @@
 // shared with the iOS shell):
 //
 //   Kajo.app/Contents/MacOS/Kajo mode=tests|golden|scenario|serve|dev|devsession|demo key=value...
+//
+// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the app
+// links the lowering (a static library, scripts/lower-build.sh) and
+// KajoAppJit; `jit=hot|all|product|off` chooses the engine of any mode, and
+// the product and `mode=dev` run the hot JIT when none is given.
 
 import AppKit
 import IOKit.pwr_mgt
 import KajoApp
 import KajoAppDevelopment
+import KajoAppJit
 import KajoShellCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -22,7 +28,10 @@ import KajoShellCore
 
     func applicationDidFinishLaunching(_ n: Notification) {
         LaunchTrace.step("did-finish-launching")
-        let options = LaunchOptions()
+        // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): this
+        // host carries the compiler (the iOS shell carries none).
+        var options = LaunchOptions()
+        options.compiler = KajoAppJit.compiler
         if options["mode"] == nil {
             startProduct(options)
             return
@@ -34,7 +43,7 @@ import KajoShellCore
         // status line (as 9b's socket's token is shown there); no button.
         let p = PairingScreen(host: h, style: .statusLine)
         pairing = p
-        let a = ShellApp(platform: h, pairing: p)
+        let a = ShellApp(platform: h, pairing: p, options: options)
         app = a
         Output.shared.setOnLine(statusSink { [weak h] line in h?.showStatus(line) })
         NSApp.activate()

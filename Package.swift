@@ -15,6 +15,10 @@ let package = Package(
         .library(name: "KajoAppDevelopment", targets: ["KajoAppDevelopment"]),
         .library(name: "KajoGenerator", targets: ["KajoGenerator"]),
         .library(name: "KajoDev", targets: ["KajoDev"]),
+        // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the
+        // compiler a Mac host hands to KajoApp. Linked by the Mac shell (the
+        // Kajo app) only; no generated app and no iOS build links it.
+        .library(name: "KajoAppJit", targets: ["KajoAppJit"]),
         .executable(name: "kajo", targets: ["kajo"]),
     ],
     // Module 11a's KajoAppBuild trait is gone with module 11b: a generated
@@ -80,10 +84,19 @@ let package = Package(
         // AOT 1: the native engine's producer (`kajo aot`): since the
         // Release module's part 5 the lowering's Swift side (the facts, the
         // options, the library's entry). Only the `kajo` tool and the tests
-        // link it; no app carries it (docs/modules/aot.md).
+        // link it, and since the Mac apps under the hot JIT the Kajo app
+        // through KajoAppJit; no generated app carries it (docs/modules/aot.md,
+        // docs/modules/mac-apps-jit.md).
         .target(
             name: "KajoAOT",
             dependencies: ["KajoVM"],
+            swiftSettings: [.strictMemorySafety()]
+        ),
+        // The Mac apps under the hot JIT: `KajoAppJit.compiler`, the JIT's
+        // set-up (KajoAOT's `JitSetups.make`) as KajoApp's `AppJit`.
+        .target(
+            name: "KajoAppJit",
+            dependencies: ["KajoApp", "KajoAOT", "KajoVM"],
             swiftSettings: [.strictMemorySafety()]
         ),
         // Headless command line: boot an image, run tests, serve the
@@ -125,9 +138,10 @@ let package = Package(
         .testTarget(
             name: "KajoCompilerTests",
             // Serving under the JIT (docs/modules/jit-serving.md): KajoAOT
-            // for the JIT's set-up of a target under test; no app target
-            // links it.
-            dependencies: ["KajoVM", "KajoCompiler", "KajoShellCore", "KajoDev", "KajoApp", "KajoAppDevelopment", "KajoGenerator", "KajoAOT"],
+            // for the JIT's set-up of a target under test; since the Mac apps
+            // under the hot JIT KajoAppJit, the shells' engine under test.
+            dependencies: ["KajoVM", "KajoCompiler", "KajoShellCore", "KajoDev", "KajoApp", "KajoAppDevelopment", "KajoGenerator", "KajoAOT",
+                           "KajoAppJit"],
             exclude: ["Fixtures"]
         ),
     ]
@@ -139,7 +153,7 @@ let package = Package(
 // and the package graph is the one above. On Linux the AppKit and UIKit
 // targets, the tests that depend on them and the fuzzers are left out.
 let leftOutOnLinux: Set<String> = [
-    "KajoApp", "KajoAppDevelopment", "KajoShellCore", "KajoCompilerTests",
+    "KajoApp", "KajoAppDevelopment", "KajoShellCore", "KajoCompilerTests", "KajoAppJit",
     "fuzz-kasm", "fuzz-snapshot", "fuzz-protocol", "fuzz-syntax",
 ]
 package.targets.removeAll { leftOutOnLinux.contains($0.name) }

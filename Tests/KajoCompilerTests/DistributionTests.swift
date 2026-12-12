@@ -183,19 +183,24 @@ import KajoVM
     /// The owner's answer to decision 98 ("Yeah, add allow-jit."): both
     /// signed copies of `kajo` carry the one entitlement that lets a
     /// hardened process map memory for code it compiles (`kajo run|test
-    /// --compile`), the app itself carries none, and the file holds that
-    /// key only. That a hardened copy then compiles, and that one signed
+    /// --compile`), and the file holds that key only. That a hardened copy then compiles, and that one signed
     /// without the file is refused, is `scripts/new-check.sh`'s check (it
     /// needs the `kajo` that has the lowering linked in).
-    @Test func bothSignedCopiesOfKajoCarryAllowJITAndNothingElseDoes() throws {
+    /// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md; the
+    /// owner, 2026-12-11: the Mac apps "should" run the hot JIT): the app
+    /// carries it too, and its check turned round; xcodegen does not.
+    @Test func bothSignedCopiesOfKajoAndTheAppCarryAllowJITAndXcodegenDoesNot() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dist = try String(contentsOf: root.appendingPathComponent("scripts/dist.sh"), encoding: .utf8)
         #expect(dist.contains("ent=$root/scripts/kajo.entitlements"))
         #expect(dist.contains("sign --options runtime --entitlements $ent $inner/bin/kajo\n"))
         #expect(dist.contains("sign --options runtime --entitlements $ent $app/Contents/Helpers/kajo\n"))
-        #expect(dist.components(separatedBy: "--entitlements $ent").count == 3, "the two copies of kajo and nothing else")
-        #expect(dist.contains("sign --options runtime $app\n"), "the app is signed without it")
+        #expect(dist.contains("sign --options runtime --entitlements $ent $app\n"), "the app is signed with it")
+        #expect(dist.components(separatedBy: "--entitlements $ent").count == 4, "the two copies of kajo and the app, nothing else")
+        #expect(dist.contains("sign --options runtime $app/Contents/Resources/xcodegen/bin/xcodegen\n"), "xcodegen without it")
+        #expect(dist.contains("for x in $inner/bin/kajo $app/Contents/Helpers/kajo $app; do"), "all three are read back")
         #expect(dist.contains("is signed without allow-jit"), "the signatures are read back")
+        #expect(dist.contains("xcodegen is signed with allow-jit\""), "and xcodegen's")
         #expect(dist.contains("[[ $rc == 0 && $cr == '\"compileRefused\":\"-\"' ]] || die"), "the signed kajo compiles or the build fails")
         let data = try Data(contentsOf: root.appendingPathComponent("scripts/kajo.entitlements"))
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil)

@@ -1,10 +1,16 @@
 import Foundation
+import KajoApp
 
 /// Launch arguments in the experiments' `key=value` form (`mode=scenario
 /// scenario=storm young=offload workers=5 seconds=10`); other arguments
 /// (Xcode's, `-NSDocumentRevisionsDebugMode`) are ignored.
 public struct LaunchOptions: Sendable {
     public var values: [String: String] = [:]
+    /// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the
+    /// compiler the host carries (the Mac shell sets `KajoAppJit.compiler`;
+    /// the iOS shell none). Not a launch argument: no argument, request or
+    /// image method can give a host a compiler it does not carry.
+    public var compiler: AppJit? = nil
 
     public init(_ arguments: [String] = CommandLine.arguments) {
         for a in arguments.dropFirst() {

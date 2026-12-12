@@ -331,9 +331,10 @@ import KajoAppDevelopment
         install = CheckoutInstaller.install(from: paths.bundledCheckout, to: paths.installedCheckout)
         let line = install.line(paths)
         Output.shared.emit("product version=\(paths.version) checkout=\(paths.installedCheckout) install=\(installTag)")
-        var o = LaunchOptions([])
-        o.values = options.values
+        // The launch's own options, the compiler the host carries with them.
+        var o = options
         o.values["mode"] = "dev"
+        o.values["product"] = "1"
         // The local target's directory goes to the host's transport through
         // the one setter (DevMode), the remembered ones with it.
         if o.values["project"] == nil, let tools = paths.toolsProject(after: install) {

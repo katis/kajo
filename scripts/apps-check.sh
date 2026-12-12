@@ -21,4 +21,40 @@ check() {
 }
 check macos -project $root/apps/KajoShell-macOS/KajoShell-macOS.xcodeproj -scheme Kajo
 check ios -project $root/apps/KajoShell-iOS/KajoShell-iOS.xcodeproj -scheme KajoShell -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+# The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the Mac
+# shell carries the compiler (KajoAOT and KajoAppJit, the lowering linked
+# in with its eight entries) and the iOS shell nothing of it, read on the
+# binaries as new-check reads an app's (symbols by module name, the
+# lowering's strings); KajoVM is the positive control.
+compiler() {
+  local b=$1
+  print -n "KajoAOT=$(nm $b 2>/dev/null | grep -c '[0-9]KajoAOT') KajoAppJit=$(nm $b 2>/dev/null | grep -c '[0-9]KajoAppJit') "
+  print -n "lowering=$(strings -a $b | grep -c -i -e kajo_lower -e cranelift) lower_entries=$(nm -gU $b 2>/dev/null | grep -c ' _kajo_lower_') "
+  print -n "KajoVM=$(nm $b 2>/dev/null | grep -c '[0-9]KajoVM')"
+}
+mac=$DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo
+ios=$DD-ios/Build/Products/Release-iphoneos/KajoShell.app/KajoShell
+cm=$(compiler $mac) ci=$(compiler $ios)
+print "compiler macos: $cm"
+print "compiler ios: $ci"
+[[ $cm != *"KajoAOT=0 "* && $cm != *"KajoAppJit=0 "* && $cm == *" lower_entries=8 "* && $cm != *"KajoVM=0" ]] \
+  || { print "compiler macos: FAILED the Mac shell does not carry the compiler"; fail=1; }
+[[ $ci == "KajoAOT=0 KajoAppJit=0 lowering=0 lower_entries=0 KajoVM="* && $ci != *"KajoVM=0" ]] \
+  || { print "compiler ios: FAILED the iOS shell carries something of the compiler (or no symbol table)"; fail=1; }
+# The default engine of the Kajo app (docs/modules/mac-apps-jit.md, "The
+# gates"): the built Mac shell launched once as mode=dev with no jit= (the
+# product's own DevMode), the tools opened and the app ended (quit=1); its
+# line must say the hot JIT, in the host's words and in the image's
+# (session_engine, what session.open answers), with no fallback. A default
+# that silently runs interpreted fails the gate, as jit-default fails for
+# kajo. KAJO_APPS_ENGINE_CHECK=0 leaves it out (by hand, for its timing).
+if [[ ${KAJO_APPS_ENGINE_CHECK:-1} == 1 ]]; then
+  t0=$SECONDS
+  line=$(gtimeout 300 $DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo mode=dev quit=1 outdir=$DD-engine 2> $DD-engine.err \
+    | grep -E '^mode=dev run=' | tail -1)
+  eng=$(print -r -- $line | grep -oE ' engine=[^ ]+( fallback=[^ ]+)?| session_engine=[^ ]+' | tr -d '\n')
+  print "engine default:$eng s=$(( SECONDS - t0 ))"
+  [[ $line == *" session_engine=jit-hot "* && $line == *" engine=jit-hot "* && $line != *"fallback="* ]] \
+    || { print "engine default: FAILED the Mac shell's default does not run the hot JIT"; fail=1; }
+fi
 exit $fail

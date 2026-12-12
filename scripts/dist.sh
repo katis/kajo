@@ -240,7 +240,7 @@ step frameworks; build_frameworks $ck $work || die "the frameworks did not build
 step app
 t0=$(date +%s)
 gtimeout 3600 xcodebuild -project $ck/apps/KajoShell-macOS/KajoShell-macOS.xcodeproj -scheme Kajo -configuration Release \
-  -derivedDataPath $work/appdd MARKETING_VERSION=$version KAJO_APP_IMAGES=product KAJO=$cli CODE_SIGN_IDENTITY=- build > $work/app.log 2>&1
+  -derivedDataPath $work/appdd MARKETING_VERSION=$version KAJO_APP_IMAGES=product KAJO=$cli KAJO_LOWER_DIR=$work/lower CODE_SIGN_IDENTITY=- build > $work/app.log 2>&1
 rc=$?
 errors=$(grep -cE "(^|: )error:" $work/app.log); warnings=$(grep -E "^/.*: warning:" $work/app.log | sort -u | wc -l | tr -d ' ')
 log "app: exit=$rc errors=$errors warnings=$warnings seconds=$(( $(date +%s) - t0 ))"
@@ -264,12 +264,15 @@ done_step app
 step sign
 # Inside out: every Mach-O and framework bundle first, the app last. The
 # hardened runtime on every executable. One entitlement, on the two copies
-# of kajo only (the owner, 2026-12-10: "Yeah, add allow-jit."): allow-jit,
-# without which `kajo run|test --compile` is refused its code region and
-# runs interpreted. Nothing else is needed (no unsigned memory, no library
+# of kajo (the owner, 2026-12-10: "Yeah, add allow-jit.") and, since the
+# Mac apps under the hot JIT (docs/modules/mac-apps-jit.md; the owner,
+# 2026-12-11: the Mac apps "should" run the hot JIT in development), on
+# the app: allow-jit, without which a hardened process is refused its code
+# region and runs interpreted (the app says `engine=interpreter
+# fallback=refused`). Nothing else is needed (no unsigned memory, no library
 # validation exception: the app and kajo load nothing but their own code,
-# the lowering being linked into kajo; serving needs none outside the App
-# Sandbox). The app itself compiles nothing and carries none.
+# the lowering being linked into both; serving needs none outside the App
+# Sandbox). xcodegen carries none.
 ent=$root/scripts/kajo.entitlements
 [[ -f $ent ]] || die "no $ent"
 ts=(--timestamp=none)
@@ -280,14 +283,15 @@ sign --options runtime --entitlements $ent $inner/bin/kajo
 for x in $inner/*.xcframework; do sign $x; done
 sign --options runtime $app/Contents/Resources/xcodegen/bin/xcodegen
 sign --options runtime --entitlements $ent $app/Contents/Helpers/kajo
-sign --options runtime $app
+sign --options runtime --entitlements $ent $app
 gtimeout 300 codesign --verify --deep --strict --verbose=2 $app > $out/codesign-verify.txt 2>&1 && log "codesign --verify --deep --strict: ok" || die "codesign --verify ($out/codesign-verify.txt)"
-# Both copies of kajo carry allow-jit in their signature, and nothing else does.
-for x in $inner/bin/kajo $app/Contents/Helpers/kajo; do
+# Both copies of kajo and the app carry allow-jit in their signature, and
+# xcodegen does not.
+for x in $inner/bin/kajo $app/Contents/Helpers/kajo $app; do
   gtimeout 60 codesign -d --entitlements - --xml $x 2> /dev/null | grep -q 'com.apple.security.cs.allow-jit' || die "$x is signed without allow-jit"
 done
-gtimeout 60 codesign -d --entitlements - --xml $app 2> /dev/null | grep -q 'allow-jit' && die "the app itself is signed with allow-jit"
-log "allow-jit: in both signed copies of kajo, not in the app"
+gtimeout 60 codesign -d --entitlements - --xml $app/Contents/Resources/xcodegen/bin/xcodegen 2> /dev/null | grep -q 'allow-jit' && die "xcodegen is signed with allow-jit"
+log "allow-jit: in both signed copies of kajo and in the app, not in xcodegen"
 done_step sign
 
 step notarize-app

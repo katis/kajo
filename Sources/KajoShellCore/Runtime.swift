@@ -8,15 +8,52 @@ import KajoVM
 /// client transport of primitive 164 attached (its token prompt in the
 /// pairing presenter's secure field), the image's kind noted for the
 /// telemetry.
+///
+/// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the
+/// engine is the launch's `jit=` (`shellEngineChoice`), with `hotByDefault`
+/// for the modes whose default is the hot JIT (the Kajo app and
+/// `mode=dev`); a fallback's line goes to the console once, and every
+/// result line says the engine (`Telemetry.suffix`).
 @MainActor func makeShellRuntime(imagePath: String, options: Headless.Options, platform: ShellPlatform,
-                                 events: @escaping @Sendable ([UInt8]) -> Void, pairing: PairingPresenter?) throws -> ShellRuntime {
+                                 events: @escaping @Sendable ([UInt8]) -> Void, pairing: PairingPresenter?,
+                                 launch: LaunchOptions = LaunchOptions(), hotByDefault: Bool = false) throws -> ShellRuntime {
     let host = ClientHost()
     var options = options
     if options.native == nil { options.native = shellNativeModule(for: imagePath) }
-    let rt = try ShellRuntime(imagePath: imagePath, options: options, platform: platform, events: events, client: host.callback)
+    let (choice, refusal) = shellEngineChoice(launch, hotByDefault: hotByDefault, native: options.native != nil)
+    if let refusal { Output.shared.emit(refusal) }
+    LaunchTrace.step("engine-chosen", "jit=\(choice?.mode ?? "off")")
+    let rt = try ShellRuntime(imagePath: imagePath, options: options, platform: platform, events: events, client: host.callback,
+                              engine: choice)
+    LaunchTrace.step("runtime-made", LaunchReport.engineFields(rt))
+    if let line = rt.engineResult.line { Output.shared.emit(line) }
     rt.attachClient(host, secrets: pairing)
     Telemetry.noteImage(release: rt.vm.isReleaseImage)
+    let vm = rt.vm
+    Telemetry.noteEngine(rt.engine, fallback: rt.engineResult.fallback) { [weak vm] in vm?.engineReport() ?? "" }
     return rt
+}
+
+/// What `jit=` asks for (`hot`, `all`, `product`, `off`; with none, the
+/// hot JIT where `hotByDefault`, else the interpreter). Answers nil for the
+/// interpreter. A host with no compiler (the iOS shell) refuses any `jit=`
+/// but `off` with a line and runs interpreted; so does any host beside
+/// `native=1`.
+func shellEngineChoice(_ launch: LaunchOptions, hotByDefault: Bool, native: Bool,
+                       environment: [String: String] = ProcessInfo.processInfo.environment) -> (AppEngineChoice?, refusal: String?) {
+    let asked = launch["jit"]
+    if asked == "off" { return (nil, nil) }
+    if let asked {
+        if launch.compiler == nil {
+            return (nil, "jit=refused jit=\(asked): this host carries no compiler; the mode runs interpreted")
+        }
+        if native {
+            return (nil, "jit=refused jit=\(asked): not beside native=1 (the native module is bound; no compile thread)")
+        }
+        return (AppEngineChoice(mode: asked, byDefault: false, jit: launch.compiler, environment: environment), nil)
+    }
+    guard hotByDefault, !native else { return (nil, nil) }
+    return (AppEngineChoice(mode: "hot", byDefault: true, jit: launch.compiler, environment: environment), nil)
 }
 
 /// AOT 1, part 5: with the launch argument `native=1`, an image's compiled

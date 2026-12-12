@@ -54,7 +54,7 @@ private struct HandRunScribble {
 /// Every public member of `ShellVM`: checked (its body calls
 /// `checkOpen("<name>")`, once per accessor) or exempt, with why.
 let shellVMChecked: Set<String> = [
-    "start", "openProtocol", "stopsForDebugger", "engine", "runTurn", "checkStuck", "spawn", "state", "result", "failure",
+    "start", "openProtocol", "stopsForDebugger", "engine", "engineReport", "runTurn", "checkStuck", "spawn", "state", "result", "failure",
     "waitUntilTerminated", "terminate", "release", "liveProcessCount", "resumedProcessCount", "isReleaseImage",
     "nativeBindReport", "nativeGenerated", "snapshot", "counters", "collectorReport", "mainThreadCounters",
     "pauses", "threads", "hopLatencies", "onDelayQueue",

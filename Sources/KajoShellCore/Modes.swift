@@ -66,9 +66,10 @@ public func runGolden(_ options: LaunchOptions, resources: ShellResources = .mai
             let files = paths.map { (path: $0, text: (try? String(contentsOfFile: $0, encoding: .utf8)) ?? "") }
             // AOT 1: native=1 binds the kernel's module (kasm/<name>.kasm.native.dylib).
             o.native = shellNativeModule(for: resources.kasm(name))
+            let ko = goldenEngine(options, o, files: files)
             let t0 = Telemetry.thermal()
             let u0 = ProcessUsage.now()
-            let r = Headless.run(files, options: o)
+            let r = Headless.run(files, options: ko)
             failed += emitGolden("kasm", name, want, workers, r, t0, options, ProcessUsage.now().fields(since: u0))
         }
     }
@@ -78,11 +79,29 @@ public func runGolden(_ options: LaunchOptions, resources: ShellResources = .mai
             let t0 = Telemetry.thermal()
             let u0 = ProcessUsage.now()
             o.native = shellNativeModule(for: resources.smalltalkImage(name))
-            let r = Headless.run(image: bytes, options: o)
+            let r = Headless.run(image: bytes, options: goldenEngine(options, o, imagePath: resources.smalltalkImage(name)))
             failed += emitGolden("st", name, want, workers, r, t0, options, ProcessUsage.now().fields(since: u0))
         }
     }
     Output.shared.emit(resultLine("golden", options, "summary=1 failed=\(failed)"))
+}
+
+/// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): a golden
+/// kernel runs no ShellVM, so its engine is chosen here, through the same
+/// `AppEngine.prepare` (interpreted unless `jit=` says otherwise).
+private func goldenEngine(_ options: LaunchOptions, _ o: Headless.Options, imagePath: String? = nil,
+                          files: [(path: String, text: String)] = []) -> Headless.Options {
+    var ko = o
+    var fallback: String? = nil
+    let (choice, refusal) = shellEngineChoice(options, hotByDefault: false, native: o.native != nil)
+    if let refusal { Output.shared.emit(refusal) }
+    if let c = choice {
+        let r = AppEngine.prepare(c, imagePath: imagePath, files: files, options: &ko)
+        if let line = r.line { Output.shared.emit(line) }
+        fallback = r.fallback
+    }
+    Telemetry.noteEngine(ko.engine, fallback: fallback)
+    return ko
 }
 
 private func emitGolden(_ kind: String, _ name: String, _ want: Int64, _ workers: Int, _ r: Headless.Outcome,
@@ -136,7 +155,8 @@ private func emitGolden(_ kind: String, _ name: String, _ want: Int64, _ workers
         o.workers = options.int("workers", 2)
         o.heapMiB = options.int("heap", 512)
         do {
-            let rt = try makeShellRuntime(imagePath: resources.kernelImage, options: o, platform: platform, events: sink, pairing: pairing)
+            let rt = try makeShellRuntime(imagePath: resources.kernelImage, options: o, platform: platform, events: sink, pairing: pairing,
+                                          launch: options)
             runtime = rt
             rt.start()
             let filter: ShellValue = options["filter"].map { .string($0) } ?? .nil

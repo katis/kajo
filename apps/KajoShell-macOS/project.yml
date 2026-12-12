@@ -47,6 +47,20 @@ targets:
         SWIFT_COMPILATION_MODE: wholemodule
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_IDENTITY: "-"
+        # The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the
+        # lowering, a static library built by scripts/lower-build.sh (the one
+        # place cargo is called) into KAJO_LOWER_DIR, linked in whole for
+        # arm64 (the lowering is arm64 only; an x86_64 slice runs
+        # interpreted) with its entries kept under dead stripping. The app's
+        # code is in the executable itself in both configurations (no debug
+        # dylib), where the lowering is looked up (RTLD_MAIN_ONLY).
+        KAJO_LOWER_DIR: $(SRCROOT)/../../.build/lower
+        ENABLE_DEBUG_DYLIB: NO
+        OTHER_LDFLAGS[arch=arm64]: >-
+          $(inherited) -Wl,-force_load,$(KAJO_LOWER_DIR)/release/libkajo_lower.a
+          -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object
+          -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release
+          -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats
     dependencies:
       - package: kajo
         product: KajoShellCore
@@ -56,6 +70,23 @@ targets:
         product: KajoAppDevelopment
       - package: kajo
         product: KajoVM
+      - package: kajo
+        product: KajoAppJit
+    preBuildScripts:
+      - name: Build the lowering
+        basedOnDependencyAnalysis: false
+        # The static library the link reads: declared, so the link waits
+        # for this phase (the lesson: a build phase's product is its output).
+        outputFiles:
+          - $(KAJO_LOWER_DIR)/release/libkajo_lower.a
+        script: |
+          set -e
+          # The environment Xcode gives a script is not cargo's: without
+          # these, a change of the deployment target or SDK would rebuild
+          # the crate for the app and again for the gates.
+          env -u MACOSX_DEPLOYMENT_TARGET -u SDKROOT -u ARCHS -u CC -u CXX -u LD -u LIBRARY_PATH \
+            KAJO_LOWER_TARGET_DIR="$KAJO_LOWER_DIR" "$SRCROOT/../../scripts/lower-build.sh" host
+          test -f "$KAJO_LOWER_DIR/release/libkajo_lower.a"
     postBuildScripts:
       - name: Bundle images
         basedOnDependencyAnalysis: false

@@ -197,7 +197,7 @@ import KajoVM
         mainQoS = Telemetry.qosName(qos_class_self().rawValue)
         do {
             runtime = try makeShellRuntime(imagePath: resources.shellImage, options: o, platform: platform,
-                                       events: transcriptSink(), pairing: pairing)
+                                       events: transcriptSink(), pairing: pairing, launch: options)
         } catch {
             Output.shared.emit(resultLine("scenario", options, "scenario=\(name) FAILED=1 error=\("\(error)".replacingOccurrences(of: " ", with: "_"))"))
             finish(2)

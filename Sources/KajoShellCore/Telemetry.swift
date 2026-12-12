@@ -5,6 +5,8 @@ import Synchronization
 
 /// Module 8d: the kind of the image the shell opened last ("-" before one).
 private let openedImageKind = Mutex<String>("-")
+private let openedEngine = Mutex<String>("interpreter")
+private let engineReporter = Mutex<(@Sendable () -> String)?>(nil)
 
 // Device telemetry for every result line (AGENTS.md: device numbers carry a
 // thermal state; log the QoS each thread got; energy from ri_energy_nj is
@@ -63,7 +65,18 @@ public enum Telemetry {
     /// Appended to every result line.
     public static func suffix() -> String {
         let (fp, peak) = footprint()
-        return " thermal=\(thermal()) footprint_mb=\(mb(fp)) footprint_peak_mb=\(mb(peak)) avail_mb=\(availableMB()) image=\(imageKind)"
+        return " thermal=\(thermal()) footprint_mb=\(mb(fp)) footprint_peak_mb=\(mb(peak)) avail_mb=\(availableMB()) image=\(imageKind) engine=\(engineFields)"
+            + (engineReporter.withLock { $0 }?() ?? "")
+    }
+
+    /// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the
+    /// engine of the runtime the shell made (`interpreter` before any, as
+    /// the golden mode's Headless runs are), with `fallback=<word>` when a
+    /// choice fell back.
+    public static var engineFields: String { openedEngine.withLock { $0 } }
+    public static func noteEngine(_ engine: String, fallback: String?, report: (@Sendable () -> String)? = nil) {
+        openedEngine.withLock { $0 = engine + (fallback.map { " fallback=\($0)" } ?? "") }
+        engineReporter.withLock { $0 = report }
     }
 
     /// Module 8d: `release` or `development`, the kind of the image the

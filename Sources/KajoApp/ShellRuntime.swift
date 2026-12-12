@@ -54,17 +54,31 @@ final class RuntimeLink: @unchecked Sendable {
 
     /// Open `imagePath` with `options`; `events` gets the kernel's NDJSON
     /// stream on the emitting VM thread; `client` is primitive 164's
-    /// transport (module 9c), when the host has one.
+    /// transport (module 9c), when the host has one. The Mac apps under the
+    /// hot JIT (docs/modules/mac-apps-jit.md): `engine` is what the launch
+    /// asks of the engine (nil: the options as given); the JIT is set up
+    /// through `AppEngine.prepare`, and here, the one place, the VM is told
+    /// what runs it (`ShellVM.engine`: `jit-<mode>`, `module` for a native
+    /// module, else `interpreter`), which `session.open` answers.
     public init(imagePath: String, options: Headless.Options, platform: ShellPlatform,
                 events: @escaping @Sendable ([UInt8]) -> Void,
-                client: (@Sendable (ViewCall) -> ShellValue?)? = nil) throws {
+                client: (@Sendable (ViewCall) -> ShellValue?)? = nil,
+                engine choice: AppEngineChoice? = nil) throws {
         let link = RuntimeLink(events: events, client: client)
         self.link = link
         self.platform = platform
+        var options = options
+        engineResult = choice.map { AppEngine.prepare($0, imagePath: imagePath, options: &options) } ?? AppEngineResult()
         vm = try ShellVM(imageAt: imagePath, options: options, callbacks: ShellRuntime.callbacks(link))
+        vm.engine = options.engine
         link.runtime = self
         platform.eventHandler = { [weak self] e in self?.deliver(e) }
     }
+
+    /// The engine the VM runs on (`ShellVM.engine`'s value), and the word
+    /// and line of a choice that fell back (nil when it did not).
+    public var engine: String { vm.engine }
+    public let engineResult: AppEngineResult
 
     /// Module 11a: what a development build keeps beside the runtime while
     /// it serves (KajoAppDevelopment's transport, advertisement and client

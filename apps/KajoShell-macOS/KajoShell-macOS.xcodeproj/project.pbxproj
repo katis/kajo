@@ -11,6 +11,7 @@
 		1CAC2CF3CC09D96CD86D9CED /* KajoApp in Frameworks */ = {isa = PBXBuildFile; productRef = F1CD2B1C374D963DB321008F /* KajoApp */; };
 		6F518A09CC91E5EA156E4008 /* KajoVM in Frameworks */ = {isa = PBXBuildFile; productRef = 303F43D1B77AA430F71DB1B8 /* KajoVM */; };
 		73702316A608BBA76B735F3C /* KajoShellCore in Frameworks */ = {isa = PBXBuildFile; productRef = D7E5281D64D5435A62EA8F43 /* KajoShellCore */; };
+		7A61650B3D2DDBCFF0514328 /* KajoAppJit in Frameworks */ = {isa = PBXBuildFile; productRef = DFD91A30580FDE2EAE0B1AC0 /* KajoAppJit */; };
 		FCD2BE493CE7CDA43D289A07 /* MacShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 472C2ABD65D9B61A24DEAD0A /* MacShell.swift */; };
 /* End PBXBuildFile section */
 
@@ -29,6 +30,7 @@
 				1CAC2CF3CC09D96CD86D9CED /* KajoApp in Frameworks */,
 				03EDC7536A5F199F7D14CBDA /* KajoAppDevelopment in Frameworks */,
 				6F518A09CC91E5EA156E4008 /* KajoVM in Frameworks */,
+				7A61650B3D2DDBCFF0514328 /* KajoAppJit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -75,6 +77,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = E5BFE044CAB828EC8BBB882C /* Build configuration list for PBXNativeTarget "Kajo" */;
 			buildPhases = (
+				999FDC5B1A2D84938740FA53 /* Build the lowering */,
 				92255EB021FA2E9478E378F7 /* Sources */,
 				CBB30F725A67E63E019DA673 /* Frameworks */,
 				5E5A675280E692F14A2E1F09 /* Bundle images */,
@@ -89,6 +92,7 @@
 				F1CD2B1C374D963DB321008F /* KajoApp */,
 				88500919A7DE6FCE30065338 /* KajoAppDevelopment */,
 				303F43D1B77AA430F71DB1B8 /* KajoVM */,
+				DFD91A30580FDE2EAE0B1AC0 /* KajoAppJit */,
 			);
 			productName = Kajo;
 			productReference = 36E853619F03179D2B1683D1 /* Kajo.app */;
@@ -151,6 +155,26 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nif [[ \"$KAJO_APP_IMAGES\" == product ]]; then platform=product; else platform=mac; fi\n\"$SRCROOT/../Shared/build-images.sh\" \"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\" $platform\n";
 		};
+		999FDC5B1A2D84938740FA53 /* Build the lowering */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build the lowering";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(KAJO_LOWER_DIR)/release/libkajo_lower.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\n# The environment Xcode gives a script is not cargo's: without\n# these, a change of the deployment target or SDK would rebuild\n# the crate for the app and again for the gates.\nenv -u MACOSX_DEPLOYMENT_TARGET -u SDKROOT -u ARCHS -u CC -u CXX -u LD -u LIBRARY_PATH \\\n  KAJO_LOWER_TARGET_DIR=\"$KAJO_LOWER_DIR\" \"$SRCROOT/../../scripts/lower-build.sh\" host\ntest -f \"$KAJO_LOWER_DIR/release/libkajo_lower.a\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -171,16 +195,19 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				KAJO_APP_IMAGES = all;
+				KAJO_LOWER_DIR = "$(SRCROOT)/../../.build/lower";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.0;
+				"OTHER_LDFLAGS[arch=arm64]" = "$(inherited) -Wl,-force_load,$(KAJO_LOWER_DIR)/release/libkajo_lower.a -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.katajamaki.kajo;
 				PRODUCT_NAME = Kajo;
 				SDKROOT = macosx;
@@ -195,16 +222,19 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				KAJO_APP_IMAGES = all;
+				KAJO_LOWER_DIR = "$(SRCROOT)/../../.build/lower";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 0.0;
+				"OTHER_LDFLAGS[arch=arm64]" = "$(inherited) -Wl,-force_load,$(KAJO_LOWER_DIR)/release/libkajo_lower.a -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats";
 				PRODUCT_BUNDLE_IDENTIFIER = dev.katajamaki.kajo;
 				PRODUCT_NAME = Kajo;
 				SDKROOT = macosx;
@@ -378,6 +408,10 @@
 		D7E5281D64D5435A62EA8F43 /* KajoShellCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = KajoShellCore;
+		};
+		DFD91A30580FDE2EAE0B1AC0 /* KajoAppJit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KajoAppJit;
 		};
 		F1CD2B1C374D963DB321008F /* KajoApp */ = {
 			isa = XCSwiftPackageProductDependency;
