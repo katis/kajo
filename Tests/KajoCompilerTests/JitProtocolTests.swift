@@ -469,16 +469,21 @@ func rangeText(_ frame: JSONValue, source: String) -> String {
         let before = t.look
         let filters = (jitEnv["KAJO_JIT_SERVE_TESTS"] ?? "IntegerTest* StringTest* OrderedCollectionTest* DictionaryTest* IntervalTest* SymbolTest*")
             .split(separator: " ").map(String.init)
-        var total = 0
-        for f in filters {
-            let mark = s.eventMark
-            let r = try s.request("test.run", [("filter", .string(f))], timeout: compilerTestsUnderThreadSanitizer ? 1800 : 600)
-            #expect(r["failuresAndErrors"]?.int == 0, "\(f): \(r)")
-            let finished = s.waitForEvent(since: mark, timeout: 60) { $0["kind"]?.string == "run.finished" }
-            total += Int(finished?["total"]?.int ?? 0)
-        }
-        let after = t.look
-        print("jit-serve test.run tests=\(total) \(t.lookLine(after))")
+        // The subsets are run again until compiled code ran them: in a
+        // release build one round ends before the compile thread's first
+        // group (a fixed amount of work is a clock at the build's speed).
+        var total = 0, rounds = 0
+        let after = try t.waitEngine("groups published and entered during test.run", drive: {
+            rounds += 1
+            for f in filters {
+                let mark = s.eventMark
+                let r = try s.request("test.run", [("filter", .string(f))], timeout: compilerTestsUnderThreadSanitizer ? 1800 : 600)
+                #expect(r["failuresAndErrors"]?.int == 0, "\(f): \(r)")
+                let finished = s.waitForEvent(since: mark, timeout: 60) { $0["kind"]?.string == "run.finished" }
+                total += Int(finished?["total"]?.int ?? 0)
+            }
+        }) { $0.groupsPublished > before.groupsPublished && $0.jit.entered > before.jit.entered && rounds > 0 }
+        print("jit-serve test.run rounds=\(rounds) tests=\(total) \(t.lookLine(after))")
         #expect(total > 20, "only \(total) tests ran")
         #expect(after.groupsPublished > before.groupsPublished && after.jit.entered > before.jit.entered, "\(t.lookLine(after))")
     }
