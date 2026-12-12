@@ -373,3 +373,46 @@ ten launches an arm interleaved after a warm-up, both with the checkout's
 lowering named): wall clock median 10.20 s (10.17 to 10.23) against 10.14
 (10.06 to 10.19); CPU median 5.125 s against 5.055. Every launch
 `engine=jit-hot`.
+
+### Step 2: the instruments (0226a6d)
+
+**2a. Typing is a phase.** The addendum was written first
+(`rule/step2a-addendum.txt`, 16:44:08; its first row 16:47:58). Arm A is
+the default interval (50 ms, six frames at 120 Hz), arm B the new launch
+argument `typing-interval-us=51300` (6.156 frames), each 20 launches of
+`mode=devsession typing=200 classes=2000 load=storm jit=off`, alternating,
+a warm-up first (`step2/run1/T-storm-2a.txt`, read by
+`scripts/read-2a.py` into `step2/run1/read.txt`, every launch printed).
+
+| arm | p50 per launch (ms) | p50 span | launches with p99 - p50 <= 1 ms | median p50 | median p99 |
+|---|---|---|---|---|---|
+| A, 50 ms | 1.18 to 8.26 | 7.08 | 18 of 20 | 3.84 | 4.30 |
+| B, 51.3 ms | 4.36 to 4.53 | 0.17 | 0 of 20 (p99 - p50 3.9 to 4.1, one launch 84.3) | 4.45 | 8.46 |
+
+Clause P holds on both counts: with a timer of exactly six frames each
+launch's keys all wait the same part of a frame, and which part is the
+launch's draw (A's p50s span 7.1 ms, nearly a frame); with an interval
+that walks through the frame every launch reads the same distribution (a
+p50 near half a frame, a p99 near a whole one). So the rule's T rows run
+with `typing-interval-us=51300` in step 3; the default of
+`mode=devsession` stays 50 ms. `scripts/check-tier-test.sh` ran by hand
+for about 30 s at 16:49 during these rows (`step2/run1/beside-notes.txt`).
+
+**2b. What a session row now says.** `mode=devsession`'s line gains
+`type_interval_us` (typing rows), `stops_window=<kind>:<count>:<longest
+ms>,...` (the stops whose start lies inside the window), under a compile
+thread `jitw_flushes_main`, `jitw_flushes`, `jitw_entered_main`,
+`jitw_entered`, `jitw_declined_main`, `jitw_declined`, `jitw_ticks_main`,
+`jitw_lowered`, `jitw_groups` and `jitw_cpu_ms` (the difference over the
+window of `ShellVM.jitWindow()`, read in a host stop at the window's two
+ends; `_main` is worker 0, the main thread; entries count a send's and a
+block's), and `steps_max_turn_ms=<step>:<ms>,...` (each named step's own
+longest main turn, from the turns' ends kept during the window). Nothing
+is read on a hot path. One row (`step2/try.txt`, `jit=hot`, idle):
+`stops_window=other:10:0.07 jitw_flushes_main=91 jitw_flushes=347
+jitw_entered_main=442915 jitw_entered=7055679 jitw_declined_main=943984
+jitw_declined=4821786 jitw_ticks_main=1478 jitw_lowered=438 jitw_groups=438
+jitw_cpu_ms=809.9 ... steps_max_turn_ms=open:3.04,...,error.debugger:8.65,
+...,define.retry:12.18,drop.stop:8.44,...`. `ShellVM.jitWindow` is a
+checked member (`ClosedShellCallsTests`' table); `JitSetupTests` reads it
+nil interpreted and growing under the JIT.
