@@ -1,0 +1,179 @@
+# Where an image may be saved
+
+Brief, 2026-12-12, by the main session while the owner was away, from a
+reader's facts (`~/kajo-scratch/image-save-path/facts.md`, 107 facts
+read at 508a778; each has a file and a line). The owner, 2026-12-12, on
+the question whether the host should decide where a save may write:
+"The image file path should be limited and follow standard OS
+conventions" (decision 108).
+
+The main session's reading of that sentence, which the owner may
+correct: a program in the image gives at most a file name and never a
+folder; the host decides the folder; the folder is the system's place
+for an app's data; anything that tries to leave the folder is refused
+as a value. This is the shape of the project directory (decision 31)
+and of the pairing token: what the less trusted side used to hand the
+host, the host now owns.
+
+## Where things stand (from the facts)
+
+- Primitive 142 (`savePrimitive`) takes nil or a String or Symbol. A
+  String is a path, written as it is with one Foundation call: no check
+  of its components, no link handling, relative paths accepted, in a
+  release image and in a serving target alike (facts 3, 5, 39, 41, 45,
+  46). nil hands the bytes to the host (fact 6).
+- The save happens before the file is written and is counted even when
+  the write fails (facts 4, 8). The kernel's one error text covers every
+  cause (fact 48).
+- No Smalltalk or kasm code passes a path: every sender passes nil
+  (facts 13 to 16). Three Swift tests pass one, each under the temporary
+  directory: two through `ShellVM.snapshot(to:)`, one as source through
+  `evaluate` (facts 17, 19, and section G).
+- The host's own save, `ShellVM.snapshot(to:)`, goes through the image's
+  method with a String path; its only callers are those two tests
+  (facts 18, 19).
+- Nobody takes a `snapshot: nil` image in a `ShellVM` host: up to eight
+  images stay in memory (facts 20, 21). `kajo run --snapshot-to` takes
+  them in `Headless.run` and writes the person's own path with host code
+  (fact 23).
+- No protocol request and no menu item saves; over the protocol the only
+  way is `evaluate` (section A, "The development protocol and the
+  developer UI").
+- The file primitives of module 8e already confine a write to a
+  directory the host named: `sourcesPath` and `writeTemporary(beside:)`
+  over `PlatformFiles` (a temporary file created exclusively without
+  following a link, then a rename), on Darwin and Linux (facts 51 to 56,
+  section F).
+- Standard places today are two forms on the Mac, `Application
+  Support/Kajo` for the Kajo app and `Application Support/<bundle
+  identifier>` for the token, and the container's Application Support on
+  iOS; the command-line `kajo` has `~/.kajo/targets` and nothing else;
+  no code reads an XDG variable (facts 58 to 68).
+- Primitive 142 is in a core directory; the hosts are not (section H).
+
+## What is built
+
+**1. The image gives a name.** Primitive 142's argument is nil, as
+today, or a file name: one path component of valid UTF-8, 1 to 255
+bytes, with no `/` and no NUL, not `.` or `..`, not starting with `.`.
+Anything else is refused before anything is saved. A refusal is a value
+the kernel turns into an Error that says which rule refused (the make
+primitive's way), never a trap and no longer one text for every cause.
+
+**2. The host owns the folder and the write.** The primitive writes no
+file. With a name it hands the name and the bytes to the host, through
+one host hook called as the blocking hooks are, and answers what the
+host answered. A host that set no folder refuses a name ("this host
+gives no place to save"). The host writes with the confined write that
+exists (a temporary file beside the target, created exclusively without
+following a link, renamed over it), into its folder and nowhere else;
+the folder itself is made by the host when it sets it, and a folder
+whose last component is a link is refused. A save of the same name
+replaces the file. If the agent finds the hook costs more core change
+than a confined write inside the primitive (the directory a setting the
+host gives, as `--sources` is), it builds that instead and says why;
+either way no path from the image is ever joined to anything but the
+host's folder.
+
+**3. Each host's folder, by the system's convention.**
+
+| host | folder |
+|---|---|
+| the Kajo app (product mode) | `<support>/Images`, where `<support>` is its existing `Application Support/Kajo` (`KAJO_SUPPORT_DIR` in tests) |
+| a generated app on the Mac | `Application Support/<bundle identifier>/Images`, found through `FileManager.urls(for:in:)` |
+| a generated app on iOS, and the iOS shell | `Library/Application Support/Images` in the app's container |
+| `kajo run`, `kajo test` and a serving `kajo` | `--saves <dir>` when given; else the user's data folder: `~/Library/Application Support/kajo/Images` on the Mac, `$XDG_DATA_HOME/kajo/images` or `~/.local/share/kajo/images` on Linux |
+| the shells' measuring modes (`mode=tests`, `scenario`, `golden`, ...) | none unless `saves=<dir>` is given: a name is refused |
+
+One function a system decides the default folder, outside the core, and
+a test reads it on both systems. The folder is made on the first save,
+not at launch (a host that never saves leaves no empty folder).
+
+**4. The image may ask.** `Smalltalk saveDirectory` answers the host's
+folder as a String, or nil where the host gives none (a primitive that
+reads the host's value, as the image may ask which project directory it
+has). `Smalltalk snapshot:` keeps its name and its answers.
+
+**5. The host's own save.** `ShellVM.snapshot(to:)` no longer passes a
+path through the image: it asks the image to save with nil, takes the
+bytes and writes them itself (the host's own path is the host's
+business). `ShellVM` gains the accessor for saved images that
+`Headless.run` has, so a `snapshot: nil` in an app is something the host
+can take, and the hosts that never take one drop the bytes instead of
+keeping eight images.
+
+**6. The count.** `snapshots` counts saves made; say so in the doc, and
+add a counter of saves written and of saves refused, on the run line.
+
+## Tests, first
+
+Each fails on the start or has a broken variant.
+
+- The refusals, as a table over the primitive: an absolute path, a
+  relative path with a `/`, `..`, `.`, a name starting with `.`, an
+  empty String, 256 bytes, a NUL, invalid UTF-8, a non-String. Each is
+  refused with its reason, nothing is saved (the counter), and no file
+  appears anywhere (a watched temporary tree). On the start the first
+  two write a file.
+- A good name lands in the host's folder and nowhere else; the same name
+  twice leaves the second image; the saved file loads and resumes.
+- Links: the target name is a link to a file outside (the link is
+  replaced, the outside file untouched); the folder's last component is
+  a link (refused); a link planted while a save is in progress does not
+  move the write (the temporary file is created exclusively).
+- No folder set: a name is refused with its line and `snapshot: nil`
+  still works.
+- Each host's default folder, by a seam for the home directory and the
+  environment, on the Mac and on Linux (`XDG_DATA_HOME` set, unset,
+  relative: a relative value is ignored, as the XDG text says).
+- A serving target: `Smalltalk snapshot: 'a.img'` through `evaluate`
+  writes into the target's folder; `Smalltalk snapshot: '/tmp/a.img'`
+  is an error reply and writes nothing.
+- A release image saves a name into its folder (see the questions).
+- `ExtremeIntegerTests` gets primitive 142 (it does not reach it today,
+  fact section G), and the snapshot fuzzer's seeds are unchanged.
+- The three tests that pass a path today are changed to a name with a
+  folder the test sets, or to the host's own save.
+
+## The gates
+
+Core tier. `interpret` identical in the disassembly diff; if `VMConfig`
+or `VMState` gains a field, the diff says which functions moved by an
+offset (the lesson: a settings struct the hot path reads through does
+not grow; put a new setting behind a reference that exists). The Linux
+gate by hand before the tier for the default folder's test. A gate
+script that changes owes `check-tier-test`.
+
+## The bar
+
+- No write of an image outside the host's folder from any image code,
+  shown by the refusal table with a watched tree.
+- Every refusal a value with its reason.
+- Each host's folder is the table's, read by a test.
+- The docs say it: `docs/modules/image-processes.md` (how a save is
+  written), the kernel's method comment, `kajo`'s usage text.
+
+## Not in this module
+
+A menu item or a protocol request that saves; choosing the folder in a
+panel; moving the Kajo app's support folder or the token; the sandbox;
+iCloud; `kajo build-image -o` and `kajo seal`, whose paths are the
+person's own words on a command line.
+
+## Choices this brief builds as recommended
+
+The owner may reverse each.
+
+1. The image gives a name only; no sub-folders.
+2. The command-line `kajo` has a default folder by the system's
+   convention, and `--saves` names another. (The other reading: no
+   default, so a `kajo` with no `--saves` refuses a name.)
+3. A release image may save a name into its app's folder. (An app that
+   keeps its state by saving its image needs it; the folder is the
+   app's own.)
+4. The Kajo app saves beside its checkout under `Application
+   Support/Kajo`; a generated app under its bundle identifier, where its
+   token is.
+5. Saved images are not listed, pruned or limited in number or size by
+   the host; a program that saves in a loop fills the folder as any
+   program that writes files does.
