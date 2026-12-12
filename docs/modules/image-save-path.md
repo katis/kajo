@@ -211,3 +211,89 @@ two hosts would have shared one folder, and a name saved by one would have
 replaced the other's file. The command-line tool's folder is
 `~/Library/Application Support/kajo-cli/Images`. A test shows that no two
 hosts of the table name the same folder when case is ignored.
+
+## As built
+
+Build agent, 2026-12-12, from ec33069. This section is written as the
+work goes and its first part says what is not met.
+
+### What is not met, said first
+
+(Filled in at the hand-back.)
+
+### Step 0
+
+**0a. A wait on the VM's progress.** `Runtime.waitAllTerminatedOnProgress`
+(`Tests/KajoVMTests/Processes/ProgressWait.swift`) waits for a test's
+Processes and fails on a quiet stretch of the VM's own progress, not on a
+clock: any change of the stops, the slices, the preemptions, the
+terminations, the young collections opened (each nursery's sequence word)
+or the marking cycle, all atomic reads, so a held collector cannot hold
+the waiter; quiet 120 s (600 under the sanitizer) and a ceiling of 1800 s
+(3600) for a run that keeps moving. It prints `<name>.quiet` (kind quiet)
+and `<name>` (kind deadline, against the ceiling), a `progress-wait` line
+a minute while it waits, and on a failure the collector's state from
+atomic reads (`collecting=`, `done=`, `opened=`, the young collector's
+and the marker's CPU) and a line for each live Process with its state,
+its worker, what it waits on and its frames (`VM.liveProcesses`, in a
+host stop on a thread of its own given 30 s).
+
+The forced runs, by hand, in a debug build
+(`~/kajo-scratch/image-save-path/step0/a/runs/`): `KAJO_WAIT_HOLD_MS`
+holds the safepoint mutex (the young collector, every stop, every
+collection opened) for that long, `KAJO_WAIT_GAP_MS` apart.
+- Held for good, `KAJO_WAIT_QUIET_S=30` (`held-for-good.txt`): both modes
+  fail `QUIET ... for 30.0 s` with 8 Processes live, the collector line
+  (`young=offload collecting=[] done=10/10 opened=0 collectorCpu=0.000s`)
+  and each Process's place (`process 2 running ... runningOn=6`, `process
+  5 ready ... frames=[UndefinedObject>>sharer:]`).
+- Held 5000 ms of every 5100 (`held-periodic-2.txt`): both pass, the
+  offloaded case in 325.6 s with a longest quiet stretch of 6.7 s, the
+  stop-the-world case's two rounds in 427.5 and 610.0 s (13.5 and 14.4 s
+  quiet). The old wait ran out at 120 s in this build and at 600 under
+  the sanitizer; held 2000 of every 2200 ms (`held-periodic.txt`) they
+  took 87.9 and 94.0 s.
+
+The suite read for the same shape: every `waitAllTerminated(...,
+margin:)` of `Tests/KajoVMTests` (`step0/a/names.txt`), its history in
+every kept Mac margin line under `~/kajo-scratch` and `~/kajo-weekly`
+(`step0/a/mac-margins.txt`, Linux's sanitizer pieces left out: they
+cannot pass, decision 63), the largest fraction of its bound per name
+(`step0/a/history-mac.txt`, by `scripts/wait-history.py`). Moved to the
+new wait, each past half its bound in a kept gate run:
+- `generational.sharedYoungObjectsAreClaimedOnceByParallelScavengers` (both
+  modes; offload 0.50 to 1.00 in most loaded sanitizer gates);
+- `marking.oldheapUnderConcurrentMarking` (four names, up to 0.70);
+- `jit.running.end` (0.85 once, decision 103's thin margin);
+- `safepoint.operationsWhileOtherWorkersRun` (0.57 of its 60 s once);
+- `safepoint.kernelsOnEightWorkersMatchTheirModels` (`fib` 0.51; the one
+  call site serves every kernel).
+Named and not moved: `longBytes.runLongWork` (two names, up to 0.77 of
+120 s in `swift-test-load`): one Process inside long byte primitives
+moves none of the words while it works (moved, its quiet stretch read
+67.6 of a 67.7 s wait, `step0/a/runs/sites-1.txt`), so a quiet bound
+there is the clock again; it keeps its deadline and needs a progress word
+of its own (a count of the primitive's polls), not built here.
+`hot.entryStopEveryPoll.end` read 1.00 only in part
+3b's first tier, before its own fix, and at most 0.24 since;
+`primitiveHelper.exhaust` read 1.00 only in a by-hand broken-variant run
+(`iphone-walk/part2/step2/suites-1.txt`). Every other name stays under
+half.
+
+**0b.** `ShellPause`'s doc comment is back above `ShellPause` in
+`Sources/KajoVM/Shell/Shell.swift`; the file's line count is unchanged.
+
+**0c.** `NativeAfterLoad.State` (`asked`, `had`, `refused`) is the JIT's
+second half's own state; `kajo test` reads it after the run, and a
+second half still `asked` then never ran (the host made no VM), so the
+summary says `engine=none jit=<mode> jitState=never-ran`.
+`TestEngineTests.anImageThatDoesNotLoadNamesNoEngineAsRun` has the
+default's row and the explicit option's; run against the start's `kajo`
+(`KAJO_ENGINE_TEST_KAJO`) both fail (`kajo test: engine=jit-hot ...`,
+`step0/c/test-on-start.txt`). The refusal table by the last module's
+script (copied to `scripts/refusals.sh`), start
+(`step0/c/refusals-start.txt`, equal to the set-up module's own) against
+head (`refusals-head.txt`), differs in two lines, the summaries of
+`default-bad-image` and `explicit-bad-image`:
+`kajo test: engine=jit-hot` became
+`kajo test: engine=none jit=hot jitState=never-ran`.

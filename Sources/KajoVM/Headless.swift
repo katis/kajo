@@ -1307,6 +1307,12 @@ public final class NativeAfterLoad: @unchecked Sendable {
     /// The second half ran and gave no compile thread.
     public var refused: Bool { lock.withLock { answered == false } }
 
+    /// Where an image may be saved, step 0c: the second half's own state.
+    /// `asked` until a host ran it (after the run, a host that made no VM:
+    /// it never ran), `had` when it gave the compile thread, `refused`.
+    public enum State: String, Sendable { case asked, had, refused }
+    public var state: State { lock.withLock { answered.map { $0 ? .had : .refused } ?? .asked } }
+
     /// Runs the second half on `image`: true when `options` now carry the
     /// compile thread.
     package func run(_ image: Image, _ options: inout Headless.Options) -> Bool {

@@ -85,7 +85,15 @@ func runTests(_ args: [String]) -> Never {
     let outcome = Headless.test(image: bytes, arguments: arguments, options: options) { collector.add($0) }
     // The engine after the run: the JIT's second half ran in the test run's
     // own load and may have fallen back there (docs/modules/jit-setup.md).
-    let engine = "engine=\(engineName(options))" + (byDefault.fallback.map { " fallback=\($0)" } ?? "")
+    // Where an image may be saved, step 0c: a second half still asked for
+    // after the run never ran (the host made no VM: the image did not
+    // load), so no engine ran and the summary says so.
+    let engine: String
+    if let a = options.jitAfterLoad, a.state == .asked {
+        engine = "engine=none jit=\(a.mode) jitState=never-ran"
+    } else {
+        engine = "engine=\(engineName(options))" + (byDefault.fallback.map { " fallback=\($0)" } ?? "")
+    }
     options.nativeCode?.end()
     let events = collector.events
     let report = TestReport(events)

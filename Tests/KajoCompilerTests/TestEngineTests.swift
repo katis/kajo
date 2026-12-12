@@ -205,6 +205,24 @@ private let engineFilter = ["--filter", "BooleanTest"]
         #expect(r.lines.contains { $0.hasPrefix("kajo test: ") && $0.contains("--jit: needs its trampoline unit") }, "\(r.stderr)")
     }
 
+    /// Where an image may be saved, step 0c: an image that does not load
+    /// makes no VM, so the JIT's second half never runs, and the summary
+    /// names no engine as run: `engine=none` and the asked JIT's state
+    /// (`jit=hot jitState=never-ran`), the default's and the explicit
+    /// option's alike. On the start both read `engine=jit-hot`.
+    @Test(arguments: [false, true])
+    func anImageThatDoesNotLoadNamesNoEngineAsRun(_ explicit: Bool) throws {
+        let dir = try temporaryDirectory("engine-bad")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bad = dir.appendingPathComponent("bad.img").path
+        FileManager.default.createFile(atPath: bad, contents: Data("garbage".utf8))
+        let r = try runKajo(["test", bad] + (explicit ? ["--jit", "hot"] : []) + engineFilter)
+        #expect(r.status == 2, "\(r.stderr)")
+        #expect(r.summary.hasPrefix("kajo test: engine=none jit=hot jitState=never-ran "), "\(r.stderr)")
+        #expect(r.stderr.contains("kajo test: load error: "), "\(r.stderr)")
+        #expect(!r.summary.contains("fallback="), "\(r.summary)")
+    }
+
     @Test func aRunStaysInterpretedAndItsLineNamesTheEngine() throws {
         let dir = try temporaryDirectory("engine-run")
         defer { try? FileManager.default.removeItem(at: dir) }
