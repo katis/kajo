@@ -116,7 +116,7 @@ func debuggingPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard let f = unsafe liveFrame(m.state, c.arg1) else { return .none }
         unsafe rec.pointee.stepMode = mode
         unsafe rec.pointee.stepFrame = f
-        unsafe rec.pointee.stepFresh = fresh
+        unsafe rec.pointee.stepFresh = fresh; unsafe rec.pointee.stepRewound = -1
         unsafe m.state.pointee.countdown = 1
         // The frame's return stops the Process, unless the frame already
         // carries another marker (then the polls below it decide).
@@ -227,27 +227,27 @@ func runInterrupt(_ s: StatePointer, _ p: Oop, _ kind: Int) -> Regs {
 func stepPoll(_ vm: VMPointer, _ w: WorkerPointer, _ s: StatePointer, rewind: Int) -> Bool {
     let rec = unsafe records(vm, w.pointee.record)
     let hdr = unsafe s.pointee.regs.hdr
-    let f = unsafe rec.pointee.stepFrame
+    let f = unsafe rec.pointee.stepFrame, at = unsafe Int32(truncatingIfNeeded: s.pointee.regs.pc &- rewind)
     var stop = false
+    // Step 0d of mac-apps-jit: the poll that cleared "fresh", preempted and rewound, polls again
+    // at the same frame and pc (nothing else gets there without another poll): not the next poll.
+    let again = unsafe hdr == f && rec.pointee.stepRewound == at
+    if unsafe !again { rec.pointee.stepRewound = -1 }
     switch unsafe rec.pointee.stepMode {
     case StepMode.into:
         // While fresh, the polls above the frame are the debugger's own
         // (on the way back to the frame) and the first poll in it is the
         // send the Process stopped at, run again; the next poll stops.
         if unsafe rec.pointee.stepFresh {
-            if hdr == f { unsafe rec.pointee.stepFresh = false }
+            if hdr == f { unsafe rec.pointee.stepFresh = false; rec.pointee.stepRewound = at }
             stop = hdr < f
-        } else {
-            stop = true
-        }
+        } else { stop = !again }
     case StepMode.over:
         if hdr > f {
             stop = false
         } else if unsafe hdr == f && rec.pointee.stepFresh {
-            unsafe rec.pointee.stepFresh = false
-        } else {
-            stop = true
-        }
+            unsafe rec.pointee.stepFresh = false; unsafe rec.pointee.stepRewound = at
+        } else { stop = !again }
     default:
         stop = hdr < f
     }

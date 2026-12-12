@@ -314,6 +314,12 @@ struct SchedulerState {
     var stepMode = 0
     var stepFrame = 0
     var stepFresh = false
+    /// The Mac apps' module, step 0d: the rewound pc of the poll that
+    /// cleared `stepFresh` (the stopped send run again), -1 for none; a
+    /// poll at the same pc in the stepped frame is that send run once more
+    /// after a preemption rewound it, not a new one. In the padding after
+    /// `stepFresh`, so the record keeps its size.
+    var stepRewound: Int32 = -1
     /// The review fixes (item 3): the length of the `wait` send a waiting
     /// Process is suspended after (its saved pc ends it), so a debug stop
     /// asked while it waits rewinds to the send and proceeding waits

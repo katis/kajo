@@ -366,7 +366,23 @@ extension ProtocolClient {
     }
 
     @Test func aStoppedProcessSteps() throws {
-        let t = try RunningTarget()
+        try steps(stress: "")
+    }
+
+    /// The Mac apps under the hot JIT, step 0d (docs/modules/mac-apps-jit.md):
+    /// the same steps under a preemption at every poll. On the start the
+    /// step into stopped at the send it started from, not in the callee: the
+    /// stepped Process's first poll in its frame (the stopped send run
+    /// again) cleared the step's "fresh" state and was then preempted with
+    /// its pc rewound to that send, so the poll ran again and stopped there.
+    /// A deadline that passes at that one poll does the same without the
+    /// flag; the flag makes it every time.
+    @Test func aStoppedProcessStepsUnderAPreemptionAtEveryPoll() throws {
+        try steps(stress: "preempt")
+    }
+
+    private func steps(stress: String) throws {
+        let t = try RunningTarget { $0.vmStress = stress }
         defer { t.close() }
         let s = try t.session()
         let (p, _) = try s.stopIn("SampleDebug result: (SampleDebug new stepped: 5)")
