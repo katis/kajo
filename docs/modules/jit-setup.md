@@ -416,3 +416,34 @@ jitw_cpu_ms=809.9 ... steps_max_turn_ms=open:3.04,...,error.debugger:8.65,
 ...,define.retry:12.18,drop.stop:8.44,...`. `ShellVM.jitWindow` is a
 checked member (`ClosedShellCallsTests`' table); `JitSetupTests` reads it
 nil interpreted and growing under the JIT.
+
+**2c. The three steps** (`step2/2c/D-none.txt`, six idle launches of the
+scripted session an arm, alternating after a warm-up, 16:57 to 16:58; read
+by `scripts/read-2c.py` into `step2/2c/read.txt`):
+
+| step | frames missed, `jit=off` | `jit=hot` | own longest main turn (ms), off | hot |
+|---|---|---|---|---|
+| `error.debugger` | 3, 5, 2, 3, 5, 3 (median 3.0) | 4, 1, 5, 3, 5, 7 (4.5) | 7.95 | 7.93 |
+| `select.10` | 2, 4, 3, 2, 2, 3 (2.5) | 4, 4, 1, 2, 3, 3 (3.0) | 4.00 | 3.05 |
+| `drop.stop` | 3, 3, 3, 2, 3, 4 (3.0) | 5, 2, 3, 3, 3, 2 (3.0) | 7.49 | 7.90 |
+| the session | missed 42, 54, 35, 37, 46, 59 (44) | 43, 40, 41, 46, 42, 42 (42) | | |
+
+What the main thread did in those steps under the JIT and not
+interpreted: nothing these counters see. Each step's own longest main turn
+is the same in both arms (within 1 ms), the window held the same ten host
+stops in both arms (`stops_window=other:10:0.06` to `0.08`), and no stop
+of the compile thread's kind at all. Under the JIT the main worker
+flushed its caches 95 to 98 times in a session (one flush is two 1024-line
+tables cleared, at a budget check), entered compiled code 380 000 to
+430 000 times and declined 939 000 to 946 000 entries; the compile thread
+used 828 to 887 ms of CPU in a 3.4 to 3.5 s window, about a quarter of one
+core, with seven of eight performance cores otherwise idle. In this run
+the JIT's arm missed no more frames than the interpreted one (median 42
+against 44; part A's idle row read 64 against 59.5, the interpreted
+launches spanning 57 to 76 there and 35 to 59 here), and the three steps'
+medians differ by 0, 0.5 and 1.5 frames, inside each arm's own spread of
+3 to 6 frames. So no cause among the JIT's rules is named: said, not
+fixed, and nothing was built for it. Not measured here: which reason the
+main worker's declined entries have (the counters are per reason summed
+over the workers only); a counter of the main worker's declines by reason
+would say whether they are entries that leave at once.
