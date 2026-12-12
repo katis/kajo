@@ -34,10 +34,19 @@ public enum AppJitOutcome: Sendable {
 }
 
 /// A set-up, opaque to the app: it gives the options the compile thread's
-/// configuration and unit 0.
+/// configuration and unit 0. The hot JIT's set-up (docs/modules/jit-setup.md,
+/// step 1): what it gives is the set-up's second half, which the VM's host
+/// runs on its own load of the image; `refusal` answers, once the host ran
+/// it, the word and the clause of a refusal there (nil before, and when the
+/// compile thread was had).
 public final class AppJitSetup: @unchecked Sendable {
     let give: (inout Headless.Options) -> Void
-    public init(_ give: @escaping (inout Headless.Options) -> Void) { self.give = give }
+    let refusal: () -> (word: String, line: String)?
+    public init(_ give: @escaping (inout Headless.Options) -> Void,
+                refusal: @escaping () -> (word: String, line: String)? = { nil }) {
+        self.give = give
+        self.refusal = refusal
+    }
 }
 
 /// What a launch asks of the engine.
@@ -78,32 +87,57 @@ public enum AppEngine {
     /// Gives `options` the JIT `choice` asks for over the image at
     /// `imagePath` (or the kasm `files`), or answers why not. Never throws
     /// and never stops: every refusal is a fallback to the interpreter.
+    /// The hot JIT's set-up (docs/modules/jit-setup.md, step 1): this is the
+    /// set-up's first half (the image's header is all it reads); the second
+    /// half runs in the host that loads the image, and a refusal there is
+    /// read after it with `secondHalf`.
     public static func prepare(_ choice: AppEngineChoice, imagePath: String? = nil, files: [(path: String, text: String)] = [],
                                options: inout Headless.Options) -> AppEngineResult {
-        guard let mode = choice.mode else { return AppEngineResult() }
-        let who = choice.byDefault ? "the default engine is the hot JIT" : "jit=\(mode) was asked for"
-        func no(_ word: String, _ why: String) -> AppEngineResult {
-            AppEngineResult(fallback: word, line: "engine: \(who), and \(why); the image runs interpreted (jit=off names the interpreter)")
-        }
+        prepareHalves(choice, imagePath: imagePath, files: files, options: &options).0
+    }
+
+    /// The line of a choice that fell back with `word` and `why`.
+    static func fallback(_ choice: AppEngineChoice, _ word: String, _ why: String) -> AppEngineResult {
+        let who = choice.byDefault ? "the default engine is the hot JIT" : "jit=\(choice.mode ?? "-") was asked for"
+        return AppEngineResult(fallback: word, line: "engine: \(who), and \(why); the image runs interpreted (jit=off names the interpreter)")
+    }
+
+    /// `prepare`, and the set-up whose second half the options now carry.
+    public static func prepareHalves(_ choice: AppEngineChoice, imagePath: String? = nil, files: [(path: String, text: String)] = [],
+                              options: inout Headless.Options) -> (AppEngineResult, AppJitSetup?) {
+        guard let mode = choice.mode else { return (AppEngineResult(), nil) }
+        func no(_ word: String, _ why: String) -> (AppEngineResult, AppJitSetup?) { (fallback(choice, word, why), nil) }
         guard modes.contains(mode) else { return no("mode", "jit= takes hot, all, product or off, not \(mode)") }
         guard let jit = choice.jit else { return no("no-compiler", "this host carries no compiler") }
         guard options.native == nil else { return no("native", "a native module is bound (native=1): the two do not share a run") }
+        // The image's header (its release flag): the first half reads no
+        // more of the file; the host's own load is the only one.
         var bytes: [UInt8]? = nil
         if let imagePath {
-            guard let data = FileManager.default.contents(atPath: imagePath) else { return no("image", "the image \(imagePath) cannot be read") }
-            bytes = [UInt8](data)
+            guard let h = FileHandle(forReadingAtPath: imagePath) else { return no("image", "the image \(imagePath) cannot be read") }
+            bytes = [UInt8](h.readData(ofLength: 64))
+            try? h.close()
         }
-        // The launch trace splits the set-up (step 2: it holds the first
-        // frame when it comes before the window).
         LaunchTrace.step("engine-image-read")
         let made = jit.make(mode, bytes, files, choice.environment)
         LaunchTrace.step("engine-set-up")
         switch made {
         case .ready(let setup):
             setup.give(&options)
-            return AppEngineResult()
+            // The launch trace's two steps around the second half: the
+            // host's load ended, and unit 0 made (or refused).
+            options.jitAfterLoad = options.jitAfterLoad?.wrapped(before: { LaunchTrace.step("engine-image-loaded") },
+                                                                 after: { LaunchTrace.step("engine-unit0", $0 ? "made" : "refused") })
+            return (AppEngineResult(), setup)
         case .refused(let word, let line):
             return no(word, line)
         }
+    }
+
+    /// What came of a choice once the host ran the set-up's second half:
+    /// `first` unless the second half refused.
+    public static func secondHalf(_ choice: AppEngineChoice?, _ first: AppEngineResult, _ setup: AppJitSetup?) -> AppEngineResult {
+        guard let choice, let setup, let (word, line) = setup.refusal() else { return first }
+        return fallback(choice, word, line)
     }
 }

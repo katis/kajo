@@ -164,6 +164,47 @@ private let engineFilter = ["--filter", "BooleanTest"]
         #expect(!r.stderr.contains("the default engine"), "\(r.stderr)")
     }
 
+    /// The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): unit 0
+    /// is made after the host's own load, and what it refuses reads as it
+    /// did when it was made before. An explicit `--jit hot` whose region is
+    /// refused says so and runs interpreted; one whose first unit fails
+    /// (the seam KAJO_JIT_UNIT0_FAIL) stops `kajo` with exit 1 before any
+    /// test; the default falls back with its line and the word `lowering`.
+    @Test func anExplicitJitWhoseRegionIsRefusedGoesOnInterpreted() throws {
+        let r = try runKajo(["test", engineImagePath, "--jit", "hot"] + engineFilter, environment: ["KAJO_COMPILE_REFUSE": "1"])
+        #expect(r.status == 0, "\(r.stderr)")
+        #expect(r.lines.filter { $0.hasPrefix("kajo: --jit: ") && $0.hasSuffix("; the run goes on interpreted") }.count == 1, "\(r.stderr)")
+        #expect(r.summary.hasPrefix("kajo test: engine=interpreter "), "\(r.stderr)")
+        #expect(!r.summary.contains("fallback="), "\(r.summary)")
+    }
+
+    @Test func anExplicitJitWhoseFirstUnitFailsStopsBeforeAnyTest() throws {
+        let r = try runKajo(["test", engineImagePath, "--jit", "hot"] + engineFilter, environment: ["KAJO_JIT_UNIT0_FAIL": "1"])
+        #expect(r.status == 1, "\(r.stderr)")
+        #expect(r.lines.contains("kajo: --jit: the test seam fails its lowering (KAJO_JIT_UNIT0_FAIL)"), "\(r.stderr)")
+        #expect(r.summary.isEmpty, "\(r.stderr)")
+        #expect(!r.stdout.contains("\"kind\":\"test."), "\(r.stdout.prefix(400))")
+    }
+
+    @Test func aDefaultWhoseFirstUnitFailsRunsInterpretedAndSaysWhy() throws {
+        let r = try runKajo(["test", engineImagePath] + engineFilter, environment: ["KAJO_JIT_UNIT0_FAIL": "1"])
+        #expect(r.status == 0, "\(r.stderr)")
+        #expect(r.lines.filter { $0 == "kajo test: the default engine is the hot JIT, and its first unit was not made: the test seam fails its lowering (KAJO_JIT_UNIT0_FAIL); the tests run interpreted (--jit off names the interpreter)" }.count == 1, "\(r.stderr)")
+        #expect(r.summary.hasPrefix("kajo test: engine=interpreter fallback=lowering "), "\(r.stderr)")
+        #expect(!r.lines.contains { $0.hasPrefix("native: ") }, "\(r.stderr)")
+    }
+
+    /// The broken variant (KAJO_JIT_BROKEN=nosecondhalf): the options get
+    /// the compile thread and no second half, so no unit 0. The VM's
+    /// configuration refuses it with its line; `kajo test` exits 2 and
+    /// nothing traps.
+    @Test func theBrokenVariantWithNoSecondHalfIsRefusedWithItsLine() throws {
+        let r = try runKajo(["test", engineImagePath, "--jit", "hot"] + engineFilter, environment: ["KAJO_JIT_BROKEN": "nosecondhalf"])
+        print("jit-setup broken status=\(r.status) stderr=\(r.lines.suffix(3))")
+        #expect(r.status == 2, "\(r.stderr)")
+        #expect(r.lines.contains { $0.hasPrefix("kajo test: ") && $0.contains("--jit: needs its trampoline unit") }, "\(r.stderr)")
+    }
+
     @Test func aRunStaysInterpretedAndItsLineNamesTheEngine() throws {
         let dir = try temporaryDirectory("engine-run")
         defer { try? FileManager.default.removeItem(at: dir) }

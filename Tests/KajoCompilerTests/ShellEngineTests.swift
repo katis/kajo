@@ -79,6 +79,7 @@ let shellEngineImageFile: String = {
         ("interface", ["KAJO_JIT_DEFAULT_SEAM": "interface"]),
         ("full", ["KAJO_JIT_DEFAULT_SEAM": "full"]),
         ("setting", ["KAJO_JIT_TICKS": "0"]),
+        ("lowering", ["KAJO_JIT_UNIT0_FAIL": "1"]),
     ])
     @MainActor func aDefaultThatCannotCompileRunsInterpretedWithItsLine(_ word: String, _ seam: [String: String]) throws {
         let rt = try runtime(AppEngineChoice(mode: "hot", byDefault: true, jit: KajoAppJit.compiler, environment: shellJitEnvironment(seam)))
@@ -94,6 +95,21 @@ let shellEngineImageFile: String = {
         rt.vm.waitUntilTerminated(p)
         #expect((rt.vm.result(of: p)?.int ?? 0) > 100, "\(rt.vm.result(of: p).map { "\($0)" } ?? "nil")")
         rt.vm.release(p)
+    }
+
+    /// The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): an
+    /// explicit `jit=hot` whose first unit cannot be made (after the
+    /// runtime's own load) falls back as a default does, with the
+    /// explicit choice's line: an app never stops.
+    @Test(arguments: [("refused", ["KAJO_COMPILE_REFUSE": "1"]), ("lowering", ["KAJO_JIT_UNIT0_FAIL": "1"])])
+    @MainActor func anExplicitChoiceWhoseFirstUnitFailsRunsInterpretedWithItsLine(_ word: String, _ seam: [String: String]) throws {
+        let rt = try runtime(AppEngineChoice(mode: "hot", byDefault: false, jit: KajoAppJit.compiler, environment: shellJitEnvironment(seam)))
+        defer { rt.vm.close() }
+        print("shell-engine explicit seam=\(seam) engine=\(rt.engine) fallback=\(rt.engineResult.fallback ?? "-") line=\(rt.engineResult.line ?? "-")")
+        #expect(rt.engine == "interpreter")
+        #expect(rt.engineResult.fallback == word)
+        #expect(rt.engineResult.line?.hasPrefix("engine: jit=hot was asked for, and its first unit was not made: ") == true, "\(rt.engineResult)")
+        #expect(rt.engineResult.line?.hasSuffix("the image runs interpreted (jit=off names the interpreter)") == true)
     }
 
     /// A host that carries no compiler (the iOS shell) refuses any `jit=`

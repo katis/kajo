@@ -156,12 +156,16 @@ func engineName(_ options: Headless.Options) -> String { options.engine }
 
 /// Why `kajo test`'s default did not run the hot JIT, as one word for the
 /// summary line (`fallback=`); nil when it did, or when no default was
-/// taken.
-struct JitDefault {
+/// taken. The hot JIT's set-up (docs/modules/jit-setup.md, step 1): a class,
+/// since the set-up's second half runs in the host's load, after
+/// `jitByDefault` returned, and can still fall back there; read it after
+/// the host made its VM.
+final class JitDefault {
     /// The default was taken (no engine option was given).
     var taken = false
     /// The word for the summary line when the default fell back.
     var fallback: String? = nil
+    init(taken: Bool = false) { self.taken = taken }
 }
 
 /// `kajo test`'s default: `--jit hot` when it can be had, else the
@@ -175,17 +179,22 @@ func jitByDefault(_ jit: JitRequest, compile: CompileRequest, image bytes: [UInt
     guard jit.mode == nil, !jit.off, compile.mode == nil, options.native == nil, options.nativeUnits.isEmpty, !options.bindLate else {
         return JitDefault()
     }
-    var d = JitDefault(taken: true)
+    let d = JitDefault(taken: true)
     #if os(macOS)
     if Headless.isReleaseImage(bytes) == true { return d }
     var hot = JitRequest()
     hot.take("hot")
-    if let why = jitBeforeStart(hot, compile: compile, files: [], image: bytes, byDefault: true, options: &options) {
+    // The same line and word whether the first half refused here or the
+    // second half in the host's load (docs/modules/jit-setup.md, step 1).
+    let fellBack: (JitFallback) -> Void = { why in
         d.fallback = why.word
         let line = serving
             ? "kajo run: the default engine of a serving kajo is the hot JIT, and \(why.line); it serves interpreted (--jit off names the interpreter)"
             : "kajo test: the default engine is the hot JIT, and \(why.line); the tests run interpreted (--jit off names the interpreter)"
         FileHandle.standardError.write((line + "\n").data(using: .utf8)!)
+    }
+    if let why = jitBeforeStart(hot, compile: compile, files: [], image: bytes, byDefault: true, onDefaultRefusal: fellBack, options: &options) {
+        fellBack(why)
     }
     #endif
     return d
@@ -207,9 +216,18 @@ struct JitFallback {
 /// refusal is answered, nothing is set and the run goes on interpreted;
 /// otherwise each one stops `kajo` with its line, or (a refused or full
 /// region) says it and goes on interpreted.
+///
+/// The hot JIT's set-up (docs/modules/jit-setup.md, step 1): `JitSetups.make`
+/// is the first half; the second (unit 0, and the facts for `product`) runs
+/// in the host's own load of the image, before its VM is made, and a refusal
+/// there does what a refusal here does: for a default `onDefaultRefusal` is
+/// told (its line and word), else the line and an interpreted run when it
+/// goes on, else `kajo` stops with its exit status before anything runs or
+/// serves.
 @discardableResult
 func jitBeforeStart(_ request: JitRequest, compile: CompileRequest, files: [(path: String, text: String)], image bytes: [UInt8]?,
-                    byDefault: Bool = false, options: inout Headless.Options) -> JitFallback? {
+                    byDefault: Bool = false, onDefaultRefusal: ((JitFallback) -> Void)? = nil,
+                    options: inout Headless.Options) -> JitFallback? {
     guard let name = request.name, request.mode != nil else { return nil }
     if compile.mode != nil { fail("kajo: --jit and --compile: the compile thread and code compiled before the start do not share a run", 2) }
     if options.bindLate { fail("kajo: --jit binds no module late (--bind-late is the module files' vehicle)", 2) }
@@ -221,6 +239,17 @@ func jitBeforeStart(_ request: JitRequest, compile: CompileRequest, files: [(pat
     switch JitSetups.make(mode: name, image: bytes, files: files, hasUnit0: options.native != nil, environment: env,
                           seam: byDefault ? env["KAJO_JIT_DEFAULT_SEAM"] : nil) {
     case .success(let setup):
+        setup.onRefusal = { r in
+            if byDefault {
+                onDefaultRefusal?(JitFallback(word: r.word, line: r.line))
+                return
+            }
+            if r.goesOn {
+                FileHandle.standardError.write("kajo: --jit: \(r.message); the run goes on interpreted\n".data(using: .utf8)!)
+                return
+            }
+            fail("kajo: --jit: \(r.message)", r.exitCode)
+        }
         setup.apply(to: &options)
         return nil
     case .failure(let r):

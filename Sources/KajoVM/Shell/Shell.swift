@@ -386,12 +386,20 @@ public final class ShellVM: @unchecked Sendable {
         case .failure(let f): throw .options("\(f)")
         }
         do { image = try Image.load(image: bytes, config: config) } catch { throw .image("\(error)") }
+        ImageLoadTally.load()
         guard image.entryPoint != image.nilObject else {
             image.destroy()
             throw .image("the image names no entry point")
         }
+        // The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): the
+        // JIT's second half on this load, before the VM is made.
+        var vc2 = vc
+        if let f = Headless.afterLoad(image, &options, &vc2) {
+            image.destroy()
+            throw .options("\(f)")
+        }
         bridge = ShellBridge(callbacks, stopsForDebugger: options.stopsForDebugger)
-        vm = VM(image: image, config: vc)
+        vm = VM(image: image, config: vc2)
         bridge.ref = vm.ref
         let ctx = unsafe Unmanaged.passUnretained(bridge).toOpaque()
         var hooks = unsafe vm.hooks

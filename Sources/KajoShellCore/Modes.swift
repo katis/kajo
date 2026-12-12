@@ -66,10 +66,11 @@ public func runGolden(_ options: LaunchOptions, resources: ShellResources = .mai
             let files = paths.map { (path: $0, text: (try? String(contentsOfFile: $0, encoding: .utf8)) ?? "") }
             // AOT 1: native=1 binds the kernel's module (kasm/<name>.kasm.native.dylib).
             o.native = shellNativeModule(for: resources.kasm(name))
-            let ko = goldenEngine(options, o, files: files)
+            let (ko, pending) = goldenEngine(options, o, files: files)
             let t0 = Telemetry.thermal()
             let u0 = ProcessUsage.now()
             let r = Headless.run(files, options: ko)
+            goldenSecondHalf(pending)
             failed += emitGolden("kasm", name, want, workers, r, t0, options, ProcessUsage.now().fields(since: u0))
         }
     }
@@ -79,7 +80,9 @@ public func runGolden(_ options: LaunchOptions, resources: ShellResources = .mai
             let t0 = Telemetry.thermal()
             let u0 = ProcessUsage.now()
             o.native = shellNativeModule(for: resources.smalltalkImage(name))
-            let r = Headless.run(image: bytes, options: goldenEngine(options, o, imagePath: resources.smalltalkImage(name)))
+            let (ko, pending) = goldenEngine(options, o, imagePath: resources.smalltalkImage(name))
+            let r = Headless.run(image: bytes, options: ko)
+            goldenSecondHalf(pending)
             failed += emitGolden("st", name, want, workers, r, t0, options, ProcessUsage.now().fields(since: u0))
         }
     }
@@ -90,18 +93,31 @@ public func runGolden(_ options: LaunchOptions, resources: ShellResources = .mai
 /// kernel runs no ShellVM, so its engine is chosen here, through the same
 /// `AppEngine.prepare` (interpreted unless `jit=` says otherwise).
 private func goldenEngine(_ options: LaunchOptions, _ o: Headless.Options, imagePath: String? = nil,
-                          files: [(path: String, text: String)] = []) -> Headless.Options {
+                          files: [(path: String, text: String)] = []) -> (Headless.Options, (AppEngineChoice, AppJitSetup)?) {
     var ko = o
     var fallback: String? = nil
     let (choice, refusal) = shellEngineChoice(options, hotByDefault: false, native: o.native != nil)
     if let refusal { Output.shared.emit(refusal) }
+    var pending: (AppEngineChoice, AppJitSetup)? = nil
     if let c = choice {
-        let r = AppEngine.prepare(c, imagePath: imagePath, files: files, options: &ko)
+        let (r, setup) = AppEngine.prepareHalves(c, imagePath: imagePath, files: files, options: &ko)
         if let line = r.line { Output.shared.emit(line) }
         fallback = r.fallback
+        if let setup { pending = (c, setup) }
     }
     Telemetry.noteEngine(ko.engine, fallback: fallback)
-    return ko
+    return (ko, pending)
+}
+
+/// The hot JIT's set-up (docs/modules/jit-setup.md, step 1): the run made
+/// the set-up's second half on its own load; when that refused, the kernel
+/// ran interpreted, said with its line and its word before the result line.
+private func goldenSecondHalf(_ pending: (AppEngineChoice, AppJitSetup)?) {
+    guard let (c, setup) = pending else { return }
+    let r = AppEngine.secondHalf(c, AppEngineResult(), setup)
+    guard let word = r.fallback else { return }
+    if let line = r.line { Output.shared.emit(line) }
+    Telemetry.noteEngine("interpreter", fallback: word)
 }
 
 private func emitGolden(_ kind: String, _ name: String, _ want: Int64, _ workers: Int, _ r: Headless.Outcome,

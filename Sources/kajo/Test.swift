@@ -81,9 +81,11 @@ func runTests(_ args: [String]) -> Never {
     // listing runs nothing and takes no default).
     let byDefault = listing ? JitDefault() : jitByDefault(jit, compile: compile, image: bytes, options: &options)
     compileBeforeStart(compile, files: [], image: bytes, options: &options)
-    let engine = "engine=\(engineName(options))" + (byDefault.fallback.map { " fallback=\($0)" } ?? "")
     let collector = EventCollector()
     let outcome = Headless.test(image: bytes, arguments: arguments, options: options) { collector.add($0) }
+    // The engine after the run: the JIT's second half ran in the test run's
+    // own load and may have fallen back there (docs/modules/jit-setup.md).
+    let engine = "engine=\(engineName(options))" + (byDefault.fallback.map { " fallback=\($0)" } ?? "")
     options.nativeCode?.end()
     let events = collector.events
     let report = TestReport(events)

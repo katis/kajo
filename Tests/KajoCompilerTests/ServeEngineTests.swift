@@ -279,6 +279,22 @@ func compiledWork(_ c: ProtocolClient) throws {
                                environment: ["KAJO_LOWER_LIB": "/nonexistent/libkajo_lower.dylib"])
         #expect(!r.started && r.exited && r.status == 1, "\(r.err)")
         #expect(r.err.contains { $0.hasPrefix("kajo: --jit: KAJO_LOWER_LIB names /nonexistent") }, "\(r.err)")
+        // The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): unit 0
+        // is made after the target's own load; when it fails, an explicit
+        // --jit still stops kajo with exit 1 before the engine and address
+        // lines.
+        r = try serveRound("jit-unit0-fails", image: kernelImage, extra: ["--jit", "hot"], environment: ["KAJO_JIT_UNIT0_FAIL": "1"])
+        #expect(!r.started && r.exited && r.status == 1, "\(r.err)")
+        #expect(r.err.contains("kajo: --jit: the test seam fails its lowering (KAJO_JIT_UNIT0_FAIL)"), "\(r.err)")
+        #expect(!r.out.contains { $0.hasPrefix("kajo: engine=") || $0.hasPrefix("kajo: development protocol") }, "\(r.out)")
+        // A refused region: said, then served interpreted.
+        r = try serveRound("jit-refused", image: kernelImage, extra: ["--jit", "hot"], environment: ["KAJO_COMPILE_REFUSE": "1"]) { c in
+            let v = try c.request("evaluate", [("source", .string("3 + 4"))])
+            #expect(v["value"] == .string("7"))
+        }
+        #expect(r.engineLine == "kajo: engine=interpreter", "\(r.out)")
+        #expect(r.err.filter { $0.hasPrefix("kajo: --jit: ") && $0.hasSuffix("; the run goes on interpreted") }.count == 1, "\(r.err)")
+        #expect(r.sessionEngine == "interpreter" && r.exited && r.status == 0, "\(r.err)")
         r = try serveRound("compile-serving", image: kernelImage, extra: ["--compile", "all"])
         #expect(!r.started && r.exited && r.status == 2, "\(r.err)")
         #expect(r.err.contains { $0.contains("--compile does not serve yet") }, "\(r.err)")
@@ -309,7 +325,8 @@ func compiledWork(_ c: ProtocolClient) throws {
                       ("refused", ["KAJO_COMPILE_REFUSE": "1"]),
                       ("interface", ["KAJO_JIT_DEFAULT_SEAM": "interface"]),
                       ("full", ["KAJO_JIT_DEFAULT_SEAM": "full"]),
-                      ("setting", ["KAJO_JIT_TICKS": "0"])])
+                      ("setting", ["KAJO_JIT_TICKS": "0"]),
+                      ("lowering", ["KAJO_JIT_UNIT0_FAIL": "1"])])
     func theDefaultFallsBackAndServes(_ word: String, _ environment: [String: String]) throws {
         let r = try serveRound("fallback-\(word)", image: kernelImage, environment: environment) { c in
             let v = try c.request("evaluate", [("source", .string("3 + 4"))])

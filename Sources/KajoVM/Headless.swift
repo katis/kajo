@@ -147,6 +147,13 @@ public enum Headless {
         /// trampoline unit (a batch of no method compiled before the start)
         /// or a module file bound at start beside it.
         package var jit: NativeJitConfig? = nil
+        /// The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): the
+        /// second half of a JIT's set-up, which the host runs on its own
+        /// loaded image after the load and before the VM is made
+        /// (`ShellVM.init`, `run`, `test`): unit 0 from the image's nil, true
+        /// and false, and the compile thread's configuration. Nil when no
+        /// JIT was asked for, or when the set-up was given whole (`jit`).
+        package var jitAfterLoad: NativeAfterLoad? = nil
 
         /// What runs a program with these options (step 3 of
         /// docs/modules/loop-pin-hot-default.md; since serving under the JIT
@@ -155,6 +162,9 @@ public enum Headless {
         /// `interpreter`.
         public var engine: String {
             if let jit { return "jit-\(jit.mode)" }
+            // A second half still to run (or run by a host on its own copy
+            // of these options) is the JIT's until it refused.
+            if let a = jitAfterLoad, !a.refused { return "jit-\(a.mode)" }
             if nativeCode != nil { return "compiled" }
             if native != nil { return "module" }
             return "interpreter"
@@ -212,6 +222,7 @@ public enum Headless {
         } catch {
             return failed(.load("\(error)"))
         }
+        ImageLoadTally.load()
         return run(image, vc, options)
     }
 
@@ -228,6 +239,7 @@ public enum Headless {
         let image: Image
         do { image = try Image.load(image: bytes, config: config) } catch { return failed(.load("\(error)")) }
         defer { image.destroy() }
+        ImageLoadTally.load()
         let o = run(image, vc, options)
         // Module 8d: the loader's report of the image's kind.
         return Outcome(checksum: o.checksum, milliseconds: o.milliseconds, counters: o.counters,
@@ -277,14 +289,17 @@ public enum Headless {
         let image: Image
         do { image = try Image.load(image: bytes, config: config) } catch { return .failure(.load("\(error)")) }
         defer { image.destroy() }
+        ImageLoadTally.load()
         guard image.entryPoint != image.nilObject else { return .failure(.unsupported("the image names no entry point")) }
         // Module 8c (provisional, the owner's question 2): a test run starts
         // from the entry point alone.
         guard !image.hasSavedProcesses else {
             return .failure(.unsupported("the image holds saved Processes; kajo test needs an image without (kajo run resumes them)"))
         }
+        var made = vc, options = options
+        if let f = afterLoad(image, &options, &made) { return .failure(f) }
         let sink = EventSink(events)
-        let vm = VM(image: image, config: vc)
+        let vm = VM(image: image, config: made)
         var hooks = unsafe vm.hooks
         unsafe hooks.context = Unmanaged.passUnretained(sink).toOpaque()
         unsafe hooks.event = eventHook
@@ -335,6 +350,24 @@ public enum Headless {
     /// Whether these bytes start like an image file.
     public static func isImage(_ bytes: [UInt8]) -> Bool {
         bytes.count >= 8 && (0..<8).reduce(UInt64(0)) { $0 | UInt64(bytes[$1]) << (8 * UInt64($1)) } == ImageFile.magic
+    }
+
+    /// The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): after a
+    /// host's own load of `image` and before its VM is made, on the thread
+    /// that makes it, the second half of a JIT's set-up (`jitAfterLoad`),
+    /// then the VM's configuration again from the options it left. A
+    /// refusal of the second half leaves the options interpreted and is
+    /// not a failure; a configuration the VM refuses is.
+    static func afterLoad(_ image: Image, _ options: inout Options, _ vc: inout VMConfig) -> Failure? {
+        guard let a = options.jitAfterLoad else { return nil }
+        guard a.run(image, &options) else { return nil }
+        switch configs(options) {
+        case .success(let c):
+            // The one reference the native tier's settings live behind.
+            vc.nativeTier = c.0.nativeTier
+            return nil
+        case .failure(let f): return f
+        }
     }
 
     static func configs(_ options: Options) -> Result<(VMConfig, ObjectMemoryConfig), Failure> {
@@ -403,7 +436,8 @@ public enum Headless {
 
     private static func run(_ image: Image, _ vc: VMConfig, _ options: Options) -> Outcome {
         func failed(_ f: Failure) -> Outcome { Outcome(checksum: .failure(f), milliseconds: 0, counters: [], report: []) }
-        var vc = vc
+        var vc = vc, options = options
+        if let f = afterLoad(image, &options, &vc) { return failed(f) }
         vc.snapshotAtPoll = options.snapshotAt
         if image.hasSavedProcesses { return resume(image, vc, options) }
         let vm = VM(image: image, config: vc)
@@ -1249,4 +1283,75 @@ private let eventHook: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<U
     guard let ctx = unsafe ctx else { return }
     let sink = unsafe Unmanaged<EventSink>.fromOpaque(ctx).takeUnretainedValue()
     sink.emit(unsafe Array(UnsafeBufferPointer(start: bytes, count: count)))
+}
+
+/// The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): the second
+/// half of a JIT's set-up, made by the compiler (`JitSetup.apply` in
+/// KajoAOT) and run by the host that loads the image, on its own load, after
+/// the load and before the VM is made (`Headless.afterLoad`). `mode` is what
+/// the engine is called until the second half refuses; `refused` says it did
+/// (the VM then runs interpreted).
+public final class NativeAfterLoad: @unchecked Sendable {
+    /// `hot`, `all` or `product`.
+    public let mode: String
+    package typealias Body = (Image, inout Headless.Options) -> Bool
+    private let body: Body
+    private let lock = NSLock()
+    private var answered: Bool? = nil
+
+    package init(mode: String, _ body: @escaping Body) {
+        self.mode = mode
+        self.body = body
+    }
+
+    /// The second half ran and gave no compile thread.
+    public var refused: Bool { lock.withLock { answered == false } }
+
+    /// Runs the second half on `image`: true when `options` now carry the
+    /// compile thread.
+    package func run(_ image: Image, _ options: inout Headless.Options) -> Bool {
+        let ok = body(image, &options)
+        lock.withLock { answered = ok }
+        return ok
+    }
+
+    /// A host that wraps the second half (an app's launch trace): `before`
+    /// and `after` around it, on the host's thread.
+    package func wrapped(before: @escaping () -> Void, after: @escaping (Bool) -> Void) -> NativeAfterLoad {
+        NativeAfterLoad(mode: mode) { [self] image, o in
+            before()
+            let ok = run(image, &o)
+            after(ok)
+            return ok
+        }
+    }
+}
+
+/// The hot JIT's set-up, step 1 (docs/modules/jit-setup.md): the image
+/// loads and the walks of every method's facts a launch makes, counted on
+/// the thread that makes them while a test counts (`counting`), so that a
+/// test reads its own set-up's and not the process's (tests run side by
+/// side, each on its own thread). Each host's load counts one, and so does
+/// a set-up's own load (`JitSetups.make`'s, before this module); a walk of
+/// the facts counts one. Nothing counts on a thread nobody counts on.
+public final class ImageLoadTally: @unchecked Sendable {
+    public private(set) var loads = 0
+    public private(set) var facts = 0
+    private static let key = "kajo.imageLoadTally"
+
+    /// Runs `body` on this thread, counting what it loads.
+    public static func counting<T>(_ body: () throws -> T) rethrows -> (T, ImageLoadTally) {
+        let tally = ImageLoadTally()
+        let d = Thread.current.threadDictionary
+        let previous = d[key]
+        d[key] = tally
+        defer { d[key] = previous }
+        return (try body(), tally)
+    }
+
+    private static var current: ImageLoadTally? { Thread.current.threadDictionary[key] as? ImageLoadTally }
+    /// An image was loaded into an object memory on this thread.
+    package static func load() { current?.loads += 1 }
+    /// Every method's facts were walked on this thread.
+    package static func walkedFacts() { current?.facts += 1 }
 }

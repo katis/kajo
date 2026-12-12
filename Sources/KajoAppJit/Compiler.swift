@@ -30,7 +30,7 @@ public enum KajoAppJit {
         switch JitSetups.make(mode: mode, image: image, files: files, environment: environment,
                               seam: environment["KAJO_JIT_DEFAULT_SEAM"], library: library) {
         case .success(let setup):
-            return .ready(AppJitSetup { setup.apply(to: &$0) })
+            return .ready(AppJitSetup({ setup.apply(to: &$0) }, refusal: { setup.refusal.map { ($0.word, $0.line) } }))
         case .failure(let r):
             return .refused(word: r.word, line: r.line)
         }

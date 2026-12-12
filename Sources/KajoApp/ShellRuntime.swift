@@ -68,8 +68,11 @@ final class RuntimeLink: @unchecked Sendable {
         self.link = link
         self.platform = platform
         var options = options
-        engineResult = choice.map { AppEngine.prepare($0, imagePath: imagePath, options: &options) } ?? AppEngineResult()
+        // The hot JIT's set-up (docs/modules/jit-setup.md, step 1): the first
+        // half here, the second in ShellVM.init on its own load of the image.
+        let (first, setup) = choice.map { AppEngine.prepareHalves($0, imagePath: imagePath, options: &options) } ?? (AppEngineResult(), nil)
         vm = try ShellVM(imageAt: imagePath, options: options, callbacks: ShellRuntime.callbacks(link))
+        engineResult = AppEngine.secondHalf(choice, first, setup)
         vm.engine = options.engine
         link.runtime = self
         platform.eventHandler = { [weak self] e in self?.deliver(e) }

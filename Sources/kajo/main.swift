@@ -262,7 +262,7 @@ case "run":
         // had, else the interpreter and a line that says why (a release
         // image is the target's own refusal, with no line about engines).
         let byDefault = jitByDefault(jit, compile: compile, image: bytes, serving: true, options: &options)
-        serveTarget(image: bytes, options: options, socket: socket, name: serviceName, fallback: byDefault.fallback)
+        serveTarget(image: bytes, options: options, socket: socket, name: serviceName, fallback: byDefault)
     }
     var files: [(path: String, text: String)] = []
     var imageBytes: [UInt8]? = nil
@@ -488,7 +488,7 @@ func runAOT(_ args: [String]) {
 }
 
 /// `kajo run <image> --protocol <socket>`: serve until SIGINT or SIGTERM.
-func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name: String?, fallback: String? = nil) -> Never {
+func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name: String?, fallback byDefault: JitDefault? = nil) -> Never {
     let target: DevTarget
     var listen = DevTarget.Listen.unix(socket)
     if socket == "tcp" || socket.hasPrefix("tcp:") {
@@ -512,7 +512,9 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // Serving under the JIT, step 1: the engine, a line of its own before
     // the address line (every reader of this output takes the address and
     // token lines by their prefix).
-    print("kajo: engine=\(target.vm.engine)" + (fallback.map { " fallback=\($0)" } ?? ""))
+    // The default's word is read after the target made its VM: the JIT's
+    // second half ran in its load (docs/modules/jit-setup.md, step 1).
+    print("kajo: engine=\(target.vm.engine)" + (byDefault?.fallback.map { " fallback=\($0)" } ?? ""))
     let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
         let s = DispatchSource.makeSignalSource(signal: sig, queue: .global())
         s.setEventHandler { target.stop() }
