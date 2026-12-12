@@ -252,3 +252,124 @@ So on the start the set-up's own part (`engine-image-read` to
 120 ms, the read of the file 2 ms, and the `ShellVM` with its own load 60
 and 64 ms after it; `engine-chosen` to `runtime-made` 176 and 187 ms against
 56 interpreted.
+
+### Step 1: the image is loaded once (bbb94cb)
+
+**The seam.** The set-up is made in two halves; no file under a core
+directory changed but `Sources/KajoAOT/Jit.swift`.
+
+- `JitSetups.make` (`Sources/KajoAOT/Jit.swift`) is the first half: the
+  mode, the release flag from the bytes it is given (an app hands it the
+  file's first 64 bytes, `kajo` the bytes it read), the settings, the
+  region's record, the memory front's symbols and its interface. Each of
+  these refusals is where it was, word for word. It answers a `JitSetup`
+  (now a class) whose `apply(to:)` puts the second half into the options:
+  `Headless.Options.jitAfterLoad`, a `NativeAfterLoad`
+  (`Sources/KajoVM/Headless.swift`).
+- The second half (`JitSetup.secondHalf`): for `product` the methods'
+  facts and the chosen subset, then unit 0 from the loaded image's nil,
+  true and false (unless a module file is unit 0), then the compile
+  thread's configuration. A refusal there (the region refused or full, the
+  lowering failing on unit 0, the seams `full` and `KAJO_JIT_UNIT0_FAIL`)
+  leaves the options interpreted, is kept (`JitSetup.refusal`) and is told
+  on the host's thread before the VM is made (`JitSetup.onRefusal`).
+- Who runs it: `Headless.afterLoad(image, &options, &vc)`, called by the
+  three hosts right after their own load and before `VM(image:config:)`:
+  `ShellVM.init(image:)` (after its entry-point check;
+  `Sources/KajoVM/Shell/Shell.swift`), `Headless.run` (both forms, through
+  the private `run(image, vc, options)`) and `Headless.test`. It runs the
+  second half and, when that gave the options a JIT, takes the VM's
+  configuration again from them (`vc.nativeTier`, the one reference the
+  native tier's settings sit behind; no settings struct grew). On the
+  host's thread, before any worker runs: the bind's contract holds.
+- The engine's word (`Options.engine`): `jit-<mode>` while a second half
+  is pending or was had, the interpreter's (or `module`, `compiled`) once
+  it refused. So `ShellRuntime.init` and `DevTarget.init`, which set
+  `ShellVM.engine` after their `ShellVM` is made, say it as before, and a
+  serving `kajo` prints it before its address line.
+- The apps: `AppEngine.prepare` reads the image file's header only and
+  calls the compiler (`KajoAppJit.compiler`); `AppJitSetup` gains
+  `refusal`; `ShellRuntime.init` reads it after the `ShellVM` is made
+  (`AppEngine.secondHalf`), so a second-half refusal is a fallback with the
+  same word and the same line as a first-half one. The launch trace adds
+  `engine-image-loaded` and `engine-unit0 made|refused` around the second
+  half. Golden takes the same path (`goldenSecondHalf`).
+- `kajo`: `jitBeforeStart` sets `onRefusal`: a default tells
+  `jitByDefault`'s line and word (`JitDefault` is a class now, read after
+  the host made its VM); an explicit `--jit` prints its line and runs
+  interpreted when the refusal goes on, else stops with its exit status
+  (`fail`) on the host's thread, before any test runs or anything serves.
+  `kajo test` builds its `engine=` text after the run. `kajo aot` and
+  `--compile` are unchanged.
+- The bind's own walk of every method under `hot` (fact 56) was left: the
+  trace below puts unit 0 and the VM's making together at 9 to 11 ms.
+
+**Tests.** `ImageLoadTally` (`Sources/KajoVM/Headless.swift`) counts the
+image loads and the walks of every method's facts made on the thread a
+test counts on (`ImageLoadTally.counting`), each host's load and the
+set-up's own. `Tests/KajoCompilerTests/JitSetupTests.swift`: a `ShellRuntime`
+under `hot` and `all`, one under `product`, `Headless.test` and a
+`DevTarget`, each set up as its host does. On b1a89b0 with the tally and
+the seam alone (`step1/seam-alone.diff`, run in `step1/seam-run.txt`)
+every one read `loads=2 facts=1`; on bbb94cb `loads=1 facts=0`, and
+`loads=1 facts=1` for `product` (`step1/head-run-1.txt`). Refusals in the
+second half: `ShellEngineTests` gains the default's `lowering` case and
+an explicit `jit=hot` whose first unit fails (`refused`, `lowering`), each
+interpreted with its line; `TestEngineTests` an explicit `--jit hot` whose
+region is refused (its line, then interpreted, exit 0), one whose first
+unit fails (exit 1, its line, no test ran) and the default's `lowering`
+fallback; `ServeJitTests` an explicit `--jit hot` whose first unit fails
+(exit 1, no engine line, no address line) and one whose region is refused
+(its line, `kajo: engine=interpreter`, serves); `ServeDefaultTests` the
+`lowering` fallback. These pass on the start with the seam alone too
+(they say the behaviour stayed). 41 tests in 7 suites passed on bbb94cb.
+
+The broken variant (`KAJO_JIT_BROKEN=nosecondhalf`, read by `make`): the
+options get the compile thread with no second half and no unit 0. The
+VM's configuration refuses it with its line and nothing traps:
+`kajo test: --jit: needs its trampoline unit, and binds no module late`,
+exit 2 (`TestEngineTests.theBrokenVariantWithNoSecondHalfIsRefusedWithItsLine`;
+on the start, which has no such switch, it ran and exited 0).
+
+**Refusals, before and after, for every caller.** `scripts/refusals.sh`
+(scratch) ran 28 cases through the start's release `kajo` and through
+bbb94cb's (`step1/refusals-start.txt`, `refusals-head.txt`; `kajo test`
+default and explicit, `kajo run`, a serving `kajo`). Every case reads the
+same (word, line, exit status) but these:
+
+| case | start | after |
+|---|---|---|
+| `kajo test` default, an image that does not load | the line "the default engine is the hot JIT, and the image cannot be read for compiling (load error: ...)", `engine=interpreter fallback=image`, then the load error, exit 2 | no fallback line; `engine=jit-hot` on the summary (the second half never ran), then the same load error, exit 2 |
+| `kajo test --jit hot`, an image that does not load | `kajo: --jit: load error: ...`, exit 1 | `kajo test: load error: ...`, exit 2 |
+| `kajo run x --jit hot`, a file that does not load | `kajo: --jit: load error: ...`, exit 1 | `kajo: load error: ...`, exit 1 |
+| a serving `kajo`, an image that does not load | `kajo run: ...` from the target, exit 1 (the set-up refused first, its line) | the same target's error, exit 1, no `--jit` line |
+| any caller with `KAJO_JIT_UNIT0_FAIL=1` | the start has no such seam | the cause `lowering` in the second half: a default falls back with it, an explicit `--jit` stops with exit 1 |
+
+So the refusal `image` is gone from `JitSetups.make` (the host's own load
+says why an image does not load); and the order changed where two causes
+meet: an image that does not load beside another refusal of the first half
+(no lowering, a bad setting) now reads the other one first. An app keeps
+`image` for a file it cannot open (`AppEngine.prepare` opens it to read
+the header). No test fixed either order (fact 141).
+
+**The trace after** (`step1/trace-head.txt`, bbb94cb's Release shell, three
+launches an arm alternating after a warm-up, thermal state 1):
+
+```
+jit=hot: engine-chosen 183.3, engine-image-read 183.4, engine-set-up 183.7, engine-image-loaded 242.6, engine-unit0 245.8 made, runtime-made 254.2, first frame 387.2
+jit=hot: engine-chosen 195.3, engine-image-read 195.4, engine-set-up 195.6, engine-image-loaded 252.5, engine-unit0 254.1 made, runtime-made 262.2, first frame 355.2
+jit=hot: engine-chosen 183.8, engine-image-read 183.9, engine-set-up 184.1, engine-image-loaded 240.7, engine-unit0 242.3 made, runtime-made 250.4, first frame 379.6
+jit=off: engine-chosen 196.4/201.7/181.2, runtime-made 253.6/260.7/240.5, first frame 373.2/397.4/377.1
+```
+
+`engine-chosen` to `runtime-made`: 71, 67 and 67 ms under the JIT against
+57, 59 and 59 interpreted (176 and 187 on the start). The first half takes
+0.3 ms, the host's load 57 to 59 ms (as interpreted), unit 0 1.6 to 3.2 ms,
+the VM with the bind 8 ms.
+
+**`kajo test` on the kernel, no engine named** (`step1/kajo-test-ab.txt`;
+the kernel image as a file, the start's release `kajo` against bbb94cb's,
+ten launches an arm interleaved after a warm-up, both with the checkout's
+lowering named): wall clock median 10.20 s (10.17 to 10.23) against 10.14
+(10.06 to 10.19); CPU median 5.125 s against 5.055. Every launch
+`engine=jit-hot`.
