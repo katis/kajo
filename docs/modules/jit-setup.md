@@ -677,3 +677,138 @@ this tier). So the failure was not reproduced on either commit; whether
 that run was slow or stuck is not shown (the line says seven Processes
 live and nothing of where they stood), and no mechanism of this module's
 diff reaches the test. A build agent's prompt should name it as thin.
+
+## The main session's check
+
+2026-12-12, by the main session under a rule written when the agent was
+started (`~/kajo-scratch/jit-setup/verify/rule.txt`, 16:17:21, R1 to R8).
+The files are under `~/kajo-scratch/jit-setup/verify/`.
+
+**The hand-back against the brief (R1).** Every step, test and bar item
+of the brief is in the hand-back as done or as not met. Step 3's "if every
+clause holds" did not come, so nothing of the default's change was built.
+
+**The tier (R2).** The core tier on 3b6de6d, the final code commit (the commits after it change the module's doc only): `check-tier done core failed=1 10764s` (`~/kajo-scratch/jit-setup/check/gates.log`; 10 290 s the tier before), 24 gates, every end line `leftover=0`. The failure is `tsan-load` (3522 s): `GenerationalTests.sharedYoungObjectsAreClaimedOnceByParallelScavengers(.offload)` in the VM shard, 600 of 600 s with seven Processes live, the margins table's one PAST row; no THIN row. Counted alone under the sanitizer beside twelve loops under a rule written first: 0 of 3 on b1a89b0, 0 of 3 on 3b6de6d. Not run again. `check-tier-test` 262 checks. The compiler shard has 230 tests in 45 suites (220 in 44 before), the tools phase 41, the VM shard 651, the random shard 9, the resume shard 2; the Linux gate's VM pieces 661 tests each. `apps`: `compiler macos: KajoAOT=994 KajoAppJit=14 lowering=10 lower_entries=8`, `compiler ios:` 0 of each, `tests jit=hot: total=271 failed=0 errored=0 engine=jit-hot jit_lowered=506 jit_entered=4330259`. The A/B: the loop at 32 mod 64 on both sides; every 1-worker row within 0.995 to 1.002 in time at instructions 1.000 but `st-closures` (1.014 in time, 1.015 in cycles; the start against itself 0.992 to 1.009 and 0.992 to 1.002). The disassembly diff on the final code commit (its file 20:57, the commit 17:30): 411 of 411 functions the same, `interpret` (1543 instructions) among them. `just arc-check`: 162 of 162 names, the loop at 60 mod 64 in the `-enable-testing` build and 52 in the product's. The matrices: no fallback on the Mac or the iPhone; frames missed in the `stw` ring rows (the Mac 4, 12 and 5 of 1200, the iPhone 5, 6 and 14), one iPhone `mainload` row under `young=stw` (2) and the `hog` rows.
+
+The failed test's wait in the forty-nine other kept loaded sanitizer
+tables (`~/kajo-scratch/*/check*/bundles/tsan-load.vm.txt` and the weekly
+runs') read 127 to 442 s of 600, median 297. The table marks THIN at 0.8
+of a bound and never marked it. The agent's count alone (111 to 115 s)
+says nothing of the suite's load.
+
+**Step 1, by the main session's own run (R3)** (`verify/r3.sh` into
+`verify/r3/`, on the head's code, in builds of its own):
+
+- The load-counting suite and the changed suites (`JitSetupTests`,
+  `ShellEngineTests`, `TestEngineTests`, `ServeEngineTests`,
+  `ServeDefaultTests`, `ServeJitTests`): 31 tests in 6 suites passed;
+  `loads=1 facts=0` for a shell under `hot` and `all`, a test run and a
+  target, `loads=1 facts=1` under `product`. The failing run on the
+  start (`loads=2 facts=1`) is the agent's file, not run again.
+- The Mac shell, built by `scripts/mac-shell.sh build`: `mode=tests
+  jit=hot` 271 of 271 with `engine=jit-hot jit_lowered=509
+  jit_entered=4383769` (14.1 s); `mode=tests` and `mode=tests jit=off`
+  271 of 271 with `engine=interpreter` (15.4 s); `KAJO_COMPILE_REFUSE=1`
+  with `jit=hot` one line ("engine: jit=hot was asked for, and its first
+  unit was not made: the code region of 1024 MiB was refused ...; the
+  image runs interpreted") and `engine=interpreter fallback=refused`, 271
+  of 271; `jit=warm` `fallback=mode`; `KAJO_JIT_UNIT0_FAIL=1` with
+  `jit=hot` `fallback=lowering`.
+- `kajo test` on the kernel image in a release build: no engine named,
+  271 of 271 in 10.07 s with `engine=jit-hot`; `--jit off` 11.29 s with
+  `engine=interpreter`.
+- A serving `kajo` on a development image the same build made:
+  `scripts/serve-default.sh` ok (`kajo: engine=jit-hot`, the session's
+  answer `jit-hot`, the end line `jitLowered=15 jitEntered=7849`). An
+  explicit `--jit hot` whose first unit fails ends with exit 1 and prints
+  no engine line and no address line.
+- The refusal table: the agent's script through the main session's
+  release build of the head gave the agent's head table line for line,
+  and through the kept start binary the agent's start table line for
+  line. Start and head differ in the rows the doc's table has and in no
+  other. The rule expected an explicit `--jit hot` whose region is
+  refused to stop; it says its line and goes on interpreted, on the start
+  as on the head, which is decision 98's behaviour and the rule's error.
+
+**By reading (R4).** The diff of `Sources/KajoAOT/Jit.swift`,
+`Sources/KajoVM/Headless.swift`, `Shell/Shell.swift`, `Sources/KajoApp/`,
+`Sources/KajoAppJit/`, `Sources/KajoShellCore/` and `Sources/kajo/`.
+
+- No image value is kept past the VM's making: the second half's closure
+  holds the set-up, and reads the image's nil, true and false while the
+  host holds the image.
+- The second half runs on the thread that makes the VM, in all three
+  hosts.
+- No file under `Sources/KajoVM/{Workers,Native}` or `lower/` changed;
+  `VMConfig` and `VMState` did not grow. `Headless.Options` gained one
+  field.
+- The engine's word is set where it was (`ShellRuntime.init`,
+  `DevTarget.init`, the run and test lines). It has three states now
+  where it had two: a second half still to run reads as the JIT's, so a
+  run that never ran it (an image that does not load) says `jit-hot`.
+- The golden mode notes the engine a second time, as `interpreter` with
+  the word, when its second half refused.
+- An explicit `--jit` whose second half refuses and does not go on exits
+  the process from inside the host's initializer, before a VM exists and
+  before anything is printed of an address.
+- The doc comment of `ShellPause` sits above `ShellJitWindow` now.
+- Two seams read from the environment in `JitSetups.make`.
+- No fault found in the seam.
+
+**Step 3's verdict, read from the raw launches (R5)** (`verify/rd3.py`
+into `verify/read-step3.txt`; the rule's copy and the addendum are
+16:44:08 and step 3's first row 16:58:45, step 2a's first row 16:47:58).
+
+| row | `jit=off`, in order | `jit=hot`, in order | medians | each arm's range |
+|---|---|---|---|---|
+| D idle, frames missed | 40 42 41 40 43 45 | 45 54 46 40 43 38 | 41.5, 44.0 | 5, 16 |
+| D storm, frames missed | 45 47 38 41 53 57 | 49 45 46 50 48 50 | 46.0, 48.5 | 19, 5 |
+| D storm, seconds | 12.3 12.3 4.4 11.7 4.4 4.5 | 4.1 4.1 4.2 4.0 4.0 3.9 | | |
+| T idle, frames missed | 56 57 52 60 65 50 | 72 73 73 66 67 70 | 56.5, 71.0 | 15, 7 |
+| T idle, frames drawn | 1327 1327 1329 1323 1330 1334 | 1309 1315 1313 1316 1314 1313 | | |
+| T storm, frames missed | 35 33 32 31 30 29 | 32 37 31 27 33 32 | 31.5, 32.0 | 6, 10 |
+
+The letter of the rule reads no on D idle, D storm, T idle and the Kajo
+app's first frame, as the agent read it. The main session's reading: T
+idle is a cost (every JIT launch missed more than every interpreted
+launch but one, and drew about 15 frames fewer in the same 11.5 s, with
+the main thread 2 percent busy in both arms); D idle and D storm differ
+by 2.5 frames between arms whose own launches span 5 to 19, and beside
+the storm the interpreted session is 4.4 s long in three launches and
+12 s in three, so its six launches are not one population. In the T idle
+rows the process used less CPU under the JIT (6.3 s against 7.4 s in
+the window) and the compile thread 0.85 to 0.88 s of it.
+
+**The Kajo app's late launches, a probe** (the rule
+`verify/probe-f-rule.txt`, 21:25:30, before any launch; `verify/probe-f.sh`
+into `verify/probe-f.txt`, read in `verify/probe-f-read.txt`). In the
+agent's row F the five late launches are, in launch order, the 5th, 13th,
+21st, 29th and 37th of its 41: every eighth, and each fell on the
+product's JIT arm because a round is four launches. The probe launched
+the main session's own build of the Kajo app 41 times: a warm-up, ten
+`jit=hot` in a row, ten `jit=off` in a row, then hot, hot, off, off five
+times. Late launches (`did-finish-launching` above 160 ms): the 1st, 9th,
+17th, 25th, 33rd and 41st, every eighth again; one under `jit=hot`, four
+under `jit=off` and the warm-up. So the lateness follows the order of
+launches and not the engine. Without the late launches the first frame
+reads +9.7 ms under the JIT in the agent's rows (382.7 against 373.0) and
++18.5 ms in the probe's (376.1 against 357.6; all launches +11.2);
+`engine-chosen` to `runtime-made` is 66.2 ms against 57.4. The launches
+were 3.8 s apart in both runs, so the probe cannot tell every eighth
+launch from every 30 s.
+
+**Step 2a (R6)** (`verify/read-2a.txt`, from the forty launches). At 50
+ms the p50s read, in order, 6.25 1.43 8.26 3.35 4.33 1.18 7.27 7.96 1.35
+4.87 1.19 5.17 2.91 4.60 2.91 3.07 4.50 4.79 1.63 3.19, with p99 within
+1 ms of p50 in 18 of 20; at 51.3 ms every launch reads 4.36 to 4.53 with
+p99 3.9 to 4.1 ms above it (one launch 84). A phase, as the agent read.
+
+**Processes and the tree (R7).** At the hand-back no `kajo`, `swift-`,
+`xcodebuild`, `cargo`, `Sample`, `until` or `sleep` process was alive;
+`git status --short` was empty; the commits after 3b6de6d change this
+doc only; the text above "## As built" is b1a89b0's.
+
+**Not checked (R8).** The agent's sanitizer run of the new suites, its
+by-hand gates and its `kajo test` A/B were read from their files and not
+run again. The load-counting test's failing run on the start is the
+agent's. The probe ran once.
