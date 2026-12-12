@@ -29,7 +29,10 @@ check ios -project $root/apps/KajoShell-iOS/KajoShell-iOS.xcodeproj -scheme Kajo
 compiler() {
   local b=$1
   print -n "KajoAOT=$(nm $b 2>/dev/null | grep -c '[0-9]KajoAOT') KajoAppJit=$(nm $b 2>/dev/null | grep -c '[0-9]KajoAppJit') "
-  print -n "lowering=$(strings -a $b | grep -c -i -e kajo_lower -e cranelift) lower_entries=$(nm -gU $b 2>/dev/null | grep -c ' _kajo_lower_') "
+  # The lowering's entry names as strings (KajoAOT looks them up by name);
+  # not `kajo_lower` or `cranelift` alone, which the app generator's
+  # templates in KajoShellCore hold as text (a generated project's script).
+  print -n "lowering=$(strings -a $b | grep -c -E 'kajo_lower_(abi|object|memory|region)') lower_entries=$(nm -gU $b 2>/dev/null | grep -c ' _kajo_lower_') "
   print -n "KajoVM=$(nm $b 2>/dev/null | grep -c '[0-9]KajoVM')"
 }
 mac=$DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo
