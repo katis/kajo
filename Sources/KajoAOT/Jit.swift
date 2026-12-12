@@ -54,7 +54,7 @@ package struct JitRefusal: Error, Sendable, Equatable {
 
 /// A JIT's set-up after its first half: what the second half needs, and,
 /// once a host ran it, what it answered.
-package final class JitSetup: @unchecked Sendable {
+@safe package final class JitSetup: @unchecked Sendable {
     let name: String
     let mode: CompileMode
     let hasUnit0: Bool
