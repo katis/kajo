@@ -372,3 +372,71 @@ name (`inPlace`) a link at the name refuses the save (`gave no temporary
 name`). The folder-link refusal has two guards, the `lstat` check and
 `O_NOFOLLOW` on the descriptor; no variant breaks both, because the
 platform module has no call that follows a link.
+
+### Each host's folder (item 3)
+
+One function decides the default folder, `ImageFolders.folder(for:system:
+home:environment:applicationSupport:bundleIdentifier:)` in
+`Sources/KajoVM/Shell/ImageFolder.swift` (outside the core); it takes the
+home directory, the environment and the system's own Application Support
+answer as arguments. `ImageFolders.kajoAppSupport` is the Kajo app's
+support folder, which `ProductPaths` now reads too (one rule for
+`KAJO_SUPPORT_DIR`). No folder is made at launch: `ImageFolder` makes it on
+the first save.
+
+| host | folder | set where | read by |
+|---|---|---|---|
+| the Kajo app (product mode) | `<support>/Images`, `<support>` = `KAJO_SUPPORT_DIR` or `~/Library/Application Support/Kajo` | `ProductPaths.imagesFolder`, passed to `DevMode` as `saves=` | `SavePathHostTests.eachAppHostNamesItsFolder`, `SaveFolderTests.eachHostsDefaultFolder` |
+| a generated app on the Mac | `<Application Support>/<bundle identifier>/Images` | `KajoApplication.saveFolder()` in `KajoAppConfiguration.start` | the same two |
+| a generated app on iOS, and the iOS shell's own modes (dev, demo) | the container's `Library/Application Support/Images` | `KajoApplication.saveFolder()`; `DevMode.saveHost` is `.iosApp` on iOS | `SaveFolderTests` (the function), no iOS test (below) |
+| `kajo run`, `kajo test`, a serving `kajo` | `--saves <dir>` (relative to the current directory), else `~/Library/Application Support/kajo-cli/Images` on the Mac, `$XDG_DATA_HOME/kajo/images` (an absolute value only) or `~/.local/share/kajo/images` on Linux; `HOME` when absolute is the home | `commandLineSaves` in `Sources/kajo/Saves.swift` | `SavePathCommandLineTests` (a `kajo` run with `HOME` set to a directory of the test), `SaveFolderTests` |
+| the shells' measuring modes and the Mac shell's other modes | none unless `saves=<dir>` (absolute; a relative one is the line `saves=refused ...` and no folder) | `shellSaveFolder` in `Sources/KajoShellCore/Runtime.swift` | `SavePathHostTests.eachAppHostNamesItsFolder` |
+
+`SaveFolderTests.noTwoHostsShareAFolderWithCaseIgnored` compares the
+command line's, the Kajo app's, a generated app's and the Kajo app's token
+folder's `Images` with case ignored.
+
+### The image asks, the host saves, the counts (items 4 to 6)
+
+**4.** `Smalltalk saveDirectory` (kernel) sends `primSaveDirectory`,
+primitive 142 with no argument: the host's folder as a String, or nil
+where the host gives none. The same primitive number keeps the dispatch
+switch of `Interpreter/Primitives.swift` as it was. `Smalltalk snapshot:`
+keeps its name and its answers (false, true in the resumed image); its
+argument is now named `aNameOrNil` and a refusal is an Error.
+
+**5.** `ShellVM.snapshot(to:)` claims the next `snapshot: nil` image
+(`SavedImages.claim`), saves with nil, takes the bytes and writes the
+host's path with Foundation in host code; no path passes through the
+image. `ShellVM.takeSavedImages()` and `ShellVM.saveDirectory` are new
+checked members (`ClosedShellCallsTests`' table has both). A `ShellVM`
+keeps no `snapshot: nil` image unless `Headless.Options.keepSavedImages`
+asks (`Headless.run` and `test` keep eight, as before): the bytes are
+dropped and counted. Not met: a `snapshot: nil` of another Process made
+while the host's own save waits can be the image the host's save takes.
+
+**6.** `snapshots` counts saves made (a named save the host then refused
+to write is counted there too). New counters at the end of `Counter`
+(`Workers/VMState.swift`, the counters are one allocation, so no field of
+`VMState` moved): `savesWritten` (named saves the host wrote),
+`savesRefused` (refused with a reason: the name rule, no folder, the
+host's write) and `savesDropped` (`snapshot: nil` images no host kept).
+`kajo run`'s line carries `snapshots`, `savesWritten`, `savesRefused` and
+`savesDropped`, and a resumed run's line the same four.
+
+### What changed under the core directories
+
+- `Processes/SaveName.swift` (new): the name rule.
+- `Processes/SavedProcesses.swift`: `SavedImages` holds the host's saver,
+  how many nil images to keep and the host's claims; `savePrimitive`
+  checks the name, answers a refusal as a String, calls the saver, and
+  answers the folder with no argument; `snapshotAtPoll` counts a dropped
+  image; `import Foundation` gone. The file grew by 33 lines, all at and
+  after line 40: the two `precondition`s of `installSavedProcesses` moved
+  by 33 lines (not a function of the hot path's objects).
+- `Workers/VMState.swift`: three `Counter` cases at the end of the enum
+  (the counters are one allocation sized by the enum; no field of
+  `VMState` moved). `VMConfig` and `VMState` gained no field.
+- `Platform/Files.swift`, `Platform/LinuxFiles.swift`: five functions at
+  the end of `PlatformFiles` (`openDirectory`, `createExclusive(_:in:mode:)`,
+  `rename(_:_:in:)`, `remove(_:in:)`, `sync`).
