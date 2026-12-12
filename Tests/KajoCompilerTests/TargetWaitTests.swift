@@ -88,3 +88,43 @@ import Testing
         }
     }
 }
+
+/// The Mac apps under the hot JIT, step 0b (docs/modules/mac-apps-jit.md):
+/// `test.run` of the whole kernel through one request replies in a serving
+/// target. On the start every test passed, `run.finished` came and the
+/// reply never did: a kernel test (`DevelopmentTest>>
+/// testARequestWhoseMethodIsGoneIsAnErrorReply`) ran `DevProtocol run:...`
+/// in its own Process, which is the request's Process in a serving target,
+/// and took the place of the request's pending entry. The wait is
+/// quiet-bounded on the target's events (every test sends some), with a
+/// ceiling.
+@Suite(.serialized) struct WholeKernelTestRunTests {
+    @Test func testRunOfTheWholeKernelReplies() throws {
+        let t = try RunningTarget()
+        defer { t.close() }
+        let s = try t.session()
+        defer { s.close() }
+        let mark = s.eventMark
+        let quiet: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
+        let ceiling: Double = compilerTestsUnderThreadSanitizer ? 7200 : 1800
+        let w: ProtocolClient.QuietWait
+        do {
+            w = try s.send("test.run", [("filter", .null), ("tag", .null)], quiet: quiet, ceiling: ceiling)
+        } catch {
+            let finished = s.waitForEvent(since: mark, timeout: 1) { $0["kind"]?.string == "run.finished" }
+            Issue.record("test.run of the whole kernel: \(error); run.finished \(finished.map { "\($0)" } ?? "not seen")")
+            return
+        }
+        let finished = s.waitForEvent(since: mark, timeout: 60) { $0["kind"]?.string == "run.finished" }
+        let failing = s.events(since: mark).filter { ["test.failed", "test.errored"].contains($0["kind"]?.string ?? "") }
+            .map { "\($0["test"]?.string ?? "?")" }
+        print("whole-kernel test.run failing=\(failing)")
+        print("whole-kernel test.run total_s=\(f1(w.total)) longest_quiet_s=\(f1(w.longestQuiet)) events=\(w.events) reply=\(w.reply) finished=\(finished.map { "\($0)" } ?? "-")")
+        printLargestMargin("wholeKernel.testRun.quiet", .quiet, value: w.longestQuiet, bound: quiet)
+        printLargestMargin("wholeKernel.testRun.total", .deadline, value: w.total, bound: ceiling)
+        #expect(w.reply["ok"] == .bool(true), "\(w.reply)")
+        #expect((finished?["total"]?.int ?? 0) >= 271, "\(finished.map { "\($0)" } ?? "no run.finished")")
+        let fe = (finished?["failed"]?.int ?? -1) + (finished?["errored"]?.int ?? -1)
+        #expect(w.reply["result"]?["failuresAndErrors"]?.int == fe, "the reply and run.finished disagree: \(w.reply) \(finished.map { "\($0)" } ?? "-")")
+    }
+}
