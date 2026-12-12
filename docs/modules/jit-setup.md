@@ -217,8 +217,38 @@ The owner may reverse each.
 ## As built
 
 Built by a build agent from b1a89b0, 2026-12-12. Work files under
-`~/kajo-scratch/jit-setup/`. This section grows with the work; what is not
-met is said first when the module ends.
+`~/kajo-scratch/jit-setup/`. The final code commit is 3b6de6d (2026-12-12 17:30:08 +0200); the
+commits after it change this doc only.
+
+### What is not met, said first
+
+- **The default is still the interpreter.** Part A's rule, run again as
+  written with step 2a's typing interval, read no on four clauses of nine
+  (step 3 above): the scripted session idle and beside the storm by 0.5
+  frames each, typing idle by 12.5 frames (every JIT launch missed 66 to 73
+  frames against 50 to 65, the main thread 2 percent busy in both), and
+  the Kajo app's first frame by 6.5 ms over the bound (+26.5 against +20;
+  five of its ten JIT launches started late before any engine code ran).
+  `DevMode.hotByDefault` stays false and the gates keep naming `jit=hot`.
+- **What the main thread did in the frames typing idle misses under the
+  JIT is not shown**: not a turn (2 percent busy), not a stop (one host
+  stop in each arm), not typing latency (the same). The compile thread used
+  0.85 s of CPU in 11.5 s and the main worker flushed 49 to 63 times. A
+  per-reason count of the main worker's declined entries, and the frame
+  gaps' times beside the compile thread's batches, are what would say more.
+- **Step 2c named no cause**: in its six launches an arm the JIT's arm did
+  not miss more than the interpreted one (42 against 44), and the three
+  steps differ inside each arm's spread.
+- **The core tier read `failed=1`** (`~/kajo-scratch/jit-setup/check/gates.log`,
+  3b6de6d, 10 764 s): `tsan-load`, one VM test this module's diff does not
+  reach (`GenerationalTests.sharedYoungObjectsAreClaimedOnceByParallelScavengers(.offload)`,
+  its wait of 600 s ran out with seven Processes live; PAST in the margins
+  table). Counted under a rule written first; see "The tier".
+- **Refusals changed**: an image that does not load is no longer the
+  set-up's refusal `image`; the host's own load error says it, with
+  another exit status for `kajo test --jit hot` (2, was 1), and a default
+  `kajo test` of such an image says `engine=jit-hot` on a summary of a run
+  that loaded nothing. Listed in step 1's table.
 
 ### Step 0
 
@@ -506,3 +536,131 @@ What the failing rows say, from the same rows:
   Beside the storm the JIT's session is a third as long (3.9 to 4.2 s
   against 11.7 to 12.3 s in three interpreted launches and 4.4 to 4.5 s in
   the other three), so the same misses fall in less time.
+
+### Deviations
+
+- **Step 3's arm for the default names `jit=hot`.** The default is the
+  interpreter at this commit; in part A the default was the hot JIT when
+  its rows ran, so the arm then named nothing. The launches are the same.
+- **Step 3 ran on 0226a6d's shell**; the commits after it change the gate
+  scripts, this doc and one attribute (`@safe` on `JitSetup`, 3b6de6d), none
+  of which the shell's launches reach.
+- **Two seams were added the brief did not name**: `KAJO_JIT_UNIT0_FAIL=1`
+  (the only way to make a second-half refusal that stops an explicit
+  `--jit`), and the broken variant as an environment switch
+  (`KAJO_JIT_BROKEN=nosecondhalf`) rather than a test switch, so that the
+  hosts' own paths (`kajo test`) show its refusal.
+- **`AppEngine.prepare` reads the image's first 64 bytes** (the release
+  flag) where the brief has "the release-image test on the bytes": it opens
+  the file, so an app's fallback `image` for a file it cannot open stays.
+- **The by-hand `scripts/check-tier-test.sh` ran during step 2a's rows**
+  (about 30 s at 16:49).
+
+### Found and not this module's
+
+- In the scripted typing session idle under the JIT the display drew about
+  15 frames fewer in 11.5 s with the main thread 2 percent busy (step 3).
+- Five of ten Kajo-app launches under `jit=hot` reached
+  `did-finish-launching` 60 to 100 ms late, before any engine code; not
+  seen in the interpreted arm nor in `mode=dev` (step 3).
+- The main worker declines about 940 000 entries in a 3.4 s scripted
+  session (step 2c); the reason is not counted per worker.
+
+### Open questions
+
+1. **What to do about the default now** (the owner's "they should"
+   stands). Recommended: keep it interpreted and measure the one clause
+   that failed by a margin (typing idle, 12.5 frames) with the frame gaps'
+   times beside the compile thread's batches and a per-worker count of
+   declined entries by reason, before the rule is run again; the 0.5-frame
+   failures sit inside each arm's own launch spread.
+2. **The product launch's late start** (five of ten JIT launches late
+   before any engine code). Recommended: a trace step at `main`'s end and
+   at the activation, in the same next module, before it is called the
+   JIT's.
+
+### What part B should know
+
+- A generated app's host makes its VM through `ShellRuntime.init`, so it
+  gets the two halves as the Mac shell does: `AppEngine.prepare` reads only
+  the image's header, and the second half runs in `ShellVM.init` on the
+  app's own load. Nothing in part B needs to read the image twice.
+- A second-half refusal reaches the app as `AppJitSetup.refusal`, read by
+  `ShellRuntime.init` after the `ShellVM` is made; a host that makes its VM
+  another way must call `AppEngine.secondHalf` the same way (golden does).
+- `ImageLoadTally.counting` is how a test of part B's host can show one
+  load.
+
+### The gates
+
+**Scripts changed, with their rows in `scripts/check-tier.sh`.**
+`scripts/gates-lib.sh` (row `none`, owes `check-tier-test`):
+`mac-shell-tests` runs `mode=tests jit=hot` after its `mode=dev` launch,
+and `gl_check_hottests` is new; `scripts/apps-check.sh` (row `none`, run
+by `apps` in the Swift and core tiers) launches the same and checks it
+with `gl_check_hottests`; `scripts/check-tier-test.sh` (row `none`) has
+262 checks (257 before): five fixtures more for `gl_check_mactests`.
+No script was added.
+
+For `AGENTS.md`'s Verification section (the main session's to write):
+"Since the hot JIT's set-up (2026-12-12, `docs/modules/jit-setup.md`) the
+gates `apps` and `mac-shell-tests` also launch the Mac shell as `mode=tests
+jit=hot` and fail unless its line says `engine=jit-hot` with no fallback,
+every test passed and `jit_lowered` and `jit_entered` above 0
+(`gl_check_hottests`; the failing run is `KAJO_COMPILE_REFUSE=1`);
+`scripts/check-tier-test.sh` has 262 checks; `JitSetupTests` (6 tests) run
+in every test gate and the compiler shard has 230 tests; no tier's gate
+list changes."
+
+**The tier** (`~/kajo-scratch/jit-setup/check/gates.log`, on 3b6de6d, the
+final code commit): `check-tier done core failed=1 10764s`, 24 gates, every
+end line `leftover=0`. The failure is `tsan-load` (3522 s): in the VM shard
+`GenerationalTests.sharedYoungObjectsAreClaimedOnceByParallelScavengers(.offload)`
+waited its 600 s for eight sharers and found seven Processes still live
+(`check/bundles/tsan-load.vm.txt`, lines 1721 to 1752). That test makes its
+VM through the tests' own `Runtime` (`VM(image:config:)` directly): no file
+this module changed is on its path. Its margin in 48 kept loaded sanitizer
+tables under `~/kajo-scratch/` read 191 to 442 s; this one 600.
+Counted under a rule written first (`thin/rule.txt`, 18:41:41): see
+"The thin test, counted" below. The tier was not run again.
+
+Gate times against the last tier's (`~/kajo-scratch/mac-apps-jit/check-3/gates.log`,
+10 290 s): `apps` 160 s (147: the tests launch, 14 to 15 s), `tsan-load`
+3522 (3355), `test-release` 235 (189) and `seeded` 235 (182) and `soak`
+324 (276) and `arc-check` 126 (106) each rebuild what changed, `matrix-mac`
+871 (820), the rest within a few seconds. Test counts: the compiler shard
+230 tests in 45 suites (220 in 44), the tools phase 41, the VM shard 651,
+`check-tier-test` 262. The margins table (`check/margins.md`) has one
+PAST row, the failure above, and no THIN row. The matrices
+(`shell-report.py --bar`): the Mac's 159 rows, no fallback, frames missed
+in the `stw` ring rows (4, 12 and 5 of 1200) and the `hog` rows with the
+budget off (1193, 1193, 1192) only; the iPhone's no fallback, the ring rows
+5, 6 and 14, one `mainload` row under `young=stw` 2, and the `hog` rows.
+The A/B (`check/ab/table.md`): the loop at 32 mod 64 on both sides, moved
+5888 bytes (0x10003b320 to 0x10003ca20); every 1-worker row within 0.995 to
+1.002 in time at instructions 1.000 but `st-closures`, 1.014 in time and
+1.015 in cycles at instructions 1.000, outside the start's own spread
+(`ab-control/`: time 0.992 to 1.009, cycles 0.992 to 1.002 at 1 worker);
+`interpret` is identical instruction for instruction (below), so it is
+read as placement, as decisions 105 and 106 read such rows, not shown.
+
+**Checks by hand on the final code commit** (`~/kajo-scratch/jit-setup/scripts/by-hand.sh`
+into `gates/run1/`, each on 3b6de6d, committed 17:30; `summary.txt`):
+
+| check | rc | s | file's time | reading |
+|---|---|---|---|---|
+| `scripts/check-tier-test.sh` | 0 | 34 | 20:30 | 262 checks, ok |
+| the gate `jit-default`'s command line | 0 | 232 | 20:34 | summaries under the hot JIT 2 of 2, no fallback, serving default ok |
+| `just apps` | 0 | 166 | 20:37 | 0 warnings both; `compiler ios:` 0 of each; `tests jit=hot: total=271 failed=0 ... jit_lowered=506` |
+| the Mac shell's tests mode, the gate's command line (`mode=tests`, `mode=dev jit=hot quit=1`, `mode=tests jit=hot`) | 0 | 115 | 20:38 | 271 passed interpreted and under the JIT (`jit_lowered=506 jit_entered=4406388`); `gate check: ... ok, jit=hot jit-hot, tests under jit=hot compiled` |
+| `just arc-check` | 0 | 56 | 20:39 | 162 of 162 names; no retain or release; one jump table; loops at 60 mod 64 (`-enable-testing`) and 52 (the product) |
+| the new and changed suites under the sanitizer beside twelve loops | 0 | 497 | 20:48 | 45 tests in 8 suites, 0 reports, 12 of 12 loops alive; the largest margin 20.5 of 300 s |
+| `scripts/app-roundtrip.sh mac` | 0 | 361 | 20:54 | 0 failures (the targets file with the Sample's token removed after) |
+| the disassembly diff (b1a89b0 against 3b6de6d) | 0 | 186 | 20:57 | `functions compared=411 same=411 differ=0 unpaired=0`, `interpret` (1543 instructions) among them |
+| the start against itself (`ab-control/`) | 0 | 345 | 21:03 | both loops at 0x10003b320; 1 worker: time 0.992 to 1.009, cycles 0.992 to 1.002, instructions 1.000; 8 workers: time 0.941 to 1.059 |
+
+The sanitizer's suites: `JitSetupTests`, `ShellEngineTests`,
+`TestEngineTests`, `ServeJitTests`, `ServeDefaultTests`, `ServeEngineTests`,
+`ClosedShellCallsTests`, `JitProtocolTests`. They ran once before the tier
+too (`gates/tsan-pre/`, 45 tests, 0 reports, 12 of 12 loops), and `just apps`
+before the tier found the warning 3b6de6d fixes (`gates/apps-pre.txt`).
