@@ -765,3 +765,79 @@ disassembly diff (`runs/disasm-final/`), the start against itself
 (`ab-control/`, `ab-control-beside.txt`), the tier (`check/`), the start's
 and step 1's debug `kajo` (`start-bin/`, `step1-bin/`) and the release
 `kajo` the measurements ran (`measure/kajo-254fa75`).
+
+## The main session's check
+
+2026-12-12, under `~/kajo-scratch/jit-serving/verify/rule.txt` (written
+when the agent was started, 00:35; its addendum 06:11, before any run of
+the main session's). The record is
+`docs/decisions/107-jit-serving.md`.
+
+- **The table's evidence is weaker than its column says for six tests.**
+  The tests with a forked loop (suspend, terminate, the class reshape
+  and removal, the method replaced and removed) assert that the VM's
+  count of entries into compiled code rose after the fork. That count is
+  the whole VM's; with the tests' thresholds 67 to 139 methods were bound
+  by then (the agent's own lines: `bound=67 ... entered=5434`), so the
+  session's own evaluate raises it, and the tests would pass with the
+  forked loop interpreted. A scratch patch in a clone of the head
+  (`verify/scratch-inside.diff`, never committed) adds to the look, for
+  each Process on a worker, whether that worker's code epoch word is not
+  quiescent, which is true exactly while native code is on its stack:
+  suspend, terminate, replace, remove, reshape and remove-class each
+  read `true` in runs 1, 2 and 3 (18 of 18; `verify/inside-result.txt`).
+  So the operations met compiled code and the committed tests do not
+  assert it. The restart test asserts no entry after the restart, which
+  the table names. Both are step 0 of the next module.
+- **The stress run of the final tests.** The agent's run under a
+  preemption at every poll was of the tests' first form. The final form,
+  run by the main session, passed 10 of 11 in 124 s; the stepping test
+  failed there, as it does interpreted.
+- **The serving `kajo`, by the main session's own runs**
+  on 22dda47 (the code of 66c27dd), 06:17. With no engine named: the
+  start line `kajo: engine=jit-hot`, `session.open`'s answer
+  `engine=jit-hot image=development`, a loop of 400 000 `printString`
+  sends evaluated three times through the protocol answered 2288895 each
+  time, SIGTERM ended it with exit 0, and the last line of its output
+  was `kajo: end engine=jit-hot jitLowered=12 nativeGroupsPublished=12
+  jitEntered=138485 jitBlockEntered=0 jitCodeBytes=68228 jitCpuMs=20.2
+  jitStopped=-`. `--jit hot` the same (135 039 entries). `--jit off`:
+  `engine=interpreter` at start, in the session and at the end, the same
+  answers, one thread fewer (5 and 7 against 6 and 8 by `ps -M`).
+  `KAJO_LOWER_LIB` naming no file: `kajo: engine=interpreter
+  fallback=no-lowering`, one line on stderr that says why, it served
+  (`3 + 4` answered 7) and ended with exit 0. `KAJO_COMPILE_REFUSE=1`:
+  the same with `fallback=refused`. An explicit `--jit hot` with no
+  library: exit 1 before serving, no token line. `--snapshot-at` beside
+  `--protocol`: exit 2. `--compile all` beside `--protocol`: exit 2. A
+  release image: exit 1, "a release image serves no development
+  protocol". The main session's first run of the loop (`out-1.txt`) sent
+  `size` to a String, which the kernel refuses, so that run compiled
+  nothing; the second (`out-2.txt`) is the one above. The token was
+  held in a shell variable and no file kept it.
+- **The idle target, by the main session's own run**
+  (`verify/r6/idle.txt`, 06:18 to 06:20, load 2.0 and 1.8, a read-only
+  reader of the next module reading files beside it): idle wake-ups 1.40
+  and 1.30 a second interpreted against 1.90 and 1.60 under the default,
+  interrupt wake-ups 36.7 and 36.6 against 36.8 and 37.1, CPU 23 and 23
+  ms in 30 s against 25 and 21. The default is within one wake-up a
+  second of the interpreter in both launches, by either counter and by
+  their sum (0.5 and 0.8 more): it agrees. Each default launch said
+  `engine=jit-hot` and compiled 40 or 41 methods in the burst.
+- **The suites.** In a plain debug build of 22dda47: the module's new and changed
+  suites with the engine and signal tests (the main session's filter:
+  `JitProtocolTests`, `ServeJitTests`, `ServeDefaultTests`,
+  `ServeEngineTests`, `ClosedShellCallsTests`,
+  `ReviewFixesPart2ProtocolTests`, `TestEngineTests`, `ServeSignalTests`
+  and the round trip) rc 0, 35 tests in 9 suites; `JitProtocolTests` with
+  `KAJO_JIT_SERVE_ENGINE=off` rc 1, 11 of 11 failed with 20 issues, as
+  the agent's file; `scripts/check-tier-test.sh` rc 0 with **253**
+  checks, where the doc and the hand-back say 252 (the agent's own two
+  files say 253).
+- **The rest.** The tier read line by line (24 gates, `rc=0`). The
+  disassembly diff is later than the last commit that changes
+  `Sources/`. The engine reaches the image through primitive 172 only
+  and no token value is in a kept file. The text above "As built" is
+  770a6f6's. The final code commit is from 02:25:26, not 02:22, and every
+  by-hand output named for it is later. `scripts/check-tier-test.sh` has
+  253 checks, not 252.
