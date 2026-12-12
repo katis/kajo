@@ -447,3 +447,62 @@ fixed, and nothing was built for it. Not measured here: which reason the
 main worker's declined entries have (the counters are per reason summed
 over the workers only); a counter of the main worker's declines by reason
 would say whether they are entries that leave at once.
+
+### Step 3: part A's rule again reads no; the default stays interpreted
+
+The rule is part A's (copied with its time as
+`rule/part-a-step2-rule.copy.txt`, 07:15) with step 2a's addendum (P held:
+the T rows ran with `typing-interval-us=51300`); how it was run is
+`rule/step3-run.txt` (16:58:44, before the first row). The Release shell of
+0226a6d, arms alternating launch by launch after a warm-up, rows 16:58 to
+17:14, load average 2.3 to 6.8 at the blocks' ends and starts and nothing
+above 0 percent of a core in top's six busiest. Since the default is
+interpreted at this commit, the arm that stands for the default names
+`jit=hot` (in part A it was the default). Every launch is printed in
+`step3/run1/read.txt` (part A's reader, unchanged, as
+`scripts/read-step3.py`) before any median.
+
+| row | column | `jit=off` | `jit=hot` | control spread | bound | clause |
+|---|---|---|---|---|---|---|
+| D idle | frames missed | 40, 42, 41, 40, 43, 45: 41.5 | 45, 54, 46, 40, 43, 38: 44.0 | 1.0 | 2 | C1 **fails** by 0.5 |
+| D storm | frames missed | 45, 47, 38, 41, 53, 57: 46.0 | 49, 45, 46, 50, 48, 50: 48.5 | 2.0 | 2 | C1 **fails** by 0.5 |
+| T idle | frames missed | 56, 57, 52, 60, 65, 50: 56.5 | 72, 73, 73, 66, 67, 70: 71.0 | 1.0 | 2 | C1 **fails** by 12.5 |
+| T storm | frames missed | 35, 33, 32, 31, 30, 29: 31.5 | 32, 37, 31, 27, 33, 32: 32.0 | 1.0 | 2 | C1 holds |
+| T idle | typing p99 (ms) | 8.98 | 8.93 | 0.10 | 2 | C2 holds |
+| T storm | typing p99 (ms) | 8.50 | 8.51 | 0.02 | 2 | C2 holds |
+| F `mode=dev` | first frame (ms) | 375.2 (fastest 359.2) | 391.0 (368.6) | 1.1 | 20 | C3 holds (+15.8) |
+| F the Kajo app | first frame (ms) | 373.0 (338.9) | 399.4 (375.4) | 7.3 | 20 | C3 **fails** (+26.5) |
+| I `mode=dev` idle 30 s | wake-ups a second | 0.50 | 0.47 | 0.05 | 1.0 | C4 holds |
+
+Five clauses of nine hold, so `DevMode.hotByDefault` stays false and
+nothing else of step 3 was built: the gates' launches keep naming
+`jit=hot`, and no comment or doc that states the default changed.
+
+What the failing rows say, from the same rows:
+
+- **The Kajo app's first frame.** The set-up is not where it is: in every
+  JIT launch `engine-chosen` to `runtime-made` is 67 to 70 ms against 57 to
+  59 interpreted. Five of the ten JIT launches (437.5, 446.1, 449.5, 464.9
+  and 406.2 ms) reached `did-finish-launching` at 186 to 217 ms where every
+  other launch of either arm reached it at 110 to 133 ms: before
+  `applicationDidFinishLaunching`, before any engine code runs. The other
+  five JIT launches read 375.4 to 392.6 ms, within 20 ms of the interpreted
+  median. `mode=dev`, the same app's other launch, holds. Why five product
+  launches started late is not established (the product mode copies its
+  checkout into Application Support at each start, after the first frame's
+  trace step; the late step lies before it). By the bar's wording the
+  trace says where the rest is.
+- **Typing idle, frames missed.** Every JIT launch missed more than every
+  interpreted launch but one (66 to 73 against 50 to 65), and drew about 15
+  frames fewer in the same 11.5 s (1309 to 1316 against 1323 to 1334). The
+  main thread was 2.1 to 2.4 percent busy in both arms, the window held one
+  host stop in both, typing latency is the same (p50 5.2 to 5.4 against
+  5.0 to 5.2 ms). Under the JIT the compile thread used 845 to 877 ms of CPU
+  in the window and the main worker flushed its caches 49 to 63 times.
+  What the display missed is not shown by any field of the row; it is not
+  the main thread's turns. Not established.
+- **The scripted session, idle and beside the storm**: 0.5 frames over
+  the bound in each, with each arm's own launches spanning 5 to 19 frames.
+  Beside the storm the JIT's session is a third as long (3.9 to 4.2 s
+  against 11.7 to 12.3 s in three interpreted launches and 4.4 to 4.5 s in
+  the other three), so the same misses fall in less time.
