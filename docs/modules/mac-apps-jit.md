@@ -306,9 +306,10 @@ The owner may reverse each.
 
 ## As built
 
-Built by a build agent from a3b83ef, 2026-12-12. The final code commit
-is 318d0b8 (2026-12-12 08:25:22 +0200); the commits after it change this
-doc only.
+Built by a build agent from a3b83ef, 2026-12-12. The final commit of the
+product's code is 318d0b8 (2026-12-12 08:25:22 +0200); dc33038 after it
+changes one test file (the whole-kernel test's wait, after the first
+tier); the other commits after it change this doc only.
 
 ### What is not met, said first
 
@@ -402,13 +403,21 @@ code changed.
 
 Test: `WholeKernelTestRunTests.testRunOfTheWholeKernelReplies`
 (`Tests/KajoCompilerTests/TargetWaitTests.swift`) runs the whole project
-image's tests through one `test.run` in a real target, waiting with
-`ProtocolClient.send(_:_:quiet:ceiling:)` (quiet 60 s, 300 under the
-sanitizer; ceiling 1800, 7200). On the start (the kernel test put back):
-"no reply to test.run and no event from the target for 60.0 s (quiet;
-555 events in 182 s)", with `run.finished` seen (`start-test.txt`). On the
-head: the reply in 121 to 122 s, longest quiet 27.2 to 27.5 s, 555 events
-(`head-test.txt`, `head-test-2.txt`). The reply says one failure:
+image's tests through one `test.run` in a real target. Its first form
+waited with `ProtocolClient.send(_:_:quiet:ceiling:)`, quiet on the
+target's events alone (60 s): on the start (the kernel test put back) "no
+reply to test.run and no event from the target for 60.0 s (quiet; 555
+events in 182 s)" with `run.finished` seen (`start-test.txt`); on the head
+the reply in 121 to 122 s, longest quiet 27.2 to 27.5 s (`head-test.txt`,
+`head-test-2.txt`). That form failed the first tier's `swift-test-load`
+(below): beside twelve loops and the other shards one kernel test ran
+past 60 s with no event. The final form (dc33038, the commit after
+318d0b8, a test file only) sends the request from a thread of its own and
+counts as progress the target's events and its VM's sends (120 s of
+neither ends the wait; ceiling 1800 s). On the start: "the target stood
+still 120.2 s (no event, no send) 242.2 s in, 555 events" with
+`run.finished` seen (`start-test-2.txt`); on the head beside twelve loops
+the reply in 142.3 s, longest quiet 3.7 s (`head-test-loaded.txt`). The reply says one failure:
 `TonelTest>>testTheReaderReadsWhatTheWriterWrote` fails in a serving target
 over the project image (the kernel image alone passed 271 of 271 through
 `kajo test --target` on the start); it is not this module's and is listed
@@ -921,3 +930,13 @@ The check of the shell's engine failing: the gate's rows with the
 `mode=dev jit=hot quit=1` launch made under `KAJO_COMPILE_REFUSE=1` read
 `gate check: mac shell tests mode ok, jit=hot FAILED`, rc 1
 (`gates/run1/broken-check/`).
+
+### The tier
+
+The first run (`~/kajo-scratch/mac-apps-jit/check/`, on 7afc3b0, the code
+of 318d0b8): `check-tier-test` rc 0 (33 s), `clean-build` rc 0 (20 s),
+`swift-test-load` rc 1 (666 s): the compiler shard's one failure was this
+module's whole-kernel test (no event for 60 s, 78 events in 122 s; every
+other shard rc 0). The run was stopped at the start of `tsan-load`, its
+loops and its test process killed by pid; the test's wait was changed
+(dc33038) and the tier run again into `check-2/`.
