@@ -796,3 +796,70 @@ run 3's standing readings is NO (the stricter); none is.
 
 So step 3 of the third run's prompt follows: `DevMode.hotByDefault`
 turns on.
+
+### Step 3: the default turned on
+
+Code commit 9aace07 (2026-12-13 10:53:08):
+
+- `DevMode.hotByDefault` is `true` on macOS and `false` on iOS (the iOS
+  shell carries no compiler; with `true` there every `mode=dev` would
+  fall back with a line). Its comment names decision 112, the rule's
+  third run and its addendum. The Kajo app (product mode) and `mode=dev`
+  take it; the measuring modes (`devsession`, `scenario`, `tests`,
+  `golden`) and the demo call `makeShellRuntime` with its default
+  `hotByDefault: false` and stay interpreted with no `jit=`. Nothing
+  there changed.
+- The test first: `ShellEngineTests.theDeveloperUIsDefaultOnTheMacIsTheHotJit`
+  failed before the flip with three issues (`step3/test-before-flip.txt`)
+  and passed after it (`step3/test-after-flip.txt`, 8 of 8).
+- The gates: `apps` launches the built Kajo app as `mode=dev quit=1`
+  (no `jit=`; must say `session_engine=jit-hot` and `engine=jit-hot`
+  with no `fallback=`) and as `mode=dev jit=off quit=1` (must say the
+  interpreter in both words). `mac-shell-tests` makes the same two
+  launches, and `gl_check_mactests` asks for a hot line, an interpreted
+  line and no `fallback=` on any `mode=dev` line. `check-tier-test` has
+  265 checks (262 before; three new fixtures: no `jit=off` line, no hot
+  line, a fallback beside both).
+- The comment in `apps/KajoShell-macOS/Sources/MacShell.swift` says the
+  new default.
+
+The rule's "IF YES" launches, on a Release shell of 9aace07 built by
+`scripts/mac-shell.sh build` (`step3/launches/`, 10:54:53 to 10:55:02):
+
+- `mode=dev quit=1`: `session_engine=jit-hot engine=jit-hot`, no
+  fallback.
+- `mode=dev jit=off quit=1`: `session_engine=interpreter
+  engine=interpreter`.
+- The Kajo app, no `mode=` (`kajo-launch-report quit-after-ms=3000`):
+  `session_engine=jit-hot`, the launch report `engine=jit-hot`, no
+  fallback.
+- The Kajo app with `jit=off`: the interpreter on every line.
+- The falling-back default (`KAJO_COMPILE_REFUSE=1 mode=dev quit=1`):
+  `engine=interpreter fallback=refused` and the line "engine: the
+  default engine is the hot JIT, and its first unit was not made: ...".
+  Fed to `gl_check_mactests` beside the `jit=off` line it fails
+  ("mode=dev default and jit=off FAILED"); the default's own line passes
+  (`step3/launches/gate-check-*.txt`).
+
+### The tier
+
+The Swift tier on 9aace07, `failed=0` in 5052 s
+(`~/kajo-scratch/typing-idle/default/check-4/gates.log`): check-tier-test
+33 s, clean-build 20 s (21 s in the last tier: the compilation cache),
+swift-test 565 s (560), tsan-load 3449 s (3453), kernel-test 132 s (132),
+jit-default 231 s (232), linux 160 s (232), apps 157 s (164), new-check
+305 s (307); the last Swift tier is `typing-idle/check/gates.log` on
+8eff251. Every gate `leftover=0`. Tests: the compiler shard 244 (243
+before; the new test), the VM shard 665, the tools phase 41, random 9,
+resume 2, the same counts under the sanitizer, 0 ThreadSanitizer
+warnings. The margins table has no THIN and no PAST row. `apps` printed
+`engine default: session_engine=jit-hot engine=jit-hot` and `engine
+jit=off: session_engine=interpreter engine=interpreter`.
+
+By hand: `mac-shell-tests` through `gates-lib.sh`'s own definition (its
+command changed, and no tier of this diff runs it), `rc=0` in 110 s
+with the shell's build, 12:19:58 to 12:21:48, after the final code
+commit (`default/mac-shell-tests-byhand/`). The changed suite under the
+sanitizer beside twelve loops is the tier's `tsan-load` (it ran the new
+test). `check-tier-test` by hand at 10:52:49 on the same content,
+before the commit; the tier ran it again on 9aace07.
