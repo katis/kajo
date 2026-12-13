@@ -39,10 +39,10 @@ import KajoAppJit
         return r
     }
 
-    /// The fields of the runtime's engine report (` key=value`...).
-    private func report(_ rt: ShellRuntime) -> [String: String] {
+    /// The fields of the VM's engine report (` key=value`...); any thread.
+    nonisolated static func report(_ vm: ShellVM) -> [String: String] {
         var d: [String: String] = [:]
-        for f in rt.vm.engineReport().split(separator: " ") {
+        for f in vm.engineReport().split(separator: " ") {
             let kv = f.split(separator: "=", maxSplits: 1)
             if kv.count == 2 { d[String(kv[0])] = String(kv[1]) }
         }
@@ -51,8 +51,12 @@ import KajoAppJit
 
     /// With the compiler and `kajo-jit=hot`: the VM says `jit-hot` with
     /// nothing fallen back, and a loop the app runs is lowered and entered
-    /// (a quiet bound on the compile thread's counters, and a ceiling).
-    @Test func aDebugAppWithTheCompilerRunsTheHotJitAndCompiles() throws {
+    /// (a quiet bound on the compile thread's counters, and a ceiling). The
+    /// wait runs off the main thread: a suite beside this one (the app's
+    /// serving tests) hops to the main thread for a view call, and the
+    /// tier's loaded sanitizer gate saw that hop wait out its 60 s while
+    /// this test held the main thread.
+    @Test func aDebugAppWithTheCompilerRunsTheHotJitAndCompiles() async throws {
         let app = runner(sampleDevelopmentImage, ["kajo-jit=hot"])
         #expect(app.start(imagePath: sampleDevelopmentImage))
         defer { closeApp(app) }
@@ -61,30 +65,33 @@ import KajoAppJit
         #expect(rt.engine == "jit-hot")
         #expect(rt.engineResult == AppEngineResult())
         #expect(app.engineRefusal == nil)
-        // No view in the loop: a view call hops to this thread, which waits.
-        let source = "| s | s := 0. 1 to: 20000 do: [:i | s := s + i printString byteSize]. ^ s"
+        let vm = rt.vm
         let quiet: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
-        var last = "", lastChange = Date(), rounds = 0
-        let t0 = Date()
-        var r = report(rt)
-        while (Int(r["jit_lowered"] ?? "") ?? 0) == 0 || (Int(r["jit_entered"] ?? "") ?? 0) == 0 {
-            let p = try #require(rt.vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(source)]))
-            let end = Date().addingTimeInterval(quiet)
-            while rt.vm.state(of: p) != .terminated && Date() < end { usleep(1000) }
-            #expect(rt.vm.result(of: p) == .int(88894), "the loop answered \(String(describing: rt.vm.result(of: p)))")
-            rt.vm.release(p)
-            rounds += 1
-            r = report(rt)
-            let now = "\(r["jit_lowered"] ?? "-")/\(r["jit_entered"] ?? "-")"
-            if now != last { last = now; lastChange = Date() }
-            if Date().timeIntervalSince(lastChange) > quiet || Date().timeIntervalSince(t0) > 10 * quiet {
-                Issue.record("nothing was lowered and entered: \(rt.vm.engineReport()) after \(rounds) rounds")
-                break
+        let (answers, rounds, quietFor, lowered, entered, line) = try await offMain { () -> ([String], Int, Double, Int, Int, String) in
+            // No view in the loop: a view call would hop to the main thread.
+            let source = "| s | s := 0. 1 to: 20000 do: [:i | s := s + i printString byteSize]. ^ s"
+            var answers: [String] = [], rounds = 0, last = "", lastChange = Date()
+            let t0 = Date()
+            var r = AppJitTests.report(vm)
+            while (Int(r["jit_lowered"] ?? "") ?? 0) == 0 || (Int(r["jit_entered"] ?? "") ?? 0) == 0 {
+                guard let p = vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(source)]) else { answers.append("no spawn"); break }
+                let end = Date().addingTimeInterval(quiet)
+                while vm.state(of: p) != .terminated && Date() < end { usleep(1000) }
+                answers.append(String(describing: vm.result(of: p)))
+                vm.release(p)
+                rounds += 1
+                r = AppJitTests.report(vm)
+                let now = "\(r["jit_lowered"] ?? "-")/\(r["jit_entered"] ?? "-")"
+                if now != last { last = now; lastChange = Date() }
+                if Date().timeIntervalSince(lastChange) > quiet || Date().timeIntervalSince(t0) > 10 * quiet { break }
             }
+            return (answers, rounds, Date().timeIntervalSince(lastChange), Int(r["jit_lowered"] ?? "") ?? 0, Int(r["jit_entered"] ?? "") ?? 0,
+                    "rounds=\(rounds) s=\(Int(Date().timeIntervalSince(t0)))\(vm.engineReport())")
         }
-        print("app-jit hot rounds=\(rounds) s=\(Int(Date().timeIntervalSince(t0)))\(rt.vm.engineReport())")
-        printMargin("appJit.hot.compiles", .quiet, value: Date().timeIntervalSince(lastChange), bound: quiet)
-        #expect((Int(r["jit_lowered"] ?? "") ?? 0) > 0 && (Int(r["jit_entered"] ?? "") ?? 0) > 0)
+        print("app-jit hot \(line)")
+        printMargin("appJit.hot.compiles", .quiet, value: quietFor, bound: quiet)
+        #expect(answers.allSatisfy { $0 == String(describing: ShellValue?.some(.int(88894))) }, "the loop answered \(answers)")
+        #expect(lowered > 0 && entered > 0, "nothing was lowered and entered after \(rounds) rounds: \(line)")
     }
 
     /// The interpreter: no compiler and no argument (a Release build), the
