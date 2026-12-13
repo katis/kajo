@@ -578,3 +578,25 @@ newline, a tab, 0x1F, 0x7F), each saved on f5a187e; and
 `Kääntö-ñ.img`, exactly 255 bytes, `a.b.img` and `a..b`, each landing under
 its own name. The kernel's method comment, `kajo`'s usage text,
 `docs/modules/image-processes.md` and the table above say it.
+
+### Gates of the follow-up
+
+The core tier on ef7cc7d (a doc commit after the final code commit
+59cda60; nothing but this doc changed between them): `failed=0` in
+10 647 s (`~/kajo-scratch/image-save-path/check-2/gates.log`; 10 591 s on
+317978d). `swift-test-load` took 856 s against 678 and every shard of it
+was slower alike (the random shard 810 s against 637, the compiler shard
+646 against 480), so the load and not the follow-up's seven tests;
+`tsan-load` 3415 s against 3516. The VM shard 665 tests (661), the
+compiler shard 239 (237). The margins table has one THIN row,
+`longBytes.runLongWork.false` at 97.8 of 120 s in `swift-test-load`, the
+wait step 0a left on its deadline (above). The A/B at 1 worker reads 0.992
+to 1.009 (`fib` 1.009, 0.001 past the start's own spread of 0.993 to
+1.008, at instructions 1.000; the head's loop at 0 mod 64, the start's at
+32). By hand on 59cda60: the Linux gate's build and VM tests (`linux: ok`,
+675 tests), the changed suites under the sanitizer beside twelve loops (20
+and 12 tests passed, no report, 12 of 12 loops alive at the end),
+`just arc-check` OK (`names: 162 of 162 found`), the disassembly diff
+against f5a187e `functions compared=411 same=411 differ=0 unpaired=0`
+(`interpret` the same), `just ios-check` and
+`scripts/canonical-tonel.sh --check` clean.
