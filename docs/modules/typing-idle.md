@@ -692,3 +692,107 @@ the block is not decided. The four readings of C2 and the reading of C3
 are taken over Ts with the rule's own floors. Run 3's other readings
 stand. YES when Ts is decided, none of its five readings is NO and each
 is YES in at least one group. One run of the block.
+
+## The default's rule, fourth reading
+
+Run by a build agent on 2026-12-13 from b6781f5 under
+`~/kajo-scratch/typing-idle/default/rule.txt` and its addendum
+`rule-addendum.txt` (written 10:38:18; its sha256 `fadb0978...4ee28`
+equals `verify/rule-addendum-hash.txt`), both unchanged. The shell is the
+kept Release shell of 8eff251 (`typing-idle/bin/head1`); `git diff
+--stat 8eff251..b6781f5` names documents only (`AGENTS.md`,
+`docs/PLAN.md`, decisions 111 and 112, this file). Work files in
+`~/kajo-scratch/typing-idle/default/`: the reader
+`scripts/read_addendum.py` (a copy of `read_rule.py` with the
+addendum's part added at its end), the block driver
+`scripts/devblock4.sh` (a copy of `devblock.sh` that stops the block
+when its warm-up fails as a launch would), the reader's test
+(`reader-test4/`), the run (`run2/`).
+
+### What is not met, said first
+
+- **The p99 readings decide nothing in practice.** In Ts six launches
+  of 36 (three interpreted, three hot) have a colouring 99th percentile
+  of 45 to 104 ms where the other thirty read 4.2 to 5.2 ms. So the
+  interpreted range, and the bound, of both p99 readings is about 52
+  ms. The readings are YES by the rule's words; they could not have
+  read NO for any plausible engine difference. What the long keys are
+  is not read.
+- **The second half of the block ran at thermal state "fair"**
+  (positions 25 to 36, all three arms alike).
+- **One deviation from the prompt's command:** the block ran through
+  `devblock4.sh`, not `devblock.sh`, so that a failed warm-up stops it
+  (the prompt asks for that stop; the third run's script has none and
+  is not changed in place). The warm-up did not fail.
+
+### The reader's test on kept files (a test of the reader, nothing else)
+
+Run 3's Tn blocks with O1's odd rounds standing for O1 and its even
+rounds for O2 (`reader-test4/`). Beside the storm: no failed launch,
+the guard's shares 0.0000 in every arm, one group, the five readings
+YES (colouring median d 0.015 against a bound of 0.2), the fourth
+reading YES. Idle: the guard's shares 0.3950, 0.3942 and 0.5787, so
+"Ts NOT DECIDED as a whole", as the prompt expected; it also printed
+colouring median NO (d 1.148 against 1.040: the idle rows' engines
+typing on different cores, decision 111's finding) and a fourth reading
+NO.
+
+### The try launch
+
+One `jit=off` launch of the row outside the block, 10:41:46 to
+10:41:58 (`run2/try/`): a result line, `engine=interpreter`, 200 key
+lines. No row.
+
+### The block
+
+`run2/Ts-storm.txt`: warm-up 10:42:10, positions 1 to 36 from 10:42:23
+to 10:49:31, block end 10:49:44. The first launch is 3 min 52 s after
+the addendum's time. Arms rotated by one each round (`O1 O2 H`, `O2 H
+O1`, `H O1 O2`), twelve rounds, one launch at a time. Beside it, at
+start and end: `WindowServer` 24 to 26 percent, `mediaanalysisd` 21,
+`lghub_updater` 16 to 17, `kernel_task` 12; load average 2.59 at the
+start and 7.42 at the end; no Kajo process; no display assertion held
+by anyone else.
+
+Failed launches: none (0 of 12 in each arm). Every H launch said
+`engine=jit-hot` with no fallback (12 of 12), every O launch
+`engine=interpreter` (24 of 24). Every launch has 200 key lines. Windows
+11.519 to 11.681 s: one group.
+
+The guard: 0 E keys of 2400 in each arm, 0 of 200 in each launch.
+Every key of every arm was typed on a performance core.
+
+| reading | m(O1) | m(O2) | m(H) | off | d | twin | range | floor | bound | reading | H above the largest O |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| C2s colouring p50 (ms) | 0.795 | 0.792 | 0.806 | 0.793 | 0.013 | 0.003 | 0.038 | 0.2 | 0.200 | YES, above the twins | 1 of 12 |
+| C2s colouring p99 | 4.957 | 4.946 | 5.045 | 4.957 | 0.088 | 0.011 | 52.468 | 2.0 | 52.468 | YES, above the twins | 1 of 12 |
+| C2s draw p50 | 4.435 | 4.436 | 4.456 | 4.435 | 0.021 | 0.001 | 0.185 | 0.2 | 0.200 | YES, above the twins | 0 of 12 |
+| C2s draw p99 | 8.512 | 8.491 | 8.533 | 8.499 | 0.034 | 0.021 | 51.353 | 2.0 | 51.353 | YES, above the twins | 1 of 12 |
+| C3s `missed` - `typing_missed` | 16.5 | 17 | 19 | 17 | 2.0 | 0.5 | 10 | 2.0 | 10 | YES, above the twins | 2 of 12 |
+
+`typing_missed` (decides nothing) 11 to 15 for O1, 10 to 15 for O2, 13
+to 16 for H. Reported: max turn 14.1 to 14.5 ms in every arm,
+`main_busy_frac` 0.018 in every arm, the compile thread's CPU 159 ms a
+launch at priority 20, footprint 905 MB against 797 and 812, code 523
+KB.
+
+Read by hand from the raw result lines and key files, with a script of
+nothing but the median: C3s's arm medians 16.5, 17 and 19, off 17,
+range 10; the colouring median over pooled keys 0.795, 0.792 and 0.806,
+off 0.793. The reader's numbers.
+
+### The verdict of the fourth reading
+
+Run 3's fourteen standing readings (twelve YES, the two long groups of
+the scripted session beside the storm NOT DECIDED), then Ts: not
+undecided as a whole, no reading NO, each of the five YES in its one
+group. **YES.**
+
+Two readings of the addendum, both giving YES here. The guard's share:
+E over keys whose kind is known, or E over every key line; every key's
+kind was known, so the two are the same (0). "No reading of C2s or C3s
+is NO" and the standing readings: the reader also asks that none of
+run 3's standing readings is NO (the stricter); none is.
+
+So step 3 of the third run's prompt follows: `DevMode.hotByDefault`
+turns on.
