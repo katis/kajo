@@ -309,3 +309,332 @@ The owner may reverse each.
    token, the long byte primitives' progress, what a `session.open`
    with no reply says, `dist.sh` under a path with a space), because
    the next core module is this one.
+
+## Part 1a as built
+
+Built 2026-12-13 by part 1a's build agent, from 52db182. The prompt is
+`~/kajo-scratch/inlining/v1/part1a/prompt.md`; every raw file named
+below is under `~/kajo-scratch/inlining/v1/part1a/`. Toolchain: swift.org
+6.4.2 first on PATH.
+
+### What is not met, said first
+
+- **An interpreted A/B row past the start's own spread: `st-closures`
+  at 1 worker, 1.021 and 1.025 in two runs** (the kasm `closures` 1.013),
+  at equal instructions, with `interpret` and every checked function on
+  the closure path the same. Bisected over the module's commits
+  (`ab-bisect/`): every commit up to 759f64c reads 0.996 to 1.001;
+  f485685 reads 1.020, and its change is two counters' place (VM
+  counters in place of a field of the worker), nowhere on the closure
+  path; from 759f64c to f485685 the functions from `EventSink` to
+  `StallLog` (`interpret`, `activateClosure`, `pushClosure` among them)
+  moved 32 bytes in the aligned build. Not the main loop's address (the
+  start padded to the head's `interpret` address reads 0.998), not the
+  worker's size (the start with the head's 8 more bytes reads 0.995), not
+  the counters' array (f485685 with one more counter reads 1.020); f485685
+  with the worker 24 bytes larger reads 1.011. Recorded as the layout's,
+  as decisions 105 and 106 found it, the mechanism not shown. The
+  `--jit hot` rows are all inside their control's spread.
+- **Step 0's loop that started interpreted is not reproduced**: the hold
+  shows the hand-over working; what stopped decision 107's loaded runs
+  is not established (step 0, item 3).
+- **`strip -S` is dropped**: a generated app's Mac Debug build failed to
+  link the stripped archive (step 0, item 5).
+- **A dead dependency's entry was never seen taken by another method**:
+  the reuse test shows the entry freed and named by no group, not reused.
+- **The core tier has not run yet** at the time of this section; its
+  result follows in its own section once the weekly run of 2026-12-14
+  has ended (the clock of the module's prompt).
+
+### Step 0
+
+1. **`continue_cold` tests the group for 0** (6925c89). A store's slow
+   half whose frame's line has no group leaves for the driver through
+   VT_POLL_JUMP with a bit of the pc set (`LEAVE_BIT`, Swift's
+   `nativeLeaveBit`): the VM saves the registers at the pc and answers
+   nil, as a failed `nativeResume` does; no poll, no new interface slot
+   (slot 15 stays free for part 1b). The test
+   (`ColdNoGroupTests`) holds a worker after the remember half of
+   `Pair>>x:y:`'s first store (a new hook kind, `storeHalfHookKind` 8,
+   which parks for a requested stop; the store halves take no registers,
+   so the stop's view of that worker is its driver entry's), empties the
+   line with `VM.unbindNativeForTest`, releases it: `y` reads 5 and
+   `nativeColdNoGroup` 1. On the start with the hook alone the test
+   process died of signal 11 (`step0/item1-start.txt`, the seam's diff
+   `item1-seam-only.diff`); with the fix `step0/item1-fix.txt`.
+2. **The records' offsets** (5d4e47e). The comment at
+   `NativeBinding.swift:43-45` is corrected. The lowering names its
+   descriptor, group and resume offsets (`MOD_*`, `GROUP_*`, `RESUME_*`)
+   and writes the plain words through two functions; the fixture
+   `lower/record-offsets.txt` names each offset; the lowering's unit test
+   `the_records_offsets_are_the_fixtures` writes a group record and a
+   descriptor through those functions and reads them back at the
+   fixture's offsets, and `NativeLayoutTests.theRecordOffsetsAreTheFixtures`
+   compares `ModuleOffset`, `GroupOffset` and `ResumeOffset` with it. A
+   fixture both sides read (the facts carry no such constants). With
+   `group.unit` changed to 48 in the fixture both tests fail
+   (`step0/item2-broken-fixture.txt`); `lower-test` reads 23 of 23.
+3. **A loop started interpreted** (8136d35). `LoopHandOverTests` forces
+   the case with a hold, not load: no compile thread, the loop runs
+   interpreted until its worker asked for its method, then the test
+   publishes it (`VM.compileNativeNext`) and waits for the loop to reach
+   its code. It does, by the hand-over at a budget check or at the resume
+   after a preemption, with no stress, a preemption at every budget
+   check and a stop at every one, alone and beside twelve busy loops (6
+   of 6; `step0/item3-run1.txt`, `item3-loaded.txt`). **Not reproduced**:
+   the hold does not show decision 107's case, and the test passes on
+   the start too (it changes no product code). What decision 107's two
+   loaded runs read was no native code run in the whole serving VM for
+   60 s (`entered=0 nativeSends=0 toNativeAtPoll=0` with 15 and 19 groups
+   bound, `~/kajo-scratch/jit-serving/step1/loaded-3.txt`,
+   `loaded-4.txt`), which no rule of the per-frame hand-over explains.
+   What stops the hand-over there is not established.
+4. **The host's own save** (2ddbc82). `ShellVM.snapshot(to:)` takes a
+   token (`SavedImages.claim`, a SmallInteger no program reads) and
+   passes it to the save primitive in place of a name; the primitive
+   takes it only while the host waits for it and hands the image to that
+   token alone (`deliver`, `take(token:)`); another Process's
+   `snapshot: nil` goes where any nil save goes. The test
+   `theHostsOwnSaveWritesItsOwnImage` makes another Process's nil save
+   after the token is taken (the seam `ownSaveSeamForTests`) and marks the
+   images apart by a Process forked after it that holds an AnswersSample:
+   on the start with the seam alone the host wrote the other Process's
+   image (`samples=0`, `step0/item4a-start.txt`); with the token
+   `samples=1`.
+   **The long byte primitives' progress word** (f048527): the counter
+   `byteChunks`, one relaxed add per chunk in `byteWorkPoll`, is one of
+   the progress wait's words, and `longBytes.runLongWork` waits on the
+   VM's progress (`waitAllTerminatedOnProgress`) where it waited on a
+   120 s clock. With a quiet bound of 2 s by hand and the word left out
+   the wait fails QUIET (one slice and nothing else moves while the
+   primitives run, `step0/item4b-without-word-quiet2.txt`); with it the
+   longest quiet stretch is 0.0 s (`item4b-with-word-quiet2.txt`).
+5. **A `session.open` with no answer** (f72c882). The server counts
+   lines read and lines handed to the image (`ServerStats.linesRead`,
+   `posted`); `RunningTarget.session` and the later client of
+   `anErrorWithNoClientStopsAndALaterClientFindsIt` record, when the
+   open's wait runs out, the server's counters and each live Process
+   with its frames (`targetStanding`, `VM.liveProcesses` read on a thread
+   of its own, 30 s at most). No bound is longer. By hand,
+   `KAJO_OPEN_NO_REPLY=1` makes the wait run out at once and prints the
+   line (`step0/item5a-byhand.txt`). The path read once for a lock a
+   stopped Process can hold (the kernel at 52db182): `Debugger
+   class>>park:` and `stop:ifFull:` take the Debugger's lock only to
+   register; `parked:` takes DevProtocol's lock only in `takeReplyOf:`;
+   the stopped Process waits in `DebugStop>>serve` outside both;
+   `DevSession>>info` copies the stops under the Debugger's lock and
+   reads each stop's `noted` summary, which waits for nothing. A stopped
+   Process holds no lock session.open's answer takes while it waits.
+   **`dist.sh checkout` under a path with a space** (181dd2a): the
+   command substitution that names the CLI's bin path is quoted (zsh
+   splits an unquoted one at a space: `step0/item5b-zsh-probe.txt`), and
+   one checkout made under `.../space dir/kajo checkout` ended rc 0
+   (`step0/item5b-dist-space.txt`, its `dist.log` kept, the checkout
+   removed). **`strip -S`** of `Prebuilt/lib/libkajo_lower.a` was tried in
+   `build_cli` (181dd2a), its eight entries kept: 28 080 824 bytes to
+   11 027 856. It was **dropped** (ca9d9ec): with it new-check's
+   `macos-debug` row failed to link the archive (duplicate Rust
+   symbols, `runs/new-check-2-macos-debug.log`); without it `just
+   new-check` passes (`runs/new-check-3.txt`). (Its first run,
+   `new-check.txt`, failed on two unused results of the new code, which
+   2b1dc54 marks discardable.)
+
+### The model
+
+`docs/models/native-tier.md`, "Part 1a of inlined sends" (51ab50c,
+before any protocol code): the configuration switch `dependency`, four
+configurations (`depAndForward` 342 300 states, `depAndDie` 684 600,
+`depCompileAndForward` 245 890, `depCompileAndDie` 491 780; 91 494 to
+209 360 under sequential consistency), the poll as the code has it and
+the rule `pollRechecksAfterStop`, and the rules `depForwardUnbinds`,
+`depDeathUnbinds` and `publishChecksDeps`, each off finding claim 3
+(and claim 5 in the death configurations for two of them); `just
+model-check` 93 tests in 70 s (`model/model-check-1.txt`). The earlier
+configurations keep their state counts.
+
+### The code
+
+- `Sources/KajoVM/Native/NativeDeps.swift` (new): the declaration seam
+  (`VM.declareNativeDependencies`: each dependency a slot of the
+  requests' weak list, `NativeDepDeclaration` under `requestLock`), the
+  publication's check (`publicationDeps`: the slots read again inside
+  the participation; a cleared or rewritten slot drops the request,
+  `nativeDepPublishDropped`), the record (`NativeBoundList.deps`, oops
+  and hashes, written with the line), the death and forward unbinding
+  (`nativeDepDeaths` from `nativeDeathPass`, `nativeDepForward` from
+  `nativeUnbindForward`; the dependencies a stop found gone are left in
+  `depsGone` for that stop's verifier), the verifier's checks
+  (`verifyNativeDeps`, from `verifyNativeNow`) and the poll's rule
+  (`nativePollMustLeave`).
+- The polls (`nativePollSend`, `nativePollJump`): after a stop
+  (`goOn.stops` moved since the driver's entry), native code leaves for
+  the driver when the frame's line is empty or a group was unbound since
+  this worker last looked (`NativeUnitsShared.unbinds`, an `Atomic`
+  bumped in `unbindBound`, against the worker's `nativePoll.unbindsSeen`);
+  at a send the pc is rewound and the driver runs the send again. The
+  rule is broader than the brief's "with no group": a frame whose method
+  was unbound and bound again to a new group meanwhile also leaves, since
+  a poll cannot tell which group's code it runs.
+- `unbindNativeForTest` follows a dependency; `VM.forwardMethods` goes
+  through `becomeForward`, which does.
+- Switches: `NativeDepTestSwitches` behind `NativeTierConfig`
+  (`depDeathKeepsGroup`, `depForwardKeepsGroup`, `publishIgnoresDeps`,
+  `pollIgnoresUnbinding`). In `NativeTierTestSwitches` first, they changed
+  43 checked functions (the larger struct copied in `stopWorld`,
+  `enterVM`, `parkLocked`, `gatherRoots`), as part 2b's five had; moved
+  (759f64c).
+- Counters on the run line: `nativeDepGroups`, `nativeDepUnboundDeath`,
+  `nativeDepUnboundForward`, `nativeDepPublishDropped`,
+  `nativePollsLeftAfterStop`, `nativeColdNoGroup`.
+- `Worker.nativePoll` (`NativePollCounters`) is the worker's last field.
+
+### Tests
+
+- `DependencyTests` (6 tests, 12 cases; `runs/dep-tests-2.txt`): a
+  dependency of `depSpin:` (a loop with no send, so the poll is its only
+  way out) dies or is forwarded while worker 1 runs its compiled loop:
+  the group is unbound in that stop, the worker leaves at its next poll
+  and the loop finishes interpreted, the verifier silent. Broken:
+  `depDeathKeepsGroup` and `depForwardKeepsGroup` (the verifier at that
+  stop: "names dependency ..., which died or was forwarded in this
+  stop"); `pollIgnoresUnbinding` (the worker stays inside native code
+  with its group unbound, 1 801 and 1 825 polls counted, none left). A
+  publication whose dependency died or was forwarded before it is
+  dropped; `publishIgnoresDeps` binds it naming a freed entry, which the
+  verifier at the next stop reports. The dead dependency's entry: no
+  bound group names it after its death; with `depDeathKeepsGroup` one
+  does. **Not shown**: another method was never seen to take the dead
+  dependency's entry (5 000 copies of a decoy, none landed there), so
+  "reused" is the entry freed, not taken again.
+- `randomProgramsAgreeWithTheirModelWithDependencies` (four
+  configurations, ten seeds each, tallies of their own;
+  `runs/suites-2.txt`): the tasks and the root name the four helpers;
+  50 groups with dependencies a configuration, all 50 unbound by a
+  helper's death while the programs ran, every answer the model's. The
+  replacing step waits for the declarations to be used first (a round
+  before the publications dropped all 50 in the first run). Not under
+  `perturbed` (its programs end before the publications).
+- Seeded variants (hits of 200, `runs/seeded-search-*`):
+  `depDeathKeepsGroup` 200, `depForwardKeepsGroup` 200,
+  `publishIgnoresDeps` 200, `pollIgnoresUnbinding` 150, each first at
+  seed 1; the keep variants publish first (racing the event, 0 of 200:
+  the walk ran the event first every time). Two gate seeds found again:
+  `nativeRequestReadOutside` 11 of 200, first at 16 (the new read under
+  the requests' lock is a point); `nativeReuseOnStopEpoch` read 0 of 200,
+  because a poll after the unbinding stop now leaves and stores the code
+  epoch word, so its scenario turns that leave off in both arms (22 of
+  200 again, `nativeReuseWithoutCodeEpoch` 81). `scripts/seeded.sh` by
+  hand: ok (`runs/seeded-gate-3.txt`).
+- The native-loop retirement test's broken variant turns the new leave
+  off too, and its assertion counts either leave.
+- Rows: `SwitchTableTests` (the new struct and its four switches),
+  `CoreWordRuleTests` (`NativeUnitsShared.unbinds`), the tally rule
+  (five tallies).
+
+### The disassembly diff
+
+`~/kajo-scratch/native-tier-core/part3/scripts/disasm-diff.sh`, the start
+against the final code commit ca9d9ec (`runs/disasm-4/list.txt`, 19:59
+against the commit's 19:29; f485685's `disasm-3` read the same): 411 checked functions, 402
+the same, `interpret` among them (1 543 lines); 9 differ, each for a
+reason of this part: `nativePollJump` (the leave bit, the new leave),
+`nativePollSend` (the new leave), `nativeStoreBarriers`,
+`nativeStoreConflict`, `nativeRemember` and their three `@objc` thunks
+(the store halves' test hook, one load and a branch), and
+`Interpreter.init(image:)` (two more stores: `Worker.nativePoll`'s
+initial value); two unpaired (`nativeLeaveBit`'s addressor,
+`storeHalfHookAt`). The first run, with the dependencies' switches still
+in `NativeTierTestSwitches`, read 43 different (`runs/disasm-1/`).
+
+### The A/B
+
+The start against itself first (`ab-control.txt`, a `git clone --local`
+at 52db182 running its own `scripts/ab.sh`): 1 worker 0.994 to 1.009, 8
+workers 0.901 to 1.111. The head (`ab-head.txt`, the working tree at
+a20cfcf against 52db182): every row inside that spread but **`st-closures`
+at 1 worker, 1.021** (cycles 1.022, instructions 1.000); a second run of
+the closure rows (`ab-head-2.txt`, seven runs) read `st-closures` 1.025
+and the kasm `closures` 1.013, `fib` and `sends` 1.003. The loop's place:
+start `interpret=0x...dbe0`, head `0x...df20`, both at 32 mod 64 (moved
+832 bytes). **The main loop's place is not the cause**: the start with
+two dead functions that put its `interpret` at the head's very address
+(`ab-pad/pad.diff`, never committed) read `st-closures` 0.998 and
+`closures` 1.000 of the start, where the head read 1.019 and 1.014, in
+three arms interleaved over seven runs (`ab-pad/table.txt`). The cause
+is not established. Bisected (`ab-bisect/round*.txt`, the start's A/B binary
+against each commit's own aligned build, five runs): 2ddbc82 0.999,
+f72c882 1.001, 52ce9f8 0.996, 759f64c 1.000, f485685 1.020, ca9d9ec
+1.026. f485685 moved the functions from `EventSink` to `StallLog` 32
+bytes against 759f64c (`ab-bisect/syms-*.txt`); arms on it: one more
+VM counter 1.020, the worker 24 bytes larger 1.011; on the start: the
+worker 8 bytes larger 0.995 (`ab-worker/table.txt`).
+
+`--jit hot` rows (`scripts/abjit.sh`, the A/B's own binaries and images
+under `kajo run --jit hot`, each side with its own lowering): the start
+against itself 0.967 to 1.025 at 1 worker and 0.902 to 1.062 at 8
+(`ab-jit-control.txt`); the head every row inside it (1 worker 0.990 to
+1.012, 8 workers 0.854 to 1.054; `ab-jit-head.txt`).
+
+### By hand
+
+- `just model-check`: 93 tests in five runs, rc 0, on the final code (`runs/model-check-final.txt`; the models package is unchanged since 51ab50c).
+- The seeded gate (`scripts/seeded.sh < /dev/null`; under `script` with a
+  socket as stdin it fails at once): ok, 17 tests, `runs/seeded-gate-3.txt`.
+- The new suites under the sanitizer beside twelve loops
+  (`runs/tsan-load-new-2.txt`): 20 tests, rc 0, no report, 12 of 12 loops
+  alive, every new margin under a tenth of its bound. The first run
+  (`tsan-load-new.txt`) reported seven races, all one: a test read the
+  worker's own struct of poll counters while the worker ran; the counts
+  became VM counters (f485685).
+- The new suites in a release build (`runs/release-new.txt`): 17 tests, rc 0.
+- The Linux VM pieces (`runs/linux.txt`): `vm-tests` and `vm-tests-load`
+  failed one test each, the new random suite under `stopEveryPoll`
+  (`nativeReturns=0`: every task's group unbound by the first round and
+  every poll after a stop leaving); a20cfcf asserts sends there and not
+  returns. Again on a20cfcf (`runs/linux-2.txt`): `vm-tests` and `vm-tests-load` rc 0, 685 tests each, 12 of 12 loops alive, no sanitizer report (`runs/linux-2.txt`, the logs in `runs/linux-2/`).
+- `scripts/check-tier-test.sh` (a script under `scripts/` changed):
+  265 checks, ok (`runs/check-tier-test.txt`).
+- `scripts/dist.sh checkout` under a path with a space: rc 0 (step 0).
+- `just new-check` (strip -S): the first run failed on two unused results (fixed, 2b1dc54), the second on the stripped archive (dropped, ca9d9ec), the third ok (`runs/new-check-3.txt`).
+
+### The tier
+
+Not run yet: the core tier runs after the weekly run of 2026-12-14, on the final code commit; its result follows here.
+
+### Deviations
+
+- The model was written and committed before step 0 (the prompt's
+  order is step 0 first); no protocol code came before it.
+- `continue_cold`'s way out is VT_POLL_JUMP with a bit of the pc, not a
+  new slot: slot 15 stays part 1b's.
+- The poll leaves after a stop when the line is empty **or** any group
+  was unbound since the worker last looked, not only "with no group": a
+  poll cannot tell which group's code it runs, and a method unbound and
+  bound again meanwhile must not run its old group's code.
+- The dependencies' test switches are a struct of their own
+  (`NativeDepTestSwitches`), not fields of `NativeTierTestSwitches`.
+- The native-loop retirement test changed: its broken variant turns the
+  new leave off too, and its assertion counts either leave; the seeded
+  scenario of `nativeReuseOnStopEpoch` and `nativeReuseWithoutCodeEpoch`
+  turns the new leave off in both arms.
+- The random suite with dependencies runs four configurations, not
+  `perturbed`, and its replacing step waits for the declarations to be
+  used; under `stopEveryPoll` it asserts native sends but not returns.
+- The keep variants' seeded scenario publishes first.
+
+### What part 1b should know
+
+- Declare dependencies where the compile thread reads the facts: a
+  request's guesses become `NativeDepDeclaration`s (slots of the weak
+  list) taken inside the facts' participation, and `publicationDeps`
+  already reads them at the publication. The seam
+  (`VM.declareNativeDependencies`) declares for a method's next
+  publication by oop; part 1b's guesses travel with the request.
+- `publishCompiled` and `publishNext` both check dependencies; the bound
+  list's `deps` holds oops and hashes; `nativeDepDeaths` runs in every
+  death pass, `nativeDepForward` in every forward.
+- After any unbinding stop every worker in native code leaves once at
+  its next poll (`nativePollsLeftAfterStop`); with inlined code that is
+  the way out of a stale inlined body between polls.
+- Slot 15 is free; the leave bit 62 of VT_POLL_JUMP's pc is taken.
+
