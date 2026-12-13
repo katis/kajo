@@ -1122,7 +1122,12 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
         #expect(taken > 0)
     }
     print("random programs \(config) \(label): \(ran) seeds from \(randomSeedBase), failing \(failed), \(c.named.map { "\($0.name)=\($0.value)" }.joined(separator: " "))")
-    #expect(c.nativeSends > 0 && c.nativeReturns > 0)
+    // Inlined sends, part 1a: with dependencies under a stop at every
+    // budget check, every task's group is unbound by the first round's
+    // collection and every poll after a stop leaves, so a native return may
+    // never happen (0 in the Linux gate's run, nativeSends 549); sends are
+    // still asserted.
+    #expect(c.nativeSends > 0 && (c.nativeReturns > 0 || (label == "dependencies" && config == .stopEveryPoll)))
     #expect(failed.isEmpty, "failing seeds: \(failed)")
 }
 
