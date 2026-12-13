@@ -216,3 +216,188 @@ The owner may reverse each.
 2. The default's rule is rewritten by the main session here, before any
    number of its next run exists.
 3. The default turns on without asking again if that rule reads yes.
+
+## As built
+
+Step 0a and part 1, built by a build agent on 2026-12-13 from 549e566
+(code 361bdee and 8eff251). Nothing under a core directory, `Sources/KajoAOT/`
+or `lower/` changed (`just check --dry-run`: the Swift tier). Work files in
+`~/kajo-scratch/typing-idle/`. The fix is not built and the default's rule
+was not run.
+
+### What is not met, said first
+
+- Under the rule written first (`part1/rule.txt`, 06:00:25) the millisecond
+  is "not reproduced": M = 1.25 ms against a control of 1.81 ms, and every
+  candidate reads "ruled out". The control the rule chose, the two
+  interpreted arms against each other, is not noise: the interpreted arm
+  that types after the type checker's first check colours a key in 2.74
+  ms against 0.93, and that difference is the cause. An addendum written
+  after the numbers (`part1/rule-addendum.txt`, 06:22:58) reads the same
+  records with the first-six-against-last-six control and inside one core
+  kind; the cause below is that reading.
+- The bar's "records on reads as records off" is not met by its letter:
+  of the seven fields, `colour_p50_ms` (on 1.12 against off 0.99 by the
+  median of six), `type_p50_ms` and `type_p99_ms` have one median outside
+  the other arm's range, the type fields in opposite directions; the
+  other four are inside (`part1/cost/range.txt`).
+- The cause of the turn to efficiency cores is read from the arms, not
+  shown by a record: nothing of the shell names when the type checker's
+  check ended in the arms that do not wait for it.
+- `jitLowered` and a batch's times are not in the per-key record: the
+  first is a plain word of the compile thread, the second needs
+  `Native/NativeCompile.swift` (core).
+
+### The cause
+
+The main thread colours a key on a performance core in about 0.5 ms and on
+an efficiency core in about 3 ms, in every arm and both engines
+(`part1/arms/read-kind.txt`; median colouring P / E: interpreted 0.52 /
+3.09, hot JIT 0.58 / 3.04, entry off 0.58 / 3.02, the two waiting arms
+0.92 to 0.94 / 2.77 to 2.87). On an efficiency core the key's handling
+runs at 1.9 GHz and an IPC of 0.66 to 0.80, against 3.1 to 3.2 GHz and 1.5 to 2.0;
+most of it is AppKit's key event before any VM turn (`pre` 2.2 to 2.4 ms
+on E keys, 0.4 to 0.7 on P keys); from the VM turn's start to the
+colouring is 0.54 to 0.69 ms on E keys and 0.09 to 0.19 on P keys.
+
+Which core the main thread gets follows what else the process does. While
+the type checker's first check runs on the background workers, the keys
+are on performance cores; from the key typed after it ends, 90 to 98
+percent are on efficiency cores (E share by tenth of the 200 keys: I
+0 0 0 0 0 .10 .93 .95 .90 .90, H 0 0 0 .12 .94 .90 .93 .95 .96 .90). In
+all twelve interpreted launches the turn comes at key 117 or 118 (6.79 s
+into the window by the median); under the hot JIT at key 76 to 79 (4.72
+s); with the entry off at 93 to 96 (5.63 s). The arms that type after the
+check's reply put that reply at 6.56 s interpreted and 4.59 s under the
+hot JIT (`part1/arms/read-check.txt`): the turn follows the check's end by
+0.1 to 0.2 s. So the hot JIT finishes the check two seconds sooner, 38
+more keys of 200 are typed on an idle process's efficiency cores (57
+against 38 percent), and the median moves from the P mode toward the E
+mode. The mean's change from I to H, +0.42 ms, is +0.44 of mix and -0.02
+within a kind.
+
+With the check finished before the typing in both engines, the hot JIT
+and the interpreter type alike: colouring 2.84 against 2.74 ms (E keys
+2.87 against 2.77; `vm` 0.61 against 0.54), `typing_missed` 77 against
+75 by the median. That 0.1 ms on E keys is the JIT's own cost here, a
+tenth of the millisecond.
+
+### The candidates (rule.txt, then the addendum)
+
+| candidate | rule.txt | addendum (inside one kind) |
+|---|---|---|
+| 1 lookups after a flush | ruled out (H keys with no flush are 1.69 ms over I) | not shown: P keys flushed 0.60 / not 0.56 ms (+0.04, under 0.1), share 0.007 ms |
+| 2 sends that miss by design | ruled out (entry off is 1.02 over I, 0.8 M = 1.00) | not shown: H against entry off inside P -0.004, inside E +0.016 ms |
+| 3 the safepoint mutex | ruled out (p90 of a key's waits 0.001 ms) | ruled out |
+| 4 the clock | ruled out (its control was the cause) | shown: E share 0.57 against 0.38, mix +0.44 ms of the mean's +0.42; share of M 1.31 ms (the within-kind term is negative) |
+| 5 a compile's process-wide effect | ruled out | not shown: P keys with compile CPU +0.05 ms (f 0.06); the 31 P keys with a publication +1.03 ms, share 0.013 ms |
+
+The sixth cause the records point at is candidate 4's in another form:
+the core the system gives an app's main thread when the rest of the
+process is idle, and the JIT changes when the process goes idle, not what
+a key costs.
+
+### The missed frames
+
+They follow the colouring. 96 to 99 percent of the typing window's long
+gaps fall due inside a key's `[t0, ret]` (the main thread held by
+`typeKey`); keys on efficiency cores miss a frame before the next key 39
+to 44 percent of the time, keys on performance cores 3 to 16 percent; the
+arms' order by `typing_missed` (I 36.5, HE 50, H 54, IW 75, HW 77) is
+their order by colouring.
+
+### The fix proposed (not built)
+
+None in the VM: within a core kind the hot JIT costs a key 0.0 to 0.1 ms.
+What the default's rule should change is the row: type after the check's
+reply in both arms (`typewait=diagnostics`), or read the colouring per
+core kind, else the T row measures when the process goes idle. That is a
+measurement change in the rule's text (the main session's), no code. A
+change to the product would be to keep the main thread on performance
+cores while a person types (no file of Kajo does that now; macOS has no
+pinning, and the activity held since step 0a does not do it); it would be
+bounded first by the W arms' E-key colouring (2.8 ms) against their P keys
+(0.9 ms) and by its energy, as the phone's `wfe` thread was (decision 82's
+lesson).
+
+### Step 0a
+
+The reader was right: neither measuring mode held an activity
+(`MacShell.swift` holds the display assertion only). `MeasurementActivity`
+(`Sources/KajoShellCore/MeasurementActivity.swift`) holds `FrameWindow`'s
+activity from `mode=devsession`'s and `mode=scenario`'s start; a launch
+of the step 0a shell shows a `PreventUserIdleSystemSleep` named "Kajo
+shell measurement" that the start's does not (`step0a/assertion/`). The
+interpreted typing row before (bin/start) and after (bin/s0a), six
+launches each, interleaved (`step0a/rows.txt`): `typing_missed` 41 38 44
+36 36 41 against 39 42 36 44 34 30, `colour_p50_ms` medians 1.18 against
+1.09; no field moved past the other's range but `type_p50_ms` and
+`type_p99_ms`, each by 0.01 ms (`step0a/range.txt`). The shell is the front app in these
+launches, so App Nap had nothing to take.
+
+### What was added
+
+- `ShellVM.mainWorkerSample()` and `ShellMainSample`
+  (`Sources/KajoVM/Shell/Shell.swift`): worker 0's interpreter, native and
+  part 3a counters (each reason of a decline apart), the publication word,
+  the groups published, the safepoint and scheduler locks' contended
+  takes, the compile thread's CPU and run state from the kernel. Read with
+  no stop on the thread that runs the main worker's turns, which is worker
+  0's only thread and the only writer of its counters (a grep of every
+  write: no other thread writes them); the VM words are atomic; the
+  compile thread's own plain words are not read. A checked member with
+  its row in `ClosedShellCallsTests`.
+- `KeyRecorder` (`Sources/KajoShellCore/KeyRecords.swift`) and its wiring
+  in `DevSessionMode`: per key `t0`, `ret`, `col`, `draw`, the turns over
+  `[t0, col]` (count, kinds, the first's start and end, ns, CPU, waits,
+  slices, preempted), the main thread's CPU, cycles and instructions on
+  each core kind (`ThreadCounts`), the counters' changes, and the frames
+  missed before the next key with the first gap's times; a `gap` line for
+  every gap over 1.5 intervals with its key, whether the missing frame
+  fell due inside a key or a turn, the last turn and the last view call.
+  Written after the window to `keys-<tag>-<run>.txt` beside the row. The
+  row ends ` keys_file= keys_n= keys_gaps=` after every field it had
+  (start's 64 fields in the same order; `part1/fields.txt`);
+  `keyrecords=0` turns it off.
+- `typewait=diagnostics` (`DevSessionMode.typingCall`,
+  `DevSessionBench startTyping:afterDiagnostics:`): the typing starts once
+  the browser's diagnostics request has its reply, and the bench writes
+  `devsession: checked <us>` first.
+- Tests (`Tests/KajoCompilerTests/TypingIdleTests.swift`): the activity;
+  eight keys typed into the shell fixture with the record (one line a key,
+  times in order, counters that do not decrease); gap lines from planted
+  timestamps (a two-frame and a three-frame gap, none); the typing call.
+
+### Where the numbers are
+
+`~/kajo-scratch/typing-idle/`: `part1/rule.txt` with `rule-time.txt`,
+`part1/rule-addendum.txt` with its time; `part1/arms/T.txt` (60 launches,
+06:07:09 to 06:21:45, every launch `thermal=nominal`, did-finish-launching
+108 to 132 ms, no late launch) with `T-files/<arm>-<run>/keys-*.txt`;
+`scripts/read.py` (`rows`, `range`, `arms`), `read_kind.py`,
+`read_check.py`, `fields.py`; their outputs `part1/arms/read.txt`,
+`read-kind.txt`, `read-check.txt`, `rows.txt`; `part1/cost/`,
+`step0a/`; the binaries `bin/start` (549e566), `bin/s0a` (361bdee),
+`bin/head1` (8eff251), each `Kajo.app` with its bundled images. An arm's
+launch: `bin/head1/Kajo.app/Contents/MacOS/Kajo mode=devsession
+classes=2000 typing=200 rate=20 typing-interval-us=51300 jit=<off|hot>
+[typewait=diagnostics] tag=<arm> run=<n> kajo-launch-report outdir=<dir>`,
+with `KAJO_JIT_ENTRY=0` in the environment for the entry-off arm
+(`scripts/block.sh`, `scripts/launch.sh`).
+
+### Gates
+
+The Swift tier on 8eff251, the final code commit (05:56:31):
+`failed=0` in 5101 s (`~/kajo-scratch/typing-idle/check/gates.log`):
+clean-build 21 s, swift-test 560, tsan-load 3453, kernel-test 132,
+jit-default 232, linux 232, apps 164, new-check 307 (the last Swift tier,
+decision 102's on e0c3906: 4173 s, swift-test 510, tsan-load 2892,
+kernel-test 130, linux 158, apps 133, new-check 297; it had no
+jit-default). Tests: compiler shard 243, tools 41, VM 665, random 9,
+resume 2, in both test gates, 0 sanitizer reports; the margins table has
+no THIN and no PAST row. By hand after the final code commit
+(`byhand/tsan-load-suites.txt`, 06:25): `TypingIdleTests` and
+`ClosedShellCallsTests` under the sanitizer beside twelve busy loops, 7
+tests passed, 0 reports, 12 loops alive at the end. `scripts/` is
+unchanged. Every measured block ran on bin/head1, bin/s0a and bin/start,
+built from 8eff251, 361bdee and 549e566; no code changed after them.
