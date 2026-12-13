@@ -532,4 +532,107 @@ in docs only (`git diff --stat 8eff251..644ada3`: `AGENTS.md`,
 (`scripts/`), the reader's test on kept files (`reader-test/`), the run
 (`run1/`).
 
-In progress: the run.
+### What is not met, said first
+
+- **The rule reads NO, and the default stays interpreted.** No clause
+  read NO: twelve clauses read YES and seven NOT DECIDED. The verdict is
+  NO because one block is undecided as a whole: T beside the storm
+  (`typewait=diagnostics`, `load=storm`) failed in all 36 launches, 12 in
+  each arm. In every one the bench's wait for the browser's diagnostics
+  reply ran out at its 150 s bound (`devsession: done
+  {"failure":"nil: timed out"`, `seconds` 150.28 to 150.37), so no launch
+  has a `devsession: checked` line or a key typed. The type checker's
+  first check does not answer within 150 s beside the storm, in either
+  engine. Part 1 never ran the waiting row beside the storm; the rule's
+  amendment (a) asked for it. The reason is inside Kajo (the row: the
+  checker's background Process beside the storm), so by the rule's last
+  paragraph the block is not run again.
+- **Two readings of the verdict.** By the letter (taken): "no block is
+  undecided as a whole" fails, so NO. The other reading: the undecided
+  block measured no engine (every arm failed the same way, before any
+  key), and every clause that was read is YES, so it would be YES. The
+  stricter one decides. Nothing of the default changed; no code changed,
+  so no tier is owed.
+- **NO measured no cost.** No clause's d is above its bound; the NO is
+  the row, not the JIT.
+- **The T rows idle ran at thermal state "fair"** (T-none, every launch
+  of every arm; D-none at "nominal").
+- **Every eighth launch is late again** in F-app: positions 3, 11, 19,
+  27 and 35 (did-finish-launching 210.6 to 231.6 ms against a block
+  median of 117.6), one H, two O1, two O2; left out of F's clauses as the
+  rule says, under the limit of three an arm.
+
+### The run
+
+The rule's file `rule.txt` 08:00:00 (hash in
+`verify/rule-hash.txt`), the first launch 08:05:30, the run's end
+10:33:28 (`run1/block.log`). One Release shell, `bin/head1` (8eff251);
+`DevMode.hotByDefault` false in it. Nine blocks one after another, each
+with a warm-up launch that is no row, the arms rotated by one each round,
+twelve rounds: D-none, D-storm, T-none, T-storm, Tn-none, Tn-storm (O1
+and H), F-dev (`mode=dev`), F-app (the Kajo app, no `mode=`), I. F is a
+block a target (the rule names three arms a block). Every launch's
+console, key file and arguments are in `run1/<block>-files/<label>/`;
+the reader is `scripts/read_rule.py`, its output `run1/read.txt`. Beside
+every block: `mediaanalysisd` at 20 percent to a whole core,
+`WindowServer` about a quarter, `lghub_updater` 11 to 19 percent; load
+averages 2.2 to 9.1; no Kajo process; the display not held by anyone
+else (`pmset`).
+
+| clause | m(O1) | m(O2) | m(H) | off | d | twin | range | bound | reading |
+|---|---|---|---|---|---|---|---|---|---|
+| C1 D-none `missed` | 40 | 43 | 44 | 42 | 2.0 | 3.0 | 18 | 18 | YES (1 of 12 H above the largest O) |
+| C1 D-storm, group 1 (3.77 to 4.73 s) | 43.5 | 46 | 47.5 | 44 | 3.5 | 2.5 | 16 | 16 | YES, above the twins (3 of 10) |
+| C1 D-storm, groups 2 (10.0 to 12.7 s: H 2, O 10) and 3 (19.6 s: O2 1) | | | | | | | | | NOT DECIDED |
+| C2 T-none colouring p50 (ms) | 2.538 | 2.628 | 2.615 | 2.581 | 0.034 | 0.090 | 0.517 | 0.517 | YES (1 of 12) |
+| C2 T-none colouring p99 | 6.727 | 6.864 | 7.136 | 6.799 | 0.337 | 0.137 | 3.002 | 3.002 | YES, above the twins (0 of 12) |
+| C2 T-none draw p50 | 5.295 | 5.340 | 5.336 | 5.317 | 0.019 | 0.045 | 0.337 | 0.337 | YES (0 of 12) |
+| C2 T-none draw p99 | 8.979 | 9.136 | 9.188 | 9.038 | 0.150 | 0.157 | 1.492 | 2.0 | YES (0 of 12) |
+| C3 T-none `missed` - `typing_missed` | 17 | 15.5 | 16.5 | 16 | 0.5 | 1.5 | 7 | 7 | YES (1 of 12) |
+| C2, C3 T-storm | | | | | | | | | NOT DECIDED (block) |
+| C4 F-dev `first_frame_ms` | 374.3 | 363.4 | 374.2 | 368.9 | 5.3 | 10.9 | 54.2 | 54.2 | YES (0 of 12) |
+| C4 F-dev engine-chosen to runtime-made | 58.25 | 58.0 | 66.7 | 58.15 | 8.55 | 0.25 | 3.5 | 20 | YES, above the twins (12 of 12) |
+| C4 F-app `first_frame_ms` | 356.35 | 363.9 | 365.8 | 360.2 | 5.6 | 7.55 | 59.7 | 59.7 | YES (3 of 11) |
+| C4 F-app engine-chosen to runtime-made | 57.55 | 56.65 | 66.2 | 56.8 | 9.4 | 0.9 | 3.6 | 20 | YES, above the twins (11 of 11) |
+| C5 I wake-ups a second | 0.533 | 0.533 | 0.500 | 0.533 | -0.033 | 0 | 0.167 | 1.0 | YES (0 of 12) |
+
+T-none by core kind (decides nothing): E share 0.787, 0.829, 0.800 for O1,
+O2, H; P keys 0.985, 0.943, 1.059 ms; E keys 2.714, 2.777, 2.811 ms;
+`typing_missed` 56 to 78 in every arm.
+
+Tn (no clause reads it), idle: interpreted turns to efficiency cores at
+key 117 to 123, the hot JIT at 76 to 82; E share 0.395 against 0.579;
+colouring on P keys 0.513 against 0.579 ms, on E keys 3.094 against
+3.029; `typing_missed` 33 to 40 against 45 to 54. Beside the storm every
+key of both arms is on a performance core, colouring 0.788 against 0.803
+ms. These are part 1's findings again.
+
+Every H launch said `engine=jit-hot` with no fallback (12 of 12 in each
+block), every O launch `engine=interpreter`.
+
+### The reader's test on kept files (a test of the reader, nothing else)
+
+- Part 1's T block with O1 = IW's odd rounds, O2 = IW's even rounds and
+  H = HW (`reader-test/part1.txt`): every clause YES; colouring p50 d
+  0.099 against a bound of 0.2 (part 1's 2.836 against 2.737 ms).
+- Decision 109's run1 with O1 and O2 = `jit=off`'s odd and even launches
+  (`reader-test/step3.txt`): D-none YES; D-storm NOT DECIDED in both
+  groups (the 4.4 s and 12 s modes); F-dev YES; F-app not decided as a
+  whole (4 of 10 H launches late); I YES; verdict NO.
+
+### Read by hand
+
+C1 D-none from the raw result lines: O1's twelve `missed` 37 to 48
+(median 40), O2's 36 to 54 (43), H's 35 to 57 (44), the 24 interpreted
+together median 42 and range 18: the reader's numbers. C4 F-dev's
+engine-chosen to runtime-made from each console's two steps: O1 56.0 to
+59.3, O2 56.8 to 59.5, H 65.7 to 69.0 ms (median 66.7): the reader's.
+
+### Found, not this step's
+
+- The waiting typing row cannot be run beside the storm as built: the
+  bench waits 150 s for the check's reply and it never came in 37
+  launches (the warm-up too). Whether the check would answer later, or
+  is starved for good beside the storm, is not known. A next run of the
+  rule needs that row changed (a longer wait, the check's priority, or
+  the row dropped beside the storm); that is the rule's author's.
