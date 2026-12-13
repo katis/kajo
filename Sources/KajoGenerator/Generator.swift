@@ -19,6 +19,8 @@ import Foundation
 //   <Name>/src/               the Tonel package: the app class and its test
 //   <Name>/scripts/build-images.sh  the build phase: the image of the
 //                             configuration with the checkout's prebuilt kajo
+//   <Name>/scripts/build-native.sh  the build phase before it: a Release
+//                             build's native module, lowered by the same kajo
 //   <Name>/.gitignore, README.md
 
 /// Where the generated project's Kajo comes from: a distribution checkout

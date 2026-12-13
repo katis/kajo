@@ -158,10 +158,11 @@ writing the package out of an image built from them: byte for byte), so
 the first change the tools write back touches only the method changed.
 
 **Debug and Release.** Both configurations build the same sources. The
-build phase runs `scripts/build-images.sh`, which builds `kajo` from the
-pinned checkout with the toolchain first on PATH in a clean environment
-(as `apps/Shared/build-images.sh` does for the shells) into the project's
-`.build/kajo/tool`, and then `kajo build-image` of the checkout's
+build phase runs `scripts/build-images.sh`, which (since module 11b,
+`docs/modules/distribution.md`) runs the checkout's prebuilt
+`Prebuilt/bin/kajo` and builds no `kajo`; in 11a it built `kajo` from the
+pinned checkout into the project's `.build/kajo/tool`. It then runs
+`kajo build-image` of the checkout's
 `kernel/` and the project's `src/`: a development image in Debug, a
 release image (`--release`, sealed) in Release. The image is built again
 only when `src/`, the kernel or `kajo` is newer than it. The Debug

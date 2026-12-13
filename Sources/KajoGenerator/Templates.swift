@@ -72,8 +72,9 @@ struct Templates {
         - The images are built by `scripts/build-images.sh` in a build phase,
           with the checkout's prebuilt `kajo`.
         - Release also compiles the release image's methods to native code
-          linked into the app (`scripts/build-native.sh`, with this Xcode's
-          clang). The project's setting `KAJO_NATIVE` turns it off: `NO` in
+          linked into the app (`scripts/build-native.sh`, with the checkout's
+          prebuilt `kajo`, which has the lowering in it; no C compiler runs).
+          The project's setting `KAJO_NATIVE` turns it off: `NO` in
           `project.yml`, or `KAJO_NATIVE=NO` on one `xcodebuild` line, and the
           app runs its methods interpreted. Debug is interpreted either way.
 

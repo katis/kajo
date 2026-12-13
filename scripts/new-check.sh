@@ -7,8 +7,9 @@
 # such as the one the Kajo app copied from the dmg, and KAJO_NEW the kajo
 # that runs `kajo new`), xcodegen makes the project, and xcodebuild builds both
 # targets in both configurations from clean (the iOS target for a generic
-# device without signing, as `just apps` does), and the iOS target's Debug
-# configuration once more for a generic iOS Simulator. Each build reads the exit
+# device without signing, as `just apps` does; its Release configuration
+# once more for a generic iOS Simulator; since 30c2298 no iOS Debug row is
+# built). Each build reads the exit
 # status and the error count first, then the compiler warnings (0 or fail).
 # Then the built products: a Release binary links no development protocol,
 # no compiler and no shell modes (symbols and strings), its Info.plist names
