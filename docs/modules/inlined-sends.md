@@ -592,6 +592,12 @@ against itself 0.967 to 1.025 at 1 worker and 0.902 to 1.062 at 8
   (`nativeReturns=0`: every task's group unbound by the first round and
   every poll after a stop leaving); a20cfcf asserts sends there and not
   returns. Again on a20cfcf (`runs/linux-2.txt`): `vm-tests` and `vm-tests-load` rc 0, 685 tests each, 12 of 12 loops alive, no sanitizer report (`runs/linux-2.txt`, the logs in `runs/linux-2/`).
+- The whole suite through `scripts/test-bundles.sh` on 3f58e43, plain
+  (`runs/bundles-plain.txt`: 674, 10, 2, 251 and 42 tests, rc 0) and
+  under the sanitizer beside twelve loops (`runs/bundles-tsan.txt`: the
+  same counts, rc 0, no report, 12 of 12 loops alive, every shard's
+  tests whole, `KAJO_TEST_SIZE` unset); `scripts/margins.py` over both
+  marks no row THIN or PAST.
 - `scripts/check-tier-test.sh` (a script under `scripts/` changed):
   265 checks, ok (`runs/check-tier-test.txt`).
 - `scripts/dist.sh checkout` under a path with a space: rc 0 (step 0).
