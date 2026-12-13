@@ -143,7 +143,11 @@ private func tree(_ dir: String) -> [String] {
         #expect(none.0 == nil && none.line == nil)
         let given = shellSaveFolder(LaunchOptions(["kajo", "saves=/x/y"]), host: .measuring)
         #expect(given.0?.folder == "/x/y" && given.line == nil)
-        let bad = shellSaveFolder(LaunchOptions(["kajo", "saves=rel"]), host: .measuring)
+        // The follow-up, F1: a relative `saves=` is read from the current
+        // directory; an empty one is refused with a line.
+        let rel = shellSaveFolder(LaunchOptions(["kajo", "saves=./rel//x/.."]), host: .measuring)
+        #expect(rel.0?.folder == ImageFolders.normalized("rel", relativeTo: FileManager.default.currentDirectoryPath) && rel.line == nil)
+        let bad = shellSaveFolder(LaunchOptions(["kajo", "saves="]), host: .measuring)
         #expect(bad.0 == nil && bad.line?.hasPrefix("saves=refused ") == true)
         #if os(macOS)
         #expect(DevMode.saveHost == .measuring)
@@ -160,10 +164,11 @@ private func tree(_ dir: String) -> [String] {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
-    private func run(_ args: [String], home: String) throws -> (Int32, String, String) {
+    private func run(_ args: [String], home: String, cwd: String? = nil) throws -> (Int32, String, String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: try #require(kajo(), "no kajo beside the test bundle"))
         p.arguments = args
+        if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd) }
         var env = ProcessInfo.processInfo.environment
         env["HOME"] = home
         env["XDG_DATA_HOME"] = nil
@@ -194,6 +199,50 @@ private func tree(_ dir: String) -> [String] {
       return_top
     end
     """
+
+    /// The follow-up, F1: a run that saves nothing is never stopped by its
+    /// default folder. With `HOME=/` (the program saves nothing, so nothing
+    /// can be written under `/Library`) the run prints its run line; with a
+    /// home that ends in `/` a good name lands under that home. On f5a187e
+    /// both stopped with "kajo: --saves: ... empty, . or .. component".
+    @Test func aHomeOfSlashOrEndingInSlashNeverStopsARun() throws {
+        let home = hostTestDirectory("slashhome")
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let quiet = home + "/quiet.kasm"
+        try "method UndefinedObject run:of: temps=0\n  push_int 5\n  return_top\nend\n".write(toFile: quiet, atomically: true, encoding: .utf8)
+        let (rc, out, err) = try run(["run", quiet, "--workers", "1"], home: "/")
+        print("save-cli home=/ rc=\(rc) line=\(out.split(separator: "\n").last.map { String($0.prefix(60)) } ?? "") err=\(err.prefix(120))")
+        #expect(rc == 0 && out.hasPrefix("checksum=5 "), "\(out) \(err)")
+        #expect(!err.contains("--saves"), "\(err)")
+        let file = home + "/save.kasm"
+        try program.write(toFile: file, atomically: true, encoding: .utf8)
+        let (rc2, out2, err2) = try run(["run", file, "--workers", "1"], home: home + "/")
+        print("save-cli home=<dir>/ rc=\(rc2) err=\(err2.prefix(120))")
+        #expect(rc2 == 0 && out2.contains(" savesWritten=1 "), "\(out2) \(err2)")
+        #expect(FileManager.default.fileExists(atPath: home + "/Library/Application Support/kajo-cli/Images/cli.img"), "\(tree(home))")
+    }
+
+    /// The follow-up, F1: an explicit `--saves` is read as the system reads a
+    /// path: relative to the current directory, `.` and repeated `/` folded,
+    /// `..` resolved. On f5a187e the first three rows stopped with exit 2.
+    @Test func savesIsReadAsTheSystemReadsAPath() throws {
+        let root = hostTestDirectory("spellings")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let cwd = root + "/cwd"
+        try FileManager.default.createDirectory(atPath: cwd, withIntermediateDirectories: true)
+        let file = root + "/save.kasm"
+        try program.write(toFile: file, atomically: true, encoding: .utf8)
+        let rows: [(String, String)] = [
+            ("./dotsaves", cwd + "/dotsaves"), ("a//b", cwd + "/a/b"), ("../up", root + "/up"),
+            ("trail/", cwd + "/trail"), (root + "/./abs//x/../y", root + "/abs/y"),
+        ]
+        for (given, landed) in rows {
+            let (rc, out, err) = try run(["run", file, "--workers", "1", "--saves", given], home: root, cwd: cwd)
+            print("save-cli saves=[\(given)] rc=\(rc) err=\(err.prefix(100))")
+            #expect(rc == 0 && out.contains(" savesWritten=1 "), "\(given): \(out) \(err)")
+            #expect(FileManager.default.fileExists(atPath: landed + "/cli.img"), "\(given): \(tree(root))")
+        }
+    }
 
     @Test func theDefaultFolderIsTheUsersDataFolderAndSavesNamesAnother() throws {
         let home = hostTestDirectory("home")

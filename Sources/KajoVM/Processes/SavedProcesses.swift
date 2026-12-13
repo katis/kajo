@@ -346,7 +346,7 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     let w = unsafe workerOf(m.state)
     guard let vm = unsafe w.pointee.vm, unsafe w.pointee.current != .none else { return .none }
     let held = unsafe vm.pointee.savedImages
-    if c.argc == 0 { return held.saver.map { m.newString(Array($0.folder.utf8)) } ?? m.nilObject }
+    if c.argc == 0 { return held.saver?.folder.map { m.newString(Array($0.utf8)) } ?? m.nilObject }
     guard c.argc == 1 else { return .none }
     var name: String? = nil, saver: ImageSaver? = nil, why: String? = nil
     if c.arg0 != m.nilObject {

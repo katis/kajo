@@ -523,7 +523,7 @@ Smalltalk class >> saveDirectory [
 
 { #category : #snapshots }
 Smalltalk class >> snapshot: aNameOrNil [
-	"Save the image with every Process in it: given a file name, into the host's save folder (Smalltalk saveDirectory) under that name; given nil, to the VM's host. A name is one path component, never a path: 1 to 255 bytes of UTF-8, no / and no NUL, not . or .., not starting with a dot. A name the rule refuses, a host with no save folder and a write the host refused signal an Error with the reason. Answers false here; the saved image resumes this Process with true, after the hook that re-arms what the VM does not save (module 8c)."
+	"Save the image with every Process in it: given a file name, into the host's save folder (Smalltalk saveDirectory) under that name; given nil, to the VM's host. A name is one path component, never a path: 1 to 255 bytes of UTF-8, no / and no ASCII control character (NUL included, any byte below 0x20, and 0x7F), not . or .., not starting with a dot. A name the rule refuses, a host with no save folder and a write the host refused signal an Error with the reason. Answers false here; the saved image resumes this Process with true, after the hook that re-arms what the VM does not save (module 8c)."
 	| resumed |
 	Delay prepareSnapshot.
 	resumed := self primSnapshot: aNameOrNil.

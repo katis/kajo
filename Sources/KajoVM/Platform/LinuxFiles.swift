@@ -98,5 +98,12 @@ enum PlatformFiles {
 
     /// Write a file's bytes to its device before it is renamed into place.
     static func sync(_ fd: Int32) -> Bool { fsync(fd) == 0 }
+
+    /// Make the directory `path` (mode 0755), following links in its
+    /// parents: an image folder's path is the host's own (the follow-up of
+    /// docs/modules/image-save-path.md, F2). Fails when anything, a link
+    /// included, is in its place. `makeDirectory(_:in:)`, which takes a
+    /// name from the image under `--sources`, does not follow a parent link.
+    static func makeDirectory(at path: String) -> Bool { unsafe mkdir(path, 0o755) == 0 }
 }
 #endif

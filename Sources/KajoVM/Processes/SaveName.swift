@@ -12,13 +12,16 @@ public enum ImageSaveName {
     public static let maxBytes = 255
 
     /// Why `bytes` is not a save's name, or nil when it is one: one path
-    /// component of valid UTF-8, 1 to 255 bytes, with no `/` and no NUL,
-    /// not `.` or `..`, not starting with `.`.
+    /// component of valid UTF-8, 1 to 255 bytes, with no `/`, no NUL and no
+    /// other ASCII control character (a byte below 0x20, or 0x7F), not `.`
+    /// or `..`, not starting with `.`. A space and every other valid UTF-8
+    /// character are allowed.
     public static func refusal(_ bytes: [UInt8]) -> String? {
         if bytes.isEmpty { return "the name is empty" }
         if bytes.count > maxBytes { return "the name is longer than \(maxBytes) bytes" }
         if bytes.contains(0) { return "the name holds a NUL" }
         if bytes.contains(0x2F) { return "the name holds a /: an image gives a file name, never a folder" }
+        if bytes.contains(where: { $0 < 0x20 || $0 == 0x7F }) { return "the name holds a control character (a byte below 0x20, or 0x7F)" }
         if String(validating: bytes, as: UTF8.self) == nil { return "the name is not valid UTF-8" }
         if bytes == [0x2E] || bytes == [0x2E, 0x2E] { return "the name is . or .." }
         if bytes.first == 0x2E { return "the name starts with ." }

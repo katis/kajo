@@ -44,12 +44,15 @@ it they fail.
 
 saves (run, test, run --protocol): a program saves its image with
 Smalltalk snapshot: 'name', where name is a file name and never a path
-(1 to 255 bytes of UTF-8, no / or NUL, not starting with .). The image
-is written into the save folder and nowhere else: --saves dir, else the
+(1 to 255 bytes of UTF-8, no / and no control character, not starting
+with .). The image is written into the save folder and nowhere else:
+--saves dir (read as the system reads a path), else the
 user's data folder, ~/Library/Application Support/kajo-cli/Images on the
 Mac, $XDG_DATA_HOME/kajo/images or ~/.local/share/kajo/images on Linux.
 The folder is made on the first save. Anything else is refused with its
-reason as an Error; Smalltalk saveDirectory answers the folder.
+reason as an Error; a default folder that cannot be had never stops a run
+and refuses a name with its reason; Smalltalk saveDirectory answers the
+folder.
 Smalltalk snapshot: nil hands the image to kajo (--snapshot-to).
 
 build-image: compiles Tonel class files (a directory's *.st) with the

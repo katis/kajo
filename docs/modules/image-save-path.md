@@ -228,7 +228,8 @@ work goes and its first part says what is not met.
   `snapshot: nil` image; a nil save another Process makes while it waits
   can be the image it takes.
 - A name may hold control characters (a newline, a tab): the brief's rule
-  refuses only `/` and NUL, and the rule was built as written.
+  refuses only `/` and NUL, and the rule was built as written. (Since the
+  follow-up the rule refuses them; see "The follow-up as built".)
 - A named save whose write the host refused is counted in `snapshots`
   (made) and `savesRefused` (refused); a save refused by the name rule or
   for want of a folder is counted in `savesRefused` only.
@@ -339,6 +340,7 @@ one in every row):
 | empty | the name is empty | primitive failed |
 | 256 bytes | the name is longer than 255 bytes | primitive failed |
 | a NUL | the name holds a NUL | (not a kasm literal) |
+| a newline, a tab, 0x1F, 0x7F (the follow-up) | the name holds a control character (a byte below 0x20, or 0x7F) | saved under that name |
 | invalid UTF-8 | the name is not valid UTF-8 | (not a kasm literal) |
 | 42, an Array | the name is not a String or a Symbol | primitive failed |
 

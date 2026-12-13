@@ -20,8 +20,10 @@ public enum ImageSaveAnswer: Sendable, Equatable {
 /// A host's side of a named save (primitive 142 calls it with a checked
 /// name, in a blocking region).
 public protocol ImageSaver: AnyObject, Sendable {
-    /// The folder, as the image may read it (`Smalltalk saveDirectory`).
-    var folder: String { get }
+    /// The folder, as the image may read it (`Smalltalk saveDirectory`);
+    /// nil for a saver that holds no folder (a default that could not be
+    /// had, which refuses every name with its reason).
+    var folder: String? { get }
     func save(name: String, bytes: [UInt8]) -> ImageSaveAnswer
 }
 
@@ -32,7 +34,9 @@ enum ImageFolderBroken: Sendable { case none, pathNotDescriptor, inPlace }
 
 /// A host's folder for the images a program names.
 public final class ImageFolder: ImageSaver, Sendable {
-    public let folder: String
+    /// The folder's absolute path.
+    public let path: String
+    public var folder: String? { path }
     /// Test seam: called with the temporary name after its bytes were
     /// written and synced, before the rename (a link planted there, the
     /// folder moved away).
@@ -65,29 +69,29 @@ public final class ImageFolder: ImageSaver, Sendable {
         guard ImageFolder.refusal(of: path) == nil else { return nil }
         var p = path
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
-        folder = p
+        self.path = p
         self.beforeRename = beforeRename
         self.broken = broken
     }
 
     public func save(name: String, bytes: [UInt8]) -> ImageSaveAnswer {
         if let why = ImageSaveName.refusal(name) { return .refused(why) }
-        if PlatformFiles.isLink(folder) == true { return .refused("the host's save folder \(folder) is a link") }
-        if !makeFolder() { return .refused("the host's save folder \(folder) could not be made") }
-        let dir = PlatformFiles.openDirectory(folder)
-        guard dir >= 0 else { return .refused("the host's save folder \(folder) is not a directory, or is a link") }
+        if PlatformFiles.isLink(path) == true { return .refused("the host's save folder \(path) is a link") }
+        if !makeFolder() { return .refused("the host's save folder \(path) could not be made") }
+        let dir = PlatformFiles.openDirectory(path)
+        guard dir >= 0 else { return .refused("the host's save folder \(path) is not a directory, or is a link") }
         defer { PlatformFiles.close(dir) }
         // The temporary name starts with `.`, which no saved name can.
         for _ in 0..<8 {
             let hex = String(PlatformFiles.randomWord(), radix: 16)
             let tmp = broken == .inPlace ? name : ".kajo-save-" + String(repeating: "0", count: 16 - hex.count) + hex
             let fd: Int32
-            let made = broken == .pathNotDescriptor ? PlatformFiles.createExclusive(folder + "/" + tmp)
+            let made = broken == .pathNotDescriptor ? PlatformFiles.createExclusive(path + "/" + tmp)
                 : PlatformFiles.createExclusive(tmp, in: dir, mode: ImageFolder.mode)
             switch made {
             case .opened(let d): fd = d
             case .exists: continue
-            case .failed: return .refused("the host's save folder \(folder) took no file")
+            case .failed: return .refused("the host's save folder \(path) took no file")
             }
             var off = 0, ok = true
             while off < bytes.count {
@@ -102,48 +106,52 @@ public final class ImageFolder: ImageSaver, Sendable {
                 beforeRename?(tmp)
                 switch broken {
                 case .none: ok = PlatformFiles.rename(tmp, name, in: dir)
-                case .pathNotDescriptor: ok = PlatformFiles.rename(folder + "/" + tmp, folder + "/" + name)
+                case .pathNotDescriptor: ok = PlatformFiles.rename(path + "/" + tmp, path + "/" + name)
                 case .inPlace: break
                 }
             }
             if !ok {
                 if broken == .none { PlatformFiles.remove(tmp, in: dir) }
-                return .refused("the image could not be written into the host's save folder \(folder)")
+                return .refused("the image could not be written into the host's save folder \(path)")
             }
             return .written
         }
-        return .refused("the host's save folder \(folder) gave no temporary name")
+        return .refused("the host's save folder \(path) gave no temporary name")
     }
 
-    /// The folder and each missing parent, made with `mkdirat` on a parent
-    /// opened without following a link in its last component. True when the
-    /// folder is a directory now.
+    /// The folder and each missing component, made whatever their parents
+    /// are (the follow-up, F2: the path is the host's own, so a parent may
+    /// be a link, as `/tmp` and `/var` are on the Mac); only the folder
+    /// itself may not be a link, which `save` refuses before and the
+    /// descriptor opened with `O_NOFOLLOW` after. True when the folder is a
+    /// directory now. `--sources`' `makeDirectory(_:in:)` does not change.
     private func makeFolder() -> Bool {
-        let d = PlatformFiles.openDirectory(folder)
+        let d = PlatformFiles.openDirectory(path)
         if d >= 0 { PlatformFiles.close(d); return true }
-        var parent = ""
-        for part in folder.split(separator: "/") {
-            let here = parent + "/" + part
-            let h = PlatformFiles.openDirectory(here)
-            if h >= 0 {
-                PlatformFiles.close(h)
-            } else if PlatformFiles.isLink(here) == nil {
-                if !PlatformFiles.makeDirectory(String(part), in: parent.isEmpty ? "/" : parent) {
-                    // Another saver may have made it meanwhile.
-                    let again = PlatformFiles.openDirectory(here)
-                    guard again >= 0 else { return false }
-                    PlatformFiles.close(again)
-                }
-            } else if here == folder {
-                return false
+        var here = ""
+        for part in path.split(separator: "/") {
+            here += "/" + part
+            // Nothing there (lstat): make it, following its parents' links.
+            // Something there (a directory, a link to one): go on.
+            if PlatformFiles.isLink(here) == nil && !PlatformFiles.makeDirectory(at: here) {
+                // Another saver may have made it meanwhile.
+                if PlatformFiles.isLink(here) == nil { return false }
             }
-            parent = here
         }
-        let e = PlatformFiles.openDirectory(folder)
+        let e = PlatformFiles.openDirectory(path)
         guard e >= 0 else { return false }
         PlatformFiles.close(e)
         return true
     }
+}
+
+/// A host's default folder that could not be had (the follow-up, F1): no
+/// folder, and every name refused with the reason. The run goes on.
+public final class UnavailableSaveFolder: ImageSaver, Sendable {
+    public let reason: String
+    public init(reason: String) { self.reason = reason }
+    public var folder: String? { nil }
+    public func save(name: String, bytes: [UInt8]) -> ImageSaveAnswer { .refused(reason) }
 }
 
 /// The hosts of docs/modules/image-save-path.md's table.
@@ -192,6 +200,15 @@ public enum ImageFolders {
     public static func folder(for host: SaveHost, system: SaveSystem = .current, home: String,
                               environment: [String: String], applicationSupport: String? = nil,
                               bundleIdentifier: String? = nil) -> String? {
+        // The follow-up, F1: a home of `/`, one ending in `/` and the like
+        // are folded by the one normalizing function.
+        defaultFolder(for: host, system: system, home: home, environment: environment, applicationSupport: applicationSupport,
+                      bundleIdentifier: bundleIdentifier).flatMap { normalized($0, relativeTo: "/") }
+    }
+
+    private static func defaultFolder(for host: SaveHost, system: SaveSystem, home: String,
+                                      environment: [String: String], applicationSupport: String?,
+                                      bundleIdentifier: String?) -> String? {
         let support = applicationSupport ?? home + "/Library/Application Support"
         switch host {
         case .measuring:
@@ -212,6 +229,34 @@ public enum ImageFolders {
                 return home + "/Library/Application Support/kajo-cli/Images"
             }
         }
+    }
+
+    /// The follow-up, F1: a folder's path read as the system reads a path.
+    /// A relative path is taken from `directory` (the current one); every
+    /// empty component (repeated or trailing `/`) and every `.` is folded,
+    /// and `..` removes the component before it, lexically, never through
+    /// the file system: the folder and its parents may not exist yet, and
+    /// what the person wrote is what the host shows back. Above the root
+    /// `..` stays at the root, as the system does. nil for an empty path,
+    /// or a relative one with no absolute `directory`. The one normalizing
+    /// function: the command line's `--saves` and default, the shells'
+    /// `saves=` and every default folder go through it.
+    public static func normalized(_ path: String, relativeTo directory: String) -> String? {
+        if path.isEmpty { return nil }
+        let whole: String
+        if path.hasPrefix("/") {
+            whole = path
+        } else {
+            guard directory.hasPrefix("/") else { return nil }
+            whole = directory + "/" + path
+        }
+        var parts: [Substring] = []
+        for p in whole.split(separator: "/", omittingEmptySubsequences: true) {
+            if p == "." { continue }
+            if p == ".." { if !parts.isEmpty { parts.removeLast() }; continue }
+            parts.append(p)
+        }
+        return "/" + parts.joined(separator: "/")
     }
 
     /// The home directory a command-line host reads: `HOME` when it is

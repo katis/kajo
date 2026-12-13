@@ -100,7 +100,7 @@ final class RecordingSaver: ImageSaver, @unchecked Sendable {
     private let lock = NSLock()
     private var _saved: [(String, [UInt8])] = []
     init(_ inner: ImageFolder) { self.inner = inner }
-    var folder: String { inner.folder }
+    var folder: String? { inner.folder }
     var saved: [(String, [UInt8])] { lock.lock(); defer { lock.unlock() }; return _saved }
     func save(name: String, bytes: [UInt8]) -> ImageSaveAnswer {
         lock.lock(); _saved.append((name, bytes)); lock.unlock()
@@ -132,6 +132,11 @@ final class RecordingSaver: ImageSaver, @unchecked Sendable {
             ("empty", rt.vm.newStringArray([""]), "the name is empty"),
             ("256", rt.vm.newStringArray([String(repeating: "a", count: 256)]), "longer than 255 bytes"),
             ("nul", rt.vm.newStringArray(["a\u{0}b.img"]), "holds a NUL"),
+            // The follow-up, F3: ASCII control characters (on f5a187e each was saved).
+            ("newline", rt.vm.newStringArray(["two\nlines.img"]), "holds a control character"),
+            ("tab", rt.vm.newStringArray(["a\tb.img"]), "holds a control character"),
+            ("0x1F", rt.vm.newStringArray(["a\u{1F}b.img"]), "holds a control character"),
+            ("0x7F", rt.vm.newStringArray(["a\u{7F}b.img"]), "holds a control character"),
             ("utf8", .none, "not valid UTF-8"),
             ("int", .none, "not a String or a Symbol"),
             ("array", .none, "not a String or a Symbol"),
@@ -156,6 +161,31 @@ final class RecordingSaver: ImageSaver, @unchecked Sendable {
         }
         #expect(treeOf(watched) == [], "files appeared: \(treeOf(watched))")
         #expect(rt.vm.counters[.savesWritten] == 0)
+    }
+
+    /// The follow-up, F3: names the rule accepts land under their own
+    /// name: a space inside, letters beyond ASCII, exactly 255 bytes, a dot
+    /// inside, two dots inside.
+    @Test func namesTheRuleAcceptsLand() throws {
+        let watched = saveTestDirectory("accepted")
+        defer { try? FileManager.default.removeItem(atPath: watched) }
+        let rt = try Runtime(saveNameSrc, background: 1)
+        defer { rt.stop() }
+        rt.vm.setImageHost(saver: ImageFolder(watched + "/saves"), keep: 8)
+        let names = ["a b.img", "Kääntö-ñ.img", String(repeating: "x", count: 251) + ".img", "a.b.img", "a..b"]
+        #expect(names[2].utf8.count == 255)
+        let holder = rt.vm.newStringArray(names)
+        for (i, name) in names.enumerated() {
+            let arg = rt.vm.inspect { $0.load(holder, i) }
+            let p = rt.spawn("saveAs:", [arg])
+            rt.waitAllTerminated()
+            let text = answerText(rt, rt.vm.result(of: p))
+            print("save-accepted name=\(name.prefix(20)) answer=\(text.prefix(60))")
+            #expect(text == "false", "\(name): \(text)")
+            #expect(FileManager.default.fileExists(atPath: watched + "/saves/" + name), "\(name)")
+            rt.vm.release(p)
+        }
+        #expect(rt.vm.counters[.savesWritten] == UInt64(names.count))
     }
 
     /// No folder set: a name is refused with its line, nothing is saved, and
@@ -317,6 +347,23 @@ final class RecordingSaver: ImageSaver, @unchecked Sendable {
         }
     }
 
+    /// The follow-up, F2: the host's folder may lie under links (its path is
+    /// the host's own); a folder one and two missing levels below a parent
+    /// that is a link is made and saved into. On f5a187e both were refused
+    /// ("could not be made").
+    @Test(arguments: ["newdir", "a/b"])
+    func aFolderUnderALinkedParentIsMade(_ missing: String) throws {
+        let d = saveTestDirectory("linkparent")
+        defer { try? FileManager.default.removeItem(atPath: d) }
+        try FileManager.default.createDirectory(atPath: d + "/real", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: d + "/linkparent", withDestinationPath: d + "/real")
+        let f = try #require(ImageFolder(d + "/linkparent/" + missing))
+        let answer = f.save(name: "a.img", bytes: [5])
+        print("save-linkparent missing=\(missing) answer=\(answer) tree=\(treeOf(d + "/real"))")
+        #expect(answer == .written)
+        #expect(FileManager.default.contents(atPath: d + "/real/" + missing + "/a.img").map([UInt8].init) == [5])
+    }
+
     /// The host's folder itself: an absolute path; a name checked again.
     @Test func aFolderIsAnAbsolutePathAndANameIsCheckedAgain() throws {
         #expect(ImageFolder("relative/saves") == nil)
@@ -353,6 +400,44 @@ final class RecordingSaver: ImageSaver, @unchecked Sendable {
         #expect(ImageFolders.folder(for: .measuring, system: .mac, home: "/Users/u", environment: env) == nil)
         #expect(ImageFolders.home(environment: ["HOME": "/h"], system: "/s") == "/h")
         #expect(ImageFolders.home(environment: ["HOME": "rel"], system: "/s") == "/s")
+    }
+
+    /// The follow-up, F1: the one normalizing function, a table of
+    /// spellings (relative to `/w`), and the defaults it folds.
+    @Test func pathsAreReadAsTheSystemReadsThem() {
+        let rows: [(String, String?)] = [
+            ("/a/b", "/a/b"), ("/a/b/", "/a/b"), ("//a///b//", "/a/b"), ("/a/./b/.", "/a/b"),
+            ("/a/b/../c", "/a/c"), ("/..", "/"), ("/../../a", "/a"), ("/", "/"),
+            ("x", "/w/x"), ("./x", "/w/x"), ("x//y/", "/w/x/y"), ("../up", "/up"), ("../../../up", "/up"),
+            (".", "/w"), ("a..b", "/w/a..b"), ("...", "/w/..."), ("", nil),
+        ]
+        for (given, want) in rows {
+            #expect(ImageFolders.normalized(given, relativeTo: "/w") == want, "\(given)")
+        }
+        #expect(ImageFolders.normalized("x", relativeTo: "rel") == nil)
+        // Defaults: a home of `/`, a home ending in `/`, an XDG_DATA_HOME ending in `/`.
+        #expect(ImageFolders.folder(for: .commandLine, system: .mac, home: "/", environment: [:]) == "/Library/Application Support/kajo-cli/Images")
+        #expect(ImageFolders.folder(for: .commandLine, system: .mac, home: "/Users/u/", environment: [:]) == "/Users/u/Library/Application Support/kajo-cli/Images")
+        #expect(ImageFolders.folder(for: .commandLine, system: .linux, home: "/", environment: [:]) == "/.local/share/kajo/images")
+        #expect(ImageFolders.folder(for: .commandLine, system: .linux, home: "/h", environment: ["XDG_DATA_HOME": "/data/"]) == "/data/kajo/images")
+        #expect(ImageFolders.folder(for: .kajoApp, system: .mac, home: "/Users/u", environment: ["KAJO_SUPPORT_DIR": "/t/s/"]) == "/t/s/Images")
+        // Every default is a folder `ImageFolder` takes.
+        for host in SaveHost.allCases where host != .measuring {
+            for home in ["/", "/Users/u/", "/Users/u"] {
+                if let f = ImageFolders.folder(for: host, system: .mac, home: home, environment: [:], applicationSupport: home + "/Library/Application Support",
+                                              bundleIdentifier: "com.example.app") {
+                    #expect(ImageFolder(f) != nil, "\(host) \(home): \(f)")
+                }
+            }
+        }
+    }
+
+    /// A default that cannot be had refuses every name with its reason and
+    /// answers no folder.
+    @Test func anUnavailableDefaultRefusesWithItsReason() {
+        let u = UnavailableSaveFolder(reason: "the default save folder could not be had: test")
+        #expect(u.folder == nil)
+        #expect(u.save(name: "a.img", bytes: [1]) == .refused("the default save folder could not be had: test"))
     }
 
     @Test func noTwoHostsShareAFolderWithCaseIgnored() {

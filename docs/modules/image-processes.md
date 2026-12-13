@@ -119,8 +119,9 @@ At the save's stop no worker runs a Process, so no frame holds an address.
 Since where an image may be saved (2026-12-12,
 `docs/modules/image-save-path.md`), the argument is nil or a file name,
 never a path: one component of valid UTF-8, 1 to 255 bytes, no `/` and no
-NUL, not `.` or `..`, not starting with `.` (`ImageSaveName`, the one
-rule). Anything else, and a name on a host that gives no save folder, is
+ASCII control character (NUL, any byte below 0x20, 0x7F; since the
+follow-up), not `.` or `..`, not starting with `.` (`ImageSaveName`, the
+one rule). Anything else, and a name on a host that gives no save folder, is
 refused before anything is saved: the primitive answers the reason as a
 String and the kernel signals an Error that says it. A name goes, after
 the stop and in a module 7 blocking region, to the host's saver

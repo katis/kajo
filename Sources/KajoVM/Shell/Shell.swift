@@ -896,7 +896,7 @@ public final class ShellVM: @unchecked Sendable {
     /// The host's save folder as the image reads it, or nil.
     public var saveDirectory: String? {
         checkOpen("saveDirectory")
-        return vm.imageSaver?.folder
+        return vm.imageSaver?.folder ?? nil
     }
 
     // MARK: telemetry

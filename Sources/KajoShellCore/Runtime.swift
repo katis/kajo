@@ -39,7 +39,8 @@ import KajoVM
 }
 
 /// Where an image may be saved (docs/modules/image-save-path.md): the
-/// shell's save folder. `saves=<dir>` (absolute) names it; else the host's
+/// shell's save folder. `saves=<dir>` names it (read as the system reads a
+/// path, relative to the current directory: `ImageFolders.normalized`); else the host's
 /// default (`ImageFolders.folder`): none for the measuring modes, the
 /// container's `Library/Application Support/Images` for the iOS shell's
 /// own modes, `<support>/Images` for the Kajo app (its product mode passes
@@ -47,7 +48,11 @@ import KajoVM
 func shellSaveFolder(_ launch: LaunchOptions, host: SaveHost,
                      environment: [String: String] = ProcessInfo.processInfo.environment) -> (ImageFolder?, line: String?) {
     if let given = launch["saves"] {
-        guard let f = ImageFolder(given) else { return (nil, "saves=refused \(ImageFolder.refusal(of: given) ?? given)") }
+        // The follow-up, F1: read as the system reads a path.
+        let path = ImageFolders.normalized(given, relativeTo: FileManager.default.currentDirectoryPath)
+        guard let path, let f = ImageFolder(path) else {
+            return (nil, "saves=refused \(path.flatMap { ImageFolder.refusal(of: $0) } ?? "not a path: \(given)")")
+        }
         return (f, nil)
     }
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path

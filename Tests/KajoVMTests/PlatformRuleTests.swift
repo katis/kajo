@@ -55,7 +55,7 @@ let platformOnlyNames: Set<String> = [
     "usleep", "sched_yield", "thread_info", "proc_pidinfo", "getpid", "mmap", "munmap", "madvise", "vm_map",
     "mach_make_memory_entry_64", "mach_port_deallocate", "mach_task_self_", "memset", "memcpy", "memmove", "memcmp",
     "realloc", "dlopen", "dlsym", "dlerror", "getsectiondata", "_dyld_get_image_header", "CC_SHA256", "lstat",
-    "unlink", "realpath", "mkdirat", "openat", "renameat", "unlinkat", "fsync", "arc4random_buf", "errno", "getenv", "atexit", "fopen", "fputs", "fclose",
+    "unlink", "realpath", "mkdirat", "mkdir", "openat", "renameat", "unlinkat", "fsync", "arc4random_buf", "errno", "getenv", "atexit", "fopen", "fputs", "fclose",
     // types and constants
     "pthread_mutex_t", "pthread_cond_t", "pthread_t", "pthread_attr_t", "pthread_override_t", "qos_class_t",
     "os_unfair_lock", "os_unfair_lock_t", "mach_port_t", "mach_timebase_info_data_t", "timespec",
