@@ -519,3 +519,17 @@ sooner and its keys are then typed on an idle process, which the system
 runs on efficiency cores; that is a property of the system and of the
 row, and a rule that read it would turn the default off for finishing
 sooner.
+
+## The default's rule, third run
+
+Run by a build agent on 2026-12-13 from 644ada3 under the main session's
+rule (`~/kajo-scratch/typing-idle/default/rule.txt`, its time 08:00:00 in
+`rule-time.txt`), unchanged. The shell is the kept Release shell of
+8eff251 (`~/kajo-scratch/typing-idle/bin/head1`); the head differs from it
+in docs only (`git diff --stat 8eff251..644ada3`: `AGENTS.md`,
+`docs/PLAN.md` and two docs). Work files in
+`~/kajo-scratch/typing-idle/default/`: the scripts and the reader
+(`scripts/`), the reader's test on kept files (`reader-test/`), the run
+(`run1/`).
+
+In progress: the run.
