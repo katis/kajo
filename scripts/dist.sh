@@ -105,11 +105,9 @@ build_cli() {
   # generated app's Debug build on the Mac to link whole (its eight entries).
   mkdir -p $ck/Prebuilt/lib
   cp $lowering $ck/Prebuilt/lib/libkajo_lower.a
-  # Its debug symbols stripped (inlined sends, part 1a, step 0: 28.1 to
-  # 11.0 MB on a copy); the eight entries are kept and checked below.
-  local unstripped=$(stat -f %z $ck/Prebuilt/lib/libkajo_lower.a)
-  strip -S $ck/Prebuilt/lib/libkajo_lower.a || { print "strip -S of Prebuilt/lib/libkajo_lower.a failed"; return 1; }
-  log "Prebuilt/lib/libkajo_lower.a: $unstripped bytes, $(stat -f %z $ck/Prebuilt/lib/libkajo_lower.a) after strip -S"
+  # Not stripped (inlined sends, part 1a, step 0): `strip -S` took it from
+  # 28.1 to 11.0 MB with its eight entries kept, and a generated app's
+  # Debug build on the Mac then failed to link it (duplicate Rust symbols).
   [[ $(nm -gU $ck/Prebuilt/lib/libkajo_lower.a 2>/dev/null | grep -cE ' _kajo_lower_(abi|object|memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 8 ]] \
     || { print "Prebuilt/lib/libkajo_lower.a does not define the lowering's eight entries"; return 1; }
 }
