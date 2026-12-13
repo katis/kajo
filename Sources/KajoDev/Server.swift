@@ -364,6 +364,7 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
         // client, a new token, a dropped link, the backlog rule, `stop`):
         // only this reader posts it, once, after its loop ends.
         if conn.wasOpened {
+            stats.add(\.posted)
             post(conn.id, DevRequest(id: .null, kind: "session.close", arguments: []).canonical)
         }
         conn.close()
@@ -432,6 +433,7 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
     /// One line from a connection. False ends the connection.
     private func handle(_ conn: Connection, _ line: [UInt8], _ readNs: UInt64) -> Bool {
         if line.allSatisfy({ $0 == 32 || $0 == 9 || $0 == 13 }) { return true }
+        stats.add(\.linesRead)
         let request: DevRequest
         switch parseRequest(line) {
         case .success(let r): request = r
@@ -469,6 +471,7 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
             }
             conn.isOpen = true
             stats.add(\.sessions)
+            stats.add(\.posted)
             post(conn.id, DevRequest(id: request.id, kind: "session.open", arguments: args).canonical)
             return true
         }
@@ -486,6 +489,7 @@ public final class ProtocolServer: @unchecked Sendable, CustomReflectable {
         }
         stats.add(\.requests)
         if case .int(let i) = request.id { stats.noteReceived(conn.id, i, request.kind, readNs) }
+        stats.add(\.posted)
         post(conn.id, canonical)
         return true
     }
@@ -778,6 +782,12 @@ public final class ServerStats: @unchecked Sendable {
         public var acceptFailures = 0
         public var unpairedClosed = 0
         public var lateWrites = 0
+        /// Inlined sends, part 1a, step 0 (decision 114's leftover): lines
+        /// read from connections and lines handed to the image (sessions
+        /// opened and closed, requests), so that a client's wait that ran
+        /// out can say where the target stood.
+        public var linesRead = 0
+        public var posted = 0
         public init() {}
     }
     private let lock = NSLock()

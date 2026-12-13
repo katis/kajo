@@ -68,7 +68,13 @@ final class RunningTarget: @unchecked Sendable {
 
     func session(_ client: String = "agent:test", package: String? = "Sample") throws -> ProtocolClient {
         let c = try ProtocolClient(path: path)
-        try c.open(token: target.server.token, client: client, package: package, timeout: 60, margin: #function)
+        do {
+            try c.open(token: target.server.token, client: client, package: package, timeout: 60, margin: #function)
+        } catch {
+            // Inlined sends, part 1a, step 0 (decision 114's leftover).
+            Issue.record("session.open got no answer (\(error)): \(targetStanding(server: target.server, vm: target.vm))")
+            throw error
+        }
         return c
     }
 

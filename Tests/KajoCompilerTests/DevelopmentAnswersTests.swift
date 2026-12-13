@@ -121,6 +121,57 @@ func probeUntil(_ vm: ShellVM, _ selector: String, _ cond: (ShellValue?) -> Bool
     return false
 }
 
+/// Inlined sends, part 1a, step 0 (decision 114's leftover): two tests
+/// of this suite got no reply to `session.open` on a target with a stop
+/// standing, once each in a loaded sanitizer gate (decisions 102 and
+/// 114). When the open's wait runs out, the failure says where the
+/// target stood: the server's connections accepted, lines read, lines
+/// handed to the image and sessions opened, and each live Process with
+/// its frames (`VM.liveProcesses`, read in a host stop on a thread of
+/// its own, at most 30 s). No bound is made longer.
+///
+/// The path read once for a lock a stopped Process can hold (the
+/// kernel at 52db182): `Debugger class>>park:` and `stop:ifFull:` take
+/// the Debugger's `lock` only to register the stop; `parked:` takes
+/// DevProtocol's lock only inside `takeReplyOf:`; the stopped Process
+/// then waits in `DebugStop>>serve` outside both. `DevSession>>info`
+/// takes the Debugger's lock for one copy of the stops and reads each
+/// stop's `noted` summary, which waits for nothing. So a stopped
+/// Process holds no lock that session.open's answer takes while it
+/// waits; it can hold one only while it runs inside `park:`'s or
+/// `stop:ifFull:`'s critical block, as any Process can.
+func openSaying(_ c: ProtocolClient, token: String, client: String, package: String?, margin: String,
+                 server: ProtocolServer, vm: ShellVM) throws -> JSONValue {
+    do {
+        return try c.open(token: token, client: client, package: package, margin: margin)
+    } catch {
+        Issue.record("session.open got no answer (\(error)): \(targetStanding(server: server, vm: vm))")
+        throw error
+    }
+}
+
+/// Where a serving target stood: the server's counters and each live
+/// Process with its frames, read on a thread of its own (30 s at most).
+func targetStanding(server: ProtocolServer, vm: ShellVM) -> String {
+    let s = server.stats.values
+    final class Box: @unchecked Sendable { var lines: [String]? = nil; let lock = NSLock() }
+    let box = Box()
+    let t = Thread {
+        let ls = vm.vm.liveProcesses().map { "\($0)" }
+        box.lock.lock(); box.lines = ls; box.lock.unlock()
+    }
+    t.start()
+    var live = ["live Processes: no host stop in 30 s"]
+    for _ in 0..<3000 {
+        box.lock.lock(); let ls = box.lines; box.lock.unlock()
+        if let ls { live = ls; break }
+        usleep(10_000)
+    }
+    return "accepted=\(server.acceptedCount) linesRead=\(s.linesRead) posted=\(s.posted) sessions=\(s.sessions) "
+        + "requests=\(s.requests) failedOpens=\(s.failedOpens) delivers=\(s.delivers) liveProcesses=\(live.count): "
+        + live.joined(separator: "; ")
+}
+
 @Suite(.serialized) struct DevelopmentAnswersTests {
     // MARK: batch hosts
 
@@ -197,6 +248,7 @@ func probeUntil(_ vm: ShellVM, _ selector: String, _ cond: (ShellValue?) -> Bool
 
     // MARK: stopping without a client
 
+
     /// No client and no protocol yet: the error stops its Process; serving
     /// starts later; a client that connects finds the stop in session.open's
     /// answer, reads its frames, defines the missing method and retries the
@@ -222,7 +274,8 @@ func probeUntil(_ vm: ShellVM, _ selector: String, _ cond: (ShellValue?) -> Bool
         let (info, frames, result): (JSONValue, JSONValue, String) = try await offMain {
             let c = try ProtocolClient(path: path)
             defer { c.close() }
-            let info = try c.open(token: token, client: "agent:answers", package: "Answers", margin: #function)
+            let info = try openSaying(c, token: token, client: "agent:answers", package: "Answers", margin: #function,
+                                      server: server, vm: vm)
             let frames = try c.request("process.frames", [("process", .int(id))])
             _ = try c.request("method.compile", [("className", .string("AnswersSample")), ("source", .string("missingPart\n\t^ 41")),
                                                  ("category", .string("computing"))])
@@ -334,6 +387,27 @@ func probeUntil(_ vm: ShellVM, _ selector: String, _ cond: (ShellValue?) -> Bool
 
     /// A snapshot taken with a stop standing holds it: the resumed image
     /// lists it, and a client lets it go on.
+    /// Inlined sends, part 1a, step 0, by hand (`KAJO_OPEN_NO_REPLY=1`): a
+    /// `session.open` whose wait runs out at once (a bound of a
+    /// microsecond) on a target with a stop standing prints the line a
+    /// failure would carry.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_OPEN_NO_REPLY"] != nil))
+    func aSessionOpenWithNoAnswerSaysWhereTheTargetStoodByHand() throws {
+        let t = try RunningTarget(answersImage)
+        defer { t.close() }
+        let s = try t.session("agent:answers", package: "Answers")
+        _ = try s.eval("AnswersProbe forkFailure")
+        let c = try ProtocolClient(path: t.path)
+        defer { c.close() }
+        do {
+            try c.open(token: t.target.server.token, client: "agent:answers", package: "Answers", timeout: 0.000001, margin: #function)
+            print("open-no-reply: answered within a microsecond")
+        } catch {
+            print("open-no-reply: \(error): \(targetStanding(server: t.target.server, vm: t.target.vm))")
+        }
+        s.close()
+    }
+
     @Test func aSavedImageKeepsItsStops() throws {
         let vm = try answersVM(stops: true)
         let id = try #require(probe(vm, "forkFailure")?.int)
