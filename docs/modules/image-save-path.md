@@ -219,7 +219,26 @@ work goes and its first part says what is not met.
 
 ### What is not met, said first
 
-(Filled in at the hand-back.)
+- No save was made in an app: the Kajo app, a generated app and the iOS
+  shell are shown to build (`just apps`, `just new-check`) and their
+  folders are read by tests of the functions that decide them; no app was
+  launched to save, and nothing reads the iOS folder on a device or a
+  simulator.
+- The host's own save (`ShellVM.snapshot(to:)`) takes the next
+  `snapshot: nil` image; a nil save another Process makes while it waits
+  can be the image it takes.
+- A name may hold control characters (a newline, a tab): the brief's rule
+  refuses only `/` and NUL, and the rule was built as written.
+- A named save whose write the host refused is counted in `snapshots`
+  (made) and `savesRefused` (refused); a save refused by the name rule or
+  for want of a folder is counted in `savesRefused` only.
+- `longBytes.runLongWork` keeps its deadline (step 0a): no progress word
+  moves while its one Process works inside long byte primitives.
+- The snapshot fuzzer does not reach primitive 142 (as before); its seeds
+  are unchanged and its gate line passed (684 280 runs in 121 s by hand).
+- `savePrimitive` is not in the objects the disassembly diff compares
+  (`SavedProcesses.o`); `interpret` and the 410 other checked functions are
+  the same.
 
 ### Step 0
 
@@ -440,3 +459,36 @@ host's write) and `savesDropped` (`snapshot: nil` images no host kept).
 - `Platform/Files.swift`, `Platform/LinuxFiles.swift`: five functions at
   the end of `PlatformFiles` (`openDirectory`, `createExclusive(_:in:mode:)`,
   `rename(_:_:in:)`, `remove(_:in:)`, `sync`).
+
+### Gates
+
+The core tier on 317978d (the final code commit; its last commit touches
+a test file and this doc only, the one before it, 73f0a7b, the code):
+`failed=0` in 10 591 s (`~/kajo-scratch/image-save-path/check/gates.log`;
+10 764 s and `failed=1` in the set-up module's), 23 gates. Against the
+set-up module's times: clean-build 21 s (20), swift-test-load 678 s
+(687), tsan-load 3516 s (3522, then failed on step 0a's test), arc-check
+56 s (126), seeded 241 (235), test-release 234 (235), soak 352 (324),
+fuzz 628 (672), apps 158 (160), kernel-test 134 (135), jit-default 233
+(232), linux 1234 (1265), new-check 312 (310), ab 343 (344), matrix-mac
+864 (871), matrix-iphone 935 (937). Test counts: the VM shard 661 (651),
+the compiler shard 237 (230), random 9, resume 2, tools 41. The margins
+table has no THIN and no PAST row. The new waits in the loaded sanitizer
+gate: the generational offloaded case waited 337.2 s with a longest quiet
+stretch of 12.9 of 600 s, the stop-the-world case 176.6 and 8.1.
+
+By hand, on 317978d or later: `scripts/check-tier-test.sh` 262 checks,
+ok; `just arc-check` OK, `names: 162 of 162 found`; the disassembly diff
+against ec33069 `functions compared=411 same=411 differ=0 unpaired=0`,
+`interpret` the same; the snapshot fuzzer's gate line `rc=0 build=ok
+runs=684280`; the new and changed suites under the sanitizer beside
+twelve loops, 43 and 35 tests passed, no report; the Linux gate's build,
+golden, kernel-test and vm-tests (`linux: ok`, the VM pieces 671 tests,
+`SavePathTests`, `ImageFolderTests` and `SaveFolderTests` among them and
+no row of `linuxRows`); `scripts/canonical-tonel.sh --check` clean.
+
+The A/B: the start against itself (`ab-control/table.md`, both loops at
+32 mod 64) reads 0.993 to 1.008 at 1 worker and 0.945 to 1.117 at 8; the
+tier's A/B (head loop at 0 mod 64, the start's at 32) reads 0.983 to
+1.006 at 1 worker at instructions 1.000, `st-closures` 0.983 the one row
+past the control's spread, on the fast side, with the loop moved.
