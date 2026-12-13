@@ -175,6 +175,9 @@ import KajoVM
     /// at launch).
     public func start(resources: ShellResources = .main) {
         LaunchTrace.step("mode-start")
+        // Typing on an idle Mac, step 0a: a measuring mode holds an
+        // activity against App Nap from its start (MeasurementActivity).
+        MeasurementActivity.hold()
         var o = Headless.Options()
         o.workers = options.int("workers", 5)
         o.heapMiB = options.int("heap", name == "ring" ? 600 : 512)
