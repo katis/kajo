@@ -27,6 +27,13 @@ let tallyRows: [(tally: String, function: String, reason: String)] = [
     ("randomReplacingNative", "runRandom", "adds; the replacing test takes it"),
     ("randomScavengesReplacing", "runRandom", "adds; the replacing test takes it"),
     ("randomReplaced", "RandomReplacer", "adds the replacing step's counts at its finish; the replacing test takes it"),
+    // Inlined sends, part 1a: the replacing test with dependencies has
+    // tallies of its own.
+    ("randomDepsLate", "runRandom", "adds; the dependencies test takes it"),
+    ("randomDepsNative", "runRandom", "adds; the dependencies test takes it"),
+    ("randomScavengesDeps", "runRandom", "adds; the dependencies test takes it"),
+    ("randomDepsCounts", "runRandom", "adds the dependency counters; the dependencies test takes it"),
+    ("randomDepsReplaced", "RandomReplacer", "adds at its finish with dependencies; the dependencies test takes it"),
     // Part 2c: the compile thread's two tests have tallies of their own.
     ("randomJit", "runRandom", "adds; the compile thread's test takes it"),
     ("randomJitNative", "runRandom", "adds; the compile thread's test takes it"),

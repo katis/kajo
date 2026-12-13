@@ -74,10 +74,10 @@ struct DepRoundResult {
 
 /// A dependency of `spinUntil` dies (replaced, then collected) or is
 /// forwarded (to `f4:`) while worker 1 runs `spinUntil`'s compiled loop.
-func depLoopRound(_ event: DepEvent, configure: (inout NativeTierTestSwitches) -> Void = { _ in }) throws -> DepRoundResult {
+func depLoopRound(_ event: DepEvent, configure: (inout NativeDepTestSwitches) -> Void = { _ in }) throws -> DepRoundResult {
     let rt = try depRuntime { c in
         c.sliceNs = 60_000_000_000
-        configure(&c.nativeTestSwitches)
+        configure(&c.nativeDepSwitches)
     }
     var r = DepRoundResult()
     r.event = event.rawValue
@@ -128,7 +128,7 @@ func depLoopRound(_ event: DepEvent, configure: (inout NativeTierTestSwitches) -
 /// A publication whose declared dependency died or was forwarded after the
 /// declaration and before the publication.
 func depPublicationRound(_ event: DepEvent, ignore: Bool = false) throws -> (dropped: UInt64, bound: Bool, failures: UInt64, line: String) {
-    let rt = try depRuntime { c in c.nativeTestSwitches.publishIgnoresDeps = ignore }
+    let rt = try depRuntime { c in c.nativeDepSwitches.publishIgnoresDeps = ignore }
     let m = rt.method("depSpin:"), d = rt.method("f5:"), to = rt.method("f4:")
     rt.vm.declareNativeDependencies(m, [d])
     switch event {
@@ -207,7 +207,7 @@ struct DependencyTests {
     /// With `depDeathKeepsGroup` one does.
     @Test(arguments: [false, true])
     func aDeadDependencysEntryTakenAgainIsNamedByNoGroup(_ keep: Bool) throws {
-        let rt = try depRuntime { c in c.nativeTestSwitches.depDeathKeepsGroup = keep }
+        let rt = try depRuntime { c in c.nativeDepSwitches.depDeathKeepsGroup = keep }
         let m = rt.method("depSpin:"), d = rt.method("f5:")
         rt.vm.declareNativeDependencies(m, [d])
         rt.publishAll()

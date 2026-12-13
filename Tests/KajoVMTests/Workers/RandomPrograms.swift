@@ -710,7 +710,8 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     let rt = try config.runtime(p, native: native)
     let tally = native ? (NativeTest.hot ? (NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
                           : NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
-                          : NativeTest.lateBinding ? (NativeTest.replacing ? randomScavengesReplacing : randomScavengesLate) : randomScavengesNative)
+                          : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomScavengesDeps : randomScavengesReplacing)
+                                                      : randomScavengesLate) : randomScavengesNative)
         : randomScavenges
     // Part 2c: the programs end in a few milliseconds, the compile thread
     // lowers the image's methods in a hundred or more: on even seeds the
@@ -741,12 +742,33 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             Issue.record("seed \(p.seed) \(config): the compile thread did not end the warm run's requests")
         }
     }
+    // Inlined sends, part 1a: the tasks and the root name the helpers as
+    // dependencies (declared before the publisher reaches them, or the
+    // declaration is never used: counted, `nativeDepGroups`).
+    var declared = 0
+    if native && NativeTest.lateBinding && NativeTest.replacing && NativeTest.dependencies {
+        let helpers = randomHelpers.compactMap { h in rt.image.symbol(h).flatMap { rt.image.lookup(classIndexOf(rt.image.om, rt.image.nilObject.raw), $0) } }
+        for name in ["root"] + (0..<p.tasks).map({ "task\($0):" }) + (0..<p.tasks).map({ "task\($0)" }) {
+            guard let s = rt.image.symbol(name), let m = rt.image.lookup(classIndexOf(rt.image.om, rt.image.nilObject.raw), s) else { continue }
+            rt.vm.declareNativeDependencies(m, helpers)
+            declared += 1
+        }
+    }
     let root = rt.spawn("root")
     // The native tier's core, part 3: the method-replacing step, bound late:
     // while the program runs, a thread replaces its methods by copies (the
     // install's requests) and now and then collects (their deaths, the
     // units' retirements, the ranges' reuse).
-    let replacer = native && (NativeTest.lateBinding || NativeTest.jit) && NativeTest.replacing ? RandomReplacer(rt, p) : nil
+    // Inlined sends, part 1a: with dependencies, the replacing step's first
+    // round waits until every declaration was used (published or dropped),
+    // or the run ended: a round before the publications kills the helpers
+    // first and every dependent publication is dropped (all 50 of the
+    // first run's).
+    let depsUsed: (() -> Bool)? = declared == 0 ? nil : {
+        let v = rt.vm.counters
+        return v[.nativeDepGroups] + v[.nativeDepPublishDropped] >= UInt64(declared)
+    }
+    let replacer = native && (NativeTest.lateBinding || NativeTest.jit) && NativeTest.replacing ? RandomReplacer(rt, p, waitFor: depsUsed) : nil
     if config == .offloadCollection {
         // The shell's part: main turns until everything has terminated.
         let end = now() + UInt64((underThreadSanitizer ? 600.0 : 120.0) * 1e9)
@@ -806,7 +828,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             let v = rt.vm.counters
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            (NativeTest.replacing ? randomReplacingLate : randomLate).add(config, published: v[.nativeGroupsPublished],
+            (NativeTest.replacing ? (NativeTest.dependencies ? randomDepsLate : randomReplacingLate) : randomLate).add(config, published: v[.nativeGroupsPublished],
                                                                            whileRunning: v[.nativePublishedWhileRunning],
                                                                            cross: rt.vm.nativeCrossUnitReturns)
         } else {
@@ -816,7 +838,13 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         }
         (NativeTest.hot ? (NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
             : NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
-            : NativeTest.lateBinding ? (NativeTest.replacing ? randomReplacingNative : randomLateNative) : randomNative).add(config, n)
+            : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomDepsNative : randomReplacingNative) : randomLateNative)
+            : randomNative).add(config, n)
+        if NativeTest.lateBinding && NativeTest.replacing && NativeTest.dependencies {
+            let v = rt.vm.counters
+            randomDepsCounts.add(config, [v[.nativeDepGroups], v[.nativeDepUnboundDeath], v[.nativeDepUnboundForward],
+                                          v[.nativeDepPublishDropped], rt.vm.nativePollCounters.leftAfterStop, 0, 0])
+        }
         randomHelper.add(HelperTally.key(config), rt.vm.goOnCounters)
     }
     // Module 10: a verifier's report names its seed (an answer can be right
@@ -1121,10 +1149,11 @@ final class RandomReplacer: @unchecked Sendable {
     var thread: TestThread? = nil
     var rounds = 0
 
-    init(_ rt: Runtime, _ p: RandomProgram) {
+    init(_ rt: Runtime, _ p: RandomProgram, waitFor: (() -> Bool)? = nil) {
         self.rt = rt
         selectors = randomHelpers
         thread = TestThread { [self] in
+            if let waitFor { while !stop.load(ordering: .relaxed) && !waitFor() { usleep(100) } }
             while !stop.load(ordering: .relaxed) && rounds < 20 && !selectors.isEmpty {
                 rt.vm.replaceMethods(selectors: selectors)
                 rt.vm.collect()
@@ -1138,7 +1167,7 @@ final class RandomReplacer: @unchecked Sendable {
         stop.store(true, ordering: .relaxed)
         thread?.join()
         let v = rt.vm.counters
-        (NativeTest.hot ? randomHotReplaced : NativeTest.jit ? randomJitReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
+        (NativeTest.hot ? randomHotReplaced : NativeTest.jit ? randomJitReplaced : NativeTest.dependencies ? randomDepsReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
                                     NativeTest.jit ? v[.nativeSpansReused] : v[.nativeRangesReused], v[.nativeRetiredWhileInNative],
                                     v[.nativeRequestsDead]])
     }
@@ -1193,6 +1222,15 @@ let randomScavengesLate = ScavengeTally()
 let randomReplacingLate = LateTally()
 let randomReplacingNative = NativeTally()
 let randomScavengesReplacing = ScavengeTally()
+/// Inlined sends, part 1a: the replacing test with dependencies declared
+/// has tallies of its own.
+let randomDepsLate = LateTally()
+let randomDepsNative = NativeTally()
+let randomScavengesDeps = ScavengeTally()
+let randomDepsReplaced = ReplaceTally()
+/// Groups with dependencies, unbound by a dependency's death and forward,
+/// publications dropped for one, native polls that left after a stop.
+let randomDepsCounts = ReplaceTally()
 
 /// The native tier's core, part 2: the same programs with each image's
 /// methods in three units whose groups the publisher thread binds one at a
@@ -1247,6 +1285,37 @@ func randomProgramsAgreeWithTheirModelReplacingMethods(_ config: RandomConfig) t
     let r = randomReplaced.take(config)
     print("random programs \(config) replacing: published=\(t.published) whileRunning=\(t.whileRunning) cross=\(t.cross) replaceRounds=\(r[0]) atRunTime=\(r[1]) unboundDeath=\(r[2]) retired=\(r[3]) reused=\(r[4]) retiredWhileInNative=\(r[5]) dead=\(r[6])")
     #expect(t.published > 0 && r[0] > 0 && r[1] > 0, "the replacing step never ran")
+}
+
+/// Inlined sends, part 1a (docs/modules/inlined-sends.md): the replacing
+/// test with dependencies declared through the seam: the program's tasks
+/// and its root name the four helpers, so each replacing round's
+/// collection kills helpers that tasks' groups name, the stop unbinds those
+/// groups while workers run them and the workers leave at their next poll;
+/// every answer is still the model's and the verifier at every stop saw
+/// nothing. Ten seeds a configuration (`KAJO_NATIVE_SEEDS` overrides).
+/// Not `perturbed`: its programs end before the publications in most seeds
+/// (26 of 50 published, no replacing round in ten seeds, the first run).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll])
+func randomProgramsAgreeWithTheirModelWithDependencies(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomDepsLate.take(config)
+    _ = randomDepsReplaced.take(config)
+    _ = randomDepsCounts.take(config)
+    try NativeTest.$lateBinding.withValue(true) {
+        try NativeTest.$replacing.withValue(true) {
+            try NativeTest.$dependencies.withValue(true) {
+                try nativeRandomPrograms(config, counters: randomDepsNative, scavenges: randomScavengesDeps, label: "dependencies",
+                                         seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10)
+            }
+        }
+    }
+    let t = randomDepsLate.take(config)
+    let r = randomDepsReplaced.take(config)
+    let d = randomDepsCounts.take(config)
+    print("random programs \(config) dependencies: published=\(t.published) replaceRounds=\(r[0]) unboundDeath=\(r[2]) depGroups=\(d[0]) depUnboundDeath=\(d[1]) depUnboundForward=\(d[2]) depDropped=\(d[3]) pollsLeftAfterStop=\(d[4])")
+    #expect(t.published > 0 && r[0] > 0, "the replacing step never ran")
+    #expect(d[0] > 0, "no group was published with dependencies")
 }
 
 /// The native tier, compiling in the process, part 2c

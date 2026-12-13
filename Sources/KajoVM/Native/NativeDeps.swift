@@ -63,7 +63,7 @@ func publicationDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     for (i, s) in decl.slots.enumerated() where unsafe b.pointee.queue.pointee.list.oops[s] != decl.oops[i] { same = false }
     for s in decl.slots { unsafe b.pointee.queue.pointee.list.release(s) }
     unsafe b.pointee.requestLock.unlock()
-    if unsafe !same && !vm.pointee.config.nativeTestSwitches.publishIgnoresDeps { return .stale }
+    if unsafe !same && !vm.pointee.config.nativeDepSwitches.publishIgnoresDeps { return .stale }
     let om = unsafe vm.pointee.om
     var hashes: [(UInt64, UInt64)] = []
     for d in decl.oops {
@@ -89,7 +89,7 @@ func recordNativeDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
 func nativeDepDeaths(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, dead: (UInt64) -> Bool) -> Int {
     let list = unsafe b.pointee.bound
     guard unsafe !list.pointee.deps.isEmpty else { return 0 }
-    let keep = unsafe vm.pointee.config.nativeTestSwitches.depDeathKeepsGroup
+    let keep = unsafe vm.pointee.config.nativeDepSwitches.depDeathKeepsGroup
     var hit: [UInt64] = []
     for (m, d) in unsafe list.pointee.deps {
         let gone = d.oops.filter(dead)
@@ -113,7 +113,7 @@ func nativeDepForward(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
     guard unsafe !list.pointee.deps.isEmpty else { return 0 }
     let hit = unsafe list.pointee.dependents(of: f)
     if hit.isEmpty { return 0 }
-    let keep = unsafe vm.pointee.config.nativeTestSwitches.depForwardKeepsGroup
+    let keep = unsafe vm.pointee.config.nativeDepSwitches.depForwardKeepsGroup
     unsafe list.pointee.depsGone.append(f)
     for m in hit {
         unsafe vm.count(.nativeDepUnboundForward)
@@ -167,7 +167,7 @@ func nativePollMustLeave(_ s: StatePointer, _ hdr: NP) -> Bool {
     let bound = unsafe nativeGroup(table, hdr.pointee) != nil
     if unsafe bound && u == w.pointee.nativePoll.unbindsSeen { return false }
     unsafe w.pointee.nativePoll.unbindsSeen = u
-    if unsafe vm.pointee.config.nativeTestSwitches.pollIgnoresUnbinding {
+    if unsafe vm.pointee.config.nativeDepSwitches.pollIgnoresUnbinding {
         unsafe w.pointee.nativePoll.ignored &+= 1
         return false
     }

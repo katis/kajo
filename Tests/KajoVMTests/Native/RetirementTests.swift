@@ -720,7 +720,7 @@ func nativeLoopRetirement(noLeave: Bool, quiet: Double) throws -> NativeLoopResu
         // Inlined sends, part 1a: a native poll after a stop that unbound a
         // group leaves for the driver too; the broken variant ("no leave at
         // a native poll") turns that leave off as well.
-        c.nativeTestSwitches.pollIgnoresUnbinding = noLeave
+        c.nativeDepSwitches.pollIgnoresUnbinding = noLeave
     }
     let order = ReleaseOrder(vm: rt.vm)
     var hook = unsafe NativePublishHook()

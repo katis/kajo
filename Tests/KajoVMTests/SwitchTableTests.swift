@@ -30,6 +30,8 @@ let switchStructs: [(file: String, name: String)] = [
     // The native tier, compiling in the process, part 2b: its own struct
     // behind NativeTierConfig.
     ("Workers/VMConfig.swift", "NativeCompileTestSwitches"),
+    // Inlined sends, part 1a: its own struct behind NativeTierConfig.
+    ("Workers/VMConfig.swift", "NativeDepTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -85,10 +87,10 @@ let switchTable: [String: SwitchRow] = [
     "NativeCompileTestSwitches.jitNoFlushAfterPublication": .test("HotTests.swift", "withoutTheFlushABoundMethodInTheCacheIsNeverEntered"),
     "NativeCompileTestSwitches.jitEntryIgnoresStepping": .test("HotTests.swift", "theBrokenEntryWhileSteppingIsCounted"),
     "NativeCompileTestSwitches.jitEntryInsideNative": .test("HotTests.swift", "theBrokenEntryInsideNativeCodeIsCounted"),
-    "NativeTierTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
-    "NativeTierTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
-    "NativeTierTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),
-    "NativeTierTestSwitches.pollIgnoresUnbinding": .test("DependencyTests.swift", "withThePollGoingOnTheWorkerStaysInUnboundCode"),
+    "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
+    "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
+    "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),
+    "NativeDepTestSwitches.pollIgnoresUnbinding": .test("DependencyTests.swift", "withThePollGoingOnTheWorkerStaysInUnboundCode"),
     "NativeTierTestSwitches.primitiveHelperNoSave": .byHand("docs/modules/iphone-walk.md",
         "KAJO_PRIMITIVE_HELPER_NO_SAVE=1 theBrokenVariantWithNoSaveByHand: a primitive that collects finds the frame's saved registers stale"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),

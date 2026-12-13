@@ -112,6 +112,11 @@ struct VMConfig: Sendable {
         get { nativeTier?.compileSwitches ?? NativeCompileTestSwitches() }
         set { nativeTier = NativeTierConfig(nativeTier, compileSwitches: newValue) }
     }
+    /// Inlined sends, part 1a: the dependencies' test switches.
+    var nativeDepSwitches: NativeDepTestSwitches {
+        get { nativeTier?.depSwitches ?? NativeDepTestSwitches() }
+        set { nativeTier = NativeTierConfig(nativeTier, depSwitches: newValue) }
+    }
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -384,13 +389,18 @@ struct NativeTierTestSwitches: Sendable {
     /// arm Hn of part 1: a primitive that stops or fails finds the frame's
     /// saved registers stale (by hand: part 1's kernel tests failed).
     var primitiveHelperNoSave = false
-    /// Inlined sends, part 1a (docs/modules/inlined-sends.md; the model's
-    /// rules off): the stop that finds a dependency dead keeps the groups
-    /// that name it (counted; the verifier's dependency check),
-    /// `depDeathUnbinds`; the same for a forward, `depForwardUnbinds`; a
-    /// publication takes the dependencies compiled in whatever their slots
-    /// say, `publishChecksDeps`; a native poll after a stop goes on in
-    /// code whose group a stop unbound (counted), `pollRechecksAfterStop`.
+}
+
+/// Inlined sends, part 1a (docs/modules/inlined-sends.md; the model's rules
+/// off), a struct of their own behind `NativeTierConfig` (four more fields
+/// in `NativeTierTestSwitches` changed 43 functions of the hot path's
+/// objects, as part 2b's five did): the stop that finds a dependency dead
+/// keeps the groups that name it (counted; the verifier's dependency
+/// check), `depDeathUnbinds`; the same for a forward, `depForwardUnbinds`;
+/// a publication takes the dependencies compiled in whatever their slots
+/// say, `publishChecksDeps`; a native poll after a stop goes on in code
+/// whose group a stop unbound (counted), `pollRechecksAfterStop`.
+struct NativeDepTestSwitches: Sendable {
     var depDeathKeepsGroup = false
     var depForwardKeepsGroup = false
     var publishIgnoresDeps = false
@@ -516,11 +526,14 @@ final class NativeTierConfig: Sendable {
     let codeOwner: NativeCodeOwner?
     /// Part 2c: the compile thread's configuration (nil: none).
     let jit: NativeJitConfig?
+    /// Inlined sends, part 1a: the dependencies' test switches.
+    let depSwitches: NativeDepTestSwitches
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
          testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil,
-         compileSwitches: NativeCompileTestSwitches? = nil, jit: NativeJitConfig?? = nil) {
+         compileSwitches: NativeCompileTestSwitches? = nil, jit: NativeJitConfig?? = nil,
+         depSwitches: NativeDepTestSwitches? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -531,5 +544,6 @@ final class NativeTierConfig: Sendable {
         self.compileSwitches = compileSwitches ?? o?.compileSwitches ?? NativeCompileTestSwitches()
         self.codeOwner = codeOwner ?? o?.codeOwner
         self.jit = jit ?? o?.jit
+        self.depSwitches = depSwitches ?? o?.depSwitches ?? NativeDepTestSwitches()
     }
 }

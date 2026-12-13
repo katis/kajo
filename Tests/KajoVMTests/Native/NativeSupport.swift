@@ -49,6 +49,11 @@ enum NativeTest {
     /// the method-replacing step (`randomProgramsAgreeWithTheirModelReplacingMethods`).
     @TaskLocal static var replacing = false
 
+    /// Inlined sends, part 1a: with `replacing`, every program method but
+    /// the helpers declares the helpers as dependencies (the seam), so the
+    /// replacing step's deaths unbind the tasks' groups while they run.
+    @TaskLocal static var dependencies = false
+
     /// The native tier, compiling in the process, part 2c: the random
     /// programs' runtimes compile with the compile thread
     /// (`randomProgramsAgreeWithTheirModelUnderTheCompileThread`).
