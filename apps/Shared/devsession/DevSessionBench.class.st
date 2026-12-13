@@ -490,6 +490,20 @@ DevSessionBench class >> startPointers: aSocketPath [
 { #category : #typing }
 DevSessionBench class >> startTyping: aSocketPath [
 	"Open a method in a browser, put the insertion point at its end and ask the shell to type into it."
+	^ self startTyping: aSocketPath afterDiagnostics: false
+]
+
+{ #category : #typing }
+DevSessionBench class >> diagnosticsAnswered [
+	"Whether the browser's diagnostics request for the class it shows has its reply (typing on an idle Mac, docs/modules/typing-idle.md: the reply comes after the type checker's first check of the image). Read through the model's instance variable: the tools have no accessor for it."
+	| i |
+	i := BrowserModel allInstVarNames indexOf: #diagnosticsClass.
+	^ i > 0 and: [(browser instVarAt: i) = browser className]
+]
+
+{ #category : #typing }
+DevSessionBench class >> startTyping: aSocketPath afterDiagnostics: aBoolean [
+	"startTyping:, and with aBoolean true the typing starts only once the diagnostics request the class's selection sent has its reply (the type checker's first check done; 'devsession: checked <microseconds>' on the transcript first), waiting 150 s at most."
 	steps := OrderedCollection new.
 	failure := nil.
 	DevTools openLocal: aSocketPath.
@@ -499,13 +513,23 @@ DevSessionBench class >> startTyping: aSocketPath [
 		browser selectClass: 'DevSessionBench'.
 		self when: [browser className = 'DevSessionBench' and: [browser selectors includes: 'twice:']] then: [
 			browser selectSelector: 'twice:'.
-			self when: [browser sourceKind == #method] then: [ | v n |
-				v := browser view sourceView.
-				n := v text byteSize.
-				v call: 'focus' with: #().
-				v selectFrom: n + 1 to: n.
-				Transcript show: 'devsession: type ' , v handle printString; cr; flush]]].
+			self when: [browser sourceKind == #method] then: [
+				aBoolean
+					ifTrue: [self when: [self diagnosticsAnswered] then: [
+						Transcript show: 'devsession: checked ' , Smalltalk microsecondClock printString; cr; flush.
+						self typeInto: browser view sourceView] until: Smalltalk microsecondClock + 150000000]
+					ifFalse: [self typeInto: browser view sourceView]]]].
 	^ true
+]
+
+{ #category : #typing }
+DevSessionBench class >> typeInto: aTextView [
+	"Put the insertion point at the end of aTextView and ask the shell to type into it."
+	| n |
+	n := aTextView text byteSize.
+	aTextView call: 'focus' with: #().
+	aTextView selectFrom: n + 1 to: n.
+	Transcript show: 'devsession: type ' , aTextView handle printString; cr; flush
 ]
 
 { #category : #running }

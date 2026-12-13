@@ -58,6 +58,8 @@ let shellVMChecked: Set<String> = [
     "waitUntilTerminated", "terminate", "release", "liveProcessCount", "resumedProcessCount", "isReleaseImage",
     "nativeBindReport", "nativeGenerated", "snapshot", "counters", "collectorReport", "mainThreadCounters",
     "pauses", "threads", "hopLatencies", "onDelayQueue",
+    // Typing on an idle Mac, part 1 (docs/modules/typing-idle.md).
+    "mainWorkerSample",
     // Where an image may be saved (docs/modules/image-save-path.md).
     "takeSavedImages", "saveDirectory",
 ]

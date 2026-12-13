@@ -268,6 +268,49 @@ public struct ShellJitWindow: Sendable {
     public var compileCpuNs: UInt64 = 0
 }
 
+/// Typing on an idle Mac, part 1 (docs/modules/typing-idle.md): the main
+/// worker's own counters as they stand, read with no stop on the main
+/// thread (`ShellVM.mainWorkerSample`), cumulative since the VM started. A
+/// host takes one before a key and one when the key's colouring reaches
+/// it, and subtracts. The `jit*` and `native*` fields are 0 without a
+/// compile thread (`jit` false); `published`, `groupsPublished`,
+/// `safepointContended` and `schedContended` are the VM's atomic words,
+/// whoever bumped them; `compileCpuNs` and `compileRunning` are the
+/// kernel's for the compile thread (0 and false without one).
+public struct ShellMainSample: Sendable, Equatable {
+    public var jit = false
+    /// The interpreter's: sends, lookups that missed (with the entry on,
+    /// those that missed native code's cache too: a miss of the
+    /// interpreter's cache that native code's cache answered is counted
+    /// nowhere), cache flushes (a stop's or a publication's).
+    public var sends: UInt64 = 0, cacheMisses: UInt64 = 0, cacheFlushes: UInt64 = 0
+    /// Part 3a's, worker 0's own: flushes after a publication, sends whose
+    /// miss found a bound method, entries at a send and at a block, a bound
+    /// block left interpreted, each reason of a decline, ticks and calls
+    /// counted.
+    public var flushes: UInt64 = 0, entryMisses: UInt64 = 0, entered: UInt64 = 0, blockEntered: UInt64 = 0
+    public var blockInterpreted: UInt64 = 0
+    public var declinedInNative: UInt64 = 0, declinedStepping: UInt64 = 0, declinedInterrupt: UInt64 = 0
+    public var declinedHost: UInt64 = 0, declinedNoResume: UInt64 = 0, declinedOther: UInt64 = 0
+    public var ticks: UInt64 = 0, calls: UInt64 = 0
+    /// The native engine's, worker 0's own: the driver's entries, leaves to
+    /// the interpreter (an unbound frame), polls and returns handed to
+    /// native code, native sends, slow-path calls.
+    public var nativeEntries: UInt64 = 0, toInterpreterUnbound: UInt64 = 0, toNativeAtPoll: UInt64 = 0
+    public var toNativeAtReturn: UInt64 = 0, nativeSends: UInt64 = 0, slowCalls: UInt64 = 0
+    /// The publication word (`NativeUnitsShared.published`) and the groups
+    /// published (the VM's counter), both atomic.
+    public var published: UInt64 = 0, groupsPublished: UInt64 = 0
+    /// The safepoint mutex's and the scheduler lock's contended takes, by
+    /// any thread (the VM's counters).
+    public var safepointContended: UInt64 = 0, schedContended: UInt64 = 0
+    /// The compile thread's CPU and whether the kernel had it running.
+    public var compileCpuNs: UInt64 = 0
+    public var compileRunning = false
+
+    public init() {}
+}
+
 /// A stop of the world (a collection's pause): its kind, when it was
 /// requested (uptime ns) and how long it took.
 public struct ShellPause: Sendable {
@@ -680,6 +723,60 @@ public final class ShellVM: @unchecked Sendable {
             w.compileCpuNs = s.cpuNs
         }
         return w
+    }
+
+    /// Typing on an idle Mac, part 1 (docs/modules/typing-idle.md): the
+    /// main worker's own counters with no stop, for a host that reads them
+    /// around one key. Called only on the thread that runs the main
+    /// worker's turns (`runTurn`: the shell's main thread; a test's own
+    /// thread), between its turns or inside one (a view call): that thread
+    /// is worker 0's only thread (main-affine Processes run nowhere else,
+    /// and `runMain` is its only driver), and worker 0's counters
+    /// (`interp.counters`, `native.counters`, `jit.counters`) are written
+    /// only by the code worker 0 runs on that thread, so this read follows
+    /// every write to them in program order. Nothing of another worker's
+    /// is read; the VM-wide words read here are atomic (relaxed loads); the
+    /// compile thread's CPU is the kernel's, by its port, as `jitWindow`
+    /// reads it. The compile thread's own counters (`jitLowered`, batches)
+    /// are plain words of that thread and are not read.
+    public func mainWorkerSample() -> ShellMainSample {
+        checkOpen("mainWorkerSample")
+        var m = ShellMainSample()
+        let s = unsafe vm.state
+        let w = unsafe s.worker(0)
+        let ic = unsafe w.pointee.interp.counters
+        m.sends = ic.sends
+        m.cacheMisses = ic.cacheMisses
+        m.cacheFlushes = ic.cacheFlushes
+        let nc = unsafe w.pointee.native.counters
+        m.nativeEntries = nc.entries
+        m.toInterpreterUnbound = nc.toInterpreterUnbound
+        m.toNativeAtPoll = nc.toNativeAtPoll
+        m.toNativeAtReturn = nc.toNativeAtReturn
+        m.nativeSends = nc.nativeSends
+        m.slowCalls = nc.slowCalls
+        if let j = unsafe w.pointee.jit {
+            let c = unsafe j.pointee.counters
+            m.jit = true
+            m.flushes = c.flushes; m.entryMisses = c.entryMisses; m.entered = c.entered; m.blockEntered = c.blockEntered
+            m.blockInterpreted = c.blockInterpreted
+            m.declinedInNative = c.declinedInNative; m.declinedStepping = c.declinedStepping
+            m.declinedInterrupt = c.declinedInterrupt; m.declinedHost = c.declinedHost
+            m.declinedNoResume = c.declinedNoResume; m.declinedOther = c.declinedOther
+            m.ticks = c.ticks; m.calls = c.calls
+        }
+        m.groupsPublished = unsafe s.pointee.counters[Counter.nativeGroupsPublished.rawValue].load(ordering: .relaxed)
+        m.safepointContended = unsafe s.pointee.counters[Counter.safepointContended.rawValue].load(ordering: .relaxed)
+        m.schedContended = unsafe s.pointee.counters[Counter.schedContended.rawValue].load(ordering: .relaxed)
+        if let b = unsafe s.pointee.native {
+            m.published = unsafe b.pointee.shared.pointee.published.load(ordering: .relaxed)
+            if let ps = unsafe b.pointee.publisher, let t = unsafe ps.pointee.thread,
+               let ts = unsafe ThreadTelemetry.sample(port: t.port) {
+                m.compileCpuNs = ts.cpuNs
+                m.compileRunning = ts.runState == 1
+            }
+        }
+        return m
     }
 
     /// The development answers (docs/modules/development-answers.md): an

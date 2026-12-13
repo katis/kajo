@@ -227,6 +227,10 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
     var colourLatencies: [Double] = []
     var typingStart = 0.0
     var typingEnd = 0.0
+    /// Typing on an idle Mac, part 1 (docs/modules/typing-idle.md): each
+    /// key's record and the window's gap lines (KeyRecorder), written after
+    /// the window to a file beside the row; `keyrecords=0` turns it off.
+    var keyRecorder: KeyRecorder?
 
     let pairing: PairingPresenter?
 
@@ -277,11 +281,13 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
         if let h = runtime.clientHost {
             for l in setHostProjects(h, target: target ?? "local", directory: options["project"], memory: nil) { Output.shared.emit(l) }
         }
-        runtime.onTurn = { [unowned self] t, _ in
+        runtime.onTurn = { [unowned self] t, kind in
             self.turns += 1
             if !self.finished && self.startTs > 0 {
+                let end = ShellVM.now()
                 self.turnNsTotal &+= t.ns
-                self.turnEnds.append((ShellVM.now(), t.ns))
+                self.turnEnds.append((end, t.ns))
+                self.keyRecorder?.turn(t, kind, end: end)
             }
             if t.preempted { self.preempted += 1 }
             if t.ns > self.maxTurnNs { self.maxTurnNs = t.ns; self.maxTurn = t }
@@ -302,6 +308,10 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             runtime.vm.release(l)
         }
         runtime.ticking = true
+        if typing > 0 && options.string("keyrecords", "1") != "0" {
+            let vm = runtime.vm, tid = Telemetry.threadID()
+            keyRecorder = KeyRecorder(keys: typing, sample: { vm.mainWorkerSample() }, thread: { ThreadCounts.of(tid) })
+        }
         jit0 = runtime.vm.jitWindow()
         usage0 = ProcessUsage.now()
         startTs = Double(ShellVM.now()) / 1e9
@@ -309,9 +319,9 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             if !self.finished && ts >= self.startTs { self.frameTimes.append(ts) }
             self.runtime.tick(timestamp: ts)
         }
-        var selector = typing > 0 ? "startTyping:" : "start:package:"
+        var selector = "start:package:"
         var args: [ShellValue] = [.string(server?.path ?? "")]
-        if typing == 0 { args.append(.string(classes > 0 ? "Generated" : "Tools")) }
+        if typing == 0 { args.append(.string(classes > 0 ? "Generated" : "Tools")) } else { (selector, args) = DevSessionMode.typingCall(options, socket: server?.path ?? "") }
         // The discoverability follow-up: `session=instances` on the local
         // target, the bar's instance checks and a Workspace evaluating
         // `String allInstances: 100000` ten times, each a step whose frames
@@ -375,17 +385,22 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
 
     func noteView(_ c: ViewCall) {
         viewCalls += 1
+        if let r = keyRecorder, !finished, startTs > 0 {
+            r.view(c.op == "call" ? (c.arguments.first?.string ?? "call") : c.op, at: ShellVM.now())
+        }
         guard c.handle == typeHandle, typeHandle != 0, c.op == "call", c.arguments.first == .string("setStyles") else { return }
         let now = ShellVM.now()
         for i in pending.indices where !pending[i].coloured {
             pending[i].coloured = true
             colourLatencies.append(Double(now &- pending[i].t0) / 1e6)
         }
+        keyRecorder?.coloured(now)
     }
 
     func drawn(_ h: Int) {
         guard h == typeHandle, !pending.isEmpty else { return }
         let now = ShellVM.now()
+        keyRecorder?.drawn(now)
         // Every key whose change the image coloured is on the screen with
         // this draw; one not coloured yet waits for a later one.
         var left: [(t0: UInt64, coloured: Bool)] = []
@@ -410,14 +425,28 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self.end(nil, nil) } }
                     return
                 }
+                // Part 1's record reads its counters before the key's t0.
+                self.keyRecorder?.keyStart()
                 let t0 = ShellVM.now()
                 self.pending.append((t0, false))
-                if !self.platform.typeKey(self.typeHandle, String(keys[self.typed % keys.count])) { self.pending.removeLast() }
+                let ok = self.platform.typeKey(self.typeHandle, String(keys[self.typed % keys.count]))
+                if !ok { self.pending.removeLast() }
+                self.keyRecorder?.keyReturned(typed: ok)
                 self.typed += 1
             }
         }
         t.resume()
         typeTimer = t
+    }
+
+    /// The bench's typing call. Typing on an idle Mac, part 1 (docs/modules/
+    /// typing-idle.md): `typewait=diagnostics` types only once the diagnostics
+    /// request the class's selection sent has its reply (the type checker's
+    /// first check of the image done; the bench writes `devsession: checked`
+    /// first); without it the typing starts as before.
+    nonisolated static func typingCall(_ options: LaunchOptions, socket: String) -> (selector: String, arguments: [ShellValue]) {
+        if options["typewait"] == "diagnostics" { return ("startTyping:afterDiagnostics:", [.string(socket), .bool(true)]) }
+        return ("startTyping:", [.string(socket)])
     }
 
     /// The typing timer's interval: `1e9 / rate` ns (50 ms at the default
@@ -513,7 +542,19 @@ nonisolated func devTranscriptSink() -> @Sendable ([UInt8]) -> Void {
             line += " session=" + json.replacingOccurrences(of: " ", with: "_")
         }
         runtime.stopProtocol()
-        Output.shared.emit(resultLine("devsession", options, line))
+        // Part 1: the records' file beside the row, and its fields after
+        // every field the row had (the row's existing fields do not move).
+        var after = ""
+        if let r = keyRecorder {
+            let name = "keys-\(options.string("tag", "-"))-\(options.int("run", 1)).txt"
+            let dir = (Output.shared.filePath as NSString).deletingLastPathComponent
+            let header = "tag=\(options.string("tag", "-")) run=\(options.int("run", 1)) start_s=\(startTs) end_s=\(endTs) typing_start_s=\(typingStart) typing_end_s=\(typingEnd) nominal_hz=\(f2(nominal)) type_interval_us=\(typingIntervalNs / 1000) engine=\(runtime.engine)"
+            let lines = r.lines(frames: frameTimes.filter { $0 <= endTs }, startS: startTs, endS: endTs, nominalHz: nominal, header: header)
+            let path = (dir as NSString).appendingPathComponent(name)
+            let ok = FileManager.default.createFile(atPath: path, contents: Data((lines.joined(separator: "\n") + "\n").utf8))
+            after = " keys_file=\(ok ? name : "FAILED") keys_n=\(r.keys.count) keys_gaps=\(lines.filter { $0.hasPrefix("gap ") }.count)"
+        }
+        Output.shared.emit(resultLine("devsession", options, line) + after)
         finish(failure == nil ? 0 : 2)
     }
 }
