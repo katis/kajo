@@ -39,9 +39,9 @@
 #     listening socket)
 #
 # Part B (docs/modules/mac-apps-jit-part-b.md): on the Mac every Debug
-# launch is given KAJO_ROUNDTRIP_JIT (default kajo-jit=hot; empty for the
-# app's own default, kajo-jit=off for the interpreter) and must say that
-# engine on its line at start (mode=app run=engine) with no fallback; every
+# launch is given KAJO_ROUNDTRIP_JIT (default empty: the app's own default,
+# the hot JIT; kajo-jit=off for the interpreter) and must say that engine
+# on its line at start (mode=app run=engine) with no fallback; every
 # Release launch must say engine=module (the project's native module; the
 # app carries no compiler).
 #
@@ -93,11 +93,11 @@ case $host in
     }
     app() { print $DDM/Build/Products/$1/Sample.app }
     # launch <config> <tag> args...: one launch, its result lines to $res
-    jitarg=(${=KAJO_ROUNDTRIP_JIT-kajo-jit=hot})
+    jitarg=(${=KAJO_ROUNDTRIP_JIT:-})
     case ${jitarg[1]:-} in
       kajo-jit=off) want_debug=interpreter ;;
       kajo-jit=*) want_debug=jit-${jitarg[1]#kajo-jit=} ;;
-      *) want_debug=${KAJO_ROUNDTRIP_DEFAULT_ENGINE:-} ;;
+      *) want_debug=jit-hot ;;
     esac
     launch() {
       local c=$1 tag=$2; shift 2

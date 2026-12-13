@@ -31,8 +31,9 @@
 # apps under the hot JIT, part B (docs/modules/mac-apps-jit-part-b.md), the
 # Mac Debug product is one executable (no debug dylib) that holds the
 # compiler (KajoAOT and KajoAppJit symbols and the lowering's eight
-# entries) and is launched under kajo-jit=hot: a loop evaluated over the
-# protocol is lowered and entered, with no fallback; every Release row and
+# entries) and is launched with no kajo-jit=: a loop evaluated over the
+# protocol is lowered and entered, with no fallback (the app's default since
+# part B's rule read YES); every Release row and
 # the iOS Debug rows (a device and a generic simulator, built again) hold
 # none of it.
 #
@@ -163,7 +164,8 @@ compiled=$(grep -cE -- "-module-name (KajoVM|KajoApp|KajoAppDevelopment|KajoDev|
 vmsyms=$(nm $mac/MacOS/Sample 2>/dev/null | grep -c "6KajoVM")
 print "macos-debug: kajo_modules_compiled=$compiled prebuilt_vm_symbols=$vmsyms"
 [[ $compiled == 0 && $vmsyms -gt 1000 ]] || { print "macos-debug: FAILED the Debug VM is not the prebuilt one"; fail=1; }
-# Part B: the Debug app under kajo-jit=hot compiles. It is launched with a
+# Part B: the Debug app under its default (the hot JIT, step 4's rule)
+# compiles. It is launched with no kajo-jit= and with a
 # frames window (it quits at the window's end and its line carries the
 # compile thread's counters); a loop is evaluated over the protocol on
 # loopback (the token from the Sample's own Application Support file into a
@@ -186,12 +188,12 @@ jitlaunch() {  # <out> <args...>
   while (( i < 400 )) && ! grep -q '^mode=app run=frames' $o 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
   pkill -f "^$mac/MacOS/Sample" 2>/dev/null
 }
-jitlaunch $out/launch-debug-hot.txt kajo-jit=hot kajo-frames=12
+jitlaunch $out/launch-debug-hot.txt kajo-frames=12
 fl=$(grep -m1 '^mode=app run=frames' $out/launch-debug-hot.txt)
 lowered=$(print -r -- $fl | grep -oE ' jit_lowered=[0-9]+' | cut -d= -f2); entered=$(print -r -- $fl | grep -oE ' jit_entered=[0-9]+' | cut -d= -f2)
-print "macos-debug: launch kajo-jit=hot $(grep -m1 '^mode=app run=engine' $out/launch-debug-hot.txt) eval=$(grep -c '1688895' $out/launch-debug-hot.txt.eval 2>/dev/null) jit_lowered=${lowered:--} jit_entered=${entered:--}"
+print "macos-debug: launch (the default) $(grep -m1 '^mode=app run=engine' $out/launch-debug-hot.txt) eval=$(grep -c '1688895' $out/launch-debug-hot.txt.eval 2>/dev/null) jit_lowered=${lowered:--} jit_entered=${entered:--}"
 [[ $fl == *" engine=jit-hot "* && $(grep -c 'fallback=' $out/launch-debug-hot.txt) == 0 && ${lowered:-0} -gt 0 && ${entered:-0} -gt 0 ]] \
-  || { print "macos-debug: FAILED the Debug app under kajo-jit=hot did not compile what it ran"; fail=1; }
+  || { print "macos-debug: FAILED the Debug app under its default (the hot JIT) did not compile what it ran"; fail=1; }
 # Incremental: nothing changed, then one source touched (the image is built
 # again, nothing else).
 build Sample-macOS Debug macos-debug-again

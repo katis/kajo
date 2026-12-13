@@ -127,6 +127,30 @@ import KajoAppJit
         #expect(line.hasPrefix("engine: kajo-jit=hot was asked for, and ") && line.hasSuffix("(kajo-jit=off names the interpreter)"), "\(line)")
     }
 
+    /// Step 4's rule read YES (docs/modules/mac-apps-jit-part-b.md): a
+    /// generated app that carries the compiler (a Debug build on the Mac)
+    /// runs the hot JIT with no `kajo-jit=` named, nothing fallen back, and
+    /// `kajo-jit=off` names the interpreter. An app with no compiler runs as
+    /// it did.
+    @Test func theDefaultIsTheHotJitWhereTheAppCarriesTheCompiler() throws {
+        #expect(KajoApplication.hotByDefault)
+        let app = runner(sampleDevelopmentImage, [])
+        #expect(app.start(imagePath: sampleDevelopmentImage))
+        defer { closeApp(app) }
+        let rt = try #require(app.runtime)
+        print("app-jit default engine=\(rt.engine) result=\(rt.engineResult)")
+        #expect(rt.engine == "jit-hot")
+        #expect(rt.engineResult == AppEngineResult())
+        let off = runner(sampleDevelopmentImage, ["kajo-jit=off"])
+        #expect(off.start(imagePath: sampleDevelopmentImage))
+        defer { closeApp(off) }
+        #expect(off.runtime?.engine == "interpreter")
+        let none = runner(sampleReleaseImage, [], compiler: false)
+        #expect(none.start(imagePath: sampleReleaseImage))
+        defer { closeApp(none) }
+        #expect(none.runtime?.engine == "interpreter" && none.runtime?.engineResult == AppEngineResult() && none.engineRefusal == nil)
+    }
+
     /// `kajo-jit=` as the brief reads it: the last one counts; `off` is the
     /// interpreter; no compiler refuses any mode but `off`; beside a bound
     /// module it is refused; with none, the hot JIT only where the default

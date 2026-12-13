@@ -105,11 +105,11 @@ struct Templates {
         guard spec.has(.macOS) else { return "" }
         return """
 
-        - The Mac's Debug build also links Kajo's compiler, and the launch
-          argument `kajo-jit=hot|all|product|off` chooses what runs the app's
-          methods: the hot JIT (compiled into memory while the app runs) or
-          the interpreter. Every Release build and the iOS builds carry no
-          compiler.
+        - The Mac's Debug build also links Kajo's compiler and runs the app's
+          methods under the hot JIT (compiled into memory while the app
+          runs); the launch argument `kajo-jit=off` runs them interpreted
+          (`kajo-jit=hot|all|product|off`). Every Release build and the iOS
+          builds carry no compiler.
         """
     }
 

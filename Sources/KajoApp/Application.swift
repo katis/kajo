@@ -346,9 +346,15 @@ public enum KajoApplication {
     @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?, AppJit?)?
     /// Part B: whether a generated app that carries the compiler (a Debug
     /// build on the Mac) runs the hot JIT when no `kajo-jit=` is given,
-    /// decided by the rule of docs/modules/mac-apps-jit-part-b.md, step 4.
-    /// An app with no compiler runs as it always did either way.
+    /// decided by the rule of docs/modules/mac-apps-jit-part-b.md, step 4,
+    /// which read YES: on the Mac the hot JIT, `kajo-jit=off` the
+    /// interpreter. An app with no compiler (every Release build, iOS)
+    /// runs as it always did either way.
+    #if os(macOS)
+    public static let hotByDefault = true
+    #else
     public static let hotByDefault = false
+    #endif
     /// A release build's frames window (`kajo-frames=`), while it runs.
     @MainActor static var frames: FrameWindow?
 
