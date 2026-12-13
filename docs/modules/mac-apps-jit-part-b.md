@@ -715,3 +715,71 @@ often the gate will fail. The tier was not run again.
 The checks by hand ran on a9384a9; c56151c changes one test file, whose
 suites were run again by hand under the sanitizer (above) and in the
 second tier.
+
+## The main session's check
+
+2026-12-13, on b587d60 (the code of c56151c), under a rule written
+before the agent started (`~/kajo-scratch/part-b/verify/rule.txt`,
+12:28:29). Files in `~/kajo-scratch/part-b/verify/`.
+
+- **V1, the hand-back against the brief.** Every step, test and bar item
+  has a line. Not done, as the agent says: the compile thread's counters
+  at the end of row I, New App from a dmg's own checkout, a device.
+- **V2, the rule.** `rule.txt` hashes as `rule-hash.txt` says; its time
+  (10:57:56) and the agent's readings (12:59:46) are before the first
+  launch (13:00:30). No addendum.
+- **V3, the verdict, by a reader of the main session's own** (`rd.py`,
+  `read-mine.txt`) over the raw launch files: no launch failed or late
+  in any arm; C1 d 6.50 against a bound of 61.40 (twin 6.85), C2 d 8.30
+  against 20 (twin 0.20, twelve of twelve hot launches above every
+  interpreted one), C3 d 0.000 against 1.0 (twin 0.033; the agent's
+  0.034). YES on all three, as the agent read. What the reader also
+  printed: every hot launch of row F ends `jit_lowered=0`, so the rows
+  show the compiler at rest only.
+- **V4, the binaries, read by the main session** from its own checkout,
+  project and six builds of b587d60 (`v45.sh`, `v45/summary.txt`). The
+  Mac Debug executable (`Contents/MacOS/Sample`, 10 575 184 bytes; no
+  debug dylib beside it) holds 924 `KajoAOT` symbols, 22 `KajoAppJit`
+  and the lowering's eight exported entries. The Mac Release executable,
+  the iOS Debug stub and its `Sample.debug.dylib`, the iOS Release
+  executable and the same three files of the simulator builds hold 0 of
+  each, 0 symbols named `kajo_lower` and 0 strings of the lowering.
+- **V5, the launches, by the main session.** The Mac Debug app with no
+  `kajo-jit=`: `engine=jit-hot`. With `kajo-jit=off`:
+  `engine=interpreter`. With `kajo-jit=hot` and a loop evaluated over
+  the protocol on loopback: `engine=jit-hot`, the right answer, `jit_lowered=10
+  jit_entered=6859`, no fallback. With `KAJO_COMPILE_REFUSE=1`:
+  `engine=interpreter fallback=refused`, its line, exit status 0. The
+  Mac Release app with `kajo-jit=hot`: "kajo-jit=refused kajo-jit=hot:
+  this app carries no compiler (only a Debug build on the Mac does); it
+  runs its native module", `engine=module`, exit status 0.
+- **V6, the diff.** No file of a core directory. The generated Swift
+  hands the compiler in under `#if DEBUG && os(macOS)`; the template's
+  linker flags, `ENABLE_DEBUG_DYLIB: NO` and `KAJO_LOWERING` are in the
+  Mac target's Debug configuration only; an iOS-only project's Swift is
+  as it was. A compiler reaches an app only as the argument of
+  `KajoApplication.main`: no launch argument, request or image method
+  hands one in. A nit, not fixed: an unknown mode's fallback line says
+  "jit= takes hot, all, product or off" in a generated app too.
+- **V7, the tier**, from its files: on c56151c, `failed=1`, every gate
+  `leftover=0`, no THIN row and one PAST row (the failure), gate times
+  as the agent's table, 250 tests in the compiler shard. The failure is
+  read above ("The tier"); the main session adds that it is the second
+  no-reply to `session.open` in that suite (decision 102's the first).
+- **V8, sizes**, from a listing of the main session's checkout:
+  `Prebuilt/` 68 036 KiB (the agent's 68 040), of which `lib/` 27 420
+  KiB; the Debug app 18 728 KiB, the Release app 13 856. Tried once, on
+  a copy: `strip -S` takes `libkajo_lower.a` from 28 078 008 to
+  11 025 448 bytes with its eight entries still defined; whether an app
+  links and runs with it was not tried.
+- **V9.** The doc's hunks are one, after the brief's last line, and the
+  brief's text is unchanged. No process of Kajo alive, the tree clean,
+  no secret-named value and no copy of the Sample's token in a kept
+  file, nothing of Kajo newer than the run under the real `Application
+  Support` but the Sample's own token file.
+- **Not verified by the main session:** the twenty quits, the scratch
+  dmg, the round trips and the debug-dylib and hardened fallbacks (the
+  agent's files were read, the runs not repeated); the step 1 trial
+  over a path with a space; the fixture against the generator beyond
+  the tier's own test; the agent's test code line by line beyond
+  `AppJitTests`.
