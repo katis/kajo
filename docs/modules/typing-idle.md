@@ -401,3 +401,121 @@ no THIN and no PAST row. By hand after the final code commit
 tests passed, 0 reports, 12 loops alive at the end. `scripts/` is
 unchanged. Every measured block ran on bin/head1, bin/s0a and bin/start,
 built from 8eff251, 361bdee and 549e566; no code changed after them.
+
+## The main session's check
+
+Main session, 2026-12-13, under a rule written when the build agent was
+started (`~/kajo-scratch/typing-idle/verify/rule.txt`, its time in
+`rule-time.txt`: 05:47:46, before the agent's first launch). Nothing else
+of Kajo ran meanwhile.
+
+- **R1, the hand-back against the brief.** Step 0a and part 1 are built
+  as asked; no fix is built, as asked. Two sentences are corrected here:
+  "in all twelve interpreted launches the turn comes at key 117 or 118"
+  is eleven of twelve by the agent's own file (`read-check.txt`: one at
+  key 125), and by the main session's reader ten (one more at 129 by a
+  stricter test of "turned").
+- **R2, the tier.** `check-tier done swift failed=0 5101s` on 8eff251,
+  the final code commit (fabe3ae after it is this doc alone); eight
+  gates, each `leftover=0`; no THIN and no PAST row. The dry run names
+  the Swift tier and the diff names no file under a core directory,
+  `Sources/KajoAOT/` or `lower/` (`Sources/KajoVM/Shell/Shell.swift` is
+  the one VM file, the host surface).
+- **R3, the agent's rule.** Its file's time is 06:00:25 and the first
+  launch of the five arms 06:07:09. It was not changed. By it the
+  millisecond is "not reproduced". The cause above is the reading of an
+  addendum written at 06:22:58, after the numbers. The rule's control
+  (the two interpreted arms against each other) was the cause itself;
+  the main session's own rule, R5, had named the same pair as the
+  control and is wrong the same way. The spread used below is each arm's
+  first six launches against its last six.
+- **R4, a reader of the main session's own** (`verify/rd.py`, which reads
+  the key files and shares nothing with the agent's scripts;
+  `verify/read-mine.txt`). Colouring a key, median over an arm's 2400
+  keys: interpreted 0.925 ms, hot 2.172, entry off 1.942, hot after the
+  check 2.836, interpreted after the check 2.737, the agent's numbers.
+  First six against last six: 0.879 and 0.995, 2.206 and 2.139, 1.867
+  and 2.002, 2.836 and 2.837, 2.737 and 2.734, so the 1.25 ms between
+  the first two arms is ten times any arm's own drift. Split by flush in
+  the hot arm: 482 keys with a flush 0.603 ms, the rest 2.617; the
+  flushes fall while the compile thread works, which is while the keys
+  are on performance cores, so the split says nothing by itself and the
+  agent's reading inside one core kind is the one to take. Keys that
+  missed a frame before the next key, a launch: 35.9, 52.5, 48.2, 77.2,
+  75.0. By core kind (a key is E when more than half its CPU was on
+  efficiency cores): share of E keys 0.38, 0.57, 0.49, 0.95, 0.95;
+  colouring on P keys 0.520, 0.578, 0.582, 0.915, 0.941 ms and on E keys
+  3.085, 3.037, 3.021, 2.868, 2.771; a P key misses a frame 3 to 16
+  times in 100 and an E key 39 to 43.
+- **R5, the launches in order.** Sixty launches, 06:07:21 to 06:21:33,
+  the five arms rotated by one each round, every launch at "nominal",
+  `did-finish-launching` 107.9 to 131.5 ms (none late), 200 keys in each
+  file, no key with a failed read of the thread's counters.
+- **R6, six launches of the main session's own** (`verify/r6.sh`, the
+  kept shell of 8eff251, the agent's launch line, 07:53 to 07:54, three
+  interpreted and three hot, interleaved). Colouring: interpreted 0.893,
+  0.881 and 1.365 ms (the agent's launches 0.783 to 1.533), hot 2.268,
+  2.249 and 2.112 (1.801 to 2.422). The turn to efficiency cores at key
+  119, 117 and 117 interpreted and 78, 77 and 78 hot. P keys 0.504 and
+  0.585 ms, E keys 3.153 and 3.049.
+- **R7, the row's fields.** The start's 64 fields are the head's first 64
+  in the same order; three are added after them (`keys_file`, `keys_n`,
+  `keys_gaps`).
+- **R8.** The doc's one hunk is after the brief's last section and
+  removes no line. No process of the agent's was left, no container, and
+  the tree was clean. No kept file holds a token.
+- **Read, not run.** `ShellVM.mainWorkerSample` reads worker 0's counters
+  with no stop. Every writer of them was read (the interpreter's cache
+  flush at the worker's own poll, at its own park's return and in its own
+  primitives; the JIT's and the native engine's counters in the worker's
+  own code): each runs on the thread that runs worker 0, which is the
+  thread that calls the sample. The sanitizer gate ran its test.
+- **R9, not verified.** The four new tests were not read line by line
+  and no gate was run again. The step 0a rows and the records' cost rows
+  were read from the agent's range files only. The typing is a timer's,
+  every 51.3 ms: whether a person's key presses, which reach the app as
+  real events, leave the main thread on a performance core is not known,
+  and the main thread's QoS is not printed. That the turn to efficiency
+  cores follows the check's end is read from the arms (it comes 0.1 to
+  0.2 s after the time at which the waiting arms' check answers, and
+  typing after the check is on efficiency cores from the first key in 19
+  of 24 launches and by the eighth in the rest); no record names the
+  check's end in an arm that does not wait. Beside the agent's block
+  `mediaanalysisd` took about a fifth of a core, and beside the main
+  session's a mouse driver's updater and system services took about half
+  a core together.
+
+## The default's rule after part 1
+
+Written by the main session on 2026-12-13 at 07:56:33 EET (the time is
+kept in `~/kajo-scratch/typing-idle/record/amendment-time.txt`), after
+part 1's numbers and before any launch of the rule's run. Part 1's
+numbers hold the comparison clause (a) will read: colouring 2.84 against
+2.74 ms and `typing_missed` 77 against 75 with the check finished first,
+the interpreted launches spanning 2.67 to 2.80 ms and 73 to 79. The
+text of "The default's rule, written again" stands with these changes.
+
+- (a) Every typing row, idle and beside the storm, types after the type
+  checker's first check has answered, in both arms (`typewait=diagnostics`).
+  The typing clauses read these rows. A launch with no `devsession:
+  checked` line is a failed launch, counted and left out.
+- (b) The same rows without the wait run too, twelve launches an arm,
+  and are printed by core kind (P keys and E keys apart, each arm's share
+  of E keys, the key at which each launch turns). No clause reads them.
+- (c) A typing clause reads a key's colouring and its time to the draw:
+  the median and the 99th percentile over every key of an arm's
+  launches, with each launch's own values in launch order. Its bound is
+  the interpreted arm's own range of the per-launch value (largest minus
+  smallest), never less.
+- (d) `typing_missed` is printed and decides nothing. Frames missed
+  outside the typing window keep their clause.
+- (e) The run is on one shell with `jit=off` and `jit=hot` named. If the
+  rule reads yes, the default turns on in a commit after the run, and one
+  launch of each row with no `jit=` shows `engine=jit-hot` on its line.
+
+Why (a): without it the row compares two engines at different phases of
+the same work. The hot JIT ends the type checker's check two seconds
+sooner and its keys are then typed on an idle process, which the system
+runs on efficiency cores; that is a property of the system and of the
+row, and a rule that read it would turn the default off for finishing
+sooner.
