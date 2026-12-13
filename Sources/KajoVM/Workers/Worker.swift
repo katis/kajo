@@ -104,7 +104,7 @@ enum LeaveReason: UInt8, Sendable {
     /// Inlined sends, part 1a (docs/modules/inlined-sends.md): the native
     /// polls' and the store halves' ways out of a group a stop unbound.
     /// Last, so no offset the interpreter or a native module reads moves.
-    var nativePoll = NativePollCounters()
+    var nativePoll = NativePollWord()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -148,17 +148,23 @@ struct NativeGoOn: Sendable, Equatable {
     var primOther: UInt64 = 0
 }
 
-/// Inlined sends, part 1a (`Worker.nativePoll`), written by the worker's own
-/// thread only: `coldNoGroup`, a store's slow half that found no group for
-/// the frame's method and left for the driver (step 0); the polls' ways out
-/// after a stop.
+/// Inlined sends, part 1a (`VM.nativePollCounters`): `coldNoGroup`, a
+/// store's slow half that found no group for the frame's method and left
+/// for the driver (step 0); the polls' ways out after a stop.
 struct NativePollCounters: Sendable, Equatable {
     var coldNoGroup: UInt64 = 0
     /// Native polls after a stop that left for the driver
     /// (`nativePollMustLeave`), and those the broken variant
-    /// `pollIgnoresUnbinding` let go on.
+    /// `pollIgnoresUnbinding` let go on. The three are VM counters
+    /// (`Counter`), atomic, so a test reads them while workers run; the
+    /// sanitizer reported this struct's fields read so.
     var leftAfterStop: UInt64 = 0
     var ignored: UInt64 = 0
+}
+
+/// Inlined sends, part 1a (`Worker.nativePoll`): what only the worker's own
+/// thread reads and writes.
+struct NativePollWord: Sendable, Equatable {
     /// `NativeUnitsShared.unbinds` as this worker's polls last read it.
     var unbindsSeen: UInt64 = 0
 }

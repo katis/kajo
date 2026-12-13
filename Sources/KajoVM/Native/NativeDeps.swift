@@ -168,10 +168,10 @@ func nativePollMustLeave(_ s: StatePointer, _ hdr: NP) -> Bool {
     if unsafe bound && u == w.pointee.nativePoll.unbindsSeen { return false }
     unsafe w.pointee.nativePoll.unbindsSeen = u
     if unsafe vm.pointee.config.nativeDepSwitches.pollIgnoresUnbinding {
-        unsafe w.pointee.nativePoll.ignored &+= 1
+        unsafe vm.count(.nativePollsIgnoredUnbinding)
         return false
     }
-    unsafe w.pointee.nativePoll.leftAfterStop &+= 1
+    unsafe vm.count(.nativePollsLeftAfterStop)
     return true
 }
 

@@ -182,7 +182,7 @@ func nativePollJump(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     let s = unsafe nState(w)
     if pc & nativeLeaveBit != 0 {
         unsafe save(s, nCode(s, hdr) + Int(pc & ~nativeLeaveBit), sp, fp, hdr)
-        unsafe workerOf(s).pointee.nativePoll.coldNoGroup &+= 1
+        if let vm = unsafe workerOf(s).pointee.vm { unsafe vm.count(.nativeColdNoGroup) }
         return nil
     }
     let h0 = unsafe hdr - s.pointee.stackBase

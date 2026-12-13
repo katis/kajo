@@ -882,14 +882,9 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
 
     /// Inlined sends, part 1a: every worker's.
     var nativePollCounters: NativePollCounters {
-        var c = NativePollCounters()
-        for i in unsafe 0..<state.pointee.workerCount {
-            let x = unsafe state.worker(i).pointee.nativePoll
-            c.coldNoGroup &+= x.coldNoGroup
-            c.leftAfterStop &+= x.leftAfterStop
-            c.ignored &+= x.ignored
-        }
-        return c
+        let v = counters
+        return NativePollCounters(coldNoGroup: v[.nativeColdNoGroup], leftAfterStop: v[.nativePollsLeftAfterStop],
+                                  ignored: v[.nativePollsIgnoredUnbinding])
     }
 
     /// The third review's small fixes, part 2, item 2: every worker's.

@@ -467,6 +467,10 @@ enum Counter: Int, CaseIterable {
     /// forward, and publications dropped because a dependency's slot no
     /// longer named what was compiled in.
     case nativeDepGroups, nativeDepUnboundDeath, nativeDepUnboundForward, nativeDepPublishDropped
+    /// Native polls after a stop that left for the driver, those the broken
+    /// variant `pollIgnoresUnbinding` let go on, and store halves that found
+    /// no group (step 0). Slow paths only.
+    case nativePollsLeftAfterStop, nativePollsIgnoredUnbinding, nativeColdNoGroup
 }
 
 /// A snapshot of the counters.
