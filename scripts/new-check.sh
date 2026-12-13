@@ -27,7 +27,14 @@
 # Release module's part 4 the module is the lowering's: each Release binary
 # names its platform (vtool), the phase writes no C and the script names no
 # clang, the checkout's kajo exports the lowering's two entries, and a copy
-# of the checkout (as the Kajo app copies it) still lowers.
+# of the checkout (as the Kajo app copies it) still lowers. Since the Mac
+# apps under the hot JIT, part B (docs/modules/mac-apps-jit-part-b.md), the
+# Mac Debug product is one executable (no debug dylib) that holds the
+# compiler (KajoAOT and KajoAppJit symbols and the lowering's eight
+# entries) and is launched under kajo-jit=hot: a loop evaluated over the
+# protocol is lowered and entered, with no fallback; every Release row and
+# the iOS Debug rows (a device and a generic simulator, built again) hold
+# none of it.
 #
 #   scripts/new-check.sh [outdir]      (DD overrides the DerivedData root)
 #   KAJO_CHECKOUT=<dir> scripts/new-check.sh [outdir]
@@ -87,13 +94,15 @@ build() {
 # KajoVM last, the positive control (the review fixes, part 2, item 12):
 # every product links the VM, so a count of 0 there means the symbol table
 # is gone (a stripped binary) and every 0 before it means nothing.
-symbols() { for m in KajoDev KajoAppDevelopment KajoCompiler KajoShellCore KajoAOT KajoVM; do print -n "$m=$(nm $1 2>/dev/null | grep -c "[0-9]$m") "; done }
+symbols() { for m in KajoDev KajoAppDevelopment KajoCompiler KajoShellCore KajoAOT KajoAppJit KajoVM; do print -n "$m=$(nm $1 2>/dev/null | grep -c "[0-9]$m") "; done }
 strs() {
   for s in _kajo-dev._tcp kajo-pairing-token; do print -n "$s=$(strings -a $1 | grep -c -- $s) "; done
   print -n "DNSServiceRegister=$(nm -u $1 2>/dev/null | grep -c _DNSServiceRegister) "
   # The Release module's part 2 (docs/modules/cranelift-release.md): no app
   # holds anything of the lowering (lower/, a tool's library).
   print -n "lowering=$(strings -a $1 | grep -c -i -e kajo_lower -e cranelift) "
+  # Part B: the lowering's exported entries (eight in a Mac Debug app).
+  print -n "lower_entries=$(nm -gU $1 2>/dev/null | grep -c ' _kajo_lower_') "
 }
 plistkeys() { plutil -p $1 | grep -cE "NSBonjourServices|NSLocalNetworkUsageDescription" }
 # Types 2 (docs/modules/types-2.md): the type checker's classes and the
@@ -123,26 +132,66 @@ check() {
   local bytes=$(stat -f %z $bin) imgbytes=$(stat -f %z $img)
   print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
   if [[ $want == release ]]; then
-    [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
+    [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 KajoAppJit=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 lower_entries=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
       || { print "$tag: FAILED the release checks"; fail=1; }
   else
-    [[ $sy != *"KajoDev=0 "* && $sy != *"KajoAppDevelopment=0 "* && $sy == *"KajoCompiler=0 KajoShellCore=0 KajoAOT=0 "* && $st != *"DNSServiceRegister=0 "* && $st == *"lowering=0 "* && $ty != *"checker_classes=0 "* && $ty != *"signature_text=0 "* && $pk == 2 && $rf == 0 ]] \
+    [[ $sy != *"KajoDev=0 "* && $sy != *"KajoAppDevelopment=0 "* && $sy == *"KajoCompiler=0 KajoShellCore=0 "* && $st != *"DNSServiceRegister=0 "* && $ty != *"checker_classes=0 "* && $ty != *"signature_text=0 "* && $pk == 2 && $rf == 0 ]] \
       || { print "$tag: FAILED the debug checks"; fail=1; }
+    # Part B: the compiler in a Mac Debug product, none in an iOS one.
+    if [[ $want == debug-compiler ]]; then
+      [[ $sy != *"KajoAOT=0 "* && $sy != *"KajoAppJit=0 "* && $st == *" lower_entries=8 "* && $st != *" lowering=0 "* ]] \
+        || { print "$tag: FAILED the compiler checks (the Mac Debug product holds the compiler)"; fail=1; }
+    else
+      [[ $sy == *"KajoAOT=0 KajoAppJit=0 "* && $st == *" lowering=0 lower_entries=0 "* ]] \
+        || { print "$tag: FAILED the compiler checks (an iOS Debug product holds none of it)"; fail=1; }
+    fi
   fi
 }
 
 rm -rf $DD
 build Sample-macOS Debug macos-debug
 mac=$DD/Build/Products/Debug/Sample.app/Contents
-# A Debug Mac build links the app into a debug dylib beside the stub.
-check macos-debug $mac/MacOS/Sample.debug.dylib $mac/Info.plist $mac/Resources/kajo/app.img debug
+# Part B: the Mac Debug build is one executable (the project turns the
+# debug dylib off there), where the lowering's entries are looked up.
+check macos-debug $mac/MacOS/Sample $mac/Info.plist $mac/Resources/kajo/app.img debug-compiler
+print "macos-debug: debug_dylib=$([[ -e $mac/MacOS/Sample.debug.dylib ]] && print 1 || print 0) app_bytes=$(du -sk $DD/Build/Products/Debug/Sample.app | cut -f1)KiB"
+[[ ! -e $mac/MacOS/Sample.debug.dylib ]] || { print "macos-debug: FAILED a debug dylib was made"; fail=1; }
 # Module 11b: the Debug build's VM is the prebuilt Release one: no KajoVM
 # (nor any other Kajo module) is compiled for the app, and the Debug
 # product holds the prebuilt framework's code (by a symbol only KajoVM has).
-compiled=$(grep -cE -- "-module-name (KajoVM|KajoApp|KajoAppDevelopment|KajoDev) " $out/build-macos-debug.log)
-vmsyms=$(nm $mac/MacOS/Sample.debug.dylib 2>/dev/null | grep -c "6KajoVM")
+compiled=$(grep -cE -- "-module-name (KajoVM|KajoApp|KajoAppDevelopment|KajoDev|KajoAOT|KajoAppJit) " $out/build-macos-debug.log)
+vmsyms=$(nm $mac/MacOS/Sample 2>/dev/null | grep -c "6KajoVM")
 print "macos-debug: kajo_modules_compiled=$compiled prebuilt_vm_symbols=$vmsyms"
 [[ $compiled == 0 && $vmsyms -gt 1000 ]] || { print "macos-debug: FAILED the Debug VM is not the prebuilt one"; fail=1; }
+# Part B: the Debug app under kajo-jit=hot compiles. It is launched with a
+# frames window (it quits at the window's end and its line carries the
+# compile thread's counters); a loop is evaluated over the protocol on
+# loopback (the token from the Sample's own Application Support file into a
+# targets file of mode 0600 in the scratch directory, never printed), so a
+# method is lowered and entered; the line must say engine=jit-hot with no
+# fallback and jit_lowered and jit_entered above 0.
+jitlaunch() {  # <out> <args...>
+  local o=$1; shift
+  ( gtimeout 90 $mac/MacOS/Sample "$@" > $o 2>&1 & )
+  local i=0
+  while (( i < 300 )) && ! grep -q '^serving=tcp' $o 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+  local port=$(sed -n 's/^serving=tcp port=\([0-9]*\).*/\1/p' $o | head -1)
+  local tokf="$HOME/Library/Application Support/dev.katajamaki.kajo.sample/kajo-pairing-token"
+  if [[ -n $port && -s $tokf ]]; then
+    (umask 077; printf 'app\ttcp://127.0.0.1:%s\t%s\n' $port "$(cat $tokf)" > $work/targets-jit)
+    KAJO_TARGETS=$work/targets-jit gtimeout 60 $kajo eval --target app '| s | s := 0. 1 to: 300000 do: [:i | s := s + i printString byteSize]. s' > $o.eval 2>&1
+    rm -f $work/targets-jit
+  fi
+  i=0
+  while (( i < 400 )) && ! grep -q '^mode=app run=frames' $o 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+  pkill -f "^$mac/MacOS/Sample" 2>/dev/null
+}
+jitlaunch $out/launch-debug-hot.txt kajo-jit=hot kajo-frames=12
+fl=$(grep -m1 '^mode=app run=frames' $out/launch-debug-hot.txt)
+lowered=$(print -r -- $fl | grep -oE ' jit_lowered=[0-9]+' | cut -d= -f2); entered=$(print -r -- $fl | grep -oE ' jit_entered=[0-9]+' | cut -d= -f2)
+print "macos-debug: launch kajo-jit=hot $(grep -m1 '^mode=app run=engine' $out/launch-debug-hot.txt) eval=$(grep -c '1688895' $out/launch-debug-hot.txt.eval 2>/dev/null) jit_lowered=${lowered:--} jit_entered=${entered:--}"
+[[ $fl == *" engine=jit-hot "* && $(grep -c 'fallback=' $out/launch-debug-hot.txt) == 0 && ${lowered:-0} -gt 0 && ${entered:-0} -gt 0 ]] \
+  || { print "macos-debug: FAILED the Debug app under kajo-jit=hot did not compile what it ran"; fail=1; }
 # Incremental: nothing changed, then one source touched (the image is built
 # again, nothing else).
 build Sample-macOS Debug macos-debug-again
@@ -277,6 +326,19 @@ build Sample-macOS Release macos-release-off KAJO_NATIVE=NO
 check macos-release-off $mac/MacOS/Sample $mac/Info.plist $mac/Resources/kajo/app.img release
 print "macos-release-off: native_section=$(section $macbin) binary_bytes=$(stat -f %z $macbin) on_bytes=$onbytes no_files=$(nofiles macosx) app_bytes=$(du -sk $DD/Build/Products/Release/Sample.app | cut -f1)KiB"
 [[ $(section $macbin) == 0 && $(nofiles macosx) == 1 ]] || { print "macos-release-off: FAILED a KAJO_NATIVE=NO build has the section or a library"; fail=1; }
+# Part B: the iOS target's Debug configuration, for a device and for a
+# generic simulator (back since 30c2298 removed them; a few seconds each):
+# the development half and no compiler.
+build Sample-iOS Debug ios-debug -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+iosd=$DD/Build/Products/Debug-iphoneos/Sample.app
+check ios-debug $iosd/Sample.debug.dylib $iosd/Info.plist $iosd/kajo/app.img debug
+build Sample-iOS Debug ios-simulator-debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+simd=$DD/Build/Products/Debug-iphonesimulator/Sample.app
+check ios-simulator-debug $simd/Sample.debug.dylib $simd/Info.plist $simd/kajo/app.img debug
+for b in $iosd/Sample $simd/Sample; do
+  [[ $(nm $b 2>/dev/null | grep -cE '[0-9]Kajo(AOT|AppJit)') == 0 && $(nm -gU $b 2>/dev/null | grep -c ' _kajo_lower_') == 0 ]] \
+    || { print "ios debug: FAILED the stub ${b:h:t}/Sample holds the compiler"; fail=1; }
+done
 build Sample-iOS Release ios-release -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 ios=$DD/Build/Products/Release-iphoneos/Sample.app
 check ios-release $ios/Sample $ios/Info.plist $ios/kajo/app.img release
@@ -289,6 +351,7 @@ print "ios-release-off: native_section=$(section $ios/Sample) binary_bytes=$(sta
 [[ $(section $ios/Sample) == 0 && $(nofiles iphoneos) == 1 ]] || { print "ios-release-off: FAILED a KAJO_NATIVE=NO build has the section or a library"; fail=1; }
 build Sample-iOS Release ios-simulator-release -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
 sim=$DD/Build/Products/Release-iphonesimulator/Sample.app
+check ios-simulator-release $sim/Sample $sim/Info.plist $sim/kajo/app.img release
 snbytes=$(stat -f %z $sim/Sample)
 print "ios-simulator-release: native_section=$(section $sim/Sample) $(platform $sim/Sample) binary_bytes=$snbytes generated_in_build=$(generated ios-simulator-release)"
 [[ $(section $sim/Sample) == 1 && $(platform $sim/Sample) == platform=IOSSIMULATOR ]] || { print "ios-simulator-release: FAILED no module section, or not for the simulator"; fail=1; }

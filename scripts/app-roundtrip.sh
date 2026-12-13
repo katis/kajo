@@ -38,6 +38,13 @@
 #     does not serve (no Bonjour service, no serving line; on the Mac no
 #     listening socket)
 #
+# Part B (docs/modules/mac-apps-jit-part-b.md): on the Mac every Debug
+# launch is given KAJO_ROUNDTRIP_JIT (default kajo-jit=hot; empty for the
+# app's own default, kajo-jit=off for the interpreter) and must say that
+# engine on its line at start (mode=app run=engine) with no fallback; every
+# Release launch must say engine=module (the project's native module; the
+# app carries no compiler).
+#
 # The token goes from the app's own file (the Mac's Application Support,
 # the device's app container) to a targets file of mode 0600 and from there
 # into the client's memory; it is never printed.
@@ -86,11 +93,25 @@ case $host in
     }
     app() { print $DDM/Build/Products/$1/Sample.app }
     # launch <config> <tag> args...: one launch, its result lines to $res
+    jitarg=(${=KAJO_ROUNDTRIP_JIT-kajo-jit=hot})
+    case ${jitarg[1]:-} in
+      kajo-jit=off) want_debug=interpreter ;;
+      kajo-jit=*) want_debug=jit-${jitarg[1]#kajo-jit=} ;;
+      *) want_debug=${KAJO_ROUNDTRIP_DEFAULT_ENGINE:-} ;;
+    esac
     launch() {
       local c=$1 tag=$2; shift 2
       rm -f $out/console-$tag.log  # a reused <outdir>: no earlier launch's lines
-      gtimeout ${TIMEOUT:-90} $(app $c)/Contents/MacOS/Sample "$@" > $out/console-$tag.log 2>&1
+      local extra=()
+      [[ $c == Debug ]] && extra=($jitarg)
+      gtimeout ${TIMEOUT:-90} $(app $c)/Contents/MacOS/Sample "$@" $extra > $out/console-$tag.log 2>&1
       grep -E '^mode=app run=' $out/console-$tag.log | sed "s/^/host=mac tag=$tag /" >> $res
+      local want=$want_debug
+      [[ $c == Release ]] && want=module
+      local e=$(grep -m1 '^mode=app run=engine' $out/console-$tag.log)
+      if [[ -n $want && ( $e != *" engine=$want"* || $e == *"fallback="* ) ]]; then
+        note "FAILED host=mac tag=$tag step=engine (wanted engine=$want: ${e:-no engine line})"
+      fi
     }
     token_file="$HOME/Library/Application Support/dev.katajamaki.kajo.sample/kajo-pairing-token"
     gettoken() {

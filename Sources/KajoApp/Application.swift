@@ -461,6 +461,9 @@ public nonisolated func appLog(_ line: String) {
     var host: AppKitHost?
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // Part B: the step the shells' trace has (MacShell.swift), so a
+        // launch that started late before any of Kajo's code ran is seen.
+        LaunchTrace.step("did-finish-launching")
         let h = AppKitHost(statusWindow: false, keepDisplayAwake: false)
         h.onStatus = { appLog($0) }
         host = h
