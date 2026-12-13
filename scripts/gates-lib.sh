@@ -143,7 +143,7 @@ gl_spec() {
     compiler-tests)  spec_cmd="swift test --filter KajoCompilerTests" ;;
     # The hot JIT's set-up, step 0a (docs/modules/jit-setup.md): and the
     # tests mode under jit=hot, which must compile and enter code.
-    mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=dev jit=hot quit=1 && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests jit=hot; cat $o/mac-tests-rows.txt"
+    mac-shell-tests) spec_cmd="rm -f $o/mac-tests-rows.txt; scripts/mac-shell.sh build && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=dev quit=1 && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=dev jit=off quit=1 && scripts/mac-shell.sh run $o/mac-tests-rows.txt mode=tests jit=hot; cat $o/mac-tests-rows.txt"
                      spec_check=mactests ;;
     ab)              spec_cmd="scripts/ab.sh ${GL_AB_BASE:-<merge base>} $o/ab"; spec_timeout=7200 ;;
     # Every step's status counts (the review fixes, part 2, item 11): the
@@ -269,15 +269,18 @@ gl_check_mactests() {
   local ok=0
   [[ -n $line && $line == *" failed=0 "* && $line == *" errored=0 "* && $line == *" vm_error=0 "* && $line != *" total=0 "* ]] && ok=1
   # The Mac apps under the hot JIT: mode=dev (the Kajo app's DevMode) with
-  # jit=hot (step 2's rule kept the default interpreted) must run the hot
-  # JIT, said by the host and by the image, with no fallback (an app that
-  # silently runs interpreted fails the gate).
-  local dev=$(grep -E 'mode=dev ' $1 | grep -v FAILED | tail -1)
+  # no jit= (the developer UI's default, the hot JIT on the Mac since the
+  # rule's fourth reading) must run the hot JIT, said by the host and by
+  # the image, and mode=dev jit=off the interpreter; no mode=dev line may
+  # say a fallback (a default that silently runs interpreted fails).
+  local devs=$(grep -E 'mode=dev ' $1 | grep -v FAILED)
   local eok=0
-  [[ $dev == *" session_engine=jit-hot "* && $dev == *" engine=jit-hot "* && $dev != *"fallback="* ]] && eok=1
+  print -r -- $devs | grep -E ' session_engine=jit-hot ' | grep -qE ' engine=jit-hot( |$)' \
+    && print -r -- $devs | grep -E ' session_engine=interpreter ' | grep -qE ' engine=interpreter( |$)' \
+    && ! print -r -- $devs | grep -q 'fallback=' && eok=1
   local hok=0
   gl_check_hottests $1 && hok=1
-  print -r -- "gate check: mac shell tests mode $([[ $ok == 1 ]] && print ok || print FAILED), jit=hot $([[ $eok == 1 ]] && print jit-hot || print FAILED), tests under jit=hot $([[ $hok == 1 ]] && print compiled || print FAILED)" >> $1
+  print -r -- "gate check: mac shell tests mode $([[ $ok == 1 ]] && print ok || print FAILED), mode=dev default and jit=off $([[ $eok == 1 ]] && print jit-hot,interpreter || print FAILED), tests under jit=hot $([[ $hok == 1 ]] && print compiled || print FAILED)" >> $1
   [[ $ok == 1 && $eok == 1 && $hok == 1 ]]
 }
 

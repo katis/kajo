@@ -29,8 +29,8 @@ func devSocketPath(_ options: LaunchOptions) -> String {
 /// open, and the image never names a directory (the project directory,
 /// docs/modules/project-directory.md). Runs until the app quits.
 /// The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): `jit=`
-/// names the engine (the interpreter with none: `hotByDefault`, which step
-/// 2's rule decided); `quit=1` or `quit-after-ms=<n>` end it.
+/// names the engine (with none, `hotByDefault`: the hot JIT on the Mac
+/// since the rule's fourth reading); `quit=1` or `quit-after-ms=<n>` end it.
 @MainActor public final class DevMode {
     let options: LaunchOptions
     let platform: ShellPlatform
@@ -48,15 +48,24 @@ func devSocketPath(_ options: LaunchOptions) -> String {
         self.platform = platform
     }
 
-    /// The Mac apps under the hot JIT, step 2: whether the Kajo app and
-    /// `mode=dev` take the hot JIT when no `jit=` is given (on a host that
-    /// carries the compiler). The rule written before the rows
-    /// (docs/modules/mac-apps-jit.md, "Step 2 as measured") read no: the
-    /// JIT's set-up holds the first frame about 125 ms, the scripted session
-    /// missed 4.5 more frames and typing beside the storm had a worse p99.
-    /// So the default stays the interpreter, `jit=hot` is the option, and
-    /// the owner is asked what to fix first.
+    /// Whether the Kajo app and `mode=dev` take the hot JIT when no `jit=`
+    /// is given. Part A's rule (docs/modules/mac-apps-jit.md, decision 108)
+    /// and its second run (decision 109) read no; its third run read NO on
+    /// one row that could not run in any engine (decision 112), and the
+    /// fourth reading, under the rule's addendum
+    /// (`~/kajo-scratch/typing-idle/default/rule-addendum.txt`, typing
+    /// beside the storm without the wait, guarded by each key's core kind),
+    /// read YES (docs/modules/typing-idle.md, "The default's rule, fourth
+    /// reading"). So on the Mac the developer UI runs the hot JIT by
+    /// default; `jit=off` names the interpreter, and a default that cannot
+    /// compile falls back with its line. The iOS shell carries no compiler,
+    /// so its default stays the interpreter. The measuring modes name their
+    /// engine and are not changed by this.
+    #if os(macOS)
+    public static let hotByDefault = true
+    #else
     public static let hotByDefault = false
+    #endif
 
     /// Where an image may be saved (docs/modules/image-save-path.md): the
     /// iOS shell's own modes (the developer UI, the demo) save into its
@@ -84,7 +93,8 @@ func devSocketPath(_ options: LaunchOptions) -> String {
         do {
             // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md):
             // the developer UI's default engine is `hotByDefault`'s (the
-            // interpreter, by step 2's rule); `jit=` names another.
+            // hot JIT on the Mac, by the rule's fourth reading); `jit=`
+            // names another.
             let rt = try makeShellRuntime(imagePath: options.string("image", resources.devImage), options: o, platform: platform,
                                        events: devTranscriptSink(), pairing: pairing, launch: options,
                                        hotByDefault: DevMode.hotByDefault, saveHost: DevMode.saveHost)

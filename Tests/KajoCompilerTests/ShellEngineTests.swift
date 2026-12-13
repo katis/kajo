@@ -139,6 +139,31 @@ let shellEngineImageFile: String = {
         #expect(c5?.mode == nil && r5 == nil)
     }
 
+    /// The developer UI's default (docs/modules/typing-idle.md, "The
+    /// default's rule, fourth reading"; decision 112's addendum): on the Mac
+    /// the Kajo app and `mode=dev` take the hot JIT when no `jit=` is given,
+    /// so a launch with none runs `jit-hot` with nothing fallen back, and
+    /// `jit=off` still names the interpreter.
+    @Test @MainActor func theDeveloperUIsDefaultOnTheMacIsTheHotJit() throws {
+        #expect(DevMode.hotByDefault)
+        var none = LaunchOptions(["shell"])
+        none.compiler = KajoAppJit.compiler
+        let (c1, r1) = shellEngineChoice(none, hotByDefault: DevMode.hotByDefault, native: false, environment: shellJitEnvironment())
+        #expect(c1?.mode == "hot" && c1?.byDefault == true && r1 == nil)
+        let rt = try runtime(c1)
+        defer { rt.vm.close() }
+        print("shell-engine default engine=\(rt.engine) result=\(rt.engineResult)")
+        #expect(rt.engine == "jit-hot")
+        #expect(rt.engineResult == AppEngineResult())
+        var off = LaunchOptions(["shell", "jit=off"])
+        off.compiler = KajoAppJit.compiler
+        let (c2, r2) = shellEngineChoice(off, hotByDefault: DevMode.hotByDefault, native: false)
+        #expect(c2 == nil && r2 == nil)
+        let rt2 = try runtime(c2)
+        defer { rt2.vm.close() }
+        #expect(rt2.engine == "interpreter")
+    }
+
     /// A mode `jit=` does not take, and a host's choice with no compiler.
     @Test func aBadModeAndNoCompilerFallBack() {
         var o = Headless.Options()
