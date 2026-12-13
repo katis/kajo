@@ -214,3 +214,78 @@ The owner may reverse each.
    not by the Kajo app's rule.
 5. The checkout grows by the two frameworks and the library. Said in
    the bar, not capped.
+
+## As built
+
+Built by a build agent from ac5ac50, 2026-12-13. Work files under
+`~/kajo-scratch/part-b/`. The toolchain first on PATH is swift.org 6.4.2;
+Xcode builds the apps and the frameworks.
+
+### Step 1: the shape, tried before the generator writes it
+
+In scratch checkouts made by `scripts/dist.sh checkout` from the working
+tree with the drafted changes (`~/kajo-scratch/part-b/step1/ck`, then `ck2`
+with the new `KajoApp`), and a project generated over `ck2` copied by
+`ditto` to a path with a space (`step1/App Support/ck2`, as the Kajo app's
+`Application Support` checkout has one) by that checkout's own `kajo new`,
+which carries the drafted templates (`step1/t2/`). Each build reads its
+exit status, its errors and its warnings; each line below is in
+`step1/t2/build-<tag>.log` and `step1/ck*.work/dist.log`.
+
+1. **Two more prebuilt frameworks.** `KajoAOT` and `KajoAppJit` build in
+   `dist-frameworks.yml`'s settings (library evolution, `-O`, whole
+   module, strict memory safety, `-package-name kajo`) with 0 warnings and
+   0 errors, in 5 to 8 s, as a scheme of their own (`KajoFrameworksMac`)
+   built for macOS only; their compile lines pass `dist.sh`'s flag check.
+   `package` access from KajoAOT into KajoVM and from KajoAppJit into
+   KajoAOT holds between the separately compiled frameworks. The two
+   xcframeworks have one slice, `macos-arm64`, and the package's iOS
+   target, which does not depend on the product, takes them: the iOS
+   Debug and Release builds, for a device and for the simulator, each
+   exit 0 with 0 warnings, and none of their binaries holds a `KajoAOT` or
+   `KajoAppJit` symbol or a lowering entry. So no iOS slice is built and
+   nothing of the compiler is compiled for iOS. Sizes: `KajoAOT` 367 008
+   bytes, `KajoAppJit` 17 672 (macOS), the two xcframeworks 948 KiB.
+2. **The lowering in `Prebuilt/`.** `build_cli` copies the static library
+   it already builds into `Prebuilt/lib/libkajo_lower.a` (28 078 088
+   bytes, arm64; the eight entries checked with `nm -gU`). The generated
+   Mac target's Debug flags name it through a setting `KAJO_LOWERING`
+   (the checkout's path, here with a space) as `"-Wl,-force_load,$(KAJO_LOWERING)"`
+   and `-u` for the eight entries. The Debug build links, 0 warnings; an
+   unchanged second build links nothing; a touched source compiles and
+   does not link (the object is the same); the library touched, and the
+   `KajoVM` framework touched, each link again (`links=1`): Xcode tracks
+   a `-force_load` file named by the flags. `Prebuilt/` grows from 38 284
+   KiB (decision 108's dmg) to 67 984 KiB, of which the library is
+   27 424 KiB.
+3. **The debug dylib.** With the debug dylib on (`ENABLE_DEBUG_DYLIB=YES`
+   on the command line, `step1/t2/dd-dylib/`), the stub `Sample` (40 528
+   bytes) holds nothing of the compiler and `Sample.debug.dylib`
+   (10 577 920 bytes) holds 924 `KajoAOT` and 22 `KajoAppJit` symbols and
+   the 8 entries; a launch with `kajo-jit=hot` reads `engine=interpreter
+   fallback=no-lowering`, the line "no lowering was found (the lowering
+   is not linked into this kajo and its library libkajo_lower.dylib is
+   not at .../Sample.app/Contents/MacOS/libkajo_lower.dylib ...)", and the
+   app runs (`launch-dylib-hot.txt`). The fact read in the code holds: the
+   lookup (`RTLD_MAIN_ONLY`) reads the stub only. With `ENABLE_DEBUG_DYLIB:
+   NO` in the Mac target's Debug configuration (the shape built) the
+   Debug app is one executable of 10 578 352 bytes with the compiler and
+   the 8 entries, and `kajo-jit=hot` reads `engine=jit-hot`, unit 0 made
+   (`launch-debug-hot.txt`). The debug dylib stays on for the iOS
+   target's Debug build, as before.
+4. **The code region.** The generated Debug app as Xcode signs it
+   (`adhoc`, no hardened runtime, `get-task-allow` only) maps its region
+   and makes unit 0. A copy signed again ad hoc with the hardened runtime
+   and no entitlement reads `engine=interpreter fallback=refused` and the
+   line "the code region of 1024 MiB was refused: Invalid argument (os
+   error 22) (likely a hardened process signed without ... allow-jit
+   ...)", and runs (`launch-hardened-hot.txt`).
+
+The Release builds: the Mac Release binary (6 945 392 bytes) and the iOS
+and simulator Release binaries hold 0 `KajoAOT`, 0 `KajoAppJit` and no
+lowering entry. Found on the way: `scripts/dist.sh checkout` fails under a
+directory whose path has a space (`cp $(swift build ... --show-bin-path)/kajo`
+splits the path), so the trial's checkout was built under a plain path and
+copied; not this module's (said under "Found").
+
+No shape had to be replaced: the brief's shape is what step 2 builds.
