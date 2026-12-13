@@ -94,7 +94,9 @@ build_cli() {
   for e in memory_abi memory memory_release region_new region_free region_stats; do link+=(-Xlinker -u -Xlinker _kajo_lower_$e); done
   gtimeout 3600 swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link > $work/cli.log 2>&1 \
     || { tail -20 $work/cli.log; return 1; }
-  cp $(swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link --show-bin-path)/kajo $ck/Prebuilt/bin/kajo
+  # Quoted (inlined sends, part 1a, step 0): an unquoted command
+  # substitution is split at the spaces of a checkout's path.
+  cp "$(swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link --show-bin-path)"/kajo $ck/Prebuilt/bin/kajo
   [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(abi|object)$') == 2 ]] \
     || { print "Prebuilt/bin/kajo does not export the lowering's two entries"; return 1; }
   [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 6 ]] \
@@ -103,6 +105,11 @@ build_cli() {
   # generated app's Debug build on the Mac to link whole (its eight entries).
   mkdir -p $ck/Prebuilt/lib
   cp $lowering $ck/Prebuilt/lib/libkajo_lower.a
+  # Its debug symbols stripped (inlined sends, part 1a, step 0: 28.1 to
+  # 11.0 MB on a copy); the eight entries are kept and checked below.
+  local unstripped=$(stat -f %z $ck/Prebuilt/lib/libkajo_lower.a)
+  strip -S $ck/Prebuilt/lib/libkajo_lower.a || { print "strip -S of Prebuilt/lib/libkajo_lower.a failed"; return 1; }
+  log "Prebuilt/lib/libkajo_lower.a: $unstripped bytes, $(stat -f %z $ck/Prebuilt/lib/libkajo_lower.a) after strip -S"
   [[ $(nm -gU $ck/Prebuilt/lib/libkajo_lower.a 2>/dev/null | grep -cE ' _kajo_lower_(abi|object|memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 8 ]] \
     || { print "Prebuilt/lib/libkajo_lower.a does not define the lowering's eight entries"; return 1; }
 }
