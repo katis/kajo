@@ -23,6 +23,10 @@ func configuration(_ name: String) -> Configuration {
     case "hotAndForward": .hotAndForward
     case "hotAndDie": .hotAndDie
     case "twoGroupsAndForward": .twoGroupsAndForward
+    case "depAndForward": .depAndForward
+    case "depAndDie": .depAndDie
+    case "depCompileAndForward": .depCompileAndForward
+    case "depCompileAndDie": .depCompileAndDie
     default: .publishAndDie
     }
 }
@@ -343,6 +347,81 @@ func configuration(_ name: String) -> Configuration {
         var c = configuration(name)
         c.dropAlreadyBound = false
         let r = check("hot: a bound method asked for twice, published again (\(name))", c)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+}
+
+/// Part 1a of docs/modules/inlined-sends.md: a unit's code names a second
+/// method D, whose body it runs inlined; D is forwarded, or dies and its
+/// entry is taken by another method, while M's group is bound and a worker
+/// has a frame in it.
+@Suite struct TheDependencyClaimsHold {
+    @Test(arguments: ["depAndForward", "depAndDie", "depCompileAndForward", "depCompileAndDie"])
+    func inEveryConfiguration(_ name: String) {
+        let c = configuration(name)
+        let r = check(name, c)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(name)")
+        var sc = c
+        sc.sequentiallyConsistent = true
+        let r2 = check(name + " (sequentially consistent)", sc)
+        #expect(r2.violations.isEmpty && r2.finishedRuns > 0, "\(name) sc")
+    }
+
+    /// A group is unbound for D while a worker's frame had entered it (the
+    /// state the rules are for is reached).
+    @Test(arguments: ["depAndForward", "depAndDie", "depCompileAndForward", "depCompileAndDie"])
+    func theNewStatesAreReached(_ name: String) {
+        var c = configuration(name)
+        c.witnessDepUnbind = true
+        let r = check(name + " (witnesses: unbound for D under an entered frame)", c)
+        #expect(r.violations.isEmpty && r.witnesses > 0, "\(name): \(r.witnesses) witnesses")
+    }
+}
+
+@Suite struct EachDependencyRuleIsNeeded {
+    /// A poll's "go on" that reads no line after a stop (the code before
+    /// part 1a): the worker runs D's body inlined after D was forwarded or
+    /// died and M's group was unbound.
+    @Test(arguments: ["depAndForward", "depAndDie", "depCompileAndForward", "depCompileAndDie"])
+    func aPollReadsTheLineAfterAStop(_ name: String) {
+        var c = configuration(name)
+        c.pollRechecksAfterStop = false
+        let r = check("dep: a poll goes on with no read after a stop (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// D's forward leaves M's group bound: a worker enters or resumes in
+    /// code compiled with D's old content.
+    @Test(arguments: ["depAndForward", "depCompileAndForward"])
+    func aForwardOfDUnbinds(_ name: String) {
+        var c = configuration(name)
+        c.depForwardUnbinds = false
+        let r = check("dep: D's forward unbinds nothing (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// D's death leaves M's group bound: a worker runs D's body for a dead
+    /// D, and another method takes D's entry while a bound group names D.
+    @Test(arguments: ["depAndDie", "depCompileAndDie"])
+    func aDeathOfDUnbinds(_ name: String) {
+        var c = configuration(name)
+        c.depDeathUnbinds = false
+        let r = check("dep: D's death unbinds nothing (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
+        #expect(r.violations[.cleanEntry] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// The publication does not read D's slot again: a group compiled with
+    /// D before its forward or death is bound after it.
+    @Test(arguments: ["depAndForward", "depAndDie", "depCompileAndForward", "depCompileAndDie"])
+    func thePublicationChecksTheDependencies(_ name: String) {
+        var c = configuration(name)
+        c.publishChecksDeps = false
+        let r = check("dep: the publication reads no dependency (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
         print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
     }
 }

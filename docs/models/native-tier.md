@@ -584,3 +584,83 @@ flush after a publication is a matter of speed, held by a test and a
 counter in the code, not by a claim. Ticks and thresholds are below the
 model's grain: they decide when a worker asks, and the model lets a worker
 ask at any send.
+
+## Part 1a of inlined sends: a group that names a second method (2026-12-13)
+
+`docs/modules/inlined-sends.md`, "Part 1a: the protocol", written by part
+1a's build agent before any protocol code. Run:
+`~/kajo-scratch/inlining/v1/part1a/model/dep-2.txt` (the new suites alone,
+`swift test -c release --filter Dependency`, 6 tests, 5 s) and
+`model-check-1.txt` (`just model-check`, 93 tests in five runs, 70 s, rc
+0). The earlier configurations keep their state counts (`publishOnly`
+17 597, `publishAndForward` 998 635, `publishAndDie` 323 182,
+`compileOnly` 19 472, `compileAndForward` 633 032, `compileAndDie`
+246 329, `hotAndForward` 1 089 510, `hotAndDie` 553 571,
+`twoGroupsAndForward` 23 663): everything new sits behind the
+configuration switch `dependency`, off by default.
+
+| Step | Production (part 1a) |
+|---|---|
+| the facts' read (`dependency`) | the publisher reads D's slot with M's facts; a live D (or the method D was forwarded to: the slot follows a forward) is compiled in; a cleared slot (D dead) compiles nothing for D, the send stays plain |
+| the group record | M's bytes and what was compiled for D, in one word |
+| D's inlined body | a worker inside the unit runs D's body at any step between polls (no stop can fall there); claim 3 widens: only for the content of D's entry that was compiled in |
+| the poll | the wrapper is a poll as the code has it: with no stop since the call its "go on" reads no line; after a stop it reads its frame's line (`pollRechecksAfterStop`; off: the code before part 1a, no read after a stop either) |
+| D's forward (`depForward`) | a stop: D's entry holds other bytes; every bound group that names D is unbound in that stop (`depForwardUnbinds`), its line emptied, its unit retired at no live group |
+| D's death (`depMayDie`, `depReuse`) | the program drops D, a final mark's stop finds it dead and unbinds every bound group that names D (`depDeathUnbinds`); then another method may take D's entry (claim 5 covers it: no bound group names D then) |
+| the publication | inside its participation it reads D's slot again and drops the request when it no longer names what was compiled (`publishChecksDeps`) |
+
+The new configurations: `depAndForward` and `depAndDie` (the vehicle's
+publisher, two workers of rounds 2 and 1, two requests), and
+`depCompileAndForward` and `depCompileAndDie` (the same with the compile
+thread's form). M is never forwarded and never dies in them.
+
+### Results
+
+Every claim holds in each new configuration, under the store-buffer model
+and under sequential consistency:
+
+| Configuration | States | Transitions | Longest trace | Under sequential consistency |
+|---|--:|--:|--:|--:|
+| `depAndForward` | 342 300 | 1 477 893 | 41 | 91 494 states |
+| `depAndDie` | 684 600 | 3 232 161 | 43 | 182 988 |
+| `depCompileAndForward` | 245 890 | 969 952 | 51 | 104 680 |
+| `depCompileAndDie` | 491 780 | 2 145 161 | 53 | 209 360 |
+
+The new states are reached (the probe `witnessDepUnbind`): a group is
+unbound for D while a worker's frame had entered it in 21 590 states of
+`depAndForward`, 43 180 of `depAndDie`, 23 890 of `depCompileAndForward`
+and 47 780 of `depCompileAndDie`.
+
+Each rule off:
+
+| Rule off | Found | In |
+|---|---|---|
+| `pollRechecksAfterStop` (the code before part 1a: a poll's "go on" reads no line after a stop) | claim 3: the worker runs D's body inlined after D was forwarded or died and the stop unbound M's group | all four |
+| `depForwardUnbinds` | claim 3: a worker enters M's unit compiled with D's old content | `depAndForward`, `depCompileAndForward` |
+| `depDeathUnbinds` | claim 3 (a worker enters M's unit compiled with a dead D) and claim 5 (another method takes D's entry while a bound group names D) | `depAndDie`, `depCompileAndDie` |
+| `publishChecksDeps` | claim 3 (a group compiled with D before its forward or death is bound after it), and claim 5 in the death configurations | all four |
+
+What the model says for the code:
+
+1. **The poll reads its frame's line after a stop, and only then.** With
+   no stop since the call nothing can have emptied the line, so the
+   present fast "go on" stays; after a stop (`goOn.stops` moved) the poll
+   must read the line and leave when it is empty. Without it the rules at
+   the stop are not enough: the worker that was parked at the poll is
+   already inside the unit and runs D's stale body.
+2. **Unbinding for a dependency is the same unbinding as M's own**: the
+   line emptied in the stop, the group's unit counted down and retired at
+   none, the code epoch before its range is given out. No new protocol
+   for the range.
+3. **The publication's check of D is needed even with both stop rules**:
+   a stop that forwards or kills D before the publication finds no bound
+   group to unbind.
+4. **A dead D's slot is read as "no dependency"**, not as a dependency to
+   check: the compile thread never names a dead method.
+
+What a configuration cannot show: one dependency per group and one group
+per unit; D has no frame of its own (an interpreted send of D is outside
+the model) and D is either forwarded or dies, never both in one run; M is
+never forwarded or dead in the dependency configurations (those are the
+earlier configurations' claims, and the code unbinds for either through
+the one function); two groups naming the same D are one group here.

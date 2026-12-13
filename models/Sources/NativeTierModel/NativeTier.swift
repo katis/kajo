@@ -88,6 +88,29 @@
 //    N is published into the retired unit, part 2c's
 //    `jitPublishIntoRetired`).
 
+// Part 1a of docs/modules/inlined-sends.md (2026-12-13): a unit's code
+// may name a second method D (the dependency) beside its own M, as code
+// that runs D's body inlined at a send would. Off by default
+// (`dependency`), so the earlier configurations keep their states. With
+// it:
+//  - the group record holds what was compiled for D beside M's bytes; a
+//    worker inside the unit may run D's inlined body at any step between
+//    polls, and claim 3 widens: it runs D's body only for the content of
+//    D's entry that was compiled in;
+//  - the wrapper is a poll as the code has it: with no stop since the
+//    call it goes on in the unit without reading the line; after a stop
+//    it reads its frame's line first (`pollRechecksAfterStop`; off: it
+//    goes on without reading, the code before part 1a);
+//  - D may be forwarded (`depForward`) or dropped, die and its entry be
+//    taken by another method (`depMayDie`, `depReuse`) in a stop while M's
+//    group is bound and a worker has a frame in it. The rules: the stop
+//    that forwards D unbinds every bound group that names D
+//    (`depForwardUnbinds`), the stop that finds D dead does
+//    (`depDeathUnbinds`), and the publication reads D's slot again inside
+//    its participation and drops the request when it no longer names what
+//    was compiled (`publishChecksDeps`). Claim 5 covers D's entry: no bound
+//    group names D when another method takes D's entry.
+
 import ModelKit
 
 public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertible {
@@ -201,6 +224,30 @@ public struct Configuration: Sendable {
     /// group shares the unit of the method's (two groups).
     public var witnessAskedTwice = false
 
+    /// Part 1a of inlined sends (a configuration): the unit's code names a
+    /// second method D, whose body it runs inlined.
+    public var dependency = false
+    /// D may be forwarded in a stop; D may be dropped, die and its entry be
+    /// taken by another method.
+    public var depForward = false
+    public var depMayDie = false
+    public var depReuse = false
+    /// Part 1a's rules, each on by default. After a stop, a poll reads its
+    /// frame's line before it goes on in native code (off: the code before
+    /// part 1a, a poll's "go on" reads no line).
+    public var pollRechecksAfterStop = true
+    /// The stop that finds D dead unbinds every bound group that names D.
+    public var depDeathUnbinds = true
+    /// The stop that forwards D unbinds every bound group that names D.
+    public var depForwardUnbinds = true
+    /// The publication reads each dependency's slot again inside its
+    /// participation and drops the request when it no longer names what was
+    /// compiled.
+    public var publishChecksDeps = true
+    /// Part 1a's probe (not a rule): the witnesses are the states in which
+    /// a group was unbound for D while a worker's frame had entered it.
+    public var witnessDepUnbind = false
+
     public init(rounds: [Int], requests: Int) {
         self.rounds = rounds
         self.requests = requests
@@ -263,6 +310,34 @@ public struct Configuration: Sendable {
         c.twoGroups = true
         return c
     }
+    /// Part 1a of inlined sends: M's code names D; D is forwarded at any
+    /// point, M published twice at most.
+    public static var depAndForward: Configuration {
+        var c = Configuration(rounds: [2, 1], requests: 2)
+        c.dependency = true
+        c.depForward = true
+        return c
+    }
+    /// D is dropped at any point, dies, and another method takes its entry.
+    public static var depAndDie: Configuration {
+        var c = Configuration(rounds: [2, 1], requests: 2)
+        c.dependency = true
+        c.depMayDie = true
+        c.depReuse = true
+        return c
+    }
+    /// The same two with the compile thread's form (facts read in a
+    /// participation, units made at run time).
+    public static var depCompileAndForward: Configuration {
+        var c = depAndForward
+        c.compileThread = true
+        return c
+    }
+    public static var depCompileAndDie: Configuration {
+        var c = depAndDie
+        c.compileThread = true
+        return c
+    }
 }
 
 // MARK: - state
@@ -303,6 +378,9 @@ struct Worker: Hashable {
     var onStack: Int8 = -1
     /// Part 3a: this worker asked for the method (once).
     var asked = false
+    /// Part 1a of inlined sends: a stop happened while this worker was
+    /// inside the wrapper (its `goOn.stops` moved).
+    var stopped = false
 }
 
 struct Publisher: Hashable {
@@ -315,6 +393,9 @@ struct Publisher: Hashable {
     /// Part 2b, `readRequestInside` off: the request's entry as read before
     /// the publisher became a participant (a method id, as `State.req`).
     var held: Int8 = 0
+    /// Part 1a of inlined sends: what D's entry held when the facts were
+    /// read (the content compiled in).
+    var dep: Int8 = 0
 }
 
 public struct State: Hashable {
@@ -366,6 +447,14 @@ public struct State: Hashable {
     var boundN = false
     var boundUnitN: Int8 = -1
     var unitGroups: [Int8] = []
+    /// Part 1a of inlined sends: what D's entry holds (1 D, 2 the method D
+    /// was forwarded to, 0 dead, 3 another method in D's entry); D dropped
+    /// by the program; the bound group's D (what it was compiled from, 0
+    /// none); a group was unbound for D (the probe).
+    var dContent: Int8 = 1
+    var dDropped = false
+    var boundDep: Int8 = 0
+    var depUnbound = false
 }
 
 /// Where a request's entry leads (part 2b).
@@ -437,6 +526,7 @@ struct Model: ExplorableModel {
         // Part 2c's probe: a state in which a later unit holds a span an
         // earlier one held (the allocator's reuse is reached).
         if c.witnessSpanReuse { return (0..<units).contains { s.span[$0] >= 0 && Int(s.span[$0]) < $0 } }
+        if c.witnessDepUnbind { return s.depUnbound && s.workers.contains { $0.enteredNative && $0.cleared } }
         if c.witnessAskedTwice {
             if c.twoGroups { return s.boundN && s.bound && s.boundUnitN == s.boundUnit }
             return s.askedTwiceTaken
@@ -546,6 +636,35 @@ struct Model: ExplorableModel {
         for w in 0..<workerCount where n.workers[w].hasFrame { n.workers[w].cleared = true }
     }
 
+    /// Part 1a: a stop tells every worker inside a wrapper that a stop
+    /// happened (its `goOn.stops` moves).
+    func noteStop(_ n: inout State) {
+        guard c.dependency else { return }
+        for w in 0..<workerCount where n.workers[w].pc == .inWrapper { n.workers[w].stopped = true }
+    }
+
+    /// Part 1a: the record's word: M's bytes, and with a dependency what
+    /// was compiled for D (ten times it).
+    func recordWord(_ hash: Int8, _ dep: Int8) -> Int { Int(hash) + (c.dependency ? 10 * Int(dep) : 0) }
+
+    /// Part 1a: what the facts' read finds in D's slot: D or the method D
+    /// was forwarded to (the slot follows the forward); a dead D's slot is
+    /// cleared, so the code names no dependency (0) and sends plainly.
+    func depRead(_ s: State) -> Int8 {
+        guard c.dependency else { return 0 }
+        return s.dContent == 1 || s.dContent == 2 ? s.dContent : 0
+    }
+
+    /// Part 1a: a stop unbinds M's group for D.
+    func unbindForDep(_ n: inout State, _ s: State) {
+        emptyLine(&n)
+        n.bound = false
+        n.boundUnit = -1
+        n.boundDep = 0
+        n.depUnbound = true
+        unbindM(&n, s)
+    }
+
     func successors(_ s: State, labels: Bool) -> [Transition<State, Claim>] {
         var out: [Transition<State, Claim>] = []
         func add(_ l: @autoclosure () -> String, _ n: State, _ v: Violation<Claim>? = nil) {
@@ -574,7 +693,10 @@ struct Model: ExplorableModel {
                 // Part 2c: the span names another unit (a later unit took it).
                 if q != u + 1 { return bad(.nothingFreedIsUsed, "W\(w) \(what) unit \(u) through a span that names unit \(q - 1)") }
                 if s.content == 0 { return bad(.nothingFreedIsUsed, "W\(w) \(what) the code of a method that was freed") }
-                if r != Int(s.content) { return bad(.codeMatchesMethod, "W\(w) \(what) unit \(u), compiled from method \(r), for an entry that holds method \(s.content)") }
+                if r % 10 != Int(s.content) { return bad(.codeMatchesMethod, "W\(w) \(what) unit \(u), compiled from method \(r % 10), for an entry that holds method \(s.content)") }
+                if c.dependency && r / 10 != 0 && r / 10 != Int(s.dContent) {
+                    return bad(.codeMatchesMethod, "W\(w) \(what) unit \(u), compiled with D's content \(r / 10), while D's entry holds \(s.dContent)")
+                }
                 return nil
             }
             switch wk.pc {
@@ -642,6 +764,17 @@ struct Model: ExplorableModel {
                     add("W\(w) runs its frame", n, bad(.nothingFreedIsUsed, "W\(w)'s frame runs a method that was freed"))
                     continue
                 }
+                if c.dependency && wk.inUnit >= 0 && s.mem.load(w, record(Int(wk.inUnit)), .relaxed)! / 10 != 0 {
+                    // Part 1a: the frame's code runs D's body inlined at a
+                    // send (between polls: no stop can fall here).
+                    let r = s.mem.load(w, record(Int(wk.inUnit)), .relaxed)!
+                    if r / 10 != Int(s.dContent) {
+                        add("W\(w) runs D's inlined body in unit \(wk.inUnit)", s,
+                            bad(.codeMatchesMethod, "W\(w) runs D's body inlined in unit \(wk.inUnit), compiled from D's content \(r / 10), while D's entry holds \(s.dContent)"))
+                    } else {
+                        add("W\(w) runs D's inlined body in unit \(wk.inUnit)", s)
+                    }
+                }
                 if !wk.returned {
                     // A callee returns into the frame: the caller's group.
                     var m = s
@@ -664,6 +797,7 @@ struct Model: ExplorableModel {
                 if !wk.wrapped {
                     var m = s
                     m.workers[w].wrapped = true
+                    m.workers[w].stopped = false
                     m.workers[w].onStack = wk.inUnit
                     m.workers[w].pc = .inWrapper
                     m.needs[w] = false
@@ -729,6 +863,16 @@ struct Model: ExplorableModel {
                     continue
                 }
                 n.workers[w].onStack = -1
+                if c.dependency && (!wk.stopped || !c.pollRechecksAfterStop) {
+                    // Part 1a: the poll's "go on" with no line read: the
+                    // worker stays where it was (no stop since its call, or
+                    // the rule is off).
+                    n.workers[w].stopped = false
+                    n.workers[w].pc = .inFrame
+                    add("W\(w)'s poll goes on without reading the line (\(wk.stopped ? "a stop came, the rule is off" : "no stop since its call"))", n)
+                    continue
+                }
+                n.workers[w].stopped = false
                 let v = s.mem.load(w, group, .relaxed)!
                 if v == 0 {
                     n.workers[w].inUnit = -1
@@ -773,6 +917,7 @@ struct Model: ExplorableModel {
                     n.pub.requestsLeft -= 1
                     n.pub.unit = Int8(u)
                     n.pub.hash = s.content
+                    n.pub.dep = depRead(s)
                     n.pub.epoch = s.methodEpoch
                     n.rootHeld = !c.weakRequest && c.rootUntilBound
                     if c.weakRequest { n.req = s.content }
@@ -781,9 +926,9 @@ struct Model: ExplorableModel {
                     add("P takes a request for method \(s.content): its bytes read\(c.weakRequest ? ", a weak entry names it" : c.rootUntilBound ? ", a pending root held" : ""), unit \(u) reserved", n)
                 }
             case .writeRecord:
-                n.mem.store(publisher, record(Int(p.unit)), Int(p.hash), .relaxed)
+                n.mem.store(publisher, record(Int(p.unit)), recordWord(p.hash, p.dep), .relaxed)
                 n.pub.pc = next(.writeRecord)
-                add("P writes unit \(p.unit)'s group record (compiled from method \(p.hash))", n)
+                add("P writes unit \(p.unit)'s group record (compiled from method \(p.hash)\(c.dependency ? ", D's content \(p.dep)" : ""))", n)
             case .writeResume:
                 n.mem.store(publisher, resume(Int(p.unit), s), Int(p.unit) + 1, .relaxed)
                 n.pub.pc = next(.writeResume)
@@ -815,6 +960,7 @@ struct Model: ExplorableModel {
                     drop("finds the method bound already (asked for twice)")
                 case .live:
                     n.pub.hash = s.content
+                    n.pub.dep = depRead(s)
                     n.pub.epoch = s.methodEpoch
                     n.pub.pc = next(.factsRead)
                     add("P reads method \(s.content)'s facts", n)
@@ -883,6 +1029,8 @@ struct Model: ExplorableModel {
                     case .live:
                         if compares && s.content != p.hash {
                             drop("compares the method's hash: it changed")
+                        } else if c.dependency && c.publishChecksDeps && p.dep != 0 && s.dContent != p.dep {
+                            drop("reads D's slot again: it no longer names what was compiled (\(s.dContent) for \(p.dep))")
                         } else if c.workerRequests && c.dropAlreadyBound && s.bound {
                             n.askedTwiceTaken = true
                             drop("finds the method bound already (asked for twice)")
@@ -920,6 +1068,7 @@ struct Model: ExplorableModel {
                 if c.leaveIsAFence && !s.mem.isDrained(publisher) { break }
                 n.bound = true
                 n.boundUnit = p.unit
+                n.boundDep = p.dep
                 n.unitGroups[Int(p.unit)] += 1
                 n.rootHeld = false
                 n.req = 0
@@ -989,6 +1138,7 @@ struct Model: ExplorableModel {
                     if s.req2 == 1 { n.req2 = 2 }
                 }
                 emptyLine(&n)
+                noteStop(&n)
                 if s.bound {
                     n.bound = false
                     n.boundUnit = -1
@@ -1007,6 +1157,7 @@ struct Model: ExplorableModel {
                     if s.req != 0 && s.req == s.content { n.req = 0 }
                     if s.req2 != 0 && s.req2 == s.content { n.req2 = 0 }
                 }
+                noteStop(&n)
                 if s.bound && c.weakBoundList {
                     emptyLine(&n)
                     n.bound = false
@@ -1014,6 +1165,39 @@ struct Model: ExplorableModel {
                     unbindM(&n, s)
                 }
                 add("STOP final mark: the method is dead\(s.bound && c.weakBoundList ? ", its line is emptied and unit \(s.boundUnit) retired" : "")", n)
+            }
+        }
+        // Part 1a: D's program step and stops.
+        if c.depMayDie && !s.dDropped && s.dContent == 1 {
+            var n = s
+            n.dDropped = true
+            add("the program drops its last reference to D", n)
+        }
+        if c.dependency && stopEnabled(s) {
+            if c.depForward && s.dContent == 1 {
+                var n = s
+                n.dContent = 2
+                noteStop(&n)
+                let unbinds = s.bound && s.boundDep == 1 && c.depForwardUnbinds
+                if unbinds { unbindForDep(&n, s) }
+                add("STOP forward of D: D's entry holds other bytes\(unbinds ? ", M's group (which names D) is unbound and unit \(s.boundUnit) retired" : "")", n)
+            }
+            if c.depMayDie && s.dDropped && s.dContent == 1 {
+                var n = s
+                n.dContent = 0
+                noteStop(&n)
+                let unbinds = s.bound && s.boundDep == 1 && c.depDeathUnbinds
+                if unbinds { unbindForDep(&n, s) }
+                add("STOP final mark: D is dead\(unbinds ? ", M's group (which names D) is unbound and unit \(s.boundUnit) retired" : "")", n)
+            }
+        }
+        if c.depReuse && s.dContent == 0 {
+            var n = s
+            n.dContent = 3
+            if s.bound && s.boundDep != 0 && s.boundDep != 3 {
+                add("another method takes D's entry", n, bad(.cleanEntry, "another method takes D's entry while a bound group names D"))
+            } else {
+                add("another method takes D's entry", n)
             }
         }
         if s.fState == 1 {
