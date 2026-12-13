@@ -48,6 +48,7 @@ extension Machine {
         unsafe s.pointee.byteWork.bytes &+= UInt64(stretch)
         let st = UInt64(stretch) &+ (unsafe s.pointee.byteWorkUnpolled)
         let w = unsafe workerOf(s)
+        if let vm = unsafe w.pointee.vm { unsafe vm.count(.byteChunks) }
         guard let vm = unsafe w.pointee.vm, unsafe !vm.pointee.config.testSwitches.noBytePolls else {
             // The broken variant (and module 2's standalone interpreter): the
             // stretch goes on to the next poll.

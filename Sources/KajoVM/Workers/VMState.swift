@@ -457,6 +457,11 @@ enum Counter: Int, CaseIterable {
     /// folder, the host's write), and `snapshot: nil` images dropped by a
     /// host that takes none. `snapshots` counts saves made.
     case savesWritten, savesRefused, savesDropped
+    /// Inlined sends, part 1a, step 0 (decision 110's leftover): chunks of
+    /// byte work the long byte primitives did (`byteWorkPoll`), a progress
+    /// word a test's wait reads while one long primitive runs, with no
+    /// slice, stop or collection between.
+    case byteChunks
 }
 
 /// A snapshot of the counters.

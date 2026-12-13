@@ -45,7 +45,7 @@ extension Runtime {
             if p != last { last = p; lastChange = t }
             longest = max(longest, t &- lastChange)
             if t &- lastChange > UInt64(quiet * 1e9) {
-                why = "QUIET: no stop, slice, preemption, termination, young collection or marking cycle for \(quiet) s"
+                why = "QUIET: no stop, slice, preemption, termination, young collection, marking cycle or chunk of byte work for \(quiet) s"
                 break
             }
             if t &- t0 > UInt64(ceiling * 1e9) { why = "CEILING: still making progress after \(ceiling) s"; break }
@@ -57,7 +57,7 @@ extension Runtime {
         }
         if !ended && vm.liveProcessCount == 0 { ended = true }
         let waited = Double(now() &- t0) / 1e9
-        print("progress-wait \(name) \(ended ? "ended" : why) waited=\(String(format: "%.1f", waited)) longestQuiet=\(String(format: "%.1f", Double(longest) / 1e9)) progress(stops/slices/preemptions/terminations/young/cycle)=\(vm.progressWords.map(String.init).joined(separator: "/")) live=\(vm.liveProcessCount)\(hold.map { " held=\($0.count)" } ?? "")")
+        print("progress-wait \(name) \(ended ? "ended" : why) waited=\(String(format: "%.1f", waited)) longestQuiet=\(String(format: "%.1f", Double(longest) / 1e9)) progress(stops/slices/preemptions/terminations/young/cycle/byteChunks)=\(vm.progressWords.map(String.init).joined(separator: "/")) live=\(vm.liveProcessCount)\(hold.map { " held=\($0.count)" } ?? "")")
         printMargin(name + ".quiet", .quiet, value: Double(longest) / 1e9, bound: quiet)
         printMargin(name, .deadline, value: waited, bound: ceiling)
         if !ended {
@@ -76,7 +76,7 @@ extension VM {
     /// The words a progress wait compares (atomic reads only).
     var progressWords: [UInt64] {
         let c = counters
-        return [c[.stops], c[.slices], c[.preemptions], c[.terminations], youngSeqSum, markingCycleNow]
+        return [c[.stops], c[.slices], c[.preemptions], c[.terminations], youngSeqSum, markingCycleNow, c[.byteChunks]]
     }
 
     /// The young collections opened so far: the sum of every nursery's

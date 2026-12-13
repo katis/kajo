@@ -181,7 +181,11 @@ private func runLongWork(polls: Bool) throws -> (Int64, ByteWorkCounters) {
         c.testSwitches.noBytePolls = !polls
     })
     let p = rt.spawn(underThreadSanitizer ? "longWorkFast" : "longWork")
-    #expect(rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "longBytes.runLongWork.\(polls)"))
+    // Inlined sends, part 1a, step 0 (decision 110's leftover): the wait is
+    // on the VM's progress, the long primitives' chunks of byte work
+    // among it (`Counter.byteChunks`), not on a 120 s clock (THIN at 97.8
+    // of 120 s in decision 110's tier).
+    #expect(rt.waitAllTerminatedOnProgress("longBytes.runLongWork.\(polls)"))
     let v = rt.result(p)
     rt.vm.release(p)
     let c = rt.vm.byteWorkCounters
