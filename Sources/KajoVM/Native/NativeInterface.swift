@@ -163,9 +163,21 @@ func nativePollSend(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     return unsafe nativeCont
 }
 
-/// Poll at a backward jump (`pc` its target).
+/// The bit of a VT_POLL_JUMP pc with which generated code asks to leave at
+/// once (the lowering's `LEAVE_BIT`): inlined sends, part 1a, step 0, the
+/// way out of a store's slow half when the frame's line has no group.
+let nativeLeaveBit: UInt64 = 1 << 62
+
+/// Poll at a backward jump (`pc` its target). With `nativeLeaveBit` in
+/// `pc`: no poll, the registers saved at `pc` and the driver left for, as a
+/// failed `nativeResume` does (`continue_cold` found no group).
 func nativePollJump(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP) -> NativeAnswer {
     let s = unsafe nState(w)
+    if pc & nativeLeaveBit != 0 {
+        unsafe save(s, nCode(s, hdr) + Int(pc & ~nativeLeaveBit), sp, fp, hdr)
+        unsafe workerOf(s).pointee.nativePoll.coldNoGroup &+= 1
+        return nil
+    }
     let h0 = unsafe hdr - s.pointee.stackBase
     unsafe flushForPoll(s, nCode(s, hdr) + Int(pc), sp, fp, hdr)
     if unsafe pollSlow(s, rewind: 0) { return nil }
@@ -426,18 +438,32 @@ func nativeStoreBarriers(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ i: UInt64,
     let s = unsafe nState(w)
     unsafe workerOf(s).pointee.native.counters.storeBarriers &+= 1
     unsafe storeWithBarriers(s, o, Int(i), v, UInt8(truncatingIfNeeded: site))
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe storeHalfHookAt(hook, o) }
 }
 
 func nativeStoreConflict(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ i: UInt64, _ v: UInt64, _ site: UInt64) {
     let s = unsafe nState(w)
     unsafe workerOf(s).pointee.native.counters.storeConflicts &+= 1
     unsafe storeConflict(s, o, Int(i), v, UInt8(truncatingIfNeeded: site))
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe storeHalfHookAt(hook, o) }
 }
 
 func nativeRemember(_ w: UnsafeMutableRawPointer, _ o: UInt64, _ hv: UInt64, _ site: UInt64) {
     let s = unsafe nState(w)
     unsafe workerOf(s).pointee.native.counters.remembers &+= 1
     unsafe rememberSlow(s, Oop(raw: o), hv, UInt8(truncatingIfNeeded: site))
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe storeHalfHookAt(hook, o) }
+}
+
+/// Inlined sends, part 1a, step 0: a test's hook after a store's slow half
+/// (`storeHalfHookKind`, the object stored into), before generated code goes
+/// on in the frame's cold function (`continue_cold`). The store halves take
+/// no registers, so none are saved: a hook that parks for a stop leaves the
+/// worker's last saved registers (its driver entry's, an older frame of the
+/// same stack) as the stop's view. The tests only.
+@inline(never)
+func storeHalfHookAt(_ hook: UnsafeMutablePointer<NativeWrapperHook>, _ o: UInt64) {
+    if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, storeHalfHookKind, o) }
 }
 
 /// The interface table the generated code calls through, in the order its

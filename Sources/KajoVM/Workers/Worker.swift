@@ -101,6 +101,10 @@ enum LeaveReason: UInt8, Sendable {
     /// `--jit`). Last, so no offset the interpreter reads moves.
     var nativeCache: UnsafeMutablePointer<CacheEntry>? = nil
     var jit: UnsafeMutablePointer<NativeJitWorker>? = nil
+    /// Inlined sends, part 1a (docs/modules/inlined-sends.md): the native
+    /// polls' and the store halves' ways out of a group a stop unbound.
+    /// Last, so no offset the interpreter or a native module reads moves.
+    var nativePoll = NativePollCounters()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -142,6 +146,13 @@ struct NativeGoOn: Sendable, Equatable {
     /// plain success in the same frame (a failure, a suspension, an error).
     var primAfterStop: UInt64 = 0
     var primOther: UInt64 = 0
+}
+
+/// Inlined sends, part 1a (`Worker.nativePoll`), written by the worker's own
+/// thread only: `coldNoGroup`, a store's slow half that found no group for
+/// the frame's method and left for the driver (step 0).
+struct NativePollCounters: Sendable, Equatable {
+    var coldNoGroup: UInt64 = 0
 }
 
 /// The third review's small fixes, part 2, item 2 (`Worker.floatPath`).

@@ -1400,12 +1400,26 @@ fn continue_at(f: &mut F, cont: Value, pc: Value, dn: Value) {
     f.tail_ind(cont, f.fp, f.hdr, top, pc, z);
 }
 
-/// Continue in the cold function of the frame's own method at `pc`.
-fn continue_cold(f: &mut F, pc: Value) {
+/// The bit of a VT_POLL_JUMP pc that asks the VM to leave at once (the
+/// registers saved, no poll), as a failed `nativeResume` does.
+const LEAVE_BIT: i64 = 1 << 62;
+
+/// Continue in the cold function of the frame's own method at `pc`, `dn`
+/// operands deep. Inlined sends, part 1a, step 0: a line emptied meanwhile
+/// (no group) leaves for the driver through VT_POLL_JUMP with `LEAVE_BIT`.
+fn continue_cold(f: &mut F, pc: Value, dn: Value) {
     let m = f.ld(f.hdr, f.k.f_method * 8);
     let ntab = f.ld(f.s, f.k.w_ntab);
     let line = f.b.ins().iadd(ntab, m);
     let grp = f.ld(line, 8);
+    let none = f.cold();
+    f.guard(grp, none);
+    f.in_cold(none, |me| {
+        let sp = sp_at(me, dn);
+        let lp = me.b.ins().bor_imm(pc, LEAVE_BIT);
+        let r = me.vt(VT_POLL_JUMP, &[me.s, lp, sp, me.fp, me.hdr], true);
+        me.out_or_return(r);
+    });
     let cold = f.ld(grp, 24);
     let z = f.c(0);
     f.tail_ind(cold, f.fp, f.hdr, z, pc, z);
@@ -1667,15 +1681,15 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
     // (next, the slot, dn, the site).
     for (id, slot) in [(ids.sh.store_barriers, VT_STORE_BARRIERS), (ids.sh.store_conflict, VT_STORE_CONFLICT)] {
         def!(id, |f, a, b, c| {
-            let (pc, i, _dn, site) = unpack(&mut f, c);
+            let (pc, i, dn, site) = unpack(&mut f, c);
             f.vt(slot, &[f.s, a, i, b, site], false);
-            continue_cold(&mut f, pc);
+            continue_cold(&mut f, pc, dn);
         });
     }
     def!(ids.sh.remember, |f, a, b, c| {
-        let (pc, _i, _dn, site) = unpack(&mut f, c);
+        let (pc, _i, dn, site) = unpack(&mut f, c);
         f.vt(VT_REMEMBER, &[f.s, a, b, site], false);
-        continue_cold(&mut f, pc);
+        continue_cold(&mut f, pc, dn);
     });
     Ok(())
 }

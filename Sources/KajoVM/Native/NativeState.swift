@@ -151,3 +151,7 @@ let dnuHandlerHookKind: Int32 = 4
 /// product's configuration on real code, part 2, step 0; docs/modules/
 /// product-config.md).
 let markedHandlerHookKind: Int32 = 5
+
+/// The hook's kind after a store's slow half (inlined sends, part 1a, step
+/// 0; `storeHalfHookAt`): the method is the object stored into.
+let storeHalfHookKind: Int32 = 8
