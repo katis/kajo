@@ -494,3 +494,87 @@ The A/B: the start against itself (`ab-control/table.md`, both loops at
 tier's A/B (head loop at 0 mod 64, the start's at 32) reads 0.983 to
 1.006 at 1 worker at instructions 1.000, `st-closures` 0.983 the one row
 past the control's spread, on the fast side, with the loop moved.
+
+## The follow-up as built
+
+Build agent, 2026-12-13, from f5a187e, on three faults the main
+session's own runs found (`~/kajo-scratch/image-save-path/followup/prompt.md`).
+The failing runs on f5a187e are `followup/runs/tests-on-f5a187e.txt` (the
+new tests copied onto a `git archive` of f5a187e), the passing runs on
+the head `followup/runs/tests-on-head-1.txt`.
+
+### What is not met, said first
+
+- A name refused by a default folder that could not be had is refused
+  after the save is made: `snapshots` counts it, as for any write the host
+  refused (`followup/runs/unavailable-default.txt`: `snapshots=1
+  savesWritten=0 savesRefused=1`).
+- `..` in a folder's path is resolved lexically (below), so
+  `<link>/..` names the link's own parent, not its target's.
+- A relative `KAJO_SUPPORT_DIR` is read from `/` by the default folder's
+  normalizing; the Kajo app's support root itself (its checkout's path) is
+  read as before.
+- The host's own save still takes the next nil image (question 2 of the
+  hand-back) and `longBytes.runLongWork` keeps its deadline (question 3):
+  neither is in this follow-up.
+
+### F1. A folder is read as a path, and a default never stops a run
+
+`ImageFolders.normalized(_:relativeTo:)` (`Sources/KajoVM/Shell/ImageFolder.swift`)
+is the one normalizing function: a relative path is taken from the
+current directory, empty components (repeated or trailing `/`) and `.`
+are folded, and `..` removes the component before it, staying at the root
+above it. It resolves `..` lexically, not through the file system: the
+folder and its parents may not exist yet (it is made on the first save),
+and what the person wrote is what the host shows back
+(`Smalltalk saveDirectory`). Its callers: `kajo`'s `--saves`
+(`commandLineSaves`), the shells' `saves=` (`shellSaveFolder`) and every
+default folder (`ImageFolders.folder` normalizes what it builds, so a home
+of `/` gives `/Library/Application Support/kajo-cli/Images`, and a home,
+an `XDG_DATA_HOME` or a `KAJO_SUPPORT_DIR` ending in `/` is folded).
+`ImageFolder.refusal(of:)` stays as strict as it was, after the
+normalizing.
+
+A default that still cannot be a folder is no folder:
+`UnavailableSaveFolder` refuses every name with `the default save folder
+could not be had: <why>`, and its folder is nil (`ImageSaver.folder` is
+optional now; `Smalltalk saveDirectory` answers nil). The run goes on. An
+explicit `--saves` that cannot be a folder still stops with exit 2. The
+shells' `saves=` is now read from the current directory too (an app's is
+`/`); an empty `saves=` is refused with its line.
+
+Tests: `SavePathCommandLineTests.aHomeOfSlashOrEndingInSlashNeverStopsARun`
+(`HOME=/` with a program that saves nothing prints its run line; a home
+ending in `/` lands a name under it) and `savesIsReadAsTheSystemReadsAPath`
+(`./dotsaves`, `a//b`, `../up`, `trail/`, an absolute path with `.`, `//`
+and `..`), both failing on f5a187e with `kajo: --saves: a save folder's
+path has an empty, . or .. component`; `SaveFolderTests.pathsAreReadAsTheSystemReadsThem`
+(the table of seventeen spellings and the folded defaults; new API, so not
+run on f5a187e) and `anUnavailableDefaultRefusesWithItsReason`.
+
+### F2. A folder under a linked parent is made
+
+`ImageFolder` makes each missing component with
+`PlatformFiles.makeDirectory(at:)` (`mkdir`, which follows links in the
+parents), added beside `makeDirectory(_:in:)`; the `--sources` file
+primitives keep the latter, which opens the parent with `O_NOFOLLOW`. Only
+the folder itself may not be a link: `save` refuses it before (`lstat`)
+and the descriptor opened with `O_NOFOLLOW` refuses it after.
+`PlatformRuleTests` lists `mkdir` as a platform-only name.
+
+Tests: `ImageFolderTests.aFolderUnderALinkedParentIsMade` (one and two
+missing levels under a parent that is a link), failing on f5a187e with
+`could not be made`; the folder-is-link, link-at-the-name, swapped-folder
+tests and both broken variants still pass, and so does module 8e's
+`LiveClassTests.theFilePrimitivesStayInTheirDirectory`.
+
+### F3. The name rule refuses control characters
+
+`ImageSaveName.refusal` refuses a byte below 0x20 or 0x7F with `the name
+holds a control character (a byte below 0x20, or 0x7F)` (NUL keeps its
+own reason, which comes first). The refusal table has four rows more (a
+newline, a tab, 0x1F, 0x7F), each saved on f5a187e; and
+`SavePathTests.namesTheRuleAcceptsLand` saves a space inside,
+`Kääntö-ñ.img`, exactly 255 bytes, `a.b.img` and `a..b`, each landing under
+its own name. The kernel's method comment, `kajo`'s usage text,
+`docs/modules/image-processes.md` and the table above say it.
