@@ -150,9 +150,17 @@ struct NativeGoOn: Sendable, Equatable {
 
 /// Inlined sends, part 1a (`Worker.nativePoll`), written by the worker's own
 /// thread only: `coldNoGroup`, a store's slow half that found no group for
-/// the frame's method and left for the driver (step 0).
+/// the frame's method and left for the driver (step 0); the polls' ways out
+/// after a stop.
 struct NativePollCounters: Sendable, Equatable {
     var coldNoGroup: UInt64 = 0
+    /// Native polls after a stop that left for the driver
+    /// (`nativePollMustLeave`), and those the broken variant
+    /// `pollIgnoresUnbinding` let go on.
+    var leftAfterStop: UInt64 = 0
+    var ignored: UInt64 = 0
+    /// `NativeUnitsShared.unbinds` as this worker's polls last read it.
+    var unbindsSeen: UInt64 = 0
 }
 
 /// The third review's small fixes, part 2, item 2 (`Worker.floatPath`).

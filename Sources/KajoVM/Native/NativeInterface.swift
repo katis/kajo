@@ -156,6 +156,13 @@ func nativePollSend(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
         unsafe s.pointee.regs.pc &-= Int(len)
         return nil
     }
+    // Inlined sends, part 1a: after a stop that unbound a group (or with
+    // the frame's line empty), back to the driver, which reads the line
+    // and runs the send again.
+    if unsafe nativePollMustLeave(s, hdr) {
+        unsafe s.pointee.regs.pc &-= Int(len)
+        return nil
+    }
     // The frame stays as it was (a poll moves no frame): the send goes on.
     // Its registers here are the send's own (the pc after it, its operands
     // still on the stack), which no resume point has: never resolved.
@@ -187,6 +194,8 @@ func nativePollJump(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: 
     }
     // Part 3: as at a send (the registers are the jump target's).
     if unsafe nativeEpochWanted(s) { return nil }
+    // Inlined sends, part 1a: as at a send.
+    if unsafe nativePollMustLeave(s, hdr) { return nil }
     _ = h0
     return unsafe nativeCont
 }

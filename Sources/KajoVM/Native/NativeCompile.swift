@@ -729,6 +729,13 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
             return out(.dropped)
         }
     }
+    // Inlined sends, part 1a: the dependencies' slots read again.
+    let deps = unsafe publicationDeps(vm, b, m)
+    if case .stale = deps {
+        unsafe releaseRequestSlot(b, rq.slot)
+        unsafe vm.count(.nativeDepPublishDropped)
+        return out(.dropped)
+    }
     // The unit's entries into its span and its registration, before the
     // first line that names one of its groups (the broken order
     // `publishLineBeforeUnit`: after the line and the participation).
@@ -745,6 +752,7 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     unsafe atomicWord(line).pointee.store(g.load(fromByteOffset: GroupOffset.activate, as: UInt64.self), ordering: .releasing)
     unsafe b.pointee.lives[u].groups.wrappingAdd(1, ordering: .relaxed)
     unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
+    unsafe recordNativeDeps(vm, b, m, deps)
     unsafe nativeVerifyEvent(b)
     // Part 3a: workers flush their lookup caches at their next budget check
     // (a method in a cache from before is not entered at a send).

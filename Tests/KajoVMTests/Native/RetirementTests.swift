@@ -717,6 +717,10 @@ func nativeLoopRetirement(noLeave: Bool, quiet: Double) throws -> NativeLoopResu
     let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", thread: true) { c in
         c.sliceNs = 60_000_000_000
         c.nativeTestSwitches.nativeNoEpochLeave = noLeave
+        // Inlined sends, part 1a: a native poll after a stop that unbound a
+        // group leaves for the driver too; the broken variant ("no leave at
+        // a native poll") turns that leave off as well.
+        c.nativeTestSwitches.pollIgnoresUnbinding = noLeave
     }
     let order = ReleaseOrder(vm: rt.vm)
     var hook = unsafe NativePublishHook()
@@ -759,7 +763,10 @@ func nativeLoopRetirement(noLeave: Bool, quiet: Double) throws -> NativeLoopResu
     // publisher's next pass (the broken variant's only reuse).
     _ = eventually(wide) { rt.counter(.nativeRangesReused) == 1 }
     rt.vm.shutdown()
-    r.leaves = rt.vm.nativeEpochLeaves
+    // Inlined sends, part 1a: the poll after the unbinding stop may leave
+    // first (`nativePollMustLeave`), before the publisher asks for the
+    // epoch; either leave counts.
+    r.leaves = rt.vm.nativeEpochLeaves + rt.vm.nativePollCounters.leftAfterStop
     r.preemptions = rt.vm.counters.preemptions
     r.epochWaitMaxMs = Double(rt.vm.nativeCodeEpochWaitMaxNs) / 1e6
     r.failures = rt.nativeVerifierFailures

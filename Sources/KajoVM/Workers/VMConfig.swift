@@ -384,6 +384,17 @@ struct NativeTierTestSwitches: Sendable {
     /// arm Hn of part 1: a primitive that stops or fails finds the frame's
     /// saved registers stale (by hand: part 1's kernel tests failed).
     var primitiveHelperNoSave = false
+    /// Inlined sends, part 1a (docs/modules/inlined-sends.md; the model's
+    /// rules off): the stop that finds a dependency dead keeps the groups
+    /// that name it (counted; the verifier's dependency check),
+    /// `depDeathUnbinds`; the same for a forward, `depForwardUnbinds`; a
+    /// publication takes the dependencies compiled in whatever their slots
+    /// say, `publishChecksDeps`; a native poll after a stop goes on in
+    /// code whose group a stop unbound (counted), `pollRechecksAfterStop`.
+    var depDeathKeepsGroup = false
+    var depForwardKeepsGroup = false
+    var publishIgnoresDeps = false
+    var pollIgnoresUnbinding = false
 }
 
 /// The native tier, compiling in the process, part 2b

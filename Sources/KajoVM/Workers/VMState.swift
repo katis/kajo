@@ -462,6 +462,11 @@ enum Counter: Int, CaseIterable {
     /// word a test's wait reads while one long primitive runs, with no
     /// slice, stop or collection between.
     case byteChunks
+    /// Inlined sends, part 1a (Native/NativeDeps.swift): groups published
+    /// with dependencies, groups unbound for a dependency's death or
+    /// forward, and publications dropped because a dependency's slot no
+    /// longer named what was compiled in.
+    case nativeDepGroups, nativeDepUnboundDeath, nativeDepUnboundForward, nativeDepPublishDropped
 }
 
 /// A snapshot of the counters.

@@ -230,6 +230,10 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         withWorldStopped {
             guard let b = unsafe state.pointee.native else { return }
             for m in methods {
+                // Inlined sends, part 1a: the seam follows a dependency.
+                for d in unsafe b.pointee.bound.pointee.dependents(of: m.raw) {
+                    if let i = unsafe b.pointee.bound.pointee.index[d] { unsafe unbindBound(state, b, i, .test) }
+                }
                 if let i = unsafe b.pointee.bound.pointee.index[m.raw] {
                     unsafe unbindBound(state, b, i, .test)
                     n += 1
@@ -882,6 +886,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         for i in unsafe 0..<state.pointee.workerCount {
             let x = unsafe state.worker(i).pointee.nativePoll
             c.coldNoGroup &+= x.coldNoGroup
+            c.leftAfterStop &+= x.leftAfterStop
+            c.ignored &+= x.ignored
         }
         return c
     }

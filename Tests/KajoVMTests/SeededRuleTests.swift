@@ -179,6 +179,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "ShellBridge.failAllocations": .notPoint("a test knob of the host"),
     "ShellVM.closed": .notPoint("the host's"),
     "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
+    "NativeUnitsShared.unbinds": .notPoint("inlined sends, part 1a: relaxed only, bumped in a stop and read by a worker's poll after it lived through the stop (the stop's mutex orders them)"),
     "NativeUnitsShared.published": .notPoint("part 3a: relaxed only, a hint to flush lookup caches; a stale cache costs an entry, never a fault"),
     "NativeUnitLife.groups": .notPoint("relaxed only: raised inside participation, lowered in stops"),
     "NativeUnitLife.retiredAt": .notPoint("relaxed only: written in the retirement's stop"),

@@ -43,6 +43,9 @@ import Synchronization
 /// Why a bound group was unbound.
 enum NativeUnbindCause {
     case forward, death
+    /// Inlined sends, part 1a: a dependency of the group died or was
+    /// forwarded (counted by `nativeDepDeaths` and `nativeDepForward`).
+    case depDeath, depForward
     /// `VM.unbindNativeForTest`: counted as neither.
     case test
 }
@@ -138,6 +141,8 @@ func unbindBound(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ i:
     unsafe atomicWord(line + 8).pointee.store(0, ordering: .relaxed)
     unsafe b.pointee.bound.pointee.remove(at: i)
     unsafe nativeVerifyEvent(b)
+    // Inlined sends, part 1a: a native poll after this stop reads its line.
+    unsafe b.pointee.shared.pointee.unbinds.wrappingAdd(1, ordering: .relaxed)
     if cause == .forward { unsafe vm.count(.nativeUnboundForward) } else if cause == .death { unsafe vm.count(.nativeUnboundDeath) }
     var u = -1
     for k in unsafe 0..<b.pointee.made.pointee.load(ordering: .acquiring) where unsafe b.pointee.units[k].holds(e.group) { u = k; break }
@@ -153,7 +158,10 @@ func unbindBound(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ i:
 /// forward. World stopped. Answers whether it was bound.
 @discardableResult
 func nativeUnbindForward(_ vm: VMPointer, _ o: UInt64) -> Bool {
-    guard let b = unsafe vm.pointee.native, let i = unsafe b.pointee.bound.pointee.index[o] else { return false }
+    guard let b = unsafe vm.pointee.native else { return false }
+    // Inlined sends, part 1a: the groups that name `o` as a dependency.
+    unsafe nativeDepForward(vm, b, o)
+    guard let i = unsafe b.pointee.bound.pointee.index[o] else { return false }
     unsafe unbindBound(vm, b, i, .forward)
     return true
 }
@@ -178,6 +186,10 @@ func nativeDeathPass(_ vm: VMPointer, dead: (UInt64) -> Bool) -> [UInt64] {
         }
         i -= 1
     }
+    // Inlined sends, part 1a (the model's `depDeathUnbinds`): every bound
+    // group that names a dead method as a dependency, in this stop, before
+    // any entry is swept and given out again.
+    unsafe nativeDepDeaths(vm, b, dead: dead)
     // Part 2b (docs/modules/native-tier-compile.md; the model's
     // `deathClearsRequest`): the requests' weak list too. A dead method's
     // slot is cleared in the stop that finds it dead, before its entry can

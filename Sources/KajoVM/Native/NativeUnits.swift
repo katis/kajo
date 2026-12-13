@@ -87,10 +87,17 @@ struct NativeUnitsShared: ~Copyable {
     /// flushes its own lookup caches at its next budget check. A hint: a
     /// stale cache costs an entry, never a fault.
     let published: Atomic<UInt64>
+    /// Inlined sends, part 1a (docs/modules/inlined-sends.md): groups
+    /// unbound so far, bumped in the stop that unbinds (`unbindBound`). A
+    /// native poll after a stop compares it with the worker's own copy
+    /// (`NativePollCounters.unbindsSeen`) and leaves for the driver when it
+    /// moved or the frame's line is empty.
+    let unbinds: Atomic<UInt64>
     init() {
         live = VMWord(0)
         shutdown = Atomic(false)
         published = Atomic(0)
+        unbinds = Atomic(0)
     }
 }
 
@@ -156,6 +163,22 @@ struct NativeBoundList {
     /// Part 2b, step 3: the event count (`NativeBinding.verifyEvents`) at
     /// the verifier's last run; written by the verifier, in a stop.
     var verifiedAt: UInt64 = 0
+    /// Inlined sends, part 1a (docs/modules/inlined-sends.md; the model's
+    /// `dependency`): the methods a bound group's code names besides its
+    /// own, by the bound method's oop, each with the hash it had at the
+    /// publication. A raw side table: oops as numbers, held by nothing (a
+    /// dependency's death or forward unbinds the group in that stop). Written
+    /// at a publication inside the publisher's participation, with the line;
+    /// read and cut in stops.
+    var deps: [UInt64: NativeDeps] = [:]
+    /// Dependencies a stop found dead or forwarded, for the verifier at the
+    /// end of that stop: no bound group may still name one.
+    var depsGone: [UInt64] = []
+
+    /// The bound methods whose groups name `d`.
+    func dependents(of d: UInt64) -> [UInt64] {
+        deps.compactMap { $0.value.oops.contains(d) ? $0.key : nil }
+    }
 
     mutating func append(_ b: NativeBound) {
         index[b.oop] = entries.count
@@ -172,7 +195,27 @@ struct NativeBoundList {
         }
         entries.removeLast()
         index[gone] = nil
+        deps[gone] = nil
     }
+}
+
+/// Inlined sends, part 1a: what a bound group's code names besides its own
+/// method, and each one's content hash at the publication.
+struct NativeDeps {
+    var oops: [UInt64]
+    var hashes: [(UInt64, UInt64)]
+}
+
+/// Inlined sends, part 1a: dependencies declared for a method's next
+/// publication (the test seam `VM.declareNativeDependencies`, in place of
+/// inlined code): the method's oop at the declaration, the request slots
+/// that name each dependency (the requests' weak list: a death clears one,
+/// a forward rewrites it) and the oop each named then (what was compiled
+/// in). Under `requestLock`.
+struct NativeDepDeclaration {
+    let method: UInt64
+    let slots: [Int]
+    let oops: [UInt64]
 }
 
 /// A request: a method named by `slot` of the requests' weak list
@@ -251,6 +294,9 @@ struct NativeRequestQueue {
     var reuses: [NativeReuse] = []
     var wake = false
     var list = NativeRequestList()
+    /// Inlined sends, part 1a: dependencies declared for methods' next
+    /// publications (the test seam).
+    var depDeclarations: [NativeDepDeclaration] = []
     /// Part 3a: when the oldest request now queued was queued (the compile
     /// thread gathers for `NativeJitConfig.gatherUs` after it).
     var firstAt: UInt64 = 0
@@ -598,6 +644,14 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
                 return .dropped
             }
         }
+        // Inlined sends, part 1a: the dependencies' slots read again.
+        let deps = unsafe publicationDeps(vm, b, m)
+        if case .stale = deps {
+            if inside { unsafe leaveVM(vm, pw) }
+            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe vm.count(.nativeDepPublishDropped)
+            return .dropped
+        }
         at(.compared, m)
         let line = unsafe b.pointee.table + Int(truncatingIfNeeded: m)
         unsafe atomicWord(line + 8).pointee.store(UInt64(group), ordering: .releasing)
@@ -607,6 +661,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
         // root, and dies in an old-space cycle like any other object).
         unsafe b.pointee.lives[unit].groups.wrappingAdd(1, ordering: .relaxed)
         unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
+        unsafe recordNativeDeps(vm, b, m, deps)
         unsafe nativeVerifyEvent(b)
         unsafe releaseRequestSlot(b, rq.slot)
         unsafe vm.count(.nativeGroupsPublished)
@@ -874,6 +929,8 @@ func verifyNativeNow(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) 
     }
     unsafe vm.pointee.schedLock.unlock()
     unsafe vm.count(.nativeVerifies)
+    // Inlined sends, part 1a: the groups' dependencies.
+    unsafe verifyNativeDeps(vm, b, &problems)
     for p in problems { unsafe nativeVerifierFailed(vm, b, p) }
 }
 

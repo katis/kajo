@@ -645,6 +645,12 @@ extension Headless {
                 ("nativeRequestsDead", "\(v[.nativeRequestsDead])"),
                 ("nativeVerifyMs", unsafe String(format: "%.3f", Double(v[.nativeVerifyNs]) / 1e6)),
                 ("nativeRetiredUnitList", retired.isEmpty ? "-" : retired.map(String.init).joined(separator: ","))]
+        // Inlined sends, part 1a: the groups' dependencies and the polls'
+        // ways out after a stop.
+        let np = vm.nativePollCounters
+        out += [("nativeDepGroups", "\(v[.nativeDepGroups])"), ("nativeDepUnboundDeath", "\(v[.nativeDepUnboundDeath])"),
+                ("nativeDepUnboundForward", "\(v[.nativeDepUnboundForward])"), ("nativeDepPublishDropped", "\(v[.nativeDepPublishDropped])"),
+                ("nativePollsLeftAfterStop", "\(np.leftAfterStop)"), ("nativeColdNoGroup", "\(np.coldNoGroup)")]
         // Part 2c: the compile thread's fields (none without `--jit`).
         out += vm.nativeJitFields
         return out
