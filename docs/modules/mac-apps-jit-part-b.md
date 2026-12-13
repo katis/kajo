@@ -640,3 +640,69 @@ after is a9384a9's.
    in `Prebuilt/lib`, the dmg 10.5 MB larger)? Recommended: yes for now
    (the brief's choice 1); a smaller form would be a dynamic library,
    which a developer's own hardened signing would break.
+
+### The tier
+
+`just check --dry-run` on c5476a0 named the Swift tier (16 of 18 files
+chose it; the changed scripts each have the row `none`), 8 gates.
+
+**The first run** (`~/kajo-scratch/part-b/check/gates.log`, on c5476a0,
+the code of a9384a9): `check-tier done swift failed=1 5103s`. The one
+failure was this module's: `tsan-load`'s compiler shard,
+`AppServingTests.aDevelopmentBuildServesAtLaunchWithItsStoresToken`, "no
+reply to evaluate within 60.0 s". The shard's own order showed the cause:
+the serving test opened its session (line 396) and then waited for an
+evaluate that hops to the main thread for a view call, while
+`AppJitTests.aDebugAppWithTheCompilerRunsTheHotJitAndCompiles`, a
+`@MainActor` test in a suite run beside it, held the main thread in its
+wait for 53 s; both ended at 1110 s. Forced by hand with
+`KAJO_APP_JIT_TEST=nocompiler` (the hot test's wait then runs its whole
+60 s): the old form fails the serving test with the gate's own line, the
+new form passes it (`byhand/force-old.txt`, `force-new.txt`). Fixed in
+c56151c (the wait runs off the main thread, a test file only); the
+changed suites passed again under the sanitizer beside twelve loops (41
+tests, 0 reports, `byhand/tsan-2/summary.txt`, 15:27:45).
+
+**The second run** (`~/kajo-scratch/part-b/check-2/gates.log`, on c56151c,
+the true final commit): `check-tier done swift failed=1 4954s`, every gate
+`leftover=0`. Gate times against the last Swift tier's
+(`~/kajo-scratch/typing-idle/default/check-4/gates.log`, 9aace07):
+
+| gate | this run | the last tier |
+|---|---|---|
+| clean-build | 20 s | 20 s |
+| swift-test | 532 s | 565 s |
+| tsan-load | 3343 s, rc 1 | 3449 s |
+| kernel-test | 131 s | 132 s |
+| jit-default | 233 s | 231 s |
+| linux | 159 s | 160 s |
+| apps | 157 s | 157 s |
+| new-check | 379 s | 305 s (the two iOS Debug rows and the Debug app's launch with its evaluate) |
+| the tier | 4954 s | 5052 s |
+
+Test counts: the compiler shard 250 tests in 49 suites (244 in 48), the
+tools phase 41, the VM shard 665; 0 sanitizer reports in every shard.
+`apps`: `compiler macos: KajoAOT=994 KajoAppJit=14 lowering=10
+lower_entries=8`, `compiler ios:` 0 of each. `new-check`: `macos-debug:
+launch (the default) ... engine=jit-hot eval=1 jit_lowered=10
+jit_entered=9998`, `new-check: ok`. The margins table has no THIN row and
+one PAST row, the failure itself.
+
+**Its one failure is not shown to be this module's.** `tsan-load`'s tools
+phase, `DevelopmentAnswersTests.aSavedImageKeepsItsStops`, "no reply to
+session.open within 60.0 s" (the target made from a saved image with a
+stop standing; the other seven `session.open` waits of the gate took 0.15
+to 1.17 s). Under a clause written before any count
+(`thin/clause.txt`, 16:33:25): the suite under the sanitizer beside twelve
+loops failed 0 of 3 on the head and 0 of 3 on the start (`thin/count.txt`,
+16:51 to 17:05, 12 of 12 loops alive each time, 128 s a run). Read: the
+test runs a `RunningTarget` over `ShellVM.snapshot`, and the diff touches
+neither; a wait with no reply at all is the class of decision 102's
+`anErrorWithNoClientStopsAndALaterClientFindsIt` in the same suite (no
+reply to `session.open` once, 0 of 3 after). Counted alone it is counted
+without the tools phase's load beside it, so the counts say nothing of how
+often the gate will fail. The tier was not run again.
+
+The checks by hand ran on a9384a9; c56151c changes one test file, whose
+suites were run again by hand under the sanitizer (above) and in the
+second tier.
