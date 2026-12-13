@@ -86,6 +86,7 @@ func recordNativeDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
 /// broken variant: counted and kept). The dead dependencies are left for the
 /// verifier at the end of the stop. World stopped. Answers the bound
 /// methods unbound.
+@discardableResult
 func nativeDepDeaths(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, dead: (UInt64) -> Bool) -> Int {
     let list = unsafe b.pointee.bound
     guard unsafe !list.pointee.deps.isEmpty else { return 0 }
@@ -108,6 +109,7 @@ func nativeDepDeaths(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
 /// A forward of `f` (`becomeForward`'s source): every bound group that names
 /// it as a dependency is unbound (`depForwardKeepsGroup`: counted and kept).
 /// World stopped. Answers the groups unbound.
+@discardableResult
 func nativeDepForward(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ f: UInt64) -> Int {
     let list = unsafe b.pointee.bound
     guard unsafe !list.pointee.deps.isEmpty else { return 0 }
