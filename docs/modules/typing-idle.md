@@ -636,3 +636,59 @@ engine-chosen to runtime-made from each console's two steps: O1 56.0 to
   is starved for good beside the storm, is not known. A next run of the
   rule needs that row changed (a longer wait, the check's priority, or
   the row dropped beside the storm); that is the rule's author's.
+
+## The main session's check of the third run
+
+Under `~/kajo-scratch/typing-idle/default/verify/rule.txt` (written
+08:00:53, before the agent started).
+
+- V1. The hand-back against the rule and the prompt: every block the
+  rule names was run, F as one block a target (the agent's reading of
+  "three arms a block", accepted), the I launches without the launch
+  report as in decision 109. Step 3 not done, rightly: the verdict is NO.
+- V2. `rule.txt` has the hash kept before the run and its time is
+  08:00:00; the first launch is 08:05:30.
+- V3. The main session's reader (`default/verify/rd.py`, its output
+  `read-mine.txt`) from the raw block files, result lines, consoles, key
+  files and probe files: every clause's arm medians, d, twin, range,
+  bound and reading as the agent's, and the verdict NO with no clause NO.
+  One number differs: the range of the draw's median over the
+  interpreted launches, 0.365 ms against the agent's 0.337 (the
+  per-launch median taken another way); the clause reads YES under both
+  at a d of 0.02. The 99th percentile read by interpolation and by rank
+  gives the same readings.
+- V4. Rotation in every block `abH bHa Hab` round by round (Tn: `aH
+  Ha`). Failed launches: 36 of 36 in T beside the storm, 0 elsewhere.
+  Late: five in F-app, every eighth position. Every hot launch
+  `engine=jit-hot` with no fallback, every other the interpreter. No
+  zero in frames, turns or instructions.
+- V5. YES with d above the twins: the scripted session beside the storm
+  in its short group (3.5 against 2.5, bound 16), colouring's 99th
+  percentile idle (0.337 against 0.137, bound 3.0), and the set-up in
+  both targets (8.55 and 9.4 ms against twins of 0.25 and 0.9, bound 20,
+  every hot launch above every interpreted one). NOT DECIDED: the two
+  long groups of the scripted session beside the storm (H 2, interpreted
+  10; one launch at 19.6 s) and the five readings of T beside the storm.
+- V6. Not applicable: the default was not turned on.
+- V7. The doc's diff from 644ada3 is one hunk, `@@ -519,3 +519,120 @@`,
+  no line removed; no process of the agent's; `git status` clean; no
+  token in a kept file.
+- V8. Not verified: the agent's reader line by line; why the checker
+  does not answer beside the storm (the main session read that its
+  Process runs at `userBackgroundPriority` and that the storm row burns
+  754 s of CPU in 150 s on five workers; nothing was forced).
+
+## The rule's addendum (the fourth reading)
+
+Written by the main session on 2026-12-13 at 10:38:18, after run 3's
+numbers, and it says so
+(`~/kajo-scratch/typing-idle/default/rule-addendum.txt`, its hash in
+`verify/rule-addendum-hash.txt`). `rule.txt` is unchanged and run 3's
+verdict is NO. The addendum replaces the row that cannot run ("T, load
+storm") by Ts: the same typing row beside the storm without the wait,
+arms O1, O2 and H, twelve rounds. A guard stands where the wait stood:
+if more than 5 percent of any arm's keys are typed on efficiency cores,
+the block is not decided. The four readings of C2 and the reading of C3
+are taken over Ts with the rule's own floors. Run 3's other readings
+stand. YES when Ts is decided, none of its five readings is NO and each
+is YES in at least one group. One run of the block.
