@@ -22,6 +22,18 @@ struct Templates {
     /// compiler and the linker) and only Debug's linker flags name them.
     static let developmentFrameworks = "-framework KajoAppDevelopment -framework KajoDev"
 
+    /// The Mac apps under the hot JIT, part B (docs/modules/mac-apps-jit-part-b.md):
+    /// the compiler a Debug build on the Mac links, by the same rule as the
+    /// development half (a `link: false` product, named by Debug's flags
+    /// alone): the two prebuilt frameworks and the lowering's static
+    /// library, whole, with its eight entries kept. The iOS target and every
+    /// Release build name none of it.
+    static let compilerFrameworks = "-framework KajoAppJit -framework KajoAOT"
+    static let loweringEntries = ["abi", "object", "memory_abi", "memory", "memory_release", "region_new", "region_free", "region_stats"]
+    static var loweringFlags: String {
+        "\"-Wl,-force_load,$(KAJO_LOWERING)\" " + loweringEntries.map { "-Wl,-u,_kajo_lower_\($0)" }.joined(separator: " ")
+    }
+
     /// AOT 2 (docs/modules/aot-product.md): the native module's options. Since
     /// the Release module's part 4 (docs/modules/cranelift-release-part-4.md)
     /// the lowering makes the module, and its default is its product
@@ -66,7 +78,7 @@ struct Templates {
           and `src/` and serves
           the Kajo development protocol from launch (Bonjour `_kajo-dev._tcp`,
           named "\(name) on <device>"). Its pairing screen is a shake away on
-          iOS and in the app menu (Pairing…, shift-command-P) on the Mac.
+          iOS and in the app menu (Pairing…, shift-command-P) on the Mac.\(macDebugReadme)
         - Release bundles a sealed release image of the same sources and links
           no development code; it does not serve.
         - The images are built by `scripts/build-images.sh` in a build phase,
@@ -76,7 +88,7 @@ struct Templates {
           prebuilt `kajo`, which has the lowering in it; no C compiler runs).
           The project's setting `KAJO_NATIVE` turns it off: `NO` in
           `project.yml`, or `KAJO_NATIVE=NO` on one `xcodebuild` line, and the
-          app runs its methods interpreted. Debug is interpreted either way.
+          app runs its methods interpreted. Debug links no native module either way.
 
         Develop live from the Mac: run the Debug build, read the token off its
         pairing screen, and connect the tools or the CLI to `bonjour:<name>`;
@@ -87,21 +99,65 @@ struct Templates {
         """
     }
 
-    var mainSwift: String {
+    /// The README's sentence on the Mac's Debug build (none without a Mac
+    /// target).
+    var macDebugReadme: String {
+        guard spec.has(.macOS) else { return "" }
+        return """
+
+        - The Mac's Debug build also links Kajo's compiler, and the launch
+          argument `kajo-jit=hot|all|product|off` chooses what runs the app's
+          methods: the hot JIT (compiled into memory while the app runs) or
+          the interpreter. Every Release build and the iOS builds carry no
+          compiler.
         """
+    }
+
+    var mainSwift: String {
+        guard spec.has(.macOS) else {
+            return """
+            // The app's whole Swift, the same for every target: the bundled image
+            // to Kajo. Debug adds the development half, which serves the
+            // development protocol from launch; Release links none of it.
+
+            import KajoApp
+            #if DEBUG
+            import KajoAppDevelopment
+            #endif
+
+            @main enum Main {
+                static func main() {
+                    let app = KajoAppConfiguration(name: "\(name)", appClass: "\(name)App")
+                    #if DEBUG
+                    KajoApplication.main(app, development: Development())
+                    #else
+                    KajoApplication.main(app)
+                    #endif
+                }
+            }
+
+            """
+        }
+        return """
         // The app's whole Swift, the same for every target: the bundled image
         // to Kajo. Debug adds the development half, which serves the
-        // development protocol from launch; Release links none of it.
+        // development protocol from launch, and on the Mac the compiler, which
+        // runs the hot JIT; Release links none of it.
 
         import KajoApp
         #if DEBUG
         import KajoAppDevelopment
+        #if os(macOS)
+        import KajoAppJit
+        #endif
         #endif
 
         @main enum Main {
             static func main() {
                 let app = KajoAppConfiguration(name: "\(name)", appClass: "\(name)App")
-                #if DEBUG
+                #if DEBUG && os(macOS)
+                KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
+                #elseif DEBUG
                 KajoApplication.main(app, development: Development())
                 #else
                 KajoApplication.main(app)
@@ -129,15 +185,16 @@ struct Templates {
     }
 
     /// The dependencies both targets have: the prebuilt runtime, and the
-    /// development half built for the compiler but linked by Debug alone.
-    var dependencies: String {
+    /// development half built for the compiler but linked by Debug alone;
+    /// the Mac target's also the compiler, the same way (`mac`).
+    func dependencies(mac: Bool) -> String {
         """
             dependencies:
               - package: Kajo
                 product: KajoApp
               - package: Kajo
                 product: KajoAppDevelopment
-                link: false
+                link: false\(mac ? "\n      - package: Kajo\n        product: KajoAppJit\n        link: false" : "")
             preBuildScripts:
               - name: Build the native module
                 basedOnDependencyAnalysis: false
@@ -173,12 +230,16 @@ struct Templates {
               configs:
                 Debug:
                   INFOPLIST_FILE: Info-macOS-Debug.plist
-                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks)
+                  # The compiler: the app's code in the executable itself (no
+                  # debug dylib), where the lowering's entries are looked up.
+                  ENABLE_DEBUG_DYLIB: NO
+                  KAJO_LOWERING: \(checkout)/Prebuilt/lib/libkajo_lower.a
+                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) \(Templates.compilerFrameworks) \(Templates.loweringFlags)
                 Release:
                   INFOPLIST_FILE: Info-macOS-Release.plist
                   OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
 
-        """ + dependencies
+        """ + dependencies(mac: true)
     }
 
     var iosTarget: String {
@@ -203,7 +264,7 @@ struct Templates {
                   INFOPLIST_FILE: Info-iOS-Release.plist
                   OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
 
-        """ + dependencies
+        """ + dependencies(mac: false)
     }
 
     var projectYML: String {
@@ -226,7 +287,7 @@ struct Templates {
             ENABLE_USER_SCRIPT_SANDBOXING: NO
             # YES (the default) compiles the Release image's methods to native
             # code linked into the app (scripts/build-native.sh); NO runs them
-            # interpreted. Debug builds are interpreted either way.
+            # interpreted. Debug builds link no native module either way.
             KAJO_NATIVE: \(spec.native ? "YES" : "NO")
             KAJO_NATIVE_LDFLAGS_YES: -Wl,-force_load,$(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
             KAJO_NATIVE_LDFLAGS_NO: ""

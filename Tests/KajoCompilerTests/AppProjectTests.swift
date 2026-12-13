@@ -64,7 +64,9 @@ func scratchDirectory(_ tag: String) -> String {
         // Debug links the development objects, Release does not; neither
         // links the development product through Xcode.
         #expect(yml.components(separatedBy: "-framework KajoAppDevelopment -framework KajoDev").count == 3)
-        #expect(yml.components(separatedBy: "link: false").count == 3)
+        // The development product in both targets, the compiler's in the
+        // Mac target (part B).
+        #expect(yml.components(separatedBy: "link: false").count == 4)
     }
 
     @Test func thePinIsTheCheckoutsPrebuiltPackageInBothConfigurations() throws {
@@ -86,8 +88,65 @@ func scratchDirectory(_ tag: String) -> String {
         // The build phase compiles nothing: no swift, no toolchain.
         #expect(!script.contains("swift build") && !script.contains("swiftly"))
         let app = try #require(files.first { $0.path == "Sources/App.swift" }).text
-        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#endif"))
+        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#endif\n#endif"))
         #expect(files.contains { $0.path == "src/NotesApp.class.st" })
+    }
+
+    /// Part B (docs/modules/mac-apps-jit-part-b.md): the compiler is linked
+    /// by the Mac target's Debug configuration alone, with the debug dylib
+    /// off there, and handed in by the Swift under `#if DEBUG && os(macOS)`;
+    /// the iOS target and every Release configuration name none of it.
+    @Test func theMacDebugBuildAloneCarriesTheCompiler() throws {
+        let files = try generated(fixtureSpec)
+        let yml = try #require(files.first { $0.path == "project.yml" }).text
+        let lowering = "\"-Wl,-force_load,$(KAJO_LOWERING)\" -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi"
+            + " -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free"
+            + " -Wl,-u,_kajo_lower_region_stats"
+        let macDebug = """
+                Debug:
+                  INFOPLIST_FILE: Info-macOS-Debug.plist
+                  # The compiler: the app's code in the executable itself (no
+                  # debug dylib), where the lowering's entries are looked up.
+                  ENABLE_DEBUG_DYLIB: NO
+                  KAJO_LOWERING: /path/to/kajo/Prebuilt/lib/libkajo_lower.a
+                  OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT \(lowering)
+
+        """
+        #expect(yml.contains(macDebug), "the Mac target's Debug configuration")
+        // Once each: the Mac Debug flags, the setting, the dylib, the product.
+        for once in ["-framework KajoAppJit", "-framework KajoAOT", "-force_load,$(KAJO_LOWERING)", "KAJO_LOWERING:", "ENABLE_DEBUG_DYLIB",
+                     "product: KajoAppJit\n        link: false"] {
+            #expect(yml.components(separatedBy: once).count == 2, "\(once) once")
+        }
+        // The product is the Mac target's dependency, before the iOS target.
+        let mac = try #require(yml.range(of: "Sample-macOS:")), ios = try #require(yml.range(of: "Sample-iOS:"))
+        let jit = try #require(yml.range(of: "product: KajoAppJit"))
+        #expect(mac.upperBound < jit.lowerBound && jit.upperBound < ios.lowerBound)
+        #expect(!yml[ios.lowerBound...].contains("KajoAppJit") && !yml[ios.lowerBound...].contains("kajo_lower"))
+        // Release names none of it.
+        for release in yml.components(separatedBy: "Release:").dropFirst() {
+            let config = release.components(separatedBy: "dependencies:").first ?? ""
+            #expect(!config.contains("KajoAppJit") && !config.contains("KajoAOT") && !config.contains("kajo_lower"), "\(config)")
+        }
+        let app = try #require(files.first { $0.path == "Sources/App.swift" }).text
+        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#endif\n#endif\n"))
+        #expect(app.contains("""
+                #if DEBUG && os(macOS)
+                KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
+                #elseif DEBUG
+                KajoApplication.main(app, development: Development())
+                #else
+                KajoApplication.main(app)
+                #endif
+        """))
+        // An iOS-only project names nothing of the compiler.
+        var spec = fixtureSpec
+        spec.platforms = [.iOS]
+        for f in try generated(spec) {
+            // (build-native.sh names KAJO_LOWER_LIB's libkajo_lower.dylib, a
+            // tool's library for kajo aot, as before.)
+            #expect(!f.text.contains("KajoAppJit") && !f.text.contains("_kajo_lower_") && !f.text.contains("KAJO_LOWERING"), "\(f.path)")
+        }
     }
 
     @Test func theWizardsTargetsChooseThePlatforms() throws {

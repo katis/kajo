@@ -20,7 +20,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     # YES (the default) compiles the Release image's methods to native
     # code linked into the app (scripts/build-native.sh); NO runs them
-    # interpreted. Debug builds are interpreted either way.
+    # interpreted. Debug builds link no native module either way.
     KAJO_NATIVE: YES
     KAJO_NATIVE_LDFLAGS_YES: -Wl,-force_load,$(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
     KAJO_NATIVE_LDFLAGS_NO: ""
@@ -42,7 +42,11 @@ targets:
       configs:
         Debug:
           INFOPLIST_FILE: Info-macOS-Debug.plist
-          OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev
+          # The compiler: the app's code in the executable itself (no
+          # debug dylib), where the lowering's entries are looked up.
+          ENABLE_DEBUG_DYLIB: NO
+          KAJO_LOWERING: /path/to/kajo/Prebuilt/lib/libkajo_lower.a
+          OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT "-Wl,-force_load,$(KAJO_LOWERING)" -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats
         Release:
           INFOPLIST_FILE: Info-macOS-Release.plist
           OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
@@ -51,6 +55,9 @@ targets:
         product: KajoApp
       - package: Kajo
         product: KajoAppDevelopment
+        link: false
+      - package: Kajo
+        product: KajoAppJit
         link: false
     preBuildScripts:
       - name: Build the native module

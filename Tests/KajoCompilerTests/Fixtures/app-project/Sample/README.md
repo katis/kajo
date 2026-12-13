@@ -16,6 +16,11 @@ bundled image to Kajo.
   the Kajo development protocol from launch (Bonjour `_kajo-dev._tcp`,
   named "Sample on <device>"). Its pairing screen is a shake away on
   iOS and in the app menu (Pairing…, shift-command-P) on the Mac.
+- The Mac's Debug build also links Kajo's compiler, and the launch
+  argument `kajo-jit=hot|all|product|off` chooses what runs the app's
+  methods: the hot JIT (compiled into memory while the app runs) or
+  the interpreter. Every Release build and the iOS builds carry no
+  compiler.
 - Release bundles a sealed release image of the same sources and links
   no development code; it does not serve.
 - The images are built by `scripts/build-images.sh` in a build phase,
@@ -25,7 +30,7 @@ bundled image to Kajo.
   prebuilt `kajo`, which has the lowering in it; no C compiler runs).
   The project's setting `KAJO_NATIVE` turns it off: `NO` in
   `project.yml`, or `KAJO_NATIVE=NO` on one `xcodebuild` line, and the
-  app runs its methods interpreted. Debug is interpreted either way.
+  app runs its methods interpreted. Debug links no native module either way.
 
 Develop live from the Mac: run the Debug build, read the token off its
 pairing screen, and connect the tools or the CLI to `bonjour:<name>`;

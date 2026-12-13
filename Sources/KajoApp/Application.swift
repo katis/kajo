@@ -34,6 +34,13 @@ import UIKit
 // its windows and the event loop. A development build passes the
 // development half (KajoAppDevelopment), which serves the protocol from
 // launch; a release build passes nothing and links none of it.
+//
+// Part B of the Mac apps under the hot JIT (docs/modules/mac-apps-jit-part-b.md):
+// a Debug build on the Mac also passes the compiler (`import KajoAppJit`,
+// `compiler: KajoAppJit.compiler`, under `#if DEBUG` and `#if os(macOS)`),
+// and the app reads `kajo-jit=hot|all|product|off`; with none it takes
+// `KajoApplication.hotByDefault`. No argument, request or image method gives
+// an app a compiler its build does not carry.
 
 /// What a generated app tells the library: its name, the Smalltalk class
 /// whose class-side `open` starts it, the image it bundles, and the VM's
@@ -73,14 +80,25 @@ public struct KajoAppConfiguration: Sendable {
     public let configuration: KajoAppConfiguration
     public let platform: ShellPlatform
     public let development: AppDevelopment?
+    /// Part B: the compiler the app's build carries (a Debug build on the
+    /// Mac), or nil.
+    public let compiler: AppJit?
+    /// The launch's arguments and environment the engine's choice reads
+    /// (`kajo-jit=`; the set-up's settings and seams). A test hands its own.
+    public var arguments: [String] = CommandLine.arguments
+    public var environment: [String: String] = ProcessInfo.processInfo.environment
+    /// The line a `kajo-jit=` the app cannot have was refused with, or nil.
+    public private(set) var engineRefusal: String?
     public private(set) var runtime: ShellRuntime?
     /// The shake on iOS, the development build's way to its pairing screen.
     public var onShake: (() -> Void)?
 
-    public init(configuration: KajoAppConfiguration, platform: ShellPlatform, development: AppDevelopment?) {
+    public init(configuration: KajoAppConfiguration, platform: ShellPlatform, development: AppDevelopment?,
+                compiler: AppJit? = nil) {
         self.configuration = configuration
         self.platform = platform
         self.development = development
+        self.compiler = compiler
     }
 
     /// Open the image (the bundled one, or `imagePath`) and run the app
@@ -109,15 +127,26 @@ public struct KajoAppConfiguration: Sendable {
         // name a program gives `Smalltalk snapshot:` goes into the app's
         // own folder, made on the first save.
         o.saves = KajoApplication.saveFolder()
+        // Part B: the engine. A choice the app cannot have is refused with a
+        // line and the app runs as it would have; a choice whose set-up
+        // fails falls back to the interpreter with one line (part A's rule).
+        let (choice, refusal) = AppEngine.appChoice(arguments: arguments, compiler: compiler, hotByDefault: KajoApplication.hotByDefault,
+                                                    native: o.native != nil, environment: environment)
+        engineRefusal = refusal
+        if let refusal { appLog(refusal) }
+        LaunchTrace.step("engine-chosen", "jit=\(choice?.mode ?? "off")")
         let rt: ShellRuntime
         do {
             rt = try ShellRuntime(imagePath: imagePath ?? configuration.imagePath, options: o, platform: platform,
-                                  events: appTranscriptSink())
+                                  events: appTranscriptSink(), engine: choice)
         } catch {
             platform.showStatus("\(configuration.name): \(error)")
             return false
         }
         runtime = rt
+        LaunchTrace.step("runtime-made", LaunchReport.engineFields(rt))
+        if let line = rt.engineResult.line { appLog(line) }
+        appLog("mode=app run=engine build=\(development == nil ? "release" : "debug") \(LaunchReport.engineFields(rt))")
         if o.native != nil { appLog(nativeBindLine(rt.vm)) }
         LaunchTrace.step("image-opened")
         rt.start()
@@ -314,16 +343,23 @@ public enum LaunchTrace {
 public enum KajoApplication {
     /// The running app, once its host exists.
     @MainActor public private(set) static var current: KajoAppRunner?
-    @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?)?
+    @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?, AppJit?)?
+    /// Part B: whether a generated app that carries the compiler (a Debug
+    /// build on the Mac) runs the hot JIT when no `kajo-jit=` is given,
+    /// decided by the rule of docs/modules/mac-apps-jit-part-b.md, step 4.
+    /// An app with no compiler runs as it always did either way.
+    public static let hotByDefault = false
     /// A release build's frames window (`kajo-frames=`), while it runs.
     @MainActor static var frames: FrameWindow?
 
     /// Run the app: the platform's application object, the host, the
     /// runtime, the app class opened after the first frame. `development`
-    /// is a development build's half (nil in a release build).
-    @MainActor public static func main(_ configuration: KajoAppConfiguration, development: AppDevelopment? = nil) -> Never {
+    /// is a development build's half (nil in a release build); `compiler`
+    /// the compiler a Debug build on the Mac carries (nil elsewhere).
+    @MainActor public static func main(_ configuration: KajoAppConfiguration, development: AppDevelopment? = nil,
+                                       compiler: AppJit? = nil) -> Never {
         if let kernel = KernelBench.requested() { exit(KernelBench.run(kernel)) }
-        pending = (configuration, development)
+        pending = (configuration, development, compiler)
         #if os(macOS)
         // No window restoration: after a crash AppKit would ask, in a modal
         // alert at launch, whether to reopen windows (the Smalltalk windows
@@ -346,8 +382,8 @@ public enum KajoApplication {
     /// Make the runner on `platform` and open the app after the first frame
     /// (iOS kills an app that blocks its main thread at launch).
     @MainActor static func launch(on platform: ShellPlatform) -> KajoAppRunner? {
-        guard let (c, d) = pending else { return nil }
-        let r = KajoAppRunner(configuration: c, platform: platform, development: d)
+        guard let (c, d, j) = pending else { return nil }
+        let r = KajoAppRunner(configuration: c, platform: platform, development: d, compiler: j)
         current = r
         LaunchTrace.step("host-ready")
         DispatchQueue.main.async {

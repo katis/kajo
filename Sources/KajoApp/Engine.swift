@@ -5,9 +5,8 @@ import KajoVM
 // step 1): the engine an app's or a shell's VM runs on. KajoApp does not
 // depend on the compiler (KajoAOT): the JIT's set-up reaches it as a value
 // the host hands in (`AppJit`), as the development half does. The Mac shell
-// passes `KajoAppJit.compiler` (the library product `KajoAppJit`, which it
-// alone links); the iOS shell and a generated app pass nothing, and nothing
-// of the compiler is in their binaries.
+// passes `KajoAppJit.compiler` (the library product `KajoAppJit`); the iOS
+// shell passes nothing, and nothing of the compiler is in its binary.
 //
 // `AppEngine.prepare` is the one place an app's or a shell's options get a
 // JIT (every maker of options goes through it: `ShellRuntime.init` and the
@@ -15,6 +14,12 @@ import KajoVM
 // place `ShellVM.engine` is set. A default never stops an app that would
 // have launched: whatever keeps the JIT from being set up, the VM runs
 // interpreted, `fallback` names why in one word and `line` in a sentence.
+//
+// Part B (docs/modules/mac-apps-jit-part-b.md): a generated app's Debug
+// build on the Mac carries the compiler too, handed in by its own Swift
+// (`KajoApplication.main(_:development:compiler:)`), and reads
+// `kajo-jit=hot|all|product|off` (`AppEngine.appChoice`); its Release build,
+// its iOS build and its simulator build hand in none.
 
 /// The JIT's set-up, handed in by a host that carries the compiler.
 public struct AppJit: Sendable {
@@ -60,12 +65,16 @@ public struct AppEngineChoice: Sendable {
     /// The settings and seams the set-up reads (the process's; a test hands
     /// its own).
     public var environment: [String: String]
+    /// The launch argument that names the engine, for the fallback's line:
+    /// `jit` in the shells, `kajo-jit` in a generated app.
+    public var argument: String
     public init(mode: String?, byDefault: Bool, jit: AppJit?,
-                environment: [String: String] = ProcessInfo.processInfo.environment) {
+                environment: [String: String] = ProcessInfo.processInfo.environment, argument: String = "jit") {
         self.mode = mode
         self.byDefault = byDefault
         self.jit = jit
         self.environment = environment
+        self.argument = argument
     }
 }
 
@@ -98,8 +107,8 @@ public enum AppEngine {
 
     /// The line of a choice that fell back with `word` and `why`.
     static func fallback(_ choice: AppEngineChoice, _ word: String, _ why: String) -> AppEngineResult {
-        let who = choice.byDefault ? "the default engine is the hot JIT" : "jit=\(choice.mode ?? "-") was asked for"
-        return AppEngineResult(fallback: word, line: "engine: \(who), and \(why); the image runs interpreted (jit=off names the interpreter)")
+        let who = choice.byDefault ? "the default engine is the hot JIT" : "\(choice.argument)=\(choice.mode ?? "-") was asked for"
+        return AppEngineResult(fallback: word, line: "engine: \(who), and \(why); the image runs interpreted (\(choice.argument)=off names the interpreter)")
     }
 
     /// `prepare`, and the set-up whose second half the options now carry.
@@ -132,6 +141,32 @@ public enum AppEngine {
         case .refused(let word, let line):
             return no(word, line)
         }
+    }
+
+    /// Part B: what a generated app's launch asks of the engine. The last
+    /// `kajo-jit=` among `arguments` (`hot`, `all`, `product`, `off`); with
+    /// none, the hot JIT where `hotByDefault` and the app carries a
+    /// compiler, else the interpreter. An app with no compiler (a Release
+    /// build, an iOS or simulator build) refuses any `kajo-jit=` but `off`
+    /// with a line and runs as it would have; so does an app whose native
+    /// module is bound. Answers nil for the interpreter (or the module).
+    public static func appChoice(arguments: [String], compiler: AppJit?, hotByDefault: Bool, native: Bool,
+                                 environment: [String: String] = ProcessInfo.processInfo.environment)
+        -> (choice: AppEngineChoice?, refusal: String?) {
+        let asked = arguments.last(where: { $0.hasPrefix("kajo-jit=") }).map { String($0.dropFirst(9)) }
+        let runs = native ? "its native module" : "interpreted"
+        if asked == "off" { return (nil, nil) }
+        if let asked {
+            if compiler == nil {
+                return (nil, "kajo-jit=refused kajo-jit=\(asked): this app carries no compiler (only a Debug build on the Mac does); it runs \(runs)")
+            }
+            if native {
+                return (nil, "kajo-jit=refused kajo-jit=\(asked): not beside the native module (it is bound; no compile thread)")
+            }
+            return (AppEngineChoice(mode: asked, byDefault: false, jit: compiler, environment: environment, argument: "kajo-jit"), nil)
+        }
+        guard hotByDefault, compiler != nil, !native else { return (nil, nil) }
+        return (AppEngineChoice(mode: "hot", byDefault: true, jit: compiler, environment: environment, argument: "kajo-jit"), nil)
     }
 
     /// What came of a choice once the host ran the set-up's second half:

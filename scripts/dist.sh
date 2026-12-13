@@ -21,7 +21,11 @@
 #      docs/modules/simulator-slices.md) iOS Simulator arm64, built by
 #      xcodebuild from scripts/dist-frameworks.yml
 #      over the checkout's sources (-O, whole module, strict memory safety,
-#      library evolution), and Prebuilt/Package.swift naming them
+#      library evolution), and Prebuilt/Package.swift naming them; since
+#      the Mac apps under the hot JIT, part B (docs/modules/mac-apps-jit-part-b.md),
+#      also KajoAOT and KajoAppJit for macOS arm64 alone (the compiler a
+#      generated app's Debug build on the Mac links) and, from step 2,
+#      Prebuilt/lib/libkajo_lower.a (the lowering it links whole)
 #   4. the Kajo app: xcodebuild Release of the checkout's apps/KajoShell-macOS
 #      with MARKETING_VERSION=<version> and only the development image;
 #      Contents/Helpers/kajo (the CLI), Contents/Resources/xcodegen (New
@@ -95,6 +99,12 @@ build_cli() {
     || { print "Prebuilt/bin/kajo does not export the lowering's two entries"; return 1; }
   [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 6 ]] \
     || { print "Prebuilt/bin/kajo does not export the memory front's six entries"; return 1; }
+  # The Mac apps under the hot JIT, part B: the same library, for a
+  # generated app's Debug build on the Mac to link whole (its eight entries).
+  mkdir -p $ck/Prebuilt/lib
+  cp $lowering $ck/Prebuilt/lib/libkajo_lower.a
+  [[ $(nm -gU $ck/Prebuilt/lib/libkajo_lower.a 2>/dev/null | grep -cE ' _kajo_lower_(abi|object|memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 8 ]] \
+    || { print "Prebuilt/lib/libkajo_lower.a does not define the lowering's eight entries"; return 1; }
 }
 
 # The frameworks of checkout $1 into $1/Prebuilt, and its manifest.
@@ -106,13 +116,21 @@ build_frameworks() {
   # One build per slice: the destination's platform name, the log's tag and
   # the products directory's suffix. arm64 only: every Mac Kajo runs on is
   # Apple silicon, the simulator's included.
-  local -A dest=(macOS macOS iOS iOS iOSSimulator 'iOS Simulator')
   local -A products=(macOS Release iOS Release-iphoneos iOSSimulator Release-iphonesimulator)
   local slices=(macOS iOS iOSSimulator)
-  for p in $slices; do
+  # The Mac apps under the hot JIT, part B (docs/modules/mac-apps-jit-part-b.md):
+  # the compiler's two modules (KajoAOT, KajoAppJit) are a scheme of their
+  # own, built for macOS alone: a generated app's Debug build on the Mac
+  # links them; no iOS or simulator build does.
+  local -A schemes=(macOS KajoFrameworks iOS KajoFrameworks iOSSimulator KajoFrameworks macOS-compiler KajoFrameworksMac)
+  local -A destof=(macOS macOS iOS iOS iOSSimulator 'iOS Simulator' macOS-compiler macOS)
+  local -A modules=(macOS "KajoVM KajoApp KajoAppDevelopment KajoDev" iOS "KajoVM KajoApp KajoAppDevelopment KajoDev"
+    iOSSimulator "KajoVM KajoApp KajoAppDevelopment KajoDev" macOS-compiler "KajoAOT KajoAppJit")
+  local builds=(macOS iOS iOSSimulator macOS-compiler)
+  for p in $builds; do
     t0=$(date +%s)
-    gtimeout 3600 xcodebuild build -project $fw/KajoFrameworks.xcodeproj -scheme KajoFrameworks -configuration Release \
-      -destination "generic/platform=${dest[$p]}" -derivedDataPath $fw/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO > $work/fw-$p.log 2>&1
+    gtimeout 3600 xcodebuild build -project $fw/KajoFrameworks.xcodeproj -scheme ${schemes[$p]} -configuration Release \
+      -destination "generic/platform=${destof[$p]}" -derivedDataPath $fw/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO > $work/fw-$p.log 2>&1
     rc=$?
     errors=$(grep -cE "(^|: )error:" $work/fw-$p.log)
     warnings=$(grep -E "^/.*: warning:" $work/fw-$p.log | sort -u | wc -l | tr -d ' ')
@@ -121,8 +139,8 @@ build_frameworks() {
   done
   # The flags the slices were compiled with, read from the compile lines.
   : > $work/flags.txt
-  for p in $slices; do
-    for m in KajoVM KajoApp KajoAppDevelopment KajoDev; do
+  for p in $builds; do
+    for m in ${=modules[$p]}; do
       line=$(grep -m1 -E "swiftc -module-name $m .*-target arm64" $work/fw-$p.log)
       flags=$(print -r -- $line | tr ' ' '\n' | grep -E '^(-O|-Onone|-whole-module-optimization|-strict-memory-safety|-enable-library-evolution|-swift-version|6|-target|arm64-apple-.*|-D.*|-enable-testing|-g)$' | tr '\n' ' ')
       print "$p $m: $flags" >> $work/flags.txt
@@ -136,10 +154,14 @@ build_frameworks() {
       fi
     done
   done
-  for m in KajoVM KajoApp KajoAppDevelopment KajoDev; do
+  for m in KajoVM KajoApp KajoAppDevelopment KajoDev KajoAOT KajoAppJit; do
     rm -rf $ck/Prebuilt/$m.xcframework
     args=()
-    for p in $slices; do args+=(-framework $fw/dd/Build/Products/${products[$p]}/$m.framework); done
+    if [[ $m == KajoAOT || $m == KajoAppJit ]]; then
+      args=(-framework $fw/dd/Build/Products/${products[macOS]}/$m.framework)
+    else
+      for p in $slices; do args+=(-framework $fw/dd/Build/Products/${products[$p]}/$m.framework); done
+    fi
     xcodebuild -create-xcframework $args \
       -output $ck/Prebuilt/$m.xcframework > $work/xcf-$m.log 2>&1 || return 1
   done
@@ -151,7 +173,9 @@ build_frameworks() {
 // scripts/dist.sh from this
 // checkout's sources (FLAGS.txt). A generated project names this package as
 // its one local package: KajoApp in both configurations, KajoAppDevelopment
-// built for the compiler and linked by Debug alone.
+// built for the compiler and linked by Debug alone, and (the Mac apps under
+// the hot JIT, part B) KajoAppJit, macOS only, linked by the Mac target's
+// Debug configuration alone with lib/libkajo_lower.a.
 import PackageDescription
 
 let package = Package(
@@ -160,12 +184,15 @@ let package = Package(
     products: [
         .library(name: "KajoApp", targets: ["KajoApp", "KajoVM"]),
         .library(name: "KajoAppDevelopment", targets: ["KajoAppDevelopment", "KajoDev"]),
+        .library(name: "KajoAppJit", targets: ["KajoAppJit", "KajoAOT"]),
     ],
     targets: [
         .binaryTarget(name: "KajoVM", path: "KajoVM.xcframework"),
         .binaryTarget(name: "KajoApp", path: "KajoApp.xcframework"),
         .binaryTarget(name: "KajoDev", path: "KajoDev.xcframework"),
         .binaryTarget(name: "KajoAppDevelopment", path: "KajoAppDevelopment.xcframework"),
+        .binaryTarget(name: "KajoAOT", path: "KajoAOT.xcframework"),
+        .binaryTarget(name: "KajoAppJit", path: "KajoAppJit.xcframework"),
     ]
 )
 EOF
@@ -413,9 +440,10 @@ log "the signed kajo compiles into memory: exit=$rc ${cr:-compileRefused=?} ${cm
   print "Prebuilt $(du -sk $inner | cut -f1)KiB"
   for x in $inner/*.xcframework; do
     print "${x:t} $(du -sk $x | cut -f1)KiB"
-    for s in ios-arm64 ios-arm64-simulator macos-arm64; do print "  ${x:t:r}/$s $(stat -L -f %z $x/$s/${x:t:r}.framework/${x:t:r})"; done
+    for s in ios-arm64 ios-arm64-simulator macos-arm64; do [[ -d $x/$s ]] && print "  ${x:t:r}/$s $(stat -L -f %z $x/$s/${x:t:r}.framework/${x:t:r})"; done
   done
   print "Prebuilt/bin/kajo $(stat -f %z $inner/bin/kajo)"
+  print "Prebuilt/lib/libkajo_lower.a $(stat -f %z $inner/lib/libkajo_lower.a)"
 } > $out/sizes.txt
 cat $out/sizes.txt >> $logfile
 done_step checks

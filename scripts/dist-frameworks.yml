@@ -60,7 +60,22 @@ targets:
     sources: [{path: __SRC__/KajoAppDevelopment}]
     settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.appdevelopment, DEFINES_MODULE: NO}
     dependencies: [{target: KajoApp, link: false}, {target: KajoDev, link: false}, {target: KajoVM, link: false}]
+  KajoAOT:
+    type: framework
+    supportedDestinations: [macOS]
+    sources: [{path: __SRC__/KajoAOT}]
+    settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.aot, DEFINES_MODULE: NO}
+    dependencies: [{target: KajoVM, link: false}]
+  KajoAppJit:
+    type: framework
+    supportedDestinations: [macOS]
+    sources: [{path: __SRC__/KajoAppJit}]
+    settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.appjit, DEFINES_MODULE: NO}
+    dependencies: [{target: KajoApp, link: false}, {target: KajoAOT, link: false}, {target: KajoVM, link: false}]
 schemes:
   KajoFrameworks:
     build:
       targets: {KajoVM: all, KajoDev: all, KajoApp: all, KajoAppDevelopment: all}
+  KajoFrameworksMac:
+    build:
+      targets: {KajoAOT: all, KajoAppJit: all}

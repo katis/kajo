@@ -5,9 +5,11 @@ import KajoVM
 
 // The Mac apps under the hot JIT, part A (docs/modules/mac-apps-jit.md,
 // step 1): the compiler a Mac host hands to KajoApp. A library of its own,
-// linked by the Mac shell (the Kajo app) only: KajoApp and KajoShellCore do
-// not depend on KajoAOT, so the iOS shell and a generated app carry nothing
-// of it. The set-up is `JitSetups.make` (Sources/KajoAOT/Jit.swift), the one
+// linked by the Mac shell (the Kajo app) and, since part B
+// (docs/modules/mac-apps-jit-part-b.md), by a generated app's Debug build on
+// the Mac: KajoApp and KajoShellCore do not depend on KajoAOT, so the iOS
+// shell and every Release and iOS build of a generated app carry nothing of
+// it. The set-up is `JitSetups.make` (Sources/KajoAOT/Jit.swift), the one
 // `kajo` and its tests use; the lowering is the one linked into the app (or
 // `KAJO_LOWER_LIB`, or a library beside the executable or under a `.build`
 // directory, as `AOTLowering.entry` looks).

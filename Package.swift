@@ -17,7 +17,10 @@ let package = Package(
         .library(name: "KajoDev", targets: ["KajoDev"]),
         // The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the
         // compiler a Mac host hands to KajoApp. Linked by the Mac shell (the
-        // Kajo app) only; no generated app and no iOS build links it.
+        // Kajo app) and, as a prebuilt framework (scripts/dist.sh), by a
+        // generated app's Debug build on the Mac (part B,
+        // docs/modules/mac-apps-jit-part-b.md); no Release and no iOS build
+        // links it.
         .library(name: "KajoAppJit", targets: ["KajoAppJit"]),
         .executable(name: "kajo", targets: ["kajo"]),
     ],
@@ -85,8 +88,9 @@ let package = Package(
         // Release module's part 5 the lowering's Swift side (the facts, the
         // options, the library's entry). Only the `kajo` tool and the tests
         // link it, and since the Mac apps under the hot JIT the Kajo app
-        // through KajoAppJit; no generated app carries it (docs/modules/aot.md,
-        // docs/modules/mac-apps-jit.md).
+        // through KajoAppJit, and since part B a generated app's Debug build
+        // on the Mac; no Release and no iOS build carries it (docs/modules/aot.md,
+        // docs/modules/mac-apps-jit.md, docs/modules/mac-apps-jit-part-b.md).
         .target(
             name: "KajoAOT",
             dependencies: ["KajoVM"],

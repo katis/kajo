@@ -93,9 +93,12 @@ import UIKit
             // The round trip's measurement (module 11a): the frames beside
             // what the server served meanwhile.
             var base = ServerStats.Values()
+            // Part B (docs/modules/mac-apps-jit-part-b.md): and the compile
+            // thread's counters at the window's end, under a JIT.
             frames = FrameWindow(seconds: secs, build: "debug", begin: { base = s.stats.values }, extra: {
                 let v = s.stats.values
                 return " served_sessions=\(v.sessions - base.sessions) served_requests=\(v.requests - base.requests)"
+                    + " engine=\(rt.engine)" + rt.vm.engineReport()
             })
         }
     }
