@@ -219,7 +219,41 @@ The owner may reverse each.
 
 Built by a build agent from ac5ac50, 2026-12-13. Work files under
 `~/kajo-scratch/part-b/`. The toolchain first on PATH is swift.org 6.4.2;
-Xcode builds the apps and the frameworks.
+Xcode builds the apps and the frameworks. The final code commit is
+a9384a9 (2026-12-13 13:26:50 +0200); the commits after it change this doc
+only.
+
+### What is not met, said first
+
+- **No prompt was met.** Nothing waited on a dialog; every signature is ad
+  hoc.
+- **The rule's app was built on e080f62, not on the final code commit.**
+  The rule names the head's `kajo new` over the head's checkout; the run
+  (13:00 to 13:25) used the head of that time. a9384a9, the flip the YES
+  asked for, changes the default's constant, its test and texts; the two
+  launches the rule's "IF YES" names ran on a9384a9's app (below).
+- **Block F ran beside a busy system:** the load average went from 2.07 to
+  11.35 during its 93 s (corespotlightd 104 percent and contactsd 82 at
+  its start, mediaanalysisd 95 at its end). No launch was late or failed,
+  and the interpreted range (61.4 ms, one O1 launch at 293.4) is the C1
+  bound. Read as it fell; not run again (the rule: one run).
+- **The compile thread's counters at the end of row I are not read** (the
+  rule's "reported" list): the I launch ends by a signal and prints
+  nothing, and reading them would need a client in the window. Its CPU and
+  footprint are reported; at the end of F the counters read 0 in every H
+  launch.
+- **C2 is a measured cost under its bound:** the hot JIT's set-up adds
+  8.3 ms between `engine-chosen` and `runtime-made` in every H launch (12 of
+  12 above every interpreted launch); the bound is the floor, 20 ms. The
+  first frame does not show it (d 6.5 ms, twin 6.85).
+- **The sizes grow:** a generated Debug app 11 592 KiB to 18 728 KiB (one
+  executable of 10 575 184 bytes where there were a 40 528-byte stub and a
+  3 204 064-byte debug dylib); `Prebuilt/` 39 760 KiB to 68 040 KiB, of
+  which the lowering's library is 27 424 KiB; the dmg 30 014 896 bytes
+  (decision 108's) to 40 555 350. Said, not capped (the brief's choice 5).
+- `scripts/dist.sh checkout` fails under a path with a space (found in
+  step 1, not fixed: not this module's; the generated project itself
+  builds over a checkout path with a space).
 
 ### Step 1: the shape, tried before the generator writes it
 
@@ -504,3 +538,105 @@ before the flip with 2 issues (`run1/default-test-before.txt`) and
 passes after (`run1/default-test-after.txt`, 53 tests in 6 suites). The
 README, `new-check`'s launch and the round trip's Debug launches use the
 default. The rule's two launches are under "Checks by hand".
+
+### Checks by hand on the final code commit
+
+On a9384a9 (13:26:50), each into its file under `~/kajo-scratch/part-b/`
+(the file's time beside it):
+
+| check | file (time) | reading |
+|---|---|---|
+| the app of the head, Debug from clean | `byhand/app/summary.txt` (13:32:15) | exit 0, 0 errors, 0 warnings |
+| the rule's "IF YES": no `kajo-jit=` named | same | `engine=jit-hot`, no fallback, no line |
+| the rule's "IF YES": `kajo-jit=off` | same | `engine=interpreter`, no line |
+| a refused region (`KAJO_COMPILE_REFUSE=1`) | same | `engine=interpreter fallback=refused`, "engine: the default engine is the hot JIT, and its first unit was not made: the code region of 1024 MiB was refused: the test seam refuses it ...", rc 0 |
+| the debug dylib turned back on (`ENABLE_DEBUG_DYLIB=YES`) | same | `engine=interpreter fallback=no-lowering`, "no lowering was found (the lowering is not linked into this kajo ...)", rc 0 |
+| a hardened copy (ad hoc, `--options runtime`, no entitlement) | same | `flags=0x10002(adhoc,runtime)`, `engine=interpreter fallback=refused`, "... Invalid argument (os error 22) (likely a hardened process ...)", rc 0 |
+| twenty quits while compiling (`kajo-jit=all`, `KAJO_JIT_HOLD_US=200000 KAJO_JIT_BATCH=4`, the app quitting at its frames window's end) | `byhand/app/quits.txt` (13:32:15) | 20 of 20 exit status 0, each at 28 or 32 methods lowered (51 to 71 ms of the compile thread's CPU), no crash report before or after |
+| `scripts/app-roundtrip.sh mac`, the default | `byhand/roundtrip-hot/roundtrip-mac.txt` (13:34:42) | 0 failures; every Debug launch `engine=jit-hot`, every Release launch `engine=module`; the CLI's compile to the change showing 0.053 s; the live window lowered 401 methods (`jit_entered=1961619`, 665.8 ms of the compile thread's CPU, 2 413 952 bytes of code) and missed 0 frames of 3780; the tools' change written and the rebuilt app starts with it; the Release app does not serve |
+| the same with `KAJO_ROUNDTRIP_JIT=kajo-jit=off` | `byhand/roundtrip-off/roundtrip-mac.txt` (13:36:58) | 0 failures; every Debug launch `engine=interpreter`; compile to change 0.052 s; 0 frames missed of 3780 |
+| a scratch dmg, ad hoc (`KAJO_SIGN_IDENTITY=- scripts/dist.sh 0.0.114`) | `dist/0.0.114/dist.log`, `sizes.txt` (13:48:02) | the frameworks 41, 40, 39 and 5 s, 0 warnings; `codesign --verify --deep --strict` ok; allow-jit in both copies of kajo and the app; `spctl` rejects, as every ad hoc dmg; the bundled kajo's tests pass, it lowers, the copied checkout's kajo lowers, the signed kajo compiles 1207 methods into memory |
+| the new and changed suites under the sanitizer beside twelve loops (`AppJitTests`, `AppProjectTests`, `AppServingTests`, `DistributionTests`, `ShellEngineTests`) | `byhand/tsan/summary.txt` (13:52:32) | 41 tests in 5 suites passed, 0 reports, 12 of 12 loops alive; no margin near its bound (the largest 0.695 of 300 s) |
+| `scripts/check-tier-test.sh` (scripts changed; each has its row, `none`) | `byhand/check-tier-test.txt` (13:53:15) | 265 checks, ok (unchanged count) |
+| `new-check`'s failing run: the head's project with the debug dylib on (`APP_PROJECT`) | `byhand/nc-broken.txt` (13:55:48) | `macos-debug: FAILED the debug checks`, `FAILED the compiler checks`, `FAILED a debug dylib was made`, `FAILED ... did not compile what it ran` (`fallback=no-lowering`), `new-check: FAILED` |
+| the new fixture test on the start's generator (a clone at ac5ac50 with the head's `AppProjectTests.swift`) | `byhand/start-appproject.txt` (13:43:04) | `theMacDebugBuildAloneCarriesTheCompiler` failed with 8 issues (and the two adjusted expectations with 1 each) |
+| `AppJitTests` on the start | `byhand/start-appjit-build.txt` (13:43:07) | does not compile: "extra argument 'compiler' in call", "type 'AppEngine' has no member 'appChoice'", "value of type 'KajoAppRunner' has no member 'engineRefusal'" |
+
+### Sizes and times, before and after
+
+Before is ac5ac50's generated Sample built here (`byhand/before-after/`,
+13:37 to 13:42) or decision 108's scratch dmg (`~/kajo-scratch/mac-apps-jit/dist/0.0.108/sizes.txt`);
+after is a9384a9's.
+
+| part | before | after |
+|---|---|---|
+| `Prebuilt/` (checkout) | 39 760 KiB | 68 040 KiB |
+| `Prebuilt/` in the dmg | 38 284 KiB (0.0.108) | 68 360 KiB |
+| `KajoAOT.xcframework`, `KajoAppJit.xcframework` | none | 920 KiB, 68 KiB (macOS 367 008 and 17 672 bytes) |
+| `Prebuilt/lib/libkajo_lower.a` | none | 28 078 232 bytes |
+| the dmg | 30 014 896 bytes (0.0.108) | 40 555 350 bytes |
+| Kajo.app | 90 896 KiB (0.0.108) | 121 872 KiB |
+| a generated Debug app (Mac) | 11 592 KiB: stub 40 528, `Sample.debug.dylib` 3 204 064 | 18 728 KiB: `Sample` 10 575 184 |
+| a generated Release app (Mac) | 13 852 KiB, binary 6 942 592 | 13 856 KiB, binary 6 945 392 |
+| the iOS Release binary | 6 807 088 (the last tier's new-check) | 6 809 872 |
+| the Debug app's first frame (ten launches each, alternating, `kajo-launch-report kajo-frames=1`) | median 270.0 ms (245.1 to 299.2), interpreted | median 277.5 ms (259.8 to 300.9), under the default hot JIT |
+| the image phase (new-check's `image-phase`) | first Debug 0.18 s, again 0.02, first Release 0.16 (the last tier) | the same, 0.18, 0.02, 0.16 |
+| a Debug build from clean (new-check's `macos-debug`) | 7 to 8 s | 8 s; unchanged again 2 s, nothing linked |
+| `dist.sh`'s frameworks step | 129 s (0.0.108) | 129 s (the compiler's scheme 5 s) |
+
+### Deviations
+
+- **Two launch trace steps were added before the run**, as the rule's C2
+  says to: `engine-chosen` and `runtime-made` (step 2), and
+  `did-finish-launching` (step 3), which a generated app's trace lacked
+  and which the rule's late launches are told by.
+- **The fixture is written by a scratch test**, never committed, and the
+  doc says how (step 0).
+- **`AppEngineChoice` gained `argument`** (the launch argument the
+  fallback's line names), so a generated app's line says `kajo-jit=` and
+  the shells' still `jit=`.
+- **The Debug frames line carries the engine and the compile thread's
+  counters** (`Development`'s frames window): the rule's "reported"
+  counters at the end of F come from it.
+- **`new-check` evaluates over the protocol on loopback** to make the
+  Debug app compile something (the brief: "run something, do not ask for
+  the word alone"); it reads the Sample's own token file, as the round
+  trip does, into a 0600 targets file it removes.
+- **The rule's I row starts its 3 s from the serving line** (the stricter
+  reading, `rule-readings.txt`).
+- **The simulator Release row now runs `check`** (it did not before),
+  so it asserts the same zeros as every Release row.
+
+### Not done
+
+- The compile thread's counters at the end of row I (above).
+- A New App from the scratch dmg's own checkout (the round trip ran over a
+  `dist.sh checkout` of the head, not over the dmg's copy).
+- A device run, a Developer ID signature, notarization: not this part's.
+
+### Not verified
+
+- A person's project in a directory with a space built end to end from
+  the Kajo app (the trial built over a checkout path with a space; the
+  project's own directory had none).
+- Why the round trip's third cold Debug launch read `frames=0 missed=124`
+  in its one-second window (`roundtrip-hot`, `debug-launch-3`; its first
+  frame was 282.2 ms and every other launch missed 0); seen once.
+
+### Found and not this module's
+
+- `scripts/dist.sh checkout <dir>` fails when `<dir>` has a space: `cp
+  $(swift build ... --show-bin-path)/kajo ...` splits the path in zsh
+  ("Not a directory"). The Kajo app's own path (Application Support) is
+  not built by it; a developer who runs it by hand meets it.
+
+### Open questions
+
+1. Should `dist.sh` be made to work under a path with a space?
+   Recommended: yes, as a small follow-up (quote the two command
+   substitutions; a test that builds a checkout under such a path costs
+   four minutes, so by hand).
+2. Is the larger checkout acceptable (the lowering's 28 MB static library
+   in `Prebuilt/lib`, the dmg 10.5 MB larger)? Recommended: yes for now
+   (the brief's choice 1); a smaller form would be a dynamic library,
+   which a developer's own hardened signing would break.
