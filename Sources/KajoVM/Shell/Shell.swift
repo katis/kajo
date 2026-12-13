@@ -542,6 +542,10 @@ public final class ShellVM: @unchecked Sendable {
     /// Semaphores are unregistered (a post there is the window the old
     /// wait waited on).
     var afterShutdownForTests: (@Sendable () -> Void)?
+    /// Inlined sends, part 1a, step 0: runs in `snapshot(to:)` after the
+    /// token is taken and before the save's Process is spawned (a test
+    /// makes another Process's `snapshot: nil` there).
+    var ownSaveSeamForTests: (() -> Void)?
     /// The broken variant (docs/modules/shell-close.md): the old wait put
     /// back, for this many seconds, leaking the VM when the pending count
     /// has not fallen. Set by the reproducing test only under
@@ -963,22 +967,28 @@ public final class ShellVM: @unchecked Sendable {
 
     // MARK: snapshot
 
-    /// The shell's save command, the host's own save: `Smalltalk snapshot:
-    /// nil` in a new Process on a background worker, waited for, and the
-    /// bytes it handed the host written to `path` by host code (the host's
-    /// path is the host's business; no path passes through the image).
+    /// The shell's save command, the host's own save: `Smalltalk snapshot:`
+    /// with a token of the host's (a SmallInteger the save primitive takes
+    /// only while the host waits for it) in a new Process on a background
+    /// worker, waited for, and the bytes made for that token written to
+    /// `path` by host code (the host's path is the host's business; no path
+    /// passes through the image).
     /// True when the image was written. The saved image resumes every
     /// Process, the saver answering true there. Call it off the main thread
-    /// when main-affine Processes must run for the save to finish. A
-    /// `snapshot: nil` of another Process made while this one waits can be
-    /// the image this one takes.
+    /// when main-affine Processes must run for the save to finish. Another
+    /// Process's `snapshot: nil` made while this one waits goes where any
+    /// nil save goes, never to this one (inlined sends, part 1a, step 0).
     public func snapshot(to path: String) -> Bool {
         checkOpen("snapshot")
-        vm.claimSavedImage()
-        guard let p = spawn("snapshot:", arguments: [.nil]) else { return false }
+        // Inlined sends, part 1a, step 0: the host's save passes a token in
+        // place of a name, and takes the image made for that token only.
+        let token = vm.claimSavedImage()
+        ownSaveSeamForTests?()
+        guard let p = spawn("snapshot:", arguments: [.int(token)]) else { _ = vm.takeClaimedImage(token); return false }
         defer { release(p) }
         waitUntilTerminated(p)
-        guard failure(of: p) == nil, result(of: p) == .bool(false), let bytes = vm.takeSavedImages().last else { return false }
+        let image = vm.takeClaimedImage(token)
+        guard failure(of: p) == nil, result(of: p) == .bool(false), let bytes = image else { return false }
         return (try? Data(bytes).write(to: URL(fileURLWithPath: path), options: .atomic)) != nil
     }
 

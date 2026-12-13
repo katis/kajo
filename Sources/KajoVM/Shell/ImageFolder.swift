@@ -273,5 +273,6 @@ extension VM {
     func setImageHost(saver: ImageSaver?, keep: Int?) { unsafe state.pointee.savedImages.setHost(saver: saver, keep: keep) }
     var imageSaver: ImageSaver? { unsafe state.pointee.savedImages.saver }
     /// The host's own save takes the next `snapshot: nil` image.
-    func claimSavedImage() { unsafe state.pointee.savedImages.claim() }
+    func claimSavedImage() -> Int64 { unsafe state.pointee.savedImages.claim() }
+    func takeClaimedImage(_ token: Int64) -> [UInt8]? { unsafe state.pointee.savedImages.take(token: token) }
 }

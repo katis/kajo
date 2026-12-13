@@ -124,6 +124,51 @@ private func tree(_ dir: String) -> [String] {
         }
     }
 
+    /// Inlined sends, part 1a, step 0 (decision 110's leftover): another
+    /// Process's `snapshot: nil` made after the host's own save took its
+    /// token and before the host's Process saves (the seam
+    /// `ownSaveSeamForTests`) is not the image the host writes. The mark: a
+    /// Process forked after the other save holds an AnswersSample, so the
+    /// host's image has one and the other's none. On the start (52db182)
+    /// with the seam alone the host wrote the other's image (`samples=0`,
+    /// ~/kajo-scratch/inlining/v1/part1a/step0/item4a-start.txt).
+    @Test func theHostsOwnSaveWritesItsOwnImage() throws {
+        let d = hostTestDirectory("token")
+        defer { try? FileManager.default.removeItem(atPath: d) }
+        var o = Headless.Options()
+        o.workers = 1
+        o.heapMiB = 256
+        let vm = try ShellVM(image: answersImage, options: o, callbacks: ShellCallbacks())
+        vm.start()
+        func eval(_ v: ShellVM, _ s: String) -> ShellValue? {
+            guard let p = v.spawn("evaluate:", receiver: "Compiler", arguments: [.string(s)]) else { return nil }
+            v.waitUntilTerminated(p)
+            defer { v.release(p) }
+            return v.result(of: p)
+        }
+        var marked: ShellValue? = nil
+        vm.ownSaveSeamForTests = {
+            if let p = vm.spawn("snapshot:", arguments: [.nil]) {
+                vm.waitUntilTerminated(p)
+                vm.release(p)
+            }
+            marked = eval(vm, "| x | x := AnswersSample new. [Semaphore new wait. x] forkAt: 1. ^ AnswersSample allInstances size")
+        }
+        let path = d + "/own.img"
+        #expect(vm.snapshot(to: path))
+        vm.ownSaveSeamForTests = nil
+        let counters = Dictionary(uniqueKeysWithValues: vm.counters.map { ($0.name, $0.value) })
+        vm.close()
+        let bytes = try [UInt8](Data(contentsOf: URL(fileURLWithPath: path)))
+        let again = try ShellVM(image: bytes, options: o, callbacks: ShellCallbacks())
+        again.start()
+        let samples = eval(again, "^ AnswersSample allInstances size")
+        again.close()
+        print("host-save token: marked=\(marked.map { "\($0)" } ?? "none") samples=\(samples.map { "\($0)" } ?? "none") snapshots=\(counters["snapshots"] ?? 0) dropped=\(counters["savesDropped"] ?? 0)")
+        #expect(marked == .int(1), "the mark was not made: \(String(describing: marked))")
+        #expect(samples == .int(1), "the host wrote another Process's image: samples \(String(describing: samples))")
+    }
+
     /// The Kajo app's folder, a generated app's, the shells': each read
     /// from the host's own code, with a seam in place of the real places.
     @Test func eachAppHostNamesItsFolder() throws {

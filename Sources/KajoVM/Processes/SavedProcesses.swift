@@ -43,16 +43,22 @@ enum SaverForm {
 /// it keeps none and claimed none; and the host's saver for a named save
 /// (docs/modules/image-save-path.md), nil where it gives no place to save.
 final class SavedImages: Sendable {
-    private struct Held { var images: [[UInt8]] = [], keep = SavedImages.kept, claims = 0, saver: ImageSaver? = nil }
+    /// `tokens`: the host's own saves in flight (inlined sends, part 1a,
+    /// step 0; decision 110's leftover): a token the host's save Process
+    /// passes to the primitive in place of a name, and the image it made,
+    /// which no other Process's `snapshot: nil` can take.
+    private struct Held {
+        var images: [[UInt8]] = [], keep = SavedImages.kept, saver: ImageSaver? = nil
+        var tokens: [Int64: [UInt8]] = [:], pending: Set<Int64> = [], next: Int64 = 0
+    }
     private let held = Mutex(Held())
     static let kept = 8
 
     /// False when the bytes were dropped.
     func add(_ b: [UInt8]) -> Bool {
         held.withLock { h in
-            let room = max(h.keep, h.claims)
+            let room = h.keep
             if room == 0 { return false }
-            if h.claims > 0 { h.claims -= 1 }
             h.images.append(b)
             if h.images.count > room { h.images.removeFirst(h.images.count - room) }
             return true
@@ -60,8 +66,34 @@ final class SavedImages: Sendable {
     }
 
     func take() -> [[UInt8]] { held.withLock { h in defer { h.images = [] }; return h.images } }
-    /// The host's own save will take the next image (a host that keeps none).
-    func claim() { held.withLock { $0.claims += 1 } }
+    /// The host's own save: a token for its Process to pass to the save
+    /// primitive; the image comes back through `take(token:)` only.
+    func claim() -> Int64 {
+        held.withLock { h in
+            h.next += 1
+            // A SmallInteger no program reads from anywhere: a random high
+            // part and a count.
+            let t = (Int64.random(in: 1..<(1 << 40)) << 16) | (h.next & 0xFFFF)
+            h.pending.insert(t)
+            return t
+        }
+    }
+    func isClaimed(_ t: Int64) -> Bool { held.withLock { $0.pending.contains(t) } }
+    /// False when no host save waits for this token.
+    func deliver(_ t: Int64, _ b: [UInt8]) -> Bool {
+        held.withLock { h in
+            guard h.pending.contains(t) else { return false }
+            h.tokens[t] = b
+            return true
+        }
+    }
+    /// The token's image (nil when none came) and the token's end.
+    func take(token t: Int64) -> [UInt8]? {
+        held.withLock { h in
+            h.pending.remove(t)
+            return h.tokens.removeValue(forKey: t)
+        }
+    }
     func setHost(saver: ImageSaver?, keep: Int?) { held.withLock { $0.saver = saver; if let keep { $0.keep = max(0, keep) } } }
     var saver: ImageSaver? { held.withLock { $0.saver } }
 }
@@ -348,8 +380,11 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     let held = unsafe vm.pointee.savedImages
     if c.argc == 0 { return held.saver?.folder.map { m.newString(Array($0.utf8)) } ?? m.nilObject }
     guard c.argc == 1 else { return .none }
-    var name: String? = nil, saver: ImageSaver? = nil, why: String? = nil
-    if c.arg0 != m.nilObject {
+    var name: String? = nil, saver: ImageSaver? = nil, why: String? = nil, token: Int64? = nil
+    if c.arg0.isSmallInteger && held.isClaimed(c.arg0.smallIntegerValue) {
+        // The host's own save (`ShellVM.snapshot(to:)`): its token.
+        token = c.arg0.smallIntegerValue
+    } else if c.arg0 != m.nilObject {
         let ci = c.arg0.isObject && m.om.isBytes(c.arg0) ? m.classIndex(of: c.arg0) : 0
         if ci != WellKnown.string && ci != WellKnown.symbol {
             why = "the name is not a String or a Symbol"
@@ -367,7 +402,9 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
         return m.newString(Array(why.utf8))
     }
     guard let bytes = unsafe saveImageWithProcesses(vm, w, .primitive(argc: c.argc)) else { return .none }
-    if let name, let saver {
+    if let token {
+        if !held.deliver(token, bytes) { unsafe vm.count(.savesDropped) }
+    } else if let name, let saver {
         // A long write touches no heap object: a blocking region for module
         // 7's rounds.
         unsafe blockingBegin(vm, w)
