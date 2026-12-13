@@ -1,0 +1,36 @@
+# The descriptor's (KModule), a group record's (KGroup) and a resume
+# entry's (KResume) byte offsets, read by a test on each side: the
+# lowering's `the_records_offsets_are_the_fixtures` (lower/src/lib.rs) and
+# Swift's `NativeLayoutTests.theRecordOffsetsAreTheFixtures`. Inlined sends,
+# part 1a, step 0. A change of a record changes this file, both mirrors and
+# the interface version (nativeFormatVersion) together.
+module.magic 0
+module.version 8
+module.layout0 16
+module.layout1 24
+module.nilOop 32
+module.trueOop 40
+module.falseOop 48
+module.groupCount 56
+module.groups 64
+module.resumeCount 72
+module.resume 80
+module.enter 88
+module.generated 96
+module.declined 104
+module.resumeBase 112
+module.unit 120
+module.size 128
+group.h0 0
+group.h1 8
+group.activate 16
+group.cold 24
+group.rx 32
+group.depth 40
+group.codeLen 48
+group.unit 56
+group.stride 64
+resume.fn 0
+resume.pc 8
+resume.depth 12
+resume.stride 16

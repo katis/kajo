@@ -40,9 +40,17 @@ import Synchronization
 // freed and reused under the binding (`becomeForward` clears a forwarded
 // method's line). No match is not an error: the method runs interpreted.
 
-// The generator's tables file asserts each of these against the C structs
-// (`_Static_assert` of `offsetof` and `sizeof`), so `native-cc` fails when a
-// mirror disagrees (the third review's small fixes, part 2, item 1).
+// The lowering (lower/src/lib.rs) writes these records with offsets of its
+// own (`MOD_*`, `GROUP_*`, `RESUME_*`), mirrored by hand: no hash covers
+// them and nothing asserts them at a build. The fixture
+// `lower/record-offsets.txt` names each offset, and a test on each side reads
+// it: the lowering's `the_records_offsets_are_the_fixtures` writes a group
+// record and a descriptor with its writer's functions and reads them back at
+// the fixture's offsets, and `NativeLayoutTests.theRecordOffsetsAreTheFixtures`
+// compares these enums with it (inlined sends, part 1a, step 0; the C
+// generator's `_Static_assert`s, which this comment used to describe, went
+// with it in the Release module's part 5). What ties a module to them at a
+// bind is the interface version.
 package enum ModuleOffset {
     package static let magic = 0, version = 8, layout0 = 16, layout1 = 24, nilOop = 32, trueOop = 40, falseOop = 48
     package static let groupCount = 56, groups = 64, resumeCount = 72, resume = 80, enter = 88

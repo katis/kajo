@@ -43,9 +43,70 @@ const I: types::Type = types::I64;
 /// `GroupOffset` in Sources/KajoVM/Native/NativeBinding.swift). The native
 /// tier's core, part 2 (interface version 2): the descriptor ends with the
 /// unit's resume base and its unit number, the group record with its unit.
+// The descriptor's (`KModule`) and a group record's (`KGroup`) offsets,
+// mirrored by hand in Swift (`ModuleOffset`, `GroupOffset` in
+// Sources/KajoVM/Native/NativeBinding.swift). No hash covers them; the
+// fixture `lower/record-offsets.txt` names each, and a test on each side
+// reads it (inlined sends, part 1a, step 0: `the_records_offsets_are_the_fixtures`
+// here, `theRecordOffsetsAreTheFixtures` in NativeLayoutTests).
 const MODULE_SIZE: usize = 128;
+const MOD_MAGIC: usize = 0;
+const MOD_VERSION: usize = 8;
+const MOD_LAYOUT0: usize = 16;
+const MOD_LAYOUT1: usize = 24;
+const MOD_NIL: usize = 32;
+const MOD_TRUE: usize = 40;
+const MOD_FALSE: usize = 48;
+const MOD_GROUP_COUNT: usize = 56;
+const MOD_GROUPS: usize = 64;
+const MOD_RESUME_COUNT: usize = 72;
+const MOD_RESUME: usize = 80;
+const MOD_ENTER: usize = 88;
+const MOD_GENERATED: usize = 96;
+const MOD_DECLINED: usize = 104;
+const MOD_RESUME_BASE: usize = 112;
+const MOD_UNIT: usize = 120;
 const GROUP_STRIDE: usize = 64;
+const GROUP_H0: usize = 0;
+const GROUP_H1: usize = 8;
+const GROUP_ACTIVATE: usize = 16;
+const GROUP_COLD: usize = 24;
+const GROUP_RX: usize = 32;
+const GROUP_DEPTH: usize = 40;
+const GROUP_CODE_LEN: usize = 48;
 const GROUP_UNIT: i64 = 56;
+const RESUME_STRIDE: usize = 16;
+const RESUME_FN: usize = 0;
+const RESUME_PC: usize = 8;
+const RESUME_DEPTH: usize = 12;
+
+/// A group record's plain words (the four addresses are relocations).
+fn put_group_words(gbytes: &mut [u8], at: usize, h0: u64, h1: u64, code_len: u64, unit: u64) {
+    put64(gbytes, at + GROUP_H0, h0);
+    put64(gbytes, at + GROUP_H1, h1);
+    put64(gbytes, at + GROUP_CODE_LEN, code_len);
+    put64(gbytes, at + GROUP_UNIT as usize, unit);
+}
+
+/// The descriptor's plain words (the groups, the resume table and `enter`
+/// are relocations).
+#[allow(clippy::too_many_arguments)]
+fn put_module_words(mb: &mut [u8], magic: u64, version: u64, layout: (u64, u64), nft: (u64, u64, u64), groups: u64,
+                    resume_count: u64, generated: u64, declined: u64, resume_base: u64, unit: u64) {
+    put64(mb, MOD_MAGIC, magic);
+    put64(mb, MOD_VERSION, version);
+    put64(mb, MOD_LAYOUT0, layout.0);
+    put64(mb, MOD_LAYOUT1, layout.1);
+    put64(mb, MOD_NIL, nft.0);
+    put64(mb, MOD_TRUE, nft.1);
+    put64(mb, MOD_FALSE, nft.2);
+    put64(mb, MOD_GROUP_COUNT, groups);
+    put64(mb, MOD_RESUME_COUNT, resume_count);
+    put64(mb, MOD_GENERATED, generated);
+    put64(mb, MOD_DECLINED, declined);
+    put64(mb, MOD_RESUME_BASE, resume_base);
+    put64(mb, MOD_UNIT, unit);
+}
 
 /// `kajo_lower_object`'s flags. The first turns Cranelift's verifier on;
 /// the others are the tests' broken variants (docs/modules/cranelift-release.md,
@@ -2117,13 +2178,13 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
     // group record.
     let mut desc = DataDescription::new();
     let resume_count = next_resume - resume_base;
-    let mut bytes = vec![0u8; resume_count.max(1) * 16];
+    let mut bytes = vec![0u8; resume_count.max(1) * RESUME_STRIDE];
     let mut relocs = Vec::new();
     for p in &g.plans {
         for (i, &pc) in p.resume.iter().enumerate() {
-            let at = (p.first_resume + i - resume_base) * 16;
-            put32(&mut bytes, at + 8, pc as u32);
-            put32(&mut bytes, at + 12, p.depth_at(pc).unwrap_or(0) as u32);
+            let at = (p.first_resume + i - resume_base) * RESUME_STRIDE;
+            put32(&mut bytes, at + RESUME_PC, pc as u32);
+            put32(&mut bytes, at + RESUME_DEPTH, p.depth_at(pc).unwrap_or(0) as u32);
             relocs.push((at, if p.is_hot(pc) { ids.hot[p.k][&pc] } else { ids.cold[p.k] }));
         }
     }
@@ -2131,7 +2192,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
     desc.set_align(8);
     for (at, id) in relocs {
         let r = module.declare_func_in_data(id, &mut desc);
-        desc.write_function_addr(at as u32, r);
+        desc.write_function_addr((at + RESUME_FN) as u32, r);
     }
     module.define_data(ids.resume, &desc).map_err(batch("the resume table"))?;
 
@@ -2160,23 +2221,20 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
         d2.set_align(2);
         module.define_data(dpid, &d2).map_err(batch("a depth table"))?;
         let at = slot * GROUP_STRIDE;
-        put64(&mut gbytes, at, p.m.h0);
-        put64(&mut gbytes, at + 8, p.m.h1);
-        put64(&mut gbytes, at + 48, p.m.code_len as u64);
-        put64(&mut gbytes, at + GROUP_UNIT as usize, unit);
+        put_group_words(&mut gbytes, at, p.m.h0, p.m.h1, p.m.code_len as u64, unit);
         tables.push((at, rxid, dpid));
     }
     gdesc.define(gbytes.into_boxed_slice());
     gdesc.set_align(8);
     for (p, (at, rxid, dpid)) in kept.iter().zip(tables) {
         let ra = module.declare_func_in_data(ids.act[p.k], &mut gdesc);
-        gdesc.write_function_addr(at as u32 + 16, ra);
+        gdesc.write_function_addr((at + GROUP_ACTIVATE) as u32, ra);
         let rc = module.declare_func_in_data(ids.cold[p.k], &mut gdesc);
-        gdesc.write_function_addr(at as u32 + 24, rc);
+        gdesc.write_function_addr((at + GROUP_COLD) as u32, rc);
         let g1 = module.declare_data_in_data(rxid, &mut gdesc);
-        gdesc.write_data_addr(at as u32 + 32, g1, 0);
+        gdesc.write_data_addr((at + GROUP_RX) as u32, g1, 0);
         let g2 = module.declare_data_in_data(dpid, &mut gdesc);
-        gdesc.write_data_addr(at as u32 + 40, g2, 0);
+        gdesc.write_data_addr((at + GROUP_DEPTH) as u32, g2, 0);
     }
     module.define_data(group_data, &gdesc).map_err(batch("the group table"))?;
 
@@ -2184,27 +2242,17 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
         .map_err(batch("declaring kajo_native_module"))?;
     let mut mdesc = DataDescription::new();
     let mut mb = vec![0u8; MODULE_SIZE];
-    put64(&mut mb, 0, g.k.raw("MAGIC"));
-    put64(&mut mb, 8, g.k.raw("FORMAT_VERSION"));
-    put64(&mut mb, 16, g.k.raw("LAYOUT_HASH0"));
-    put64(&mut mb, 24, g.k.raw("LAYOUT_HASH1"));
-    put64(&mut mb, 32, g.k.nilv as u64);
-    put64(&mut mb, 40, g.k.truev as u64);
-    put64(&mut mb, 48, g.k.falsev as u64);
-    put64(&mut mb, 56, kept.len() as u64);
-    put64(&mut mb, 72, resume_count as u64);
-    put64(&mut mb, 96, (total - declined) as u64);
-    put64(&mut mb, 104, declined as u64);
-    put64(&mut mb, 112, resume_base as u64);
-    put64(&mut mb, 120, unit);
+    put_module_words(&mut mb, g.k.raw("MAGIC"), g.k.raw("FORMAT_VERSION"), (g.k.raw("LAYOUT_HASH0"), g.k.raw("LAYOUT_HASH1")),
+                     (g.k.nilv as u64, g.k.truev as u64, g.k.falsev as u64), kept.len() as u64, resume_count as u64,
+                     (total - declined) as u64, declined as u64, resume_base as u64, unit);
     mdesc.define(mb.into_boxed_slice());
     mdesc.set_align(8);
     let gg = module.declare_data_in_data(group_data, &mut mdesc);
-    mdesc.write_data_addr(64, gg, 0);
+    mdesc.write_data_addr(MOD_GROUPS as u32, gg, 0);
     let gr = module.declare_data_in_data(ids.resume, &mut mdesc);
-    mdesc.write_data_addr(80, gr, 0);
+    mdesc.write_data_addr(MOD_RESUME as u32, gr, 0);
     let ge = module.declare_func_in_data(enter, &mut mdesc);
-    mdesc.write_function_addr(88, ge);
+    mdesc.write_function_addr(MOD_ENTER as u32, ge);
     module.define_data(module_data, &mdesc).map_err(batch("the descriptor"))?;
 
     // Review F1: AOT 2's `kajo_native_ref`. An app finds a module
@@ -2363,6 +2411,39 @@ mod tests {
     // version into their texts and failed on the version line; the native
     // tier's part 2a writes the version the library reads.
     fn v(rest: &str) -> String { format!("kajo-facts {FACTS_VERSION}\n{rest}") }
+
+    /// Inlined sends, part 1a, step 0: one group record and one descriptor
+    /// written by the writer's own functions, read back at the offsets the
+    /// fixture `lower/record-offsets.txt` names, which Swift's `ModuleOffset`,
+    /// `GroupOffset` and `ResumeOffset` are tested against too
+    /// (`NativeLayoutTests.theRecordOffsetsAreTheFixtures`).
+    #[test]
+    fn the_records_offsets_are_the_fixtures() {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/record-offsets.txt")).unwrap_or_default();
+        let mut at = std::collections::HashMap::new();
+        for l in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            assert_eq!(f.len(), 2, "a fixture line: {l}");
+            at.insert(f[0].to_string(), f[1].parse::<usize>().expect("an offset"));
+        }
+        let o = |n: &str| *at.get(n).unwrap_or_else(|| panic!("the fixture has no {n}"));
+        let r64 = |b: &[u8], i: usize| u64::from_le_bytes(b[i..i + 8].try_into().unwrap());
+        let mut g = vec![0u8; GROUP_STRIDE];
+        put_group_words(&mut g, 0, 11, 12, 13, 14);
+        assert_eq!((r64(&g, o("group.h0")), r64(&g, o("group.h1")), r64(&g, o("group.codeLen")), r64(&g, o("group.unit"))), (11, 12, 13, 14));
+        assert_eq!((GROUP_ACTIVATE, GROUP_COLD, GROUP_RX, GROUP_DEPTH, GROUP_STRIDE),
+                   (o("group.activate"), o("group.cold"), o("group.rx"), o("group.depth"), o("group.stride")));
+        let mut m = vec![0u8; MODULE_SIZE];
+        put_module_words(&mut m, 21, 22, (23, 24), (25, 26, 27), 28, 29, 30, 31, 32, 33);
+        for (n, v) in [("module.magic", 21), ("module.version", 22), ("module.layout0", 23), ("module.layout1", 24),
+                       ("module.nilOop", 25), ("module.trueOop", 26), ("module.falseOop", 27), ("module.groupCount", 28),
+                       ("module.resumeCount", 29), ("module.generated", 30), ("module.declined", 31),
+                       ("module.resumeBase", 32), ("module.unit", 33)] {
+            assert_eq!(r64(&m, o(n)), v, "{n}");
+        }
+        assert_eq!((MOD_GROUPS, MOD_RESUME, MOD_ENTER, MODULE_SIZE), (o("module.groups"), o("module.resume"), o("module.enter"), o("module.size")));
+        assert_eq!((RESUME_FN, RESUME_PC, RESUME_DEPTH, RESUME_STRIDE), (o("resume.fn"), o("resume.pc"), o("resume.depth"), o("resume.stride")));
+    }
 
     /// Every layout constant (8, an arbitrary value) and no method.
     pub(crate) fn facts_with_constants() -> String {
