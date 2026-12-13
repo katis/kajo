@@ -289,3 +289,218 @@ splits the path), so the trial's checkout was built under a plain path and
 copied; not this module's (said under "Found").
 
 No shape had to be replaced: the brief's shape is what step 2 builds.
+
+### Step 0: four stale sentences (cce7458)
+
+The generator's head comment names `scripts/build-native.sh`; the README
+template says the native module is lowered by the checkout's prebuilt
+`kajo` with no C compiler (fact 31); `app-project.md` says the image phase
+runs `Prebuilt/bin/kajo` since 11b and builds no `kajo` (fact 32);
+`new-check.sh`'s header says no iOS Debug row is built (fact 105; step 3
+brings two back and the header says so). The fixture's README is the
+generator's new text.
+
+**How the fixture is written.** Nothing in the repository regenerates it.
+`~/kajo-scratch/part-b/scripts/write-fixture.sh` copies a scratch test
+(`scripts/FixtureWriter.swift`, never committed) into
+`Tests/KajoCompilerTests/`, runs it once (it calls
+`AppProjectGenerator.write(fixtureSpec, into:)` into a scratch directory),
+removes it, checks the file list is the fixture's and copies the files
+over the fixture's. Step 0's one-sentence change was made by hand and
+checked by `theOutputForAFixedInputIsTheFixtureByteForByte`; step 2's
+fixture was written by the script.
+
+### Step 2: the compiler in a generated Debug app on the Mac (8be6469)
+
+- `KajoApp`: `KajoApplication.main(_:development:compiler:)` takes an
+  `AppJit?` (nil by default) and hands it to `KajoAppRunner`
+  (`init(configuration:platform:development:compiler:)`), whose `start`
+  asks `AppEngine.appChoice` for the choice and passes it to
+  `ShellRuntime.init(... engine:)`. No launch argument, request or image
+  method gives an app a compiler: only the app's own Swift does.
+- `AppEngine.appChoice(arguments:compiler:hotByDefault:native:environment:)`
+  reads the last `kajo-jit=` (`hot`, `all`, `product`, `off`). With none,
+  the hot JIT where `KajoApplication.hotByDefault` and the app carries a
+  compiler, else the interpreter (or the native module). An app with no
+  compiler refuses any `kajo-jit=` but `off` with the line
+  `kajo-jit=refused kajo-jit=hot: this app carries no compiler (only a
+  Debug build on the Mac does); it runs interpreted` (or `its native
+  module` in a Release app that has one) and runs; beside a bound native
+  module it is refused too. A choice whose set-up fails falls back with
+  part A's line, now naming the app's argument (`AppEngineChoice.argument`,
+  `jit` in the shells, `kajo-jit` here): "engine: kajo-jit=hot was asked
+  for, and ...; the image runs interpreted (kajo-jit=off names the
+  interpreter)".
+- The engine is said where part A says it: a line at start
+  (`mode=app run=engine build=debug|release engine=<e>[ fallback=<w>]`,
+  every launch), the launch report's line (`engine=`), `session.open`'s
+  answer (`ShellVM.engine`, set in `ShellRuntime.init` as before), the
+  launch trace (`engine-chosen`, `runtime-made`, and since step 3
+  `did-finish-launching`, which a generated app's trace lacked), and the
+  Debug frames line, which now ends with `engine=` and the compile
+  thread's counters (`ShellVM.engineReport()`).
+- The generator: the Mac target's Debug configuration sets
+  `ENABLE_DEBUG_DYLIB: NO` and `KAJO_LOWERING` (the checkout's
+  `Prebuilt/lib/libkajo_lower.a`) and adds `-framework KajoAppJit
+  -framework KajoAOT "-Wl,-force_load,$(KAJO_LOWERING)"` and `-u` for the
+  eight entries to its `OTHER_LDFLAGS`; the Mac target depends on the
+  product `KajoAppJit` with `link: false`; the iOS target and both Release
+  configurations name none of it. The Swift imports `KajoAppJit` under
+  `#if DEBUG` and `#if os(macOS)` and calls `KajoApplication.main(app,
+  development: Development(), compiler: KajoAppJit.compiler)` under `#if
+  DEBUG && os(macOS)`. A project with no Mac target is as before. The
+  README says what the Mac's Debug build carries and that `kajo-jit=`
+  chooses.
+- `dist.sh`: the scheme `KajoFrameworksMac` (KajoAOT, KajoAppJit) built
+  for macOS after the three slices, its two modules' compile flags checked
+  as the others', one-slice xcframeworks, two more products and binary
+  targets in `Prebuilt/Package.swift` (`KajoAppJit`: KajoAppJit and
+  KajoAOT), `Prebuilt/lib/libkajo_lower.a` copied by `build_cli` and its
+  eight entries checked, and the sizes file lists the library and only
+  the slices a framework has.
+
+Tests: `AppJitTests` (four): with the compiler and `kajo-jit=hot` the
+runner's VM says `jit-hot` and a loop it runs is lowered and entered
+(`jit_lowered=10 jit_entered=1005`); with no compiler, with `off`, with no
+compiler and `hot` (the refusal's line), and over a release image (the
+fallback `release-image`) it runs interpreted; a refused region
+(`KAJO_COMPILE_REFUSE=1`) falls back with `refused` and the line names
+`kajo-jit`; the argument's table. `AppProjectTests.theMacDebugBuildAloneCarriesTheCompiler`:
+the exact Debug configuration, each piece once, the product under the
+Mac target only, no Release configuration and no iOS-only project naming
+any of it, and the `#if`. Failing runs: the start has no `compiler:`, no
+`kajo-jit=` and no `KajoAppJit` in a generated project, so the new tests
+do not compile there; the broken variant `KAJO_APP_JIT_TEST=nocompiler`
+(every runner of the suite carries no compiler, as the start's runner)
+fails three of four (`step1/appjit-tests-broken-nocompiler.txt`: 8
+issues; the argument's table, which does not make a runner, passes);
+the start's generator against the new fixture test is under "Checks by
+hand".
+
+### Step 3: the checks on the binaries (e080f62)
+
+- `new-check`: `symbols` counts `KajoAppJit` too and `strs` adds
+  `lower_entries` (the lowering's exported entries, `nm -gU`). The Mac
+  Debug product is checked on `Contents/MacOS/Sample` (no debug dylib; the
+  row fails if one is made) and must hold `KajoAOT` and `KajoAppJit`
+  symbols and `lower_entries=8`; the Debug app is then launched with a
+  frames window, a loop is evaluated in it over the protocol on loopback
+  (the token from the Sample's own Application Support file into a 0600
+  targets file in the scratch directory, never printed), and its frames
+  line must say `engine=jit-hot` with no fallback and `jit_lowered` and
+  `jit_entered` above 0. Since the flip (step 4) that launch names no
+  `kajo-jit=`: it checks the default. Every Release row (the Mac's, iOS's
+  and now the simulator's, which ran no `check` before) asserts
+  `KajoAOT=0 KajoAppJit=0 lowering=0 lower_entries=0`; the iOS Debug rows
+  come back for a device and for a generic simulator (5 s each, under the
+  brief's minute) and assert the development half and no compiler, on the
+  debug dylib and on the stub.
+- `scripts/app-roundtrip.sh mac` reads the line at start of every launch:
+  a Debug launch must say the engine `KAJO_ROUNDTRIP_JIT` asks for (empty
+  by default since the flip: the app's own default, `jit-hot`;
+  `kajo-jit=off`: the interpreter) and a Release launch `engine=module`,
+  each with no fallback, or the step is a `FAILED` line.
+- A generated Mac app's launch trace gains `did-finish-launching`
+  (`AppKitAppDelegate.applicationDidFinishLaunching`), as the Mac shell's
+  has it: the rule's late launches are told by it.
+
+`new-check` on the working tree before the commit
+(`~/kajo-scratch/part-b/step1/new-check-1.txt`, `new-check: ok`, the
+launch under `kajo-jit=hot`):
+
+```
+macos-debug: binary_bytes=10583920 ... KajoAOT=924 KajoAppJit=22 KajoVM=8320 ... lowering=188 lower_entries=8 ...
+macos-debug: debug_dylib=0 app_bytes=18736KiB
+macos-debug: launch kajo-jit=hot mode=app run=engine build=debug engine=jit-hot eval=1 jit_lowered=10 jit_entered=22324
+macos-release: binary_bytes=6945424 ... KajoAOT=0 KajoAppJit=0 KajoVM=8247 ... lowering=0 lower_entries=0 ...
+macos-release-off: binary_bytes=2636528 ... KajoAOT=0 KajoAppJit=0 ... lowering=0 lower_entries=0 ...
+ios-debug: binary_bytes=3111400 ... KajoAOT=0 KajoAppJit=0 KajoVM=8244 ... lowering=0 lower_entries=0 ...
+ios-simulator-debug: binary_bytes=3119408 ... KajoAOT=0 KajoAppJit=0 KajoVM=8244 ... lowering=0 lower_entries=0 ...
+ios-release: binary_bytes=6809872 ... KajoAOT=0 KajoAppJit=0 KajoVM=8227 ... lowering=0 lower_entries=0 ...
+ios-release-off: binary_bytes=2509376 ... KajoAOT=0 KajoAppJit=0 ... lowering=0 lower_entries=0 ...
+ios-simulator-release: binary_bytes=6846648 ... KajoAOT=0 KajoAppJit=0 KajoVM=8227 ... lowering=0 lower_entries=0 ...
+```
+
+Every build of the rows exited 0 with 0 errors and 0 warnings; an
+unchanged second Debug build linked nothing.
+
+### Step 4: the default, by the rule: YES
+
+The rule (`~/kajo-scratch/part-b/rule.txt`, sha256 b06eb83f..., written
+2026-12-13 10:57:56) was not changed; the agent's readings of its
+ambiguous clauses are a file of their own written before the first
+launch (`rule-readings.txt`, 12:59:46): I's 3 s to settle counted from the
+app's serving line (the stricter of two readings), late F launches told
+against the median over the whole block, a launch without the
+did-finish-launching step counted as failed. The reader
+(`scripts/read_rule.py`) was tried first on planted files
+(`reader-test1/`: a late O1 launch and a fallen-back H launch left out, a
+29 ms first-frame cost read NO and "a cost"). The app: the Debug build of
+a project made by e080f62's `kajo new` over e080f62's checkout
+(`run1/`, built 13:00:24), unchanged Sample sources. The first launch:
+13:00:30 (`run1/run.log`). Each row ran once in each arm first (`pre-F.txt`,
+`pre-I.txt`, all six with their lines); block F 13:02:21 to 13:03:54, block
+I 13:03:54 to 13:25:16; the warm-ups did not fail. What ran beside them:
+the load average 2.07 at F's start and 11.35 at its end (corespotlightd
+104 percent and contactsd 82 at the start, mediaanalysisd 95 to 118
+percent at F's end and I's start), 1.82 at I's end; nothing of Kajo.
+No launch failed and none was late, in either block.
+
+Block F, every launch in launch order (position, arm, first frame ms,
+engine-chosen to runtime-made ms, did-finish-launching ms):
+
+```
+ 1 O1 266.2 45.1 122.4 |  2 O2 243.2 46.6 111.5 |  3 H 242.4 53.6 116.1
+ 4 O2 252.9 45.5 130.4 |  5 H  252.0 55.2 122.6 |  6 O1 256.8 44.7 124.1
+ 7 H  273.5 54.8 128.9 |  8 O1 254.0 45.7 111.0 |  9 O2 240.6 45.4 122.4
+10 O1 262.8 46.2 120.6 | 11 O2 232.0 46.5 114.1 | 12 H 263.0 52.6 112.3
+13 O2 256.1 46.1 113.9 | 14 H  265.1 53.1 118.1 | 15 O1 233.9 45.7 125.4
+16 H  258.3 54.5 110.3 | 17 O1 252.9 44.7 132.9 | 18 O2 268.5 46.2 122.7
+19 O1 293.4 46.0 151.8 | 20 O2 281.9 44.9 139.6 | 21 H 254.4 54.9 120.0
+22 O2 255.9 44.8 116.8 | 23 H  265.6 53.7 116.0 | 24 O1 260.9 46.1 119.8
+25 H  249.8 53.3 124.3 | 26 O1 265.4 46.4 122.3 | 27 O2 255.5 45.5 111.5
+28 O1 262.3 45.2 116.0 | 29 O2 250.7 46.1 123.4 | 30 H 264.9 53.0 118.3
+31 O2 258.1 45.1 120.6 | 32 H  266.1 54.1 116.8 | 33 O1 264.1 44.6 120.2
+34 H  283.4 54.6 131.5 | 35 O1 277.8 46.5 128.7 | 36 O2 260.4 45.2 121.0
+```
+
+Block I (position, arm, wake-ups a second, CPU ms in the window,
+footprint MB): O1 0.400 12.3 62.6, O2 0.433 16.6 62.3, H 0.400 17.0 63.6,
+O2 0.399 18.7 62.4, H 0.399 17.5 63.6, O1 0.433 14.2 62.5, H 0.400 17.1
+63.5, O1 0.366 15.1 62.5, O2 0.400 13.4 62.7, O1 0.433 17.8 62.3, O2 0.466
+15.0 62.4, H 0.333 20.4 63.6, O2 0.366 19.6 62.3, H 0.433 11.4 63.5, O1
+0.366 17.3 62.5, H 0.366 18.1 63.7, O1 0.399 17.6 62.3, O2 0.399 15.4 62.5,
+O1 0.333 18.1 62.2, O2 0.400 14.4 62.4, H 0.366 14.9 63.6, O2 0.466 16.7
+62.4, H 0.366 14.8 63.5, O1 0.366 17.1 62.6, H 0.400 18.8 63.6, O1 0.300
+17.0 62.7, O2 0.366 16.2 62.6, O1 0.366 16.9 62.5, O2 0.400 16.7 62.3, H
+0.433 19.5 63.6, O2 0.399 18.1 62.5, H 0.399 15.3 63.9, O1 0.366 17.5 62.6,
+H 0.366 15.1 63.6, O1 0.466 15.8 62.5, O2 0.566 16.7 62.7 (each window
+30.03 to 30.04 s).
+
+| clause | m(O1) | m(O2) | m(H) | off | d | twin | range | floor | bound | reads | H above the largest interpreted |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| C1 first frame (ms) | 262.55 | 255.70 | 263.95 | 257.45 | 6.50 | 6.85 | 61.40 | 20 | 61.40 | YES | 0 of 12 |
+| C2 engine-chosen to runtime-made (ms) | 45.70 | 45.50 | 53.90 | 45.60 | 8.30 | 0.20 | 2.00 | 20 | 20 | YES, above the twins | 12 of 12 |
+| C3 idle + interrupt wake-ups a second | 0.366 | 0.400 | 0.399 | 0.399 | 0.000 | 0.034 | 0.266 | 1.0 | 1.0 | YES | 0 of 12 |
+
+**Verdict: YES** (`run1/read.txt`). C2 is a measured cost under its bound:
+the JIT's set-up adds 8.3 ms between engine-chosen and runtime-made in
+every H launch (52.6 to 55.2 against 44.6 to 46.6), and the first frame
+does not show it (d 6.5 against a twin of 6.85). Two clauses read by hand
+from the raw lines (the trace's two steps and the probe's two readings,
+per launch): C2's H median (53.7 + 54.1) / 2 = 53.9 and C3's H median
+(0.399 + 0.400) / 2 = 0.3995, as the reader. Reported, deciding nothing:
+CPU in I's window, medians 17.05, 16.65 and 17.05 ms; footprint 62.5,
+62.4 and 63.6 MB (H 1.1 MB more); the compile thread at the end of F:
+`jit_lowered=0 jit_entered=0 jit_cpu_ms=0.0` in every H launch (an app
+that only opens its window compiles nothing in its first two seconds);
+at the end of I not read (rule-readings 7; under "Not done").
+
+**The default** (a9384a9): `KajoApplication.hotByDefault` is true on
+macOS; a generated app that carries the compiler runs the hot JIT with no
+`kajo-jit=` named, and `kajo-jit=off` names the interpreter. Its test,
+`AppJitTests.theDefaultIsTheHotJitWhereTheAppCarriesTheCompiler`, failed
+before the flip with 2 issues (`run1/default-test-before.txt`) and
+passes after (`run1/default-test-after.txt`, 53 tests in 6 suites). The
+README, `new-check`'s launch and the round trip's Debug launches use the
+default. The rule's two launches are under "Checks by hand".
