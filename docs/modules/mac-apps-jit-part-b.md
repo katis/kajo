@@ -220,13 +220,22 @@ The owner may reverse each.
 Built by a build agent from ac5ac50, 2026-12-13. Work files under
 `~/kajo-scratch/part-b/`. The toolchain first on PATH is swift.org 6.4.2;
 Xcode builds the apps and the frameworks. The final code commit is
-a9384a9 (2026-12-13 13:26:50 +0200); the commits after it change this doc
-only.
+c56151c (2026-12-13 15:24:03 +0200), which changes one test file after
+a9384a9 (13:26:50), the last commit of the product's code; the commits
+after c56151c change this doc only.
 
 ### What is not met, said first
 
 - **No prompt was met.** Nothing waited on a dialog; every signature is ad
   hoc.
+- **The tier reads `failed=1`** (`check-2/gates.log`, c56151c, 4954 s):
+  `tsan-load`, `DevelopmentAnswersTests.aSavedImageKeepsItsStops`, no reply
+  to `session.open` in 60 s; 0 of 3 on the head and 0 of 3 on the start
+  under a clause written first; not shown to be this module's, not run
+  again ("The tier").
+- **The first tier failed on this module's own test** and was run again:
+  `AppJitTests`' hot test held the main thread while a serving test beside
+  it needed a view hop (fixed in c56151c; "The tier").
 - **The rule's app was built on e080f62, not on the final code commit.**
   The rule names the head's `kajo new` over the head's checkout; the run
   (13:00 to 13:25) used the head of that time. a9384a9, the flip the YES
