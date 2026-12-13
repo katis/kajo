@@ -600,3 +600,141 @@ and 12 tests passed, no report, 12 of 12 loops alive at the end),
 against f5a187e `functions compared=411 same=411 differ=0 unpaired=0`
 (`interpret` the same), `just ios-check` and
 `scripts/canonical-tonel.sh --check` clean.
+
+## The main session's check
+
+Main session, 2026-12-13, under a rule written when the build agent was
+started (`~/kajo-scratch/image-save-path/verify/rule.txt`, its times in
+`rule-time.txt`), with a release `kajo` of f5a187e and of ec33069 built by
+the main session (`verify/build.sh`) and a watched directory tree of its
+own.
+
+### What the check found, said first
+
+Three faults on f5a187e, none of them a write outside the host's folder.
+All three went back to the build agent and are the follow-up above.
+
+- A run that saves nothing was stopped by its save folder. With `HOME=/`
+  or a `HOME` ending in `/`, every `kajo run` stopped with `kajo: --saves:
+  a save folder's path has an empty, . or .. component`, though nobody
+  gave `--saves`; the start ran (`verify/home-rows.txt`). `--saves ./x`,
+  `a//b` and `../up` were refused with the same line
+  (`verify/saves-rows.txt`).
+- A folder that had to be made directly under a directory that is a link
+  was refused, `could not be made` (`verify/r3.txt` row d3,
+  `verify/r3b.txt`); on the Mac `/tmp` and `/var` are links, so `--saves
+  /tmp/x` failed at its first save.
+- A name with a newline was saved under that name (`verify/r3.txt` part
+  e): the brief's rule refused only `/` and NUL of the bytes a file name
+  should not hold. The brief was the main session's.
+
+### R1 to R8 on f5a187e
+
+- R1. The hand-back names every item of the brief, each test and each
+  host; the three apps' folders are read by tests of the functions and no
+  app was launched to save, as the hand-back says first.
+- R2. `gates.log` names 317978d, whose only later commit is the doc
+  (`git diff --stat 317978d f5a187e`: one file); `failed=0`, 23 gates,
+  every `leftover=0`. No THIN and no PAST row. The moved waits in the
+  loaded sanitizer gate: the offloaded generational test 337 of 3600 s
+  with a longest quiet stretch of 12.9 of 600 s (it ran out its 600 s in
+  the tier before), the others at most 258 s. The A/B at 1 worker reads
+  0.983 to 1.006 in time and cycles at instructions 1.000, the head's loop
+  at 0 mod 64 and the start's at 32. The disassembly diff is of 23:08,
+  after the final code commit of 22:47: 411 of 411 the same.
+- R3, by the main session's runs (`verify/r3.sh`, `r3.txt`):
+  - the start wrote the absolute path, the relative path, `.hidden.img`
+    and the good name into the working directory and failed the primitive
+    for the rest; the head refused all eight rows as values
+    (`savesRefused=1`, `snapshots=0`, `primitiveFailures=0`) and the
+    watched tree held nothing new;
+  - a good name with no `--saves` and `HOME` set to a directory of the
+    check landed under that home's `Library/Application
+    Support/kajo-cli/Images` and nowhere else, and the folder did not
+    exist before the save;
+  - with `--saves` the one file is there, mode 600, and `kajo run` loads
+    it (`resumed=1 answered=1`); a relative `--saves` is the current
+    directory's; a second save of the name leaves one file and no
+    temporary one;
+  - a link at the name pointing outside was replaced by the image and the
+    outside file kept its 8 bytes; a `--saves` whose last component is a
+    link was refused (`the host's save folder ... is a link`), after the
+    save was made (`snapshots=1`);
+  - a serving `kajo`: `Smalltalk saveDirectory` answered the folder, a
+    name landed in it, an absolute path and `../up.img` were error replies
+    with the rule's reason and wrote nothing, and the target ended with
+    status 0. The token is in no kept line (counted by the script).
+  - After the tier's own launches of the Mac shell and `kajo`, the real
+    `~/Library/Application Support/Kajo` holds only its checkout of
+    November, and neither `Application Support/kajo-cli` nor
+    `~/.local/share/kajo` exists.
+- R4, by reading the diff: one name rule (`ImageSaveName.refusal`) and
+  three callers; the image's bytes reach a path only as the name passed to
+  `openat` and `renameat` on the folder's descriptor; the primitive's
+  check comes before the save's hold and stop, which are unchanged;
+  `takeSavedImages` and `saveDirectory` are in the closed-call table; the
+  system calls are in the platform module on both systems; `VMConfig` and
+  `VMState` gained no field; every new test writes under a temporary
+  directory it made.
+- R5. 0a's margins and forced runs are the agent's files and read as it
+  says; 0c's two rows differ between the start's and the head's table in
+  the summary line only.
+- R6. The Linux gate's VM pieces passed plain and loaded with 671 tests
+  and `loops_alive=12/12`; the new suites have no row in `linuxRows`.
+- R7. Nothing of the agent's was running; `git status` was clean; the
+  doc's one hunk begins after the brief's last section.
+- R8, not verified by the main session: an app saving (none was
+  launched); the iOS folder on a device; the forced runs of 0a; the
+  broken variants of the confined write beyond their being in the suite.
+
+### R9: the follow-up, on 7f24730
+
+The rule's addendum (`verify/rule.txt`, written when the three faults
+went back) says which rows are run again. The main session built the
+follow-up's head in release (`verify/build2.sh`; the f5a187e binary, image
+and outputs are kept in `verify/f5a187e/`) and ran the same scripts and
+one more for the folders' spellings (`verify/r9.sh`, `r9.txt`).
+
+- A program that saves nothing runs with `HOME=/`, a `HOME` ending in
+  `/`, a relative one, an empty one and one of 1100 bytes: rc 0 and its
+  run line, five of five, and the watched tree holds nothing new.
+- A good name with a `HOME` ending in `/` lands under that home's
+  `Library/Application Support/kajo-cli/Images` and nowhere else.
+- `--saves ./dotsaves`, `a//b`, `../up`, `trail/` and `./a/./b/../c//`
+  are each taken and the image lands where the system reads the path
+  (`../up` beside the current directory, the last under `a/c`). An empty
+  `--saves` and one of 1100 bytes stop with exit 2 and a line.
+- With a default that cannot be had (the 1100-byte home) a name is
+  refused as a value and nothing is written; the save was made first
+  (`snapshots=1 savesWritten=0 savesRefused=1`), as the follow-up says.
+- `r3.sh` whole: d3, a folder under a linked parent, saves now; d1, d2,
+  d4 and d5 read as before; the newline name is an error reply (`the name
+  holds a control character (a byte below 0x20, or 0x7F)`) and the
+  served folder holds the one good image. `r3b.sh`: the folder that is
+  itself a link is still refused, and one and two missing levels under a
+  linked parent are made. The token is in no kept line.
+- By reading the diff: `ImageFolders.normalized` is the one normalizing
+  function and has three callers (the command line's `--saves`, the
+  shells' `saves=`, every default); `makeDirectory(_:in:)`, which the
+  `--sources` file primitives use, is unchanged, and module 8e's link
+  test passed in the tier; the core files changed are the name rule, one
+  line of `savePrimitive` and one platform function on each system.
+- The follow-up's tier: `gates.log` names ef7cc7d, whose difference from
+  the final code commit 59cda60 is this doc; `failed=0` in 10 647 s, 23
+  gates, every `leftover=0`. One THIN row, `longBytes.runLongWork.false`
+  at 97.8 of 120 s in `swift-test-load`, the wait step 0a left on its
+  deadline. The A/B at 1 worker reads 0.992 to 1.009 at instructions
+  1.000 with the head's loop at 0 mod 64 and the start's at 32. The
+  disassembly diff is of 02:40, after the code commit of 02:23: 411 of
+  411 the same.
+- After it: nothing of the agent's running, no container, `git status`
+  clean, no `kajo-cli` folder under `/Library` or the real home, and the
+  real `Application Support/Kajo` as it was.
+- A fourth fault was looked for in the new code and not found. Seen and
+  kept: a shell's relative `saves=` is read from the current directory,
+  which for an app opened from the Finder is `/`.
+- Not run by the main session: a named save with `HOME=/` (it would try
+  to make a folder under `/Library`); a folder under the real `/tmp` (a
+  linked parent in the scratch directory stands in for it); the Linux
+  command line (the Linux gate runs the three VM suites, and the default
+  folder there is read by a test of the function only).
