@@ -45,6 +45,14 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // seam, as a death): with `jitPublishIntoRetired` a later group goes
     // into the retired unit and the verifier at the next stop says so.
     case jitRequestNoSlot, jitPublishIntoRetired
+    // Inlined sends, part 1a (docs/modules/inlined-sends.md): a bound
+    // group's dependencies. `depSpin:` names `f5:` (the seam); one thread
+    // publishes every request of the units bound late while another kills
+    // `f5:` (replaced, collected) or forwards it to `f4:`; the verifier at
+    // the next stop is the check. And one thread runs `depSpin:` natively on
+    // worker 1 while another kills `f5:`: a poll after that stop that goes
+    // on in the unbound group's code is the check (the polls' counter).
+    case depDeathKeepsGroup, depForwardKeepsGroup, publishIgnoresDeps, pollIgnoresUnbinding
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -265,6 +273,12 @@ enum SeededVariant: String, CaseIterable, Sendable {
             let rt = try retireRuntime(units: 3, generations: 2, assign: ringAssign, assignKey: "ring", start: false) { c in
                 c.nativeTestSwitches.nativeReuseWithoutCodeEpoch = broken && self == .nativeReuseWithoutCodeEpoch
                 c.nativeTestSwitches.nativeReuseOnStopEpoch = broken && self == .nativeReuseOnStopEpoch
+                // Inlined sends, part 1a: a native poll after the unbinding
+                // stop leaves for the driver too, which stores the worker's
+                // code epoch word and closes the window these variants need
+                // (nativeReuseOnStopEpoch 0 of 200 with it): left off here,
+                // in both arms, so the code epoch's rule is tested alone.
+                c.nativeDepSwitches.pollIgnoresUnbinding = true
             }
             rt.publishAll()
             let p = rt.spawn("loop")
@@ -403,6 +417,66 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["failed"] = f > 0 ? 1 : 0
             r.numbers["deferred"] = rt.counter(.nativeRequestsDeferred)
             seededStop(rt, verifyHeap: f == 0, &r)
+        case .depDeathKeepsGroup, .depForwardKeepsGroup, .publishIgnoresDeps:
+            // DependencyTests' rounds with the publication on one thread.
+            let rt = try depRuntime(start: false) { c in
+                c.nativeDepSwitches.depDeathKeepsGroup = broken && self == .depDeathKeepsGroup
+                c.nativeDepSwitches.depForwardKeepsGroup = broken && self == .depForwardKeepsGroup
+                c.nativeDepSwitches.publishIgnoresDeps = broken && self == .publishIgnoresDeps
+            }
+            let m = rt.method("depSpin:"), d = rt.method("f5:"), to = rt.method("f4:")
+            rt.vm.declareNativeDependencies(m, [d])
+            // The keep variants' window is after the publication (the walk
+            // ran the other thread first in all 200 seeds of the first
+            // search, so the publication always dropped): published first,
+            // then the event races a worker running the dependent loop.
+            if self != .publishIgnoresDeps { rt.publishAll() }
+            let flag = rt.vm.newArray(1)
+            let p = self != .publishIgnoresDeps ? rt.spawn("depSpin:", [flag]) : Oop.none
+            let publisher = toySpawn {
+                if self == .publishIgnoresDeps { rt.publishAll() } else { while rt.vm.liveProcessCount > 0 { _ = rt.vm.runOneSlice(worker: 1) } }
+            }
+            let other = toySpawn {
+                defer { rt.image.om.store(flag, 0, int(1)) }
+                if self == .depForwardKeepsGroup {
+                    _ = rt.vm.forwardMethods([d], to: [to])
+                } else {
+                    rt.vm.replaceMethods([d])
+                    rt.vm.collect()
+                }
+            }
+            publisher.join()
+            other.join()
+            rt.publishAll()
+            rt.vm.withWorldStopped {}
+            if p != .none && !rt.vm.result(of: p).isSmallInteger { r.failures.append("depSpin: answered no count") }
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["depGroups"] = rt.counter(.nativeDepGroups)
+            r.numbers["depDropped"] = rt.counter(.nativeDepPublishDropped)
+            if f > 0 && ProcessInfo.processInfo.environment["KAJO_SEEDED_REPLAY"] != nil { print("seeded native messages: \(rt.nativeMessages)") }
+            seededStop(rt, verifyHeap: f == 0, &r)
+        case .pollIgnoresUnbinding:
+            let rt = try depRuntime(start: false) { c in c.nativeDepSwitches.pollIgnoresUnbinding = broken }
+            let m = rt.method("depSpin:"), d = rt.method("f5:")
+            rt.vm.declareNativeDependencies(m, [d])
+            rt.publishAll()
+            let flag = rt.vm.newArray(1)
+            let p = rt.spawn("depSpin:", [flag])
+            let worker = toySpawn { while rt.vm.liveProcessCount > 0 { _ = rt.vm.runOneSlice(worker: 1) } }
+            let other = toySpawn {
+                rt.vm.replaceMethods([d])
+                rt.vm.collect()
+                rt.vm.withWorldStopped {}
+                rt.image.om.store(flag, 0, int(1))
+            }
+            other.join()
+            worker.join()
+            let pc = rt.vm.nativePollCounters
+            r.numbers["failed"] = pc.ignored > 0 ? 1 : 0
+            r.numbers["leftAfterStop"] = pc.leftAfterStop
+            if !rt.vm.result(of: p).isSmallInteger { r.failures.append("depSpin: answered no count") }
+            seededStop(rt, &r)
         case .handshakeStackScan:
             // YoungCollectionTests.withoutTheHandshakeStackScanTheValueIsLost:
             // worker 2 (a helper thread) runs a Process that takes Y off
@@ -527,13 +601,23 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // nativeDeathLeavesRequest 185 and nativeForwardLeavesRequest 196, each
     // first at seed 1; nativeRequestReadOutside 19, first at seed 10.
     .nativeDeathLeavesRequest: [1, 2, 3], .nativeForwardLeavesRequest: [1, 2, 3],
-    .nativeRequestReadOutside: [8, 9, 10],
+    // Inlined sends, part 1a: the publication's new read of the
+    // dependencies' slots (a lock, a point) moved it to 11 of 200, first at
+    // seed 16 (inlining/v1/part1a/runs/seeded-search-nativeRequestReadOutside.txt).
+    .nativeRequestReadOutside: [14, 15, 16],
     // Part 3a of docs/modules/native-tier-compile.md: the compile thread's
     // scenarios (part3a/runs/seeded-search-*.txt): jitRequestNoSlot hits 65
     // of 200, first at seed 2; jitPublishIntoRetired is not found in 1...2000
     // and has no row (its window needs the whole unbinding stop between two
     // publications of one batch); JitTests forces that order with a hook.
     .jitRequestNoSlot: [1, 2, 3],
+    // Inlined sends, part 1a (docs/modules/inlined-sends.md), hits of 200
+    // (inlining/v1/part1a/runs/seeded-search-*): depDeathKeepsGroup 200 and
+    // depForwardKeepsGroup 200 with the publication first (0 of 200 when the
+    // publication raced the event: the walk ran the event first every time),
+    // publishIgnoresDeps 200, pollIgnoresUnbinding 150, each first at seed 1.
+    .depDeathKeepsGroup: [1, 2, 3], .depForwardKeepsGroup: [1, 2, 3], .publishIgnoresDeps: [1, 2, 3],
+    .pollIgnoresUnbinding: [1, 2, 3],
 ]
 
 @Suite struct SeededVariantTests {

@@ -53,8 +53,8 @@ end
 
 /// The ring's units over `depSrc`, bound late, the publisher driven by the
 /// test.
-func depRuntime(configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
-    try Runtime(depSrc, background: 1, configure: { c in
+func depRuntime(start: Bool = true, configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
+    try Runtime(depSrc, background: 1, start: start, configure: { c in
         c.nativeBindLate = true
         c.nativePublisherThread = false
         configure(&c)
