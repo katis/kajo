@@ -3976,12 +3976,20 @@ host's own save and a progress word for the long byte primitives are
 step 0 items of the next core module; leftover temporary files are not
 swept. Not verified there: a save in an app or on a device; a named
 save with `HOME=/`; the command line's folders on Linux beyond the
-function's test. Next is the measuring module on typing idle, whose
-facts are read and whose brief is drafted
-(`~/kajo-scratch/typing-idle/`): the "idle" typing row runs the type
-checker's whole-image check beside the typing, and a key's colouring
-reads about 1 ms slower under the JIT there, which neither reading of
-decision 109 had tabulated. The set-up brief built
+function's test. Next is the measuring module on typing idle, briefed
+by the main session while the owner was away
+(`docs/modules/typing-idle.md`, 2026-12-13, from a reader's 159 facts
+in `~/kajo-scratch/typing-idle/`) and with a build agent: the "idle"
+typing row runs the type checker's whole-image check beside the typing,
+and a key's colouring reads about 1 ms slower under the JIT there, which
+neither reading of decision 109 had tabulated. Its part 1 records each
+key and builds no fix. The brief builds three choices of the main
+session that the owner may reverse: part 1 changes no core file and the
+fix is a part of its own; the default's rule is written again there,
+before any number of its next run exists (arms interleaved, twelve
+launches an arm, no bound tighter than the control arm's own range,
+typing judged on a key's latency); the default turns on without asking
+again if that rule reads yes. The set-up brief built
 three choices of the main session that the owner may reverse: the
 set-up is made cheap and stays before the first frame; part A's rule
 decides again, changed only in its typing instrument; the default
