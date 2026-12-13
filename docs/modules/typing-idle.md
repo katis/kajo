@@ -863,3 +863,37 @@ commit (`default/mac-shell-tests-byhand/`). The changed suite under the
 sanitizer beside twelve loops is the tier's `tsan-load` (it ran the new
 test). `check-tier-test` by hand at 10:52:49 on the same content,
 before the commit; the tier ran it again on 9aace07.
+
+## The main session's check of the fourth reading
+
+2026-12-13, under `~/kajo-scratch/typing-idle/default/verify/rule-4.txt`
+(written 10:40:25, before the block's warm-up at 10:42:10). The record is
+`docs/decisions/113-hot-default-on.md`.
+
+- **W1, W2.** The hand-back read against the addendum and the prompt's
+  list: nothing left out. `rule.txt` and `rule-addendum.txt` hash as
+  kept.
+- **W3.** The main session's reader (`verify/rd4.py`,
+  `verify/read4-mine.txt`): no failed launch, no zero in a work counter,
+  the guard 0.0000 in each arm over 2400 keys, one group, the five
+  readings YES above the twins, FOURTH READING: YES. Against the agent's
+  reader: the draw p50 reads O2 4.432 and range 0.163 where the agent's
+  reads 4.436 and 0.185; every other number is the same.
+- **W4.** Rotation `O1 O2 H`, `O2 H O1`, `H O1 O2`; thermal state
+  nominal at positions 1 to 24, fair at 25 to 36. Footprint, which no
+  clause reads: H 905 MB (849 to 962), O1 812, O2 797 (763 to 863).
+- **W5.** Said first in the record: every reading YES above the twins,
+  the p99 bounds of 51 to 52 ms.
+- **W6.** The diff read (no core file). The tier's `gates.log`: 9aace07,
+  `failed=0` in 5052 s, every `leftover=0`; `margins.md` has no THIN and
+  no PAST row. Three launches of the shell linked at 12:21:15
+  (`verify/w6/`): the default `session_engine=jit-hot engine=jit-hot`;
+  `jit=off` the interpreter twice; `KAJO_COMPILE_REFUSE=1`
+  `engine=interpreter fallback=refused` with its line, exit status 0.
+- **W7.** One hunk at the file's end (`@@ -692,3 +692,174 @@`), no line
+  removed. No Kajo process alive. The tree clean. Found: 22 kept
+  `env.txt` files in the scratch directory held a session token's value;
+  redacted by the main session, none in the repository.
+- **W8.** Not verified: the product mode launched by the main session
+  itself; the footprint's cause; the long keys; the agent's reader line
+  by line.

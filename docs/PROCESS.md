@@ -153,7 +153,9 @@ The machine and the owner's things:
 - Secrets never enter a file, an argument, a log quote, a doc or a
   commit. Notarization only through the keychain profile named by
   `KAJO_NOTARY_PROFILE`; creating that profile and the signing
-  certificates is the owner's. The pairing token is never printed.
+  certificates is the owner's. The pairing token is never printed. A
+  kept record of a run's environment holds `PATH` and the tools'
+  versions, never the output of `env`: it holds the session's token.
 - The owner's other processes on the mini are never killed. Before a
   hand-back, check by name that nothing of Kajo is alive (`kajo`,
   `swift-build`, `swift-test`, `swift-package`,
