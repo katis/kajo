@@ -57,6 +57,7 @@ final class RunningTarget: @unchecked Sendable {
         }
         configure(&o)
         target = try DevTarget(image: image, options: o, socket: path)
+        TargetStandings.shared.register(.unix(path), server: target.server, vm: target.vm)
         let t = target, d = done
         let th = Thread {
             t.run()
@@ -71,8 +72,10 @@ final class RunningTarget: @unchecked Sendable {
         do {
             try c.open(token: target.server.token, client: client, package: package, timeout: 60, margin: #function)
         } catch {
-            // Inlined sends, part 1a, step 0 (decision 114's leftover).
-            Issue.record("session.open got no answer (\(error)): \(targetStanding(server: target.server, vm: target.vm))")
+            // Inlined sends, part 1a, step 0 (decision 114's leftover); since
+            // part 1b, step 0, item 5 the client's error carries the line
+            // (this target is registered with `TargetStandings`).
+            Issue.record("session.open got no answer: \(error)")
             throw error
         }
         return c
@@ -82,6 +85,7 @@ final class RunningTarget: @unchecked Sendable {
     /// `runTurn` still on that thread is a race no check can catch, so a
     /// wait that runs out is a recorded issue and the target is leaked.
     func close() {
+        TargetStandings.shared.unregister(.unix(path))
         target.stop()
         guard done.wait(timeout: .now() + 30) == .success else {
             Issue.record("RunningTarget.close: the run thread did not end in 30 s; the target is leaked, not closed")

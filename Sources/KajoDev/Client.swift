@@ -76,7 +76,38 @@ public final class ProtocolClient: @unchecked Sendable {
         try self.init(address: address, timeout: timeout)
     }
 
+    /// Where this client connected.
+    public let address: TargetAddress
+
+    /// Inlined sends, part 1b, step 0, item 5: a request whose wait runs
+    /// out says where its target stood, for any request and any kind of
+    /// target, when the process has named a way to tell (the tests: the
+    /// server's counters and each live Process with its frames). The hook
+    /// answers a line for an address, or nil; it is called after the
+    /// client's own lock is let go, and its line is added to the error.
+    public static func setNoReplyContext(_ f: (@Sendable (TargetAddress) -> String?)?) {
+        noReplyHook.lock.lock()
+        noReplyHook.f = f
+        noReplyHook.lock.unlock()
+    }
+
+    private final class Hook: @unchecked Sendable {
+        let lock = NSLock()
+        var f: (@Sendable (TargetAddress) -> String?)?
+    }
+    private static let noReplyHook = Hook()
+
+    /// The error of a wait that ran out, with where the target stood.
+    private func noReply(_ message: String) -> ProtocolError {
+        Self.noReplyHook.lock.lock()
+        let f = Self.noReplyHook.f
+        Self.noReplyHook.lock.unlock()
+        guard let f, let s = f(address) else { return ProtocolError(message) }
+        return ProtocolError(message + "; where the target stood: " + s)
+    }
+
     public init(address: TargetAddress, timeout: Double = 10, lineLimit: Int = 64 << 20) throws {
+        self.address = address
         self.lineLimit = lineLimit
         descriptor = try openStream(address, timeout: timeout, label: "client")
         let t = Thread { [self] in readLoop() }
@@ -184,21 +215,32 @@ public final class ProtocolClient: @unchecked Sendable {
         }
         try write(DevRequest(id: .int(Int64(id)), kind: kind, arguments: args).line)
         let deadline = Date(timeIntervalSinceNow: timeout)
+        var ranOut: String? = nil
         changed.lock()
-        defer { changed.unlock() }
         while replies[key] == nil {
-            if closed { throw ProtocolError("the target closed the connection") }
+            if closed {
+                changed.unlock()
+                throw ProtocolError("the target closed the connection")
+            }
             // A line past the limit may have been this reply: answered, not
             // left to the timeout (another request's reply cannot be told
             // from it).
             if discardedLines > discarded {
+                changed.unlock()
                 throw ProtocolError("a line from the target passed \(lineLimit) bytes and was discarded (it may have been the reply to \(kind))")
             }
             if !changed.wait(until: deadline) && replies[key] == nil {
-                throw ProtocolError("no reply to \(kind) within \(timeout) s")
+                ranOut = "no reply to \(kind) within \(timeout) s"
+                break
             }
         }
-        return replies.removeValue(forKey: key)!
+        if let ranOut {
+            changed.unlock()
+            throw noReply(ranOut)
+        }
+        let reply = replies.removeValue(forKey: key)!
+        changed.unlock()
+        return reply
     }
 
     /// What a quiet-bounded wait for one reply was made of (`send(_:_:quiet:ceiling:)`).
@@ -240,6 +282,7 @@ public final class ProtocolClient: @unchecked Sendable {
         let t0 = Date()
         let end = Date(timeIntervalSinceNow: ceiling)
         var lastChange = t0, seen = events0, longest = 0.0
+        var ranOut: String? = nil
         changed.lock()
         defer { changed.unlock() }
         while replies[key] == nil {
@@ -256,11 +299,21 @@ public final class ProtocolClient: @unchecked Sendable {
             }
             if replies[key] != nil { break }
             if now.timeIntervalSince(lastChange) >= quiet {
-                throw ProtocolError("no reply to \(kind) and no event from the target for \(quiet) s (quiet; \(eventCount - events0) events in \(Int(now.timeIntervalSince(t0).rounded())) s)")
+                ranOut = "no reply to \(kind) and no event from the target for \(quiet) s (quiet; \(eventCount - events0) events in \(Int(now.timeIntervalSince(t0).rounded())) s)"
+                break
             }
             if now >= end {
-                throw ProtocolError("no reply to \(kind) within the ceiling of \(ceiling) s, with \(eventCount - events0) events from the target meanwhile")
+                ranOut = "no reply to \(kind) within the ceiling of \(ceiling) s, with \(eventCount - events0) events from the target meanwhile"
+                break
             }
+        }
+        if let ranOut {
+            // The hook's line is read with the client's lock let go (the
+            // reader takes it to deliver), then taken again for the defer.
+            changed.unlock()
+            let e = noReply(ranOut)
+            changed.lock()
+            throw e
         }
         let now = Date()
         longest = max(longest, now.timeIntervalSince(lastChange))

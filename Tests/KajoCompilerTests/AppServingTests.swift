@@ -114,6 +114,27 @@ func offMain<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws 
         app.startDevelopment()
         #expect(development.server === server)
         let port = try #require(server.port)
+        // Inlined sends, part 1b, step 0, item 5: a request that runs out
+        // says where the app's serving half stood.
+        let address = TargetAddress.tcp(host: "127.0.0.1", port: port)
+        let shellVM = try #require(app.runtime?.vm)
+        TargetStandings.shared.register(address, server: server, vm: shellVM)
+        defer { TargetStandings.shared.unregister(address) }
+        if ProcessInfo.processInfo.environment["KAJO_REQUEST_NO_REPLY"] != nil {
+            // By hand: an evaluate whose wait runs out at once.
+            let tok = store.load()
+            let said: String = try await offMain {
+                let c = try ProtocolClient(address: address)
+                defer { c.close() }
+                try c.open(token: tok, client: "developer", package: "Sample", margin: #function)
+                do {
+                    _ = try c.request("evaluate", [("source", .string("3 + 4"))], timeout: 0.000001)
+                    return "answered within a microsecond"
+                } catch { return "\(error)" }
+            }
+            print("request-no-reply app: \(said)")
+            #expect(said.contains("where the target stood: accepted="), "\(said)")
+        }
         #expect(development.serviceName.hasPrefix("Sample on "))
         // The pairing screen has the token the store keeps (mode 0600).
         let token = store.load()

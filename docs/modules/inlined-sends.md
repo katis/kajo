@@ -988,3 +988,19 @@ comes first once the part is measured.
    `step0/item4-start.txt`); on the head round 1 is void and round 2 (8 s)
    passes (`item4-head-hold.txt`); without the hold one round
    (`item4-head.txt`).
+5. **A request with no reply says where the target stood, whatever the
+   request.** `ProtocolClient` (`Sources/KajoDev/Client.swift`) keeps the
+   address it connected to, and a wait that runs out (`send`, and the
+   quiet-bounded `send`'s quiet and ceiling) asks a process-wide hook for a
+   line about that address, with the client's own lock let go, and adds
+   it to the error ("; where the target stood: ..."); no hook, no line.
+   The tests set the hook once (`TargetStandings` in
+   `DevelopmentAnswersTests.swift`) and register each kind of target they
+   start: a `RunningTarget` (the headless `DevTarget`, by its socket path)
+   and the app's serving half in `AppServingTests` (by its TCP address);
+   the line is part 1a's `targetStanding` (the server's counters, each
+   live Process with its frames). No bound is longer. By hand
+   (`KAJO_REQUEST_NO_REPLY=1`, an `evaluate` with a bound of a
+   microsecond): on 493e0e5 the error is "no reply to evaluate within
+   1e-06 s" alone (`step0/item5-start.txt`); on the head both kinds of
+   target print the line (`item5-head.txt`).

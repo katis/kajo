@@ -172,6 +172,40 @@ func targetStanding(server: ProtocolServer, vm: ShellVM) -> String {
         + live.joined(separator: "; ")
 }
 
+/// Inlined sends, part 1b, step 0, item 5: every request of the tests'
+/// clients whose wait runs out says where its target stood (the line above),
+/// for each kind of target the tests start: a `RunningTarget` (the headless
+/// `DevTarget`) and the app's serving half (AppServingTests). The client
+/// asks through `ProtocolClient.setNoReplyContext`, keyed by the address it
+/// connected to. No bound is made longer.
+final class TargetStandings: @unchecked Sendable {
+    static let shared = TargetStandings()
+    private let lock = NSLock()
+    private var lines: [String: @Sendable () -> String] = [:]
+
+    func register(_ a: TargetAddress, server: ProtocolServer, vm: ShellVM) {
+        final class Held: @unchecked Sendable { let server: ProtocolServer; let vm: ShellVM; init(_ s: ProtocolServer, _ v: ShellVM) { server = s; vm = v } }
+        let h = Held(server, vm)
+        lock.lock()
+        lines[a.description] = { targetStanding(server: h.server, vm: h.vm) }
+        lock.unlock()
+        ProtocolClient.setNoReplyContext { TargetStandings.shared.line($0) }
+    }
+
+    func unregister(_ a: TargetAddress) {
+        lock.lock()
+        lines[a.description] = nil
+        lock.unlock()
+    }
+
+    func line(_ a: TargetAddress) -> String? {
+        lock.lock()
+        let f = lines[a.description]
+        lock.unlock()
+        return f?()
+    }
+}
+
 @Suite(.serialized) struct DevelopmentAnswersTests {
     // MARK: batch hosts
 
@@ -406,6 +440,24 @@ func targetStanding(server: ProtocolServer, vm: ShellVM) -> String {
             print("open-no-reply: \(error): \(targetStanding(server: t.target.server, vm: t.target.vm))")
         }
         s.close()
+    }
+
+    /// Inlined sends, part 1b, step 0, item 5, by hand
+    /// (`KAJO_REQUEST_NO_REPLY=1`): an `evaluate` whose wait runs out at once
+    /// on a headless target says where the target stood.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_REQUEST_NO_REPLY"] != nil))
+    func anEvaluateWithNoAnswerSaysWhereTheTargetStoodByHand() throws {
+        let t = try RunningTarget(answersImage)
+        defer { t.close() }
+        let s = try t.session("agent:answers", package: "Answers")
+        defer { s.close() }
+        do {
+            _ = try s.request("evaluate", [("source", .string("3 + 4"))], timeout: 0.000001, margin: #function)
+            print("request-no-reply headless: answered within a microsecond")
+        } catch {
+            print("request-no-reply headless: \(error)")
+            #expect("\(error)".contains("where the target stood: accepted="), "\(error)")
+        }
     }
 
     @Test func aSavedImageKeepsItsStops() throws {
