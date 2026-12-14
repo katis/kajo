@@ -1279,3 +1279,26 @@ All under `~/kajo-scratch/inlining/v1/part1b/`.
   script refusing beside them, as it should); `native-late`,
   `native-memory` (golden and kernel-test) and `native-jit`'s golden all
   rc 0 (`runs/native-*.txt`).
+
+### The first tier
+
+On b1db0f4 (code d8a7bca) into `check/`, stopped by the agent after
+`apps` with three gates failed, each the part's own: `tsan-load` (the
+inlining random suite under `collectEveryAllocation` ran no inlined send
+in 300 seeds under the sanitizer: every allocation's stop flushes the
+caches the probe reads), `ios-check` and `apps` (seven `unsafe` markers
+in `NativeHot.swift` that the swift.org toolchain on PATH accepted and
+Xcode's and the iOS SDK's flag, the lesson of decision 61's
+`pthread_from_mach_thread_np` again; the clean build on PATH read 0
+warnings), and `soak` (the inlining suites shared the primitive helper's
+tally key with the hot suites, so one took the other's count: "a helper
+that is reused takes its tallies as an argument", again; the tally rule's
+test does not see keyed tallies). Fixed in 575d635: the markers in the
+forms `Send.swift` uses (`just ios-check` and `just apps` 0 warnings), a
+key of their own, and no inlined send asked under
+`collectEveryAllocation` without the replacing step. The gates that ran
+before the stop passed (`check-tier-test`, `clean-build`,
+`swift-test-load`, `arc-check`, `seeded`, `golden`, the four native
+gates, `test-release`, `model-check`, `fuzz`). The disassembly diff on
+575d635 reads as on 5075147: 413 compared, 409 the same, `interpret`
+among them.
