@@ -725,3 +725,150 @@ agent started). The runs are `verify/w.sh` and its outputs.
 - **Not verified**: the finding of W3 by a test; the agent's sanitizer,
   release, Linux and seeded runs (read, not repeated); why the bar
   report counts 7 `hog` rows on the iPhone.
+
+## Part 1b as revised after part 1a
+
+2026-12-14, by the main session while the owner was away, from decision
+115. "Part 1b: the candidates and the code" above stands; this section
+adds its step 0 and changes what part 1a's result changes. Where the
+two differ, this section decides.
+
+### Step 0 (first, each item its own commit, before any inlining code)
+
+1. **The rule at the other wrappers** (decision 115's finding; a
+   reading so far). The polls leave after a stop that unbound a group.
+   Every other wrapper answers through `nativeContinue`, which goes on
+   inline in the code the worker is in whenever the frame's line names
+   a group. So a method unbound for a dependency and published again
+   while a worker is parked inside a primitive, a special send, an
+   instruction the VM runs, an overflow or `doesNotUnderstand:` goes on
+   in its old code, and from there `k_prim`, an activation primitive
+   and the block fallback take a resume index baked into the old code.
+   - The model first: in the dependency configurations the method may
+     be requested and published a second time after its group was
+     unbound, and a wrapper that is not a poll goes on in the code it
+     is in when the line names a group (the code's "go on inline"),
+     each behind a switch. The rule off must find claim 3. Say what
+     the model shows about the poll's broader rule once the new rule
+     is in (needed still, or a second net).
+   - The forcing test before the fix: a worker held inside a wrapper
+     (the hook kinds exist) while a stop unbinds its method for a
+     dependency; the test publishes the method again; the worker is
+     released. On the start it goes on in the old code: shown by a
+     named check or a counter, or by hand with the trap's message kept
+     when the old unit retired.
+   - The fix. Recommended: a method whose group was unbound while a
+     frame may run it (for a dependency, or by the seam) is not
+     published again before the code epoch has passed that stop, as a
+     retired range is not given out before it; its requests wait as a
+     request for a holder with live groups waits. No new load or
+     compare in `nativeContinue` (decision 92: one cost `st-closures`
+     a quarter of its cycles). If the model or the code shows this is
+     not enough, or another rule is cheaper, say which and why.
+2. **A dependency's dependents by index.** `nativeDepForward` scans
+   every group's dependencies for each forwarded object. Keep an index
+   from a dependency to the methods that name it, written and cut with
+   `deps`. Measure the final mark's walk with 3560 bound methods of
+   four dependencies each (by the seam) beside decision 89's 9.3 µs,
+   and a forward of 1000 objects.
+3. **The weekly run says when it measured no device.** On 2026-12-14
+   its log read "devices: none attached" (the devices were listed
+   "available (paired)", the script asks for "connected") and its
+   summary said nothing. `scripts/weekly.sh`: a device the tools list
+   as connected or as available and paired is tried; a run that was to
+   measure devices and measured none says so in the summary's first
+   lines and counts as a failed step (`devices`) in its last log line.
+   `scripts/check-tier-test.sh` gets the checks, with a stand-in for
+   the device list. Read first why the state read as it did, if it can
+   be read without driving a device.
+4. **The Delay's end test makes its own order.**
+   `DelayEndTests.aDelayPendingWhenTheVMEndsDoesNotTouchIt` arms a 2 s
+   Delay and ends the VM; under the plain sanitizer at full size the
+   test's thread was slower than the Delay (the weekly run of
+   2026-12-14). A round in which the Delay was due before the end is
+   void and is run again with a longer Delay; the assertion is
+   unchanged; the line says the rounds.
+5. **A request with no reply says where the target stood, whatever the
+   request.** The third no-reply was an `evaluate` in `AppServingTests`
+   (60 s, after a `session.open` answered in 0.2 s). The line part 1a
+   built for `session.open` is printed by the tests' clients for any
+   request that runs out, for every kind of target the tests start
+   (the headless target, the app's serving half). No bound is longer.
+6. **One reading.** The tools tag test printed `tagProbeRemoved.quiet`
+   at 64.4 of 60 s in the weekly `tsan-load` and passed. Read why a
+   quiet stretch past its bound passes, and say; fix it if the bound
+   is not enforced.
+
+### What part 1a changes in the candidates and the code
+
+- **Dependencies travel with the request.** A request's guesses are
+  weak slots of the requests' list (as the brief has them). At the
+  facts' read the compile thread decides which guesses are eligible;
+  those compiled in are the group's dependencies, and their slots stay
+  taken until the publication, where `publicationDeps` reads them
+  again. The declaration keyed by a method's raw oop
+  (`NativeDepDeclaration`, the seam) goes, or stays for tests keyed by
+  the request; no raw oop of a method is kept across a stop outside a
+  weak slot or the bound list.
+- **The way out's slot** is 15, still free. Bit 62 of VT_POLL_JUMP's
+  pc is `continue_cold`'s; do not reuse it.
+- **An inlined body holds no poll and no call that can stop** (the
+  eligibility rule: no backward jump, no send but the inline
+  arithmetic and comparisons). Its only way back to the VM is the way
+  out, which writes the callee's frame first, so after any VM call the
+  frame on top is the callee's own and `nativeContinue` reads the
+  callee's line. Say in the doc, for each VM call an inlined body can
+  make, which frame is on top when it returns.
+- **After any unbinding stop every worker in native code leaves once
+  at its next poll** (part 1a). With step 0's rule that covers the
+  caller's code between sends.
+- **The verifier**: every dependency of a bound group is an eligible
+  guess that was compiled in; a group with inlined sends and no
+  dependency recorded is a failure.
+
+### Tests added to the brief's list
+
+- The forcing test of step 0, item 1, and a seeded variant for its
+  switch with its hits of 200.
+- A callee replaced by an install while a worker is held on the way
+  out of its inlined body, and while a worker is held in a primitive
+  called from the caller: right answer, the old body never run after
+  the stop (a counter in the test's own callee, or the verifier).
+- The random programs: a tally that inlined sends were run and that a
+  group was unbound for a dependency while they ran.
+
+### The bar (1b)
+
+- `just model-check` with the new rule, its switch off finding its
+  claim.
+- `interpret` identical instruction for instruction; the checked
+  functions that differ named with their reason.
+- With inlining off (`KAJO_JIT_INLINE=0`) no `--jit hot` row is slower
+  than the start past the start's own spread, and no interpreted A/B
+  row is (the start is 1a's head, so `st-closures` is compared with
+  itself).
+- What `kajo aot` writes for the kernel image is the start's byte for
+  byte in each configuration, but for the interface version's word;
+  the native-sends fixture and the size ceiling do not move.
+- An older module is refused at the bind (the interface version 5).
+- The core tier `failed=0` on the final code commit, the Linux VM
+  pieces by hand before it.
+- The default is decided by `~/kajo-scratch/inlining/v1/rule.txt`
+  (written before the agent starts, its time and hash beside it), run
+  by the agent after the tier's code is final; on by default under
+  `--jit hot` only if it reads YES.
+
+### Choices this section builds as recommended
+
+The owner may reverse each.
+
+1. Part 1b is one part with its step 0, built by one agent; setters
+   come after getters, constants and arithmetic, each a standing
+   commit.
+2. The fix of step 0, item 1 is a rule at the publication, not a check
+   in `nativeContinue`.
+3. A weekly run that was to measure devices and measured none counts
+   as a failed step.
+4. Step 0 carries four leftovers that are not inlining's (the weekly
+   run's devices, the Delay's end test, the no-reply line, the tag
+   test's margin).
