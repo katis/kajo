@@ -305,6 +305,9 @@ final class TargetStandings: @unchecked Sendable {
         #expect(try await offMain { probe(vm, "lastIsTerminated") } == .bool(false))
         let server = try #require(try rt.serveProtocol(socket: socketNames.next()))
         let token = server.token, path = server.path
+        // Inlined sends, part 2b, step 0, item 4: the forcing seam's mark
+        // (`KAJO_MAIN_HOLD_S`, MainThreadSuites.swift), by hand.
+        if MainThreadHold.seconds != nil { MainThreadHold.reached.store(true, ordering: .releasing) }
         let (info, frames, result): (JSONValue, JSONValue, String) = try await offMain {
             let c = try ProtocolClient(path: path)
             defer { c.close() }
@@ -471,6 +474,8 @@ final class TargetStandings: @unchecked Sendable {
         let bytes = try #require(FileManager.default.contents(atPath: path))
         let t = try RunningTarget([UInt8](bytes))
         defer { t.close() }
+        // Part 2b, step 0, item 4: the forcing seam's mark, by hand.
+        if MainThreadHold.seconds != nil { MainThreadHold.reached.store(true, ordering: .releasing) }
         let s = try t.session("agent:answers", package: "Answers")
         defer { s.close() }
         let list = try s.request("process.list")
