@@ -2071,3 +2071,86 @@ and the start:
 - Anything put on the path of a call the VM answers 60 million times a run
   is priced at that count: a pointer test in `nativeSpecial` was 30
   percent of `st-closures`' cycles in the plain build.
+
+## The main session's check of part 2
+
+2026-12-15, by the main session while the owner was away, under
+`~/kajo-scratch/inlining/v2/part2/verify/rule.txt` (written before the
+agent started; Y1 to Y11). The record is
+`docs/decisions/117-inlined-sends-part-2.md`.
+
+### What the check found
+
+- **Nothing wrong in the code read.** The three forms were read beside
+  `specialFastPath` (`Sources/KajoVM/Interpreter/Special.swift`) and
+  `integerArith`: each takes the VM's cases and no others, the
+  division's floor rule is the VM's, and the `at:put:` form's store is
+  the compiled store's own sequence with every slow half sent back to
+  the VM as a whole `at:put:`. The special send hands `nativeSendSlow`,
+  `nativePollSend` and the cache probe the selector, argument count and
+  length the interpreter would.
+- **The rule's reading stands.** The main session's own reader
+  (`verify/rd.py`, written from the rule's text) gives the agent's
+  ratios to four digits on all three runs and the same verdict: F. Its
+  own launches of the kernel's tests with the agent's binaries, twice an
+  arm and rotated (`verify/y8.txt`): the forms 0.953 of the wall clock
+  and 0.979 of the CPU of everything off (the agent's 0.961 and 0.981),
+  everything off 1.002 and 1.009 of the start.
+- **The counts repeat.** With `KAJO_JIT_TALLY=1`: 39 370 506 calls for
+  special sends with everything off and 21 698 788 with the forms (the
+  agent's 39.36 and 21.75 million); the forms answered 17.6 million.
+- **`st-sends` is slower every loop, not once a launch**
+  (`verify/c1-look.txt`, three launches an arm with the agent's
+  binary): with the special sends on the worker runs 9.07 billion
+  instructions against 8.26 with everything off (the forms alone 8.38)
+  and 1.235 billion cycles against 1.090 (1.119), while the compile
+  thread's CPU is 11.6 ms against 5.6 (7.3). At most a fifth of the
+  40 ms can be the later publication. Which instructions is not read;
+  the next step reads the hot function with and without the flag.
+- **The disassembly diff repeats** (`verify/y7/out/list.txt`, 37e6cb3
+  against 63a7ef5): 424 compared, 421 the same, `interpret` (1543
+  lines) and the plain wrappers among them, 3 differ, 10 unpaired.
+- **The new suites once in a debug build** (`verify/y6-suites.txt`):
+  passed, with the broken variants in the suite failing their checks
+  (a truncating division, no read-only check, the wrong selector, a
+  number sent). By hand: no bounds check stores past the end and the
+  heap verifier reports (`y6-nobounds.txt`); the wrong argument count
+  answers another object where the interpreter answers 155
+  (`y6-argc.txt`).
+- **The tier from its files**: `failed=0`, 25 gate lines each
+  `leftover=0`, no THIN and no PAST margin; the A/B at 1 worker 0.995
+  to 1.002 with the loop at 32 mod 64 on the base and 0 on the head.
+  `seeded` (45 s against 218) and `test-release` (112 against 237) had
+  warm builds: 0 and 11 compile lines against 14 and 24, the tests' own
+  time 40.3 against 39.7 s and 96.3 against 97.5 s. The soak ran the
+  same fourteen tests and one more.
+
+### Corrections to "Part 2 as built"
+
+- "The tier ... 24 gates": the log has 25 gate lines.
+- "the iPhone's ring rows under `young=stw` missed 7 and 4 frames":
+  three rows, 3, 7 and 4. The Mac's missed 4, 5 and 3.
+- "why is not established" of the three shorter gates: see above.
+- `SpecialFormsTests` has 13 tests. No VM test drives
+  `LOWER_BROKEN_FORM_NO_CHECK` (the lowering's unit tests read that the
+  flag changes the code).
+- The Linux gate's VM pieces ran 726 tests in the tier (725 by hand on
+  15b99ae).
+
+### Found and not fixed
+
+- `scripts/shell-report.py` counted 7 `hog` rows for the iPhone where
+  the file holds 6: one line ends in two carriage returns and the empty
+  piece is a row to it.
+- `jit-default`'s check line reads "special forms on 4 of 2": each
+  summary's native event is printed twice, and the check asks for at
+  least 2 (`gl_check_jitdefault`), so one summary of the two with the
+  forms on would pass it.
+- `DevelopmentAnswersTests`' two tests that take the main thread run in
+  the tools phase under no serialized parent.
+
+### Not verified
+
+The agent's Linux, sanitizer, seeded and release runs by hand were read
+and not repeated. The forms were not run in an app. The main session's
+look at `st-sends` is three launches an arm of one kernel.
