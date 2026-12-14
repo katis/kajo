@@ -1619,8 +1619,39 @@ temps, sends or more than 16 bytes; the Release module; a device.
 
 ### What is not met, said first
 
-(Filled in when the part is measured; the sections below are written as
-the part goes.)
+- **The special sends stay off by default.** The rule
+  (`~/kajo-scratch/inlining/v2/rule.txt`, sha256 8d1a692d...dd72, not
+  changed) names F, the forms alone: FS and FSI fail P3 on `st-sends`
+  (C1), a row where they make no special send, at 1.083 and 1.088 of the
+  start's CPU (bound 1.021), and P2 there too (a control row, failing
+  nothing). With the special sends on, `st-sends` runs 8 to 12 percent
+  slower although none is made; cause not established (the sends' tests in
+  every special send's slow block, a code shape, read nowhere in the
+  disassembly of that kernel yet).
+- **The rule ran three times.** Run 1 (63a7ef5's code, 15b99ae) and run 2
+  (dad621c) found the part's everything-off arms slower than the start
+  (st-closures 1.116 and 1.195 of the start's CPU, K 1.032 and 1.017): the
+  step 0 tally in the wrappers, first a count on every call (about 3 ns a
+  call into the VM), then a test of its pointer that cost st-closures 31
+  percent more cycles at equal instructions in the plain release build
+  (59.6 million `\\` calls through VT_SPECIAL with the forms off). Both
+  fixed (dad621c, b9b14a4: the tally by hand only, `KAJO_JIT_TALLY=1`, in
+  counted wrappers the interface table holds only then); run 3 is on the
+  final code and decides. All three name F. The reader, the launcher and
+  the rule did not change between them; M's loop count changed once, after
+  the tries and before run 1 (`rule/reader-time.txt`).
+- **Commits are not one a form and one a send step**: the three forms are
+  one commit, the send and its guesses another (the version change shared).
+- **Not reached by a test**: the post-store check's half of the `at:put:`
+  form (a relocating receiver; the brief's list), a stepped Process at a
+  special send, a callee replaced while a worker is held inside at a
+  special site. The no-bounds variant of the form is by hand.
+- **The tally counts VT_SEND_SLOW's primitives only when the send gave a
+  method** (`nativeSendSlowCounted`; a lookup inside the VM is not counted),
+  where step 0's first form counted them all; the step 0 tables are of the
+  first form.
+- **The 8 to 10 MB**: about half of K's (4.8 MB) is not split by the counters
+  read.
 
 Built 2026-12-14 by part 2's build agent, from 37e6cb3. The prompt is
 `~/kajo-scratch/inlining/v2/part2/prompt.md`; every raw file named below
@@ -1806,3 +1837,203 @@ So no row fails for a special opcode; the conditions the code keeps are
 "not extended", "a resume index at `next`" and "a selector oop in the
 facts". Nothing changes the protocol (no new way back into compiled code,
 no new state of a group), so `just model-check` stays as it is.
+
+### Step 2: the special send as a send, as built
+
+71a4456 (the brief asked the send without guesses first and the guesses
+and inlining after, each a commit; they are one, a deviation) and
+15b99ae (the random programs). Behind `LOWER_SPECIAL_SENDS` (1 << 24),
+set by the compile thread only (`NativeJitConfig.specialSends`,
+`KAJO_JIT_SPECIAL_SENDS=0|1`, the default `specialSendsByDefault`).
+
+- **Which receivers leave for `k_special`** (`F::special_slow`,
+  `special_kind`): the special send's slow block (every inline form's,
+  the float path's, and the opcodes with no form) tests the receiver as
+  `specialFastPath` does for the selector and goes to `k_special` when the
+  VM's fast path takes it: for the arithmetic and the comparisons (`+` to
+  `>=`, `=`, `/`, `//`, `\\`, `~=`) a SmallInteger (bit 0), a SmallFloat
+  (`& 3 == 2`) or an object whose class index is Float or either
+  LargeInteger (`numeric`, `Special.swift`); for `at:`, `at:put:`, `size`
+  an object of exactly Array's or ByteArray's class index; for `value`,
+  `value:`, `value:value:` an object of BlockClosure's. Every other
+  receiver (any other object, a Character, any other immediate) is sent
+  the selector here. `==`, `~~`, `class`, `isNil` and `notNil` never send.
+  The code wins where the brief and it could differ, and they do not: the
+  brief's list is the fast path's list.
+- **The send** (`F::special_send`, `F::send_sel`): the plain send's code
+  with an instruction of its own (the opcode's pc and length, `b` the
+  opcode's argument count) and the facts' `SPECIAL_SEL_<index>` as the
+  selector: the operands flushed, the poll's test (`k_poll_send` with
+  length 1), `W_SENDS`, native code's cache probed with the special
+  selector's Symbol, a hit tail-calls the callee's native activation and a
+  miss or an unbound callee is `k_send_rest` (VT_LOOKUP, VT_SEND_SLOW).
+  `W_NSPECIAL_SENDS` counts each, on the run line as `jitSpecialSendsMade`.
+  Not made (the case stays with `k_special`) for an extended instruction,
+  with no selector in the facts (0, as in `kajo aot`'s facts) or with no
+  resume index at the pc after it (the table above).
+- **Guesses and sites at special opcodes**: `jitGuesses` also collects the
+  selector of each special send the method holds (the worker's own copy of
+  the image's table, `InterpreterState.specialSelectors`) when the special
+  sends and inlining are both on (`NativeJitWorker.specialGuessOn`), in the
+  same 16 selectors and 4 guesses as plain sends; `Plan::new` makes a
+  special opcode a site (keyed by its pc, the facts' selector, the opcode's
+  argument count) under the same rule (`inline_reason`), and the site runs
+  part 1b's body, way out and dependencies unchanged.
+- **No protocol change**: no new way back into compiled code, no new state
+  of a group; `just model-check` unchanged and passing (96 tests,
+  `gates/model-check.txt`).
+- **Tests**: `SpecialSendsTests` (6): 17 cases (`=` on Symbols, on
+  Characters, on Strings, on an object of a class that defines `=`, on a
+  SmallInteger with a Symbol; `size`, `at:` and `at:put:` on a collection
+  that is no Array and on nil; `value` on an object and on a SmallInteger;
+  `value:` that is not understood; `+` on an object and on maxVal),
+  compiled against interpreted, equal, 14 sent natively and the 3 the VM
+  takes left to it; the sends off (none sent natively, every case a
+  VT_SPECIAL call); with inlining, `Object>>=` guessed for a loop's special
+  `=` on Symbols runs inline (999 of 1000), and after the callee is
+  replaced the sends take the plain way and its death unbinds the loop
+  (`nativeDepUnboundDeath` 1). Broken variants: the next index's selector
+  (`=` sent as `==`: `doesNotUnderstand #==` where the interpreter answers
+  true; in the suite), a SmallInteger receiver sent (`maxVal + 1` sent
+  natively, `jitSpecialSendsMade` 1 where it is 0; in the suite), one
+  argument fewer (by hand, `KAJO_SPECIAL_SENDS_BROKEN=argc`,
+  `step2/broken-argc.txt`: `=` on an object whose class answers 77 answers
+  false, the receiver read from the argument's slot). The lowering's unit
+  test `a_special_site_takes_an_eligible_callee` (and the three variants
+  lower). Not built: a test of a stepped Process (native code does not run
+  while a Process steps, rule 11, and the table's row rests on that) and
+  of a callee replaced while a worker is held inside (part 1b's mechanism,
+  unchanged).
+- **The random programs** (`randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends`,
+  8 configurations, 15b99ae): the hot JIT with the forms, the special
+  sends and inlining on; the programs gain special steps from a stream of
+  their own (`KAJO_RANDOM_SPECIALS`, 15 percent a step: `size` and
+  `at:put:` on the task's Array, `=` and `value` on it, to `Object>>=` and
+  `Object>>value`, which those programs alone define), in this suite's
+  programs only; tallies of their own with rows in the tally rule; driven
+  past ten seeds (to 300) until a form answered and a special send was made
+  natively, but where every poll is due and where every allocation
+  collects. First run (`step2/random-special-1.txt`): every configuration
+  10 seeds, every answer the model's, forms 100 to 272 and special sends
+  37 to 115 a configuration.
+
+### The counters after step 2
+
+`step2/after-{off,F,FS,FSI}-{K,T}.txt` and `tables-after-*.md` (71a4456's
+release `kajo`, the tally on, one launch each):
+
+| arm | VT_SPECIAL K | VT_SPECIAL T | all slow calls K | forms answered K | special sends made K | inlined K |
+|---|---:|---:|---:|---:|---:|---:|
+| off | 39 364 740 | 54 982 309 | 60 229 563 | 0 | 0 | 0 |
+| F | 21 748 870 | 31 121 446 | 42 429 891 | 17 692 773 | 0 | 0 |
+| FS | 2 057 646 | 2 425 870 | 23 628 492 | 17 438 814 | 19 448 827 | 0 |
+| FSI | 1 964 284 | 2 231 595 | 23 337 780 | 17 087 524 | 19 514 001 | 28 699 071 |
+
+With FS what is left of VT_SPECIAL on K is `at:put:` 1 271 540 (all "go on":
+the form's slow halves and ByteArrays) and the `value`s on closures whose
+block method has no code (786 000, all nil). VT_EXEC (12.1 million) and the
+primitive helper (19.4 million) are as before: `pushClosure`, `class`,
+`pushNewArray`, the non-local return, primitives 132 and 117 first.
+
+### The default: the rule
+
+`rule/` holds the launcher (`run.py`), the reader (`read.py`), the micro
+kernel (`m/`), the images' script, their hashes and time
+(`reader-time.txt`, before the first launch), the binaries' hashes, the
+reference and tries (`ref.txt`), and the three blocks (`run1.txt`,
+`run2.txt`, `run3.txt`) with their readings (`read.txt`, `read2.txt`,
+`read3.txt`). H a plain release `kajo` of the head with its lowering; S
+the same of 37e6cb3 (built in `step0/start-seam/`, whose sources are the
+start's). The clock: the launcher's monotonic clock around the child, the
+child's user plus system time from `os.wait4`, its `ru_maxrss` as the
+footprint. Nine launches an arm a row, the six arms rotated.
+
+Run 3 (b9b14a4, 20:04 to 20:22), each candidate against the twins (X/off)
+and the start:
+
+| row | q | bound | F/off | FS/off | FSI/off | F/start | FS/start | FSI/start | off/start |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| K | wall | 0.015 | 0.961 | 0.897 | 0.873 | 0.961 | 0.898 | 0.874 | 1.000 |
+| K | CPU | 0.015 | 0.981 | 0.972 | 0.973 | 0.988 | 0.979 | 0.980 | 1.007 |
+| T | wall | 0.015 | 0.975 | 0.947 | 0.930 | 0.976 | 0.948 | 0.931 | 1.001 |
+| T | CPU | 0.015 | 0.971 | 0.957 | 0.938 | 0.984 | 0.970 | 0.951 | 1.014 |
+| C1 st-sends | CPU | 0.021 | 1.034 | 1.117 | 1.122 | 1.003 | 1.083 | 1.088 | 0.970 |
+| C2 st-ivars | CPU | 0.026 | 1.004 | 1.009 | 1.009 | 1.003 | 1.008 | 1.008 | 0.999 |
+| C3 st-closures | CPU | 0.016 | 0.523 | 0.529 | 0.529 | 0.522 | 0.528 | 0.528 | 0.998 |
+| M (reported) | CPU | 0.015 | 0.619 | 0.293 | 0.234 | 0.586 | 0.277 | 0.221 | 0.946 |
+
+- F: P1 YES (K CPU 0.981 under 0.985, T 0.971 under 0.985); P2 YES (C1
+  1.034 above its bound, a control row: no form answered there); P3 YES;
+  P4 YES (17.6 and 23.7 million form answers); P5 YES (1.002, 1.007); P6
+  YES. Passes.
+- FS: P1 YES; P2 YES (C1 1.117, control); P3 NO (C1 1.083 against 1.021,
+  CPU, and 1.071 wall); P4, P5 (1.021, 1.020), P6 YES.
+- FSI: P1 YES; P2 YES (C1 control); P3 NO (C1 1.088); P4, P5 (1.059,
+  1.042), P6 YES.
+- No clause was near (none read by less than the row's twin). No row's
+  bound came from an outlier (range/2 at most 0.026 in run 3), so every
+  cost clause could have read NO. Off against the start: every row inside
+  its bound (K CPU 1.007, T CPU 1.014 against 1.015).
+- The default the rule names: F. `NativeJitConfig.specialFormsByDefault`
+  is true (4310a70), the special sends and inlining stay off; a test
+  asserts each default, and the gate `jit-default` fails unless both
+  summaries' native events say the forms were on and answered
+  (`gates/jitdefault/out.txt`; a planted off fails it,
+  `planted-off.txt`).
+- Run 1 and run 2 named F too; their off-against-start rows were above the
+  bound (above), which the two fixes removed. C3 is a row where the forms
+  halve the time (`\\` 59.6 million times).
+
+### Measured and checked
+
+- **The disassembly diff** (`disasm/step0`, `step1`, `final`; the start's
+  sources against each): 425 functions compared, `interpret` the same in
+  each (1 543 lines). After step 0, 7 differ (the five counted wrappers
+  then, `Interpreter.destroy()`, an outlined copy of `NativeBinding`);
+  after step 1, 8 (and `Interpreter.init(image:)`: the worker's new last
+  field); the final diff (`disasm/final`) was made on dad621c, before the
+  counted wrappers moved out, and reads 8; on b9b14a4 the wrappers are the
+  start's source again (the C3 rows above say so; the diff was not run on
+  it).
+- **`kajo aot`'s objects** (`runs/aot-cmp.txt`, `aot-cmp-v5.txt`): H's and
+  S's objects of the kernel image differ in 3.7, 12.4 and 12.1 million bytes
+  in the three configurations (the method hashes cover the interface
+  version) with code of equal length; built again with the start's
+  interface version in the hash (a scratch build, never committed) each
+  configuration's object differs from the start's in 16 bytes, the layout
+  hash's two words, and its code (`__TEXT,__text`) is the start's byte for
+  byte. `scripts/native-sends.txt` and `native-cc`'s ceiling unchanged.
+- **The A/B with the three switches off** (`ab-control/` the start against
+  itself, `ab-head/` the start against 63a7ef5's tree): interpreted rows at
+  1 worker 0.998 to 1.003 (the control 0.995 to 1.007), at 8 workers 0.971
+  to 1.050 (the control 0.946 to 1.062); `--jit hot` rows at 1 worker 0.977
+  to 1.029 (the control 0.965 to 1.048), at 8 workers 0.866 to 1.054 (the
+  control 0.894 to 1.092). No row past the control's spread. The loop at
+  32 mod 64 on the start, 0 mod 64 on the head. `st-closures` at 1 worker
+  1.003 interpreted and 0.997 under the JIT.
+- **By hand**: the Linux VM pieces on 15b99ae (`gates/linux-1.txt`: 725
+  tests a piece, 0 failed, loaded 12 of 12); the new suites under the
+  sanitizer beside twelve loops on 63a7ef5 (`gates/tsan-new.txt`, 52 tests,
+  0 reports, 12 of 12 alive) and in a release build (`release-new.txt`);
+  every test bundle on 63a7ef5 (`gates/bundles-plain.txt`, 712 + 252 + 43
+  and the random and resume shards, 0 failed); `just seeded`, `native-late`,
+  `native-memory`, `lower-test` (32 of 32), `just ios-check` (0 warnings) and
+  `just apps` on 63a7ef5; `just model-check` 96 tests (unchanged: no
+  protocol changed, the step 2 table); `scripts/check-tier-test.sh` 268
+  checks (`gates/check-tier-test.txt`).
+
+### What the next part should know
+
+- The primitive helper is the largest kind of call left (19.4 million on
+  K: primitives 132, 117, 136, 3, 124 first) and VT_EXEC 12.1 million
+  (`pushClosure` 6.9, `class` 3.0, `pushNewArray` 1.2, the non-local return
+  0.9). `KAJO_JIT_TALLY=1` prints them.
+- A closure made in the VM (`pushClosure` through VT_EXEC) and then sent
+  `value:` falls back to the VM when its block method has no code (786 000
+  `value`s with nil on K): the blocks are compiled late or never.
+- With the special sends on, `st-sends` (no special send made) is 8 to 12
+  percent slower: read its hot function's disassembly with and without
+  `LOWER_SPECIAL_SENDS` before the next rule.
+- Anything put on the path of a call the VM answers 60 million times a run
+  is priced at that count: a pointer test in `nativeSpecial` was 30
+  percent of `st-closures`' cycles in the plain build.
