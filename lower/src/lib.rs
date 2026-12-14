@@ -742,6 +742,11 @@ struct Shared {
     /// Inlined sends, part 1b: the way out of an inlined body (defined only
     /// with `LOWER_INLINE`, so that `kajo aot`'s objects keep their bytes).
     inline_out: Option<FuncId>,
+    /// Inlined sends, part 2b: a special site's slow block under
+    /// `LOWER_SPECIAL_SENDS` (defined only with it, so that `kajo aot`'s
+    /// objects keep their bytes): the receiver's test and `k_special` or
+    /// the send.
+    special_send: Option<FuncId>,
 }
 
 struct Ids {
@@ -1147,6 +1152,28 @@ impl<'a> F<'a> {
         if k.flags & LOWER_SPECIAL_SENDS == 0 || kind == 0 || i.extended || sel == 0 || bd.p.resume_index(next).is_none() {
             self.special(bd, i, d);
             return;
+        }
+        // Inlined sends, part 2b: a site with no inlined callee is one tail
+        // call of `k_special_send` (the shape `k_special`'s call has), so
+        // the send's code is in no method's function (step 1 of part 2b in
+        // docs/modules/inlined-sends.md: the whole send in every slow block
+        // cost the hot path register copies and a frame). A site with a
+        // guessed callee to inline keeps the send here.
+        if let Some(id) = self.ids.sh.special_send {
+            if i.length == 1 && !bd.p.inline_at.contains_key(&i.offset) {
+                let n = k.special_sel.len() as i64;
+                let si = if k.flags & LOWER_BROKEN_SEND_WRONG_SELECTOR != 0 { (idx + 1) % n } else { idx };
+                let s = k.special_sel[si as usize];
+                let ri = bd.p.resume_index(next).unwrap_or(0) as i64;
+                assert!(s > 0 && s < 1 << 32 && ri < 1 << 22 && kind < 4, "a special site's word");
+                let dn = bd.p.depth_at(next).unwrap_or(0);
+                self.flush(bd, d);
+                let w = self.c(wpack(next, d, dn, idx << 8 | i.special_argc));
+                let cont = self.cont_addr(bd.p, next);
+                let cv = self.c(s | ri << 32 | kind << 56);
+                self.tail(id, self.fp, self.hdr, w, cont, cv);
+                return;
+            }
         }
         let rcv = self.x(bd, d - 1 - i.special_argc);
         let vmb = self.b.create_block();
@@ -2240,6 +2267,62 @@ fn continue_cold(f: &mut F, pc: Value, dn: Value) {
     f.tail_ind(cold, f.fp, f.hdr, z, pc, z);
 }
 
+/// The size part's send helper's body (`k_send`), shared with part 2b's
+/// `k_special_send`: a the selector, b next << 8 | length, c resume << 32 |
+/// d << 8 | argc, the operands flushed. The poll's slow half, a miss and a
+/// method with no native code tail-call their functions, so it holds no
+/// ordinary call. Ends the block.
+fn send_helper(f: &mut F, ids: &Ids, a: Value, b: Value, c: Value) {
+    let k = f.k;
+    let due = f.due();
+    let pollb = f.b.create_block();
+    let go = f.b.create_block();
+    f.b.set_cold_block(pollb);
+    f.b.ins().brif(due, pollb, &[], go, &[]);
+    f.b.switch_to_block(pollb);
+    f.tail(ids.sh.poll_send, f.fp, f.hdr, a, b, c);
+    f.b.switch_to_block(go);
+    if k.flags & (LOWER_BROKEN_NO_SEND_COUNT | LOWER_BROKEN_HELPER_NO_COUNT) == 0 { f.incr(k.w_sends); }
+    let argc = f.b.ins().band_imm(c, 255);
+    let d0 = f.b.ins().ushr_imm(c, 8);
+    let d = f.b.ins().band_imm(d0, (1 << 24) - 1);
+    let sp = sp_at(f, d);
+    let ao = f.b.ins().ishl_imm(argc, 3);
+    let rp = f.b.ins().isub(sp, ao);
+    let rcv = f.ld(rp, 0);
+    let cls = f.classof(rcv);
+    let cache = f.ld(f.s, k.w_cache);
+    let s4 = f.b.ins().ushr_imm(a, 4);
+    let mixed = f.b.ins().bxor(s4, cls);
+    let idx = f.b.ins().band_imm(mixed, k.cache_entries - 1);
+    let off = f.b.ins().imul_imm(idx, k.cache_stride);
+    let e = f.b.ins().iadd(cache, off);
+    let ecls = f.ld(e, k.cache_cls);
+    let esel = f.ld(e, k.cache_sel);
+    let c1 = f.b.ins().icmp(IntCC::Equal, ecls, cls);
+    let c2 = f.b.ins().icmp(IntCC::Equal, esel, a);
+    let hit = f.b.ins().band(c1, c2);
+    let rest = f.b.create_block();
+    f.b.set_cold_block(rest);
+    let hb = f.b.create_block();
+    f.b.ins().brif(hit, hb, &[], rest, &[]);
+    f.b.switch_to_block(rest);
+    f.tail(ids.sh.send_rest, f.fp, f.hdr, a, b, c);
+    f.b.switch_to_block(hb);
+    let m = f.ld(e, k.cache_method);
+    let ntab = f.ld(f.s, k.w_ntab);
+    let line = f.b.ins().iadd(ntab, m);
+    let act = f.ld(line, 0);
+    let nb = f.b.create_block();
+    f.b.ins().brif(act, nb, &[], rest, &[]);
+    f.b.switch_to_block(nb);
+    f.incr(k.w_nsends);
+    let ri = f.b.ins().ushr_imm(c, 32);
+    let rhi = f.b.ins().ishl_imm(ri, 32);
+    let c6 = f.b.ins().bor(rhi, b);
+    f.tail_ind(act, rp, f.hdr, f.fp, m, c6);
+}
+
 fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context, fctx: &mut FunctionBuilderContext) -> Result<(), Fail> {
     let k = &g.k;
     macro_rules! def {
@@ -2248,6 +2331,9 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
             let _ = ($a, $b, $c);
             $body
             finish($f, g);
+            #[cfg(test)]
+            SHARED_IR.with(|s| s.borrow_mut().push((module.declarations().get_function_decl($id).name.clone().unwrap_or_default(),
+                                                     ctx.func.display().to_string())));
             // A shared function is every group's: its failure is the batch's.
             module.define_function($id, ctx).map_err(|e| Fail::Batch(format!("a shared function: {e}")))?;
             record_stores(module, $id, ctx, g.k.flags);
@@ -2304,53 +2390,91 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
     // code tail-call their functions, so it holds no ordinary call.
     if let Some(helper) = ids.sh.send {
         def!(helper, |f, a, b, c| {
-            let due = f.due();
-            let pollb = f.b.create_block();
-            let go = f.b.create_block();
-            f.b.set_cold_block(pollb);
-            f.b.ins().brif(due, pollb, &[], go, &[]);
-            f.b.switch_to_block(pollb);
-            f.tail(ids.sh.poll_send, f.fp, f.hdr, a, b, c);
-            f.b.switch_to_block(go);
-            if k.flags & (LOWER_BROKEN_NO_SEND_COUNT | LOWER_BROKEN_HELPER_NO_COUNT) == 0 { f.incr(k.w_sends); }
-            let argc = f.b.ins().band_imm(c, 255);
-            let d0 = f.b.ins().ushr_imm(c, 8);
-            let d = f.b.ins().band_imm(d0, (1 << 24) - 1);
+            send_helper(&mut f, ids, a, b, c);
+        });
+    }
+    // Inlined sends, part 2b: a special site's slow block under
+    // `LOWER_SPECIAL_SENDS`, one tail call of this function with the
+    // operands flushed. a the packed word `k_special` takes (next, d, dn,
+    // index << 8 | argc), b the continuation, c the special selector's oop
+    // | resume << 32 | kind << 56 (`special_kind`). The receivers the VM's
+    // fast path takes for the selector (`specialFastPath`: a number for the
+    // arithmetic and the comparisons, exactly an Array or a ByteArray for
+    // `at:`, `at:put:` and `size`, a BlockClosure for the `value`s) go to
+    // `k_special` with a and b as they came; every other receiver is sent
+    // the selector, as the plain send in a cold function sends it (the
+    // poll, the count, the probe, the native activation, `k_poll_send` or
+    // `k_send_rest`), counted in `W_NSPECIAL_SENDS`. Holds no ordinary call.
+    if let Some(id) = ids.sh.special_send {
+        def!(id, |f, a, b, c| {
+            let (next, d, _dn, x) = unpack(&mut f, a);
+            let argc = f.b.ins().band_imm(x, 255);
             let sp = sp_at(&mut f, d);
             let ao = f.b.ins().ishl_imm(argc, 3);
             let rp = f.b.ins().isub(sp, ao);
             let rcv = f.ld(rp, 0);
-            let cls = f.classof(rcv);
-            let cache = f.ld(f.s, k.w_cache);
-            let s4 = f.b.ins().ushr_imm(a, 4);
-            let mixed = f.b.ins().bxor(s4, cls);
-            let idx = f.b.ins().band_imm(mixed, k.cache_entries - 1);
-            let off = f.b.ins().imul_imm(idx, k.cache_stride);
-            let e = f.b.ins().iadd(cache, off);
-            let ecls = f.ld(e, k.cache_cls);
-            let esel = f.ld(e, k.cache_sel);
-            let c1 = f.b.ins().icmp(IntCC::Equal, ecls, cls);
-            let c2 = f.b.ins().icmp(IntCC::Equal, esel, a);
-            let hit = f.b.ins().band(c1, c2);
-            let rest = f.b.create_block();
-            f.b.set_cold_block(rest);
-            let hb = f.b.create_block();
-            f.b.ins().brif(hit, hb, &[], rest, &[]);
-            f.b.switch_to_block(rest);
-            f.tail(ids.sh.send_rest, f.fp, f.hdr, a, b, c);
-            f.b.switch_to_block(hb);
-            let m = f.ld(e, k.cache_method);
-            let ntab = f.ld(f.s, k.w_ntab);
-            let line = f.b.ins().iadd(ntab, m);
-            let act = f.ld(line, 0);
-            let nb = f.b.create_block();
-            f.b.ins().brif(act, nb, &[], rest, &[]);
-            f.b.switch_to_block(nb);
-            f.incr(k.w_nsends);
-            let ri = f.b.ins().ushr_imm(c, 32);
+            let kind = f.b.ins().ushr_imm(c, 56);
+            let vmb = f.b.create_block();
+            let sendb = f.b.create_block();
+            let immb = f.b.create_block();
+            let objb = f.b.create_block();
+            // A number for the arithmetic and the comparisons (kind 1): a
+            // SmallInteger or a SmallFloat is the VM's.
+            let is1 = f.b.ins().icmp_imm(IntCC::Equal, kind, 1);
+            let si = f.b.ins().band_imm(rcv, 1);
+            let low = f.b.ins().band_imm(rcv, 3);
+            let sf = f.b.ins().icmp_imm(IntCC::Equal, low, 2);
+            let num = if k.flags & LOWER_BROKEN_SEND_NUMBER != 0 { sf } else {
+                let sib = f.b.ins().icmp_imm(IntCC::NotEqual, si, 0);
+                f.b.ins().bor(sib, sf)
+            };
+            let numvm = f.b.ins().band(is1, num);
+            f.b.ins().brif(numvm, vmb, &[], immb, &[]);
+            f.b.switch_to_block(immb);
+            let t = f.b.ins().band_imm(rcv, k.tag_mask);
+            f.b.ins().brif(t, sendb, &[], objb, &[]);
+            f.b.switch_to_block(objb);
+            let h = f.header(rcv);
+            let cls = f.b.ins().band_imm(h, k.class_mask);
+            let t1 = {
+                let a1 = f.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_float);
+                let b1 = f.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_lpi);
+                let c1 = f.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_lni);
+                let ab = f.b.ins().bor(a1, b1);
+                f.b.ins().bor(ab, c1)
+            };
+            let t2 = {
+                let a2 = f.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_array);
+                let b2 = f.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_bytearray);
+                f.b.ins().bor(a2, b2)
+            };
+            let t3 = f.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_blockclosure);
+            let is2 = f.b.ins().icmp_imm(IntCC::Equal, kind, 2);
+            let t23 = f.b.ins().select(is2, t2, t3);
+            let takes = f.b.ins().select(is1, t1, t23);
+            f.b.ins().brif(takes, vmb, &[], sendb, &[]);
+            f.b.switch_to_block(vmb);
+            let z = f.c(0);
+            f.tail(ids.sh.special, f.fp, f.hdr, a, b, z);
+            f.b.switch_to_block(sendb);
+            f.incr(k.w_nspecial_sends);
+            let sel = f.b.ins().band_imm(c, 0xFFFF_FFFF);
+            let n8 = f.b.ins().ishl_imm(next, 8);
+            let bw = f.b.ins().bor_imm(n8, 1);
+            let r0 = f.b.ins().ushr_imm(c, 32);
+            let ri = f.b.ins().band_imm(r0, (1 << 22) - 1);
             let rhi = f.b.ins().ishl_imm(ri, 32);
-            let c6 = f.b.ins().bor(rhi, b);
-            f.tail_ind(act, rp, f.hdr, f.fp, m, c6);
+            let d8 = f.b.ins().ishl_imm(d, 8);
+            // The broken variant: one argument fewer for the send (the
+            // receiver read from the argument's slot).
+            let sargc = if k.flags & LOWER_BROKEN_SEND_WRONG_ARGC != 0 {
+                let pos = f.b.ins().icmp_imm(IntCC::NotEqual, argc, 0);
+                let m1 = f.b.ins().iadd_imm(argc, -1);
+                f.b.ins().select(pos, m1, argc)
+            } else { argc };
+            let lo = f.b.ins().bor(d8, sargc);
+            let cw = f.b.ins().bor(rhi, lo);
+            send_helper(&mut f, ids, sel, bw, cw);
         });
     }
     // The iPhone's speed on `walk`, part 2: the shared half of a primitive
@@ -2862,6 +2986,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
         send: if g.k.flags & LOWER_COLD_SEND_HELPER != 0 { Some(local(module, "k_send".into())?) } else { None },
         prim: local(module, "k_prim".into())?,
         inline_out: if g.k.flags & LOWER_INLINE != 0 { Some(local(module, "k_inline_out".into())?) } else { None },
+        special_send: if g.k.flags & LOWER_SPECIAL_SENDS != 0 { Some(local(module, "k_special_send".into())?) } else { None },
     };
     let resume = module.declare_data("kajo_resume", Linkage::Local, false, false).map_err(batch("declaring kajo_resume"))?;
     let mut ids = Ids { act: vec![], hot: vec![], cold: vec![], sh, resume };
@@ -2875,7 +3000,8 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
 
     let mut ctx = Context::new();
     let mut fctx = FunctionBuilderContext::new();
-    let mut functions = if ids.sh.send.is_some() { 13 } else { 12 } + if ids.sh.inline_out.is_some() { 1 } else { 0 };
+    let mut functions = if ids.sh.send.is_some() { 13 } else { 12 } + if ids.sh.inline_out.is_some() { 1 } else { 0 }
+        + if ids.sh.special_send.is_some() { 1 } else { 0 };
     match caught(|| define_shared(module, &g, &ids, &mut ctx, &mut fctx)) {
         Ok(()) => {}
         Err(Fail::Batch(why)) | Err(Fail::Method(why)) => return Err(format!("the shared functions: {why}")),
@@ -3180,6 +3306,9 @@ thread_local! {
     /// The tests' seam: the next `kajo_lower_object` on this thread panics
     /// at its start.
     static PANIC_OBJECT_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Part 2b: each shared function's name and IR as it was defined on
+    /// this thread (the tests read whether one holds an ordinary call).
+    static SHARED_IR: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(test)]
@@ -3420,6 +3549,41 @@ mod tests {
         for b in [LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER] {
             let (_, r, _, _) = object_declining(&t, "aarch64-apple-darwin", LOWER_SPECIAL_SENDS | b).expect("lowered broken");
             assert_eq!((r.methods, r.declined), (1, 0));
+        }
+    }
+
+    /// Part 2b: under `LOWER_SPECIAL_SENDS` a special site with no inlined
+    /// callee is one tail call of the shared `k_special_send`, which holds
+    /// no ordinary call (its IR has `return_call`s only) and is defined
+    /// only with the flag (so `kajo aot`'s objects keep their bytes). Each
+    /// broken variant lowers. (A site with an inlined callee keeps the send
+    /// in the method: `a_special_site_takes_an_eligible_callee`.)
+    #[test]
+    fn a_special_site_is_one_tail_call_of_the_shared_send() {
+        let mut t = facts_with_constants();
+        t += "const OP_ADD 8\nconst OP_NOTNIL 30\n";
+        t += "method 100 1 0 2 0 0 0 5 1 2 0 0 eq\nlits\n";
+        t += "ins 0 push_self 0 1 0 0 0 0 0 0\nins 0 push_temp 1 2 0 0 0 1 0 0\nins 15 eq 3 1 0 0 0 2 0 1\n";
+        t += "ins 0 return_top 4 1 0 0 0 1 0 0\nend\n";
+        let shared = |flags: u64| -> Vec<(String, String)> {
+            SHARED_IR.with(|s| s.borrow_mut().clear());
+            let (_, r) = object(&t, "aarch64-apple-darwin", flags).expect("lowered");
+            assert_eq!((r.methods, r.declined), (1, 0));
+            SHARED_IR.with(|s| std::mem::take(&mut *s.borrow_mut()))
+        };
+        let on = shared(LOWER_SPECIAL_SENDS);
+        let off = shared(0);
+        let ss = on.iter().find(|(n, _)| n == "k_special_send").expect("k_special_send defined with the flag");
+        assert!(!off.iter().any(|(n, _)| n == "k_special_send"), "k_special_send defined without the flag");
+        let ordinary = |ir: &str| ir.lines().any(|l| (l.contains(" call ") || l.contains(" call_indirect ")) && !l.contains("return_call"));
+        assert!(!ordinary(&ss.1), "k_special_send holds an ordinary call:\n{}", ss.1);
+        assert!(ss.1.contains("return_call"), "{}", ss.1);
+        let (o1, _) = object(&t, "aarch64-apple-darwin", LOWER_SPECIAL_SENDS).expect("lowered");
+        let (o0, _) = object(&t, "aarch64-apple-darwin", 0).expect("lowered");
+        assert!(o1.len() > o0.len(), "the shared function's own code");
+        for b in [LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER] {
+            let ir = shared(LOWER_SPECIAL_SENDS | b);
+            assert!(ir.iter().any(|(n, _)| n == "k_special_send"));
         }
     }
 
