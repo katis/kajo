@@ -2026,6 +2026,36 @@ and the start:
   protocol changed, the step 2 table); `scripts/check-tier-test.sh` 268
   checks (`gates/check-tier-test.txt`).
 
+### The tier
+
+- `just check` on c355131 (the final code is 63a7ef5; c355131 adds this
+  doc's earlier hunks), core tier, 24 gates: `failed=0` in 11 146 s
+  (`check/gates.log`, last line `2026-12-15 00:23:23 c355131 check-tier
+  done core failed=0 11146s`), every gate `leftover=0`. Part 1b's second
+  tier (`~/kajo-scratch/inlining/v1/part1b/check-2/gates.log`) took
+  11 289 s. Gate times against it: `tsan-load` 3618 s against 3487,
+  `swift-test-load` 699 against 688, `linux` 1773 against 1727, `fuzz` 678
+  against 654, `arc-check` 129 against 108; `test-release` 112 against
+  237, `seeded` 45 against 218, `soak` 304 against 363 (shorter here; why
+  is not established, and nothing of this part removes a test from them);
+  every other gate within 3 s of part 1b's but `jit-default`, 214 against
+  232.
+- Test counts in each test gate's shards: the VM shard 712 tests in 30
+  suites (693 before), the compiler shard 252 in 51 (251), the tools phase
+  43 in 6, the random shard 13 (12), the resume shard 2. `lower-test` 32
+  of 32.
+- Margins (`check/margins.md`): no THIN and no PAST row; the largest
+  fraction is `protocol.process.frames.steps` at 0.63 in `tsan-load`.
+- The tier's A/B (`check/ab.txt`; base 37e6cb3, the loop at 32 mod 64 on
+  the base and 0 on the head, which the table marks): every row at 1
+  worker 0.995 to 1.002 at instructions 1.000; at 8 workers 0.950 to 1.051
+  (`ivars` 1.051 and `st-sends` 1.034 at instructions 1.001 and 1.000),
+  inside the control's own spread at 8 workers (`ab-control/`: `ivars`
+  1.062, `storeheavy` 1.052 of the start against itself).
+- The matrices: the Mac's and the iPhone's `rc=0`; the iPhone's ring rows
+  under `young=stw` missed 7 and 4 frames of 1200 with no fallback, the
+  hog rows (no budget) 1192 of 1200 as always.
+
 ### What the next part should know
 
 - The primitive helper is the largest kind of call left (19.4 million on
