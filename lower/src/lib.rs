@@ -203,8 +203,8 @@ pub const LOWER_BROKEN_FORM_NO_READONLY: u64 = 1 << 26;
 pub const LOWER_BROKEN_FORM_NO_CHECK: u64 = 1 << 27;
 pub const LOWER_BROKEN_FORM_TRUNC_DIV: u64 = 1 << 28;
 /// Step 2's broken variants: the selector of the next special index; one
-/// argument more than the opcode's; a number receiver sent instead of left
-/// to the VM.
+/// argument fewer than the opcode's (when it has one); a SmallInteger
+/// receiver sent instead of left to the VM.
 pub const LOWER_BROKEN_SEND_WRONG_SELECTOR: u64 = 1 << 29;
 pub const LOWER_BROKEN_SEND_WRONG_ARGC: u64 = 1 << 30;
 pub const LOWER_BROKEN_SEND_NUMBER: u64 = 1 << 31;
@@ -266,6 +266,7 @@ fn op_of(m: &str) -> Op {
     }
 }
 
+#[derive(Clone)]
 pub struct Ins {
     raw: i64,
     op: Op,
@@ -634,6 +635,20 @@ const OUT_REMEMBER: i64 = 5;
 const OUT_ARITH: i64 = 6;
 const OUT_JUMP: i64 = 7;
 
+/// Inlined sends, part 2, step 2: which receivers the VM's fast path takes
+/// for a special opcode's selector (`specialFastPath`): 1 numbers (the
+/// arithmetic and the comparisons), 2 exactly an Array or a ByteArray
+/// (`at:`, `at:put:`, `size`), 3 a BlockClosure (the `value`s); 0 an
+/// opcode native code never sends (`==`, `~~`, `class`, `isNil`, `notNil`).
+fn special_kind(op: Op) -> i64 {
+    match op {
+        Op::Add | Op::Sub | Op::Mul | Op::Lt | Op::Gt | Op::Le | Op::Ge | Op::Eq | Op::Div | Op::IntDiv | Op::Mod | Op::Ne => 1,
+        Op::At | Op::AtPut | Op::Size => 2,
+        Op::Value | Op::Value1 | Op::Value2 => 3,
+        _ => 0,
+    }
+}
+
 impl Plan {
     fn new(k: usize, m: Method, first_resume: usize, kk: &K) -> Plan {
         let (hot, resume) = plan_sets(&m, kk);
@@ -644,6 +659,18 @@ impl Plan {
                 let Some(&sel) = m.lits.get(i.a as usize) else { continue };
                 if let Some(j) = m.inl.iter().position(|c| c.selector == sel && c.argc == i.b && inline_reason(c).is_none()) {
                     inline_at.insert(i.offset, j);
+                }
+            }
+            // Inlined sends, part 2, step 2: a special send native code
+            // makes is a site too, keyed by its pc, its selector the facts'.
+            if kk.flags & LOWER_SPECIAL_SENDS != 0 {
+                for i in m.ins.iter().filter(|i| special_kind(i.op) != 0 && !i.extended && i.depth >= 0) {
+                    let idx = i.raw - kk.op_add;
+                    let Some(&sel) = (idx >= 0).then(|| kk.special_sel.get(idx as usize)).flatten() else { continue };
+                    if sel == 0 { continue; }
+                    if let Some(j) = m.inl.iter().position(|c| c.selector as i64 == sel && c.argc == i.special_argc && inline_reason(c).is_none()) {
+                        inline_at.insert(i.offset, j);
+                    }
                 }
             }
         }
@@ -1102,6 +1129,90 @@ impl<'a> F<'a> {
         let z = self.c(0);
         self.tail(self.ids.sh.special, self.fp, self.hdr, w, cont, z);
     }
+    /// Inlined sends, part 2, step 2: a special send's slow path. Under
+    /// `LOWER_SPECIAL_SENDS` the receivers the VM's fast path takes for the
+    /// selector (`specialFastPath`: a number for the arithmetic and the
+    /// comparisons, exactly an Array or a ByteArray for `at:`, `at:put:`
+    /// and `size`, a BlockClosure for the `value`s) go to `k_special` as
+    /// before, and every other receiver is sent the special selector here
+    /// (`special_send`). Without the flag, for an opcode that never sends,
+    /// an extended one, one with no selector in the facts or no resume
+    /// point after it: `k_special`. Ends the block.
+    fn special_slow(&mut self, bd: &Body, i: &Ins, d: i64) {
+        let k = self.k;
+        let idx = i.raw - k.op_add;
+        let kind = special_kind(i.op);
+        let next = i.offset + i.length;
+        let sel = if idx >= 0 && (idx as usize) < k.special_sel.len() { k.special_sel[idx as usize] } else { 0 };
+        if k.flags & LOWER_SPECIAL_SENDS == 0 || kind == 0 || i.extended || sel == 0 || bd.p.resume_index(next).is_none() {
+            self.special(bd, i, d);
+            return;
+        }
+        let rcv = self.x(bd, d - 1 - i.special_argc);
+        let vmb = self.b.create_block();
+        let sendb = self.b.create_block();
+        let obj = self.b.create_block();
+        if kind == 1 {
+            // `numeric` (Special.swift): a SmallInteger, a SmallFloat, or a
+            // Float or LargeInteger object.
+            let si = self.b.ins().band_imm(rcv, 1);
+            let other = self.b.create_block();
+            let to = if k.flags & LOWER_BROKEN_SEND_NUMBER != 0 { sendb } else { vmb };
+            self.b.ins().brif(si, to, &[], other, &[]);
+            self.b.switch_to_block(other);
+            let low = self.b.ins().band_imm(rcv, 3);
+            let sf = self.b.ins().icmp_imm(IntCC::Equal, low, 2);
+            let other2 = self.b.create_block();
+            self.b.ins().brif(sf, vmb, &[], other2, &[]);
+            self.b.switch_to_block(other2);
+        }
+        let t = self.b.ins().band_imm(rcv, k.tag_mask);
+        self.b.ins().brif(t, sendb, &[], obj, &[]);
+        self.b.switch_to_block(obj);
+        let h = self.header(rcv);
+        let cls = self.b.ins().band_imm(h, k.class_mask);
+        let takes = match kind {
+            1 => {
+                let a = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_float);
+                let b = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_lpi);
+                let c = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_lni);
+                let ab = self.b.ins().bor(a, b);
+                self.b.ins().bor(ab, c)
+            }
+            2 => {
+                let a = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_array);
+                let b = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_bytearray);
+                self.b.ins().bor(a, b)
+            }
+            _ => self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_blockclosure),
+        };
+        self.b.ins().brif(takes, vmb, &[], sendb, &[]);
+        self.b.switch_to_block(vmb);
+        self.special(bd, i, d);
+        self.b.switch_to_block(sendb);
+        self.special_send(bd, i, d, idx);
+    }
+
+    /// The special send at `i` made as a plain send of its selector
+    /// (`SPECIAL_SEL_<idx>`) with the opcode's argument count and length:
+    /// the poll, the count, the probe, the native activation or the slow
+    /// ways (step 2's table in docs/modules/inlined-sends.md), and at an
+    /// inlined site an eligible guessed callee's body. Counts
+    /// `W_NSPECIAL_SENDS`. Ends the block.
+    fn special_send(&mut self, bd: &Body, i: &Ins, d: i64, idx: i64) {
+        let k = self.k;
+        let n = k.special_sel.len() as i64;
+        let si = if k.flags & LOWER_BROKEN_SEND_WRONG_SELECTOR != 0 { (idx + 1) % n } else { idx };
+        let sel = k.special_sel[si as usize];
+        let mut s = i.clone();
+        s.op = Op::Send;
+        // The broken variant: one argument fewer (the receiver read from
+        // the argument's slot).
+        s.b = if k.flags & LOWER_BROKEN_SEND_WRONG_ARGC != 0 && i.special_argc > 0 { i.special_argc - 1 } else { i.special_argc };
+        self.incr(k.w_nspecial_sends);
+        self.send_sel(bd, &s, d, sel);
+    }
+
     /// The VM runs the instruction. Ends the block.
     fn exec(&mut self, bd: &Body, i: &Ins, d: i64) {
         let next = i.offset + i.length;
@@ -1297,11 +1408,18 @@ impl<'a> F<'a> {
     }
     /// A send (FunctionBody.send, inline). Ends the block.
     fn send(&mut self, bd: &Body, i: &Ins, d: i64) {
+        let sel = bd.p.m.lits[i.a as usize] as i64;
+        self.send_sel(bd, i, d, sel);
+    }
+
+    /// The send of `sel` with `i.b` arguments, `i.length` bytes long, at
+    /// `i.offset` (inlined sends, part 2: a special send made here passes
+    /// its selector's oop and an instruction of its own). Ends the block.
+    fn send_sel(&mut self, bd: &Body, i: &Ins, d: i64, sel: i64) {
         let k = self.k;
         let p = bd.p;
         let next = i.offset + i.length;
         let argc = i.b;
-        let sel = p.m.lits[i.a as usize] as i64;
         let ri = p.resume_index(next).unwrap_or(0) as i64;
         // `k_prim` keeps a primitive's number above bit 54 of this word.
         assert!(ri < 1 << 22, "a resume index past the one resume table");
@@ -1650,7 +1768,7 @@ impl<'a> F<'a> {
         let slow = self.cold();
         let t = self.b.ins().band_imm(a, k.tag_mask);
         self.guard_not(t, slow);
-        self.in_cold(slow, |me| me.special(bd, i, d));
+        self.in_cold(slow, |me| me.special_slow(bd, i, d));
         let h = self.header(a);
         let cls = self.b.ins().band_imm(h, k.class_mask);
         let cm = self.b.ins().band_imm(h, k.count_mask);
@@ -1682,7 +1800,7 @@ impl<'a> F<'a> {
         let t = self.b.ins().band_imm(both, 1);
         let slow = self.cold();
         self.guard(t, slow);
-        self.in_cold(slow, |me| me.special(bd, i, d));
+        self.in_cold(slow, |me| me.special_slow(bd, i, d));
         let x = self.b.ins().sshr_imm(a, 1);
         let y = self.b.ins().sshr_imm(b, 1);
         let z = self.b.ins().icmp_imm(IntCC::Equal, y, 0);
@@ -1731,7 +1849,7 @@ impl<'a> F<'a> {
         let slow = self.cold();
         let t1 = self.b.ins().band_imm(rcv, k.tag_mask);
         self.guard_not(t1, slow);
-        self.in_cold(slow, |me| me.special(bd, i, d));
+        self.in_cold(slow, |me| me.special_slow(bd, i, d));
         let t2 = self.b.ins().band_imm(ix, 1);
         self.guard(t2, slow);
         let h = self.header(rcv);
@@ -1811,7 +1929,7 @@ impl<'a> F<'a> {
                 let a = self.x(bd, d - 2);
                 let b = self.x(bd, d - 1);
                 let slow = self.cold();
-                self.in_cold(slow, |me| me.special(bd, i, d));
+                self.in_cold(slow, |me| me.special_slow(bd, i, d));
                 let x = self.to_f64(a, slow);
                 let y = if fpath == Some(true) { self.float_decode(b) } else { self.to_f64(b, slow) };
                 match i.op {
@@ -1901,7 +2019,7 @@ impl<'a> F<'a> {
                 let t = self.b.ins().band_imm(both, 1);
                 let slow = self.cold();
                 self.guard(t, slow);
-                self.in_cold(slow, |me| me.special(bd, i, d));
+                self.in_cold(slow, |me| me.special_slow(bd, i, d));
                 let b1 = self.b.ins().iadd_imm(b, -1);
                 let (r, of) = match i.op {
                     Op::Add => self.b.ins().sadd_overflow(a, b1),
@@ -1922,7 +2040,7 @@ impl<'a> F<'a> {
                 let t = self.b.ins().band_imm(both, 1);
                 let slow = self.cold();
                 self.guard(t, slow);
-                self.in_cold(slow, |me| me.special(bd, i, d));
+                self.in_cold(slow, |me| me.special_slow(bd, i, d));
                 let cc = match i.op {
                     Op::Lt => IntCC::SignedLessThan, Op::Gt => IntCC::SignedGreaterThan,
                     Op::Le => IntCC::SignedLessThanOrEqual, Op::Ge => IntCC::SignedGreaterThanOrEqual,
@@ -1959,7 +2077,7 @@ impl<'a> F<'a> {
                 let slow = self.cold();
                 let t1 = self.b.ins().band_imm(a, k.tag_mask);
                 self.guard_not(t1, slow);
-                self.in_cold(slow, |me| me.special(bd, i, d));
+                self.in_cold(slow, |me| me.special_slow(bd, i, d));
                 let t2 = self.b.ins().band_imm(ix, 1);
                 self.guard(t2, slow);
                 let h = self.header(a);
@@ -1982,7 +2100,7 @@ impl<'a> F<'a> {
                 let slow = self.cold();
                 let t = self.b.ins().band_imm(cv, k.tag_mask);
                 self.guard_not(t, slow);
-                self.in_cold(slow, |me| me.special(bd, i, d));
+                self.in_cold(slow, |me| me.special_slow(bd, i, d));
                 let h = self.header(cv);
                 let cls = self.b.ins().band_imm(h, k.class_mask);
                 let isbc = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_blockclosure);
@@ -2002,7 +2120,7 @@ impl<'a> F<'a> {
             Op::Size if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_size(bd, i, d),
             Op::IntDiv | Op::Mod if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_divmod(bd, i, d),
             Op::AtPut if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_at_put(bd, i, d),
-            Op::Div | Op::IntDiv | Op::Mod | Op::AtPut | Op::Size => { self.special(bd, i, d); ended = true; }
+            Op::Div | Op::IntDiv | Op::Mod | Op::AtPut | Op::Size => { self.special_slow(bd, i, d); ended = true; }
             Op::StoreIvar if !i.extended => {
                 let o = self.ld(self.fp, 0);
                 let v = self.x(bd, d - 1);
@@ -3278,6 +3396,31 @@ mod tests {
                     LOWER_BROKEN_FORM_TRUNC_DIV), (1 << 25, 1 << 26, 1 << 27, 1 << 28));
         assert_eq!((LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER),
                    (1 << 29, 1 << 30, 1 << 31));
+    }
+
+    /// Inlined sends, part 2, step 2: a special send (`=`, index 7) on a
+    /// receiver the VM's fast path does not take is made here, and with
+    /// inlining a guessed callee of the special selector (a `==` body) is
+    /// inlined at it and reported; without `LOWER_SPECIAL_SENDS` nothing is.
+    #[test]
+    fn a_special_site_takes_an_eligible_callee() {
+        let mut t = facts_with_constants();
+        t += "const OP_ADD 8\nconst OP_NOTNIL 30\n";
+        t += "method 100 1 0 2 0 0 0 5 1 2 0 0 eq\nlits\n";
+        t += "ins 0 push_self 0 1 0 0 0 0 0 0\nins 0 push_temp 1 2 0 0 0 1 0 0\nins 15 eq 3 1 0 0 0 2 0 1\n";
+        t += "ins 0 return_top 4 1 0 0 0 1 0 0\n";
+        t += "inline 760 1 0 2 0 0 4 4112 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\niins 0 push_temp 1 2 0 0 0 1 0 0\n";
+        t += "iins 16 identical 3 1 0 0 0 2 0 1\niins 0 return_top 4 1 0 0 0 1 0 0\niend\nend\n";
+        let flags = LOWER_INLINE | LOWER_SPECIAL_SENDS;
+        let (_, r, reasons, _) = object_declining(&t, "aarch64-apple-darwin", flags).expect("lowered");
+        assert_eq!((r.methods, r.declined), (1, 0), "{reasons:?}");
+        assert!(reasons.contains(&"inline: 1 2 760 1".to_string()), "{reasons:?}");
+        let (_, _, none, _) = object_declining(&t, "aarch64-apple-darwin", LOWER_INLINE).expect("lowered");
+        assert!(!none.iter().any(|x| x.starts_with("inline: ")), "{none:?}");
+        for b in [LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER] {
+            let (_, r, _, _) = object_declining(&t, "aarch64-apple-darwin", LOWER_SPECIAL_SENDS | b).expect("lowered broken");
+            assert_eq!((r.methods, r.declined), (1, 0));
+        }
     }
 
     /// A method of the four forms' special sends (`size`, `//`, `\\`,

@@ -134,6 +134,10 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     let entryOn: Bool
     /// Inlined sends, part 1b: a request carries the worker's guesses.
     let guessOn: Bool
+    /// Inlined sends, part 2, step 2: with the special sends native code
+    /// makes (and inlining), the guesses name the selectors of the method's
+    /// special sends too.
+    var specialGuessOn = false
     /// The publications this worker's caches have seen.
     var published: UInt64 = 0
     /// Step 3: the bound method `lookupMiss` found for the send that is
@@ -247,6 +251,7 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     let slow = UnsafeMutablePointer<UInt64>.allocate(capacity: NativeSlowTally.words)
     unsafe slow.initialize(repeating: 0, count: NativeSlowTally.words)
     unsafe j.pointee.slow = slow
+    unsafe j.pointee.specialGuessOn = jit.inline && jit.specialSends
     unsafe w.pointee.jit = j
     if jit.entry {
         let cache = unsafe UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
@@ -411,6 +416,7 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
     guard code.isObject, lits.isObject else { return 0 }
     let n = Int(om.count(of: code)), nl = Int(om.count(of: lits))
     let p = unsafe om.bytesBase(code)
+    let specials = unsafe workerOf(s).pointee.jit.map { unsafe $0.pointee.specialGuessOn } ?? false
     return withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 32) { buf -> Int in
         // 16 selectors, then the method each names (0 none yet, max many).
         let sel = buf.baseAddress!
@@ -421,6 +427,18 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
             if op == .ext {
                 guard pc + 2 < n, let nx = unsafe Opcode.decode(p[pc + 2])?.base else { break }
                 len = 2 + nx.length
+            } else if specials, op.rawValue >= Opcode.add.rawValue, op.rawValue <= Opcode.notNil.rawValue,
+                      op != .identical, op != .notIdentical, op != .classOf, op != .isNil, op != .notNil {
+                // Part 2, step 2: a special send's selector (the worker's
+                // own copy of the image's table).
+                let x = unsafe s.pointee.specialSelectors[Int(op.rawValue &- Opcode.add.rawValue)]
+                var seen = false
+                for j in 0..<k where unsafe sel[j] == x { seen = true }
+                if !seen && x != 0 {
+                    unsafe sel[k] = x
+                    unsafe sel[16 + k] = 0
+                    k += 1
+                }
             } else if op == .send && pc + 2 < n {
                 let lit = unsafe Int(p[pc + 1])
                 if lit < nl {
