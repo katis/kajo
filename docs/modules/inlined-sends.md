@@ -1390,3 +1390,227 @@ versions only.
   `View>>set:to:`; the counted runs were made after the tier ended.
 - **Not repeated:** the Linux, sanitizer and seeded runs by hand, the
   two broken variants by hand, the object comparison.
+
+## Part 2: special sends
+
+Briefed 2026-12-14 by the main session while the owner was away, from a
+reader's 275 facts with a file and line each
+(`~/kajo-scratch/inlining/v2/facts.md`, read at fecac14; F-numbers below
+are its). It follows decision 116, which built inlining for small leaf
+methods and left it off: 1 percent on the test rows. This part goes
+where the calls into the VM are.
+
+### What the facts say
+
+- A special send (`=`, `at:`, `at:put:`, `size`, `value` and the rest,
+  23 opcodes, F1 and F2) has an inline form in compiled code only for
+  two SmallIntegers, for `at:` on an Array, for `value` on a
+  BlockClosure, and for the identity and nil tests (F6 to F28). Every
+  other case calls the VM through one shared function (`k_special`,
+  the interface's slot 5), and `//`, `\\`, `at:put:` and `size` call it
+  always.
+- In the VM that call runs the VM's own fast path (two numbers; an
+  Array or a ByteArray; a closure) and otherwise makes a real send of
+  the selector (F64 to F71). A real send activates the method in the
+  VM and comes back into compiled code through `nativeContinue`. With
+  the entry at a send on, the fallback to a bound method misses the
+  interpreter's cache on every send (F74, F75).
+- Decision 93 counted these calls with every method compiled, on the
+  kernel's 268 tests (F114): of 79.3 million calls into the VM, `=` on
+  an object 14.9 million (nearly all a send of `Symbol>>=`, which is
+  `^ self == anObject`), `size` 11.8 million (9.5 answered by the VM's
+  fast path, 2.3 a send of `OrderedCollection>>size`), `at:put:` 11.3
+  million (11.2 the fast path), `class` 3.3 million, `=` on an
+  immediate 1.1 million, `at:` 0.9 million sends, `value` on what is no
+  closure 0.8 million, `//` and `\\` 0.7 million. Those tables are of a
+  module bound at start, not of the hot JIT, and no counter by special
+  selector exists in the tree (F103, F120).
+- Part 1b's machinery does not reach a special send: guesses are taken
+  from `send` instructions only (F121, F125), sites are plain sends
+  only (F130, F131), generated code has no special selector's oop
+  (F139), and no shared function a special send reaches holds a cache
+  probe (F38). Native code's lookup cache does hold a special send's
+  line under the selector's own Symbol (F124).
+- The lowering knows five class indexes (SmallInteger, SmallFloat,
+  Character, Array, BlockClosure) and has no byte load or store (F47,
+  F54).
+
+### Step 0
+
+1. **Counters, first.** VT_SPECIAL's and VT_EXEC's calls counted by
+   special selector (or opcode) and by outcome (go on, a function, nil),
+   and the primitive helper's calls by primitive number, in slow paths
+   only, behind a pointer the worker already has (no field of `Worker`,
+   `VMConfig` or `VMState` moves), on the run line and in `kajo test`'s
+   native event under `--jit`. One launch of the kernel's 268 tests and
+   one of the development image's whole test run under `--jit hot`, read
+   before step 1 and again after each step: the tables are this part's
+   before and after.
+2. **The no-reply failure.** F154 to F167: in the failed test nothing
+   but blocks on the main dispatch queue runs a main turn, the test's
+   client waits off the main thread, and other tests marked for the
+   main actor in the same shard hold the main thread for long (one took
+   1022 s under the loaded sanitizer, three wait untimed on the main
+   thread). First force it: a sibling test of the main actor that holds
+   the main thread 70 s makes the serving test fail with the line it
+   printed in the tier. Then fix it where the facts point: the tests
+   that take the main thread run one at a time (one serialized parent
+   suite, the lesson "tests that take a resource of the whole process
+   are one serialized suite"), or the fix the forcing run shows to be
+   right if it is another. The forcing test passes after, 3 of 3.
+3. **The 8 to 10 MB.** One reading, bounded at half a day: a launch
+   with inlining on and one with it off each print, at their end, the
+   process's footprint, the allocator's bytes in use and the code
+   region's bytes touched in each half; say where the difference is or
+   what was ruled out. F205: the data half's high-water mark is 64 KiB a
+   batch. No system tool that can prompt (`vmmap`, `footprint`, `sample`,
+   a debugger).
+4. **Decision 116's sentence** on the share of inlined sends is
+   corrected by the main session with this brief (18 percent, not 22:
+   inlined sends are not among `nativeSends`, F105).
+
+### Step 1: more inline forms
+
+Each behind one lowering flag (`LOWER_SPECIAL_FORMS`), set by the
+compile thread only; `kajo aot` never sets it. Each form takes exactly
+the cases the VM's own fast path takes (F68 to F70), checks one by one
+before any arithmetic, and leaves through `k_special` as today for
+everything else, so the VM still decides every case the form does not
+take. Each form counts its answers in a word of the worker.
+
+- **`size`** on an Array: the header's count field (as `at:` reads it).
+  On a ByteArray if a class index for it joins the constants: the count
+  field unless it is the long-bytes sentinel (F48, F68).
+- **`at:put:`** on an Array: the receiver an object of exactly Array's
+  class, not read-only, the index a SmallInteger from 1 to the count;
+  then the store as `F::store` makes one (the barrier word's test, the
+  seq_cst store through the entry's state word, the post-store check,
+  the young barrier), with each slow half a call of `k_special`, where
+  the VM runs the whole `at:put:` again with its own barriers (part
+  1b's way: a store done twice with one value). The answer is the
+  value. No byte store in this part.
+- **`//` and `\\`** on two SmallIntegers: floor division and its
+  remainder; a zero divisor and the one overflow (`minVal // -1`) go to
+  `k_special`.
+- **`class`**: only if the class object is two loads from words the
+  worker already holds and no stop can move what the second load reads;
+  otherwise it stays with `k_exec` and the doc says why.
+
+### Step 2: a special send that is a send
+
+Behind a second flag (`LOWER_SPECIAL_SENDS`), compile thread only.
+Where a special send's inline form does not apply and the receiver is
+of a class the VM's fast path does not take for that selector, the
+code makes the send itself: the plain send's code (`F::send`) with the
+special selector's Symbol as its selector, the opcode's argument count
+and the opcode's own length for its poll. So: the poll's test, the
+send counted, native code's cache probed, a hit tail-calls the callee's
+native activation, and a miss or an unbound callee goes the plain
+send's slow way (`k_send_rest`). No call of VT_SPECIAL on that path.
+
+- **Which receivers.** Arithmetic and comparisons (`+` to `>=`, `=`,
+  `~=`, `/`, `//`, `\\`): every receiver that is not a SmallInteger, a
+  SmallFloat, a Float or a LargeInteger; those stay with `k_special`.
+  `at:`, `at:put:`, `size`: every receiver that is not exactly an Array
+  or a ByteArray. `value`, `value:`, `value:value:`: every receiver
+  that is not a BlockClosure. The class indexes this needs join the
+  layout constants, and the special selectors' oops join the facts'
+  text.
+- **Guesses and inlining.** `jitGuesses` also collects the selector of
+  each special-send opcode the method holds, and a special site takes
+  an eligible guessed callee as a plain site does (part 1b's body, way
+  out and dependencies, unchanged). `Symbol>>=`, `Character>>=`,
+  `Object>>=`, `OrderedCollection>>size` and a getter named `value` are
+  eligible as they are.
+- **The table this step owes before its code:** every slow path a
+  plain send can take (`k_poll_send`, `k_send_rest` and what
+  `nativeSendSlow` does with a primitive, an unbound callee, a lookup
+  that fails, a stepped Process, a stop), and for each what it assumes
+  about the instruction (its length, its literal, its pc after) and
+  what the interpreter does when it runs the special send again from
+  that pc. A row that does not hold for a special opcode is fixed or
+  the case stays with `k_special`.
+- No protocol changes: no new way back into compiled code, no new
+  state of a group. `just model-check` stays as it is, and the doc
+  says so with the table above as its reason.
+
+### Versions and switches
+
+The interface version becomes 6 and the facts' version 4 (new
+constants, the special selectors' oops; every older module is refused).
+`KAJO_JIT_SPECIAL_FORMS` and `KAJO_JIT_SPECIAL_SENDS` (0 or 1) beside
+`KAJO_JIT_INLINE`, each with a constant for its default, false until
+the rule decides. A send made by step 2 counts in a word of its own.
+
+### Tests, before the code, with broken variants
+
+- **Forms.** For each form a sweep against the interpreter's answer
+  over the edge values (an index of 0, the count, the count plus one,
+  minVal, maxVal, a non-integer; a read-only receiver; an Array of
+  another class's subclass; a ByteArray at the sentinel; negative
+  operands, a zero divisor and `minVal // -1`), and the store's slow
+  halves reached by holding the state (a young value into an old Array,
+  a store while a marking cycle is held, a relocating receiver). Broken
+  variants as lowering flags: no bounds check, no read-only check, no
+  post-store check, a truncating division; each fails a named check or
+  is by hand with its trap message recorded.
+- **Sends.** `=` on Symbols, Characters, Strings and an object of a
+  class that defines `=`; `size`, `at:` and `at:put:` on an
+  OrderedCollection; `value` on what is no closure; a selector the
+  receiver does not understand; an override installed after the code
+  was compiled (the plain way, then the caller unbound at the callee's
+  death); a stepped Process; a callee replaced while a worker is held
+  inside. Each asserts the answer and, by the new counters, the path
+  taken. Broken variants: the wrong selector's oop, the wrong argument
+  count, a number receiver sent instead of left to the VM.
+- **The random programs** get steps that make special sends on
+  receivers that are not numbers and `at:put:` and `size` on Arrays, from
+  a stream of their own, under the hot JIT with each switch on, in the
+  configurations part 1b's suites run; the tallies are their own and
+  have rows in the tally rule.
+- The lowering's unit tests for each form and for a special site.
+
+### Bar
+
+- `interpret` identical instruction for instruction; the disassembly
+  diff of the hot path's objects on the final code commit.
+- With the three switches off, no interpreted and no `--jit hot` row of
+  the A/B slower past the start's own spread.
+- `kajo aot`'s objects the start's but for the version, the layout hash
+  and the method hashes (said with the bytes that differ);
+  `scripts/native-sends.txt` and `native-cc`'s ceiling unchanged.
+- An older module (interface version 5) refused at the bind.
+- The core tier `failed=0`; `lower-test`; before the tier, by hand: the
+  Linux VM pieces, the new suites under the loaded sanitizer and in a
+  release build, `just ios-check` and `just apps` (every new `unsafe`
+  expression), `native-late` and `native-memory`.
+- The counters' tables before and after each step, on both rows.
+
+### The default
+
+Decided by `~/kajo-scratch/inlining/v2/rule.txt`, written before the
+agent starts: arms under `--jit hot` with the switches off (twice),
+forms on, forms and sends on, all three on, and the start's binary; the
+kernel's 268 tests and the development image's whole test run as the
+rows that can show a gain, the three Smalltalk kernels as cost rows, a
+micro kernel of special sends reported; every time read from the
+launcher's own clock and the child's resource usage, not at 10 ms. The
+agent runs it as written and turns on what it says, in one commit.
+
+### Choices this brief builds as recommended
+
+The owner may reverse each.
+
+1. Special sends before a wider leaf inliner (decision 116).
+2. Compile thread only: the product's Release module does not change
+   in this part; it is decided with device rows in a later one.
+3. The VM's fast path keeps every case it takes today; compiled code
+   makes a send only where the VM would.
+4. One part, three steps, one agent.
+
+### Not in this part
+
+`pushClosure`, `pushNewArray` and the non-local return (13 million calls
+into the VM in decision 93's table); the primitive helper's calls (they
+are counted here); byte objects' `at:` and `at:put:`; callees with
+temps, sends or more than 16 bytes; the Release module; a device.

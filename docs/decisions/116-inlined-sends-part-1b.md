@@ -226,3 +226,13 @@ Nothing blocks. One question: after inlining small methods bought 1
 percent, is the next JIT part (inlined paths for special sends) still
 wanted before the foreign-function interface, or should the FFI go
 first (recommended: one more JIT part, then the FFI)?
+
+## Correction (2026-12-14)
+
+"Inlined sends are 13.9 of the kernel tests' 61.7 million native sends,
+22 percent" counted the inlined sends inside a total they are not part
+of: an inlined send bumps its own word and not the native sends'
+(`lower/src/lib.rs`, the two counters; found by the next part's facts
+reader). They are 13.9 million beside 61.7 million native sends that
+were not inlined, 18 percent of the two together. The saving per send
+and the conclusion do not change.
