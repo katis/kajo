@@ -1327,3 +1327,66 @@ the four native gates, `test-release`, `model-check`, `soak`, `fuzz`,
 interpreted row 0.965 to 1.006, instructions 0.999 to 1.004, the loop at
 32 mod 64 on both sides. `env.txt` beside each holds PATH and the tools'
 versions only.
+
+## The main session's check of part 1b
+
+2026-12-14, under `~/kajo-scratch/inlining/v1/part1b/verify/rule.txt`
+(written before the agent started). Outputs in
+`~/kajo-scratch/inlining/v1/part1b/verify/`. The record is
+`docs/decisions/116-inlined-sends-part-1b.md`.
+
+- **The models** (`x2-model-check.txt`): `just model-check`, 96 tests,
+  rc 0.
+- **The republication rule, read whole.** The unbinding stop notes the
+  code epoch and moves it on (`nativeRebindNote`, for the causes
+  `depDeath`, `depForward` and `test`); both publishers ask
+  `nativeRebindWait` inside their participation, before the
+  dependencies' read; a deferred request is made ready by
+  `nativeRebindService` outside participation and then asks
+  `nativeRebindWait` again, so no decision rests on a reading taken
+  before a wait. While a request waits the compile thread's wait is
+  timed at 100 microseconds, the form a retired range's wait has. A
+  dead or forwarded method's key is cut in that stop.
+- **The candidates, read whole.** The guesses are read on the asking
+  worker's thread with no poll between the caches' read and the slots'
+  take under `requestLock`; the compile thread reads each guess's slot
+  again inside the facts' participation; the callees compiled into a
+  group keep their slots until the batch's publications end and are
+  read again there (`publicationDeps(compiled:)`). A batch is its own
+  unit and finds groups in its own module only, so no group with
+  inlined code is bound without its dependencies. A raw oop of a callee
+  is kept only to compare a slot's reading with.
+- **The lowering's inlined body, store and way out, read whole**
+  (`F::send`, `inline_body`, `inline_return`, `inline_store`,
+  `inline_out`, `k_inline_out`, and `nativeInlineOut` with
+  `nativeContinue` and `markCaller`): the probe's compare is with the
+  callee's oop as a constant; the room check comes before the body; the
+  body holds no call; each way out writes the arguments, the five
+  header words (the caller's pc the one after the send) and the
+  operands at the instruction's depth before its one call; the frame on
+  top inside slot 15 is the callee's. No fault found.
+- **The new suites** (`x6-suites.txt`, a debug build): `InlineTests`,
+  `RepublishTests`, `DependencyTests` and `DelayEndTests`, 29 tests,
+  rc 0; the broken variants in the suite print what they assert
+  (`republishedInside=true leftAfterStop=1` without the wait).
+- **The default's rule** (`rd.py`, `x8-read-mine-run2.txt`,
+  `x8-mine-K.txt`): the rule's hash is the recorded one; a reader of
+  the main session's own gives A NO, B YES, C NO (the development
+  tests' CPU 1.0405 against 1.0333; `st-ivars` wall 1.0196 against
+  1.0150, a control row), D YES, verdict NO; eight launches on the
+  kernel's tests read 3.99 to 4.02 s and 4.86 to 4.87 s of CPU with
+  inlining on (the agent's 3.95 to 4.07 and 4.83 to 4.93). Three rows
+  are 0.4 to 0.75 s read at 10 ms, so clause C failed on one and three
+  clock steps; the rule is the main session's.
+- **The hot path's disassembly** (`x7/`): the main session's own diff of 575d635
+  against 493e0e5: 413 functions compared, 409 the same, `interpret`
+  among them (1543 lines); the four that differ are
+  `makeNativeInterface`, `nativeWrapperHookAt`,
+  `Interpreter.init(image:)` and an outlined copy of `NativeBinding`;
+  12 unpaired. The agent's reads the same.
+- **The tier** (`check-2/`, from its files): f979e58, `failed=1`,
+  every `leftover=0`, no margin THIN or PAST, the one failure as the
+  agent says, with the line that names the Process ready at
+  `View>>set:to:`; the counted runs were made after the tier ended.
+- **Not repeated:** the Linux, sanitizer and seeded runs by hand, the
+  two broken variants by hand, the object comparison.

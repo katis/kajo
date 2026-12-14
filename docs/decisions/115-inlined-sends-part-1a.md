@@ -156,3 +156,10 @@ bookkeeping that makes inlined code safe to throw away.
 Nothing blocks. One question: is 2 percent on one closure kernel, from
 where the code lies and not from what it does, acceptable to record and
 move on (recommended: yes; it is read again in the next A/B)?
+
+## The owner's answer (2026-12-14)
+
+To the one question above (is 2 percent on one closure kernel, from
+where the code lies, acceptable to record and move on): "its fine".
+Read as yes. In part 1b's tier the same row read 0.979 at equal
+instructions (decision 116).
