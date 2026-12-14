@@ -504,6 +504,12 @@ done
 print 'at=9 mode=scenario run=1 tag=- scenario=storm young=offload workers=5 frames=1200 expected=1200 missed=0 tickers=20 tick_ms=100 tick_pri=2 tick_burst=0 delay_ended=20 delay_waits=2100 gc_delaysFired=2100 gc_delayLateMeanMs=0.800 gc_delayLateMaxMs=12.250 gc_delaysLate10ms=2 gc_delaysLate100ms=0 thermal_start=fair thermal_end=fair' >> $bars/df/delays.txt
 rep=$($root/scripts/shell-report.py $bars/df); rc=$?
 n=$((n + 1)); [[ $rc == 0 && $(print -r -- $rep | grep -cE '^\| idle \| 20 \| 100 \| 2 \| 0 \| 2 \|') == 2 && $(print -r -- $rep | grep '^| idle | 20 |' | grep -cF '| strict | 902 [901–902] / 502 [501–502] | 121.5 [121.0–122.0] |') == 1 && $(print -r -- $rep | grep '^| idle | 20 |' | grep -cF '| now | 802 [801–802] / 502 [501–502] |') == 1 && $(print -r -- $rep | grep '^| storm ' | grep -cF '| - | - / - | - |') == 2 && $(print -r -- $rep | grep '^| idle | 2 | 2150 ' | grep -cF '| strict | 902 / 502 | 122.0 |') == 1 ]] || { print "FAIL: the delays tables' timer form and wake-ups: rc=$rc"; print -r -- $rep | grep -E '^\| (idle|storm) '; fail=1 }
+# Inlined sends, part 2b, step 0 item 2: a device's line that ends in two
+# carriage returns is one row, not a row and an empty one.
+mkdir -p $bars/cr
+printf 'at=1 mode=scenario run=1 tag=- scenario=idle young=offload workers=5 hog=1 frames=8 expected=1200 missed=1192\r\r\nat=2 mode=scenario run=2 tag=- scenario=idle young=offload workers=5 hog=1 frames=8 expected=1200 missed=1192\r\n' > $bars/cr/hog.txt
+bar=$($root/scripts/shell-report.py --bar $bars/cr); rc=$?
+n=$((n + 1)); [[ $rc == 0 && $(print -r -- $bar | grep '^| hog |') == "| hog | 2 |"* ]] || { print "FAIL: --bar counts an empty piece of a line as a row: $(print -r -- $bar | grep '^| hog |')"; fail=1 }
 rm -rf $bars
 # Serving under the JIT, step 0c (docs/modules/jit-serving.md): the A/B's
 # table over a small fixture is the committed expected.md byte for byte

@@ -83,6 +83,11 @@ def lines(path):
             if "=" in tok:
                 k, v = tok.split("=", 1)
                 d.setdefault(k, v)
+        # Inlined sends, part 2b, step 0 item 2: a piece with no field (a
+        # device's line ending in two carriage returns splits into the line
+        # and an empty piece) is no row.
+        if not d:
+            continue
         if "FAILED" in d:
             d["_failed"] = True
         if "summary" in d or "start" in d:
