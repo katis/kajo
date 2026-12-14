@@ -108,9 +108,10 @@ package struct NativeHashKey: Hashable, Sendable {
     /// flags with it (the tests' broken variants).
     package let inline: Bool
     package let inlineFlags: UInt64
-    /// The default under `--jit` (decided by the part's rule,
-    /// ~/kajo-scratch/inlining/v1/rule.txt).
-    package static let inlineByDefault = false
+    /// The default under `--jit`: off by part 1b's rule
+    /// (~/kajo-scratch/inlining/v1/rule.txt), on since part 2b's
+    /// (~/kajo-scratch/inlining/v2/part2b/rule.txt, below).
+    package static let inlineByDefault = true
     /// Inlined sends, part 2 (docs/modules/inlined-sends.md): the special
     /// sends' inline forms (`LOWER_SPECIAL_FORMS`; `KAJO_JIT_SPECIAL_FORMS`)
     /// and the special sends native code makes itself
@@ -123,9 +124,14 @@ package struct NativeHashKey: Hashable, Sendable {
     /// The rule's reading of 2026-12-14 (run3 on b9b14a4,
     /// ~/kajo-scratch/inlining/v2/part2/rule/read3.txt): the forms pass
     /// every clause and are on; the special sends (with or without
-    /// inlining) fail P3 on st-sends and stay off.
+    /// inlining) failed P3 on st-sends and stayed off. Part 2b made a
+    /// special site's slow block one tail call of `k_special_send`, and its
+    /// rule's reading of 2026-12-15 (on 7d11f80,
+    /// ~/kajo-scratch/inlining/v2/part2b/rule/read.txt) passes the special
+    /// sends with and without inlining and names both on: the forms, the
+    /// special sends and inlining are the default.
     package static let specialFormsByDefault = true
-    package static let specialSendsByDefault = false
+    package static let specialSendsByDefault = true
     /// Inlined sends, part 2, step 0: the workers' tally of their calls
     /// into the VM (`NativeSlowTally`), by hand (`KAJO_JIT_TALLY=1`) and in
     /// the tests; off by default (it cost about 3 ns a call).

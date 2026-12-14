@@ -54,9 +54,11 @@ end
 
 /// A runtime over `inlineSrc` and `formsSrc` with the forms on (or off) and
 /// `flags` (the broken variants), the compile thread driven by the test.
+/// The special sends off (their default is on since part 2b's rule): these
+/// tests count the forms and the VM's calls alone.
 func formsRuntime(forms: Bool = true, flags: UInt64 = 0, configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
     try hotRuntime(retireSrc + inlineSrc + formsSrc, ticks: 1 << 30, calls: 65535, thread: false, inline: false,
-                   inlineFlags: flags, specialForms: forms, configure: configure)
+                   inlineFlags: flags, specialForms: forms, specialSends: false, configure: configure)
 }
 
 extension Runtime {
@@ -288,12 +290,13 @@ struct SpecialFormsTests {
         rt.stop()
     }
 
-    /// The defaults the part's rule decided (run3 on b9b14a4): the forms on,
-    /// the special sends off (inlining stays off, part 1b's rule).
+    /// The defaults the rules decided: the forms on (part 2's run3 on
+    /// b9b14a4), the special sends and inlining on (part 2b's reading on
+    /// 7d11f80).
     @Test func theDefaultsAreTheRules() {
         #expect(NativeJitConfig.specialFormsByDefault == true)
-        #expect(NativeJitConfig.specialSendsByDefault == false)
-        #expect(NativeJitConfig.inlineByDefault == false)
+        #expect(NativeJitConfig.specialSendsByDefault == true)
+        #expect(NativeJitConfig.inlineByDefault == true)
     }
 
     /// The flags' values are the lowering's (`LOWER_SPECIAL_FORMS` and the
