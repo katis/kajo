@@ -111,6 +111,20 @@
 //    was compiled (`publishChecksDeps`). Claim 5 covers D's entry: no bound
 //    group names D when another method takes D's entry.
 
+// Part 1b of docs/modules/inlined-sends.md, step 0 (2026-12-14): the rule
+// at the other wrappers. In the code only the two polls leave after a stop
+// that unbound a group; every other wrapper returns through
+// `nativeContinue`, which goes on inline in the code the worker is in
+// whenever the frame's line names any group (the configuration switch
+// `wrapperGoesOnInline`: after a stop a wrapper reads its frame's line, and
+// a non-empty line keeps it in the unit it is in). M is published a second
+// time after its group was unbound for D whenever the publisher takes a
+// second request (the dependency configurations allowed that already). The
+// rule: a publication of a method whose group was unbound for a dependency
+// waits until every worker that was not done at that stop has passed a
+// point outside native code (the code epoch passed the stop), and is
+// deferred meanwhile (`republishAfterCodeEpoch`).
+
 import ModelKit
 
 public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertible {
@@ -247,6 +261,15 @@ public struct Configuration: Sendable {
     /// Part 1a's probe (not a rule): the witnesses are the states in which
     /// a group was unbound for D while a worker's frame had entered it.
     public var witnessDepUnbind = false
+    /// Part 1b, step 0 (a configuration): every wrapper returns as
+    /// `nativeContinue` does: after a stop it reads its frame's line, and a
+    /// line that names any group keeps it in the unit it is in (off: it
+    /// resumes through the group the line names, part 1a's poll).
+    public var wrapperGoesOnInline = false
+    /// Part 1b, step 0's rule: a publication of a method whose group was
+    /// unbound for a dependency is deferred until every worker that was not
+    /// done at that stop has passed a point outside native code.
+    public var republishAfterCodeEpoch = true
 
     public init(rounds: [Int], requests: Int) {
         self.rounds = rounds
@@ -336,6 +359,28 @@ public struct Configuration: Sendable {
     public static var depCompileAndDie: Configuration {
         var c = depAndDie
         c.compileThread = true
+        return c
+    }
+    /// Part 1b, step 0: the four with every wrapper returning as
+    /// `nativeContinue` does (M published again after its unbinding).
+    public static var depWrapperAndForward: Configuration {
+        var c = depAndForward
+        c.wrapperGoesOnInline = true
+        return c
+    }
+    public static var depWrapperAndDie: Configuration {
+        var c = depAndDie
+        c.wrapperGoesOnInline = true
+        return c
+    }
+    public static var depCompileWrapperAndForward: Configuration {
+        var c = depCompileAndForward
+        c.wrapperGoesOnInline = true
+        return c
+    }
+    public static var depCompileWrapperAndDie: Configuration {
+        var c = depCompileAndDie
+        c.wrapperGoesOnInline = true
         return c
     }
 }
@@ -455,6 +500,9 @@ public struct State: Hashable {
     var dDropped = false
     var boundDep: Int8 = 0
     var depUnbound = false
+    /// Part 1b, step 0: workers that have not passed a point outside native
+    /// code since the last stop that unbound M's group for D.
+    var unbindNeeds: [Bool] = []
 }
 
 /// Where a request's entry leads (part 2b).
@@ -513,7 +561,8 @@ struct Model: ExplorableModel {
                      needs: Array(repeating: false, count: workers.count),
                      span: Array(repeating: -1, count: units),
                      spanOwner: Array(repeating: -1, count: units),
-                     unitGroups: Array(repeating: 0, count: units))
+                     unitGroups: Array(repeating: 0, count: units),
+                     unbindNeeds: Array(repeating: false, count: workers.count))
     }
 
     func fingerprint(_ s: State) -> UInt64 {
@@ -655,8 +704,15 @@ struct Model: ExplorableModel {
         return s.dContent == 1 || s.dContent == 2 ? s.dContent : 0
     }
 
+    /// A worker passes a point outside native code (the code epoch's).
+    func pass(_ n: inout State, _ w: Int) {
+        n.needs[w] = false
+        n.unbindNeeds[w] = false
+    }
+
     /// Part 1a: a stop unbinds M's group for D.
     func unbindForDep(_ n: inout State, _ s: State) {
+        n.unbindNeeds = n.workers.map { $0.pc != .done }
         emptyLine(&n)
         n.bound = false
         n.boundUnit = -1
@@ -744,7 +800,7 @@ struct Model: ExplorableModel {
                     }
                 } else {
                     n.workers[w].pc = .done
-                    n.needs[w] = false
+                    pass(&n, w)
                     add("W\(w) is done", n)
                 }
             case .entering, .entryRead:
@@ -800,7 +856,7 @@ struct Model: ExplorableModel {
                     m.workers[w].stopped = false
                     m.workers[w].onStack = wk.inUnit
                     m.workers[w].pc = .inWrapper
-                    m.needs[w] = false
+                    pass(&m, w)
                     add("W\(w) calls the VM from its frame (a poll\(wk.inUnit >= 0 ? ", unit \(wk.inUnit)'s shared function on its stack" : ""))", m)
                 }
                 n.workers[w].hasFrame = false
@@ -808,7 +864,7 @@ struct Model: ExplorableModel {
                 n.workers[w].enteredNative = false
                 n.workers[w].rounds -= 1
                 n.workers[w].pc = .idle
-                n.needs[w] = false
+                pass(&n, w)
                 add("W\(w)'s frame returns", n)
             case .resuming:
                 let u = Int(wk.reg)
@@ -819,14 +875,14 @@ struct Model: ExplorableModel {
                 add("W\(w) resumes in unit \(u)", n)
             case .nIdle:
                 // Step 0d: N's worker passes a poll (the code epoch's point).
-                n.needs[w] = false
+                pass(&n, w)
                 n.workers[w].pc = .nSend
                 add("W\(w) (N's) passes a poll", n)
             case .nSend:
                 let v = s.mem.load(w, activateN, .relaxed)!
                 if v == 0 {
                     n.workers[w].pc = .done
-                    n.needs[w] = false
+                    pass(&n, w)
                     add("W\(w) sends N: activate is empty, N runs interpreted", n)
                 } else {
                     n.workers[w].reg = Int8(v - 1)
@@ -836,7 +892,7 @@ struct Model: ExplorableModel {
             case .nEntering:
                 let u = Int(wk.reg)
                 n.workers[w].pc = .done
-                n.needs[w] = false
+                pass(&n, w)
                 if s.unitLife[u] == 3 {
                     add("W\(w) enters N's code", n, bad(.nothingFreedIsUsed, "W\(w) enters N's group in unit \(u), whose span was given out again"))
                     continue
@@ -878,6 +934,10 @@ struct Model: ExplorableModel {
                     n.workers[w].inUnit = -1
                     n.workers[w].pc = .inFrame
                     add("W\(w) returns from the VM: group is empty, it goes on interpreted", n)
+                } else if c.wrapperGoesOnInline && wk.inUnit >= 0 {
+                    // Part 1b, step 0: `nativeContinue`'s "go on inline".
+                    n.workers[w].pc = .inFrame
+                    add("W\(w) returns from the VM: group names unit \(v - 1), it goes on in unit \(wk.inUnit), where it was", n)
                 } else {
                     n.workers[w].reg = Int8(v - 1)
                     n.workers[w].pc = .resuming
@@ -1031,6 +1091,12 @@ struct Model: ExplorableModel {
                             drop("compares the method's hash: it changed")
                         } else if c.dependency && c.publishChecksDeps && p.dep != 0 && s.dContent != p.dep {
                             drop("reads D's slot again: it no longer names what was compiled (\(s.dContent) for \(p.dep))")
+                        } else if c.dependency && c.republishAfterCodeEpoch && s.unbindNeeds.contains(true) {
+                            // Part 1b, step 0: the request waits, out of the
+                            // participation, for the code epoch.
+                            n.pub.participating = false
+                            n.pub.pc = .enter
+                            add("P defers: M's group was unbound for D and a worker has not passed a point outside native code since", n)
                         } else if c.workerRequests && c.dropAlreadyBound && s.bound {
                             n.askedTwiceTaken = true
                             drop("finds the method bound already (asked for twice)")

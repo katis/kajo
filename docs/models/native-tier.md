@@ -664,3 +664,66 @@ the model) and D is either forwarded or dies, never both in one run; M is
 never forwarded or dead in the dependency configurations (those are the
 earlier configurations' claims, and the code unbinds for either through
 the one function); two groups naming the same D are one group here.
+
+## Part 1b of inlined sends, step 0: the rule at the other wrappers (2026-12-14)
+
+`docs/modules/inlined-sends.md`, "Part 1b as revised after part 1a", step
+0, item 1 (decision 115's finding), written by part 1b's build agent
+before any code of the item. Run:
+`~/kajo-scratch/inlining/v1/part1b/model/wrapper-1.txt` (the new suite
+alone, 3 tests, 17 s) and `model-check-1.txt` (`just model-check`, 96
+tests in five runs, 71 s, rc 0). The earlier configurations keep their
+state counts: everything new sits behind the configuration switch
+`wrapperGoesOnInline`, off by default.
+
+| Step | Production (part 1b, step 0) |
+|---|---|
+| a wrapper's return (`wrapperGoesOnInline`) | `nativeContinue` as the code has it: with no stop since the call the worker goes on (the early answer); after a stop it reads its frame's line, leaves when it is empty, and goes on in the unit it is in when it names any group (it does not resume through the group the line names) |
+| M's second publication | already in the dependency configurations: a second request is taken whenever M is not bound, so M is published again after a stop unbound its group for D |
+| the publication (`republishAfterCodeEpoch`) | inside its participation: if M's group was unbound for a dependency at a stop and a worker that was not done at that stop has not passed a point outside native code since (the code epoch), the request is deferred: the publisher leaves and takes it again later |
+
+The new configurations are the four dependency configurations with the
+switch on: `depWrapperAndForward`, `depWrapperAndDie`,
+`depCompileWrapperAndForward`, `depCompileWrapperAndDie`.
+
+### Results
+
+Every claim holds in each new configuration, under the store-buffer model
+and under sequential consistency:
+
+| Configuration | States | Transitions | Longest trace | Under sequential consistency |
+|---|--:|--:|--:|--:|
+| `depWrapperAndForward` | 296 444 | 1 305 353 | 41 | 65 557 states |
+| `depWrapperAndDie` | 592 888 | 2 861 403 | 43 | 131 114 |
+| `depCompileWrapperAndForward` | 200 034 | 797 412 | 51 | 78 743 |
+| `depCompileWrapperAndDie` | 400 068 | 1 774 403 | 53 | 157 486 |
+
+Each rule off:
+
+| Rule off | Found | In |
+|---|---|---|
+| `republishAfterCodeEpoch` | claim 3: a worker inside a wrapper at the stop that unbound M's group for D returns after M's second publication, finds the line naming the new unit, goes on in the old one and runs D's inlined body for D's old content (`wrapper-1.txt`, 27 steps) | all four |
+| `pollRechecksAfterStop` | claim 3, as in part 1a | all four |
+
+What the model says for the code:
+
+1. **The rule is at the publication, not in `nativeContinue`.** A
+   republication that waits for the code epoch leaves every wrapper's
+   "go on inline" right: after the unbinding stop the line stays empty
+   until the worker has left native code, so a wrapper that reads it
+   finds it empty and leaves.
+2. **The poll's broader rule of part 1a (leave also when any group was
+   unbound since the worker last looked) is a second net once this rule
+   is in.** With `wrapperGoesOnInline` every wrapper, the polls among
+   them, goes on in its unit when the line names a group, which is the
+   poll without that counter, and no claim breaks. The poll's read of the
+   line after a stop is still needed (`pollRechecksAfterStop` off finds
+   claim 3 in all four): that read is the "line empty" half.
+3. The wait is a deferral, not a block: the publisher leaves its
+   participation, so stops go on while it waits.
+
+What a configuration cannot show: one dependency per group and one group
+per unit, as in part 1a; the unbinding by the test seam
+(`VM.unbindNativeForTest`), which the code treats as a dependency's; a
+wrapper that is a primitive's early answer ("go on" with no stop since
+the call) is the no-stop branch, which reads nothing in either form.

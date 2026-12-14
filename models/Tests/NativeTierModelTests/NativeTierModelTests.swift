@@ -27,6 +27,10 @@ func configuration(_ name: String) -> Configuration {
     case "depAndDie": .depAndDie
     case "depCompileAndForward": .depCompileAndForward
     case "depCompileAndDie": .depCompileAndDie
+    case "depWrapperAndForward": .depWrapperAndForward
+    case "depWrapperAndDie": .depWrapperAndDie
+    case "depCompileWrapperAndForward": .depCompileWrapperAndForward
+    case "depCompileWrapperAndDie": .depCompileWrapperAndDie
     default: .publishAndDie
     }
 }
@@ -423,5 +427,46 @@ func configuration(_ name: String) -> Configuration {
         let r = check("dep: the publication reads no dependency (\(name))", c)
         #expect(r.violations[.codeMatchesMethod] != nil)
         print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+}
+
+/// Part 1b of docs/modules/inlined-sends.md, step 0: every wrapper returns
+/// as `nativeContinue` does (after a stop, a line that names any group keeps
+/// the worker in the unit it is in), and M is published again after its
+/// group was unbound for D.
+@Suite struct TheWrapperRuleHolds {
+    static let names = ["depWrapperAndForward", "depWrapperAndDie", "depCompileWrapperAndForward", "depCompileWrapperAndDie"]
+
+    @Test(arguments: names)
+    func inEveryConfiguration(_ name: String) {
+        let c = configuration(name)
+        let r = check(name, c)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(name)")
+        var sc = c
+        sc.sequentiallyConsistent = true
+        let r2 = check(name + " (sequentially consistent)", sc)
+        #expect(r2.violations.isEmpty && r2.finishedRuns > 0, "\(name) sc")
+    }
+
+    /// The rule off: M is published again while a worker that was inside a
+    /// wrapper at the unbinding stop is still in the old unit; it goes on
+    /// there and runs D's body inlined for D's old content.
+    @Test(arguments: names)
+    func aRepublicationWaitsForTheCodeEpoch(_ name: String) {
+        var c = configuration(name)
+        c.republishAfterCodeEpoch = false
+        let r = check("wrapper: M published again before the code epoch (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
+    }
+
+    /// With the rule, the poll's read of the line after a stop is still
+    /// needed: a poll that goes on with no read stays in the unbound unit.
+    @Test(arguments: names)
+    func aPollStillReadsTheLineAfterAStop(_ name: String) {
+        var c = configuration(name)
+        c.pollRechecksAfterStop = false
+        let r = check("wrapper: a poll goes on with no read after a stop (\(name))", c)
+        #expect(r.violations[.codeMatchesMethod] != nil)
     }
 }
