@@ -1042,7 +1042,9 @@ final class HelperTally: @unchecked Sendable {
     private let lock = NSLock()
     private var c: [String: NativeGoOn] = [:]
     static func key(_ k: RandomConfig) -> String {
-        "\(k.rawValue)-\(NativeTest.hot ? "hot" : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        // Inlined sends, part 1b: the inlining suites have keys of their
+        // own (they shared the hot suites' and one took the other's tally).
+        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()
@@ -1096,10 +1098,12 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     // Not where every send's poll is due (`preemptEveryPoll`,
     // `stopEveryPoll`): a due poll takes the plain send before the probe,
     // so no inlined body runs there by design.
-    // With the replacing step under `collectEveryAllocation` 300 seeds ran
-    // no inlined send (every allocation's stop flushes the caches the probe
-    // reads, and the replaced accessors die): only its unbinding is driven.
+    // Under `collectEveryAllocation` 300 seeds ran no inlined send (every
+    // allocation's stop flushes the caches the probe reads; 1 of 29 seeds
+    // ran one in a plain build and 0 of 300 under the sanitizer): only the
+    // replacing run's unbinding is driven there.
     let inlineEdge = inline != nil && config != .preemptEveryPoll && config != .stopEveryPoll
+        && !(config == .collectEveryAllocation && !NativeTest.replacing)
     let unbindOnly = NativeTest.replacing && config == .collectEveryAllocation
     let bound = edge ? randomSeedBound(config, count: n) : (hotEdge || inlineEdge) ? hotEntrySeedBound(count: n) : n
     func inlineShort() -> Bool {
@@ -1519,7 +1523,7 @@ private func inlineRandom(_ config: RandomConfig, replacing: Bool) throws {
     // the poll takes the plain send before the probe: no inlined body runs
     // by design, and only the answers are asserted.
     let due = config == .preemptEveryPoll || config == .stopEveryPoll
-    let flushed = replacing && config == .collectEveryAllocation
+    let flushed = config == .collectEveryAllocation
     #expect(t.published > 0 && (w.ran > 0 || due || flushed), "inline\(replacing ? "-replacing" : ""): no inlined send ran: sites \(w.sites)")
     if replacing { #expect(w.unbound > 0 || due, "no group was unbound for a dependency: \(w)") }
 }

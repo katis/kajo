@@ -260,9 +260,9 @@ private func jitCount(_ s: StatePointer, _ vm: VMPointer, _ b: UnsafeMutablePoin
     var g: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
     var n = 0
     if unsafe j.pointee.guessOn {
-        n = unsafe withUnsafeMutableBytes(of: &g) { unsafe jitGuesses(s, m, $0.baseAddress!.assumingMemoryBound(to: UInt64.self)) }
+        n = withUnsafeMutableBytes(of: &g) { unsafe jitGuesses(s, m, $0.baseAddress!.assumingMemoryBound(to: UInt64.self)) }
     }
-    if unsafe withUnsafeBytes(of: &g, { unsafe jitAsk(vm, b, m, guesses: $0.baseAddress!.assumingMemoryBound(to: UInt64.self), count: n) }) {
+    if withUnsafeBytes(of: &g, { unsafe jitAsk(vm, b, m, guesses: $0.baseAddress!.assumingMemoryBound(to: UInt64.self), count: n) }) {
         if call { unsafe j.pointee.counters.callRequests &+= 1 } else { unsafe j.pointee.counters.tickRequests &+= 1 }
     } else {
         unsafe j.pointee.counters.refused &+= 1
@@ -317,10 +317,10 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
     let code = om.load(mo, MethodLayout.bytecodes), lits = om.load(mo, MethodLayout.literals)
     guard code.isObject, lits.isObject else { return 0 }
     let n = Int(om.count(of: code)), nl = Int(om.count(of: lits))
-    let p = om.bytesBase(code)
-    return unsafe withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 32) { buf -> Int in
+    let p = unsafe om.bytesBase(code)
+    return withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 32) { buf -> Int in
         // 16 selectors, then the method each names (0 none yet, max many).
-        let sel = unsafe buf.baseAddress!
+        let sel = buf.baseAddress!
         var k = 0, pc = 0
         while pc < n && k < 16 {
             guard let op = unsafe Opcode.decode(p[pc])?.base else { break }
@@ -345,7 +345,10 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
         }
         guard k > 0 else { return 0 }
         func scan(_ cache: UnsafeMutablePointer<CacheEntry>) {
-            for line in 0..<InterpreterState.cacheEntries {
+            // The count read in an expression that is unsafe on every
+            // toolchain (the cache pointer beside it).
+            let lines = unsafe (InterpreterState.cacheEntries, cache).0
+            for line in 0..<lines {
                 let e = unsafe cache[line]
                 guard e.selector != 0, e.method != 0 else { continue }
                 for j in 0..<k where unsafe sel[j] == e.selector {
@@ -727,7 +730,7 @@ extension VM {
     func jitAskForTest(_ m: Oop, guesses: [Oop]) -> Bool {
         guard let b = unsafe state.pointee.native, unsafe b.pointee.jit != nil else { return false }
         let g = Array(guesses.prefix(4).map(\.raw))
-        return unsafe g.withUnsafeBufferPointer { unsafe jitAsk(state, b, m.raw, guesses: $0.baseAddress, count: g.count) }
+        return g.withUnsafeBufferPointer { unsafe jitAsk(state, b, m.raw, guesses: $0.baseAddress, count: g.count) }
     }
     /// Part 3a, tests only: whether `m` has a line now (read under a stop's
     /// guarantee by a test that has stopped its workers, or as a hint).
