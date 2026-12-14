@@ -1614,3 +1614,195 @@ The owner may reverse each.
 into the VM in decision 93's table); the primitive helper's calls (they
 are counted here); byte objects' `at:` and `at:put:`; callees with
 temps, sends or more than 16 bytes; the Release module; a device.
+
+## Part 2 as built
+
+### What is not met, said first
+
+(Filled in when the part is measured; the sections below are written as
+the part goes.)
+
+Built 2026-12-14 by part 2's build agent, from 37e6cb3. The prompt is
+`~/kajo-scratch/inlining/v2/part2/prompt.md`; every raw file named below
+is under `~/kajo-scratch/inlining/v2/part2/`. Toolchain: swift.org 6.4.2
+first on PATH.
+
+### Step 0
+
+1. **The calls into the VM, counted** (a97584e). VT_SPECIAL's calls
+   (`nativeSpecial`, `k_block_fallback`'s too) by the special selector's
+   index and by the receiver (an object or an immediate), VT_EXEC's by the
+   instruction's first byte and the primitive helper's (VT_PRIM and
+   VT_SEND_SLOW's primitive methods) by the primitive's number, each with
+   its outcome (go on, a function, nil), counted in the wrappers only into
+   a tally behind `Worker.jit` (`NativeJitWorker.slow`, `NativeSlowTally`;
+   no field of `Worker`, `VMConfig` or `VMState` moved), and printed under
+   `--jit` as `jitSlowSpecial`, `jitSlowExec` and `jitSlowPrim` on the run
+   line and in `kajo test`'s native event (each entry
+   `<mnemonic>[.obj|.imm]:calls/goOn/fn/nil`). The tables before step 1,
+   a release `kajo` of a97584e under `--jit hot` with the part's switches
+   off (`step0/before-K.txt`, `before-T.txt`, `tables-before.md`, read by
+   `step0/table.py`):
+
+   | VT_SPECIAL | K (the kernel's 268 tests) | T (the development image's 367 tests) |
+   |---|---:|---:|
+   | all | 39 196 617 | 54 805 451 |
+   | `=` on an object | 14 634 555 (14 562 696 a function) | 20 710 731 |
+   | `size` on an object | 11 042 380 (8 887 780 go on) | 15 605 456 |
+   | `at:put:` on an object | 9 610 653 (9 516 349 go on) | 12 199 381 |
+   | `=` on an immediate | 1 129 348 | 2 221 703 |
+   | `at:` on an object | 890 704 | 1 383 719 |
+   | `value` on an object | 669 954 | 1 046 978 |
+   | `//` on SmallIntegers | 531 788 (all go on) | 834 199 |
+   | `value:`, `value:value:` | 372 517, 302 277 | 487 459, 238 466 |
+
+   VT_EXEC on K: 11 981 433 (`pushClosure` 6 869 282, `class` 3 022 774,
+   `pushNewArray` 1 214 916, the non-local return 872 831); the primitive
+   helper on K: 19 788 799 (primitive 132 5 956 193, 117 4 594 696, 136
+   1 284 386, 3 1 139 570, 124 1 116 641). The sends to `=` on objects are
+   almost all "a function" (a real send that activated a method); `size`
+   and `at:put:` mostly "go on" (the VM's fast path on an Array).
+2. **The serving test's no-reply** (37248d1). The forcing seam
+   (`KAJO_MAIN_HOLD_S=<s>`, by hand; `MainThreadSuites.swift`): the serving
+   test marks the start of its `evaluate` and `MainThreadHoldTests` holds
+   the main thread for `s` seconds from then. On 37e6cb3 with the seam alone
+   (`step0/item2-seam.diff`, the tree `step0/start-seam/`), `KAJO_MAIN_HOLD_S=70
+   swift test --filter 'AppServingTests|MainThreadHoldTests'` fails as the
+   tier did, with the same line: no reply to `evaluate` within 60 s, the
+   request's Process ready at `View>>set:to:` (`step0/item2-start.txt`). The
+   fix, as the facts point: the suites whose tests take the main thread
+   (`AppServingTests`, `AppJitTests`, `JitSetupTests`, `ShellEngineTests`,
+   `TypingIdleTests`, and the seam's own test) are nested in one serialized
+   parent suite, `MainThreadSuites`, so they run one at a time; the forcing
+   run then passes 3 of 3 (`step0/item2-head-1.txt` to `-3.txt`; in each the
+   serving test ran first and the hold after it). `DevelopmentAnswersTests`
+   runs in the later `tools` phase, a process of its own, and is not nested.
+3. **The 8 to 10 MB** (e5a1edc). The code region's stats gained each half's
+   resident bytes (`mincore` up to the high-water mark) and `kajo test`
+   prints with `KAJO_MEMORY_LINE=1` a memory line at its end (the footprint
+   now and at its peak, the resident size, the allocator's bytes in use and
+   allocated over every zone, the region's marks and resident bytes; no
+   system tool). Three launches each of inlining off and on, part 1b's
+   inlining on a97584e's build (`step0/mem-lines.txt`, medians in
+   `step0/mem-read.txt`): the footprint is 9.0 MB larger on K and 9.5 MB on
+   T, the peak the same. Ruled out: the code region (its resident bytes
+   +0.2 MB in both rows, its marks within a block or three) and the live
+   allocation at the end (`mallocInUse` equal to a kilobyte). Where it is:
+   the allocator's zones hold 4.2 MB more on K and 8.4 MB more on T after
+   the run (`mallocAllocated`, freed memory kept by the zones), so the
+   difference is allocation made and freed during the run; on T that is
+   nearly all of it, on K about half, and the rest of K's (about 4.8 MB) is
+   not split by these counters.
+4. Decision 116's sentence was corrected by the main session with the
+   brief (37e6cb3).
+
+Step 0's disassembly diff (`disasm/step0/list.txt`, the start against
+37248d1): 425 functions compared, 418 the same, `interpret` among them
+(1 543 lines), none unpaired; 7 differ: the counted wrappers
+`nativeExec`, `nativeSpecial`, `nativeSendSlow`, `nativePrimitive` and
+`nativePrimitiveSend`, and `Interpreter.destroy()` and an outlined copy
+of `NativeBinding` (the tally freed with the worker's JIT state).
+
+### Step 1: the forms
+
+93f405a, one commit for the three forms (the brief asked one a form: a
+deviation, the version change shared by all three). Behind
+`LOWER_SPECIAL_FORMS` (1 << 23), set by the compile thread only
+(`NativeJitConfig.specialForms`, `KAJO_JIT_SPECIAL_FORMS=0|1`, the default
+`specialFormsByDefault` false until the rule decides). Each form counts
+its answers in a word of the worker's last field (`Worker.special`,
+`NativeSpecialWords`: `W_NFORM_SIZE`, `W_NFORM_DIVMOD`, `W_NFORM_ATPUT`),
+on the run line as `jitFormSize`, `jitFormDivMod`, `jitFormAtPut`. Every
+case a form does not take goes to `k_special` as before.
+
+- **`size`** mirrors `specialFastPath`'s `case SpecialIndex.size`
+  (`Special.swift`): the receiver an object (`rcv & objectTagMask == 0`),
+  its header's class index exactly Array, or exactly ByteArray with a
+  count field below `Header.longBytesFrom` (the long-bytes sentinel, which
+  the VM sends); the answer the count field, tagged. Checks in order: not
+  tagged, the class and the sentinel.
+- **`//` and `\\`** mirror the arithmetic arm and `Machine.integerArith`'s
+  `.intDiv` and `.mod` (`Numbers.swift`): both operands SmallIntegers (one
+  test), the divisor not 0, for `//` not minVal // -1 (the one result that
+  is a LargeInteger), then `sdiv`, the remainder `x - q * y`, and `q - 1`,
+  `r + y` when the remainder is not 0 and its sign is not the divisor's.
+  A zero divisor and minVal // -1 go to `k_special`.
+- **`at:put:`** mirrors `case SpecialIndex.atPut` for an Array: the
+  receiver an object of exactly Array's class index, not read-only (the VM
+  sends), the index a SmallInteger from 1 to the count field, unsigned
+  after `- 1`; then the store as `F::store` makes one: the barrier word's
+  test first (before any store, so the marking barrier sees the old value),
+  the seq_cst store through the entry's state word, the post-store check
+  (the relocating bit, the state word read again), the young barrier (the
+  holder's header read again). Every slow half is `k_special`, where the VM
+  runs the whole `at:put:` again through `storeWithBarrier` (a store done
+  twice with one value, part 1b's way). The answer is the value. No byte
+  store: a ByteArray's `at:put:` stays with the VM.
+- **`class`** stays with `k_exec`. The class object is three dependent
+  loads, not two (the collector's state pointer `om.gc`, the class table's
+  buffer `classTable`, the entry), and the table is a Swift `RawArray` that
+  `registerClass` grows with `append`, outside the layout constants; the
+  brief's condition does not hold.
+- **Versions**: interface version 6 (`nativeFormatVersion`; `CLS_BYTEARRAY`,
+  `CLS_FLOAT`, `CLS_LARGEPOSITIVEINTEGER`, `CLS_LARGENEGATIVEINTEGER`,
+  `HDR_LONG_BYTES_FROM` and the four words of `Worker.special` in the
+  layout constants); facts version 4 (the special selectors' oops as
+  `SPECIAL_SEL_<index>`, the image's table, not layout; 0 in `kajo aot`'s
+  facts, which never set the flags that read them).
+- **Tests** (`SpecialFormsTests`, 12): `//` and `\\` over 12 dividends and
+  11 divisors and a nil divisor, compiled against interpreted, 266 cases
+  equal, 239 answered inline and 27 left (the zero divisors, minVal // -1,
+  nil); `size` on Arrays of 0, 3 and 1000 slots, a ByteArray, an object
+  that is no Array, a SmallInteger and nil, equal, 4 inline and 3 left; a
+  ByteArray of `longBytesFrom` bytes left to the VM and answered its
+  length; `at:put:` at 0, 1, the count, the count plus one, minVal, maxVal
+  and nil, into a read-only Array, an object that is no Array and a
+  ByteArray, answers and contents equal, 2 inline; a young value into an
+  old Array (the young barrier leaves, the VM stores and remembers, a
+  collection keeps the value); a store while a marking cycle is held (the
+  barrier word leaves before the store); the forms off (no form answer,
+  every case a VT_SPECIAL call); an older module (interface version 5)
+  refused at the bind; the flags' values. Broken variants: a truncating
+  division answers -3 for -7 // 2 (in the suite); no read-only check writes
+  a read-only Array (in the suite); no bounds check (by hand,
+  `KAJO_SPECIAL_FORMS_BROKEN=nobounds`, `step1/broken-nobounds.txt`) writes
+  past the Array and the heap verifier at the end reports "entry 1794: the
+  young body's back reference or size disagrees". Run on the step's commit
+  (`step1/forms-tests-1.txt`, `suites-1.txt`: 125 tests of 11 native suites
+  and the 8 of the nested main-thread suites, rc 0). The relocating
+  receiver (the post-store check's half) is not reached by a test in this
+  step.
+- **The counters after step 1** (`step1/after-forms-K.txt`, `-T.txt`,
+  `tables-after-forms.md`; the forms on): VT_SPECIAL on K 21 682 288
+  (39 196 617 before), `size` 2 114 397 (11 042 380; the rest a real send
+  of a size method, `OrderedCollection>>size` among them), `at:put:`
+  1 372 105 (9 610 653), `//` none (531 788); the forms answered `size`
+  8 855 328 times, `//` and `\\` 512 778, `at:put:` 8 381 940. On T
+  31 174 158 (54 805 451). `=` on objects is unchanged (14.7 million on K):
+  it is step 2's.
+
+### Step 2: the send's slow paths, before the code
+
+The plain send's code (`F::send`) reaches the VM on these paths; each row
+says what the path assumes about the instruction, and what happens when
+the instruction is a special send made by native code (one byte, no
+literal: the selector is the facts' `SPECIAL_SEL_<index>`, the argument
+count the opcode's, the pc after it `next`, a resume point of every
+special opcode but `==`, `~~`, `class`, `isNil`, `notNil`, which never
+send).
+
+| path | what it assumes | a special send |
+|---|---|---|
+| the poll due: `k_poll_send`, VT_POLL_SEND (`nativePollSend`) | `pc` the pc after the send, `len` the instruction's length: a preemption, a step, a code epoch wanted or an unbinding rewinds `pc - len` and the interpreter runs the instruction again, polled | `len` 1 rewinds onto the special opcode, which the interpreter runs as it always does: its fast path, else a real send of the same selector (`specialSend`). Holds. |
+| a cache miss: `k_send_rest`, VT_LOOKUP (`lookupForNative`) | the selector is a Symbol oop; the line is filled under (class, selector) | the special selector's own Symbol, the line the VM's fallback fills too (F124). Holds. |
+| a method with no native code: VT_SEND_SLOW (`nativeSendSlow`), `invoke` | `pc` after the send, `length`, `argc` the receiver's depth: the callee's frame's caller pc is `pc` | the interpreter's fallback invokes with length 1 and the same argc (`send(..., specialSelectors[index], argc, 1, poll: true)`). Holds. |
+| a primitive method: VT_SEND_SLOW to `nativePrimitiveSend` | "go on" answers at the send's resume point (`k_send_rest` reads it from `c >> 32`) | `next` is a resume point (above); a failed primitive runs the method's bytecodes with length 1 as the fallback does. Holds. |
+| nothing understands it: VT_SEND_SLOW to `doesNotUnderstand` with `sel`, `argc`, `length` | the message is (selector, arguments) | the same message the interpreter's fallback sends. Holds. |
+| a stepped Process | native code does not run while it steps (rule 11); a step begun at a poll rewinds as above | as above. Holds. |
+| a stop inside any of them | the registers saved are the send's (pc after it, operands on the stack) and are never resumed as such; `nativeContinue` answers | as for a plain send. Holds. |
+| the native activation (a hit) | the callee's frame takes `ri << 32 \| next << 8 \| length` and returns through the resume table at `next` | `next` has a resume index; where it has none (no traced depth after the instruction) the special send is not made and the case stays with `k_special`. |
+
+So no row fails for a special opcode; the conditions the code keeps are
+"not extended", "a resume index at `next`" and "a selector oop in the
+facts". Nothing changes the protocol (no new way back into compiled code,
+no new state of a group), so `just model-check` stays as it is.
