@@ -137,10 +137,11 @@ end
 
 /// A runtime over `inlineSrc`, `formsSrc` and `sendsSrc` with the special
 /// sends on (or off), inlining as asked and `flags` (the broken variants),
-/// the compile thread driven by the test.
+/// the compile thread driven by the test. The forms off (their default is
+/// on since the rule's reading): these tests count the sends alone.
 func sendsRuntime(sends: Bool = true, inline: Bool = false, flags: UInt64 = 0) throws -> Runtime {
     try hotRuntime(retireSrc + inlineSrc + formsSrc + sendsSrc, ticks: 1 << 30, calls: 65535, thread: false, inline: inline,
-                   inlineFlags: flags, specialSends: sends)
+                   inlineFlags: flags, specialForms: false, specialSends: sends)
 }
 
 extension Runtime {
