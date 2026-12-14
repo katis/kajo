@@ -650,7 +650,8 @@ extension Headless {
         let np = vm.nativePollCounters
         out += [("nativeDepGroups", "\(v[.nativeDepGroups])"), ("nativeDepUnboundDeath", "\(v[.nativeDepUnboundDeath])"),
                 ("nativeDepUnboundForward", "\(v[.nativeDepUnboundForward])"), ("nativeDepPublishDropped", "\(v[.nativeDepPublishDropped])"),
-                ("nativePollsLeftAfterStop", "\(np.leftAfterStop)"), ("nativeColdNoGroup", "\(np.coldNoGroup)")]
+                ("nativePollsLeftAfterStop", "\(np.leftAfterStop)"), ("nativeColdNoGroup", "\(np.coldNoGroup)"),
+                ("nativeRebindDeferred", "\(v[.nativeRebindDeferred])")]
         // Part 2c: the compile thread's fields (none without `--jit`).
         out += vm.nativeJitFields
         return out

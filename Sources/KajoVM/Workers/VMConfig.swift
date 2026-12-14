@@ -405,6 +405,10 @@ struct NativeDepTestSwitches: Sendable {
     var depForwardKeepsGroup = false
     var publishIgnoresDeps = false
     var pollIgnoresUnbinding = false
+    /// Inlined sends, part 1b, step 0, item 1 (the model's
+    /// `republishAfterCodeEpoch` off): a method unbound for a dependency (or
+    /// by the seam) is published again with no wait for the code epoch.
+    var republishBeforeCodeEpoch = false
 }
 
 /// The native tier, compiling in the process, part 2b

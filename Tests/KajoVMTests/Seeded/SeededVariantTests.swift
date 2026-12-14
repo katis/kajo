@@ -53,6 +53,13 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // worker 1 while another kills `f5:`: a poll after that stop that goes
     // on in the unbound group's code is the check (the polls' counter).
     case depDeathKeepsGroup, depForwardKeepsGroup, publishIgnoresDeps, pollIgnoresUnbinding
+    // Inlined sends, part 1b, step 0, item 1: `loopP:` names `f5:` (the
+    // seam) and is compiled; one thread runs it natively on worker 1 while
+    // another forwards `f5:` (a stop unbinds `loopP:`), asks for `loopP:`
+    // again and compiles it: published while worker 1 is still inside the
+    // code it was in at that stop is the check (the verifier at the next
+    // stop).
+    case republishBeforeCodeEpoch
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -456,6 +463,31 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["depDropped"] = rt.counter(.nativeDepPublishDropped)
             if f > 0 && ProcessInfo.processInfo.environment["KAJO_SEEDED_REPLAY"] != nil { print("seeded native messages: \(rt.nativeMessages)") }
             seededStop(rt, verifyHeap: f == 0, &r)
+        case .republishBeforeCodeEpoch:
+            let rt = try hotRuntime(ticks: 1 << 30, calls: 65535, start: false) { c in
+                c.nativeDepSwitches.republishBeforeCodeEpoch = broken
+            }
+            let m = rt.method("loopP:"), n = rt.method("spin:"), d = rt.method("f5:"), to = rt.method("f4:")
+            rt.vm.declareNativeDependencies(m, [d])
+            _ = rt.vm.jitAskForTest(m)
+            _ = rt.vm.jitAskForTest(n)
+            rt.compileAll()
+            let p = rt.spawn("loopP:", [int(3000)])
+            let worker = toySpawn { while rt.vm.liveProcessCount > 0 { _ = rt.vm.runOneSlice(worker: 1) } }
+            let other = toySpawn {
+                _ = rt.vm.forwardMethods([d], to: [to])
+                _ = rt.vm.jitAskForTest(m)
+                rt.compileAll()
+            }
+            other.join()
+            worker.join()
+            rt.compileAll()
+            rt.vm.withWorldStopped {}
+            if !rt.vm.result(of: p).isSmallInteger { r.failures.append("loopP: answered no count") }
+            let f = rt.nativeVerifierFailures
+            r.numbers["failed"] = f > 0 ? 1 : 0
+            r.numbers["deferred"] = rt.counter(.nativeRebindDeferred)
+            seededStop(rt, verifyHeap: f == 0, &r)
         case .pollIgnoresUnbinding:
             let rt = try depRuntime(start: false) { c in c.nativeDepSwitches.pollIgnoresUnbinding = broken }
             let m = rt.method("depSpin:"), d = rt.method("f5:")
@@ -618,6 +650,10 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // publishIgnoresDeps 200, pollIgnoresUnbinding 150, each first at seed 1.
     .depDeathKeepsGroup: [1, 2, 3], .depForwardKeepsGroup: [1, 2, 3], .publishIgnoresDeps: [1, 2, 3],
     .pollIgnoresUnbinding: [1, 2, 3],
+    // Inlined sends, part 1b, step 0, item 1: republishBeforeCodeEpoch hits
+    // 20 of 200, first at seed 1 (inlining/v1/part1b/runs/
+    // seeded-search-republishBeforeCodeEpoch.txt).
+    .republishBeforeCodeEpoch: [1, 2, 3],
 ]
 
 @Suite struct SeededVariantTests {

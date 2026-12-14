@@ -174,6 +174,14 @@ struct NativeBoundList {
     /// Dependencies a stop found dead or forwarded, for the verifier at the
     /// end of that stop: no bound group may still name one.
     var depsGone: [UInt64] = []
+    /// Inlined sends, part 1b, step 0, item 1 (the model's
+    /// `republishAfterCodeEpoch`): a method whose group was unbound for a
+    /// dependency or by the seam, by its oop, and the code epoch E of that
+    /// stop. It is published again only once every worker's code epoch word
+    /// is past E (`nativeRebindWait`). Written in stops and by the publisher
+    /// inside its participation; a key whose method died or was forwarded
+    /// is cut in that stop.
+    var rebindAfter: [UInt64: UInt64] = [:]
 
     /// The bound methods whose groups name `d`.
     func dependents(of d: UInt64) -> [UInt64] {
@@ -313,6 +321,10 @@ struct NativePublisherOwn {
     var ready: [NativeRequest] = []
     var epochWaitStart: UInt64 = 0
     var epochWaitMaxNs: UInt64 = 0
+    /// Inlined sends, part 1b, step 0, item 1: requests deferred until the
+    /// code epoch passed the stop that unbound their method (the E each
+    /// waits past); `serviceRetired` makes them ready again.
+    var rebindDeferred: [(rq: NativeRequest, after: UInt64)] = []
     /// Part 2c: the compile thread's own state (Native/NativeCompile.swift).
     var compile = NativeCompileOwn()
 }
@@ -630,6 +642,13 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
             if inside { unsafe leaveVM(vm, pw) }
             unsafe releaseRequestSlot(b, rq.slot)
             unsafe vm.count(.nativeRequestsAlreadyBound)
+            return .dropped
+        }
+        // Inlined sends, part 1b, step 0, item 1: not again before the code
+        // epoch passed the stop that unbound it.
+        if inside, let e = unsafe nativeRebindWait(vm, b, m) {
+            unsafe leaveVM(vm, pw)
+            unsafe nativeRebindDefer(vm, ps, rq, e)
             return .dropped
         }
         let g = unsafe UnsafeRawPointer(bitPattern: group).unsafelyUnwrapped

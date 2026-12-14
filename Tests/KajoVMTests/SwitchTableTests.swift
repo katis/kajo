@@ -91,6 +91,7 @@ let switchTable: [String: SwitchRow] = [
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),
     "NativeDepTestSwitches.pollIgnoresUnbinding": .test("DependencyTests.swift", "withThePollGoingOnTheWorkerStaysInUnboundCode"),
+    "NativeDepTestSwitches.republishBeforeCodeEpoch": .test("RepublishTests.swift", "withoutTheWaitTheMethodIsPublishedUnderTheWorkerAndTheVerifierReportsIt"),
     "NativeTierTestSwitches.primitiveHelperNoSave": .byHand("docs/modules/iphone-walk.md",
         "KAJO_PRIMITIVE_HELPER_NO_SAVE=1 theBrokenVariantWithNoSaveByHand: a primitive that collects finds the frame's saved registers stale"),
     "NurseryTestSwitches.skipBarrierAt": .test("BarrierSiteTests.swift", "siteScenario"),

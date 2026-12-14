@@ -570,6 +570,11 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
             unsafe vm.count(.nativeRequestsAlreadyBound)
             continue
         }
+        // Part 1b, step 0, item 1: no lowering while it must wait.
+        if !outside, let e = unsafe nativeRebindWait(vm, b, m) {
+            unsafe nativeRebindDefer(vm, ps, rq, e)
+            continue
+        }
         if !seen.insert(m).inserted {
             unsafe releaseRequestSlot(b, rq.slot)
             unsafe vm.count(.nativeJitDuplicates)
@@ -716,6 +721,13 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     if unsafe !sw.publishWithoutRecheck && nativeGroup(b.pointee.table, m) != nil {
         unsafe releaseRequestSlot(b, rq.slot)
         unsafe vm.count(.nativeRequestsAlreadyBound)
+        return out(.dropped)
+    }
+    // Inlined sends, part 1b, step 0, item 1: not again before the code
+    // epoch passed the stop that unbound it (before the dependencies' read,
+    // which uses their declaration).
+    if let e = unsafe nativeRebindWait(vm, b, m) {
+        unsafe nativeRebindDefer(vm, ps, rq, e)
         return out(.dropped)
     }
     let g = unsafe UnsafeRawPointer(bitPattern: group).unsafelyUnwrapped

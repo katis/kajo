@@ -471,6 +471,9 @@ enum Counter: Int, CaseIterable {
     /// variant `pollIgnoresUnbinding` let go on, and store halves that found
     /// no group (step 0). Slow paths only.
     case nativePollsLeftAfterStop, nativePollsIgnoredUnbinding, nativeColdNoGroup
+    /// Inlined sends, part 1b, step 0, item 1: requests of a method unbound
+    /// for a dependency deferred until the code epoch passed that stop.
+    case nativeRebindDeferred
 }
 
 /// A snapshot of the counters.

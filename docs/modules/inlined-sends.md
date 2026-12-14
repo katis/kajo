@@ -872,3 +872,63 @@ The owner may reverse each.
 4. Step 0 carries four leftovers that are not inlining's (the weekly
    run's devices, the Delay's end test, the no-reply line, the tag
    test's margin).
+
+## Part 1b as built
+
+Built 2026-12-14 by part 1b's build agent, from 493e0e5. The prompt is
+`~/kajo-scratch/inlining/v1/part1b/prompt.md`; every raw file named below
+is under `~/kajo-scratch/inlining/v1/part1b/`. Toolchain: swift.org 6.4.2
+first on PATH. This section is written as the part goes; what is not met
+comes first once the part is measured.
+
+### Step 0
+
+1. **The rule at the other wrappers.** The model first (9771cc9,
+   `docs/models/native-tier.md`, "Part 1b of inlined sends, step 0"): the
+   configuration switch `wrapperGoesOnInline` (every wrapper returns as
+   `nativeContinue` does: after a stop a line that names any group keeps
+   the worker in the unit it is in) and the rule
+   `republishAfterCodeEpoch` (a publication of a method unbound for a
+   dependency waits until every worker that was not done at that stop
+   passed a point outside native code; meanwhile it is deferred). Four new
+   configurations of 200 034 to 592 888 states (65 557 to 157 486 under
+   sequential consistency); the rule off finds claim 3 in all four (a
+   worker inside a wrapper at the unbinding stop comes back after M's
+   second publication, finds the line naming the new unit, goes on in the
+   old one and runs D's body for D's old content); with the rule on, the
+   poll's broader rule of part 1a is a second net and its read of the line
+   after a stop is still needed. `just model-check` 96 tests in 71 s
+   (`model/model-check-1.txt`). The dependency configurations already let M
+   be published a second time (the publisher takes a second request
+   whenever M is not bound): the brief's "may be published a second time"
+   needed no new step.
+   The forcing test (`RepublishTests`, the compile thread's steps driven
+   by the test, `--jit hot` with no threshold reached): `loopP:` and
+   `spin:` compiled in one batch (their unit keeps a live group and never
+   retires, so no trap is met), `loopP:` naming `f5:` by the seam; worker 1
+   is held inside `pid:`'s primitive wrapper; `f5:` is forwarded; the test
+   asks for `loopP:` again and runs a compile step. On 493e0e5 with the
+   test alone: `republishedInside=true` and `leftAfterStop=1` (the worker
+   went on in its old code and a poll after the stop left it;
+   `step0/item1-start.txt`). The fix (the model's rule, as the brief
+   recommends): the stop that unbinds a method for a dependency or by the
+   seam remembers the code epoch E of that stop for the method and moves E
+   on (`nativeRebindNote`, `NativeBoundList.rebindAfter`); a publication of
+   the method, inside its participation, before the dependencies' read,
+   waits until every worker's code epoch word is past E
+   (`nativeRebindWait`); the request is deferred meanwhile
+   (`NativePublisherOwn.rebindDeferred`, counted `nativeRebindDeferred`),
+   the workers are asked to leave native code at their next poll
+   (`codeEpochWanted`), and `serviceRetired` makes it ready again. The
+   compile thread checks at the facts' read too, so it lowers nothing it
+   cannot publish. No load or compare is added to `nativeContinue`. With
+   the fix: `republishedInside=false leftAfterStop=0 rebindDeferred=1`,
+   the worker came back to an empty line and went on interpreted
+   (`toInterpreterUnbound=1`), right answer, bound after it left
+   (`step0/item1-fix.txt`). The broken variant `republishBeforeCodeEpoch`
+   (a switch of `NativeDepTestSwitches`) publishes under the worker, which
+   goes on in its old code, and the verifier's new row reports it ("was
+   published again before the code epoch passed the stop that unbound
+   it"). The seeded variant of the same name: 20 hits of 200, first at
+   seed 1, no unbroken seed failing
+   (`runs/seeded-search-republishBeforeCodeEpoch.txt`).

@@ -134,6 +134,11 @@ func verifyNativeDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
     let list = unsafe b.pointee.bound
     let gone = Set(unsafe list.pointee.depsGone)
     unsafe list.pointee.depsGone.removeAll()
+    // Part 1b, step 0, item 1: a bound method whose unbinding's E is still
+    // remembered was published without the code epoch's wait.
+    for (m, e) in unsafe list.pointee.rebindAfter where unsafe list.pointee.index[m] != nil {
+        problems.append("method \(m) was published again before the code epoch passed the stop that unbound it (E \(e))")
+    }
     for (m, d) in unsafe list.pointee.deps {
         if unsafe list.pointee.index[m] == nil { problems.append("method \(m) has dependencies recorded and is not bound"); continue }
         for (k, o) in d.oops.enumerated() {
@@ -175,6 +180,74 @@ func nativePollMustLeave(_ s: StatePointer, _ hdr: NP) -> Bool {
     }
     unsafe vm.count(.nativePollsLeftAfterStop)
     return true
+}
+
+// MARK: - part 1b, step 0, item 1: no republication before the code epoch
+//
+// The polls leave after a stop that unbound a group (above). Every other
+// wrapper returns through `nativeContinue`, which goes on inline in the code
+// the worker is in whenever the frame's line names any group, and adds no
+// check (decision 92: one load and compare there cost `st-closures` a
+// quarter of its cycles). So the rule is at the publication (the model's
+// `republishAfterCodeEpoch`): the stop that unbinds a method for a
+// dependency, or by the seam, remembers the code epoch E of that stop for
+// the method and moves E on (`nativeRebindNote`); a publication of the
+// method, inside its participation, waits until every worker's code epoch
+// word is past E (`nativeRebindWait`), as a retired range is not given out
+// before it; meanwhile the request is deferred (`NativePublisherOwn.
+// rebindDeferred`), the workers are asked to leave native code at their next
+// poll (`codeEpochWanted`), and `serviceRetired` makes it ready again. A
+// worker that was inside a wrapper at that stop therefore comes back to an
+// empty line and leaves native code; one that enters after the stop reads
+// the line the stop emptied. A death or forward of the method cuts its key.
+
+/// The stop that unbinds method `m` for a dependency or by the seam. World
+/// stopped.
+func nativeRebindNote(_ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64) {
+    let e = unsafe b.pointee.codeEpochNow.pointee.load(ordering: .relaxed)
+    unsafe b.pointee.bound.pointee.rebindAfter[m] = e
+    unsafe b.pointee.codeEpochNow.pointee.store(e &+ 1, ordering: .releasing)
+}
+
+/// Inside the publisher's participation: the E method `m` must wait past,
+/// or nil when it need not (no unbinding remembered, or the code epoch
+/// passed it: the key is cut). The broken variant `republishBeforeCodeEpoch`
+/// answers nil and keeps the key, which the verifier reports.
+func nativeRebindWait(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64) -> UInt64? {
+    guard let e = unsafe b.pointee.bound.pointee.rebindAfter[m] else { return nil }
+    if unsafe smallestCodeEpochWord(vm, b).word > e {
+        unsafe b.pointee.bound.pointee.rebindAfter[m] = nil
+        return nil
+    }
+    if unsafe vm.pointee.config.nativeDepSwitches.republishBeforeCodeEpoch { return nil }
+    return e
+}
+
+/// A request deferred until the code epoch passes `e` (the publisher only).
+func nativeRebindDefer(_ vm: VMPointer, _ ps: UnsafeMutablePointer<NativePublisher>, _ rq: NativeRequest, _ e: UInt64) {
+    unsafe ps.pointee.own.pointee.rebindDeferred.append((rq, e))
+    unsafe vm.count(.nativeRebindDeferred)
+}
+
+/// `serviceRetired`'s part: the deferred requests whose E the code epoch
+/// passed are ready again; answers the smallest E still waited for (0:
+/// none). The publisher only, outside participation (the words are atomics).
+func nativeRebindService(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) -> UInt64 {
+    let own = unsafe ps.pointee.own
+    guard unsafe !own.pointee.rebindDeferred.isEmpty else { return 0 }
+    let s = unsafe smallestCodeEpochWord(vm, b).word
+    var wanted: UInt64 = 0
+    var keep: [(rq: NativeRequest, after: UInt64)] = []
+    for d in unsafe own.pointee.rebindDeferred {
+        if s > d.after {
+            unsafe own.pointee.ready.append(d.rq)
+        } else {
+            keep.append(d)
+            if wanted == 0 || d.after < wanted { wanted = d.after }
+        }
+    }
+    unsafe own.pointee.rebindDeferred = keep
+    return wanted
 }
 
 extension VM {

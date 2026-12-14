@@ -143,6 +143,9 @@ func unbindBound(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ i:
     unsafe nativeVerifyEvent(b)
     // Inlined sends, part 1a: a native poll after this stop reads its line.
     unsafe b.pointee.shared.pointee.unbinds.wrappingAdd(1, ordering: .relaxed)
+    // Part 1b, step 0, item 1: the method lives on; it is published again
+    // only after the code epoch passed this stop.
+    if cause == .depDeath || cause == .depForward || cause == .test { unsafe nativeRebindNote(b, e.oop) }
     if cause == .forward { unsafe vm.count(.nativeUnboundForward) } else if cause == .death { unsafe vm.count(.nativeUnboundDeath) }
     var u = -1
     for k in unsafe 0..<b.pointee.made.pointee.load(ordering: .acquiring) where unsafe b.pointee.units[k].holds(e.group) { u = k; break }
@@ -161,6 +164,8 @@ func nativeUnbindForward(_ vm: VMPointer, _ o: UInt64) -> Bool {
     guard let b = unsafe vm.pointee.native else { return false }
     // Inlined sends, part 1a: the groups that name `o` as a dependency.
     unsafe nativeDepForward(vm, b, o)
+    // Part 1b, step 0, item 1: `o`'s entry is freed; its key goes.
+    unsafe b.pointee.bound.pointee.rebindAfter[o] = nil
     guard let i = unsafe b.pointee.bound.pointee.index[o] else { return false }
     unsafe unbindBound(vm, b, i, .forward)
     return true
@@ -190,6 +195,10 @@ func nativeDeathPass(_ vm: VMPointer, dead: (UInt64) -> Bool) -> [UInt64] {
     // group that names a dead method as a dependency, in this stop, before
     // any entry is swept and given out again.
     unsafe nativeDepDeaths(vm, b, dead: dead)
+    // Part 1b, step 0, item 1: a dead method's key goes with it.
+    if unsafe !b.pointee.bound.pointee.rebindAfter.isEmpty {
+        for k in unsafe Array(b.pointee.bound.pointee.rebindAfter.keys) where dead(k) { unsafe b.pointee.bound.pointee.rebindAfter[k] = nil }
+    }
     // Part 2b (docs/modules/native-tier-compile.md; the model's
     // `deathClearsRequest`): the requests' weak list too. A dead method's
     // slot is cleared in the stop that finds it dead, before its entry can
@@ -363,6 +372,9 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         unsafe leaveVM(vm, pw)
         if let waiting = unsafe own.pointee.deferred.removeValue(forKey: range) { unsafe own.pointee.ready += waiting }
     }
+    // Part 1b, step 0, item 1: requests that wait for the code epoch.
+    let rebind = unsafe nativeRebindService(vm, b, ps)
+    if rebind != 0 && (wanted == 0 || rebind < wanted) { wanted = rebind }
     unsafe b.pointee.codeEpochWanted.pointee.store(wanted, ordering: .relaxed)
     let now = nanoseconds()
     if unsafe wanted != 0 && own.pointee.epochWaitStart == 0 {
