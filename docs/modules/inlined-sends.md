@@ -674,3 +674,54 @@ passed), not this module's.
   the way out of a stale inlined body between polls.
 - Slot 15 is free; the leave bit 62 of VT_POLL_JUMP's pc is taken.
 
+## The main session's check of part 1a
+
+2026-12-14, while the owner was away, under
+`~/kajo-scratch/inlining/v1/part1a/verify/rule.txt` (written before the
+agent started). The runs are `verify/w.sh` and its outputs.
+
+- **W1.** The hand-back read against the brief item by item: every item
+  has a line. Not by the brief's letter: the side table is a Swift
+  dictionary of arrays (the brief: raw, no allocation under a stop).
+- **W2.** `just model-check` on the final code: 93 tests, rc 0
+  (`verify/w2-model-check.txt`). Each rule's test turns its switch off
+  and expects its claim.
+- **W3. The code read whole.** One finding, a reading with no test: the
+  rule holds at polls only. `nativePollSend` and `nativePollJump` leave
+  after a stop when the line is empty or any group was unbound since
+  the worker last looked. The other wrappers (VT_INVOKE, VT_SPECIAL,
+  VT_EXEC, VT_OVERFLOW, VT_DNU, and VT_PRIM after a stop) answer through
+  `nativeContinue`, whose "go on inline" asks only that the line names
+  some group. A worker parked in one of them across a stop that unbinds
+  its method for a dependency, with the method published again before
+  the wrapper returns, goes on in the old code; from there `k_prim`,
+  the activation primitives and the block fallback take a resume index
+  baked into the old code, which names a trap if the old unit retired.
+  The native return and the interpreter's return are safe: both find
+  the code through the line. The model's wrapper is a poll and resumes
+  through the group it read, so the model does not have this path.
+  Nothing in the product declares a dependency yet. Also read: a
+  declaration keeps its method's raw oop across stops (the seam only);
+  the death pass and the forward both reach the new table through the
+  two hooks every collection uses; `unbindBound` removes a method's
+  dependencies with its entry.
+- **W4.** The new suites once, debug (`verify/w4-suites.txt`): 16 tests
+  in 3 suites and the save test, rc 0; the broken variants' lines read
+  in that run.
+- **W5.** The disassembly diff on ca9d9ec (`verify/w5-disasm/list.txt`):
+  411 compared, 402 the same, 9 differ, 2 unpaired, the agent's list.
+- **W6.** The tier's files: `failed=0`, every `leftover=0`, the commit
+  b95b63a (docs only after ca9d9ec, by `git diff --stat`), no THIN or
+  PAST, the A/B beside the control's, both loops at 32 mod 64, the
+  matrices' bar columns beside the last tier's.
+- **W7.** The weekly run: b95b63a, `failed=1 (tsan)`, the two tests as
+  the agent says; and no device was measured ("devices: none attached"),
+  which its summary does not say.
+- **W8.** Step 0's failing runs read from `step0/`; the no-reply line
+  forced once (`verify/w8-open.txt`).
+- **W9.** The doc's hunk is after the brief's last line and the brief's
+  text is unchanged; no process left; the tree clean; no secret in a
+  kept file.
+- **Not verified**: the finding of W3 by a test; the agent's sanitizer,
+  release, Linux and seeded runs (read, not repeated); why the bar
+  report counts 7 `hog` rows on the iPhone.
