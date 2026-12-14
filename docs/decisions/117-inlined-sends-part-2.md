@@ -236,3 +236,21 @@ the other stuff". Nothing was renamed or built. The note is
 ## For the owner
 
 Nothing blocks. The naming question above is with the owner.
+
+## Correction (2026-12-15)
+
+"At most a fifth of the 40 ms can be the later publication" (in the
+module doc's check, and behind this record's "paid every loop")
+counted the compile thread's CPU, 6 ms more. The publication's time is
+the thing: with the special sends on the last publication of
+`st-sends` comes 11 ms later (48.3 against 37.1 ms), so on the short
+row up to about a third is paid once a launch. A row ten times as long
+settles it (the main session's launches after the record,
+`~/kajo-scratch/inlining/v2/part2b/look/c10.txt`): with the special
+sends on 1.112 of the time and 1.089 of the worker's instructions, 17.7
+instructions more an iteration; with the forms alone 0.997 and 1.000.
+So the special sends' cost is paid every loop, and the forms' 1.034 on
+the short row was paid once a launch. The verdict does not change.
+The likely shape this record named is narrowed: a scratch lowering
+that marks the special send's blocks cold runs the same instructions,
+so it is not where the blocks lie.

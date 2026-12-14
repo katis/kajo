@@ -2154,3 +2154,148 @@ agent started; Y1 to Y11). The record is
 The agent's Linux, sanitizer, seeded and release runs by hand were read
 and not repeated. The forms were not run in an app. The main session's
 look at `st-sends` is three launches an arm of one kernel.
+
+## Part 2b: the special send's block
+
+Briefed 2026-12-15 by the main session while the owner was away, after
+decision 117. Part 2 built the special send made in compiled code and
+left it off: `st-sends`, a kernel in which no special send is made, ran
+8 percent slower with it on. This part finds which instructions, makes
+the special send's block small, and lets the rule decide the special
+sends and inlining again. A small core module; one build agent.
+
+### What the main session's look says
+
+Launches of its own with part 2's binary, after the record
+(`~/kajo-scratch/inlining/v2/part2b/look/`; three or two launches an
+arm, one kernel: a lead, not a verdict).
+
+- **The cost is paid every loop.** `st-sends` at ten times its length
+  (`sends10/`, `c10.txt`): with the special sends on 3368 ms against
+  3028 (1.112), the worker's instructions 86.46 billion against 79.39
+  (1.089), cycles 1.113. That is 17.7 instructions more for each of 400
+  million iterations, and an iteration runs seven special sites (six in
+  the loop, one in the callee). No special send is made.
+- **The forms alone cost nothing in steady state**: 0.997 in time and
+  1.000 in instructions at ten times the length. Their 1.034 on the
+  short row was paid once a launch.
+- **On the short row about a third is paid once a launch**: with the
+  special sends on the last publication comes 11 ms later (48.3 against
+  37.1 ms), with 150 000 more crossings into unbound code and 310 000
+  more interpreted sends meanwhile (`line-off.txt`, `line-FS.txt`).
+  Decision 117's "at most a fifth" counted the compile thread's CPU
+  only and is corrected there.
+- **The fast path's IR does not change with the flag.** The lowering
+  reads `LOWER_SPECIAL_SENDS` in two places: `Plan::new` (under
+  `LOWER_INLINE` only) and `special_slow`, which is each special site's
+  slow block. With the flag that block holds a test of the receiver's
+  kind and a whole send (`send_sel`: the flush, the poll test, the
+  count, the cache probe, the activation's tail call and the slow tail
+  calls) where it held one tail call of `k_special`.
+- **Refuted: the blocks' place.** `special_slow` makes its blocks with
+  `create_block()` inside a cold block's closure, so they are not
+  marked cold. A scratch lowering that marks every block made there
+  cold (`look-cold.diff`, never committed) compiled 40 100 bytes
+  against 40 420 and ran the same instructions (9.01 to 9.13 billion
+  against 8.90 to 9.11).
+- **The suspect left, one candidate:** more values live across a larger
+  function take callee-saved registers, and Cranelift has no
+  shrink-wrapping, so each hot function entered an iteration saves and
+  restores them (decisions 82 and 83 met this twice).
+
+### Step 0: what part 2 left
+
+Each its own commit, a test first where one can fail.
+
+1. **`jit-default` counts a summary once.** `gl_check_jitdefault`
+   counts lines that say the forms are on and asks for 2; each summary
+   prints its native event twice, so one summary of the two passes.
+   Count each summary once and fail when either lacks the forms or a
+   form's answer; `check-tier-test` gets the fixture (one summary on,
+   one off, must fail).
+2. **`shell-report.py` counts no row from an empty piece of a line**
+   (a line that ends in two carriage returns made 7 `hog` rows of 6);
+   `check-tier-test` gets the fixture.
+3. **The paths part 2 reached by no test**, each by holding the state:
+   the post-store check's half of the `at:put:` form (a receiver being
+   relocated, as `aLoweredStoreIntoARelocatingObjectTakesTheConflictsSlowPath`
+   holds it), with `LOWER_BROKEN_FORM_NO_CHECK` failing a named check
+   or by hand with its message; a stepped Process at a special send; a
+   callee replaced while a worker is held inside at a special site.
+4. **`DevelopmentAnswersTests`' tests that take the main thread** under
+   the serialized parent, if the tools phase runs them beside others
+   that take it; with `KAJO_MAIN_HOLD_S` say whether a `session.open`
+   with no reply (decisions 102 and 114) is forced that way, or that it
+   is not.
+
+### Step 1: read
+
+Get the compile thread's code for `UndefinedObject>>run:of:` and
+`Adder>>step:` of the `st-sends` image with the forms alone and with
+the special sends (a dump by hand of what a batch publishes, or the
+lowering's object front fed the same facts and flags; a scratch patch
+is enough and is kept as a diff). Disassemble both. Name the
+instructions that the loop's path runs with the flag and not without,
+and count them against 17.7 an iteration. Write the finding into the
+doc before step 2's code. If it is not the registers, say what it is;
+the candidate below is then judged again.
+
+### Step 2: the block made small
+
+The first candidate: a special site's slow block is one tail call of a
+shared function that reads the receiver from the frame, tests its kind
+and goes on to `k_special` or to the shared send helper, with
+everything the two need in the call's three words. No send's code at
+the site. Where a site has a guessed callee that can be inlined (part
+2's step 2), that site may keep its inline code; say how many sites
+that is on the two test rows.
+
+Measured on the ten-times row by the worker's instructions before the
+rule is run: the special sends on within 0.5 percent of the forms
+alone. If the first candidate does not reach that, what step 1 named
+decides the next; two candidates at most, then the part is recorded as
+it reads.
+
+The tests of part 2 hold: the special send's answers, counts and
+broken variants, the random programs under the special sends. A new
+shared function has the lowering's unit test and a test that reaches
+each of its ways out.
+
+### The default
+
+Decided by `~/kajo-scratch/inlining/v2/part2b/rule.txt`, written before
+the agent starts (its time and hash beside it): part 2's rule with the
+forms alone as the baseline, the ten-times row added, a gain taken in
+the wall clock or the CPU with no cost in the other, and the lowest
+wall clock on the kernel's tests choosing among passing candidates.
+The agent runs it as written and turns on what it says in one commit,
+with the tests that read a default changed in the same commit and
+`jit-default` asking for what is on.
+
+### Bar
+
+- `interpret` identical instruction for instruction; the disassembly
+  diff of the hot path's objects on the final code commit.
+- With the switches at their defaults, no interpreted and no
+  `--jit hot` row of the A/B slower past the start's own spread.
+- `kajo aot`'s objects the start's, byte for byte, unless a shared
+  function is added to every module; then said with the bytes.
+  `scripts/native-sends.txt` and `native-cc`'s ceiling unchanged.
+- The interface and the facts keep their versions unless the shared
+  function needs a new slot or fact; then an older module is refused
+  with a test.
+- The core tier `failed=0`; `lower-test`; before the tier, by hand: the
+  Linux VM pieces, the new tests under the loaded sanitizer and in a
+  release build, `just ios-check` and `just apps` if any `unsafe`
+  expression is new.
+
+### Choices this brief builds as recommended
+
+The owner may reverse each.
+
+1. The special sends are decided again by a rule whose gain clause
+   takes the wall clock (the rule's change 3).
+2. If the rule names inlining too, it is turned on with the special
+   sends, after step 0's tests.
+3. The helper's calls and closures made in the VM wait for the part
+   after this one.
