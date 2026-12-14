@@ -209,11 +209,24 @@ impl Region {
     /// data in use, the high-water marks in bytes (the end of the highest
     /// block ever taken in each half), arenas live, compiles, arenas given
     /// back, compiles refused, compiles that found it full.
-    pub fn stats(&self) -> [u64; 11] {
+    ///
+    /// Inlined sends, part 2, step 0, item 3: then the bytes of each half
+    /// resident now, up to its high-water mark (`mincore`, by page), so a
+    /// launch's footprint can be split by what the code region holds.
+    pub fn stats(&self) -> [u64; 13] {
         let st = lock(&self.st);
+        let resident = |kind: usize| -> u64 {
+            let (base, len) = (st.base[kind], st.high[kind] * BLOCK);
+            if base == 0 || len == 0 { return 0; }
+            let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+            let mut vec = vec![0 as libc::c_char; len.div_ceil(page)];
+            let r = unsafe { libc::mincore(base as *mut libc::c_void, len, vec.as_mut_ptr() as *mut _) };
+            if r != 0 { return u64::MAX; }
+            (vec.iter().filter(|&&b| b & 1 != 0).count() * page) as u64
+        };
         [self.bytes as u64, (st.base[CODE] != 0) as u64, st.in_use[CODE] as u64, st.in_use[DATA] as u64,
          (st.high[CODE] * BLOCK) as u64, (st.high[DATA] * BLOCK) as u64, st.live, st.compiles, st.given_back,
-         st.refused, st.full]
+         st.refused, st.full, resident(CODE), resident(DATA)]
     }
 
     /// Unmap the region when no arena of it is live; false when one is.

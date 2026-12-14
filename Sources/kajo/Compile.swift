@@ -270,3 +270,31 @@ func jitStoppedLine(_ cause: String?) {
                "slots": "every unit slot is used"][cause] ?? cause
     FileHandle.standardError.write("kajo: --jit: \(why); compiling stopped and the program went on\n".data(using: .utf8)!)
 }
+
+/// Inlined sends, part 2, step 0, item 3 (docs/modules/inlined-sends.md):
+/// where a launch's memory is, read at its end when `KAJO_MEMORY_LINE=1`:
+/// the process's footprint now and at its peak and its resident size
+/// (`proc_pid_rusage`), the allocator's bytes in use and allocated over
+/// every zone (`malloc_zone_statistics`), and the process's code region:
+/// each half's high-water mark and the bytes of it resident (`mincore`).
+/// No system tool. One line on the standard error, or nothing.
+func memoryLine(_ prefix: String) {
+    guard ProcessInfo.processInfo.environment["KAJO_MEMORY_LINE"] == "1" else { return }
+    var f = "footprint=- peakFootprint=- resident=-"
+    #if canImport(Darwin)
+    var ri = rusage_info_v4()
+    let rc = withUnsafeMutablePointer(to: &ri) { p in
+        unsafe p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { unsafe proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+    }
+    if rc == 0 {
+        f = "footprint=\(ri.ri_phys_footprint) peakFootprint=\(ri.ri_lifetime_max_phys_footprint) resident=\(ri.ri_resident_size)"
+    }
+    var ms = malloc_statistics_t()
+    unsafe malloc_zone_statistics(nil, &ms)
+    f += " mallocInUse=\(ms.size_in_use) mallocAllocated=\(ms.size_allocated) mallocBlocks=\(ms.blocks_in_use)"
+    #endif
+    let r = RegionStats.process()
+    f += " regionCodeHigh=\(r.codeHigh) regionDataHigh=\(r.dataHigh) regionCodeResident=\(r.codeResident)"
+        + " regionDataResident=\(r.dataResident) regionCodeBlocks=\(r.codeBlocks) regionDataBlocks=\(r.dataBlocks)"
+    FileHandle.standardError.write("\(prefix): memory \(f)\n".data(using: .utf8)!)
+}

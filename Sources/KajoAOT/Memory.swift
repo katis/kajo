@@ -145,16 +145,20 @@ package final class CodeRegion: Sendable {
 package struct RegionStats: Sendable, Equatable {
     package var bytes = 0, mapped = false, codeBlocks = 0, dataBlocks = 0, codeHigh = 0, dataHigh = 0
     package var live = 0, compiles = 0, givenBack = 0, refused = 0, full = 0
+    /// Inlined sends, part 2, step 0, item 3: the bytes of each half
+    /// resident when read (`mincore` up to the high-water mark).
+    package var codeResident = 0, dataResident = 0
 
     /// Of `region` (nil: the process's).
     package static func read(_ region: UnsafeRawPointer?, library: String? = nil) -> RegionStats {
         typealias F = @convention(c) (UnsafeRawPointer?, UnsafeMutablePointer<UInt64>, Int) -> Void
         guard let f = unsafe AOTLowering.memorySymbol("kajo_lower_region_stats", library: library) else { return RegionStats() }
-        var w = [UInt64](repeating: 0, count: 11)
-        w.withUnsafeMutableBufferPointer { unsafe unsafeBitCast(f, to: F.self)(region, $0.baseAddress.unsafelyUnwrapped, 11) }
-        let i = w.map { Int($0) }
+        var w = [UInt64](repeating: 0, count: 13)
+        w.withUnsafeMutableBufferPointer { unsafe unsafeBitCast(f, to: F.self)(region, $0.baseAddress.unsafelyUnwrapped, 13) }
+        let i = w.map { Int(truncatingIfNeeded: $0) }
         return RegionStats(bytes: i[0], mapped: i[1] != 0, codeBlocks: i[2], dataBlocks: i[3], codeHigh: i[4], dataHigh: i[5],
-                           live: i[6], compiles: i[7], givenBack: i[8], refused: i[9], full: i[10])
+                           live: i[6], compiles: i[7], givenBack: i[8], refused: i[9], full: i[10],
+                           codeResident: i[11], dataResident: i[12])
     }
 
     /// The process's own region.

@@ -130,6 +130,7 @@ func runTests(_ args: [String]) -> Never {
         }
     }
     if Headless.isReleaseImage(bytes) == true { FileHandle.standardError.write("kajo test: a release image\n".data(using: .utf8)!) }
+    memoryLine("kajo test")
     let failed = report.failed, errored = report.errored
     if let junit {
         guard FileManager.default.createFile(atPath: junit, contents: report.junitXML.data(using: .utf8)) else {
