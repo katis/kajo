@@ -2299,3 +2299,136 @@ The owner may reverse each.
    sends, after step 0's tests.
 3. The helper's calls and closures made in the VM wait for the part
    after this one.
+
+## Part 2b as built
+
+### What is not met, said first
+
+Written as the part goes; this list is completed at the hand-back.
+
+Built 2026-12-15 by part 2b's build agent, from 8b4d3ba. The prompt is
+`~/kajo-scratch/inlining/v2/part2b/prompt.md`; every raw file named below
+is under `~/kajo-scratch/inlining/v2/part2b/`. Toolchain: swift.org 6.4.2
+first on PATH.
+
+### Step 0
+
+1. **`jit-default` counts a summary once** (08634c1). Each `kajo test`
+   summary prints its native event twice (the event stream's line and
+   `native: `); `gl_check_jitdefault` counted lines, so one summary with
+   the forms on and one with them off passed. It now counts the
+   `native: ` lines, asks for exactly 2, and for the forms on and
+   answering in both. `scripts/check-tier-test.sh` has five cases; on the
+   start's `gates-lib.sh` the three that must fail on the forms pass
+   (`step0/item1/start.txt`), on the head all five read as they should
+   (`step0/item1/head.txt`); part 2's own gate output passes the new check
+   (`step0/item1/part2-jit-default.txt`).
+2. **`shell-report.py` counts no row from an empty piece** (d4a4011). A
+   line ending in two carriage returns split into the line and an empty
+   piece, which was a row; a piece with no field is skipped now. The
+   fixture (two `hog` rows, the first ending `\r\r\n`) reads 3 rows on the
+   start and 2 on the head (`step0/item2/fixture.txt`); part 2's iPhone
+   matrix reads 6 `hog` rows where it read 7. `scripts/check-tier-test.sh`
+   has 274 checks (`step0/check-tier-test-1.txt`).
+3. **The three paths part 2 reached by no test** (09890c4,
+   `Tests/KajoVMTests/Native/SpecialPathsTests.swift`, six tests; each
+   path reached by holding the state, each broken variant a test of the
+   suite whose line shows the head's check failing;
+   `step0/item3-head-1.txt`):
+   - the `at:put:` form into an Array (`(global 8)` of the relocation
+     tests' sparse cycle) held RELOCATING after its copy by the
+     relocation tests' step functions: the form's post-store check sends
+     the store to the VM (`slowAtPut=1`, `formAtPut=0`), whose store
+     waits for the switch (not done 20 ms later) and is redone into the
+     new body (`storesRedone=1`, the slot 9). With
+     `LOWER_BROKEN_FORM_NO_CHECK` the form goes on at once (`formAtPut=1`)
+     and the slot after the switch is not 9: the store was lost in the
+     old body;
+   - a Process that steps itself (primitive 158) from compiled code just
+     before a special `=` that compiled code sends natively: the
+     primitive helper takes `nativeContinue` (`primAfterStop=1`), the
+     frame goes to the interpreter (`toInterpreterStepping=1`), the step
+     stops at the second `=` (`stepStops=1`) and no special send is made
+     natively (`specialSendsMade=0`). With `goOnIgnoresStops` the helper
+     goes on in compiled code and the special send is made there
+     (`specialSendsMade=1`, `primAfterStop=0`; its poll stops the step,
+     so the answer is the same);
+   - a loop whose special `=` runs its guessed callee `Object>>=` inline,
+     held inside the VM's `size` (VT_SPECIAL, the wrapper hook of kind
+     special): the callee is replaced and dies (`nativeDepUnboundDeath=1`),
+     the loop is unbound, and the released worker goes on interpreted (no
+     inlined body and no VT_SPECIAL call of the loop's code after the
+     held one; `leftAfterStop=0`, the verifier silent). With
+     `depDeathKeepsGroup` the loop stays bound, the worker goes on in its
+     code (1000 more VT_SPECIAL calls) and the verifier names the dead
+     dependency. The old inlined body itself does not run there either:
+     its compare against the new callee fails (the send's own lookup is
+     the check).
+4. **`DevelopmentAnswersTests`' main thread** (d754eee). The tools phase
+   (`scripts/test-bundles.sh`) runs `ToolsTests`, `PhoneTransportTests`,
+   `ProjectDirectoryTests`, `DebuggerProtocolTests` and
+   `DevelopmentAnswersTests`; of their files only
+   `DevelopmentAnswersTests.swift` has tests of the main actor (two, in
+   its own serialized suite), and `MainThreadSuites` runs in the compiler
+   shard, another process. So nothing beside them takes the main thread
+   and they are not nested. The two tests that had a `session.open` with
+   no reply (decision 102's
+   `anErrorWithNoClientStopsAndALaterClientFindsIt`, decision 114's
+   `aSavedImageKeepsItsStops`) mark the forcing seam; with
+   `KAJO_MAIN_HOLD_S=70` the main thread held from the session's start,
+   `session.open` answered in 0.007 s in both and both passed
+   (`step0/item4-A-hold70.txt`, `item4-B-hold70.txt`,
+   `item4-finding.txt`). A held main thread does not force that
+   no-reply; its cause is not established.
+
+### Step 1: which instructions
+
+Read 2026-12-15 on 09890c4's code (the start's lowering). The compile
+thread's facts for `st-sends` were dumped by a scratch patch
+(`step1/dump.diff`, never committed) with the forms alone (F) and with
+the special sends (FS); they are the same bytes in both arms. A scratch
+front (`step1/dumper/`) gave them to the lowering's object front with
+each arm's flags, and `otool -tvV` disassembled the objects
+(`step1/F-1.s`, `FS-1.s` for `UndefinedObject>>run:of:`, `F-2.s`,
+`FS-2.s` for the three `step:`). The object front is position
+independent and the memory front is not; the hot paths below have no
+address that differs.
+
+An iteration runs three of the functions: `kn_R0_61` (pc 61 to the send
+of `step:`, a tail call of the callee's activation), the callee's
+activation and body, and `kn_R0_81` (the return's resume point, pc 81 to
+the backward jump, a tail call of `kn_R0_61`). Traced on the path the
+loop takes (`step1/trace.py`, `step1/trace/`):
+
+| function | F | FS | more |
+|---|---:|---:|---:|
+| `kn_R0_61` | 84 | 91 | +7 |
+| `kn_R0_81`, `k` not wrapping (2 in 3) / wrapping (1 in 3) | 44 / 46 | 55 / 56 | +11 / +10 |
+| each callee, activation and body | 26 + 42 | 26 + 42 | 0 |
+| an iteration | 196.67 | 214.33 | **+17.67** |
+
+Against the look's 17.7: the ten-times row with this binary reads 17.8
+(`step1/sends10-start.txt`, two launches an arm).
+
+The instructions FS runs and F does not (`step1/finding.txt`):
+
+- `kn_R0_81`: a frame, `stp x29, x30` / `mov x29, sp` / `str x19` on entry
+  and `ldr x19` / `ldp x29, x30` before the tail call (5); copies of
+  `hdr` into and out of `x19`, a callee-saved register (`mov x19, x3`
+  once and `mov x3, x19` four or three times); one more `b` on the path
+  that does not wrap.
+- `kn_R0_61`: register copies, no frame: `mov x10, x3`, `mov x15, x4`,
+  `mov x0, x10` three times, `mov x0, #0xf`, `mov x4, x15` twice, one
+  `mov x8, x3` fewer.
+
+So the suspect was half right. The cost is the register allocator's: the
+whole special send emitted in every special site's slow block (the forms'
+slow halves and every comparison's and arithmetic's) gives the function's
+parameters `hdr` and `fp` many more uses; their live ranges are split and
+the copies land on the hot path (13 of the 17.67), and in `kn_R0_81` one
+split takes a callee-saved register, whose save and restore with no
+shrink-wrapping is a frame on every entry and exit (5). No instruction of
+the slow blocks runs (no special send is made). The first candidate (the
+slow block as one tail call of a shared function, the shape `k_special`'s
+call has) answers this cause: the hot function then has the uses it has
+with the forms alone.
