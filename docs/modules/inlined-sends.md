@@ -952,3 +952,24 @@ comes first once the part is measured.
    fails on the verifier's new row ("the dependencies' index names method
    8000 for dependency 7024, which its group does not name",
    `item2-broken-index.txt`).
+3. **The weekly run says when it measured no device.** Why the state
+   read as it did, read without driving a device: the weekly run of
+   2026-12-14 kept `devicectl list devices` in its `devices.txt`, where the
+   iPhone and the iPad read "available (paired)" and the script asked for
+   " connected "; devicectl says "connected" only while a CoreDevice
+   tunnel to the device is up, and the tier's matrix three hours later
+   (`device-rows.sh`, which installs and so brings the tunnel up) measured
+   the phone. `scripts/weekly.sh` now takes a physical device listed
+   "connected" or "available (paired)", never a simulator
+   (`weekly_devices`, and `weekly.sh --devices <list>` prints what it would
+   measure); a run that was to measure devices and measured none puts
+   "NO DEVICE MEASURED: ..." in its summary's first lines and fails the
+   step `devices` (its last log line reads `failed=1 (devices)`);
+   `KAJO_WEEKLY_DEVICE_LIST` names a list to read in place of devicectl's
+   (a stand-in). `scripts/check-tier-test.sh` has the checks, with a
+   stand-in list: 268 checks, ok (`step0/item3-check-tier-test-2.txt`; the
+   first run failed its own check, which read the summary's first five
+   lines where a dirty tree's NOTE pushes the line to the seventh). On the
+   start the weekly run itself is the failing run: "devices: none
+   attached" with both devices available (`~/kajo-weekly/2026-12-14/gates.log`,
+   `devices.txt`) and `failed=1 (tsan)`, the devices not counted.

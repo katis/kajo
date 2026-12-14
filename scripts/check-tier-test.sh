@@ -241,6 +241,27 @@ n=$((n + 1)); grep -q "weekly refused: Kajo is running:.* swift-package($fp)" $f
   || { print "FAIL: the weekly started beside a swift-package: $(cat $fake/w/weekly.log 2>/dev/null)"; fail=1 }
 kill -TERM $fp 2>/dev/null; wait $fp 2>/dev/null
 rm -rf $fake
+# Inlined sends, part 1b, step 0, item 3: the weekly run measures a device
+# listed connected or available and paired, never a simulator; a run that
+# was to measure devices and measured none says so in its summary's first
+# lines and fails the step `devices` (a stand-in list, no device driven).
+dl=$(mktemp -d ${TMPDIR:-/tmp}/kajo-devices-XXXXXX)
+print -l 'Name   Hostname   Identifier   State   Model   Reality' \
+  "A iPad   00008027-0012592C0185002E (UDID)   available (paired)   iPad Pro (iPad8,5)   physical" \
+  "B iPhone   00008110-001855C63642801E (UDID)   connected   iPhone 13 Pro (iPhone14,2)   physical" \
+  "C iPhone   00008110-0000000000000001 (UDID)   unavailable   iPhone 12 (iPhone13,2)   physical" \
+  "iPhone 17   70AC7878-F72D-4731-877A-D6D0EFAFD0F7 (UDID)   shutdown   iPhone 17 (iPhone18,3)   simulated" > $dl/list.txt
+n=$((n + 1)); [[ "$($root/scripts/weekly.sh --devices $dl/list.txt | tr '\n' ';')" == "ipad 00008027-0012592C0185002E;iphone 00008110-001855C63642801E;" ]] \
+  || { print "FAIL: the weekly run's devices from a list: $($root/scripts/weekly.sh --devices $dl/list.txt | tr '\n' ';')"; fail=1 }
+print -l 'Name   Hostname   Identifier   State   Model   Reality' \
+  "iPhone 17   70AC7878-F72D-4731-877A-D6D0EFAFD0F7 (UDID)   shutdown   iPhone 17 (iPhone18,3)   simulated" > $dl/none.txt
+KAJO_WEEKLY_ROOT=$dl/w KAJO_WEEKLY_QUICK=1 KAJO_WEEKLY_DEVICES=1 KAJO_WEEKLY_ONLY=devices KAJO_WEEKLY_DEVICE_LIST=$dl/none.txt \
+  gtimeout 120 $root/scripts/weekly.sh > /dev/null 2>&1
+n=$((n + 1)); [[ "$(tail -1 $dl/w/weekly.log 2>/dev/null)" == *"weekly done "*" failed=1 (devices)" ]] \
+  || { print "FAIL: a weekly run that measured no device ended: $(tail -1 $dl/w/weekly.log 2>/dev/null)"; fail=1 }
+n=$((n + 1)); head -10 $dl/w/*-quick/summary.md 2>/dev/null | grep -q '^NO DEVICE MEASURED: ' \
+  || { print "FAIL: the summary's first lines do not say no device was measured"; fail=1 }
+rm -rf $dl
 # The headless VM on Linux (docs/modules/linux.md, part 6): each tier's
 # pieces of the linux gate, by part 1's size rule, and the gate's answer
 # when Docker is not reachable (a stand-in `docker` first on PATH that

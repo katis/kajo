@@ -61,6 +61,25 @@ root=${0:A:h:h}
 gates=(check-tier-test clean-build swift-test swift-test-load tsan tsan-load ios-check arc-check seeded golden native-golden native-kernel-test native-cc
        native-late native-memory native-jit lower-test test-release model-check soak fuzz apps kernel-test jit-default linux new-check ab broken-variants)
 if [[ ${1:-} == --gates ]]; then print -r -- "$gates matrix-mac devices"; exit 0; fi
+# The devices of a `devicectl list devices` text, one "label udid" line each:
+# a physical device listed as connected or as available and paired (the
+# weekly run of 2026-12-14 read both phones as "available (paired)", a
+# device with no CoreDevice tunnel up at that moment, and measured none;
+# inlined sends, part 1b, step 0, item 3). `--devices <file>` prints them
+# for a list given (scripts/check-tier-test.sh).
+weekly_devices() {
+  local line udid label
+  while read -r line; do
+    udid=$(print -r -- "$line" | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}')
+    [[ -n $udid && $line != *simulated* ]] || continue
+    [[ $line == *" connected "* || $line == *"available (paired)"* ]] || continue
+    label=device-$udid
+    [[ $line == *iPhone* ]] && label=iphone
+    [[ $line == *iPad* ]] && label=ipad
+    print -r -- "$label $udid"
+  done < $1
+}
+if [[ ${1:-} == --devices ]]; then weekly_devices $2; exit 0; fi
 WROOT=${KAJO_WEEKLY_ROOT:-$HOME/kajo-weekly}
 QUICK=${KAJO_WEEKLY_QUICK:-0}
 ONLY=${KAJO_WEEKLY_ONLY:-}
@@ -117,22 +136,32 @@ for g in $gates; do
 done
 wants matrix-mac && gl_gate matrix-mac
 
-# Every attached device (`devicectl list devices`, state connected).
+# Every attached device (`devicectl list devices`: connected, or available
+# and paired; KAJO_WEEKLY_DEVICE_LIST names a list to read in its place, a
+# stand-in for the tests). A run that was to measure devices and measured
+# none fails the step `devices` and says so in the summary's first lines.
 devices=()
+nodevice=
 device_wanted() { [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *" matrix-$1 "* ]] }
 if (( DEVICES )) && [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *" matrix-"* ]]; then
-  gtimeout 60 xcrun devicectl list devices > $out/devices.txt 2>&1
-  while read -r line; do
-    udid=$(print -r -- "$line" | grep -oE '[0-9A-F]{8}-[0-9A-F]{16}')
-    [[ -n $udid && $line == *" connected "* ]] || continue
-    label=device-$udid
-    [[ $line == *iPhone* ]] && label=iphone
-    [[ $line == *iPad* ]] && label=ipad
-    GL_UDID[$label]=$udid
-    devices+=($label)
-  done < $out/devices.txt
+  if [[ -n ${KAJO_WEEKLY_DEVICE_LIST:-} ]]; then
+    cp $KAJO_WEEKLY_DEVICE_LIST $out/devices.txt
+  else
+    gtimeout 60 xcrun devicectl list devices > $out/devices.txt 2>&1
+  fi
+  for line in "${(@f)$(weekly_devices $out/devices.txt)}"; do
+    [[ -n $line ]] || continue
+    GL_UDID[${line%% *}]=${line#* }
+    devices+=(${line%% *})
+  done
   gl_log "devices: ${devices:-none attached}"
-  for d in $devices; do device_wanted $d && gl_gate matrix-$d; done
+  measured=0
+  for d in $devices; do device_wanted $d && { gl_gate matrix-$d; measured=$((measured + 1)) }; done
+  if (( measured == 0 )); then
+    nodevice="NO DEVICE MEASURED: the run was to measure devices and none was listed connected or available and paired ($out/devices.txt)."
+    gl_log "devices: FAILED $nodevice"
+    GL_FAILED+=(devices)
+  fi
 fi
 
 # summary.md: one line per gate from gates.log, then each matrix's bar.
@@ -141,6 +170,7 @@ fi
   print
   print "Commit $GL_COMMIT on $branch, $GL_SWIFT; started $(date -r $t0 '+%F %T'), $(sysctl -n hw.model)."
   [[ -n $note ]] && print "\nNOTE:$note"
+  [[ -n $nodevice ]] && print "\n$nodevice"
   print "\n## Gates\n"
   print "| gate | result | time | note |"
   print "|---|---|--:|---|"
