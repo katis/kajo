@@ -66,6 +66,10 @@ enum NativeTest {
     /// Inlined sends, part 1b: the random programs' runtimes under the hot
     /// compile thread inline (their suites have tallies of their own).
     @TaskLocal static var jitInline = false
+    /// Inlined sends, part 2: the special sends' forms and the special
+    /// sends native code makes, on with inlining (the random programs'
+    /// special suite), and the generator's special steps with them.
+    @TaskLocal static var jitSpecial = false
 
     /// Part 2c: unit 0 for the compile thread (a batch of no method: the
     /// trampoline and the shared functions) for an image's nil, true and

@@ -44,6 +44,14 @@ let randomStorePercent = Int(ProcessInfo.processInfo.environment["KAJO_RANDOM_ST
 /// (`KAJO_RANDOM_FLOATS`; 0 gives every seed its program without them).
 let randomFloatPercent = Int(ProcessInfo.processInfo.environment["KAJO_RANDOM_FLOATS"] ?? "") ?? 10
 
+/// Inlined sends, part 2: the special steps' chance per step in percent
+/// (`KAJO_RANDOM_SPECIALS`), in the special suite's programs only
+/// (`NativeTest.jitSpecial`): `size` and `at:put:` on the task's Array (the
+/// forms), `=` and `value` on it (special sends native code makes, to
+/// `Object>>=` and `Object>>value`, which those programs define). Every
+/// other suite's programs are the ones they had.
+let randomSpecialPercent = Int(ProcessInfo.processInfo.environment["KAJO_RANDOM_SPECIALS"] ?? "") ?? 15
+
 /// Generate the program for `seed`. Every task Array has 8 slots.
 func randomProgram(_ seed: UInt64) -> RandomProgram {
     var rng = SeededRandom(seed)
@@ -56,6 +64,10 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
     // lowering's SmallFloat path beside a SmallFloat literal), from a
     // stream of their own too. The model computes the same IEEE operations.
     var floats = SeededRandom(seed ^ 0x464C_4F41_5453)
+    // Inlined sends, part 2: the special steps, from a stream of their own,
+    // in the special suite's programs only.
+    var specials = SeededRandom(seed ^ 0x5350_4543_4941_4C53)
+    let specialsOn = NativeTest.jitSpecial && randomSpecialPercent > 0
     let k = 2 + rng.below(5)
     var objects: [[ModelValue]] = []
     var published: [Int?] = Array(repeating: nil, count: k)
@@ -135,6 +147,25 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
                     if Double(v) * f < g { acc &+= 1 }
                     out += ["push_int \(v)", "push_lit \(f)", "mul", "push_lit \(g)", "lt", "jump_if_false \(skip)",
                             "push_temp 1", "push_int 1", "add", "store_temp 1", "\(skip):"]
+                }
+            }
+            if specialsOn && specials.chance(randomSpecialPercent), let c = current {
+                switch specials.below(4) {
+                case 0:  // acc += the Array's size (8), a special `size`
+                    acc &+= 8
+                    out += ["push_temp 1", "push_temp 2", "size", "add", "store_temp 1"]
+                case 1:  // a special `at:put:` of an integer
+                    let j = specials.below(8), v = Int64(specials.below(201) - 100)
+                    objects[c][j] = .int(v)
+                    out += ["push_temp 2", "push_int \(j + 1)", "push_int \(v)", "at_put", "pop"]
+                case 2:  // acc += 1 when the Array = itself (Object>>=, sent)
+                    let skip = label()
+                    acc &+= 1
+                    out += ["push_temp 2", "push_temp 2", "eq", "jump_if_false \(skip)", "push_temp 1", "push_int 1", "add",
+                            "store_temp 1", "\(skip):"]
+                default:  // acc += (the Array value) size (Object>>value, sent)
+                    acc &+= 8
+                    out += ["push_temp 1", "push_temp 2", "value", "size", "add", "store_temp 1"]
                 }
             }
             if waitsLeft > 0 && rng.chance(25) {
@@ -311,6 +342,10 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
     }
     root += ["push_temp 0", "return_top"]
     src += "method UndefinedObject root temps=1\n" + root.map { "  \($0)" }.joined(separator: "\n") + "\nend\n"
+    if specialsOn {
+        src += "method Object = temps=0\n  push_self\n  push_temp 0\n  identical\n  return_top\nend\n"
+        src += "method Object value temps=0\n  push_self\n  return_top\nend\n"
+    }
     return RandomProgram(seed: seed, source: src, expected: expected, tasks: k)
 }
 
@@ -527,7 +562,9 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                // method while the program runs.
                                if native && NativeTest.jit, let jit = try? NativeTest.jitConfig(mode: NativeTest.jitMode, ticks: NativeTest.hot ? 1 : 64,
                                                                                                  calls: NativeTest.hot ? 2 : 256,
-                                                                                                 inline: NativeTest.jitInline) {
+                                                                                                 inline: NativeTest.jitInline,
+                                                                                                 specialForms: NativeTest.jitSpecial,
+                                                                                                 specialSends: NativeTest.jitSpecial) {
                                    c.nativeJit = jit
                                }
                                switch self {
@@ -709,7 +746,7 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.hot ? (NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
+    let tally = native ? (NativeTest.hot ? (NativeTest.jitSpecial ? randomScavengesSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
                                             : NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
                           : NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
                           : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomScavengesDeps : randomScavengesReplacing)
@@ -816,12 +853,17 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && ((r?.requests ?? 0) > 0) != NativeTest.hot, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            (NativeTest.hot ? (NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
+            (NativeTest.hot ? (NativeTest.jitSpecial ? randomSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
                                : NativeTest.replacing ? randomHotReplacing : randomHot)
                 : NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
                                                                              whileRunning: v[.nativePublishedWhileRunning],
                                                                              cross: v[.nativeJitBatches])
-            if NativeTest.hot && NativeTest.jitInline {
+            if NativeTest.hot && NativeTest.jitSpecial {
+                randomSpecialCounts.add(config, rt.vm.nativeJitWorkerCounters)
+                randomSpecialWords.add(config, rt.vm.nativeInlined, sites: UInt64(rt.vm.nativeJitOwn?.inlineSites ?? 0),
+                                       unbound: v[.nativeDepUnboundDeath] &+ v[.nativeDepUnboundForward])
+                randomSpecialForms.add(config, rt.vm.nativeSpecialWords)
+            } else if NativeTest.hot && NativeTest.jitInline {
                 (NativeTest.replacing ? randomInlineReplacingCounts : randomInlineCounts).add(config, rt.vm.nativeJitWorkerCounters)
                 (NativeTest.replacing ? randomInlineReplacingWords : randomInlineWords).add(config, rt.vm.nativeInlined,
                                                                                           sites: UInt64(rt.vm.nativeJitOwn?.inlineSites ?? 0),
@@ -844,7 +886,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.hot ? (NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
+        (NativeTest.hot ? (NativeTest.jitSpecial ? randomSpecialNative : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
                            : NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
             : NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
             : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomDepsNative : randomReplacingNative) : randomLateNative)
@@ -1044,7 +1086,7 @@ final class HelperTally: @unchecked Sendable {
     static func key(_ k: RandomConfig) -> String {
         // Inlined sends, part 1b: the inlining suites have keys of their
         // own (they shared the hot suites' and one took the other's tally).
-        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()
@@ -1070,7 +1112,8 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
 }
 
 func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scavenges: ScavengeTally,
-                          label: String, seeds: Int? = nil, hotEntries: HotTally? = nil, inline: InlineTally? = nil) throws {
+                          label: String, seeds: Int? = nil, hotEntries: HotTally? = nil, inline: InlineTally? = nil,
+                          special: SpecialTally? = nil) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
     // Each seed's image is lowered and linked: the soak's thousand
@@ -1105,14 +1148,23 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     let inlineEdge = inline != nil && config != .preemptEveryPoll && config != .stopEveryPoll
         && !(config == .collectEveryAllocation && !NativeTest.replacing)
     let unbindOnly = NativeTest.replacing && config == .collectEveryAllocation
-    let bound = edge ? randomSeedBound(config, count: n) : (hotEdge || inlineEdge) ? hotEntrySeedBound(count: n) : n
+    // Inlined sends, part 2: the special suite takes seeds past its count
+    // while no form answered or no special send was made natively, at most
+    // `hotEntrySeedBound`; not where every send's poll is due nor where
+    // every allocation collects (the suite's own comment says why).
+    let specialEdge = special != nil && config != .preemptEveryPoll && config != .stopEveryPoll && config != .collectEveryAllocation
+    func specialShort() -> Bool {
+        guard let f = special?.peek(config) else { return false }
+        return f.size &+ f.atPut == 0 || f.sends == 0
+    }
+    let bound = edge ? randomSeedBound(config, count: n) : (hotEdge || inlineEdge || specialEdge) ? hotEntrySeedBound(count: n) : n
     func inlineShort() -> Bool {
         guard let w = inline?.peek(config) else { return false }
         if unbindOnly { return w.unbound == 0 }
         return w.ran == 0 || (NativeTest.replacing && w.unbound == 0)
     }
     var ran = 0
-    while ran < n || (ran < bound && (inlineEdge ? inlineShort() || (hotEdge && hotEntries!.peek(config).entered == 0)
+    while ran < n || (ran < bound && (specialEdge ? specialShort() : inlineEdge ? inlineShort() || (hotEdge && hotEntries!.peek(config).entered == 0)
                                       : hotEdge ? hotEntries!.peek(config).entered == 0 : scavenges.peek(config) == 0)) {
         let p = randomProgram(randomSeedBase &+ UInt64(ran))
         ran += 1
@@ -1134,7 +1186,11 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
         }
         #expect(taken > 0)
     }
-    if inlineEdge {
+    if specialEdge {
+        let f = special!.peek(config)
+        print("random-special edge config=\(config) \(label) seeds=\(ran) count=\(n) bound=\(bound) forms=\(f.size &+ f.atPut) sends=\(f.sends)")
+        printMargin("random.specialEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
+    } else if inlineEdge {
         let w = inline!.peek(config)
         print("random-inline edge config=\(config) \(label) seeds=\(ran) count=\(n) bound=\(bound) inlined=\(w.ran) unbound=\(w.unbound)")
         printMargin("random.inlineEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
@@ -1491,6 +1547,69 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitInlining(_ config: RandomCon
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods(_ config: RandomConfig) throws {
     try inlineRandom(config, replacing: true)
+}
+
+/// Inlined sends, part 2: the random programs under the hot JIT with the
+/// special sends' forms, the special sends native code makes and inlining
+/// on, their programs with the special steps, in the configurations part
+/// 1b's suites run; tallies of their own. Driven past their ten seeds (to
+/// `KAJO_HOT_ENTRY_SEED_BOUND`, 300) until a form answered and a special
+/// send was made natively, but where every send's poll is due (the poll
+/// takes a special send before its probe, and the VM's fast path) and where
+/// every allocation collects (every stop flushes the caches the probe
+/// reads): there only the answers are asserted.
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomSpecial.take(config)
+    _ = randomSpecialCounts.take(config)
+    _ = randomSpecialWords.take(config)
+    _ = randomSpecialForms.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$jitMode.withValue("hot") {
+            try NativeTest.$jitInline.withValue(true) {
+                try NativeTest.$jitSpecial.withValue(true) {
+                    try nativeRandomPrograms(config, counters: randomSpecialNative, scavenges: randomScavengesSpecial, label: "special",
+                                             seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10,
+                                             hotEntries: randomSpecialCounts, special: randomSpecialForms)
+                }
+            }
+        }
+    }
+    let t = randomSpecial.take(config)
+    let h = randomSpecialCounts.take(config)
+    let w = randomSpecialWords.take(config)
+    let f = randomSpecialForms.take(config)
+    print("random programs \(config) special: published=\(t.published) ticks=\(h.ticks) entered=\(h.entered) sites=\(w.sites) inlined=\(w.ran) formSize=\(f.size) formDivMod=\(f.divMod) formAtPut=\(f.atPut) specialSendsMade=\(f.sends)")
+    let due = config == .preemptEveryPoll || config == .stopEveryPoll
+    let flushed = config == .collectEveryAllocation
+    #expect(t.published > 0, "special: nothing published")
+    #expect(due || flushed || (f.size + f.atPut > 0 && f.sends > 0), "special: no form answered or no special send made natively: \(f)")
+}
+
+let randomSpecial = LateTally()
+let randomSpecialNative = NativeTally()
+let randomScavengesSpecial = ScavengeTally()
+let randomSpecialCounts = HotTally()
+let randomSpecialWords = InlineTally()
+let randomSpecialForms = SpecialTally()
+
+/// Inlined sends, part 2: the special suite's forms' answers and special
+/// sends made natively, by configuration (the workers' `Worker.special`
+/// words, added after each seed's run).
+final class SpecialTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var by: [RandomConfig: NativeSpecialWords] = [:]
+    func add(_ k: RandomConfig, _ w: NativeSpecialWords) {
+        lock.withLock {
+            var x = by[k, default: NativeSpecialWords()]
+            x.size &+= w.size; x.divMod &+= w.divMod; x.atPut &+= w.atPut; x.sends &+= w.sends
+            by[k] = x
+        }
+    }
+    func take(_ k: RandomConfig) -> NativeSpecialWords { lock.withLock { by.removeValue(forKey: k) ?? NativeSpecialWords() } }
+    func peek(_ k: RandomConfig) -> NativeSpecialWords { lock.withLock { by[k] ?? NativeSpecialWords() } }
 }
 
 private func inlineRandom(_ config: RandomConfig, replacing: Bool) throws {
