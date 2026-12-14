@@ -174,6 +174,11 @@ struct NativeBoundList {
     /// Dependencies a stop found dead or forwarded, for the verifier at the
     /// end of that stop: no bound group may still name one.
     var depsGone: [UInt64] = []
+    /// Inlined sends, part 1b, step 0, item 2: the index from a dependency
+    /// to the bound methods whose groups name it, written and cut with
+    /// `deps` (`recordDeps`, `remove(at:)`): a forward and a death pass read
+    /// it in place of a scan of every group's dependencies.
+    var depIndex: [UInt64: [UInt64]] = [:]
     /// Inlined sends, part 1b, step 0, item 1 (the model's
     /// `republishAfterCodeEpoch`): a method whose group was unbound for a
     /// dependency or by the seam, by its oop, and the code epoch E of that
@@ -183,9 +188,31 @@ struct NativeBoundList {
     /// is cut in that stop.
     var rebindAfter: [UInt64: UInt64] = [:]
 
-    /// The bound methods whose groups name `d`.
+    /// The bound methods whose groups name `d` (the index).
     func dependents(of d: UInt64) -> [UInt64] {
+        depIndex[d] ?? []
+    }
+
+    /// The bound methods whose groups name `d`, by a scan of every group's
+    /// dependencies (part 1a's form; the index's measurement compares it).
+    func dependentsByScan(of d: UInt64) -> [UInt64] {
         deps.compactMap { $0.value.oops.contains(d) ? $0.key : nil }
+    }
+
+    /// Record method `m`'s group's dependencies and index them.
+    mutating func recordDeps(_ m: UInt64, _ d: NativeDeps) {
+        if deps[m] != nil { cutDeps(m) }
+        deps[m] = d
+        for o in d.oops where !(depIndex[o]?.contains(m) ?? false) { depIndex[o, default: []].append(m) }
+    }
+
+    /// Cut method `m`'s dependencies and their index entries.
+    mutating func cutDeps(_ m: UInt64) {
+        guard let d = deps.removeValue(forKey: m) else { return }
+        for o in d.oops {
+            depIndex[o]?.removeAll { $0 == m }
+            if depIndex[o]?.isEmpty ?? false { depIndex[o] = nil }
+        }
     }
 
     mutating func append(_ b: NativeBound) {
@@ -203,7 +230,7 @@ struct NativeBoundList {
         }
         entries.removeLast()
         index[gone] = nil
-        deps[gone] = nil
+        cutDeps(gone)
     }
 }
 

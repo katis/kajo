@@ -77,7 +77,7 @@ func publicationDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
 /// the bound list's side table. Inside the publisher's participation.
 func recordNativeDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64, _ check: NativeDepCheck) {
     guard case .ok(let d) = check else { return }
-    unsafe b.pointee.bound.pointee.deps[m] = d
+    unsafe b.pointee.bound.pointee.recordDeps(m, d)
     unsafe vm.count(.nativeDepGroups)
 }
 
@@ -91,6 +91,10 @@ func nativeDepDeaths(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     let list = unsafe b.pointee.bound
     guard unsafe !list.pointee.deps.isEmpty else { return 0 }
     let keep = unsafe vm.pointee.config.nativeDepSwitches.depDeathKeepsGroup
+    // Part 1b, step 0, item 2: the groups' dependencies walked group by
+    // group (2.7 µs for 3560 groups of four in a release build, where the
+    // index's 14 240 keys took 11 µs: step0/item2-measure-release.txt); a
+    // forward reads the index.
     var hit: [UInt64] = []
     for (m, d) in unsafe list.pointee.deps {
         let gone = d.oops.filter(dead)
@@ -139,6 +143,18 @@ func verifyNativeDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
     for (m, e) in unsafe list.pointee.rebindAfter where unsafe list.pointee.index[m] != nil {
         problems.append("method \(m) was published again before the code epoch passed the stop that unbound it (E \(e))")
     }
+    // Part 1b, step 0, item 2: the index agrees with the side table.
+    var pairs = 0
+    for (o, ms) in unsafe list.pointee.depIndex {
+        for m in ms {
+            pairs += 1
+            if unsafe !(list.pointee.deps[m]?.oops.contains(o) ?? false) {
+                problems.append("the dependencies' index names method \(m) for dependency \(o), which its group does not name")
+            }
+        }
+    }
+    let recorded = unsafe list.pointee.deps.values.reduce(0) { $0 + Set($1.oops).count }
+    if pairs != recorded { problems.append("the dependencies' index holds \(pairs) pairs, the groups name \(recorded)") }
     for (m, d) in unsafe list.pointee.deps {
         if unsafe list.pointee.index[m] == nil { problems.append("method \(m) has dependencies recorded and is not bound"); continue }
         for (k, o) in d.oops.enumerated() {
@@ -256,6 +272,48 @@ extension VM {
     func declareNativeDependencies(_ m: Oop, _ deps: [Oop]) {
         guard let b = unsafe state.pointee.native else { return }
         unsafe declareNativeDeps(b, method: m.raw, deps: deps.map(\.raw))
+    }
+
+    /// Part 1b, step 0, item 2 (by hand, `DepIndexMeasureTests`): the
+    /// dependencies' walks timed in one host stop over a side table of
+    /// `groups` made-up bound methods of `each` distinct made-up
+    /// dependencies, cut again before the stop ends: the death pass's walk
+    /// (`nativeDepDeaths`, nothing dead), `rounds` times; and `forwards`
+    /// lookups of a forwarded dependency's dependents, by the index and by
+    /// part 1a's scan. Nanoseconds.
+    func measureDepWalks(groups: Int, each: Int, forwards: Int, rounds: Int) -> (death: [UInt64], deathScan: [UInt64], index: UInt64, scan: UInt64) {
+        var out: (death: [UInt64], deathScan: [UInt64], index: UInt64, scan: UInt64) = ([], [], 0, 0)
+        withWorldStopped {
+            guard let b = unsafe state.pointee.native else { return }
+            let list = unsafe b.pointee.bound
+            let mBase: UInt64 = 0xF000_0000_0000, dBase: UInt64 = 0xE000_0000_0000
+            for i in 0..<groups {
+                let oops = (0..<each).map { dBase + UInt64(i * each + $0) * 16 }
+                unsafe list.pointee.recordDeps(mBase + UInt64(i) * 16, NativeDeps(oops: oops, hashes: oops.map { _ in (0, 0) }))
+            }
+            for _ in 0..<rounds {
+                // The death pass's walk (group by group) and the same walk
+                // over the index's keys, the form that was tried first.
+                let t0 = nanoseconds()
+                unsafe nativeDepDeaths(state, b) { _ in false }
+                out.death.append(nanoseconds() &- t0)
+                let t1 = nanoseconds()
+                var hit = 0
+                for (o, ms) in unsafe list.pointee.depIndex where o == 0 { hit += ms.count }
+                out.deathScan.append(nanoseconds() &- t1)
+                precondition(hit == 0)
+            }
+            var n = 0
+            var t0 = nanoseconds()
+            for k in 0..<forwards { n &+= unsafe list.pointee.dependents(of: dBase + UInt64(k * each) * 16).count }
+            out.index = nanoseconds() &- t0
+            t0 = nanoseconds()
+            for k in 0..<forwards { n &+= unsafe list.pointee.dependentsByScan(of: dBase + UInt64(k * each) * 16).count }
+            out.scan = nanoseconds() &- t0
+            precondition(n == 2 * min(forwards, groups))
+            for i in 0..<groups { unsafe list.pointee.cutDeps(mBase + UInt64(i) * 16) }
+        }
+        return out
     }
 
     /// The bound methods whose groups name `d` as a dependency, read in a

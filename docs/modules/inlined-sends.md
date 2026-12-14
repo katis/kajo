@@ -932,3 +932,23 @@ comes first once the part is measured.
    it"). The seeded variant of the same name: 20 hits of 200, first at
    seed 1, no unbroken seed failing
    (`runs/seeded-search-republishBeforeCodeEpoch.txt`).
+2. **A dependency's dependents by index.** `NativeBoundList.depIndex`
+   (a dependency to the bound methods whose groups name it), written and
+   cut with `deps` (`recordDeps`, `cutDeps`, `remove(at:)`); `dependents(of:)`
+   reads it, so a forward (`nativeDepForward`) no longer scans every
+   group. The death pass keeps walking group by group: it was tried over
+   the index's keys first and was slower. The verifier has a row: the
+   index agrees with the groups' dependencies. Measured by hand in a
+   release build (`DepIndexMeasureTests`, `KAJO_DEP_INDEX_MEASURE=1`, in
+   one host stop over a made-up side table of 3560 bound methods with four
+   distinct dependencies each; `step0/item2-measure-release-2.txt`, five
+   rounds): the death pass's walk 3.0 to 6.6 µs (decision 89's walk of the
+   bound list itself was 9.3 µs for 3560), the same walk over the index's
+   14 240 keys 15.9 to 34.4 µs (the form not kept,
+   `item2-measure-release.txt` first had it at 11 µs against 2.7);
+   the dependents of 1000 forwarded dependencies 10.8 to 35.5 µs by the
+   index against 9.4 to 16.7 ms by part 1a's scan. Broken by hand (the
+   index not cut, `step0/item2-broken-index.diff`): `DependencyTests`
+   fails on the verifier's new row ("the dependencies' index names method
+   8000 for dependency 7024, which its group does not name",
+   `item2-broken-index.txt`).
