@@ -125,7 +125,8 @@ package struct JitRefusal: Error, Sendable, Equatable {
         unsafe NativeJitConfig(mode: name, chosen: chosen, flags: AOTLowering.flags(mode.options) & ~UInt64(1),
                                batch: batch, lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
                                ticks: ticks, calls: calls, entry: entry, gatherUs: gather, inline: inline,
-                               specialForms: specialForms, specialSends: specialSends)
+                               specialForms: specialForms, specialSends: specialSends,
+                               tally: ProcessInfo.processInfo.environment["KAJO_JIT_TALLY"] == "1")
     }
 
     /// The second half, on the host's loaded image: true when the options

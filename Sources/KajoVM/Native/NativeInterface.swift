@@ -304,7 +304,7 @@ func nativePrimitiveSend(_ s: StatePointer, _ code: UnsafePointer<UInt8>, _ sp: 
         && UInt64(r.pc - r.code) == pc {
         if unsafe w.pointee.goOn.stops == w.pointee.goOn.checked {
             if viaSendSlow { unsafe w.pointee.goOn.sendSlowGoOn &+= 1 } else { unsafe w.pointee.goOn.primGoOn &+= 1 }
-            unsafe nativeSlowCount(s, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, nativeCont)
+            if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, nativeCont) }
             return unsafe nativeCont
         }
         unsafe w.pointee.goOn.primAfterStop &+= 1
@@ -312,7 +312,7 @@ func nativePrimitiveSend(_ s: StatePointer, _ code: UnsafePointer<UInt8>, _ sp: 
         unsafe w.pointee.goOn.primOther &+= 1
     }
     let a = unsafe nativeContinue(s, r, h0, pc)
-    unsafe nativeSlowCount(s, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, a)
+    if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, a) }
     return unsafe a
 }
 
@@ -356,12 +356,16 @@ func nativeSpecial(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: N
     }
     // Inlined sends, part 2, step 0: the tally's key (the receiver read
     // before the send pops it).
-    let key = NativeSlowTally.special &+ (Int(truncatingIfNeeded: special &>> 8) % NativeSlowTally.specials) &* 6
-        &+ (unsafe (sp - Int(special & 0xFF)).pointee & Oop.objectTagMask != 0 ? 3 : 0)
+    let tally = unsafe nativeSlowTally(s)
+    var key = 0
+    if unsafe tally != nil {
+        key = NativeSlowTally.special &+ (Int(truncatingIfNeeded: special &>> 8) % NativeSlowTally.specials) &* 6
+            &+ (unsafe (sp - Int(special & 0xFF)).pointee & Oop.objectTagMask != 0 ? 3 : 0)
+    }
     let r = unsafe specialSend(s, nCode(s, hdr) + Int(pc), sp, fp, hdr, Int(special))
     if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .special, block) }
     let a = unsafe nativeContinue(s, r, h0, pc)
-    unsafe nativeSlowCount(s, key, a)
+    if let t = unsafe tally { unsafe nativeSlowCount(t, key, a) }
     return unsafe a
 }
 
@@ -372,7 +376,8 @@ func nativeExec(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, 
     let h0 = unsafe hdr - s.pointee.stackBase
     let p = unsafe nCode(s, hdr) + Int(pc)
     // Inlined sends, part 2, step 0: the tally's key, the first byte.
-    let key = unsafe NativeSlowTally.exec &+ Int(p.pointee) &* 3
+    let tally = unsafe nativeSlowTally(s)
+    let key = unsafe tally == nil ? 0 : NativeSlowTally.exec &+ Int(p.pointee) &* 3
     let r: Regs
     var length = 1
     switch unsafe Opcode.decode(p.pointee)?.base {
@@ -400,7 +405,7 @@ func nativeExec(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, 
             r = unsafe storeRefused(s, p + 2, sp, fp, hdr, rcv, n, 2, .storeIvar)
         } else {
             unsafe storeWithBarrier(s, om, Oop(raw: rcv), n, Oop(raw: sp.pointee), .storeIvar)
-            unsafe nativeSlowCount(s, key, nativeCont)
+            if let t = unsafe tally { unsafe nativeSlowCount(t, key, nativeCont) }
             return unsafe nativeCont
         }
     case .pushTempVectorSlot?, .storeTempVectorSlot?:
@@ -417,7 +422,7 @@ func nativeExec(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, 
         r = unsafe failAt(s, p + 1, sp, fp, hdr, 1, .invalidBytecode, 0, fp.pointee)
     }
     let a = unsafe nativeContinue(s, r, h0, pc &+ UInt64(length))
-    unsafe nativeSlowCount(s, key, a)
+    if let t = unsafe tally { unsafe nativeSlowCount(t, key, a) }
     return unsafe a
 }
 

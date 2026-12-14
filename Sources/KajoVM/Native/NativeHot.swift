@@ -182,11 +182,21 @@ func nativeSlowOutcome(_ a: NativeAnswer) -> Int {
     return unsafe p == nativeCont ? 0 : 1
 }
 
+/// The worker's tally, or nil: none without `--jit`, and none unless it
+/// was asked for (`NativeJitConfig.tally`, `KAJO_JIT_TALLY=1`). The rule's
+/// first block found the tally on every call cost about 3 ns a call into
+/// the VM (`st-closures` 1.116 of the start with every switch off), so a
+/// wrapper pays one test of this when it is off.
+@inline(__always)
+func nativeSlowTally(_ s: StatePointer) -> UnsafeMutablePointer<UInt64>? {
+    guard let j = unsafe workerOf(s).pointee.jit else { return nil }
+    return unsafe j.pointee.slow
+}
+
 /// Count one call into the VM at key `at` (a `NativeSlowTally` offset)
-/// with its answer, when the worker has a tally (`--jit`). Out of line.
-@inline(never)
-func nativeSlowCount(_ s: StatePointer, _ at: Int, _ a: NativeAnswer) {
-    guard let j = unsafe workerOf(s).pointee.jit, let t = unsafe j.pointee.slow else { return }
+/// with its answer, in the tally `t`.
+@inline(__always)
+func nativeSlowCount(_ t: UnsafeMutablePointer<UInt64>, _ at: Int, _ a: NativeAnswer) {
     unsafe t[at &+ nativeSlowOutcome(a)] &+= 1
 }
 
@@ -216,6 +226,9 @@ func nativeSpecialReport(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, S
 /// calls, the largest first; `-` for none.
 func nativeSlowReport(_ vm: VMPointer) -> [(String, String)] {
     var sum = [UInt64](repeating: 0, count: NativeSlowTally.words)
+    var any = false
+    for i in unsafe 0..<vm.pointee.workerCount where unsafe vm.pointee.workers[i].pointee.jit?.pointee.slow != nil { any = true }
+    if !any { return [("jitSlowSpecial", "-"), ("jitSlowExec", "-"), ("jitSlowPrim", "-")] }
     for i in unsafe 0..<vm.pointee.workerCount {
         guard let j = unsafe vm.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
         for k in 0..<NativeSlowTally.words { sum[k] &+= unsafe t[k] }
@@ -248,9 +261,11 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     unsafe j.initialize(to: NativeJitWorker(hot: hot, ticksOn: jit.hot, tickThreshold: UInt32(jit.ticks),
                                             callThreshold: UInt16(jit.calls), entryOn: jit.entry, guessOn: jit.inline,
                                             startNs: nanoseconds()))
-    let slow = UnsafeMutablePointer<UInt64>.allocate(capacity: NativeSlowTally.words)
-    unsafe slow.initialize(repeating: 0, count: NativeSlowTally.words)
-    unsafe j.pointee.slow = slow
+    if jit.tally {
+        let slow = UnsafeMutablePointer<UInt64>.allocate(capacity: NativeSlowTally.words)
+        unsafe slow.initialize(repeating: 0, count: NativeSlowTally.words)
+        unsafe j.pointee.slow = slow
+    }
     unsafe j.pointee.specialGuessOn = jit.inline && jit.specialSends
     unsafe w.pointee.jit = j
     if jit.entry {

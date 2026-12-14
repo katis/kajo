@@ -99,7 +99,7 @@ enum NativeTest {
         return NativeJitConfig(mode: mode, chosen: nil, flags: AOTLowering.flags(CompileMode.all.options) & ~UInt64(1), batch: batch,
                                lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
                                ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs, inline: inline, inlineFlags: inlineFlags,
-                               specialForms: specialForms, specialSends: specialSends)
+                               specialForms: specialForms, specialSends: specialSends, tally: true)
     }
 
     /// The lowering's library: this checkout's `.build/lower/release/`

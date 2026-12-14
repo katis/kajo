@@ -122,13 +122,17 @@ package struct NativeHashKey: Hashable, Sendable {
     package let specialSends: Bool
     package static let specialFormsByDefault = false
     package static let specialSendsByDefault = false
+    /// Inlined sends, part 2, step 0: the workers' tally of their calls
+    /// into the VM (`NativeSlowTally`), by hand (`KAJO_JIT_TALLY=1`) and in
+    /// the tests; off by default (it cost about 3 ns a call).
+    package let tally: Bool
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
                  ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000,
                  inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0,
                  specialForms: Bool = NativeJitConfig.specialFormsByDefault,
-                 specialSends: Bool = NativeJitConfig.specialSendsByDefault) {
+                 specialSends: Bool = NativeJitConfig.specialSendsByDefault, tally: Bool = false) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -147,6 +151,7 @@ package struct NativeHashKey: Hashable, Sendable {
         self.inlineFlags = inlineFlags
         self.specialForms = specialForms
         self.specialSends = specialSends
+        self.tally = tally
     }
 }
 
