@@ -342,9 +342,10 @@ below is under `~/kajo-scratch/inlining/v1/part1a/`. Toolchain: swift.org
   link the stripped archive (step 0, item 5).
 - **A dead dependency's entry was never seen taken by another method**:
   the reuse test shows the entry freed and named by no group, not reused.
-- **The core tier has not run yet** at the time of this section; its
-  result follows in its own section once the weekly run of 2026-12-14
-  has ended (the clock of the module's prompt).
+- **The weekly run of 2026-12-14 on b95b63a read `failed=1 (tsan)`** on
+  two tests the diff does not reach (a Delay's end test and an app's
+  serving test); the core tier on the same commit read `failed=0` (see
+  "The tier").
 
 ### Step 0
 
