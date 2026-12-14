@@ -628,6 +628,27 @@ for c in "0 $tl\n$dl\n$il\n$hl" "1 $tl\n$dl\n$il" "1 $tl" "1 $tl\n$fb\n$il\n$hl"
     || { print "FAIL: gl_check_mactests on '${c#* }' answered $rc"; fail=1 }
 done
 rm -rf $mt
+# Inlined sends, part 2b, step 0 item 1: jit-default counts each summary
+# once. Each `kajo test` summary prints its native event twice (the event
+# stream's line and `native: `); one summary with the forms on and one with
+# them off made 2 matching lines and passed before.
+jt=$(mktemp -d ${TMPDIR:-/tmp}/kajo-jitdefault-XXXXXX)
+ks='kajo test: engine=jit-hot verify=stops verifies=0'
+ev_on='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976"}'
+ev_off='{"v":1,"kind":"native","jitSpecialForms":"0","jitFormSize":"0"}'
+ev_quiet='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"0"}'
+sd='serve-default ok kajo: engine=jit-hot session=jit-hot'
+for c in "0 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\nnative: $ev_on\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_off\n$ks\nnative: $ev_off\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_quiet\n$ks\nnative: $ev_quiet\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\nnative: $ev_on"; do
+  print -- "${c#* }" > $jt/out.txt
+  ( source $root/scripts/gates-lib.sh > /dev/null 2>&1; gl_check_jitdefault $jt/out.txt ); rc=$?
+  n=$((n + 1)); [[ $rc == 0 && ${c%% *} == 0 || $rc != 0 && ${c%% *} == 1 ]] \
+    || { print "FAIL: gl_check_jitdefault on case ${c%% *} answered $rc: $(tail -1 $jt/out.txt)"; fail=1 }
+done
+rm -rf $jt
 # docs only: exit 0 at once, saying so.
 out=$(print docs/x.md | $root/scripts/check-tier.sh --paths -); rc=$?
 n=$((n + 1))
