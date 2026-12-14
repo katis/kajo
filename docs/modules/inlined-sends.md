@@ -1004,3 +1004,16 @@ comes first once the part is measured.
    microsecond): on 493e0e5 the error is "no reply to evaluate within
    1e-06 s" alone (`step0/item5-start.txt`); on the head both kinds of
    target print the line (`item5-head.txt`).
+6. **One reading: the tag test's quiet margin past its bound.**
+   `LocalTools.until` (`ToolsTests.swift`) checks its quiet bound after
+   every probe that did not hold: the quiet stretch at that moment against
+   60 s. When a probe holds, the wait ends with success, and the margin line
+   printed `max(longestQuiet, now - lastChange)`: the stretch up to the end
+   of the successful probe, which no check compared (a probe can take
+   seconds under the loaded sanitizer). So the weekly run's 64.4 of 60 s was
+   a passing wait whose last, successful probe ended past 60 s of quiet; the
+   bound is enforced at every check. Fixed in what is printed, as decision
+   55's lesson asks (the line carries the expression the wait uses): on a
+   success the quiet value is `longestQuiet`, the largest value the bound
+   was compared with. On the head the test prints 0.042 of 60 s
+   (`step0/item6-head.txt`).

@@ -357,9 +357,18 @@ final class LocalTools: @unchecked Sendable, CustomReflectable, CustomStringConv
         var longestQuiet: UInt64 = 0
         // The weekly margins: the longest quiet stretch against the quiet
         // bound and the whole wait against the ceiling, when the wait ends.
-        func report() {
+        // Inlined sends, part 1b, step 0, item 6: the quiet value printed
+        // is the one the bound was compared with (`longestQuiet`, read after
+        // each probe). The weekly run of 2026-12-14 printed 64.4 of 60 s for
+        // `tagProbeRemoved` on a pass: on a success the line added the
+        // stretch up to the end of the probe that held, which no check
+        // compared (the check comes after a probe that did not hold), so a
+        // passing wait could print a value past its bound. The bound itself
+        // is enforced at every check.
+        func report(held: Bool) {
             let name = marginName(selector, args), n = ShellVM.now()
-            printMargin(name + ".quiet", .quiet, value: Double(max(longestQuiet, n &- lastChange)) / 1e9, bound: Double(quietNs) / 1e9)
+            let quiet = held ? longestQuiet : max(longestQuiet, n &- lastChange)
+            printMargin(name + ".quiet", .quiet, value: Double(quiet) / 1e9, bound: Double(quietNs) / 1e9)
             printMargin(name + ".total", .deadline, value: Double(n &- t0) / 1e9, bound: Double(ceilingNs) / 1e9)
         }
         while true {
@@ -367,7 +376,7 @@ final class LocalTools: @unchecked Sendable, CustomReflectable, CustomStringConv
             let held = (try? probe(selector, args)) == .bool(true)
             probes += 1
             longest = max(longest, ShellVM.now() &- p0)
-            if held { report(); return true }
+            if held { report(held: true); return true }
             for _ in 0..<20 { if vm.runTurn(budgetNs: 2_000_000).slices == 0 { usleep(500) } }
             let n = ShellVM.now()
             if n >= nextRead {
@@ -382,7 +391,7 @@ final class LocalTools: @unchecked Sendable, CustomReflectable, CustomStringConv
             if n &- lastChange > quietNs { reason = "quiet"; break }
             if n &- t0 > ceilingNs { reason = "ceiling"; break }
         }
-        report()
+        report(held: false)
         let waited = String(format: "%.1f", Double(ShellVM.now() &- t0) / 1e9)
         let clauses: String = why(selector, args)
         let state: String = (try? probe("state"))??.string ?? "?"
