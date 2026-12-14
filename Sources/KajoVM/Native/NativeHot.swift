@@ -186,6 +186,26 @@ func nativeSlowCount(_ s: StatePointer, _ at: Int, _ a: NativeAnswer) {
     unsafe t[at &+ nativeSlowOutcome(a)] &+= 1
 }
 
+/// Inlined sends, part 2: the workers' `Worker.special` words summed.
+func nativeSpecialTotals(_ vm: VMPointer) -> NativeSpecialWords {
+    var w = NativeSpecialWords()
+    for i in unsafe 0..<vm.pointee.workerCount {
+        let s = unsafe vm.pointee.workers[i].pointee.special
+        w.size &+= s.size; w.divMod &+= s.divMod; w.atPut &+= s.atPut; w.sends &+= s.sends
+    }
+    return w
+}
+
+/// Inlined sends, part 2: the run line's fields of the forms and the
+/// special sends (`--jit`): the two switches, each form's answers, and the
+/// special sends native code made.
+func nativeSpecialReport(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, String)] {
+    let w = unsafe nativeSpecialTotals(vm)
+    return [("jitSpecialForms", jit.specialForms ? "1" : "0"), ("jitSpecialSends", jit.specialSends ? "1" : "0"),
+            ("jitFormSize", "\(w.size)"), ("jitFormDivMod", "\(w.divMod)"), ("jitFormAtPut", "\(w.atPut)"),
+            ("jitSpecialSendsMade", "\(w.sends)")]
+}
+
 /// The run line's three fields of the tally (after the workers ended):
 /// `jitSlowSpecial` (`<mnemonic>.obj|imm`), `jitSlowExec` (`<mnemonic>`)
 /// and `jitSlowPrim` (`p<n>`), each entry `name:calls/goOn/fn/nil`, by
@@ -448,7 +468,7 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
 func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileOwn) -> [(String, String)] {
     let t = unsafe nativeJitWorkerTotals(vm)
     let inline = unsafe nativeInlineReport(vm, jit, c)
-    let slow = unsafe nativeSlowReport(vm)
+    let slow = unsafe nativeSlowReport(vm) + nativeSpecialReport(vm, jit)
     func ms(_ ns: UInt64) -> String { String(Double(Int((Double(ns) / 1e5).rounded())) / 10) }
     let first = c.firstPublishedNs > c.startNs ? c.firstPublishedNs &- c.startNs : 0
     let declined = t.declinedInNative &+ t.declinedStepping &+ t.declinedInterrupt &+ t.declinedHost &+ t.declinedNoResume &+ t.declinedOther
@@ -798,6 +818,22 @@ extension VM {
             unsafe w.plain &+= state.pointee.workers[i].pointee.inlined.plain
         }
         return w
+    }
+
+    /// Inlined sends, part 2: the workers' special words summed (after
+    /// they ended, or as a reading while they run).
+    var nativeSpecialWords: NativeSpecialWords { unsafe nativeSpecialTotals(state) }
+
+    /// Inlined sends, part 2, step 0: the workers' calls of VT_SPECIAL for
+    /// the special selector `index` (both kinds of receiver, every outcome),
+    /// read after the workers ended.
+    func nativeSlowSpecialCalls(_ index: Int) -> UInt64 {
+        var n: UInt64 = 0
+        for i in unsafe 0..<state.pointee.workerCount {
+            guard let j = unsafe state.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
+            for k in 0..<6 { n &+= unsafe t[NativeSlowTally.special &+ index &* 6 &+ k] }
+        }
+        return n
     }
     /// Part 1b, tests only: a request for `m` with `guesses` as its
     /// callees, as a worker's `jitCount` makes one.

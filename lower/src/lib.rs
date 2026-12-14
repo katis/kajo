@@ -183,6 +183,31 @@ pub const LOWER_BROKEN_INLINE_NO_FRAME: u64 = 524288;
 pub const LOWER_BROKEN_INLINE_WRONG_PC: u64 = 1048576;
 pub const LOWER_BROKEN_INLINE_NO_ROOM: u64 = 2097152;
 pub const LOWER_BROKEN_INLINE_NO_COMPARE: u64 = 4194304;
+/// Inlined sends, part 2, step 1 (docs/modules/inlined-sends.md): inline
+/// forms for `size` (an Array, a ByteArray below the long-bytes sentinel),
+/// `at:put:` (an Array) and `//` and `\\` (two SmallIntegers), each the
+/// cases `specialFastPath` takes and no more, everything else `k_special`
+/// as before. Set by the compile thread only (`kajo aot` never sets it).
+pub const LOWER_SPECIAL_FORMS: u64 = 1 << 23;
+/// Step 2: where a special send's inline form does not apply and its
+/// receiver is of a class the VM's fast path does not take for the
+/// selector, the code makes the send itself (the plain send's code with the
+/// special selector's Symbol), and a special site takes an eligible guessed
+/// callee as a plain site does. Compile thread only.
+pub const LOWER_SPECIAL_SENDS: u64 = 1 << 24;
+/// Step 1's broken variants (the tests' switches): no bounds check in
+/// `at:put:`; no read-only check in `at:put:`; no post-store check in
+/// `at:put:`; a truncating `//` and `\\` (no floor).
+pub const LOWER_BROKEN_FORM_NO_BOUNDS: u64 = 1 << 25;
+pub const LOWER_BROKEN_FORM_NO_READONLY: u64 = 1 << 26;
+pub const LOWER_BROKEN_FORM_NO_CHECK: u64 = 1 << 27;
+pub const LOWER_BROKEN_FORM_TRUNC_DIV: u64 = 1 << 28;
+/// Step 2's broken variants: the selector of the next special index; one
+/// argument more than the opcode's; a number receiver sent instead of left
+/// to the VM.
+pub const LOWER_BROKEN_SEND_WRONG_SELECTOR: u64 = 1 << 29;
+pub const LOWER_BROKEN_SEND_WRONG_ARGC: u64 = 1 << 30;
+pub const LOWER_BROKEN_SEND_NUMBER: u64 = 1 << 31;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -309,6 +334,21 @@ pub struct K {
     /// of sends at an inlined site that took the plain way.
     w_ninline: i64,
     w_ninline_plain: i64,
+    /// Inlined sends, part 2: the class indexes the forms and the special
+    /// sends tell apart (ByteArray, Float, the two LargeIntegers), the long
+    /// byte objects' sentinel, the worker's words the forms and the special
+    /// sends bump, and the special selectors' oops by index (`SPECIAL_SEL_<i>`,
+    /// not layout: the image's).
+    cls_bytearray: i64,
+    cls_float: i64,
+    cls_lpi: i64,
+    cls_lni: i64,
+    long_bytes_from: i64,
+    w_nform_size: i64,
+    w_nform_divmod: i64,
+    w_nform_atput: i64,
+    w_nspecial_sends: i64,
+    special_sel: Vec<i64>,
 }
 
 impl K {
@@ -348,6 +388,11 @@ impl K {
             w_resume: g("W_RESUME"), w_ncross: g("W_NCROSS"),
             act_prim_first: g("ACT_PRIM_FIRST"), act_prim_last: g("ACT_PRIM_LAST"),
             w_ninline: g("W_NINLINE"), w_ninline_plain: g("W_NINLINE_PLAIN"),
+            cls_bytearray: g("CLS_BYTEARRAY"), cls_float: g("CLS_FLOAT"), cls_lpi: g("CLS_LARGEPOSITIVEINTEGER"),
+            cls_lni: g("CLS_LARGENEGATIVEINTEGER"), long_bytes_from: g("HDR_LONG_BYTES_FROM"),
+            w_nform_size: g("W_NFORM_SIZE"), w_nform_divmod: g("W_NFORM_DIVMOD"), w_nform_atput: g("W_NFORM_ATPUT"),
+            w_nspecial_sends: g("W_NSPECIAL_SENDS"),
+            special_sel: (0..23).map(|i| g(&format!("SPECIAL_SEL_{i}"))).collect(),
             flags: 0,
             m,
         };
@@ -368,7 +413,12 @@ impl K {
 /// guessed for its plain sends (`inline`, `ilits`, `iins`, `iend`), and the
 /// constants `W_NINLINE` and `W_NINLINE_PLAIN`; inlined code expects the
 /// interface's slot 15 (VT_INLINE_OUT) of interface version 5.
-pub const FACTS_VERSION: u64 = 3;
+/// 4 since inlined sends, part 2: the constants `CLS_BYTEARRAY`, `CLS_FLOAT`,
+/// `CLS_LARGEPOSITIVEINTEGER`, `CLS_LARGENEGATIVEINTEGER`,
+/// `HDR_LONG_BYTES_FROM`, the worker's words `W_NFORM_SIZE`,
+/// `W_NFORM_DIVMOD`, `W_NFORM_ATPUT` and `W_NSPECIAL_SENDS` (interface
+/// version 6), and the special selectors' oops `SPECIAL_SEL_0` to `_22`.
+pub const FACTS_VERSION: u64 = 4;
 
 /// The facts' text: the layout constants and every method. A text of
 /// another version, a line that does not parse and a method without its
@@ -1586,6 +1636,168 @@ impl<'a> F<'a> {
         self.b.switch_to_block(after);
     }
 
+    // MARK: inlined sends, part 2, step 1: the special sends' inline forms
+
+    /// `size` (`specialFastPath`, Special.swift: `case SpecialIndex.size`):
+    /// a receiver that is an object (`rcv & objectTagMask == 0`) whose
+    /// header's class index is exactly Array, or exactly ByteArray with a
+    /// count field below the long-bytes sentinel; the answer is the count
+    /// field, tagged. Checks in order: not tagged, the class, the sentinel.
+    /// Anything else `k_special`. Counts `W_NFORM_SIZE`.
+    fn form_size(&mut self, bd: &Body, i: &Ins, d: i64) {
+        let k = self.k;
+        let a = self.x(bd, d - 1);
+        let slow = self.cold();
+        let t = self.b.ins().band_imm(a, k.tag_mask);
+        self.guard_not(t, slow);
+        self.in_cold(slow, |me| me.special(bd, i, d));
+        let h = self.header(a);
+        let cls = self.b.ins().band_imm(h, k.class_mask);
+        let cm = self.b.ins().band_imm(h, k.count_mask);
+        let cnt = self.b.ins().ushr_imm(cm, k.count_shift);
+        let isarr = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_array);
+        let isba = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_bytearray);
+        let short = self.b.ins().icmp_imm(IntCC::UnsignedLessThan, cnt, k.long_bytes_from);
+        let baok = self.b.ins().band(isba, short);
+        let ok = self.b.ins().bor(isarr, baok);
+        self.guard(ok, slow);
+        let c2 = self.b.ins().ishl_imm(cnt, 1);
+        let r = self.b.ins().bor_imm(c2, 1);
+        self.incr(k.w_nform_size);
+        self.setx(bd, d - 1, r);
+    }
+
+    /// `//` and `\\` (`specialFastPath`'s arithmetic, `Machine.integerArith`
+    /// `.intDiv` and `.mod`, Numbers.swift) on two SmallIntegers: both
+    /// tagged SmallIntegers (one test), the divisor not 0, and for `//` not
+    /// the one overflow (minVal // -1, a LargeInteger); then the quotient
+    /// rounded toward minus infinity (`q -= 1` when the truncated remainder
+    /// is not 0 and the signs differ) and the remainder `x - q * y`.
+    /// Anything else `k_special`. Counts `W_NFORM_DIVMOD`.
+    fn form_divmod(&mut self, bd: &Body, i: &Ins, d: i64) {
+        let k = self.k;
+        let a = self.x(bd, d - 2);
+        let b = self.x(bd, d - 1);
+        let both = self.b.ins().band(a, b);
+        let t = self.b.ins().band_imm(both, 1);
+        let slow = self.cold();
+        self.guard(t, slow);
+        self.in_cold(slow, |me| me.special(bd, i, d));
+        let x = self.b.ins().sshr_imm(a, 1);
+        let y = self.b.ins().sshr_imm(b, 1);
+        let z = self.b.ins().icmp_imm(IntCC::Equal, y, 0);
+        self.guard_not(z, slow);
+        if i.op == Op::IntDiv {
+            let m1 = self.b.ins().icmp_imm(IntCC::Equal, y, -1);
+            let mn = self.b.ins().icmp_imm(IntCC::Equal, x, -(1i64 << 62));
+            let ov = self.b.ins().band(m1, mn);
+            self.guard_not(ov, slow);
+        }
+        let q0 = self.b.ins().sdiv(x, y);
+        let p0 = self.b.ins().imul(q0, y);
+        let r0 = self.b.ins().isub(x, p0);
+        let (q, r) = if k.flags & LOWER_BROKEN_FORM_TRUNC_DIV != 0 {
+            (q0, r0)
+        } else {
+            let rx = self.b.ins().bxor(r0, y);
+            let neg = self.b.ins().icmp_imm(IntCC::SignedLessThan, rx, 0);
+            let rnz = self.b.ins().icmp_imm(IntCC::NotEqual, r0, 0);
+            let adj = self.b.ins().band(neg, rnz);
+            let q1 = self.b.ins().iadd_imm(q0, -1);
+            let r1 = self.b.ins().iadd(r0, y);
+            (self.b.ins().select(adj, q1, q0), self.b.ins().select(adj, r1, r0))
+        };
+        let v = if i.op == Op::IntDiv { q } else { r };
+        let v2 = self.b.ins().ishl_imm(v, 1);
+        let tv = self.b.ins().bor_imm(v2, 1);
+        self.incr(k.w_nform_divmod);
+        self.setx(bd, d - 2, tv);
+    }
+
+    /// `at:put:` (`specialFastPath`, `case SpecialIndex.atPut` for an
+    /// Array): the receiver an object whose header's class index is exactly
+    /// Array, not read-only, the index a SmallInteger from 1 to the count
+    /// field; then the store as `F::store` makes one (the barrier word's
+    /// test, the seq_cst store through the entry's state word, the
+    /// post-store check, the young barrier) with every slow half `k_special`,
+    /// where the VM runs the whole `at:put:` again through
+    /// `storeWithBarrier` (a store done twice with one value). The answer is
+    /// the value. No byte store. Counts `W_NFORM_ATPUT`.
+    fn form_at_put(&mut self, bd: &Body, i: &Ins, d: i64) {
+        let k = self.k;
+        let rcv = self.x(bd, d - 3);
+        let ix = self.x(bd, d - 2);
+        let v = self.x(bd, d - 1);
+        let slow = self.cold();
+        let t1 = self.b.ins().band_imm(rcv, k.tag_mask);
+        self.guard_not(t1, slow);
+        self.in_cold(slow, |me| me.special(bd, i, d));
+        let t2 = self.b.ins().band_imm(ix, 1);
+        self.guard(t2, slow);
+        let h = self.header(rcv);
+        let cls = self.b.ins().band_imm(h, k.class_mask);
+        let isarr = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_array);
+        self.guard(isarr, slow);
+        if k.flags & LOWER_BROKEN_FORM_NO_READONLY == 0 {
+            let ro = self.b.ins().band_imm(h, k.readonly_bit);
+            self.guard_not(ro, slow);
+        }
+        let i1 = self.b.ins().sshr_imm(ix, 1);
+        let kx = self.b.ins().iadd_imm(i1, -1);
+        if k.flags & LOWER_BROKEN_FORM_NO_BOUNDS == 0 {
+            let cm = self.b.ins().band_imm(h, k.count_mask);
+            let cnt = self.b.ins().ushr_imm(cm, k.count_shift);
+            let inb = self.b.ins().icmp(IntCC::UnsignedLessThan, kx, cnt);
+            self.guard(inb, slow);
+        }
+        // The barrier word: while it is set the VM stores (before any store
+        // here, so the marking barrier sees the old value).
+        let fptr = self.ld(self.s, k.w_flag);
+        let bw = self.ld32(fptr, 4 * k.flag_barrier_word);
+        self.guard_not(bw, slow);
+        let table = self.ld(self.s, k.w_table);
+        let sw = self.b.ins().iadd(table, rcv);
+        let e1 = self.ld(sw, 0);
+        let heap = self.ld(self.s, k.w_heap);
+        let body = self.b.ins().iadd(heap, e1);
+        let off = self.b.ins().ishl_imm(kx, 3);
+        let at = self.b.ins().iadd(body, off);
+        let addr = self.b.ins().iadd_imm(at, 8);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(STORE_HEAP));
+        self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
+        let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
+        if k.flags & LOWER_BROKEN_FORM_NO_CHECK == 0 {
+            // The post-store check: a relocating receiver, or one moved
+            // since its state word was read (the VM stores again).
+            let rel = self.b.ins().band_imm(e1, k.relocating_bit);
+            self.guard_not(rel, slow);
+            let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
+            self.guard_not(ne, slow);
+        } else {
+            let _ = e2;
+        }
+        // The young barrier: a young value of another nursery than the
+        // receiver's: the VM's store remembers it.
+        let after = self.b.create_block();
+        let refb = self.b.create_block();
+        let youngb = self.b.create_block();
+        let tv = self.b.ins().band_imm(v, k.tag_mask);
+        self.b.ins().brif(tv, after, &[], refb, &[]);
+        self.b.switch_to_block(refb);
+        let hv = self.header(v);
+        let y = self.b.ins().band_imm(hv, k.young_bit);
+        self.b.ins().brif(y, youngb, &[], after, &[]);
+        self.b.switch_to_block(youngb);
+        let ho = self.header(rcv);
+        let xr = self.b.ins().bxor(ho, hv);
+        let m = self.b.ins().band_imm(xr, k.nursery_mask);
+        self.b.ins().brif(m, slow, &[], after, &[]);
+        self.b.switch_to_block(after);
+        self.incr(k.w_nform_atput);
+        self.setx(bd, d - 3, v);
+    }
+
     fn instruction(&mut self, bd: &Body, i: &Ins) {
         let k = self.k;
         let p = bd.p;
@@ -1786,6 +1998,10 @@ impl<'a> F<'a> {
                 self.tail_ind(bfn, nfp, self.hdr, self.fp, cv, cw);
                 ended = true;
             }
+            // Inlined sends, part 2, step 1: the forms (`LOWER_SPECIAL_FORMS`).
+            Op::Size if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_size(bd, i, d),
+            Op::IntDiv | Op::Mod if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_divmod(bd, i, d),
+            Op::AtPut if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_at_put(bd, i, d),
             Op::Div | Op::IntDiv | Op::Mod | Op::AtPut | Op::Size => { self.special(bd, i, d); ended = true; }
             Op::StoreIvar if !i.extended => {
                 let o = self.ld(self.fp, 0);
@@ -2908,10 +3124,13 @@ mod tests {
             "W_CLOSURE_ACTIVATIONS", "FRAME_METHOD", "FRAME_CALLER_PC", "FRAME_CALLER_FP", "FRAME_CALLER_HDR",
             "FRAME_CONTEXT", "FRAME_HEADER_WORDS", "EMPTY_CONTEXT", "NILV", "TRUEV", "FALSEV", "OP_ADD", "OP_NOTNIL",
             "OP_VALUE", "W_NFLOATS", "W_RESUME", "W_NCROSS", "ACT_PRIM_FIRST", "ACT_PRIM_LAST", "RESUME_BASE", "UNIT",
-            "W_NINLINE", "W_NINLINE_PLAIN",
+            "W_NINLINE", "W_NINLINE_PLAIN", "CLS_BYTEARRAY", "CLS_FLOAT", "CLS_LARGEPOSITIVEINTEGER",
+            "CLS_LARGENEGATIVEINTEGER", "HDR_LONG_BYTES_FROM", "W_NFORM_SIZE", "W_NFORM_DIVMOD", "W_NFORM_ATPUT",
+            "W_NSPECIAL_SENDS",
         ];
         let mut t = format!("kajo-facts {FACTS_VERSION}\n");
         for n in names { t += &format!("const {n} 8\n"); }
+        for i in 0..23 { t += &format!("const SPECIAL_SEL_{i} {}\n", 4000 + 16 * i); }
         t
     }
 
@@ -3048,6 +3267,40 @@ mod tests {
     #[test]
     fn the_inline_flag_is_the_vms() {
         assert_eq!(LOWER_INLINE, 262144);
+    }
+
+    /// Inlined sends, part 2: the flags' values are the VM's
+    /// (`nativeLowerSpecialForms` and the rest, NativeCompile.swift).
+    #[test]
+    fn the_special_flags_are_the_vms() {
+        assert_eq!((LOWER_SPECIAL_FORMS, LOWER_SPECIAL_SENDS), (1 << 23, 1 << 24));
+        assert_eq!((LOWER_BROKEN_FORM_NO_BOUNDS, LOWER_BROKEN_FORM_NO_READONLY, LOWER_BROKEN_FORM_NO_CHECK,
+                    LOWER_BROKEN_FORM_TRUNC_DIV), (1 << 25, 1 << 26, 1 << 27, 1 << 28));
+        assert_eq!((LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER),
+                   (1 << 29, 1 << 30, 1 << 31));
+    }
+
+    /// A method of the four forms' special sends (`size`, `//`, `\\`,
+    /// `at:put:`) lowers with the forms' flag and without it, each of the
+    /// broken variants too, and its code is larger with the forms.
+    #[test]
+    fn the_special_forms_lower() {
+        let mut t = facts_with_constants();
+        t += "method 100 1 0 4 0 0 0 15 1 2 0 0 forms\nlits\n";
+        t += "ins 0 push_temp 0 2 0 0 0 0 0 0\nins 8 size 2 1 0 0 0 1 0 0\nins 0 push_int 3 2 7 0 0 1 0 0\n";
+        t += "ins 8 int_div 5 1 0 0 0 2 0 1\nins 0 push_int 6 2 3 0 0 1 0 0\nins 8 mod 8 1 0 0 0 2 0 1\n";
+        t += "ins 0 push_temp 9 2 0 0 0 1 0 0\nins 0 push_int 11 2 5 0 0 2 0 0\nins 8 at_put 13 1 0 0 0 3 0 2\n";
+        t += "ins 0 return_top 14 1 0 0 0 1 0 0\nend\n";
+        let (o0, r0) = object(&t, "aarch64-apple-darwin", 0).expect("lowered without the forms");
+        let (o1, r1) = object(&t, "aarch64-apple-darwin", LOWER_SPECIAL_FORMS).expect("lowered with the forms");
+        assert_eq!((r0.methods, r0.declined, r1.methods, r1.declined), (1, 0, 1, 0));
+        let (plain, forms) = (o0.len(), o1.len());
+        assert!(forms > plain, "{forms} against {plain}");
+        for b in [LOWER_BROKEN_FORM_NO_BOUNDS, LOWER_BROKEN_FORM_NO_READONLY, LOWER_BROKEN_FORM_NO_CHECK, LOWER_BROKEN_FORM_TRUNC_DIV] {
+            let (_, r) = object(&t, "aarch64-apple-darwin", LOWER_SPECIAL_FORMS | b).expect("lowered broken");
+            assert_eq!(r.methods, 1);
+            assert_eq!((r.methods, r.declined), (1, 0));
+        }
     }
 
     /// Each kind of ineligible callee: its reason, and no site inlined.

@@ -22,7 +22,11 @@
 /// 5 since inlined sends, part 1b (docs/modules/inlined-sends.md): the vtable's slot 15
 /// (VT_INLINE_OUT, `nativeInlineOut`) and the worker's words `W_NINLINE` and
 /// `W_NINLINE_PLAIN` (at the worker's end) in the layout constants.
-package let nativeFormatVersion: UInt64 = 5
+/// 6 since inlined sends, part 2: the class indexes of ByteArray, Float and
+/// the two LargeIntegers, the long-bytes sentinel, and the worker's words
+/// `W_NFORM_SIZE`, `W_NFORM_DIVMOD`, `W_NFORM_ATPUT` and `W_NSPECIAL_SENDS`
+/// (`Worker.special`, at the worker's end) in the layout constants.
+package let nativeFormatVersion: UInt64 = 6
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -111,6 +115,17 @@ package enum NativeLayout {
             // run and of sends at an inlined site that took the plain way.
             ("W_NINLINE", off(\Worker.inlined.ran)),
             ("W_NINLINE_PLAIN", off(\Worker.inlined.plain)),
+            // Inlined sends, part 2: what the special sends' forms and the
+            // special sends native code makes read and bump.
+            ("CLS_BYTEARRAY", WellKnown.byteArray),
+            ("CLS_FLOAT", WellKnown.float),
+            ("CLS_LARGEPOSITIVEINTEGER", WellKnown.largePositiveInteger),
+            ("CLS_LARGENEGATIVEINTEGER", WellKnown.largeNegativeInteger),
+            ("HDR_LONG_BYTES_FROM", Header.longBytesFrom),
+            ("W_NFORM_SIZE", off(\Worker.special.size)),
+            ("W_NFORM_DIVMOD", off(\Worker.special.divMod)),
+            ("W_NFORM_ATPUT", off(\Worker.special.atPut)),
+            ("W_NSPECIAL_SENDS", off(\Worker.special.sends)),
         ]
     }()
 

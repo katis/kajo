@@ -109,6 +109,12 @@ enum LeaveReason: UInt8, Sendable {
     /// `W_NINLINE_PLAIN`). Last, so no offset the interpreter or a native
     /// module reads moves.
     var inlined = NativeInlineWords()
+    /// Inlined sends, part 2 (docs/modules/inlined-sends.md): the words the
+    /// special sends' inline forms and the special sends native code makes
+    /// bump (`W_NFORM_SIZE`, `W_NFORM_DIVMOD`, `W_NFORM_ATPUT`,
+    /// `W_NSPECIAL_SENDS`). Last, so no offset the interpreter or a native
+    /// module reads moves.
+    var special = NativeSpecialWords()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -180,6 +186,17 @@ struct NativePollWord: Sendable, Equatable {
 struct NativeInlineWords: Sendable, Equatable {
     var ran: UInt64 = 0
     var plain: UInt64 = 0
+}
+
+/// Inlined sends, part 2 (`Worker.special`, the worker's last field): the
+/// answers each special send's inline form gave (`size`, `//` and `\\`,
+/// `at:put:`) and the special sends native code made itself (step 2).
+/// Read after the worker ended.
+struct NativeSpecialWords: Sendable, Equatable {
+    var size: UInt64 = 0
+    var divMod: UInt64 = 0
+    var atPut: UInt64 = 0
+    var sends: UInt64 = 0
 }
 
 /// The third review's small fixes, part 2, item 2 (`Worker.floatPath`).

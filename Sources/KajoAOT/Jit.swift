@@ -68,6 +68,11 @@ package struct JitRefusal: Error, Sendable, Equatable {
     /// Inlined sends, part 1b: KAJO_JIT_INLINE (0 off, 1 on, unset the
     /// default, `NativeJitConfig.inlineByDefault`).
     let inline: Bool
+    /// Inlined sends, part 2: KAJO_JIT_SPECIAL_FORMS and
+    /// KAJO_JIT_SPECIAL_SENDS (0 off, 1 on, unset the defaults,
+    /// `NativeJitConfig.specialFormsByDefault` and `specialSendsByDefault`).
+    var specialForms = NativeJitConfig.specialFormsByDefault
+    var specialSends = NativeJitConfig.specialSendsByDefault
     let failUnit0: Bool
     let broken: Bool
 
@@ -119,7 +124,8 @@ package struct JitRefusal: Error, Sendable, Equatable {
     func config(chosen: Set<NativeHashKey>?) -> NativeJitConfig {
         unsafe NativeJitConfig(mode: name, chosen: chosen, flags: AOTLowering.flags(mode.options) & ~UInt64(1),
                                batch: batch, lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
-                               ticks: ticks, calls: calls, entry: entry, gatherUs: gather, inline: inline)
+                               ticks: ticks, calls: calls, entry: entry, gatherUs: gather, inline: inline,
+                               specialForms: specialForms, specialSends: specialSends)
     }
 
     /// The second half, on the host's loaded image: true when the options
@@ -218,6 +224,24 @@ package enum JitSetups {
             let why = "KAJO_JIT_INLINE: 0 or 1, not \(v)"
             return .failure(JitRefusal(word: "setting", line: why, message: why, exitCode: 2))
         }
+        // Inlined sends, part 2: KAJO_JIT_SPECIAL_FORMS and
+        // KAJO_JIT_SPECIAL_SENDS, 0 or 1.
+        func switchSetting(_ key: String, _ preset: Bool) -> Result<Bool, JitRefusal> {
+            switch env[key] {
+            case nil: return .success(preset)
+            case "0": return .success(false)
+            case "1": return .success(true)
+            case let v?:
+                let why = "\(key): 0 or 1, not \(v)"
+                return .failure(JitRefusal(word: "setting", line: why, message: why, exitCode: 2))
+            }
+        }
+        let forms: Bool, sends: Bool
+        switch (switchSetting("KAJO_JIT_SPECIAL_FORMS", NativeJitConfig.specialFormsByDefault),
+                switchSetting("KAJO_JIT_SPECIAL_SENDS", NativeJitConfig.specialSendsByDefault)) {
+        case (.success(let a), .success(let b)): (forms, sends) = (a, b)
+        case (.failure(let e), _), (_, .failure(let e)): return .failure(e)
+        }
         let ticks: Int, calls: Int, gather: Int
         switch (setting("KAJO_JIT_TICKS", 64, 1...1_000_000), setting("KAJO_JIT_CALLS", 256, 1...65535),
                 setting("KAJO_JIT_GATHER_US", 2000, 0...1_000_000)) {
@@ -253,11 +277,14 @@ package enum JitSetups {
         // The seam's region lives as long as the process (the VM's units lie
         // in it until the VM's end).
         if let region { _ = unsafe Unmanaged.passRetained(region) }
-        return .success(unsafe JitSetup(name: name, mode: mode, hasUnit0: hasUnit0, seam: seam, library: library, region: region,
-                                        lower: lower, release: release, ticks: ticks, calls: calls, gather: gather,
-                                        batch: env["KAJO_JIT_BATCH"].flatMap { Int($0) } ?? 32,
-                                        holdUs: env["KAJO_JIT_HOLD_US"].flatMap { Int($0) } ?? 0,
-                                        entry: env["KAJO_JIT_ENTRY"] != "0", inline: inline, failUnit0: env["KAJO_JIT_UNIT0_FAIL"] == "1",
-                                        broken: env["KAJO_JIT_BROKEN"] == "nosecondhalf"))
+        let setup = unsafe JitSetup(name: name, mode: mode, hasUnit0: hasUnit0, seam: seam, library: library, region: region,
+                                    lower: lower, release: release, ticks: ticks, calls: calls, gather: gather,
+                                    batch: env["KAJO_JIT_BATCH"].flatMap { Int($0) } ?? 32,
+                                    holdUs: env["KAJO_JIT_HOLD_US"].flatMap { Int($0) } ?? 0,
+                                    entry: env["KAJO_JIT_ENTRY"] != "0", inline: inline, failUnit0: env["KAJO_JIT_UNIT0_FAIL"] == "1",
+                                    broken: env["KAJO_JIT_BROKEN"] == "nosecondhalf")
+        setup.specialForms = forms
+        setup.specialSends = sends
+        return .success(setup)
     }
 }

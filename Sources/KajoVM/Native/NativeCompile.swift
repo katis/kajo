@@ -111,11 +111,24 @@ package struct NativeHashKey: Hashable, Sendable {
     /// The default under `--jit` (decided by the part's rule,
     /// ~/kajo-scratch/inlining/v1/rule.txt).
     package static let inlineByDefault = false
+    /// Inlined sends, part 2 (docs/modules/inlined-sends.md): the special
+    /// sends' inline forms (`LOWER_SPECIAL_FORMS`; `KAJO_JIT_SPECIAL_FORMS`)
+    /// and the special sends native code makes itself
+    /// (`LOWER_SPECIAL_SENDS`; `KAJO_JIT_SPECIAL_SENDS`), set here only;
+    /// with `inline` a worker's guesses also name the selectors of its
+    /// special sends. The defaults are decided by the part's rule
+    /// (~/kajo-scratch/inlining/v2/rule.txt).
+    package let specialForms: Bool
+    package let specialSends: Bool
+    package static let specialFormsByDefault = false
+    package static let specialSendsByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
                  ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000,
-                 inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0) {
+                 inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0,
+                 specialForms: Bool = NativeJitConfig.specialFormsByDefault,
+                 specialSends: Bool = NativeJitConfig.specialSendsByDefault) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -132,12 +145,27 @@ package struct NativeHashKey: Hashable, Sendable {
         self.gatherUs = max(0, gatherUs)
         self.inline = inline
         self.inlineFlags = inlineFlags
+        self.specialForms = specialForms
+        self.specialSends = specialSends
     }
 }
 
 /// Inlined sends, part 1b: the lowering's flag (`LOWER_INLINE` in
 /// `lower/src/lib.rs`; both sides' tests name the value).
 package let nativeLowerInline: UInt64 = 262144
+
+/// Inlined sends, part 2: the lowering's flags `LOWER_SPECIAL_FORMS` and
+/// `LOWER_SPECIAL_SENDS` and the broken variants' (both sides' tests name
+/// the values).
+package let nativeLowerSpecialForms: UInt64 = 1 << 23
+package let nativeLowerSpecialSends: UInt64 = 1 << 24
+package let nativeLowerBrokenFormNoBounds: UInt64 = 1 << 25
+package let nativeLowerBrokenFormNoReadOnly: UInt64 = 1 << 26
+package let nativeLowerBrokenFormNoCheck: UInt64 = 1 << 27
+package let nativeLowerBrokenFormTruncDiv: UInt64 = 1 << 28
+package let nativeLowerBrokenSendWrongSelector: UInt64 = 1 << 29
+package let nativeLowerBrokenSendWrongArgc: UInt64 = 1 << 30
+package let nativeLowerBrokenSendNumber: UInt64 = 1 << 31
 
 /// The resume table's spans not held by any unit: first fit, else the
 /// high-water mark. The publisher's alone.
@@ -323,8 +351,10 @@ func liveNativeMethodInfo(_ om: ObjectMemory, _ m: Oop) -> NativeMethodInfo? {
 
 /// The facts' format version the lowering reads (`FACTS_VERSION` in
 /// `lower/src/lib.rs`). 3 since inlined sends, part 1b: a method may carry
-/// its guessed callees (`inline` ... `iend`).
-package let nativeFactsVersion = 3
+/// its guessed callees (`inline` ... `iend`). 4 since inlined sends,
+/// part 2: the special selectors' oops (`SPECIAL_SEL_<index>`) and the
+/// constants of interface version 6.
+package let nativeFactsVersion = 4
 
 /// The facts as the lowering reads them: a version line, the layout
 /// constants (so the layout hash stays this side's), the unit's first index
@@ -333,7 +363,8 @@ package let nativeFactsVersion = 3
 /// and plain instructions. `kajo aot`'s object file and the compile thread
 /// write their text here, one function for both.
 package func nativeFactsText(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
-                             resumeBase: Int = 0, unit: Int = 0, inlines: [UInt64: [NativeMethodInfo]] = [:]) -> String {
+                             resumeBase: Int = 0, unit: Int = 0, inlines: [UInt64: [NativeMethodInfo]] = [:],
+                             specials: [UInt64] = []) -> String {
     var d = "kajo-facts \(nativeFactsVersion)\n"
     d.reserveCapacity(infos.count * 700 + 4096)
     for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
@@ -344,6 +375,11 @@ package func nativeFactsText(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOo
     d += "const NILV \(nilOop)\nconst TRUEV \(trueOop)\nconst FALSEV \(falseOop)\n"
     d += "const OP_ADD \(Opcode.add.rawValue)\nconst OP_NOTNIL \(Opcode.notNil.rawValue)\nconst OP_VALUE \(Opcode.value.rawValue)\n"
     d += "const MAGIC \(nativeModuleMagic)\n"
+    // Inlined sends, part 2: the special selectors' Symbols by index (the
+    // image's table; not layout), which the special sends native code makes
+    // probe its cache with. 0 where none is given (`kajo aot`, which never
+    // sets the flag that reads them).
+    for i in 0..<specialSelectorNames.count { d += "const SPECIAL_SEL_\(i) \(i < specials.count ? specials[i] : 0)\n" }
     for m in infos {
         let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
         d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
@@ -405,7 +441,9 @@ private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String, inline: Boo
     let lower = unsafe unsafeBitCast(jit.lower, to: MemoryFn.self)
     let bytes = Array(text.utf8)
     let handle = bytes.withUnsafeBufferPointer { b in
-        unsafe lower(b.baseAddress, b.count, jit.flags | (inline ? nativeLowerInline | jit.inlineFlags : 0), jit.region, report, message, 1 << 16)
+        unsafe lower(b.baseAddress, b.count, jit.flags | (inline ? nativeLowerInline : 0) | jit.inlineFlags
+                     | (jit.specialForms ? nativeLowerSpecialForms : 0) | (jit.specialSends ? nativeLowerSpecialSends : 0),
+                     jit.region, report, message, 1 << 16)
     }
     func word(_ i: Int) -> Int { Int(truncatingIfNeeded: unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }
     var out = Lowered()
@@ -675,7 +713,8 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     if jit.holdUs > 0 { Sleep.microseconds(UInt32(min(jit.holdUs, 10_000_000))) }
     let text = unsafe nativeFactsText(infos, nilOop: vm.pointee.image.nilObject.raw, trueOop: vm.pointee.image.trueObject.raw,
                                       falseOop: vm.pointee.image.falseObject.raw, resumeBase: base, unit: u,
-                                      inlines: candidates.mapValues { $0.map(\.info) })
+                                      inlines: candidates.mapValues { $0.map(\.info) },
+                                      specials: vm.pointee.image.specialSelectors.map(\.raw))
     let tl = nanoseconds()
     let l = lowerIntoMemory(jit, text, inline: jit.inline)
     unsafe own.pointee.compile.lowerNs &+= nanoseconds() &- tl
