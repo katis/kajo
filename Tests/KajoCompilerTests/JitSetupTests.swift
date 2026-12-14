@@ -21,6 +21,7 @@ import KajoAppJit
 @testable import KajoDev
 @testable import KajoVM
 
+extension MainThreadSuites {
 @Suite(.serialized) struct JitSetupTests {
     @MainActor private static let platform = PropertyPlatform()
 
@@ -127,3 +128,4 @@ import KajoAppJit
         #expect(target.vm.engine == "jit-hot")
     }
 }
+}  // extension MainThreadSuites

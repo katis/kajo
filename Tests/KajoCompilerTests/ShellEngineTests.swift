@@ -35,6 +35,7 @@ let shellEngineImageFile: String = {
     return path
 }()
 
+extension MainThreadSuites {
 @Suite(.serialized) struct ShellEngineTests {
     /// A runtime made the shells' way with `choice`.
     /// The runtime's platform is unowned: the suite holds it.
@@ -226,3 +227,4 @@ let shellEngineImageFile: String = {
         #expect(answer == "20000100001")
     }
 }
+}  // extension MainThreadSuites

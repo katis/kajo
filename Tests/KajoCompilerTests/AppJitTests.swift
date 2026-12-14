@@ -22,6 +22,7 @@ import KajoAppJit
 @testable import KajoCompiler
 @testable import KajoVM
 
+extension MainThreadSuites {
 @Suite(.serialized) @MainActor struct AppJitTests {
     /// The runners' platform is unowned by the runtime: the suite holds it.
     private static let platform = PropertyPlatform()
@@ -185,3 +186,4 @@ import KajoAppJit
         #expect(ask(["kajo-jit=warm"], j, false) == ("warm", false, nil))
     }
 }
+}  // extension MainThreadSuites

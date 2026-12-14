@@ -92,6 +92,7 @@ func offMain<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws 
     r.runtime?.vm.close()
 }
 
+extension MainThreadSuites {
 @Suite(.serialized) @MainActor struct AppServingTests {
     @Test func aDevelopmentBuildServesAtLaunchWithItsStoresToken() async throws {
         let dir = scratchDirectory("store")
@@ -144,6 +145,8 @@ func offMain<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws 
         #expect(mode == 0o600)
         // A client opens a session with it and reads the label the app's
         // open set, through the view hop to this (the main) thread.
+        // Inlined sends, part 2, step 0, item 2: the forcing seam's mark.
+        if MainThreadHold.seconds != nil { MainThreadHold.reached.store(true, ordering: .releasing) }
         let label: String = try await offMain {
             let c = try ProtocolClient(address: .tcp(host: "127.0.0.1", port: port))
             defer { c.close() }
@@ -254,3 +257,4 @@ func offMain<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws 
         #expect(ShellVM.now() - t0 < 10_000_000_000)
     }
 }
+}  // extension MainThreadSuites

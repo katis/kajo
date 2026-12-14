@@ -8,6 +8,7 @@ import Testing
 @testable import KajoShellCore
 @testable import KajoVM
 
+extension MainThreadSuites {
 @Suite struct TypingIdleTests {
     /// Step 0a: a measuring mode holds an activity against App Nap from its
     /// start; once held it stays held (the token is never ended).
@@ -121,3 +122,4 @@ import Testing
         #expect(DevSessionMode.typingCall(o, socket: "/s").arguments == [.string("/s"), .bool(true)])
     }
 }
+}  // extension MainThreadSuites
