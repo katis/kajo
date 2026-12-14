@@ -168,6 +168,21 @@ pub const LOWER_BROKEN_NO_CONFLICT: u64 = 65536;
 /// against the facts' `UNIT`). The test vehicle's units are made with it so
 /// that "a return crossed units" is a number; the product's code is not.
 pub const LOWER_COUNT_UNIT_RETURNS: u64 = 131072;
+/// Inlined sends, part 1b (docs/modules/inlined-sends.md; ADR 0016): a plain
+/// send whose method has an eligible callee in the facts (`inline` lines, a
+/// worker's guess) runs the callee's body in the caller behind the send's
+/// own probe, with no frame; anything its inline forms do not take writes
+/// the callee's frame and leaves through `k_inline_out` (VT_INLINE_OUT).
+/// Set by the compile thread only (`kajo aot` never inlines).
+pub const LOWER_INLINE: u64 = 262144;
+/// Part 1b's broken variants (the tests' switches): the way out writes no
+/// frame; the frame's caller pc is the send's own pc, not the one after it;
+/// no room check before the body; the probe's method compare left out (the
+/// body runs for any method the cache line names).
+pub const LOWER_BROKEN_INLINE_NO_FRAME: u64 = 524288;
+pub const LOWER_BROKEN_INLINE_WRONG_PC: u64 = 1048576;
+pub const LOWER_BROKEN_INLINE_NO_ROOM: u64 = 2097152;
+pub const LOWER_BROKEN_INLINE_NO_COMPARE: u64 = 4194304;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -240,6 +255,13 @@ pub struct Ins {
 }
 
 pub struct Method {
+    /// Part 1b: the method's oop (the facts' first field), its flags and
+    /// its selector, and the callees the asking worker guessed for its
+    /// plain sends (`inline` lines; none without them).
+    oop: u64,
+    flags: i64,
+    selector: u64,
+    inl: Vec<Method>,
     argc: i64,
     temps: i64,
     max_stack: i64,
@@ -283,6 +305,10 @@ pub struct K {
     /// `k_prim`).
     act_prim_first: i64,
     act_prim_last: i64,
+    /// Inlined sends, part 1b: the worker's counts of inlined sends run and
+    /// of sends at an inlined site that took the plain way.
+    w_ninline: i64,
+    w_ninline_plain: i64,
 }
 
 impl K {
@@ -321,6 +347,7 @@ impl K {
             w_nfloats: g("W_NFLOATS"),
             w_resume: g("W_RESUME"), w_ncross: g("W_NCROSS"),
             act_prim_first: g("ACT_PRIM_FIRST"), act_prim_last: g("ACT_PRIM_LAST"),
+            w_ninline: g("W_NINLINE"), w_ninline_plain: g("W_NINLINE_PLAIN"),
             flags: 0,
             m,
         };
@@ -337,7 +364,11 @@ impl K {
 /// 2 since the iPhone's speed on `walk`, part 2 (docs/modules/
 /// iphone-walk.md): the activation primitives' range, and the code expects
 /// the interface's slot 14 (VT_PRIM) of a VM of interface version 3.
-pub const FACTS_VERSION: u64 = 2;
+/// 3 since inlined sends, part 1b: a method may carry the callees a worker
+/// guessed for its plain sends (`inline`, `ilits`, `iins`, `iend`), and the
+/// constants `W_NINLINE` and `W_NINLINE_PLAIN`; inlined code expects the
+/// interface's slot 15 (VT_INLINE_OUT) of interface version 5.
+pub const FACTS_VERSION: u64 = 3;
 
 /// The facts' text: the layout constants and every method. A text of
 /// another version, a line that does not parse and a method without its
@@ -353,6 +384,7 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
     let mut consts = HashMap::new();
     let mut methods = Vec::new();
     let mut cur: Option<Method> = None;
+    let mut inl: Option<Method> = None;
     for (at, line) in lines.enumerate() {
         let f: Vec<&str> = line.split(' ').collect();
         // At most 60 bytes of the line, cut at a character's boundary (a
@@ -366,26 +398,46 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
             "method" => {
                 if cur.is_some() { return Err(format!("the facts' line {}: a method inside a method", at + 2)); }
                 cur = Some(Method {
+                    oop: u(1)?, flags: n(5)?, selector: u(12)?, inl: vec![],
                     argc: n(2)?, temps: n(3)?, max_stack: n(4)?, primitive: n(6)?, copied: n(7)?, code_len: n(8)?,
                     h0: u(9)?, h1: u(10)?, is_block: f.get(11) == Some(&"1"),
                     name: f.get(13).unwrap_or(&"?").to_string(),
                     lits: vec![], ins: vec![], at: HashMap::new(),
                 });
             }
-            "lits" => {
-                let m = cur.as_mut().ok_or_else(bad)?;
+            // Part 1b: a callee a worker guessed, inside its caller's method:
+            // inline <oop> <argc> <temps> <maxStack> <flags> <primitive>
+            // <codeLength> <selector> <isBlock>, its `ilits`, `iins`, `iend`.
+            "inline" => {
+                if cur.is_none() || inl.is_some() { return Err(bad()); }
+                inl = Some(Method {
+                    oop: u(1)?, flags: n(5)?, selector: u(8)?, inl: vec![],
+                    argc: n(2)?, temps: n(3)?, max_stack: n(4)?, primitive: n(6)?, copied: 0, code_len: n(7)?,
+                    h0: 0, h1: 0, is_block: f.get(9) == Some(&"1"), name: format!("callee{}", u(1)?),
+                    lits: vec![], ins: vec![], at: HashMap::new(),
+                });
+            }
+            "lits" | "ilits" => {
+                let m = if f[0] == "lits" { cur.as_mut() } else { inl.as_mut() }.ok_or_else(bad)?;
                 for x in &f[1..] { m.lits.push(x.parse().map_err(|_| bad())?); }
             }
-            "ins" => {
+            "ins" | "iins" => {
                 let ins = Ins {
                     raw: n(1)?, op: op_of(f.get(2).ok_or_else(bad)?), offset: n(3)?, length: n(4)?, a: n(5)?, b: n(6)?,
                     extended: f.get(7) == Some(&"1"), depth: n(8)?, is_jump: f.get(9) == Some(&"1"), special_argc: n(10)?,
                 };
-                let m = cur.as_mut().ok_or_else(bad)?;
+                let m = if f[0] == "ins" { cur.as_mut() } else { inl.as_mut() }.ok_or_else(bad)?;
                 m.at.insert(ins.offset, m.ins.len());
                 m.ins.push(ins);
             }
-            "end" => methods.push(cur.take().ok_or_else(bad)?),
+            "iend" => {
+                let c = inl.take().ok_or_else(bad)?;
+                cur.as_mut().ok_or_else(bad)?.inl.push(c);
+            }
+            "end" => {
+                if inl.is_some() { return Err(format!("the facts' line {}: a method ends inside a callee", at + 2)); }
+                methods.push(cur.take().ok_or_else(bad)?)
+            }
             "" => {}
             _ => return Err(bad()),
         }
@@ -399,6 +451,9 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
 struct Plan {
     k: usize,
     m: Method,
+    /// Part 1b: the plain sends whose callee is inlined (`LOWER_INLINE`), by
+    /// the send's pc: the index of the callee in `m.inl`.
+    inline_at: HashMap<i64, usize>,
     hot: Vec<i64>,
     resume: Vec<i64>,
     first_resume: usize,
@@ -474,11 +529,68 @@ fn decline_reason(m: &Method, kk: &K) -> Option<String> {
     None
 }
 
+/// Inlined sends, part 1b: why a guessed callee is not inlined, or None
+/// when it is eligible (docs/modules/inlined-sends.md, "Part 1b": no
+/// primitive, no flags, a method and not a block, at most two arguments and
+/// no temp beyond them, at most 16 bytes of bytecode, every instruction one
+/// of the forms its body runs inline: pushes, the receiver's slots, the
+/// arguments, pops, forward jumps, the inline arithmetic and comparisons,
+/// returns).
+pub fn inline_reason(c: &Method) -> Option<&'static str> {
+    if c.primitive != 0 { return Some("primitive"); }
+    if c.is_block { return Some("block"); }
+    if c.flags != 0 { return Some("flags"); }
+    if c.argc > 2 { return Some("arguments"); }
+    if c.temps > 0 { return Some("temps"); }
+    if c.code_len > 16 || c.ins.is_empty() { return Some("size"); }
+    for i in &c.ins {
+        if i.extended { return Some("ext"); }
+        let why = match i.op {
+            Op::PushTemp | Op::StoreTemp => if i.a < 0 || i.a >= c.argc { Some("temps") } else { None },
+            Op::PushLit => if i.a < 0 || i.a as usize >= c.lits.len() { Some("literal") } else { None },
+            Op::PushSelf | Op::PushIvar | Op::StoreIvar | Op::Pop | Op::Dup | Op::PushNil | Op::PushTrue | Op::PushFalse
+            | Op::PushInt | Op::ReturnTop | Op::ReturnSelf => None,
+            Op::Jump | Op::JumpIfTrue | Op::JumpIfFalse => if i.a < 0 { Some("backward jump") } else { None },
+            Op::Add | Op::Sub | Op::Mul | Op::Lt | Op::Gt | Op::Le | Op::Ge | Op::Eq | Op::Ne | Op::Identical
+            | Op::NotIdentical | Op::IsNil | Op::NotNil => None,
+            Op::Send => Some("send"),
+            Op::SendSuper => Some("super"),
+            Op::PushClosure => Some("closure"),
+            Op::PushThisContext => Some("thisContext"),
+            Op::NonlocalReturn | Op::BlockReturn => Some("non-local return"),
+            Op::Div | Op::IntDiv | Op::Mod | Op::At | Op::AtPut | Op::Size | Op::ClassOf | Op::Value | Op::Value1
+            | Op::Value2 => Some("special send"),
+            _ => Some("other"),
+        };
+        if why.is_some() { return why; }
+    }
+    None
+}
+
+/// Part 1b: the causes a way out of an inlined body names (VT_INLINE_OUT's
+/// last word; the VM counts each).
+const OUT_READ: i64 = 1;
+const OUT_STORE: i64 = 2;
+const OUT_BARRIERS: i64 = 3;
+const OUT_CONFLICT: i64 = 4;
+const OUT_REMEMBER: i64 = 5;
+const OUT_ARITH: i64 = 6;
+const OUT_JUMP: i64 = 7;
+
 impl Plan {
     fn new(k: usize, m: Method, first_resume: usize, kk: &K) -> Plan {
         let (hot, resume) = plan_sets(&m, kk);
         let jumped_into = m.ins.iter().filter(|i| i.is_jump).map(|i| i.offset + i.length + i.a).collect();
-        Plan { k, m, hot: hot.into_iter().collect(), resume: resume.into_iter().collect(), first_resume, jumped_into }
+        let mut inline_at = HashMap::new();
+        if kk.flags & LOWER_INLINE != 0 {
+            for i in m.ins.iter().filter(|i| i.op == Op::Send && !i.extended && i.depth >= 0) {
+                let Some(&sel) = m.lits.get(i.a as usize) else { continue };
+                if let Some(j) = m.inl.iter().position(|c| c.selector == sel && c.argc == i.b && inline_reason(c).is_none()) {
+                    inline_at.insert(i.offset, j);
+                }
+            }
+        }
+        Plan { k, m, inline_at, hot: hot.into_iter().collect(), resume: resume.into_iter().collect(), first_resume, jumped_into }
     }
     fn depth_at(&self, pc: i64) -> Option<i64> {
         let d = self.m.ins[*self.m.at.get(&pc)?].depth;
@@ -543,6 +655,9 @@ struct Shared {
     /// The iPhone's speed on `walk`, part 2: the primitive methods'
     /// activations' shared half.
     prim: FuncId,
+    /// Inlined sends, part 1b: the way out of an inlined body (defined only
+    /// with `LOWER_INLINE`, so that `kajo aot`'s objects keep their bytes).
+    inline_out: Option<FuncId>,
 }
 
 struct Ids {
@@ -570,6 +685,10 @@ const VT_REMEMBER: i64 = 13;
 /// The iPhone's speed on `walk`, part 2: a primitive method's primitive
 /// (`nativePrimitive`, Sources/KajoVM/Native/NativeInterface.swift).
 const VT_PRIM: i64 = 14;
+/// Inlined sends, part 1b: the way out of an inlined body
+/// (`nativeInlineOut`, interface version 5): the callee's frame is written,
+/// the VM continues it (`nativeContinue`).
+const VT_INLINE_OUT: i64 = 15;
 
 /// A slow path's constants in one word: a pc, the depth before, the depth
 /// at the continuation, and one small number.
@@ -584,6 +703,16 @@ struct Body<'p> {
     blk: HashMap<i64, Block>,
     x: Vec<Variable>,
     is_cold: bool,
+}
+
+/// Part 1b: an inlined body's state at its send (`F::inline_body`).
+struct InlineBody<'b> {
+    i: &'b Ins,
+    d: i64,
+    cal: &'b Method,
+    args: &'b [Variable],
+    ops: &'b [Variable],
+    next: i64,
 }
 
 struct F<'a> {
@@ -1150,12 +1279,49 @@ impl<'a> F<'a> {
         let c2 = self.b.ins().icmp_imm(IntCC::Equal, esel, sel);
         let hit = self.b.ins().band(c1, c2);
         let rest = self.cold();
-        self.guard(hit, rest);
+        // Inlined sends, part 1b: at an inlined site a miss is a send that
+        // took the plain way too (counted).
+        let inlined = if bd.is_cold && self.ids.sh.send.is_some() { None } else { p.inline_at.get(&i.offset).map(|&j| &p.m.inl[j]) };
+        if inlined.is_some() {
+            let miss = self.cold();
+            self.guard(hit, miss);
+            self.in_cold(miss, |me| {
+                me.incr(k.w_ninline_plain);
+                let (a, b, c) = (me.c(sel), me.c(bw), me.c(cw));
+                me.tail(me.ids.sh.send_rest, me.fp, me.hdr, a, b, c);
+            });
+        } else {
+            self.guard(hit, rest);
+        }
         self.in_cold(rest, |me| {
             let (a, b, c) = (me.c(sel), me.c(bw), me.c(cw));
             me.tail(me.ids.sh.send_rest, me.fp, me.hdr, a, b, c);
         });
         let m = self.ld(e, k.cache_method);
+        // Inlined sends, part 1b: the method found is the callee compiled in
+        // and its frame would fit: its body, here; else the plain send.
+        let mut body = None;
+        if let Some(cal) = inlined {
+            let is = if k.flags & LOWER_BROKEN_INLINE_NO_COMPARE != 0 { self.c(1) } else { self.b.ins().icmp_imm(IntCC::Equal, m, cal.oop as i64) };
+            let roomb = self.b.create_block();
+            let inl = self.b.create_block();
+            let plain = self.b.create_block();
+            self.b.ins().brif(is, roomb, &[], plain, &[]);
+            self.b.switch_to_block(roomb);
+            if k.flags & LOWER_BROKEN_INLINE_NO_ROOM != 0 {
+                self.b.ins().jump(inl, &[]);
+            } else {
+                // The callee's frame would sit at the operands' top (no
+                // temps): its header there, its operands above.
+                let lim = self.b.ins().iadd_imm(self.hdr, (k.hw + d + k.hw + cal.max_stack) * 8);
+                let end = self.ld(self.s, k.w_stackend);
+                let room = self.b.ins().icmp(IntCC::UnsignedLessThan, lim, end);
+                self.b.ins().brif(room, inl, &[], plain, &[]);
+            }
+            self.b.switch_to_block(plain);
+            self.incr(k.w_ninline_plain);
+            body = Some((inl, cal));
+        }
         let ntab = self.ld(self.s, k.w_ntab);
         let line = self.b.ins().iadd(ntab, m);
         let act = self.ld(line, 0);
@@ -1164,6 +1330,253 @@ impl<'a> F<'a> {
         let rp = self.b.ins().iadd_imm(self.hdr, (k.hw + d - 1 - argc) * 8);
         let c6 = self.c(ri << 32 | bw);
         self.tail_ind(act, rp, self.hdr, self.fp, m, c6);
+        if let Some((inl, cal)) = body {
+            self.b.switch_to_block(inl);
+            self.inline_body(bd, i, d, cal);
+        }
+    }
+
+    /// Inlined sends, part 1b: the callee `cal`'s body at the plain send `i`
+    /// (`d` operands deep, flushed), on values: the receiver and the
+    /// arguments are the caller's operands, the callee's operands are
+    /// variables of the caller's function. A return tail-calls the caller's
+    /// code after the send with the result on top; anything the body's
+    /// inline forms do not take writes the callee's frame and leaves
+    /// (`inline_out`). No poll, no call and no frame on the way. Ends the
+    /// block.
+    fn inline_body(&mut self, bd: &Body, i: &Ins, d: i64, cal: &Method) {
+        let k = self.k;
+        let argc = i.b;
+        let next = i.offset + i.length;
+        self.incr(k.w_ninline);
+        let rcv = self.x(bd, d - 1 - argc);
+        let args: Vec<Variable> = (0..cal.argc).map(|_| self.b.declare_var(I)).collect();
+        for (j, &a) in args.iter().enumerate() {
+            let v = self.x(bd, d - argc + j as i64);
+            self.b.def_var(a, v);
+        }
+        let ops: Vec<Variable> = (0..cal.max_stack.max(1)).map(|_| self.b.declare_var(I)).collect();
+        let z = self.c(0);
+        for &o in &ops { self.b.def_var(o, z); }
+        let mut blk = HashMap::new();
+        for c in cal.ins.iter().filter(|c| c.depth >= 0) { blk.insert(c.offset, self.b.create_block()); }
+        let Some(&first) = blk.get(&0) else { panic!("an inlined callee with no instruction at pc 0") };
+        self.b.ins().jump(first, &[]);
+        let ib = InlineBody { i, d, cal, args: &args, ops: &ops, next };
+        for c in cal.ins.iter().filter(|c| c.depth >= 0) {
+            self.b.switch_to_block(blk[&c.offset]);
+            let cn = c.offset + c.length;
+            let dc = c.depth;
+            let mut ended = false;
+            match c.op {
+                Op::PushTemp => { let v = self.b.use_var(args[c.a as usize]); self.b.def_var(ops[dc as usize], v); }
+                Op::StoreTemp => { let v = self.b.use_var(ops[dc as usize - 1]); self.b.def_var(args[c.a as usize], v); }
+                Op::PushLit => { let v = self.c(cal.lits[c.a as usize] as i64); self.b.def_var(ops[dc as usize], v); }
+                Op::PushSelf => { self.b.def_var(ops[dc as usize], rcv); }
+                Op::PushNil => { let v = self.c(k.nilv); self.b.def_var(ops[dc as usize], v); }
+                Op::PushTrue => { let v = self.c(k.truev); self.b.def_var(ops[dc as usize], v); }
+                Op::PushFalse => { let v = self.c(k.falsev); self.b.def_var(ops[dc as usize], v); }
+                Op::PushInt => { let v = self.c(c.a << 1 | 1); self.b.def_var(ops[dc as usize], v); }
+                Op::Pop => {}
+                Op::Dup => { let v = self.b.use_var(ops[dc as usize - 1]); self.b.def_var(ops[dc as usize], v); }
+                Op::PushIvar => {
+                    let slow = self.cold();
+                    self.slot_guard(rcv, c.a, false, slow, |me| me.inline_out(&ib, c.offset, dc, OUT_READ));
+                    let v = self.slot_c(rcv, c.a);
+                    self.b.def_var(ops[dc as usize], v);
+                }
+                Op::StoreIvar => {
+                    let v = self.b.use_var(ops[dc as usize - 1]);
+                    let slow = self.cold();
+                    self.slot_guard(rcv, c.a, true, slow, |me| me.inline_out(&ib, c.offset, dc, OUT_STORE));
+                    self.inline_store(&ib, rcv, c.a, v, c.offset, dc);
+                }
+                Op::Add | Op::Sub | Op::Mul => {
+                    let a = self.b.use_var(ops[dc as usize - 2]);
+                    let b = self.b.use_var(ops[dc as usize - 1]);
+                    let both = self.b.ins().band(a, b);
+                    let tg = self.b.ins().band_imm(both, 1);
+                    let slow = self.cold();
+                    self.guard(tg, slow);
+                    self.in_cold(slow, |me| me.inline_out(&ib, c.offset, dc, OUT_ARITH));
+                    let b1 = self.b.ins().iadd_imm(b, -1);
+                    let (rr, of) = match c.op {
+                        Op::Add => self.b.ins().sadd_overflow(a, b1),
+                        Op::Sub => self.b.ins().ssub_overflow(a, b1),
+                        _ => {
+                            let a1 = self.b.ins().sshr_imm(a, 1);
+                            self.b.ins().smul_overflow(a1, b1)
+                        }
+                    };
+                    self.guard_not(of, slow);
+                    let rr = if c.op == Op::Mul { self.b.ins().bor_imm(rr, 1) } else { rr };
+                    self.b.def_var(ops[dc as usize - 2], rr);
+                }
+                Op::Lt | Op::Gt | Op::Le | Op::Ge | Op::Eq | Op::Ne => {
+                    let a = self.b.use_var(ops[dc as usize - 2]);
+                    let b = self.b.use_var(ops[dc as usize - 1]);
+                    let both = self.b.ins().band(a, b);
+                    let tg = self.b.ins().band_imm(both, 1);
+                    let slow = self.cold();
+                    self.guard(tg, slow);
+                    self.in_cold(slow, |me| me.inline_out(&ib, c.offset, dc, OUT_ARITH));
+                    let cc = match c.op {
+                        Op::Lt => IntCC::SignedLessThan, Op::Gt => IntCC::SignedGreaterThan,
+                        Op::Le => IntCC::SignedLessThanOrEqual, Op::Ge => IntCC::SignedGreaterThanOrEqual,
+                        Op::Eq => IntCC::Equal, _ => IntCC::NotEqual,
+                    };
+                    let cv = self.b.ins().icmp(cc, a, b);
+                    let (tv, fv) = (self.c(k.truev), self.c(k.falsev));
+                    let rr = self.b.ins().select(cv, tv, fv);
+                    self.b.def_var(ops[dc as usize - 2], rr);
+                }
+                Op::Identical | Op::NotIdentical => {
+                    let a = self.b.use_var(ops[dc as usize - 2]);
+                    let b = self.b.use_var(ops[dc as usize - 1]);
+                    let cv = self.b.ins().icmp(if c.op == Op::Identical { IntCC::Equal } else { IntCC::NotEqual }, a, b);
+                    let (tv, fv) = (self.c(k.truev), self.c(k.falsev));
+                    let rr = self.b.ins().select(cv, tv, fv);
+                    self.b.def_var(ops[dc as usize - 2], rr);
+                }
+                Op::IsNil | Op::NotNil => {
+                    let a = self.b.use_var(ops[dc as usize - 1]);
+                    let cv = self.b.ins().icmp_imm(if c.op == Op::IsNil { IntCC::Equal } else { IntCC::NotEqual }, a, k.nilv);
+                    let (tv, fv) = (self.c(k.truev), self.c(k.falsev));
+                    let rr = self.b.ins().select(cv, tv, fv);
+                    self.b.def_var(ops[dc as usize - 1], rr);
+                }
+                Op::Jump => {
+                    let Some(&tb) = blk.get(&(cn + c.a)) else { panic!("an inlined callee jumps to a pc with no block") };
+                    self.b.ins().jump(tb, &[]);
+                    ended = true;
+                }
+                Op::JumpIfTrue | Op::JumpIfFalse => {
+                    let (taken, other) = if c.op == Op::JumpIfTrue { (k.truev, k.falsev) } else { (k.falsev, k.truev) };
+                    let cv = self.b.use_var(ops[dc as usize - 1]);
+                    let (Some(&tb), Some(&nb)) = (blk.get(&(cn + c.a)), blk.get(&cn)) else {
+                        panic!("an inlined callee's conditional jump has no block")
+                    };
+                    let is_taken = self.b.ins().icmp_imm(IntCC::Equal, cv, taken);
+                    let notb = self.b.create_block();
+                    self.b.ins().brif(is_taken, tb, &[], notb, &[]);
+                    self.b.switch_to_block(notb);
+                    let is_other = self.b.ins().icmp_imm(IntCC::Equal, cv, other);
+                    let slow = self.cold();
+                    self.b.ins().brif(is_other, nb, &[], slow, &[]);
+                    self.b.switch_to_block(slow);
+                    self.inline_out(&ib, c.offset, dc, OUT_JUMP);
+                    ended = true;
+                }
+                Op::ReturnTop | Op::ReturnSelf => {
+                    let v = if c.op == Op::ReturnTop { self.b.use_var(ops[dc as usize - 1]) } else { rcv };
+                    self.inline_return(bd, &ib, v);
+                    ended = true;
+                }
+                _ => panic!("an inlined callee holds an instruction its body does not run inline"),
+            }
+            if !ended {
+                let Some(&nb) = blk.get(&cn) else { panic!("an inlined callee falls through to a pc with no block") };
+                self.b.ins().jump(nb, &[]);
+            }
+        }
+    }
+
+    /// The inlined body's return: the caller's code after the send, the
+    /// result on top (in the frame too when the continuation is the cold
+    /// function, which reads every operand from the frame).
+    fn inline_return(&mut self, bd: &Body, ib: &InlineBody, v: Value) {
+        let k = self.k;
+        let p = bd.p;
+        let dn = ib.d - ib.i.b;
+        let pcv = self.c(ib.next);
+        let z = self.c(0);
+        if p.is_hot(ib.next) {
+            self.tail(self.ids.hot[p.k][&ib.next], self.fp, self.hdr, v, pcv, z);
+        } else {
+            self.st(v, self.hdr, (k.hw + dn - 1) * 8);
+            self.tail(self.ids.cold[p.k], self.fp, self.hdr, z, pcv, z);
+        }
+    }
+
+    /// The way out of an inlined body at the callee's pc `pc`, `dc` operands
+    /// deep there: the callee's frame as an activation writes it (its
+    /// arguments as they are now, its header: the method, the caller's pc
+    /// after the send, fp and header, an empty context; its operands), then
+    /// `k_inline_out` with the cause. The VM continues the callee there.
+    /// Ends the block.
+    fn inline_out(&mut self, ib: &InlineBody, pc: i64, dc: i64, cause: i64) {
+        let k = self.k;
+        let argc = ib.i.b;
+        let fpc = self.b.ins().iadd_imm(self.hdr, (k.hw + ib.d - 1 - argc) * 8);
+        let h = self.b.ins().iadd_imm(self.hdr, (k.hw + ib.d) * 8);
+        if k.flags & LOWER_BROKEN_INLINE_NO_FRAME == 0 {
+            for (j, &a) in ib.args.iter().enumerate() {
+                let v = self.b.use_var(a);
+                self.st(v, fpc, (1 + j as i64) * 8);
+            }
+            let method = self.c(ib.cal.oop as i64);
+            let after = if k.flags & LOWER_BROKEN_INLINE_WRONG_PC != 0 { ib.i.offset } else { ib.next };
+            let cw = self.c(after << 8);
+            let me_fp = self.fp;
+            frame_header(self, h, method, me_fp, cw);
+        }
+        for q in 0..dc {
+            let v = self.b.use_var(ib.ops[q as usize]);
+            self.st(v, h, (k.hw + q) * 8);
+        }
+        let w = self.c(wpack(pc, dc, 0, cause));
+        let z = self.c(0);
+        let out = match self.ids.sh.inline_out { Some(o) => o, None => panic!("an inlined body without its way out") };
+        self.tail(out, fpc, h, w, z, z);
+    }
+
+    /// The inlined body's store into the receiver's slot `slot` (the plain
+    /// store's form, `store`): the barrier word, the store, the post-store
+    /// check and the young barrier; each slow half is the way out at the
+    /// store's own pc, where the VM runs the whole store again with its own
+    /// barriers (a store done twice with one value).
+    fn inline_store(&mut self, ib: &InlineBody, o: Value, slot: i64, v: Value, pc: i64, dc: i64) {
+        let k = self.k;
+        let fptr = self.ld(self.s, k.w_flag);
+        let bw = self.ld32(fptr, 4 * k.flag_barrier_word);
+        let sb = self.cold();
+        self.guard_not(bw, sb);
+        self.in_cold(sb, |me| me.inline_out(ib, pc, dc, OUT_BARRIERS));
+        let table = self.ld(self.s, k.w_table);
+        let sw = self.b.ins().iadd(table, o);
+        let e1 = self.ld(sw, 0);
+        let heap = self.ld(self.s, k.w_heap);
+        let body = self.b.ins().iadd(heap, e1);
+        let addr = self.b.ins().iadd_imm(body, 8 + slot * 8);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(STORE_HEAP));
+        self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
+        let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
+        let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
+        let rel = self.b.ins().band_imm(e1, k.relocating_bit);
+        let relnz = self.b.ins().icmp_imm(IntCC::NotEqual, rel, 0);
+        let bad = self.b.ins().bor(ne, relnz);
+        let sc = self.cold();
+        self.guard_not(bad, sc);
+        self.in_cold(sc, |me| me.inline_out(ib, pc, dc, OUT_CONFLICT));
+        let after = self.b.create_block();
+        let refb = self.b.create_block();
+        let youngb = self.b.create_block();
+        let rm = self.cold();
+        let tg = self.b.ins().band_imm(v, k.tag_mask);
+        self.b.ins().brif(tg, after, &[], refb, &[]);
+        self.b.switch_to_block(refb);
+        let hv = self.header(v);
+        let y = self.b.ins().band_imm(hv, k.young_bit);
+        self.b.ins().brif(y, youngb, &[], after, &[]);
+        self.b.switch_to_block(youngb);
+        let ho = self.header(o);
+        let xr = self.b.ins().bxor(ho, hv);
+        let m = self.b.ins().band_imm(xr, k.nursery_mask);
+        self.b.ins().brif(m, rm, &[], after, &[]);
+        self.b.switch_to_block(rm);
+        self.inline_out(ib, pc, dc, OUT_REMEMBER);
+        self.b.switch_to_block(after);
     }
 
     fn instruction(&mut self, bd: &Body, i: &Ins) {
@@ -1752,6 +2165,18 @@ fn define_shared(module: &mut dyn Module, g: &Gen, ids: &Ids, ctx: &mut Context,
         f.vt(VT_REMEMBER, &[f.s, a, b, site], false);
         continue_cold(&mut f, pc, dn);
     });
+    // Inlined sends, part 1b: the way out of an inlined body. fp and hdr the
+    // callee's frame just written, a the packed word (the callee's pc, its
+    // depth there, -, the cause). The VM continues the callee's frame (its
+    // own code or the interpreter); never "go on".
+    if let Some(out) = ids.sh.inline_out {
+        def!(out, |f, a, b, c| {
+            let (pc, d, _dn, cause) = unpack(&mut f, a);
+            let sp = sp_at(&mut f, d);
+            let r = f.vt(VT_INLINE_OUT, &[f.s, pc, sp, f.fp, f.hdr, cause], true);
+            f.out_or_return(r);
+        });
+    }
     Ok(())
 }
 
@@ -2095,6 +2520,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
         store_conflict: local(module, "k_store_conflict".into())?, remember: local(module, "k_remember".into())?,
         send: if g.k.flags & LOWER_COLD_SEND_HELPER != 0 { Some(local(module, "k_send".into())?) } else { None },
         prim: local(module, "k_prim".into())?,
+        inline_out: if g.k.flags & LOWER_INLINE != 0 { Some(local(module, "k_inline_out".into())?) } else { None },
     };
     let resume = module.declare_data("kajo_resume", Linkage::Local, false, false).map_err(batch("declaring kajo_resume"))?;
     let mut ids = Ids { act: vec![], hot: vec![], cold: vec![], sh, resume };
@@ -2108,7 +2534,7 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
 
     let mut ctx = Context::new();
     let mut fctx = FunctionBuilderContext::new();
-    let mut functions = if ids.sh.send.is_some() { 13 } else { 12 };
+    let mut functions = if ids.sh.send.is_some() { 13 } else { 12 } + if ids.sh.inline_out.is_some() { 1 } else { 0 };
     match caught(|| define_shared(module, &g, &ids, &mut ctx, &mut fctx)) {
         Ok(()) => {}
         Err(Fail::Batch(why)) | Err(Fail::Method(why)) => return Err(format!("the shared functions: {why}")),
@@ -2147,6 +2573,23 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
                 ctx.clear();
                 fctx = FunctionBuilderContext::new();
                 for &id in &fns[done..] { define_stub(module, &g, id, &mut ctx, &mut fctx)?; }
+            }
+        }
+    }
+
+    // Inlined sends, part 1b: what was inlined into each group that stands,
+    // by its hash (the publisher records the callees as the group's
+    // dependencies), and why each other guess was not.
+    if g.k.flags & LOWER_INLINE != 0 {
+        for p in g.plans.iter().filter(|p| !failed[p.k]) {
+            for (j, c) in p.m.inl.iter().enumerate() {
+                let sites = p.inline_at.values().filter(|&&x| x == j).count();
+                if sites > 0 {
+                    reasons.push(format!("inline: {} {} {} {sites}", p.m.h0, p.m.h1, c.oop));
+                } else {
+                    let why = inline_reason(c).unwrap_or("no plain send of its selector");
+                    reasons.push(format!("inline-no: {} {} {} {}", p.m.h0, p.m.h1, c.oop, why.replace(' ', "_")));
+                }
             }
         }
     }
@@ -2458,6 +2901,7 @@ mod tests {
             "W_CLOSURE_ACTIVATIONS", "FRAME_METHOD", "FRAME_CALLER_PC", "FRAME_CALLER_FP", "FRAME_CALLER_HDR",
             "FRAME_CONTEXT", "FRAME_HEADER_WORDS", "EMPTY_CONTEXT", "NILV", "TRUEV", "FALSEV", "OP_ADD", "OP_NOTNIL",
             "OP_VALUE", "W_NFLOATS", "W_RESUME", "W_NCROSS", "ACT_PRIM_FIRST", "ACT_PRIM_LAST", "RESUME_BASE", "UNIT",
+            "W_NINLINE", "W_NINLINE_PLAIN",
         ];
         let mut t = format!("kajo-facts {FACTS_VERSION}\n");
         for n in names { t += &format!("const {n} 8\n"); }
@@ -2550,6 +2994,87 @@ mod tests {
         assert_eq!(rc, 2);
         let m = String::from_utf8_lossy(&msg);
         assert!(m.contains("the test seam's panic"), "{m}");
+    }
+
+    /// Inlined sends, part 1b: a caller that sends `sel` (literal 555) to
+    /// self, with `callee` (the `inline ... iend` lines) as its guess.
+    fn caller_with(callee: &str) -> String {
+        let mut t = facts_with_constants();
+        t += "method 100 0 0 2 0 0 0 5 1 2 0 0 caller\nlits 555\n";
+        t += "ins 0 push_self 0 1 0 0 0 0 0 0\nins 0 send 1 3 0 0 0 1 0 0\nins 0 return_top 4 1 0 0 0 1 0 0\n";
+        t += callee;
+        t += "end\n";
+        t
+    }
+
+    /// An eligible callee (a getter: `^x`, its receiver's slot 0) is
+    /// inlined at its send and reported by its caller's hash; without the
+    /// flag nothing is.
+    #[test]
+    fn an_eligible_callee_is_inlined_and_reported() {
+        let callee = "inline 700 0 0 1 0 0 2 555 0\nilits\niins 0 push_ivar 0 2 0 0 0 0 0 0\niins 0 return_top 2 1 0 0 0 1 0 0\niend\n";
+        let t = caller_with(callee);
+        let (_, r, reasons, _) = object_declining(&t, "aarch64-apple-darwin", LOWER_INLINE).expect("lowered");
+        assert_eq!((r.methods, r.groups, r.declined), (1, 1, 0), "{reasons:?}");
+        assert!(reasons.contains(&"inline: 1 2 700 1".to_string()), "{reasons:?}");
+        let (_, _, plain, _) = object_declining(&t, "aarch64-apple-darwin", 0).expect("lowered");
+        assert!(plain.is_empty(), "{plain:?}");
+    }
+
+    /// The flag's value is the one the VM passes (`nativeLowerInline` in
+    /// Sources/KajoVM/Native/NativeCompile.swift; InlineTests names it too).
+    #[test]
+    fn the_inline_flag_is_the_vms() {
+        assert_eq!(LOWER_INLINE, 262144);
+    }
+
+    /// Each kind of ineligible callee: its reason, and no site inlined.
+    #[test]
+    fn each_kind_of_ineligible_callee_has_its_reason() {
+        let ret = "iins 0 return_top 1 1 0 0 0 1 0 0\n";
+        let cases: Vec<(String, &str)> = vec![
+            (format!("inline 701 0 0 1 0 5 2 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\n{ret}iend\n"), "primitive"),
+            (format!("inline 702 0 0 1 0 0 2 555 1\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\n{ret}iend\n"), "block"),
+            (format!("inline 703 0 0 1 4 0 2 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\n{ret}iend\n"), "flags"),
+            (format!("inline 704 3 0 1 0 0 2 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\n{ret}iend\n"), "arguments"),
+            (format!("inline 705 0 1 1 0 0 2 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\n{ret}iend\n"), "temps"),
+            (format!("inline 706 0 0 1 0 0 17 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\n{ret}iend\n"), "size"),
+            ("inline 707 0 0 1 0 0 4 555 0\nilits 9\niins 0 push_self 0 1 0 0 0 0 0 0\niins 0 send 1 3 0 0 0 1 0 0\niend\n".into(), "send"),
+            ("inline 708 0 0 1 0 0 2 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\niins 0 size 1 1 0 0 0 1 0 1\niend\n".into(), "special send"),
+            ("inline 709 0 0 1 0 0 3 555 0\nilits 9\niins 0 push_closure 0 3 0 0 0 0 0 0\niend\n".into(), "closure"),
+            ("inline 710 0 0 1 0 0 1 555 0\nilits\niins 0 push_this_context 0 1 0 0 0 0 0 0\niend\n".into(), "thisContext"),
+            ("inline 711 0 0 1 0 0 4 555 0\nilits 9\niins 0 push_self 0 1 0 0 0 0 0 0\niins 0 send_super 1 3 0 0 0 1 0 0\niend\n".into(), "super"),
+            ("inline 712 0 0 1 0 0 2 555 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\niins 0 nonlocal_return 1 1 0 0 0 1 0 0\niend\n".into(), "non-local return"),
+            ("inline 713 0 0 1 0 0 2 555 0\nilits\niins 0 jump 0 2 -2 0 0 0 1 0\niend\n".into(), "backward jump"),
+            ("inline 714 0 0 1 0 0 3 555 0\nilits\niins 0 push_self 0 3 0 0 1 0 0 0\niend\n".into(), "ext"),
+            ("inline 715 0 0 1 0 0 2 555 0\nilits\niins 0 push_temp 0 2 0 0 0 0 0 0\niend\n".into(), "temps"),
+        ];
+        for (callee, why) in cases {
+            let (_, methods) = read_facts(&caller_with(&callee)).expect("the facts parse");
+            let c = &methods[0].inl[0];
+            assert_eq!(inline_reason(c), Some(why), "{callee}");
+            let (_, _, reasons, _) = object_declining(&caller_with(&callee), "aarch64-apple-darwin", LOWER_INLINE).expect("lowered");
+            assert!(reasons.iter().any(|r| r.starts_with("inline-no: 1 2 ") && r.ends_with(&why.replace(' ', "_"))), "{why}: {reasons:?}");
+            assert!(!reasons.iter().any(|r| r.starts_with("inline: ")), "{why}: {reasons:?}");
+        }
+    }
+
+    /// A callee guessed for another selector or another argument count is
+    /// not inlined (no plain send of its selector).
+    #[test]
+    fn a_callee_of_another_selector_is_not_inlined() {
+        let callee = "inline 720 0 0 1 0 0 2 556 0\nilits\niins 0 push_self 0 1 0 0 0 0 0 0\niins 0 return_top 1 1 0 0 0 1 0 0\niend\n";
+        let (_, _, reasons, _) = object_declining(&caller_with(callee), "aarch64-apple-darwin", LOWER_INLINE).expect("lowered");
+        assert!(reasons.contains(&"inline-no: 1 2 720 no_plain_send_of_its_selector".to_string()), "{reasons:?}");
+    }
+
+    /// A callee line outside a method, and a method that ends inside one,
+    /// are refused.
+    #[test]
+    fn a_callee_outside_its_method_is_refused() {
+        assert!(read_facts(&v("inline 700 0 0 1 0 0 2 555 0\n")).is_err());
+        let t = v("method 100 0 0 2 0 0 0 1 1 2 0 0 m\nlits\ninline 700 0 0 1 0 0 2 555 0\nend\n");
+        assert!(read_facts(&t).err().unwrap().contains("inside a callee"));
     }
 
     #[test]

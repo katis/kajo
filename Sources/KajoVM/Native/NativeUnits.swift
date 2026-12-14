@@ -187,6 +187,10 @@ struct NativeBoundList {
     /// inside its participation; a key whose method died or was forwarded
     /// is cut in that stop.
     var rebindAfter: [UInt64: UInt64] = [:]
+    /// Inlined sends, part 1b: the sites the lowering inlined into a bound
+    /// method's group (its report), for the verifier: a group with inlined
+    /// sends and no dependency recorded is a failure.
+    var inlineSites: [UInt64: Int] = [:]
 
     /// The bound methods whose groups name `d` (the index).
     func dependents(of d: UInt64) -> [UInt64] {
@@ -231,6 +235,7 @@ struct NativeBoundList {
         entries.removeLast()
         index[gone] = nil
         cutDeps(gone)
+        inlineSites[gone] = nil
     }
 }
 
@@ -248,7 +253,9 @@ struct NativeDeps {
 /// a forward rewrites it) and the oop each named then (what was compiled
 /// in). Under `requestLock`.
 struct NativeDepDeclaration {
-    let method: UInt64
+    /// Part 1b: the declared method by a slot of the weak list (no raw oop
+    /// across a stop); -1 for the callees a request carries.
+    let methodSlot: Int
     let slots: [Int]
     let oops: [UInt64]
 }
@@ -270,6 +277,33 @@ struct NativeRequest {
     /// Part 3a's broken variant `jitRequestNoSlot`: the method's raw oop
     /// (slot -1). 0 otherwise.
     var raw: UInt64 = 0
+    /// Inlined sends, part 1b: the slots of the requests' weak list that
+    /// name the callees the asking worker guessed for the method's plain
+    /// sends (-1: none), at most four, taken with the request under
+    /// `requestLock` (no allocation there); the compile thread reads them at
+    /// the facts' read and frees them, keeping those whose callee was
+    /// compiled in as the group's dependencies (`deps`) until the batch's
+    /// publications end.
+    var g0 = -1, g1 = -1, g2 = -1, g3 = -1
+    var deps: [NativeReqDep] = []
+
+    var guessSlots: [Int] { [g0, g1, g2, g3].filter { $0 >= 0 } }
+    mutating func setGuess(_ i: Int, _ s: Int) {
+        switch i {
+        case 0: g0 = s
+        case 1: g1 = s
+        case 2: g2 = s
+        default: g3 = s
+        }
+    }
+    mutating func clearGuesses() { (g0, g1, g2, g3) = (-1, -1, -1, -1) }
+}
+
+/// Inlined sends, part 1b: a callee compiled into a group, by the slot of
+/// the requests' weak list that named it and the oop it named then.
+struct NativeReqDep {
+    let slot: Int
+    let oop: UInt64
 }
 
 /// Part 3: one reuse of a range, for the verifier at the next stop: the
@@ -493,6 +527,13 @@ func requestMethod(_ b: UnsafeMutablePointer<NativeBinding>, _ s: Int) -> UInt64
     unsafe b.pointee.requestLock.lock()
     defer { unsafe b.pointee.requestLock.unlock() }
     return unsafe b.pointee.queue.pointee.list.oops[s]
+}
+
+/// Part 1b: a request ended before its guesses were read: its slot and its
+/// guesses' slots are free.
+func releaseRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ rq: NativeRequest) {
+    unsafe releaseRequestSlot(b, rq.slot)
+    for s in rq.guessSlots { unsafe releaseRequestSlot(b, s) }
 }
 
 /// Part 2b: the request ended; its slot is free (part 3a: none for the

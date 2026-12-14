@@ -44,7 +44,8 @@ func declareNativeDeps(_ b: UnsafeMutablePointer<NativeBinding>, method m: UInt6
     defer { unsafe b.pointee.requestLock.unlock() }
     var slots: [Int] = []
     for d in deps { slots.append(unsafe b.pointee.queue.pointee.list.take(d)) }
-    unsafe b.pointee.queue.pointee.depDeclarations.append(NativeDepDeclaration(method: m, slots: slots, oops: deps))
+    let ms = unsafe b.pointee.queue.pointee.list.take(m)
+    unsafe b.pointee.queue.pointee.depDeclarations.append(NativeDepDeclaration(methodSlot: ms, slots: slots, oops: deps))
 }
 
 /// The publication of method `m`, inside the publisher's participation (no
@@ -52,16 +53,31 @@ func declareNativeDeps(_ b: UnsafeMutablePointer<NativeBinding>, method m: UInt6
 /// slot read again. A declaration that is used (published or dropped)
 /// leaves the list and frees its slots. The broken variant
 /// `publishIgnoresDeps` takes the oops compiled in whatever the slots say.
-func publicationDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64) -> NativeDepCheck {
+func publicationDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64,
+                     compiled: [NativeReqDep] = []) -> NativeDepCheck {
     unsafe b.pointee.requestLock.lock()
-    guard let k = unsafe b.pointee.queue.pointee.depDeclarations.firstIndex(where: { $0.method == m }) else {
-        unsafe b.pointee.requestLock.unlock()
-        return .none
+    let decl: NativeDepDeclaration
+    if !compiled.isEmpty {
+        // Part 1b: the callees compiled into the group, by the slots their
+        // guesses took (the batch frees them after its publications).
+        decl = NativeDepDeclaration(methodSlot: -1, slots: compiled.map(\.slot), oops: compiled.map(\.oop))
+    } else {
+        guard let k = unsafe b.pointee.queue.pointee.depDeclarations.firstIndex(where: {
+            unsafe b.pointee.queue.pointee.list.oops[$0.methodSlot] == m
+        }) else {
+            unsafe b.pointee.requestLock.unlock()
+            return .none
+        }
+        decl = unsafe b.pointee.queue.pointee.depDeclarations.remove(at: k)
     }
-    let decl = unsafe b.pointee.queue.pointee.depDeclarations.remove(at: k)
     var same = true
     for (i, s) in decl.slots.enumerated() where unsafe b.pointee.queue.pointee.list.oops[s] != decl.oops[i] { same = false }
-    for s in decl.slots { unsafe b.pointee.queue.pointee.list.release(s) }
+    if decl.methodSlot >= 0 {
+        // The seam's declaration is used: its slots go (the request's are
+        // the batch's, freed after its publications).
+        unsafe b.pointee.queue.pointee.list.release(decl.methodSlot)
+        for s in decl.slots { unsafe b.pointee.queue.pointee.list.release(s) }
+    }
     unsafe b.pointee.requestLock.unlock()
     if unsafe !same && !vm.pointee.config.nativeDepSwitches.publishIgnoresDeps { return .stale }
     let om = unsafe vm.pointee.om
@@ -140,6 +156,9 @@ func verifyNativeDeps(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
     unsafe list.pointee.depsGone.removeAll()
     // Part 1b, step 0, item 1: a bound method whose unbinding's E is still
     // remembered was published without the code epoch's wait.
+    for (m, n) in unsafe list.pointee.inlineSites where unsafe list.pointee.deps[m] == nil {
+        problems.append("method \(m) has \(n) inlined sends and no dependency recorded")
+    }
     for (m, e) in unsafe list.pointee.rebindAfter where unsafe list.pointee.index[m] != nil {
         problems.append("method \(m) was published again before the code epoch passed the stop that unbound it (E \(e))")
     }

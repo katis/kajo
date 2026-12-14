@@ -105,6 +105,10 @@ enum LeaveReason: UInt8, Sendable {
     /// polls' and the store halves' ways out of a group a stop unbound.
     /// Last, so no offset the interpreter or a native module reads moves.
     var nativePoll = NativePollWord()
+    /// Inlined sends, part 1b: the words inlined code bumps (`W_NINLINE`,
+    /// `W_NINLINE_PLAIN`). Last, so no offset the interpreter or a native
+    /// module reads moves.
+    var inlined = NativeInlineWords()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -167,6 +171,15 @@ struct NativePollCounters: Sendable, Equatable {
 struct NativePollWord: Sendable, Equatable {
     /// `NativeUnitsShared.unbinds` as this worker's polls last read it.
     var unbindsSeen: UInt64 = 0
+}
+
+/// Inlined sends, part 1b (`Worker.inlined`, the worker's last field): the
+/// words inlined code bumps (the facts' `W_NINLINE` and `W_NINLINE_PLAIN`):
+/// inlined sends run, and sends at an inlined site that took the plain way
+/// (a miss, another method, no room). Read after the worker ended.
+struct NativeInlineWords: Sendable, Equatable {
+    var ran: UInt64 = 0
+    var plain: UInt64 = 0
 }
 
 /// The third review's small fixes, part 2, item 2 (`Worker.floatPath`).

@@ -1017,3 +1017,161 @@ comes first once the part is measured.
    success the quiet value is `longestQuiet`, the largest value the bound
    was compared with. On the head the test prints 0.042 of 60 s
    (`step0/item6-head.txt`).
+
+Step 0's disassembly diff (`~/kajo-scratch/native-tier-core/part3/scripts/disasm-diff.sh`,
+the start against 050a253, the last commit of step 0;
+`disasm/step0/list.txt`): 413 checked functions, 413 the same,
+`interpret` among them (1 543 lines), none unpaired. Step 0's protocol
+change lives in the publisher and in stops, none of it on the hot path's
+objects.
+
+### The candidates and the code
+
+- **Candidates** (`Sources/KajoVM/Native/NativeHot.swift`, `jitGuesses`). A
+  worker that reaches a method's threshold (`jitCount`, at a budget check
+  or where native code left for the method) and has inlining on reads the
+  method's bytecodes (pinned for good) for its first 16 distinct plain
+  send selectors, then the lines of its two lookup caches (the
+  interpreter's and native code's, 1024 each, one pass each) whose
+  selector is one of them; a selector whose lines all name one method
+  (not the asking method itself) gives a guess, at most four. No
+  allocation: a stack buffer of 32 words. The guesses travel with the
+  request (`jitAsk`): one slot of the requests' weak list each, taken
+  under `requestLock` with the request's own (the room check counts them),
+  so a death clears one and a forward rewrites it while it waits
+  (`NativeRequest.g0`...`g3`).
+- **The facts' read** (`compileBatch`, inside the facts' participation):
+  each guess's slot is read again and its callee's facts read from the
+  running heap as a requested method's are (`liveNativeMethodInfo`); a
+  cleared slot or an entry that holds no method is no callee and its slot
+  goes. The facts' text (version 3, `nativeFactsText`) carries each
+  method's callees as `inline`, `ilits`, `iins` and `iend` lines.
+- **Eligibility** (`lower/src/lib.rs`, `inline_reason`), decided by the
+  lowering, which the compile thread runs, from the callee's own facts:
+  no primitive, no flags (handler, unwind, block, needsHome), a method
+  and not a block, at most two arguments and no temp beyond them, at most
+  16 bytes of bytecode, every instruction one the inlined body runs
+  inline: the pushes (self, a literal, nil, true, false, a small
+  integer, an argument, a receiver's slot), a store into an argument or
+  a receiver's slot, pop, dup, forward jumps, the SmallInteger arithmetic
+  and comparisons (`+ - * < > <= >= = ~=`), `== ~~ isNil notNil`, and the
+  returns. Anything else (a send of any kind but those, `ext`, a closure,
+  `thisContext`, super, a non-local return, a backward jump) is a reason,
+  reported per guess (`inline-no: <h0> <h1> <callee> <reason>`); a guess
+  whose selector and argument count match no plain send of the method is
+  "no plain send of its selector". A guess that is not eligible is a
+  plain send. The lowering reports each inlined callee by the group's
+  hash (`inline: <h0> <h1> <callee> <sites>`).
+- **The inlined send** (`F::send`, `F::inline_body`): the plain send's
+  first steps as they are (the operands flushed, the poll's test, the send
+  counted, the cache probed); then the method the line names is compared
+  with the callee's oop, a constant of the code, and the stack is checked
+  for room for the callee's frame (its header at the operands' top, its
+  operands above, as an activation checks); either failing is the plain
+  send, counted (`W_NINLINE_PLAIN`; a probe miss at an inlined site too).
+  The body runs on values: the receiver and the arguments are the
+  caller's operands, the callee's operands Cranelift variables; its blocks
+  are the callee's pcs (forward jumps only). Its return tail-calls the
+  caller's hot function after the send with the result on top (the cold
+  function, with the result also stored in the frame, when that pc is not
+  hot). Each inlined send bumps `W_NINLINE`. No poll, no call and no frame
+  on the way.
+- **The way out** (`F::inline_out`, `k_inline_out`, VT15
+  `nativeInlineOut`): a slot guard, a store's guard (read-only, bytes, too
+  few slots), the marking barrier's word, a post-store conflict (a
+  relocating receiver), the young barrier's remember, an arithmetic or a
+  comparison the SmallInteger form does not take, a jump on a non-Boolean.
+  It writes the callee's frame as an activation writes it (its arguments
+  as they are now, its five header words: the callee, the caller's pc
+  after the send, the caller's fp and header, an empty context; its
+  operands at the instruction's depth), then tail-calls the shared
+  `k_inline_out`, which calls VT15 with the callee's registers at the
+  instruction that was not taken. The VM counts the cause and continues
+  the callee's frame through `nativeContinue` with the caller's frame as
+  the frame native code was in: in the callee's own code when it has a
+  group (its cold function at that pc), else interpreted, with the
+  caller's native marker set so that the callee's return resumes the
+  caller natively. The VM redoes the instruction there with its own code:
+  for a store's slow half that is the whole store again through the VM's
+  barriers (a store done twice with one value), where the brief had the
+  plain store's void call after the frame (a deviation, below).
+  **Which frame is on top when each VM call returns:** VT15 is the
+  inlined body's only call into the VM, and the callee's frame is written
+  before it, so the frame on top when it returns, and in every stop inside
+  it, is the callee's own; `nativeContinue` reads the callee's line. Every
+  other VM call of the caller's code (the plain send's slow halves, the
+  polls, the caller's own stores) is the plain code's, after which the
+  frame on top is the caller's or a frame the VM activated, as before
+  this part.
+- **Versions**: the interface version 5 (`nativeFormatVersion`; VT15 and
+  the worker's words `W_NINLINE` and `W_NINLINE_PLAIN`, `Worker.inlined`,
+  the worker's last field, in the layout constants, so the layout hash
+  moved); the facts' version 3. The lowering's flag `LOWER_INLINE`
+  (262144) is set by the compile thread only (`NativeJitConfig.inline`;
+  `KAJO_JIT_INLINE=0` off, `=1` on, unset `NativeJitConfig.inlineByDefault`,
+  false until the rule decides); `kajo aot` never sets it, and
+  `k_inline_out` is defined only with it, so `kajo aot`'s objects keep
+  their bytes. The broken variants are lowering flags the tests pass
+  (`LOWER_BROKEN_INLINE_NO_FRAME`, `_WRONG_PC`, `_NO_ROOM`,
+  `_NO_COMPARE`).
+- **Dependencies**: a group's dependencies are the callees the lowering
+  inlined into it, whichever request of the batch carried the guess (two
+  methods of one content share a group); their slots stay taken until
+  the batch's publications end, where `publicationDeps` reads them again
+  (a cleared or rewritten slot drops the request); every other guess's
+  slot goes after the lowering. The test seam's declaration is now keyed
+  by a slot of the weak list too (no raw oop of a method across a stop).
+  The verifier: a bound group whose report counted inlined sites and that
+  has no dependency recorded is a failure (`NativeBoundList.inlineSites`).
+- **Counters**: on the run line under `--jit`, `jitInline`,
+  `jitInlineGuesses` (guesses read at the facts' read),
+  `jitInlineSites` (sites compiled with a guess), `jitInlineGroups`,
+  `jitInlineNot` (guesses not inlined, by reason), `jitInlined` (inlined
+  sends run), `jitInlinePlain` (sends at an inlined site that took the
+  plain way), `jitInlineOutRead`, `...Store`, `...Barriers`,
+  `...Conflict`, `...Remember`, `...Arith`, `...Jump` (ways out by
+  cause); groups unbound for a dependency are part 1a's
+  `nativeDepUnboundDeath` and `nativeDepUnboundForward`.
+
+### Tests
+
+- Lowering unit tests (`lower/src/lib.rs`): an eligible callee (a
+  getter) is inlined at its send and reported by its caller's hash, and
+  nothing is without the flag; each kind of ineligible callee has its
+  reason and no site (primitive, block, flags, arguments, temps, size,
+  send, special send, closure, `thisContext`, super, non-local return,
+  backward jump, ext, an argument index past the arguments); a callee of
+  another selector is "no plain send of its selector"; a callee line
+  outside its method, and a method that ends inside one, are refused; the
+  flag's value is the VM's. `lower-test` reads 28 of 28.
+- `InlineTests` (VM, the compile thread's steps driven by the test):
+  a getter, a setter and a constant inlined, right answer, every send of
+  the three sites but the probe's misses inlined; inlining off compiles no
+  site; a site that turns polymorphic (a subclass's override) takes the
+  plain way; ways out reached by holding the state: an overflowing `sq`
+  (arithmetic), a jump on a non-Boolean (the error names `ICell>>pick:`,
+  the callee's frame), a read-only receiver at a setter (the refusal names
+  `ICell>>x:`), a young value into an old receiver (remember; a collection
+  after keeps it), a store while a marking cycle is held (the barriers);
+  a callee replaced by an install takes the plain way and its death at
+  the next collection unbinds the caller (`nativeDepUnboundDeath` 1); a
+  callee replaced while a worker is held on the way out (VT15's hook,
+  the callee's frame written) and while a worker is held in a primitive
+  the caller called: right answers, no inlined body of the replaced
+  callee run after the stop; an older module (interface version 4)
+  refused at the bind. Broken variants as lowering flags: no probe
+  compare (the override's answer wrong: 5651 for 5750), the wrong caller
+  pc (the callee returns to the send and sends `sq` to its result: a
+  `doesNotUnderstand #sq` of a LargePositiveInteger); no frame written
+  and no room check crash, by hand (`KAJO_INLINE_BROKEN=noframe|noroom`).
+- The random programs under the hot JIT with inlining, with and without
+  the replacing thread (`randomProgramsAgreeWithTheirModelUnderTheHotJitInlining`
+  and `...ReplacingMethods`, 8 configurations, tallies of their own, the
+  tally rule's rows): every answer the model's; driven past their ten
+  seeds (to `KAJO_HOT_ENTRY_SEED_BOUND`, 300) until an inlined send ran
+  and, with the replacing step, a group was unbound for a dependency;
+  not under `preemptEveryPoll` and `stopEveryPoll`, where every send's
+  poll is due and takes the plain send before the probe (no inlined body
+  runs there by design); under `collectEveryAllocation` with the
+  replacing step only the unbinding is driven (300 seeds ran no inlined
+  send there: every allocation's stop flushes the caches the probe reads).

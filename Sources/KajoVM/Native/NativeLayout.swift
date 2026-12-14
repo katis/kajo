@@ -19,7 +19,10 @@
 /// 4 since part 3a of docs/modules/native-tier-compile.md: `W_CACHE` names native
 /// code's own lookup cache (`Worker.nativeCache`, at the worker's end).
 /// (The layout hash moved with it, so every older module is refused at the bind.)
-package let nativeFormatVersion: UInt64 = 4
+/// 5 since inlined sends, part 1b (docs/modules/inlined-sends.md): the vtable's slot 15
+/// (VT_INLINE_OUT, `nativeInlineOut`) and the worker's words `W_NINLINE` and
+/// `W_NINLINE_PLAIN` (at the worker's end) in the layout constants.
+package let nativeFormatVersion: UInt64 = 5
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -104,6 +107,10 @@ package enum NativeLayout {
             // VT_INVOKE; every other primitive method's activation is `k_prim`.
             ("ACT_PRIM_FIRST", UInt64(ActivationPrimitive.first)),
             ("ACT_PRIM_LAST", UInt64(ActivationPrimitive.last)),
+            // Inlined sends, part 1b: the worker's counts of inlined sends
+            // run and of sends at an inlined site that took the plain way.
+            ("W_NINLINE", off(\Worker.inlined.ran)),
+            ("W_NINLINE_PLAIN", off(\Worker.inlined.plain)),
         ]
     }()
 

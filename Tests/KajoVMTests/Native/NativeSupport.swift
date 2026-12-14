@@ -63,6 +63,9 @@ enum NativeTest {
     /// tick and two calls, since a program lasts milliseconds).
     @TaskLocal static var jitMode = "all"
     static var hot: Bool { jit && jitMode == "hot" }
+    /// Inlined sends, part 1b: the random programs' runtimes under the hot
+    /// compile thread inline (their suites have tallies of their own).
+    @TaskLocal static var jitInline = false
 
     /// Part 2c: unit 0 for the compile thread (a batch of no method: the
     /// trampoline and the shared functions) for an image's nil, true and
@@ -82,13 +85,14 @@ enum NativeTest {
 
     /// Part 2c: the compile thread's configuration over the test library.
     static func jitConfig(mode: String = "all", batch: Int = 32, region: CodeRegion? = nil, holdUs: Int = 0,
-                          ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000) throws -> NativeJitConfig {
+                          ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000,
+                          inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0) throws -> NativeJitConfig {
         let lib = try #require(lowerLibrary, "scripts/lower-build.sh")
         let lower = try #require(AOTLowering.memorySymbol("kajo_lower_memory", library: lib))
         let release = try #require(AOTLowering.memorySymbol("kajo_lower_memory_release", library: lib))
         return NativeJitConfig(mode: mode, chosen: nil, flags: AOTLowering.flags(CompileMode.all.options) & ~UInt64(1), batch: batch,
                                lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
-                               ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs)
+                               ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs, inline: inline, inlineFlags: inlineFlags)
     }
 
     /// The lowering's library: this checkout's `.build/lower/release/`

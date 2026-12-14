@@ -101,10 +101,21 @@ package struct NativeHashKey: Hashable, Sendable {
     package let calls: Int
     package let entry: Bool
     package let gatherUs: Int
+    /// Inlined sends, part 1b (docs/modules/inlined-sends.md): workers guess
+    /// callees for the methods they ask for and the lowering inlines the
+    /// eligible ones (`LOWER_INLINE`, set here only; `KAJO_JIT_INLINE=0`
+    /// off, `=1` on, unset `inlineByDefault`). `inlineFlags`: more lowering
+    /// flags with it (the tests' broken variants).
+    package let inline: Bool
+    package let inlineFlags: UInt64
+    /// The default under `--jit` (decided by the part's rule,
+    /// ~/kajo-scratch/inlining/v1/rule.txt).
+    package static let inlineByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
-                 ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000) {
+                 ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000,
+                 inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -119,8 +130,14 @@ package struct NativeHashKey: Hashable, Sendable {
         self.calls = max(1, min(calls, 65535))
         self.entry = entry
         self.gatherUs = max(0, gatherUs)
+        self.inline = inline
+        self.inlineFlags = inlineFlags
     }
 }
+
+/// Inlined sends, part 1b: the lowering's flag (`LOWER_INLINE` in
+/// `lower/src/lib.rs`; both sides' tests name the value).
+package let nativeLowerInline: UInt64 = 262144
 
 /// The resume table's spans not held by any unit: first fit, else the
 /// high-water mark. The publisher's alone.
@@ -239,6 +256,13 @@ struct NativeCompileOwn {
     var firstPublishedNs: UInt64 = 0
     var startNs: UInt64 = 0
     var declinedReasons: [String] = []
+    /// Inlined sends, part 1b: guesses read at the facts' read, sites
+    /// compiled with a guess (inlined), groups with inlined code, and the
+    /// guesses not inlined by the lowering's reason.
+    var inlineGuesses = 0
+    var inlineSites = 0
+    var inlineGroups = 0
+    var inlineNot: [String: Int] = [:]
     /// The QoS to restore after a participation (raised for it).
     var restore: UInt32? = nil
 }
@@ -298,8 +322,9 @@ func liveNativeMethodInfo(_ om: ObjectMemory, _ m: Oop) -> NativeMethodInfo? {
 }
 
 /// The facts' format version the lowering reads (`FACTS_VERSION` in
-/// `lower/src/lib.rs`).
-package let nativeFactsVersion = 2
+/// `lower/src/lib.rs`). 3 since inlined sends, part 1b: a method may carry
+/// its guessed callees (`inline` ... `iend`).
+package let nativeFactsVersion = 3
 
 /// The facts as the lowering reads them: a version line, the layout
 /// constants (so the layout hash stays this side's), the unit's first index
@@ -308,7 +333,7 @@ package let nativeFactsVersion = 2
 /// and plain instructions. `kajo aot`'s object file and the compile thread
 /// write their text here, one function for both.
 package func nativeFactsText(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOop: UInt64, falseOop: UInt64,
-                             resumeBase: Int = 0, unit: Int = 0) -> String {
+                             resumeBase: Int = 0, unit: Int = 0, inlines: [UInt64: [NativeMethodInfo]] = [:]) -> String {
     var d = "kajo-facts \(nativeFactsVersion)\n"
     d.reserveCapacity(infos.count * 700 + 4096)
     for (n, v) in NativeLayout.constants { d += "const \(n) \(v)\n" }
@@ -325,6 +350,16 @@ package func nativeFactsText(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOo
         d += "lits" + m.literals.map { " \($0)" }.joined() + "\n"
         for i in m.instructions {
             d += "ins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
+        }
+        // Inlined sends, part 1b: the callees a worker guessed for the
+        // method's plain sends (the lowering decides which it inlines).
+        for c in inlines[m.oop] ?? [] {
+            d += "inline \(c.oop) \(c.argc) \(c.temps) \(c.maxStack) \(c.flags) \(c.primitive) \(c.codeLength) \(c.selector) \(c.isBlock ? 1 : 0)\n"
+            d += "ilits" + c.literals.map { " \($0)" }.joined() + "\n"
+            for i in c.instructions {
+                d += "iins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
+            }
+            d += "iend\n"
         }
         d += "end\n"
     }
@@ -356,7 +391,7 @@ private struct Lowered {
 }
 
 /// `text` lowered into memory through the configured front.
-private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String) -> Lowered {
+private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String, inline: Bool) -> Lowered {
     typealias MemoryFn = @convention(c) (UnsafePointer<UInt8>?, Int, UInt64, UnsafeRawPointer?, UnsafeMutableRawPointer,
                                          UnsafeMutablePointer<UInt8>, Int) -> UnsafeMutableRawPointer?
     let report = UnsafeMutableRawPointer.allocate(byteCount: 17 * 8, alignment: 8)
@@ -370,7 +405,7 @@ private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String) -> Lowered 
     let lower = unsafe unsafeBitCast(jit.lower, to: MemoryFn.self)
     let bytes = Array(text.utf8)
     let handle = bytes.withUnsafeBufferPointer { b in
-        unsafe lower(b.baseAddress, b.count, jit.flags, jit.region, report, message, 1 << 16)
+        unsafe lower(b.baseAddress, b.count, jit.flags | (inline ? nativeLowerInline | jit.inlineFlags : 0), jit.region, report, message, 1 << 16)
     }
     func word(_ i: Int) -> Int { Int(truncatingIfNeeded: unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }
     var out = Lowered()
@@ -461,7 +496,7 @@ func compileStep(_ vm: VMPointer) -> Bool {
     if unsafe own.pointee.compile.stopped != nil {
         // Compiling stopped (a full or refused region, no span, no slot): a
         // request's slot is freed and the program goes on.
-        for rq in batch { unsafe releaseRequestSlot(b, rq.slot) }
+        for rq in batch { unsafe releaseRequest(b, rq) }
         unsafe vm.count(.nativeJitRequestsAfterStop, UInt64(batch.count))
     } else {
         unsafe compileBatch(vm, b, ps, jit, batch)
@@ -539,6 +574,8 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     var reqs: [NativeRequest] = []
     let outside = csw.jitFactsReadOutside
     var early: [UInt64] = []
+    // Part 1b: the callees each method's request guessed, by the method.
+    var candidates: [UInt64: [(slot: Int, info: NativeMethodInfo)]] = [:]
     // Part 3a: a method asked for twice (two workers, or a worker and an
     // install) is lowered once; the later request's slot is freed.
     var seen = Set<UInt64>()
@@ -555,44 +592,70 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
         }
         let m = unsafe outside ? early[i] : requestMethod(b, rq)
         if m == 0 {
-            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe releaseRequest(b, rq)
             unsafe vm.count(.nativeRequestsDead)
             continue
         }
         if !requestNamesAMethod(om, m) {
             unsafe nativeVerifierFailed(vm, b, "the compile thread's request names entry \(m), which holds no method (a freed entry read for the facts)")
-            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe releaseRequest(b, rq)
             unsafe vm.count(.nativeRequestsDropped)
             continue
         }
         if unsafe nativeGroup(b.pointee.table, m) != nil {
-            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe releaseRequest(b, rq)
             unsafe vm.count(.nativeRequestsAlreadyBound)
             continue
         }
-        // Part 1b, step 0, item 1: no lowering while it must wait.
+        // Part 1b, step 0, item 1: no lowering while it must wait (the
+        // guesses go; the request comes back with none).
         if !outside, let e = unsafe nativeRebindWait(vm, b, m) {
-            unsafe nativeRebindDefer(vm, ps, rq, e)
+            var w = rq
+            for s in rq.guessSlots { unsafe releaseRequestSlot(b, s) }
+            w.clearGuesses()
+            unsafe nativeRebindDefer(vm, ps, w, e)
             continue
         }
         if !seen.insert(m).inserted {
-            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe releaseRequest(b, rq)
             unsafe vm.count(.nativeJitDuplicates)
             continue
         }
         guard let info = liveNativeMethodInfo(om, Oop(raw: m)) else {
             unsafe own.pointee.compile.unreadable += 1
-            unsafe releaseRequestSlot(b, rq.slot)
+            unsafe releaseRequest(b, rq)
             continue
         }
+        // Inlined sends, part 1b: each guess's callee, read from its slot
+        // inside this participation (a death cleared it, a forward rewrote
+        // it), with its facts; a cleared slot or no method's entry is no
+        // callee, and its slot goes now.
+        var cands: [(slot: Int, info: NativeMethodInfo)] = []
+        for gs in rq.guessSlots {
+            let g = unsafe outside ? 0 : requestMethod(b, gs)
+            if g != 0, requestNamesAMethod(om, g), let gi = liveNativeMethodInfo(om, Oop(raw: g)) {
+                cands.append((gs, gi))
+            } else {
+                unsafe releaseRequestSlot(b, gs)
+            }
+        }
+        unsafe own.pointee.compile.inlineGuesses += cands.count
+        if !cands.isEmpty { candidates[m] = cands }
+        var kept = rq
+        kept.clearGuesses()
         infos.append(info)
-        reqs.append(rq)
+        reqs.append(kept)
     }
     if !outside { unsafe leaveTimed(vm, pw, own, since: t) }
     unsafe own.pointee.compile.factsNs &+= nanoseconds() &- tf
     unsafe own.pointee.compile.methodsRead += infos.count
-    guard !infos.isEmpty else { return }
-    func dropAll() { for rq in reqs { unsafe releaseRequestSlot(b, rq.slot) } }
+    // Part 1b: the guesses' slots of a batch that is not published.
+    func dropCandidates() { for (_, cs) in candidates { for c in cs { unsafe releaseRequestSlot(b, c.slot) } } }
+    guard !infos.isEmpty else { dropCandidates(); return }
+    func dropAll() {
+        for rq in reqs { unsafe releaseRequestSlot(b, rq.slot) }
+        dropCandidates()
+    }
     // 2. A span and a unit slot.
     let bound = infos.reduce(1) { $0 + $1.instructions.count }
     let u = unsafe b.pointee.made.pointee.load(ordering: .relaxed)
@@ -611,9 +674,10 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     // 3. The lowering, outside the VM with no lock held.
     if jit.holdUs > 0 { Sleep.microseconds(UInt32(min(jit.holdUs, 10_000_000))) }
     let text = unsafe nativeFactsText(infos, nilOop: vm.pointee.image.nilObject.raw, trueOop: vm.pointee.image.trueObject.raw,
-                                      falseOop: vm.pointee.image.falseObject.raw, resumeBase: base, unit: u)
+                                      falseOop: vm.pointee.image.falseObject.raw, resumeBase: base, unit: u,
+                                      inlines: candidates.mapValues { $0.map(\.info) })
     let tl = nanoseconds()
-    let l = lowerIntoMemory(jit, text)
+    let l = lowerIntoMemory(jit, text, inline: jit.inline)
     unsafe own.pointee.compile.lowerNs &+= nanoseconds() &- tl
     unsafe own.pointee.compile.regionBytes = max(own.pointee.compile.regionBytes, l.regionBytes)
     unsafe own.pointee.compile.regionCodeHigh = max(own.pointee.compile.regionCodeHigh, l.regionCodeHigh)
@@ -636,7 +700,44 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     unsafe own.pointee.compile.lowered += Int(module.methodsGenerated)
     unsafe own.pointee.compile.declined += Int(module.methodsDeclined)
     unsafe own.pointee.compile.failed += l.declined.filter { $0.contains(": the lowering failed:") }.count
-    if unsafe own.pointee.compile.declinedReasons.count < 64 { unsafe own.pointee.compile.declinedReasons += l.declined.prefix(8) }
+    if unsafe own.pointee.compile.declinedReasons.count < 64 {
+        unsafe own.pointee.compile.declinedReasons += l.declined.filter { !$0.hasPrefix("inline") }.prefix(8)
+    }
+    // Part 1b: what the lowering inlined into each group (by its hash) and
+    // why it did not inline the other guesses. A group's dependencies are
+    // the callees compiled into it, whichever request of the batch carried
+    // the guess (two methods of one content share a group); their slots are
+    // kept for the publication's read, every other guess's slot goes now.
+    var inlinedBy: [NativeHashKey: (oops: Set<UInt64>, sites: Int)] = [:]
+    for line in l.declined {
+        let f = line.split(separator: " ")
+        guard f.count == 5, let h0 = UInt64(f[1]), let h1 = UInt64(f[2]), let o = UInt64(f[3]) else { continue }
+        let key = NativeHashKey((h0, h1))
+        if f[0] == "inline:" {
+            let n = Int(f[4]) ?? 0
+            inlinedBy[key, default: ([], 0)].oops.insert(o)
+            inlinedBy[key, default: ([], 0)].sites += n
+            unsafe own.pointee.compile.inlineSites += n
+        } else if f[0] == "inline-no:" {
+            unsafe own.pointee.compile.inlineNot[String(f[4]), default: 0] += 1
+        }
+    }
+    unsafe own.pointee.compile.inlineGroups += inlinedBy.count
+    var groupDeps: [NativeHashKey: [NativeReqDep]] = [:]
+    var keptSlots: [Int] = []
+    for info in infos {
+        let key = NativeHashKey(info.hash)
+        for c in candidates[info.oop] ?? [] {
+            if let x = inlinedBy[key], x.oops.contains(c.info.oop), !(groupDeps[key]?.contains { $0.oop == c.info.oop } ?? false) {
+                groupDeps[key, default: []].append(NativeReqDep(slot: c.slot, oop: c.info.oop))
+                keptSlots.append(c.slot)
+            } else {
+                unsafe releaseRequestSlot(b, c.slot)
+            }
+        }
+    }
+    candidates = [:]
+    defer { for s in keptSlots { unsafe releaseRequestSlot(b, s) } }
     unsafe vm.count(.nativeJitMethodsLowered, module.methodsGenerated)
     guard module.resumeBase == base && module.resumeCount <= bound && module.refusal(image: unsafe vm.pointee.image) == nil else {
         unsafe nativeVerifierFailed(vm, b, "unit \(u) came back with resume range \(module.resumeBase) + \(module.resumeCount), asked \(base) + \(bound)")
@@ -660,7 +761,11 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
             unsafe releaseRequestSlot(b, rq.slot)
             continue
         }
-        if unsafe publishCompiled(vm, b, ps, rq, unit: u, group: UInt(bitPattern: g), registered: &registered) == .published {
+        let key = NativeHashKey(info.hash)
+        var withDeps = rq
+        withDeps.deps = groupDeps[key] ?? []
+        if unsafe publishCompiled(vm, b, ps, withDeps, unit: u, group: UInt(bitPattern: g), registered: &registered,
+                                  inlineSites: inlinedBy[key]?.sites ?? 0) == .published {
             unsafe own.pointee.compile.lastPublishedNs = nanoseconds()
         }
     }
@@ -680,7 +785,7 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
 /// checked, the hash compared again, the unit registered before its first
 /// line store, the line stored with two releasing stores, the bound list.
 func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>,
-                     _ rq: NativeRequest, unit u: Int, group: UInt, registered: inout Bool) -> NativePublishOutcome {
+                     _ rq: NativeRequest, unit u: Int, group: UInt, registered: inout Bool, inlineSites: Int = 0) -> NativePublishOutcome {
     let sw = unsafe vm.pointee.config.testSwitches
     let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
     let own = unsafe ps.pointee.own
@@ -700,8 +805,10 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     let intoRetired = unsafe vm.pointee.config.nativeCompileSwitches.jitPublishIntoRetired
     let unitState = unsafe b.pointee.lives[u].state.load(ordering: .acquiring)
     if registered && !intoRetired && unitState != NativeUnitState.registered {
+        var back = rq
+        back.deps = []
         unsafe b.pointee.requestLock.lock()
-        unsafe b.pointee.queue.pointee.items.append(rq)
+        unsafe b.pointee.queue.pointee.items.append(back)
         unsafe b.pointee.requestLock.unlock()
         unsafe vm.count(.nativeRequestsDeferred)
         return out(.dropped)
@@ -727,7 +834,9 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     // epoch passed the stop that unbound it (before the dependencies' read,
     // which uses their declaration).
     if let e = unsafe nativeRebindWait(vm, b, m) {
-        unsafe nativeRebindDefer(vm, ps, rq, e)
+        var back = rq
+        back.deps = []
+        unsafe nativeRebindDefer(vm, ps, back, e)
         return out(.dropped)
     }
     let g = unsafe UnsafeRawPointer(bitPattern: group).unsafelyUnwrapped
@@ -741,8 +850,9 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
             return out(.dropped)
         }
     }
-    // Inlined sends, part 1a: the dependencies' slots read again.
-    let deps = unsafe publicationDeps(vm, b, m)
+    // Inlined sends, part 1a: the dependencies' slots read again (part 1b:
+    // the callees compiled in, from the request; else the seam's).
+    let deps = unsafe publicationDeps(vm, b, m, compiled: rq.deps)
     if case .stale = deps {
         unsafe releaseRequestSlot(b, rq.slot)
         unsafe vm.count(.nativeDepPublishDropped)
@@ -765,6 +875,7 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     unsafe b.pointee.lives[u].groups.wrappingAdd(1, ordering: .relaxed)
     unsafe b.pointee.bound.pointee.append(NativeBound(oop: m, group: group, handle: -1, verified: false))
     unsafe recordNativeDeps(vm, b, m, deps)
+    if inlineSites > 0 { unsafe b.pointee.bound.pointee.inlineSites[m] = inlineSites }
     unsafe nativeVerifyEvent(b)
     // Part 3a: workers flush their lookup caches at their next budget check
     // (a method in a cache from before is not entered at a send).

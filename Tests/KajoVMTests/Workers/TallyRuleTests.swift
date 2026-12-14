@@ -52,6 +52,18 @@ let tallyRows: [(tally: String, function: String, reason: String)] = [
     ("randomScavengesHotReplacing", "runRandom", "adds; the hot replacing test takes it"),
     ("randomHotReplacingCounts", "runRandom", "adds the workers' counters; the hot replacing test takes it"),
     ("randomHotReplaced", "RandomReplacer", "adds at its finish under the hot compile thread; its replacing test takes it"),
+    // Inlined sends, part 1b: the inlining suites' tallies.
+    ("randomInline", "runRandom", "adds; the inlining test takes it"),
+    ("randomInlineNative", "runRandom", "adds; the inlining test takes it"),
+    ("randomScavengesInline", "runRandom", "adds; the inlining test takes it"),
+    ("randomInlineCounts", "runRandom", "adds the workers' counters; the inlining test takes it"),
+    ("randomInlineWords", "runRandom", "adds the inlined sends; the inlining test takes it"),
+    ("randomInlineReplacing", "runRandom", "adds; the inlining replacing test takes it"),
+    ("randomInlineReplacingNative", "runRandom", "adds; the inlining replacing test takes it"),
+    ("randomScavengesInlineReplacing", "runRandom", "adds; the inlining replacing test takes it"),
+    ("randomInlineReplacingCounts", "runRandom", "adds the workers' counters; the inlining replacing test takes it"),
+    ("randomInlineReplacingWords", "runRandom", "adds the inlined sends; the inlining replacing test takes it"),
+    ("randomInlineReplaced", "RandomReplacer", "adds at its finish under the inlining compile thread; its replacing test takes it"),
 ]
 
 /// What the rule found in `files` (path and text): the tallies, and each

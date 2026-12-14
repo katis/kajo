@@ -416,6 +416,11 @@ func retireInside(_ kind: NativeWrapperKind, variant: String? = nil) throws -> I
         let lits = rt.vm.inspect { $0.load(blk, MethodLayout.literals) }
         let block = rt.vm.inspect { om in (0..<Int(om.count(of: lits))).map { om.load(lits, $0) }.first { $0.isObject && om.classIndex(of: $0) == WellKnown.method } }
         (target, selector, arg, want) = (block ?? .none, "blk:", 3000, 3000 * 3001 / 2)
+    case .inlineOut:
+        // Inlined sends, part 1b: not a unit's shared function of this
+        // vehicle (InlineTests holds a worker there).
+        Issue.record("retireInside has no case for the inlined body's way out")
+        return InsideResult()
     }
     let box = InsideWrapper(vm: rt.vm, kind: kind, target: target)
     let hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)

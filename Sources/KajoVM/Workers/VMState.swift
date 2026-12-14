@@ -474,6 +474,13 @@ enum Counter: Int, CaseIterable {
     /// Inlined sends, part 1b, step 0, item 1: requests of a method unbound
     /// for a dependency deferred until the code epoch passed that stop.
     case nativeRebindDeferred
+    /// Inlined sends, part 1b: the ways out of an inlined body by cause
+    /// (`nativeInlineOut`): a slot read's guard, a store's guard, the
+    /// marking barrier, a relocating receiver, the young barrier, an
+    /// arithmetic or a comparison the inline form does not take, a jump on
+    /// a non-Boolean.
+    case nativeInlineOutRead, nativeInlineOutStore, nativeInlineOutBarriers, nativeInlineOutConflict
+    case nativeInlineOutRemember, nativeInlineOutArith, nativeInlineOutJump
 }
 
 /// A snapshot of the counters.

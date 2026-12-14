@@ -28,7 +28,8 @@ import KajoVM
 // and KAJO_COMPILE_REFUSE=1 (a region of its own, or one the system
 // refuses), KAJO_JIT_BATCH (32), KAJO_JIT_HOLD_US (0), KAJO_JIT_TICKS (64),
 // KAJO_JIT_CALLS (256), KAJO_JIT_GATHER_US (2000) and KAJO_JIT_ENTRY=0 (the
-// interpreter's entry off), as part 3a has them; since this module also
+// interpreter's entry off), as part 3a has them; KAJO_JIT_INLINE (0 or 1:
+// inlined sends off or on, inlined sends part 1b); since this module also
 // KAJO_JIT_UNIT0_FAIL=1 (a seam: unit 0's lowering fails, the cause
 // `lowering`, explicit and default alike) and KAJO_JIT_BROKEN=nosecondhalf
 // (the broken variant: the options get the compile thread with no second
@@ -64,6 +65,9 @@ package struct JitRefusal: Error, Sendable, Equatable {
     let lower: UnsafeRawPointer, release: UnsafeRawPointer
     let ticks: Int, calls: Int, gather: Int, batch: Int, holdUs: Int
     let entry: Bool
+    /// Inlined sends, part 1b: KAJO_JIT_INLINE (0 off, 1 on, unset the
+    /// default, `NativeJitConfig.inlineByDefault`).
+    let inline: Bool
     let failUnit0: Bool
     let broken: Bool
 
@@ -79,7 +83,7 @@ package struct JitRefusal: Error, Sendable, Equatable {
 
     init(name: String, mode: CompileMode, hasUnit0: Bool, seam: String?, library: String?, region: CodeRegion?,
          lower: UnsafeRawPointer, release: UnsafeRawPointer, ticks: Int, calls: Int, gather: Int, batch: Int,
-         holdUs: Int, entry: Bool, failUnit0: Bool, broken: Bool) {
+         holdUs: Int, entry: Bool, inline: Bool, failUnit0: Bool, broken: Bool) {
         self.name = name
         self.mode = mode
         self.hasUnit0 = hasUnit0
@@ -94,6 +98,7 @@ package struct JitRefusal: Error, Sendable, Equatable {
         self.batch = batch
         self.holdUs = holdUs
         self.entry = entry
+        self.inline = inline
         self.failUnit0 = failUnit0
         self.broken = broken
     }
@@ -114,7 +119,7 @@ package struct JitRefusal: Error, Sendable, Equatable {
     func config(chosen: Set<NativeHashKey>?) -> NativeJitConfig {
         unsafe NativeJitConfig(mode: name, chosen: chosen, flags: AOTLowering.flags(mode.options) & ~UInt64(1),
                                batch: batch, lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
-                               ticks: ticks, calls: calls, entry: entry, gatherUs: gather)
+                               ticks: ticks, calls: calls, entry: entry, gatherUs: gather, inline: inline)
     }
 
     /// The second half, on the host's loaded image: true when the options
@@ -203,6 +208,16 @@ package enum JitSetups {
             }
             return .success(n)
         }
+        // Inlined sends, part 1b: KAJO_JIT_INLINE, 0 or 1.
+        let inline: Bool
+        switch env["KAJO_JIT_INLINE"] {
+        case nil: inline = NativeJitConfig.inlineByDefault
+        case "0": inline = false
+        case "1": inline = true
+        case let v?:
+            let why = "KAJO_JIT_INLINE: 0 or 1, not \(v)"
+            return .failure(JitRefusal(word: "setting", line: why, message: why, exitCode: 2))
+        }
         let ticks: Int, calls: Int, gather: Int
         switch (setting("KAJO_JIT_TICKS", 64, 1...1_000_000), setting("KAJO_JIT_CALLS", 256, 1...65535),
                 setting("KAJO_JIT_GATHER_US", 2000, 0...1_000_000)) {
@@ -242,7 +257,7 @@ package enum JitSetups {
                                         lower: lower, release: release, ticks: ticks, calls: calls, gather: gather,
                                         batch: env["KAJO_JIT_BATCH"].flatMap { Int($0) } ?? 32,
                                         holdUs: env["KAJO_JIT_HOLD_US"].flatMap { Int($0) } ?? 0,
-                                        entry: env["KAJO_JIT_ENTRY"] != "0", failUnit0: env["KAJO_JIT_UNIT0_FAIL"] == "1",
+                                        entry: env["KAJO_JIT_ENTRY"] != "0", inline: inline, failUnit0: env["KAJO_JIT_UNIT0_FAIL"] == "1",
                                         broken: env["KAJO_JIT_BROKEN"] == "nosecondhalf"))
     }
 }

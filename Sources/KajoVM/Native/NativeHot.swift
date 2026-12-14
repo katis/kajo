@@ -132,6 +132,8 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     let callThreshold: UInt16
     /// The entry at a send is on (step 3).
     let entryOn: Bool
+    /// Inlined sends, part 1b: a request carries the worker's guesses.
+    let guessOn: Bool
     /// The publications this worker's caches have seen.
     var published: UInt64 = 0
     /// Step 3: the bound method `lookupMiss` found for the send that is
@@ -151,7 +153,8 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     unsafe hot.initialize(repeating: NativeHotEntry(), count: nativeHotEntries)
     let j = UnsafeMutablePointer<NativeJitWorker>.allocate(capacity: 1)
     unsafe j.initialize(to: NativeJitWorker(hot: hot, ticksOn: jit.hot, tickThreshold: UInt32(jit.ticks),
-                                            callThreshold: UInt16(jit.calls), entryOn: jit.entry, startNs: nanoseconds()))
+                                            callThreshold: UInt16(jit.calls), entryOn: jit.entry, guessOn: jit.inline,
+                                            startNs: nanoseconds()))
     unsafe w.pointee.jit = j
     if jit.entry {
         let cache = unsafe UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
@@ -200,7 +203,7 @@ func jitBudgetCheck(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker
         if m != 0, unsafe methodFlags(s.pointee.om, m) & MethodFlags.block != 0 { unsafe j.pointee.counters.boundBlockTicks &+= 1 }
         return
     }
-    unsafe jitCount(vm, b, j, m, call: false)
+    unsafe jitCount(s, vm, b, j, m, call: false)
 }
 
 /// `nativeContinue`'s part 3a (`--jit hot`): native code called method
@@ -211,7 +214,7 @@ func jitCallOut(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker>, _
     let w = unsafe workerOf(s)
     guard let vm = unsafe w.pointee.vm, let b = unsafe vm.pointee.native, m != 0,
           unsafe nativeGroup(b.pointee.table, m) == nil else { return }
-    unsafe jitCount(vm, b, j, m, call: true)
+    unsafe jitCount(s, vm, b, j, m, call: true)
 }
 
 /// `nativeSendSlow`'s part 3a (`--jit hot`): native code sent to primitive
@@ -226,13 +229,13 @@ func jitPrimCallOut(_ s: StatePointer, _ j: UnsafeMutablePointer<NativeJitWorker
     guard let vm = unsafe w.pointee.vm, let b = unsafe vm.pointee.native,
           unsafe nativeGroup(b.pointee.table, m) == nil else { return }
     unsafe j.pointee.counters.primCalls &+= 1
-    unsafe jitCount(vm, b, j, m, call: true)
+    unsafe jitCount(s, vm, b, j, m, call: true)
 }
 
 /// A tick or a call for `m` in the worker's table; at its threshold, once,
 /// a request.
 @inline(__always)
-private func jitCount(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ j: UnsafeMutablePointer<NativeJitWorker>,
+private func jitCount(_ s: StatePointer, _ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ j: UnsafeMutablePointer<NativeJitWorker>,
                       _ m: UInt64, call: Bool) {
     let e = unsafe j.pointee.hot + Int(truncatingIfNeeded: (m &>> 4) & UInt64(nativeHotEntries &- 1))
     if unsafe e.pointee.method != m {
@@ -252,7 +255,14 @@ private func jitCount(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
     guard reached else { return }
     guard unsafe e.pointee.asked == 0 else { unsafe j.pointee.counters.pastAsked &+= 1; return }
     unsafe e.pointee.asked = 1
-    if unsafe jitAsk(vm, b, m) {
+    // Inlined sends, part 1b: the callees this worker's caches name for the
+    // method's plain sends travel with the request.
+    var g: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+    var n = 0
+    if unsafe j.pointee.guessOn {
+        n = unsafe withUnsafeMutableBytes(of: &g) { unsafe jitGuesses(s, m, $0.baseAddress!.assumingMemoryBound(to: UInt64.self)) }
+    }
+    if unsafe withUnsafeBytes(of: &g, { unsafe jitAsk(vm, b, m, guesses: $0.baseAddress!.assumingMemoryBound(to: UInt64.self), count: n) }) {
         if call { unsafe j.pointee.counters.callRequests &+= 1 } else { unsafe j.pointee.counters.tickRequests &+= 1 }
     } else {
         unsafe j.pointee.counters.refused &+= 1
@@ -263,28 +273,105 @@ private func jitCount(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
 /// just left for it): a slot of the weak list, the queue, the wake, under
 /// `requestLock`, with no allocation (the room was reserved at the bind).
 /// False when there is no room. The broken variant `jitRequestNoSlot`
-/// queues the raw oop: no slot, so no stop clears or rewrites it.
-func jitAsk(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64) -> Bool {
+/// queues the raw oop: no slot, so no stop clears or rewrites it. Inlined
+/// sends, part 1b: `count` guesses at `guesses`, each a slot of its own.
+func jitAsk(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt64,
+            guesses: UnsafePointer<UInt64>? = nil, count: Int = 0) -> Bool {
     let noSlot = unsafe vm.pointee.config.nativeCompileSwitches.jitRequestNoSlot
     let q = unsafe b.pointee.queue
+    let g = noSlot ? 0 : count
     unsafe b.pointee.requestLock.lock()
-    guard unsafe q.pointee.items.count < q.pointee.items.capacity,
-          unsafe noSlot || !q.pointee.list.free.isEmpty || q.pointee.list.oops.count < q.pointee.list.oops.capacity else {
+    let room = unsafe q.pointee.list.free.count + (q.pointee.list.oops.capacity - q.pointee.list.oops.count)
+    guard unsafe q.pointee.items.count < q.pointee.items.capacity, noSlot || room >= 1 + g else {
         unsafe b.pointee.requestLock.unlock()
         return false
     }
     let slot = unsafe noSlot ? -1 : q.pointee.list.take(m)
+    var rq = NativeRequest(slot: slot, unit: -1, group: 0, atRunTime: true, raw: noSlot ? m : 0)
+    if let guesses = unsafe guesses {
+        for i in 0..<g { unsafe rq.setGuess(i, q.pointee.list.take(guesses[i])) }
+    }
     if unsafe q.pointee.items.isEmpty { unsafe q.pointee.firstAt = nanoseconds() }
-    unsafe q.pointee.items.append(NativeRequest(slot: slot, unit: -1, group: 0, atRunTime: true, raw: noSlot ? m : 0))
+    unsafe q.pointee.items.append(rq)
     unsafe q.pointee.wake = true
     unsafe b.pointee.requestCond.signal()
     unsafe b.pointee.requestLock.unlock()
     return true
 }
 
+/// Inlined sends, part 1b (docs/modules/inlined-sends.md, "Candidates"):
+/// the guesses for method `m`'s plain sends from this worker's two lookup
+/// caches (the interpreter's and native code's, `cacheEntries` lines each,
+/// one pass over each): for each of the method's first 16 distinct plain
+/// send selectors, the method every line of that selector names when it is
+/// exactly one (one class seen, or several that share the method); at most
+/// four into `out`, never `m` itself. Read on the asking worker's thread,
+/// inside the VM, before `requestLock`; no allocation (the poll's path).
+/// The method's bytecodes and literal frame are pinned for good. Answers
+/// how many.
+@inline(never)
+func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt64>) -> Int {
+    let om = unsafe s.pointee.om
+    let mo = Oop(raw: m)
+    guard om.isUsedReference(mo), om.classIndex(of: mo) == WellKnown.method else { return 0 }
+    let code = om.load(mo, MethodLayout.bytecodes), lits = om.load(mo, MethodLayout.literals)
+    guard code.isObject, lits.isObject else { return 0 }
+    let n = Int(om.count(of: code)), nl = Int(om.count(of: lits))
+    let p = om.bytesBase(code)
+    return unsafe withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 32) { buf -> Int in
+        // 16 selectors, then the method each names (0 none yet, max many).
+        let sel = unsafe buf.baseAddress!
+        var k = 0, pc = 0
+        while pc < n && k < 16 {
+            guard let op = unsafe Opcode.decode(p[pc])?.base else { break }
+            var len = op.length
+            if op == .ext {
+                guard pc + 2 < n, let nx = unsafe Opcode.decode(p[pc + 2])?.base else { break }
+                len = 2 + nx.length
+            } else if op == .send && pc + 2 < n {
+                let lit = unsafe Int(p[pc + 1])
+                if lit < nl {
+                    let x = om.load(lits, lit).raw
+                    var seen = false
+                    for j in 0..<k where unsafe sel[j] == x { seen = true }
+                    if !seen {
+                        unsafe sel[k] = x
+                        unsafe sel[16 + k] = 0
+                        k += 1
+                    }
+                }
+            }
+            pc += max(len, 1)
+        }
+        guard k > 0 else { return 0 }
+        func scan(_ cache: UnsafeMutablePointer<CacheEntry>) {
+            for line in 0..<InterpreterState.cacheEntries {
+                let e = unsafe cache[line]
+                guard e.selector != 0, e.method != 0 else { continue }
+                for j in 0..<k where unsafe sel[j] == e.selector {
+                    let now = unsafe sel[16 + j]
+                    if now == 0 { unsafe sel[16 + j] = e.method } else if now != e.method { unsafe sel[16 + j] = UInt64.max }
+                }
+            }
+        }
+        unsafe scan(s.pointee.cache)
+        if let nc = unsafe workerOf(s).pointee.nativeCache, unsafe nc != s.pointee.cache { unsafe scan(nc) }
+        var g = 0
+        for j in 0..<k where g < 4 {
+            let c = unsafe sel[16 + j]
+            if c != 0 && c != UInt64.max && c != m {
+                unsafe out[g] = c
+                g += 1
+            }
+        }
+        return g
+    }
+}
+
 /// The run line's part 3a fields (`--jit`; after the workers ended).
 func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileOwn) -> [(String, String)] {
     let t = unsafe nativeJitWorkerTotals(vm)
+    let inline = unsafe nativeInlineReport(vm, jit, c)
     func ms(_ ns: UInt64) -> String { String(Double(Int((Double(ns) / 1e5).rounded())) / 10) }
     let first = c.firstPublishedNs > c.startNs ? c.firstPublishedNs &- c.startNs : 0
     let declined = t.declinedInNative &+ t.declinedStepping &+ t.declinedInterrupt &+ t.declinedHost &+ t.declinedNoResume &+ t.declinedOther
@@ -303,6 +390,29 @@ func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompile
             ("jitBlockEntered", "\(t.blockEntered)"), ("jitBlockInterpreted", "\(t.blockInterpreted)"),
             ("jitLineEvictions", "\(t.lineEvictions)"), ("jitPastAsked", "\(t.pastAsked)"),
             ("jitToFirstPublishedMs", ms(first)), ("jitToFirstEntryMs", t.firstEntryNs == 0 ? "-" : ms(t.firstEntryNs))]
+        + inline
+}
+
+/// Inlined sends, part 1b: the run line's fields (`--jit`; after the
+/// workers ended): inlining on, guesses read, sites compiled with a guess,
+/// groups with inlined code, guesses not inlined by reason, inlined sends
+/// run, sends at an inlined site that took the plain way, ways out by
+/// cause.
+func nativeInlineReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileOwn) -> [(String, String)] {
+    var ran: UInt64 = 0, plain: UInt64 = 0
+    for i in unsafe 0..<vm.pointee.workerCount {
+        unsafe ran &+= vm.pointee.workers[i].pointee.inlined.ran
+        unsafe plain &+= vm.pointee.workers[i].pointee.inlined.plain
+    }
+    func v(_ k: Counter) -> String { "\(unsafe vm.pointee.counters[k.rawValue].load(ordering: .relaxed))" }
+    let not = c.inlineNot.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
+    return [("jitInline", jit.inline ? "1" : "0"), ("jitInlineGuesses", "\(c.inlineGuesses)"),
+            ("jitInlineSites", "\(c.inlineSites)"), ("jitInlineGroups", "\(c.inlineGroups)"),
+            ("jitInlineNot", not.isEmpty ? "-" : not), ("jitInlined", "\(ran)"), ("jitInlinePlain", "\(plain)"),
+            ("jitInlineOutRead", v(.nativeInlineOutRead)), ("jitInlineOutStore", v(.nativeInlineOutStore)),
+            ("jitInlineOutBarriers", v(.nativeInlineOutBarriers)), ("jitInlineOutConflict", v(.nativeInlineOutConflict)),
+            ("jitInlineOutRemember", v(.nativeInlineOutRemember)), ("jitInlineOutArith", v(.nativeInlineOutArith)),
+            ("jitInlineOutJump", v(.nativeInlineOutJump))]
 }
 
 /// The workers' part 3a counters, summed (after the workers ended).
@@ -601,6 +711,23 @@ extension VM {
     func jitAskForTest(_ m: Oop) -> Bool {
         guard let b = unsafe state.pointee.native, unsafe b.pointee.jit != nil else { return false }
         return unsafe jitAsk(state, b, m.raw)
+    }
+    /// Part 1b: the workers' inlined sends run and sends at an inlined site
+    /// that took the plain way (read after they ended, or as a hint).
+    var nativeInlined: NativeInlineWords {
+        var w = NativeInlineWords()
+        for i in unsafe 0..<state.pointee.workerCount {
+            unsafe w.ran &+= state.pointee.workers[i].pointee.inlined.ran
+            unsafe w.plain &+= state.pointee.workers[i].pointee.inlined.plain
+        }
+        return w
+    }
+    /// Part 1b, tests only: a request for `m` with `guesses` as its
+    /// callees, as a worker's `jitCount` makes one.
+    func jitAskForTest(_ m: Oop, guesses: [Oop]) -> Bool {
+        guard let b = unsafe state.pointee.native, unsafe b.pointee.jit != nil else { return false }
+        let g = Array(guesses.prefix(4).map(\.raw))
+        return unsafe g.withUnsafeBufferPointer { unsafe jitAsk(state, b, m.raw, guesses: $0.baseAddress, count: g.count) }
     }
     /// Part 3a, tests only: whether `m` has a line now (read under a stop's
     /// guarantee by a test that has stopped its workers, or as a hint).

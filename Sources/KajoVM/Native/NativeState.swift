@@ -131,6 +131,9 @@ let codeQuiescent = UInt64.max
 /// The wrappers the hook is called in.
 enum NativeWrapperKind: Int32 {
     case invoke = 0, overflow = 1, special = 2
+    /// Inlined sends, part 1b: VT_INLINE_OUT, with the callee (the hook's
+    /// value) and its frame just written.
+    case inlineOut = 9
 }
 
 /// The hook's kind when it runs in no wrapper: `primitiveSend` after a

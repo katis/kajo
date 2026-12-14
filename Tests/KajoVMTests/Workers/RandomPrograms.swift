@@ -526,7 +526,8 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                // Part 2c: the compile thread compiles every
                                // method while the program runs.
                                if native && NativeTest.jit, let jit = try? NativeTest.jitConfig(mode: NativeTest.jitMode, ticks: NativeTest.hot ? 1 : 64,
-                                                                                                 calls: NativeTest.hot ? 2 : 256) {
+                                                                                                 calls: NativeTest.hot ? 2 : 256,
+                                                                                                 inline: NativeTest.jitInline) {
                                    c.nativeJit = jit
                                }
                                switch self {
@@ -708,7 +709,8 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.hot ? (NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
+    let tally = native ? (NativeTest.hot ? (NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
+                                            : NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
                           : NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
                           : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomScavengesDeps : randomScavengesReplacing)
                                                       : randomScavengesLate) : randomScavengesNative)
@@ -814,11 +816,17 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && ((r?.requests ?? 0) > 0) != NativeTest.hot, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            (NativeTest.hot ? (NativeTest.replacing ? randomHotReplacing : randomHot)
+            (NativeTest.hot ? (NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
+                               : NativeTest.replacing ? randomHotReplacing : randomHot)
                 : NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
                                                                              whileRunning: v[.nativePublishedWhileRunning],
                                                                              cross: v[.nativeJitBatches])
-            if NativeTest.hot { (NativeTest.replacing ? randomHotReplacingCounts : randomHotCounts).add(config, rt.vm.nativeJitWorkerCounters) }
+            if NativeTest.hot && NativeTest.jitInline {
+                (NativeTest.replacing ? randomInlineReplacingCounts : randomInlineCounts).add(config, rt.vm.nativeJitWorkerCounters)
+                (NativeTest.replacing ? randomInlineReplacingWords : randomInlineWords).add(config, rt.vm.nativeInlined,
+                                                                                          sites: UInt64(rt.vm.nativeJitOwn?.inlineSites ?? 0),
+                                                                                          unbound: v[.nativeDepUnboundDeath] &+ v[.nativeDepUnboundForward])
+            } else if NativeTest.hot { (NativeTest.replacing ? randomHotReplacingCounts : randomHotCounts).add(config, rt.vm.nativeJitWorkerCounters) }
         } else if NativeTest.lateBinding {
             // Late: every match a request, the program may end before the
             // publisher has bound any (counted over the seeds instead); no
@@ -836,7 +844,8 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.hot ? (NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
+        (NativeTest.hot ? (NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
+                           : NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
             : NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
             : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomDepsNative : randomReplacingNative) : randomLateNative)
             : randomNative).add(config, n)
@@ -1059,7 +1068,7 @@ func randomProgramsAgreeWithTheirModelNatively(_ config: RandomConfig) throws {
 }
 
 func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scavenges: ScavengeTally,
-                          label: String, seeds: Int? = nil, hotEntries: HotTally? = nil) throws {
+                          label: String, seeds: Int? = nil, hotEntries: HotTally? = nil, inline: InlineTally? = nil) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     var failed: [UInt64] = []
     // Each seed's image is lowered and linked: the soak's thousand
@@ -1080,9 +1089,27 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     // Part 3b, step 0b: not under `stopEveryPoll`, whose entries are no
     // longer asserted (below; a forcing test in HotTests holds them).
     let hotEdge = hotEntries != nil && config != .preemptEveryPoll && config != .stopEveryPoll
-    let bound = edge ? randomSeedBound(config, count: n) : hotEdge ? hotEntrySeedBound(count: n) : n
+    // Inlined sends, part 1b: the inlining runs take seeds past their count
+    // while no inlined send ran over the configuration (and, with the
+    // replacing step, no group was unbound for a dependency), at most
+    // `hotEntrySeedBound`; every configuration.
+    // Not where every send's poll is due (`preemptEveryPoll`,
+    // `stopEveryPoll`): a due poll takes the plain send before the probe,
+    // so no inlined body runs there by design.
+    // With the replacing step under `collectEveryAllocation` 300 seeds ran
+    // no inlined send (every allocation's stop flushes the caches the probe
+    // reads, and the replaced accessors die): only its unbinding is driven.
+    let inlineEdge = inline != nil && config != .preemptEveryPoll && config != .stopEveryPoll
+    let unbindOnly = NativeTest.replacing && config == .collectEveryAllocation
+    let bound = edge ? randomSeedBound(config, count: n) : (hotEdge || inlineEdge) ? hotEntrySeedBound(count: n) : n
+    func inlineShort() -> Bool {
+        guard let w = inline?.peek(config) else { return false }
+        if unbindOnly { return w.unbound == 0 }
+        return w.ran == 0 || (NativeTest.replacing && w.unbound == 0)
+    }
     var ran = 0
-    while ran < n || (ran < bound && (hotEdge ? hotEntries!.peek(config).entered == 0 : scavenges.peek(config) == 0)) {
+    while ran < n || (ran < bound && (inlineEdge ? inlineShort() || (hotEdge && hotEntries!.peek(config).entered == 0)
+                                      : hotEdge ? hotEntries!.peek(config).entered == 0 : scavenges.peek(config) == 0)) {
         let p = randomProgram(randomSeedBase &+ UInt64(ran))
         ran += 1
         let v = try runRandom(p, config, native: true)
@@ -1103,7 +1130,11 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
         }
         #expect(taken > 0)
     }
-    if hotEdge {
+    if inlineEdge {
+        let w = inline!.peek(config)
+        print("random-inline edge config=\(config) \(label) seeds=\(ran) count=\(n) bound=\(bound) inlined=\(w.ran) unbound=\(w.unbound)")
+        printMargin("random.inlineEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
+    } else if hotEdge {
         print("random-hot edge config=\(config) \(label) seeds=\(ran) count=\(n) bound=\(bound) entered=\(hotEntries!.peek(config).entered)")
         printMargin("random.hotEntryEdge.\(config).\(label)", .ceiling, value: Double(ran), bound: Double(bound), unit: "seeds")
     }
@@ -1172,7 +1203,7 @@ final class RandomReplacer: @unchecked Sendable {
         stop.store(true, ordering: .relaxed)
         thread?.join()
         let v = rt.vm.counters
-        (NativeTest.hot ? randomHotReplaced : NativeTest.jit ? randomJitReplaced : NativeTest.dependencies ? randomDepsReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
+        (NativeTest.hot ? (NativeTest.jitInline ? randomInlineReplaced : randomHotReplaced) : NativeTest.jit ? randomJitReplaced : NativeTest.dependencies ? randomDepsReplaced : randomReplaced).add(config, [UInt64(rounds), v[.nativeRequestsAtRunTime], v[.nativeUnboundDeath], v[.nativeUnitsRetired],
                                     NativeTest.jit ? v[.nativeSpansReused] : v[.nativeRangesReused], v[.nativeRetiredWhileInNative],
                                     v[.nativeRequestsDead]])
     }
@@ -1439,6 +1470,95 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitReplacingMethods(_ config: R
     #expect(t.published > 0 && r[0] > 0 && h.ticks > 0 && h.tickRequests + h.callRequests > 0
             && (h.entered > 0 || config == .preemptEveryPoll || config == .stopEveryPoll), "hot-replacing: \(h)")
 }
+/// Inlined sends, part 1b (docs/modules/inlined-sends.md): the random
+/// programs under the hot compile thread with inlining on, with and without
+/// the replacing step: every answer the model's; over a configuration's
+/// seeds inlined sends were run (they send `rget`, `sget`, `rset:` and
+/// `sset:` by plain sends), and with the replacing step a group was unbound
+/// for a dependency while they ran (the replaced accessors die). Tallies of
+/// their own.
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheHotJitInlining(_ config: RandomConfig) throws {
+    try inlineRandom(config, replacing: false)
+}
+
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods(_ config: RandomConfig) throws {
+    try inlineRandom(config, replacing: true)
+}
+
+private func inlineRandom(_ config: RandomConfig, replacing: Bool) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    let words = replacing ? randomInlineReplacingWords : randomInlineWords
+    _ = (replacing ? randomInlineReplacing : randomInline).take(config)
+    _ = (replacing ? randomInlineReplacingCounts : randomInlineCounts).take(config)
+    _ = words.take(config)
+    _ = randomInlineReplaced.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$jitMode.withValue("hot") {
+            try NativeTest.$jitInline.withValue(true) {
+                try NativeTest.$replacing.withValue(replacing) {
+                    try nativeRandomPrograms(config, counters: replacing ? randomInlineReplacingNative : randomInlineNative,
+                                             scavenges: replacing ? randomScavengesInlineReplacing : randomScavengesInline,
+                                             label: replacing ? "inline-replacing" : "inline",
+                                             seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10,
+                                             hotEntries: replacing ? randomInlineReplacingCounts : randomInlineCounts,
+                                             inline: words)
+                }
+            }
+        }
+    }
+    let t = (replacing ? randomInlineReplacing : randomInline).take(config)
+    let h = (replacing ? randomInlineReplacingCounts : randomInlineCounts).take(config)
+    let w = words.take(config)
+    let r = replacing ? randomInlineReplaced.take(config) : []
+    print("random programs \(config) inline\(replacing ? "-replacing" : ""): published=\(t.published) ticks=\(h.ticks) entered=\(h.entered) sites=\(w.sites) inlined=\(w.ran) plain=\(w.plain) depUnbound=\(w.unbound) replaceRounds=\(r.first ?? 0)")
+    // Where every send's poll is due (`preemptEveryPoll`, `stopEveryPoll`)
+    // the poll takes the plain send before the probe: no inlined body runs
+    // by design, and only the answers are asserted.
+    let due = config == .preemptEveryPoll || config == .stopEveryPoll
+    let flushed = replacing && config == .collectEveryAllocation
+    #expect(t.published > 0 && (w.ran > 0 || due || flushed), "inline\(replacing ? "-replacing" : ""): no inlined send ran: sites \(w.sites)")
+    if replacing { #expect(w.unbound > 0 || due, "no group was unbound for a dependency: \(w)") }
+}
+
+let randomInline = LateTally()
+let randomInlineNative = NativeTally()
+let randomScavengesInline = ScavengeTally()
+let randomInlineCounts = HotTally()
+let randomInlineWords = InlineTally()
+let randomInlineReplacing = LateTally()
+let randomInlineReplacingNative = NativeTally()
+let randomScavengesInlineReplacing = ScavengeTally()
+let randomInlineReplacingCounts = HotTally()
+let randomInlineReplacingWords = InlineTally()
+let randomInlineReplaced = ReplaceTally()
+
+/// Part 1b: inlined sends run, plain ones at inlined sites, sites compiled
+/// and groups unbound for a dependency, over a configuration's seeds.
+final class InlineTally: @unchecked Sendable {
+    struct Sum { var ran: UInt64 = 0, plain: UInt64 = 0, sites: UInt64 = 0, unbound: UInt64 = 0 }
+    private let lock = NSLock()
+    private var c: [String: Sum] = [:]
+    func add(_ k: RandomConfig, _ w: NativeInlineWords, sites: UInt64, unbound: UInt64) {
+        lock.lock()
+        var o = c[k.rawValue] ?? Sum()
+        o.ran &+= w.ran; o.plain &+= w.plain; o.sites &+= sites; o.unbound &+= unbound
+        c[k.rawValue] = o
+        lock.unlock()
+    }
+    func take(_ k: RandomConfig) -> Sum {
+        lock.lock(); defer { c[k.rawValue] = nil; lock.unlock() }
+        return c[k.rawValue] ?? Sum()
+    }
+    func peek(_ k: RandomConfig) -> Sum {
+        lock.lock(); defer { lock.unlock() }
+        return c[k.rawValue] ?? Sum()
+    }
+}
+
 let randomHot = LateTally()
 let randomHotNative = NativeTally()
 let randomScavengesHot = ScavengeTally()

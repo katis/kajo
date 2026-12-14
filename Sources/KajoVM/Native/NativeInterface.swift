@@ -475,6 +475,37 @@ func storeHalfHookAt(_ hook: UnsafeMutablePointer<NativeWrapperHook>, _ o: UInt6
     if let f = unsafe hook.pointee.at { unsafe f(hook.pointee.context, storeHalfHookKind, o) }
 }
 
+/// Inlined sends, part 1b (docs/modules/inlined-sends.md; ADR 0016): VT15,
+/// the way out of an inlined body. The callee's frame is written (`fp`,
+/// `hdr` its own, its caller's pc the send's next, `pc` the callee's
+/// instruction the inline form did not take, `sp` its top operand); the VM
+/// continues it with the caller's frame as the frame native code was in
+/// (`nativeContinue`): in the callee's own code when it has a group (its
+/// cold function at any pc), else interpreted, the callee's return finding
+/// the caller natively through the marker `markCaller` sets. Never "go on".
+/// A test's hook (kind `inlineOut`, the callee) runs first, the registers
+/// saved, so a stop there sees the callee's frame.
+func nativeInlineOut(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ cause: UInt64) -> NativeAnswer {
+    let s = unsafe nState(w)
+    if let vm = unsafe workerOf(s).pointee.vm {
+        let c: Counter
+        switch cause {
+        case 1: c = .nativeInlineOutRead
+        case 2: c = .nativeInlineOutStore
+        case 3: c = .nativeInlineOutBarriers
+        case 4: c = .nativeInlineOutConflict
+        case 5: c = .nativeInlineOutRemember
+        case 6: c = .nativeInlineOutArith
+        default: c = .nativeInlineOutJump
+        }
+        unsafe vm.count(c)
+    }
+    let h0 = unsafe untagged(hdr[Frame.callerHdr])
+    let r = unsafe regsAt(s, nCode(s, hdr) + Int(pc), sp, fp, hdr)
+    if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .inlineOut, hdr[Frame.method]) }
+    return unsafe nativeContinue(s, r, h0, UInt64.max)
+}
+
 /// The interface table the generated code calls through, in the order its
 /// prelude declares (`KVT`).
 func makeNativeInterface(primitiveNoSave: Bool = false) -> UnsafeMutablePointer<UnsafeRawPointer?> {
@@ -504,6 +535,8 @@ func makeNativeInterface(primitiveNoSave: Bool = false) -> UnsafeMutablePointer<
     // The iPhone's speed on `walk`, part 2: VT_PRIM (interface version 3).
     unsafe t[14] = primitiveNoSave ? unsafeBitCast(nativePrimitiveNoSave as Fn7, to: UnsafeRawPointer.self)
         : unsafeBitCast(nativePrimitive as Fn7, to: UnsafeRawPointer.self)
+    // Inlined sends, part 1b: VT_INLINE_OUT (interface version 5).
+    unsafe t[15] = unsafeBitCast(nativeInlineOut as Fn6, to: UnsafeRawPointer.self)
     return unsafe t
 }
 

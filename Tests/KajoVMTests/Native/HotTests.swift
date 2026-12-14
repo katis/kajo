@@ -63,6 +63,7 @@ func isBlockName(_ name: String, of cls: String) -> Bool {
 /// nothing is asked for at the bind.
 func hotRuntime(_ src: String = retireSrc + hotSrc, atStart: [String] = [], blocksOf: [String] = [], ticks: Int = 64, calls: Int = 256, entry: Bool = true,
                 batch: Int = 32, gatherUs: Int = 2000, thread: Bool = false, background: Int = 1, start: Bool = true,
+                inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0,
                 configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
     let lib = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
     let probe = try Runtime(src, background: 1, start: false, native: false)
@@ -72,7 +73,8 @@ func hotRuntime(_ src: String = retireSrc + hotSrc, atStart: [String] = [], bloc
                                                specialSelectors: [:], options: CompileMode.all.options, library: lib)
     probe.stop(verifyHeap: false)
     guard let unit0 else { throw NativeTest.CompileError(description: "unit 0: \(r.message)") }
-    let jit = try NativeTest.jitConfig(mode: "hot", batch: batch, ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs)
+    let jit = try NativeTest.jitConfig(mode: "hot", batch: batch, ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs,
+                                       inline: inline, inlineFlags: inlineFlags)
     return try Runtime(src, background: background, start: start, configure: { c in
         c.nativeCodeOwner = owner
         c.nativeJit = jit
@@ -598,7 +600,7 @@ extension HotTests {
     /// A module made for interface version 3 (`W_CACHE` the interpreter's
     /// cache) is refused whole by this VM, and the program runs interpreted.
     @Test func aModuleOfInterfaceVersion3IsRefused() throws {
-        #expect(nativeFormatVersion == 4)
+        #expect(nativeFormatVersion == 5)
         let module = try moduleLowered(from: hotSrc, editingFacts: editingConstant("FORMAT_VERSION") { _ in 3 })
         let rt = try Runtime(hotSrc, background: 1, native: false, module: module)
         let r = try #require(rt.vm.nativeReport)
