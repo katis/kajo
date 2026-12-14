@@ -605,7 +605,36 @@ against itself 0.967 to 1.025 at 1 worker and 0.902 to 1.062 at 8
 
 ### The tier
 
-Not run yet: the core tier runs after the weekly run of 2026-12-14, on the final code commit; its result follows here.
+The core tier on b95b63a (the final code commit is ca9d9ec; the
+commits after it are docs only), started 06:14 on 2026-12-14 after the
+weekly run's end, under a clause written first (`tier-clause.txt`):
+**`failed=0` in 10 121 s**
+(`~/kajo-scratch/inlining/v1/part1a/check/gates.log`; the last core tier,
+`~/kajo-scratch/image-save-path/check-2/`, 10 647 s). Gate times against
+it: `swift-test-load` 601 s (856), `tsan-load` 3 399 s (3 415), `seeded`
+44 s (239: its build was cached from the by-hand runs, 1 s, and its 17
+tests ran), `new-check` 389 s (307), `linux` 1 286 s (1 233), the rest
+within a few seconds. The test gates: 674, 10, 2, 251 and 42 tests in
+each of `swift-test-load` and `tsan-load`, no sanitizer report;
+`margins.md` marks no row THIN or PAST. The tier's A/B reads
+`st-closures` at 1 worker 1.021 again (the third run; the loop at
+`0x...df20` against `0x...dbe0`, both 32 mod 64). The matrices passed
+(`matrix-mac` 819 s, `matrix-iphone` 939 s).
+
+The weekly run of 2026-12-14 (`~/kajo-weekly/2026-12-14/`) tested b95b63a
+too: `failed=1 (tsan)`, the plain sanitizer gate at full size, on two
+tests the module's diff does not reach:
+`DelayEndTests.aDelayPendingWhenTheVMEndsDoesNotTouchIt` (a 2 s Delay
+must still be pending when the VM ends; the test's line took 2 325 s in
+that shard and the three expectations that fail are the ones a timer
+fired before the end makes fail) and
+`AppServingTests.aDevelopmentBuildServesAtLaunchWithItsStoresToken` (no
+reply to an `evaluate` in 60 s after a `session.open` answered in
+0.2 s). Read, not counted (the tier's own sanitizer gate passed both,
+and the clause counts only the tier's failures); cause not established.
+The weekly's margins mark one row PAST, the tools tag test's
+`tagProbeRemoved.quiet` at 64.4 of 60 s in `tsan-load` (that gate
+passed), not this module's.
 
 ### Deviations
 
