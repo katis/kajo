@@ -2432,3 +2432,135 @@ the slow blocks runs (no special send is made). The first candidate (the
 slow block as one tail call of a shared function, the shape `k_special`'s
 call has) answers this cause: the hot function then has the uses it has
 with the forms alone.
+
+### Step 2: the block made small
+
+One candidate, built in 7d11f80; it reached the bar, so no second was
+built.
+
+- **The site.** Under `LOWER_SPECIAL_SENDS` a special site whose slow block
+  would make the send (an opcode of kind 1 to 3, not extended, its
+  selector in the facts, a resume index after it, one byte long) and that
+  has no guessed callee to inline flushes its operands and tail-calls the
+  shared `k_special_send` with three words: the packed word `k_special`
+  takes (next, d, dn, index << 8 | argc), the continuation, and the
+  selector's oop | resume << 32 | kind << 56 (`F::special_slow`,
+  `lower/src/lib.rs`). That is the shape `k_special`'s own call has, so
+  the hot function has the uses it has with the forms alone. A site with
+  a guessed callee to inline keeps the send in the method (part 2's
+  code): on the two test rows that is 69 special sites of 937 that make
+  the send (K) and 70 of 1052 (T), counted under all three switches by a
+  scratch copy of the lowering over the batches' dumped facts
+  (`step2/count/sites.txt`, `count.diff`).
+- **The shared function** (`k_special_send`, defined only with the flag,
+  so `kajo aot`'s objects keep their bytes): the receiver read from the
+  flushed frame, the test `specialFastPath` makes for the selector's kind
+  (a SmallInteger or SmallFloat, or an object of Float or either
+  LargeInteger class, for the arithmetic and the comparisons; exactly an
+  Array or a ByteArray for `at:`, `at:put:`, `size`; a BlockClosure for
+  the `value`s), then `k_special` with the first two words as they came,
+  or the count `W_NSPECIAL_SENDS` and the send with `k_send`'s body,
+  factored into `send_helper` (the poll, `k_poll_send`; the count; the
+  probe; the native activation; `k_send_rest` for a miss or a callee with
+  no code). It holds no ordinary call: the lowering's unit test
+  `a_special_site_is_one_tail_call_of_the_shared_send` reads its IR (only
+  `return_call`s) and that it is defined only with the flag. Its
+  disassembly (`step2/dis/k_special_send.s`) has a frame (`stp x29, x30`,
+  `stp x19, x20`) on every call, paid only where a special send leaves
+  the method (19.6 million times on K): no shrink-wrapping, as decision
+  83 found for the send helper. The broken variants of part 2 (a wrong
+  selector, one argument fewer, a number sent) live in the site's word
+  and the function; `SpecialSendsTests` still fails each as it did.
+- **Its ways out, each reached** (`SpecialSendHelperTests`,
+  `step2/helper-tests-1.txt`): `k_special` (`3 = #foo`: one VT_SPECIAL
+  call for `=`, no send made), `k_send_rest` (an object whose `=` has no
+  code: the send made, one slow call, no native activation), the native
+  activation (the callee compiled: the send made, `nativeSends` 1, no slow
+  call, twice), `k_poll_send` (under `stopEveryPoll`: one stop more than
+  the control `3 = 3`, which polls nothing).
+- **The ten-times row** (`step2/sends10-c1.txt`, three launches an arm,
+  7d11f80's lowering with the start's Swift): the worker's instructions
+  with the special sends on 79.401 billion (median) against 79.281 with
+  the forms alone: **1.0015** (the bar: within 0.5 percent; part 2's code
+  read 1.089). The traced hot paths are F's to the instruction: 84 in
+  `kn_R0_61`, 44 and 46 in `kn_R0_81` (`step2/trace/`); the hot functions'
+  code with the forms alone is the start's byte for byte (`F-1.o`,
+  `F-2.o`). The compile thread's code for `st-sends` is 24 304 bytes
+  against 40 420 with part 2's sends and 22 500 with the forms alone.
+- **What it costs the rows that gain** (`step2/cost-read.txt`, five
+  launches an arm, four arms rotated, before the rule): the candidate
+  against part 2's code, both with the special sends on: K wall 1.0035,
+  CPU 0.9629; T wall 1.0044, CPU 0.9797. The wall clock's gain is kept
+  and the CPU's is larger (against the forms alone on the same binary: K
+  0.944 and 0.963, T 0.970 and 0.957).
+
+### The default: the rule
+
+The rule is `~/kajo-scratch/inlining/v2/part2b/rule.txt` (sha256
+537b86841048dce6d309ac6333a056926cdafcf95416637aa8ecd31b13d2a34e, the
+same as `rule-hash.txt` at the run; no word changed). H is a plain
+release `kajo` of 7d11f80 (step 2's code; the only code commit after it
+is the default's, which changes no lowering and no `kajo aot` byte) with
+its lowering; S the same of 8b4d3ba (`rule/S-tree/`, the starting
+commit, whose code is bed444f's). Each made its own images
+(`rule/images.sh`; st-sends at ten times its length from
+`look/sends10/`). The launcher and the reader are part 2's copied and
+changed for the arms, the row C1x, P1's gain in either quantity, the
+control's counters and the default's choice; their hashes and time,
+01:10:09, were noted before the first launch
+(`rule/launcher-reader-time.txt`). Every row was tried once in every arm
+and the interpreter's answers read first (`rule/ref.txt`, 01:10 to
+01:13); the block ran 01:13:27 to 01:29:30 with nothing of Kajo beside it
+(`rule/run1.txt`, 315 launches), and `rule/read.txt` is its reading.
+
+| row | q | bound | FS/F | FSI/F | FS/start | FSI/start | F/start |
+|---|---|---:|---:|---:|---:|---:|---:|
+| K | wall | 0.015 | 0.9351 | 0.8966 | 0.9314 | 0.8930 | 0.9961 |
+| K | CPU | 0.015 | 0.9527 | 0.9467 | 0.9475 | 0.9416 | 0.9946 |
+| T | wall | 0.015 | 0.9696 | 0.9450 | 0.9702 | 0.9456 | 1.0006 |
+| T | CPU | 0.015 | 0.9560 | 0.9292 | 0.9568 | 0.9300 | 1.0008 |
+| C1 st-sends | wall | 0.0287 | 0.9974 | 0.9914 | 1.0014 | 0.9953 | 1.0039 |
+| C1 | CPU | 0.0273 | 0.9954 | 0.9927 | 1.0000 | 0.9973 | 1.0046 |
+| C1x st-sends x10 | wall | 0.015 | 1.0005 | 0.9996 | 0.9999 | 0.9990 | 0.9994 |
+| C1x | CPU | 0.015 | 1.0006 | 0.9997 | 1.0001 | 0.9993 | 0.9995 |
+| C2 st-ivars | wall | 0.015 | 1.0074 | 0.9958 | 1.0001 | 0.9886 | 0.9927 |
+| C2 | CPU | 0.015 | 1.0096 | 0.9985 | 1.0002 | 0.9892 | 0.9907 |
+| C3 st-closures | wall | 0.019 | 1.0098 | 0.9982 | 1.0087 | 0.9971 | 0.9990 |
+| C3 | CPU | 0.0183 | 1.0099 | 0.9992 | 1.0088 | 0.9982 | 0.9989 |
+| M (reported) | wall | 0.0292 | 0.5639 | 0.3522 | 0.5638 | 0.3522 | 0.9999 |
+| M | CPU | 0.029 | 0.5655 | 0.3563 | 0.5653 | 0.3562 | 0.9996 |
+
+- FS: P1 YES (K wall 0.9351 and CPU 0.9527, T 0.9696 and 0.9560, each
+  a gain in both quantities); P2 YES (C1, C1x, C2, C3 are controls for
+  it: no special send made and none inlined, the forms answering on C3;
+  none above its bound anyway); P3 YES (highest C3 1.0088 against
+  1.0183); P4 YES (K 17.5 million form answers and 19.6 million special
+  sends made, T 23.7 and 28.8 million); P5 YES (1.0005 and 0.9977); P6
+  YES. Passes.
+- FSI: P1 YES (K wall 0.8966, CPU 0.9467; T 0.9450, 0.9292); P2 YES (the
+  same controls); P3 YES (highest C3 0.9982); P4 YES (inlined bodies 27.6
+  million on K, 39.8 million on T); P5 YES (1.0169 and 1.0149 against
+  1.10); P6 YES. Passes.
+- The default: of the two that pass, FSI has the lower median wall clock
+  on K; FS is not within the bound of FSI (K wall 0.9351 against 0.8966),
+  so not FS. **The default the rule names is FSI: the forms, the special
+  sends and inlining on** (4ee44f0).
+- Near: FS's P2 on C2 (wall 1.0074, CPU 1.0096 against 1.015, by less
+  than the twin's 0.012), a control row failing nothing; read the other
+  way the default is the same. No bound came from an outlier (range/2 at
+  most 0.029, on C1 and M), so every cost clause could have read NO.
+- The twins against the start on every row (the part with its switches at
+  the start's defaults): every row inside its bound (highest C1 CPU 1.0046
+  against 1.0273, T CPU 1.0008 against 1.015).
+
+The default's commit (4ee44f0): `NativeJitConfig.specialSendsByDefault`
+and `inlineByDefault` are true; `theDefaultsAreTheRules` asserts the
+three; `formsRuntime` names the special sends off (one test of
+`SpecialFormsTests` counted VM calls of `size` on an object the special
+sends now take; the only failure of every test bundle run on the flipped
+defaults, `step3/bundles-1.*.txt`); `jit-default` asks each summary's
+native event for the special sends on and made and inlining on and run
+(three more cases in `scripts/check-tier-test.sh`, which the previous
+check passed, `step3/jitdefault-block-before.txt`; 277 checks). The gate
+by hand on 4ee44f0: "special sends on 2 of 2, made 2 of 2, inlining on 2
+of 2, inlined 2 of 2" (`gates/jitdefault/out.txt`).
