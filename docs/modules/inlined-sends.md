@@ -875,6 +875,55 @@ The owner may reverse each.
 
 ## Part 1b as built
 
+### What is not met, said first
+
+- **The default stays off.** The rule (`~/kajo-scratch/inlining/v1/rule.txt`,
+  sha256 `440eb9504551f5ffad8fffe833033187cabea231dbf782ba2eb6d9f59544d079`,
+  not changed) reads NO on the final code (run2, d8a7bca): no gain on the
+  kernel's tests (CPU 1.009 of inlining off, wall 0.990, both inside the
+  bound of 1.5 percent) or on the development tests (CPU 1.027), and
+  clause C fails on the development tests' CPU against the start (1.041
+  against a bound of 1.033) and on `st-ivars`'s wall clock (1.020 against
+  1.015, a row where no send is inlined). Inlining runs 13.9 million
+  inlined sends a kernel-tests launch and buys nothing measurable there.
+  `KAJO_JIT_INLINE=1` turns it on.
+- **The rule ran twice.** run1 was on 5075147, where a callee with the
+  source map's flag (every method the Smalltalk compiler makes) was
+  refused; reading run1's refusals (`flags:378`) found it, d8a7bca fixes
+  it with a test that fails on 5075147's lowering, and run2 is on the
+  final code. Both read NO. run2 was decided to be run before its numbers
+  existed, and the reader, the arms and the rows did not change.
+- **The way out redoes a store whole in the VM** (the store's slow
+  halves and every other way out continue the callee's frame at the
+  instruction not taken), where the brief had the plain store's void call
+  after the frame is written. One mechanism for every way out; a store
+  done twice with one value.
+- **The death pass stays by groups** (step 0 item 2): the index serves
+  the forward only; the death walk read 3 to 7 microseconds against the
+  index's 16 to 34.
+- **The `kajo aot` objects are not byte for byte the start's**: the
+  method hash covers the interface version, which moved to 5. Built
+  again with the start's word in the hash (a scratch build, never
+  committed), each configuration's object differs in 17 bytes, the layout
+  hash's words and nothing else (`runs/aot/cmp-hash4.txt`).
+- **Two broken variants crash and are by hand** (`KAJO_INLINE_BROKEN`):
+  no frame written traps (signal 5); no room check did **not** crash in a
+  recursion 3000 deep (8870 ways out, answer right): the stack's guard
+  past its end and the frame's reserve absorbed it, so that variant shows
+  nothing; the room check's need is argued, not shown.
+- **Where every send's poll is due** (`preemptEveryPoll`,
+  `stopEveryPoll`) no inlined body runs: the due poll takes the plain
+  send before the probe. The random suites assert only answers there.
+  Under `collectEveryAllocation` with the replacing step 200 to 300 seeds
+  ran no inlined send.
+- **Not run**: a device; a whole tier with inlining on (it is off); the
+  inlined sites' disassembly is of the lowering's unit test facts (their
+  constants are the test's, not a VM's), not of code from a running VM.
+- **A/B rows at 8 workers** outside the control's own spread in both
+  directions on the `--jit hot` rows (`storeheavy` 1.049, `sends` 1.048
+  against a control whose own `st-sends` read 1.201); at 1 worker `arith`
+  read 1.028 and 0.986 in a second run of nine. `interpret` identical.
+
 Built 2026-12-14 by part 1b's build agent, from 493e0e5. The prompt is
 `~/kajo-scratch/inlining/v1/part1b/prompt.md`; every raw file named below
 is under `~/kajo-scratch/inlining/v1/part1b/`. Toolchain: swift.org 6.4.2
@@ -1175,3 +1224,58 @@ objects.
   runs there by design); under `collectEveryAllocation` with the
   replacing step only the unbinding is driven (300 seeds ran no inlined
   send there: every allocation's stop flushes the caches the probe reads).
+
+### Measured and checked
+
+All under `~/kajo-scratch/inlining/v1/part1b/`.
+
+- **The rule** (`rule/`; `read.txt`, `run1.txt`, `run2.txt`, the reader
+  `read.py` and driver `run.py` stamped in `reader-time.txt` before the
+  first launch): H a plain release `kajo` of the head, S of the start
+  493e0e5; four arms (two inlining-off twins, on, the start) rotated
+  launch by launch, nine launches each, one worker, `--jit hot`. run2
+  (d8a7bca), on against off: K wall 0.990, CPU 1.009; D wall 1.000, CPU
+  1.027; C1 to C3 controls (no inlined send) 1.000 to 1.027; G (a loop of
+  a getter, a setter and a constant, reported) 0.583. Inlined sends a
+  launch: K 13.9 million, D 1.26 million, G 13.4 million. VERDICT NO.
+- **The run line on both images under `--jit hot` with inlining on**
+  (`runs/ktest-inline-*.txt`): the kernel's 272 tests and the development
+  image's 367 pass; guesses 541 and 659, sites compiled 203 and 232 in 92
+  and 104 groups, not inlined by reason (kernel) temps 103, send 84, size
+  81, primitive 67, closure 31, arguments 27, special send 16, flags 1;
+  inlined sends 13.9 and 20.6 million, plain at inlined sites 558 110 and
+  464 771, ways out: remember 81 304 and 78 738, arithmetic 2 each, none
+  of the others; groups unbound for a dependency 0 (the tests replace no
+  inlined callee).
+- **`interpret` identical**: the disassembly diff of the hot path's
+  objects (`disasm/final/list.txt`, start against 5075147; d8a7bca
+  changes the lowering only): 413 compared, 409 the same, `interpret`
+  among them (1 543 lines); 4 differ (`makeNativeInterface`,
+  `nativeWrapperHookAt`: the new slot and hook kind;
+  `Interpreter.init(image:)` and an outlined copy of `NativeBinding`: the
+  new fields); 12 unpaired (`nativeInlineOut` and its `@objc` thunk, and
+  ten specialized Array helpers the new arrays bring). After step 0: 413
+  of 413 the same.
+- **The three kinds of site** (`disasm/sites/getter.txt`, `setter.txt`,
+  `arith.txt`, from the lowering's unit-test facts in a scratch copy): the
+  probe's compare of the line's method with the callee's constant, the
+  room check, then the body inline (a slot load; a store with its
+  post-store check; a multiply with its overflow test) and the tail call
+  of the caller's hot function.
+- **A/B** (`ab-control/`, `ab-head/`, `ab-jit-control/`, `ab-jit-head/`):
+  interpreted rows at 1 worker 0.998 to 1.003 except `st-closures` 0.978
+  (the control 1.000); the loop at 32 mod 64 on both sides. `--jit hot`
+  rows with inlining off: see above.
+- **Gates by hand**: the Linux VM pieces plain and loaded (706 tests each,
+  0 failed, 12 of 12 loops); the new suites under ThreadSanitizer beside
+  twelve loops (35 tests, 1125 s, 12 of 12 alive); the seeded gate (403 s,
+  rc 0) and every variant searched again over 200 seeds
+  (`runs/seeded-search-all.txt`; `republishBeforeCodeEpoch` 20 of 200,
+  the held ones as before); `lower-test` 29 of 29; the models (`cd models
+  && swift test`, 38 tests in 10 suites, 81 s); the whole VM target
+  before the commit (706 tests, one failure then fixed and run again).
+  On d8a7bca: `scripts/check-tier-test.sh` 268 checks ok (a first run
+  beside the sanitizer run's busy loops failed two checks, the weekly
+  script refusing beside them, as it should); `native-late`,
+  `native-memory` (golden and kernel-test) and `native-jit`'s golden all
+  rc 0 (`runs/native-*.txt`).
