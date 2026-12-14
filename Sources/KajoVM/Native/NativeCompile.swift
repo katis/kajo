@@ -120,7 +120,11 @@ package struct NativeHashKey: Hashable, Sendable {
     /// (~/kajo-scratch/inlining/v2/rule.txt).
     package let specialForms: Bool
     package let specialSends: Bool
-    package static let specialFormsByDefault = false
+    /// The rule's reading of 2026-12-14 (run3 on b9b14a4,
+    /// ~/kajo-scratch/inlining/v2/part2/rule/read3.txt): the forms pass
+    /// every clause and are on; the special sends (with or without
+    /// inlining) fail P3 on st-sends and stay off.
+    package static let specialFormsByDefault = true
     package static let specialSendsByDefault = false
     /// Inlined sends, part 2, step 0: the workers' tally of their calls
     /// into the VM (`NativeSlowTally`), by hand (`KAJO_JIT_TALLY=1`) and in

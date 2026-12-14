@@ -288,6 +288,14 @@ struct SpecialFormsTests {
         rt.stop()
     }
 
+    /// The defaults the part's rule decided (run3 on b9b14a4): the forms on,
+    /// the special sends off (inlining stays off, part 1b's rule).
+    @Test func theDefaultsAreTheRules() {
+        #expect(NativeJitConfig.specialFormsByDefault == true)
+        #expect(NativeJitConfig.specialSendsByDefault == false)
+        #expect(NativeJitConfig.inlineByDefault == false)
+    }
+
     /// The flags' values are the lowering's (`LOWER_SPECIAL_FORMS` and the
     /// broken variants, lower/src/lib.rs, whose own test names them too).
     @Test func theFlagsAreTheLowerings() {

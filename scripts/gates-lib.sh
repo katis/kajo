@@ -250,8 +250,13 @@ gl_check_jitdefault() {
   local fb=$(grep -c 'the default engine is the hot JIT, and' $1)
   local fs=$(grep -c 'the default engine of a serving kajo is the hot JIT, and' $1)
   local sv=$(grep -c '^serve-default ok ' $1)
-  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb, serving default ok $sv of 1, its fallbacks $fs" >> $1
-  [[ $n == 2 && $fb == 0 && $sv == 1 && $fs == 0 ]]
+  # Inlined sends, part 2: the special sends' forms are on by default (the
+  # rule's reading); each summary's native event says so and that a form
+  # answered (a silent off fails here).
+  local sf=$(grep -c '"jitSpecialForms":"1"' $1)
+  local fa=$(grep -oE '"jitFormSize":"[1-9][0-9]*"' $1 | wc -l | tr -d ' ')
+  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb, serving default ok $sv of 1, its fallbacks $fs, special forms on $sf of 2, forms answered $fa of 2" >> $1
+  [[ $n == 2 && $fb == 0 && $sv == 1 && $fs == 0 && $sf -ge 2 && $fa -ge 2 ]]
 }
 
 # The hot JIT's set-up, step 0a: the tests mode's line under jit=hot must
