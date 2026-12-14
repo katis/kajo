@@ -1991,10 +1991,14 @@ and the start:
   each (1 543 lines). After step 0, 7 differ (the five counted wrappers
   then, `Interpreter.destroy()`, an outlined copy of `NativeBinding`);
   after step 1, 8 (and `Interpreter.init(image:)`: the worker's new last
-  field); the final diff (`disasm/final`) was made on dad621c, before the
-  counted wrappers moved out, and reads 8; on b9b14a4 the wrappers are the
-  start's source again (the C3 rows above say so; the diff was not run on
-  it).
+  field); on dad621c (`disasm/final`), before the counted wrappers moved
+  out, 8. On the final code (`disasm/head`, ba1e353's tree): 424 compared,
+  421 the same, `interpret` and the plain wrappers `nativeSpecial`,
+  `nativeExec`, `nativeSendSlow`, `nativePrimitive` among them; 3 differ
+  (`Interpreter.init(image:)`, `Interpreter.destroy()`, an outlined copy of
+  `NativeBinding`: the worker's new last field and the JIT state's tally);
+  10 unpaired (the four counted wrappers and their `@objc` thunks, and
+  `makeNativeInterface` with its new argument).
 - **`kajo aot`'s objects** (`runs/aot-cmp.txt`, `aot-cmp-v5.txt`): H's and
   S's objects of the kernel image differ in 3.7, 12.4 and 12.1 million bytes
   in the three configurations (the method hashes cover the interface
