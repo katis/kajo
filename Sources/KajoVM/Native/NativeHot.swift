@@ -143,6 +143,75 @@ struct NativeJitWorkerCounters: Sendable, Equatable {
     /// The VM's start, for `firstEntryNs`.
     var startNs: UInt64 = 0
     var counters = NativeJitWorkerCounters()
+    /// Inlined sends, part 2, step 0 (docs/modules/inlined-sends.md): the
+    /// calls into the VM by special selector, by instruction and by
+    /// primitive, and their outcomes (`NativeSlowTally`; nil until
+    /// `attachJit` allocates it).
+    var slow: UnsafeMutablePointer<UInt64>? = nil
+}
+
+/// Inlined sends, part 2, step 0, item 1: the layout of a worker's tally of
+/// its calls into the VM (`NativeJitWorker.slow`), counted in the wrappers
+/// only, by the worker's own thread, never on a path native code runs
+/// inline. Each key has three words: the answers "go on", a function and
+/// nil (`nativeSlowOutcome`).
+///
+/// - `special`: VT_SPECIAL (`nativeSpecial`, the special sends whose inline
+///   path did not apply, `k_block_fallback`'s too) by the special selector's
+///   index and by its receiver: an object (0) or an immediate (1).
+/// - `exec`: VT_EXEC (`nativeExec`) by the instruction's first byte.
+/// - `prim`: the primitive helper (VT_PRIM, and VT_SEND_SLOW's primitive
+///   methods) by the primitive's number (512 and up counted at 511).
+enum NativeSlowTally {
+    static let specials = 23
+    static let special = 0
+    static let exec = specials * 2 * 3
+    static let prim = exec + 256 * 3
+    static let prims = 512
+    static let words = prim + prims * 3
+}
+
+/// The outcome's word of a wrapper's answer: 0 "go on", 1 a function, 2 nil.
+@inline(__always)
+func nativeSlowOutcome(_ a: NativeAnswer) -> Int {
+    guard let p = unsafe a else { return 2 }
+    return unsafe p == nativeCont ? 0 : 1
+}
+
+/// Count one call into the VM at key `at` (a `NativeSlowTally` offset)
+/// with its answer, when the worker has a tally (`--jit`). Out of line.
+@inline(never)
+func nativeSlowCount(_ s: StatePointer, _ at: Int, _ a: NativeAnswer) {
+    guard let j = unsafe workerOf(s).pointee.jit, let t = unsafe j.pointee.slow else { return }
+    unsafe t[at &+ nativeSlowOutcome(a)] &+= 1
+}
+
+/// The run line's three fields of the tally (after the workers ended):
+/// `jitSlowSpecial` (`<mnemonic>.obj|imm`), `jitSlowExec` (`<mnemonic>`)
+/// and `jitSlowPrim` (`p<n>`), each entry `name:calls/goOn/fn/nil`, by
+/// calls, the largest first; `-` for none.
+func nativeSlowReport(_ vm: VMPointer) -> [(String, String)] {
+    var sum = [UInt64](repeating: 0, count: NativeSlowTally.words)
+    for i in unsafe 0..<vm.pointee.workerCount {
+        guard let j = unsafe vm.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
+        for k in 0..<NativeSlowTally.words { sum[k] &+= unsafe t[k] }
+    }
+    func entries(_ base: Int, _ n: Int, _ name: (Int) -> String) -> String {
+        var e: [(String, UInt64, UInt64, UInt64, UInt64)] = []
+        for k in 0..<n {
+            let g = sum[base + 3 * k], f = sum[base + 3 * k + 1], z = sum[base + 3 * k + 2]
+            let c = g &+ f &+ z
+            if c > 0 { e.append((name(k), c, g, f, z)) }
+        }
+        e.sort { $0.1 > $1.1 || ($0.1 == $1.1 && $0.0 < $1.0) }
+        return e.isEmpty ? "-" : e.map { "\($0.0):\($0.1)/\($0.2)/\($0.3)/\($0.4)" }.joined(separator: ",")
+    }
+    func op(_ b: Int) -> String { Opcode(rawValue: UInt8(b)).map { $0.mnemonic } ?? "op\(b)" }
+    let add = Int(Opcode.add.rawValue)
+    return [("jitSlowSpecial", entries(NativeSlowTally.special, NativeSlowTally.specials * 2) { k in
+                "\(op(add + k / 2)).\(k % 2 == 0 ? "obj" : "imm")" }),
+            ("jitSlowExec", entries(NativeSlowTally.exec, 256, op)),
+            ("jitSlowPrim", entries(NativeSlowTally.prim, NativeSlowTally.prims) { "p\($0)" })]
 }
 
 /// Attach a worker's part 3a state (`attachNative`, with `--jit`): its
@@ -155,6 +224,9 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     unsafe j.initialize(to: NativeJitWorker(hot: hot, ticksOn: jit.hot, tickThreshold: UInt32(jit.ticks),
                                             callThreshold: UInt16(jit.calls), entryOn: jit.entry, guessOn: jit.inline,
                                             startNs: nanoseconds()))
+    let slow = UnsafeMutablePointer<UInt64>.allocate(capacity: NativeSlowTally.words)
+    unsafe slow.initialize(repeating: 0, count: NativeSlowTally.words)
+    unsafe j.pointee.slow = slow
     unsafe w.pointee.jit = j
     if jit.entry {
         let cache = unsafe UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
@@ -167,6 +239,7 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
 func detachJit(_ w: WorkerPointer) {
     if let j = unsafe w.pointee.jit {
         unsafe j.pointee.hot.deallocate()
+        unsafe j.pointee.slow?.deallocate()
         unsafe j.deinitialize(count: 1)
         unsafe j.deallocate()
         unsafe w.pointee.jit = nil
@@ -375,6 +448,7 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
 func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileOwn) -> [(String, String)] {
     let t = unsafe nativeJitWorkerTotals(vm)
     let inline = unsafe nativeInlineReport(vm, jit, c)
+    let slow = unsafe nativeSlowReport(vm)
     func ms(_ ns: UInt64) -> String { String(Double(Int((Double(ns) / 1e5).rounded())) / 10) }
     let first = c.firstPublishedNs > c.startNs ? c.firstPublishedNs &- c.startNs : 0
     let declined = t.declinedInNative &+ t.declinedStepping &+ t.declinedInterrupt &+ t.declinedHost &+ t.declinedNoResume &+ t.declinedOther
@@ -393,7 +467,7 @@ func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompile
             ("jitBlockEntered", "\(t.blockEntered)"), ("jitBlockInterpreted", "\(t.blockInterpreted)"),
             ("jitLineEvictions", "\(t.lineEvictions)"), ("jitPastAsked", "\(t.pastAsked)"),
             ("jitToFirstPublishedMs", ms(first)), ("jitToFirstEntryMs", t.firstEntryNs == 0 ? "-" : ms(t.firstEntryNs))]
-        + inline
+        + inline + slow
 }
 
 /// Inlined sends, part 1b: the run line's fields (`--jit`; after the
