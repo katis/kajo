@@ -447,7 +447,8 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     // Part 3a: the list's room counts the bind's requests and the workers'.
     if jit != nil { unsafe queue.pointee.list.oops.reserveCapacity(queue.pointee.list.oops.count + nativeHotRequestRoom) }
     report.bindNs = Clock.uptimeNs() &- t0
-    let vt = unsafe makeNativeInterface(primitiveNoSave: vm.map { unsafe $0.pointee.config.nativeTestSwitches.primitiveHelperNoSave } ?? false)
+    let vt = unsafe makeNativeInterface(primitiveNoSave: vm.map { unsafe $0.pointee.config.nativeTestSwitches.primitiveHelperNoSave } ?? false,
+                                        tally: jit?.tally ?? false)
     let enter = unsafe units[0].pointer(ModuleOffset.enter).unsafelyUnwrapped
     return (unsafe NativeBinding(module: units[0], units: unitTable, unitCount: units.count, table: table, tableBytes: bytes,
                                  resume: resume, resumeBytes: resumeBytes, enter: enter, vt: vt, report: report, roots: roots,

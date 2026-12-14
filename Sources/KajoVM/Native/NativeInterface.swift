@@ -304,16 +304,13 @@ func nativePrimitiveSend(_ s: StatePointer, _ code: UnsafePointer<UInt8>, _ sp: 
         && UInt64(r.pc - r.code) == pc {
         if unsafe w.pointee.goOn.stops == w.pointee.goOn.checked {
             if viaSendSlow { unsafe w.pointee.goOn.sendSlowGoOn &+= 1 } else { unsafe w.pointee.goOn.primGoOn &+= 1 }
-            if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, nativeCont) }
             return unsafe nativeCont
         }
         unsafe w.pointee.goOn.primAfterStop &+= 1
     } else {
         unsafe w.pointee.goOn.primOther &+= 1
     }
-    let a = unsafe nativeContinue(s, r, h0, pc)
-    if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, a) }
-    return unsafe a
+    return unsafe nativeContinue(s, r, h0, pc)
 }
 
 /// The broken variant `primitiveHelperNoSave` (by hand): VT_PRIM runs the
@@ -354,19 +351,9 @@ func nativeSpecial(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: N
         let rcv = unsafe Oop(raw: (sp - Int(special & 0xFF)).pointee)
         if rcv.isObject && om.classIndex(of: rcv) == WellKnown.blockClosure { block = om.load(rcv, ClosureLayout.method).raw }
     }
-    // Inlined sends, part 2, step 0: the tally's key (the receiver read
-    // before the send pops it).
-    let tally = unsafe nativeSlowTally(s)
-    var key = 0
-    if unsafe tally != nil {
-        key = NativeSlowTally.special &+ (Int(truncatingIfNeeded: special &>> 8) % NativeSlowTally.specials) &* 6
-            &+ (unsafe (sp - Int(special & 0xFF)).pointee & Oop.objectTagMask != 0 ? 3 : 0)
-    }
     let r = unsafe specialSend(s, nCode(s, hdr) + Int(pc), sp, fp, hdr, Int(special))
     if let hook = unsafe workerOf(s).pointee.nativeTier.wrapperHook { unsafe nativeWrapperHookAt(s, r, hook, .special, block) }
-    let a = unsafe nativeContinue(s, r, h0, pc)
-    if let t = unsafe tally { unsafe nativeSlowCount(t, key, a) }
-    return unsafe a
+    return unsafe nativeContinue(s, r, h0, pc)
 }
 
 /// The instruction that starts at `pc`, run by the VM's own out-of-line
@@ -375,9 +362,6 @@ func nativeExec(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, 
     let s = unsafe nState(w)
     let h0 = unsafe hdr - s.pointee.stackBase
     let p = unsafe nCode(s, hdr) + Int(pc)
-    // Inlined sends, part 2, step 0: the tally's key, the first byte.
-    let tally = unsafe nativeSlowTally(s)
-    let key = unsafe tally == nil ? 0 : NativeSlowTally.exec &+ Int(p.pointee) &* 3
     let r: Regs
     var length = 1
     switch unsafe Opcode.decode(p.pointee)?.base {
@@ -405,7 +389,6 @@ func nativeExec(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, 
             r = unsafe storeRefused(s, p + 2, sp, fp, hdr, rcv, n, 2, .storeIvar)
         } else {
             unsafe storeWithBarrier(s, om, Oop(raw: rcv), n, Oop(raw: sp.pointee), .storeIvar)
-            if let t = unsafe tally { unsafe nativeSlowCount(t, key, nativeCont) }
             return unsafe nativeCont
         }
     case .pushTempVectorSlot?, .storeTempVectorSlot?:
@@ -421,9 +404,7 @@ func nativeExec(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, 
     case nil:
         r = unsafe failAt(s, p + 1, sp, fp, hdr, 1, .invalidBytecode, 0, fp.pointee)
     }
-    let a = unsafe nativeContinue(s, r, h0, pc &+ UInt64(length))
-    if let t = unsafe tally { unsafe nativeSlowCount(t, key, a) }
-    return unsafe a
+    return unsafe nativeContinue(s, r, h0, pc &+ UInt64(length))
 }
 
 /// A return whose context word is not a native marker (`pc` after the
@@ -525,9 +506,69 @@ func nativeInlineOut(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp:
     return unsafe nativeContinue(s, r, h0, UInt64.max)
 }
 
+// MARK: - inlined sends, part 2, step 0: the counted wrappers
+
+// The tally of the calls into the VM (`NativeSlowTally`, `KAJO_JIT_TALLY=1`)
+// is counted by wrappers of their own, which the interface table holds in
+// place of the plain ones only when the tally was asked for
+// (`makeNativeInterface(tally:)`): with it off the wrappers are the start's,
+// instruction for instruction. The rule's first block found a count in the
+// plain wrappers cost about 3 ns a call, and the second a test of the
+// tally's pointer there still cost st-closures about 30 percent of its
+// cycles at equal instructions in a plain release build (59.6 million `\\`
+// calls through VT_SPECIAL with the forms off).
+
+/// VT_SPECIAL counted: by the special selector's index and the receiver's
+/// kind (read before the send pops it), then the plain wrapper.
+func nativeSpecialCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ special: UInt64) -> NativeAnswer {
+    let s = unsafe nState(w)
+    let key = NativeSlowTally.special &+ (Int(truncatingIfNeeded: special &>> 8) % NativeSlowTally.specials) &* 6
+        &+ (unsafe (sp - Int(special & 0xFF)).pointee & Oop.objectTagMask != 0 ? 3 : 0)
+    let a = unsafe nativeSpecial(w, pc, sp, fp, hdr, special)
+    if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, key, a) }
+    return unsafe a
+}
+
+/// VT_EXEC counted: by the instruction's first byte.
+func nativeExecCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP) -> NativeAnswer {
+    let s = unsafe nState(w)
+    let key = unsafe NativeSlowTally.exec &+ Int((nCode(s, hdr) + Int(pc)).pointee) &* 3
+    let a = unsafe nativeExec(w, pc, sp, fp, hdr)
+    if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, key, a) }
+    return unsafe a
+}
+
+/// VT_PRIM counted: by the primitive's number (`x >> 16`).
+func nativePrimitiveCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ method: UInt64,
+                            _ x: UInt64) -> NativeAnswer {
+    let s = unsafe nState(w)
+    let prim = Int(truncatingIfNeeded: x &>> 16)
+    let a = unsafe nativePrimitive(w, pc, sp, fp, hdr, method, x)
+    if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, a) }
+    return unsafe a
+}
+
+/// VT_SEND_SLOW counted: a primitive method the send found (not an
+/// activation primitive), by its number; a send whose method the VM looks
+/// up itself (`method` 0) is not counted.
+func nativeSendSlowCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP, _ sel: UInt64,
+                           _ argcLen: UInt64, _ method: UInt64) -> NativeAnswer {
+    let s = unsafe nState(w)
+    var prim = 0
+    if method != 0 {
+        let om = unsafe s.pointee.om
+        prim = untagged(om.loadAtomic(bodyOffset: om.stateWord(method), MethodLayout.primitive))
+        if prim >= ActivationPrimitive.first && prim <= ActivationPrimitive.last { prim = 0 }
+    }
+    let a = unsafe nativeSendSlow(w, pc, sp, fp, hdr, sel, argcLen, method)
+    if prim != 0, let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(prim, NativeSlowTally.prims &- 1) &* 3, a) }
+    return unsafe a
+}
+
 /// The interface table the generated code calls through, in the order its
-/// prelude declares (`KVT`).
-func makeNativeInterface(primitiveNoSave: Bool = false) -> UnsafeMutablePointer<UnsafeRawPointer?> {
+/// prelude declares (`KVT`). Inlined sends, part 2, step 0: with `tally`
+/// the counted wrappers in slots 5, 6, 10 and 14.
+func makeNativeInterface(primitiveNoSave: Bool = false, tally: Bool = false) -> UnsafeMutablePointer<UnsafeRawPointer?> {
     typealias Fn6 = @convention(c) (UnsafeMutableRawPointer, UInt64, NP, NP, NP, UInt64) -> NativeAnswer
     typealias Fn5 = @convention(c) (UnsafeMutableRawPointer, UInt64, NP, NP, NP) -> NativeAnswer
     typealias Fn7 = @convention(c) (UnsafeMutableRawPointer, UInt64, NP, NP, NP, UInt64, UInt64) -> NativeAnswer
@@ -556,6 +597,12 @@ func makeNativeInterface(primitiveNoSave: Bool = false) -> UnsafeMutablePointer<
         : unsafeBitCast(nativePrimitive as Fn7, to: UnsafeRawPointer.self)
     // Inlined sends, part 1b: VT_INLINE_OUT (interface version 5).
     unsafe t[15] = unsafeBitCast(nativeInlineOut as Fn6, to: UnsafeRawPointer.self)
+    if tally {
+        unsafe t[5] = unsafeBitCast(nativeSpecialCounted as Fn6, to: UnsafeRawPointer.self)
+        unsafe t[6] = unsafeBitCast(nativeExecCounted as Fn5, to: UnsafeRawPointer.self)
+        unsafe t[10] = unsafeBitCast(nativeSendSlowCounted as Fn8, to: UnsafeRawPointer.self)
+        if !primitiveNoSave { unsafe t[14] = unsafeBitCast(nativePrimitiveCounted as Fn7, to: UnsafeRawPointer.self) }
+    }
     return unsafe t
 }
 
