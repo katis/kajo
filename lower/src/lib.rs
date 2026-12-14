@@ -536,10 +536,17 @@ fn decline_reason(m: &Method, kk: &K) -> Option<String> {
 /// of the forms its body runs inline: pushes, the receiver's slots, the
 /// arguments, pops, forward jumps, the inline arithmetic and comparisons,
 /// returns).
+/// `MethodFlags` unwind, handler, block and needsHome.
+pub const INLINE_REFUSED_FLAGS: i64 = 1 | 2 | 4 | 8;
+
 pub fn inline_reason(c: &Method) -> Option<&'static str> {
     if c.primitive != 0 { return Some("primitive"); }
     if c.is_block { return Some("block"); }
-    if c.flags != 0 { return Some("flags"); }
+    // The unwind, handler, block and needsHome marks refuse; the source
+    // map's (16, `MethodFlags.sourceMap`: the last literal is a map the VM
+    // never reads) does not, or no method the Smalltalk compiler made would
+    // be inlined.
+    if c.flags & INLINE_REFUSED_FLAGS != 0 { return Some("flags"); }
     if c.argc > 2 { return Some("arguments"); }
     if c.temps > 0 { return Some("temps"); }
     if c.code_len > 16 || c.ins.is_empty() { return Some("size"); }
@@ -3019,6 +3026,21 @@ mod tests {
         assert!(reasons.contains(&"inline: 1 2 700 1".to_string()), "{reasons:?}");
         let (_, _, plain, _) = object_declining(&t, "aarch64-apple-darwin", 0).expect("lowered");
         assert!(plain.is_empty(), "{plain:?}");
+    }
+
+    /// A callee whose only flag is the source map's (what every method the
+    /// Smalltalk compiler makes carries) is inlined; on 5075147 it was
+    /// "flags" and no compiled kernel getter was inlined.
+    #[test]
+    fn a_callee_with_a_source_map_is_inlined() {
+        let callee = "inline 730 0 0 1 16 0 2 555 0\nilits 9\niins 0 push_ivar 0 2 0 0 0 0 0 0\niins 0 return_top 2 1 0 0 0 1 0 0\niend\n";
+        let (_, _, reasons, _) = object_declining(&caller_with(callee), "aarch64-apple-darwin", LOWER_INLINE).expect("lowered");
+        assert!(reasons.contains(&"inline: 1 2 730 1".to_string()), "{reasons:?}");
+        for f in [1, 2, 8, 17] {
+            let callee = format!("inline 731 0 0 1 {f} 0 2 555 0\nilits\niins 0 push_ivar 0 2 0 0 0 0 0 0\niins 0 return_top 2 1 0 0 0 1 0 0\niend\n");
+            let (_, _, reasons, _) = object_declining(&caller_with(&callee), "aarch64-apple-darwin", LOWER_INLINE).expect("lowered");
+            assert!(reasons.iter().any(|x| x.ends_with("731 flags")), "flags {f}: {reasons:?}");
+        }
     }
 
     /// The flag's value is the one the VM passes (`nativeLowerInline` in
