@@ -973,3 +973,18 @@ comes first once the part is measured.
    start the weekly run itself is the failing run: "devices: none
    attached" with both devices available (`~/kajo-weekly/2026-12-14/gates.log`,
    `devices.txt`) and `failed=1 (tsan)`, the devices not counted.
+4. **The Delay's end test makes its own order.**
+   `DelayEndTests.aDelayPendingWhenTheVMEndsDoesNotTouchIt`: a round in
+   which the Delay was due before the VM ended (the end report reads no
+   timer pending, or the Process was not waiting) is void and runs again
+   with a Delay four times longer, at most five rounds; the assertions are
+   unchanged and are the round's that ended with its Delay pending; each
+   round prints `delay-end round= ms= ... void=` and the test
+   `delay-end rounds= ms=`. Forced by hand with `KAJO_DELAY_END_HOLD_MS`
+   (the test's thread held past the first round's Delay before the end,
+   the weekly run's order): on 493e0e5 with the hold alone
+   (`step0/items4-5-seam-only.diff`) the test fails as the weekly run's did
+   (`end.timersPending == 1` and the late signal never came,
+   `step0/item4-start.txt`); on the head round 1 is void and round 2 (8 s)
+   passes (`item4-head-hold.txt`); without the hold one round
+   (`item4-head.txt`).

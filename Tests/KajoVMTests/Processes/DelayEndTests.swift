@@ -36,23 +36,46 @@ func brokenVariantALateTimerTouchesTheFreedVM() throws {
     try delayPendingAtTheEnd(switches: s)
 }
 
+/// Inlined sends, part 1b, step 0, item 4: the test makes its own order. A
+/// round in which the Delay was due before the VM ended (the test's thread
+/// slower than the Delay, as under the plain sanitizer at full size in the
+/// weekly run of 2026-12-14: the end report then reads no timer pending) is
+/// void and runs again with a Delay four times longer, at most five rounds;
+/// the assertions are the round's that ended with its Delay pending. The
+/// line says the rounds.
 private func delayPendingAtTheEnd(switches: VMTestSwitches) throws {
-    let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.testSwitches = switches })
-    let p = rt.spawn("sleeper:", [int(2000)])
-    #expect(eventually { rt.state(p) == .waiting })
-    // The pending table holds the Delay's Semaphore, as it always has.
-    #expect(rt.vm.pendingRootCount == 1)
-    #expect(rt.vm.timersPending == 1)
-    let end = rt.stop()
-    #expect(end.timersPending == 1)
-    #expect(end.undeliveredSignals == 0)
-    let scribble = Scribble(bytes: MemoryLayout<VMState>.stride, alignment: 128, count: 4096)
-    defer { scribble.free() }
-    // Alive past the timer's time: until it has fired into nothing. A GCD
-    // timer's callback can wait long for a thread under the sanitizer and
-    // load, so the bound is long and only a hang reaches it.
-    #expect(eventually(120) { rt.vm.lateSignals == 1 }, "the timer did not fire in 120 s")
-    #expect(rt.vm.timersPending == 0)
+    var ms = 2000
+    var rounds = 0
+    while true {
+        rounds += 1
+        let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.testSwitches = switches })
+        let p = rt.spawn("sleeper:", [int(Int64(ms))])
+        let waiting = eventually { rt.state(p) == .waiting || rt.state(p) == .terminated } && rt.state(p) == .waiting
+        // The pending table holds the Delay's Semaphore, as it always has.
+        let roots = rt.vm.pendingRootCount, timers = rt.vm.timersPending
+        // By hand (KAJO_DELAY_END_HOLD_MS): the test's thread held past the
+        // first round's Delay before the end, the weekly run's order forced.
+        if rounds == 1, let h = ProcessInfo.processInfo.environment["KAJO_DELAY_END_HOLD_MS"].flatMap({ UInt32($0) }) { usleep(h * 1000) }
+        let end = rt.stop()
+        let void = !waiting || timers != 1 || end.timersPending != 1
+        print("delay-end round=\(rounds) ms=\(ms) waiting=\(waiting) roots=\(roots) timers=\(timers) endTimersPending=\(end.timersPending) void=\(void)")
+        if void && rounds < 5 {
+            ms *= 4
+            continue
+        }
+        #expect(waiting && roots == 1 && timers == 1, "round \(rounds)")
+        #expect(end.timersPending == 1)
+        #expect(end.undeliveredSignals == 0)
+        let scribble = Scribble(bytes: MemoryLayout<VMState>.stride, alignment: 128, count: 4096)
+        defer { scribble.free() }
+        // Alive past the timer's time: until it has fired into nothing. A GCD
+        // timer's callback can wait long for a thread under the sanitizer and
+        // load, so the bound is long and only a hang reaches it.
+        #expect(eventually(Double(ms) / 1000 + 120) { rt.vm.lateSignals == 1 }, "the timer did not fire in \(ms / 1000 + 120) s")
+        #expect(rt.vm.timersPending == 0)
+        print("delay-end rounds=\(rounds) ms=\(ms)")
+        return
+    }
 }
 
 /// A timer that fires between `shutdown` and `destroy` is still taken: its
