@@ -877,6 +877,17 @@ The owner may reverse each.
 
 ### What is not met, said first
 
+- **The tier read `failed=1`** (`check-2/`, f979e58, code 575d635, 11 289
+  s): `tsan-load`, one test the part did not write,
+  `AppServingTests.aDevelopmentBuildServesAtLaunchWithItsStoresToken` (no
+  reply to `evaluate` in 60 s; its line, which step 0's item 5 made say
+  where the target stood, names a main Process ready at `View>>set:to:`
+  and never run). Counted under a rule written first (`thin/rule.txt`):
+  its suite alone under the sanitizer beside twelve loops, 0 of 3 on the
+  head and 0 of 3 on the start; not reproduced alone, not shown to be the
+  part's. The part's change to that file registers the target's standing
+  for the failure line and nothing else. The tier was not run again.
+
 - **The default stays off.** The rule (`~/kajo-scratch/inlining/v1/rule.txt`,
   sha256 `440eb9504551f5ffad8fffe833033187cabea231dbf782ba2eb6d9f59544d079`,
   not changed) reads NO on the final code (run2, d8a7bca): no gain on the
@@ -1302,3 +1313,17 @@ before the stop passed (`check-tier-test`, `clean-build`,
 gates, `test-release`, `model-check`, `fuzz`). The disassembly diff on
 575d635 reads as on 5075147: 413 compared, 409 the same, `interpret`
 among them.
+
+### The tier
+
+The first tier (`check/`, above) was stopped after three failures of
+the part's own, fixed in 575d635. The second, on f979e58 (code 575d635)
+into `check-2/`: `failed=1` in 11 289 s, `tsan-load` on the test named
+first above; every other gate passed (`check-tier-test`, `clean-build`,
+`swift-test-load` 688 s, `ios-check`, `arc-check`, `seeded`, `golden`,
+the four native gates, `test-release`, `model-check`, `soak`, `fuzz`,
+`apps`, `kernel-test`, `jit-default`, `linux` 1727 s, `new-check`, `ab`,
+`matrix-mac`, `matrix-iphone`, `lower-test`). The tier's A/B: every
+interpreted row 0.965 to 1.006, instructions 0.999 to 1.004, the loop at
+32 mod 64 on both sides. `env.txt` beside each holds PATH and the tools'
+versions only.
