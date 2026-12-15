@@ -4238,3 +4238,122 @@ order, and what the form makes of each:
 
 A failure of any check is `k_prim`, which runs the VM's primitive and its
 checks again: the form decides nothing the VM would answer otherwise.
+
+### Steps 2 to 4: the code (b2ed9de)
+
+One commit holds the allocation function and both of its users (a
+deviation: the brief has a commit a step; the two switches are measured
+apart below, each by its own before and after). Compile thread only:
+`kajo aot` sets neither flag.
+
+- **The allocation function** (`F::alloc_young`, `lower/src/lib.rs`): the
+  VM's `placeYoungIfRoom`, `placeYoung` and `initializeObject` restated.
+  The worker's `young` pointer is loaded (nil: the VM's call); the three
+  tests in the VM's order on words loaded at this allocation (`bytes >
+  fastLimit`, `top + bytes > end`, `next == stash.count`); the entry index
+  from `stash.base[next]`; then every load done (the heap's and the
+  table's bases, the young mark) and the stores in the VM's order: `top`,
+  the stash's `next`, the back reference (`index | words << 32`), the
+  slots (the values, or a loop of the fill), the header with the young
+  mark, the state word last. No call, poll or load lies between the first
+  store and the last. Each store carries its purpose for the store table
+  (4 to 7), and `store-check.awk` finds them plain and in order in the
+  object the compile thread's flags make (`theStoreTableOfTheCompileThreadsShapesNamesEveryStore`:
+  36 allocation stores and 6 state words, `order=0`; with
+  `LOWER_BROKEN_ALLOC_STATE_FIRST` `order=12` and "FAIL state word stored
+  with no allocation open").
+- **The constants** (`NativeLayout.constants`, every offset from the
+  declarations): `W_YOUNG`, `NA_TOP`, `NA_END`, `NA_FASTLIMIT`,
+  `NA_YOUNGMARK`, `NA_STASH_BASE`, `NA_STASH_NEXT`, `NA_STASH_COUNT`
+  (`MemoryLayout<NurseryAlloc>` and `<EntryStash>`; no field of
+  `NurseryAlloc` moved), `BACKREF_WORDS_SHIFT` (`BackRef.wordsShift`, new,
+  32), `HDR_MAX_SLOTS`, `CLOSURE_HOME`, `GC_CLASS_FORMATS`, `GC_CLASS_COUNT`
+  (`RawArray.countOffset`, new), `CLASS_INDEX_SLOT`, `FMT_NAMED_MASK`,
+  `FMT_KIND_SHIFT`, `FMT_SEALED_BIT`, `FMT_BEHAVIORS_BIT`, and the worker's
+  `W_NALLOC_CLOSURE`, `W_NALLOC_BASICNEW`, `W_NALLOC_BASICNEWN`
+  (`Worker.part4`, `NativePart4Words`, the worker's last field). The
+  interface's version is 9 and the facts' 7.
+- **Step 3, `push_closure`** (`LOWER_ALLOC_FORMS`, `F::form_closure`;
+  `NativeJitConfig.allocForms`, `KAJO_JIT_ALLOC_FORMS`): a plain
+  `push_closure` whose block literal the facts' `bhome` line does not name.
+  The receiver and the copied values are tested before the bump with the
+  insertion barrier's own test against the nursery's young mark (an
+  immediate, an old object or one young in this nursery goes on); the
+  closure's slots are the block method (a constant), the receiver, nil and
+  the copied values. The oop goes into the operand's variable in place of
+  the copied values and reaches the frame by the flush every later VM call
+  makes; nothing between the last store and that flush can stop the
+  worker, since a stop is reached only at a poll or a VM call, each of
+  which flushes first. Any other case, and any test that fails, is
+  VT_EXEC with the whole instruction, as today.
+- **Step 4, primitives 4 and 3** (`LOWER_ALLOC_PRIMS`, `F::alloc_prim`;
+  `allocPrims`, `KAJO_JIT_ALLOC_PRIMS`): in the primitive method's
+  activation, the step 4 table's checks, then `alloc_young` with nil in
+  every slot, the answer in the receiver's slot and the caller's resume
+  point, as part 3's forms answer; a fixed class (both) and a variable
+  class within a block (3); every other case `k_prim`.
+- **`push_new_array`: not built** (step 1's ceiling, 0.37 and 0.48
+  percent of K).
+- **The counters**: `jitAllocClosures`, `jitAllocBasicNew`,
+  `jitAllocBasicNewSize` on the run line and the native event, and the
+  switches as `jitAllocForms`, `jitAllocPrims`.
+
+The tests (`Tests/KajoVMTests/Native/AllocFormsTests.swift`), each line of
+the brief's Tests list:
+
+- *The allocation function against the VM's*
+  (`AllocFormsTests.theFormLeavesTheWordsTheVMsPathLeaves`): `basicNew:` of
+  Array for 0, 1, 2, 3, 255 and 1023 slots (the default fast limit is 8192
+  bytes: 1023 slots and the back reference) through the form and through
+  the VM's primitive (`vNew:`, never compiled), each from the words before
+  it: both leave the stash's next entry as the oop, `top` and `next`
+  moved by the object, the old top as the state word, the header with the
+  young mark, the back reference and nil in every slot (`mismatches=0`,
+  the form 6 times, the helper none); 1024 slots go to the helper and come
+  back old. `theFormGoesToTheVMForExactlyTheCasesTheTestsRefuse`: a fresh
+  VM's empty stash (the VM, which refills), room for exactly one more (the
+  form), one word short (the VM), one entry left (the form), `fastLimit` 0
+  (the VM), no nursery (the VM): each answer right. Narrower than the
+  brief's line: the edges are held by setting the worker's words from the
+  test (`VM.setYoungAllocForTest`), not by filling eden and the stash, and
+  a stash with no entry left is a fresh VM's.
+- *Each form's answers on its table*
+  (`AllocClosureTests.eachClosureAnswersAsTheInterpreterAndTheHomeLeaves`):
+  closures with 0 to 4 copied values (a cell young in this nursery among
+  them), the receiver as a value, and a block with a home (a non-local
+  return): the answers the interpreter's, 6 made by the form, the one with
+  a home by VT_EXEC. Primitives 3 and 4: `AllocSplitTests` and the two
+  tests above (Arrays of 0, 1, 255, a fixed class); not built as its own
+  table: the refusals of `primBasicNew` one by one (a byte class, a sealed
+  class, a negative size) are reached only through the random programs and
+  K and T (not met).
+- *A value young in another nursery*
+  (`aValueYoungInAnotherNurseryLeavesForTheVMWhichRemembersTheClosure` and
+  its broken variant
+  `withoutTheValuesTestTheClosureIsNotRememberedAndTheYoungVerifierReports`):
+  a cell made on worker 2, copied into a closure made by compiled code on
+  worker 1 under `young=offload`; the form leaves (`form=0 vtExec=1`) and
+  the VM remembers the closure (`remembered=true`); with
+  `LOWER_BROKEN_ALLOC_NO_VALUE_TEST` the form makes it (`form=1`), nothing
+  remembers it, and after the cell's other holder is let go a collection of
+  nursery 2 frees it under the closure: the young verifier reports
+  "reachable entry 771 is free" (`failures=2`).
+- *Broken variants*: no `next` bump (`allocMismatches`: "next 1 not 2"), no
+  back reference ("back reference 0"), the young mark left out ("header 7
+  not 110000000000007"), the `end` test left out (the form allocates past
+  an `end` one word short: `past=true`), the `fastLimit` test left out (the
+  form allocates with `fastLimit` 0: `form=3` where the sound form reads 0;
+  narrower: `fastLimit` set to 0 on the worker, the word the stress flag
+  acts through, because a runtime made with `collectAtEveryAllocation`
+  refused the test's requests for compiling, not looked into), the state
+  word first (the store table's order, above), the values' test left out
+  (above). Each fails the check named; the first three are this part's
+  own checks of the words the VM leaves, not the heap verifier.
+- *An older module refused*: `AllocVersionTests.aModuleOfInterfaceVersion8IsRefused`
+  ("interface version 8, this VM's is 9"), and
+  `theLayoutHashCoversTheAllocationsWords` (each new constant moves the
+  hash).
+- The lowering's unit test `the_allocation_forms_lower` (a closure of a
+  block with no home makes more code under the flag, one the `bhome` line
+  names the same code as without; the primitives lower; the flags' values
+  the VM's): `lower-test` 35 of 35.
