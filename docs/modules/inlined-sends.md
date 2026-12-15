@@ -2564,3 +2564,72 @@ native event for the special sends on and made and inlining on and run
 check passed, `step3/jitdefault-block-before.txt`; 277 checks). The gate
 by hand on 4ee44f0: "special sends on 2 of 2, made 2 of 2, inlining on 2
 of 2, inlined 2 of 2" (`gates/jitdefault/out.txt`).
+
+### Measured and checked
+
+- **`interpret` and the hot path** (`disasm/final/list.txt`, 8b4d3ba's
+  sources against 4ee44f0's, `-enable-testing` release builds): 433
+  functions compared, 433 the same, none unpaired; `interpret` among them
+  (1543 lines), and the wrappers `nativeSpecial`, `nativeSendSlow` and
+  their counted forms. No Swift of the hot path changed: the part's code
+  is the lowering's and two static defaults.
+- **`kajo aot`'s objects** (`runs/aot/aot-cmp.txt`): the kernel image's
+  object by 4ee44f0's `kajo` and lowering and by the start's, in the three
+  configurations of `native-check`, on one image and on each side's own:
+  0 bytes differ in all six (4 735 016, 15 187 016 and 14 829 064 bytes).
+  `k_special_send` is defined only under `LOWER_SPECIAL_SENDS`, which
+  `kajo aot` never sets, and `k_send`'s body moved into `send_helper`
+  with no change of its code. `scripts/native-sends.txt` and
+  `native-cc`'s ceiling are unchanged.
+- **Versions**: the interface (6) and the facts (4) keep theirs: the shared
+  function needs no new slot of the interface and no new fact (the
+  selector's oop and the resume index travel in the site's word). No
+  older-module test is owed.
+- **The model**: unchanged and passing (`gates/model-check.txt`, 96
+  tests): no protocol changed; the shared function runs the plain send's
+  own code and ways out (part 2's table of the send's slow paths holds as
+  it was).
+- **By hand on 4ee44f0** (each file's time beside the commit's, 01:43):
+  `scripts/lower-build.sh test` 33 of 33 (01:48, `gates/lower-test.txt`;
+  32 before, the new unit test); `just model-check` (01:49); `just
+  seeded` ok in 260 s (01:49 to 01:54, `gates/seeded.txt`); `native-late`
+  and `native-memory` rc 0 (01:54 to 02:00, `gates/native-late.txt`,
+  `native-memory.txt`); the `kajo aot` comparison (01:47); the
+  disassembly diff (01:48 to 01:52); `jit-default` by hand (01:43 to
+  01:47, `gates/jitdefault/out.txt`); the new and changed suites under
+  ThreadSanitizer beside twelve loops (01:57 to 02:23,
+  `gates/tsan-new.txt`: 66 and 14 tests passed, 0 reports, 12 of 12
+  loops alive at the end; the largest margin
+  `random.inlineEdge.collectEveryAllocation.inline-replacing` 161 of 300
+  seeds) and in a release build (02:23, `gates/release-new.txt`, 44
+  tests); every test bundle with the flipped defaults before the default's
+  commit (01:30 to 01:42, `step3/bundles-1.*.txt`: 720 + 252 + 43 tests and
+  the random and resume shards, one failure, fixed in the commit).
+- **Before the tier, by hand**: the Linux VM pieces on c775e9d (code
+  4ee44f0; 02:43 to 03:08, `gates/linux-1.txt`): `vm-tests` and
+  `vm-tests-load` 734 tests each, 0 failed, one finding skipped as before,
+  0 sanitizer reports, 12 of 12 loops alive; `just ios-check` 0 warnings
+  and `just apps` rc 0 (03:08 to 03:13, `gates/ios-check.txt`,
+  `apps.txt`; the part's new `unsafe` expressions are in test files only);
+  `scripts/check-tier-test.sh` 277 checks ok (`step3/check-tier-test.txt`).
+- **The A/B with the switches at their defaults** (`ab-control/` the start
+  against itself from a local clone at 8b4d3ba, `ab-head/` the start
+  against the head, c775e9d's tree, code 4ee44f0; `scripts/ab.sh` and
+  part 1a's `abjit.sh`, which has no execute bit and ran through `zsh`
+  after a first rc 126; `ab-control/run.log`). The loop at 0 mod 64 on
+  both sides of both (`interpret` at 0x10003f240). Interpreted rows at 1
+  worker: the control 0.998 to 1.005, the head 0.997 to 1.011: `alloc`
+  1.011 is past the control's spread by 0.006 at instructions 1.000
+  (cycles 1.008, fastest launches 2829 against 2845 ms, 1.006); the
+  interpreted kernels run no changed code (the head's code section is 32
+  bytes longer, after `interpret`: the defaults' code). At 8 workers the
+  control 0.967 to 1.083, the head 0.966 to 1.087: `st-sends` 1.087, past
+  by 0.004 at instructions 1.002 (fastest 179 against 182). `--jit hot`
+  rows (the start's defaults against the head's, so the head runs the
+  special sends and inlining): at 1 worker the control 0.981 to 1.032,
+  the head 0.970 to 1.014, inside; at 8 workers the control 0.911 to
+  1.066, the head 0.799 to 1.094: `arith` 1.094 at instructions 1.063
+  (fastest 37 against 39 ms, 1.054) and `sends` 1.070 at instructions
+  0.998 (fastest 121 against 121) are past the control's spread. No row
+  at 1 worker is past in the `--jit hot` rows; three single rows are past
+  by the letter, said first.
