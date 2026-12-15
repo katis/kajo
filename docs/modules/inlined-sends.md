@@ -3260,3 +3260,51 @@ condition was the send around the primitive costing more than the helper,
 and with the forms what is left of a call (the send, the activation and the
 form, 105 to 152 instructions) is less than what the forms removed (the
 helper's part, 183 to 313).
+
+### Step 3: the exec forms, as built and measured
+
+Built in 3ee443b: `class_of` in compiled code under `LOWER_EXEC_FORMS` (bit
+34; `KAJO_JIT_EXEC_FORMS`), the class table reached by three layout
+constants (`W_OM_SHARED`, `SHARED_GC`, `GC_CLASS_TABLE`, the last with
+`RawArray.storageOffset`) and no new word of the worker; the pc after
+`push_closure` and `push_new_array` a hot pc under the same flag (`plan_sets`).
+Interface version 8, facts version 6 (the second move of each in this part:
+step 2's and step 3's constants each moved them once). Primitive 118 is not
+built (above). No broken variant of `class_of` is built: the form has no
+check to leave out but the class index's, which is the send probe's own
+code (`classof`); the test that would fail on the start is the counter's.
+
+Tests (`ExecFormsTests`, 6 tests, `step3/tests-3.txt`): `class_of` on a
+SmallInteger, a SmallFloat, a Character, nil, true, a String, an Array, a
+class and a metaclass answers as interpreted, the form answered all nine and
+VT_EXEC ran no `class_of`; the class table grown by a thousand classes in a
+stop (its storage reallocated) between two reads, both answers the same; a
+closure loop's answers with the hot pc; an interface 7 module refused; the
+layout hash covers the three constants. The lowering's unit test
+`the_exec_forms_make_a_hot_pc_and_answer_class_of` reads the hot function
+after `push_closure` (one more function, `kn_R0_2`, with the flag only):
+that a loop goes on in it after the first iteration is read in the code,
+not counted.
+
+Measured on a release `kajo` of 3ee443b (`step3/bin/`), the primitive forms
+on in both arms, the exec forms off (P) and on (PE), five launches an arm
+rotated (`step3/ab-1.txt`, `ab-1-read.txt`):
+
+| row | wall PE/P | CPU PE/P | code bytes PE/P |
+|---|---:|---:|---:|
+| the kernel's 268 tests | 0.9869 | 0.9903 | 1.0228 |
+| the development tests | 0.9958 | 0.9976 | 1.0157 |
+| `class` micro kernel | 0.4956 | 0.5005 | instructions 0.2276 |
+| a closure made, not called | 1.0099 | 1.0099 | instructions 0.9763 |
+
+On K the arms' own spreads (P: wall 0.017, CPU 0.020) are wider than the
+gain; on T the difference is inside them. The closure kernel saves 10.9
+instructions an iteration with the hot pc (the cold function's jump table
+and the operands' reloads) at no gain in its time. The tally (one launch an
+arm, `step3/tally-read.txt`): on K VT_EXEC's calls 12.1 to 9.0 million
+(`class_of` 3.0 million to none; `push_closure` 7.0 and `push_new_array` 1.2
+million stay: allocation is the next part's), all calls into the VM 19.7 to
+16.4 million; on T 17.0 to 12.8 million and 27.5 to 23.3 million. The
+compiled code grows 2.3 percent on K and 1.6 percent on T (the hot
+functions after the VM's instructions), which is kept: the rule's
+candidates carry it.
