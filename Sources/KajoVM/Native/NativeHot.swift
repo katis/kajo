@@ -262,11 +262,12 @@ func nativeSpecialReport(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, S
 /// sum, then by primitive).
 func nativePart3Report(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, String)] {
     let w = unsafe nativePart3Totals(vm)
+    let part4 = unsafe nativePart4Report(vm, jit)
     return [("jitPrimForms", jit.primForms ? "1" : "0"), ("jitExecForms", jit.execForms ? "1" : "0"),
             ("jitExecClassOf", "\(w.classOf)"), ("jitPrimAnswers", "\(w.prims)"),
             ("jitPrimByteAt", "\(w.byteAt)"), ("jitPrimSlotAt", "\(w.slotAt)"), ("jitPrimByteSize", "\(w.byteSize)"),
             ("jitPrimBitAnd", "\(w.bitAnd)"), ("jitPrimIdentityHash", "\(w.identityHash)"),
-            ("jitPrimScalarAt", "\(w.scalarAt)"), ("jitPrimScalarSize", "\(w.scalarSize)")] + nativePart4Report(vm, jit)
+            ("jitPrimScalarAt", "\(w.scalarAt)"), ("jitPrimScalarSize", "\(w.scalarSize)")] + part4
 }
 
 /// Part 4, tests only (`VM.youngAllocWords`): a worker's allocation words
@@ -325,7 +326,7 @@ func nativeSlowReport(_ vm: VMPointer) -> [(String, String)] {
                 "\(op(add + k / 2)).\(k % 2 == 0 ? "obj" : "imm")" }),
             ("jitSlowExec", entries(NativeSlowTally.exec, 256, op)),
             ("jitSlowPrim", entries(NativeSlowTally.prim, NativeSlowTally.prims) { "p\($0)" }),
-            ("jitSlowAlloc", nativeAllocSplit(vm, sum))]
+            ("jitSlowAlloc", unsafe nativeAllocSplit(vm, sum))]
 }
 
 /// Inlined sends, part 4, step 1: the allocations' split of the tally as
