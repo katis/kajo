@@ -4357,3 +4357,53 @@ the brief's Tests list:
   block with no home makes more code under the flag, one the `bhome` line
   names the same code as without; the primitives lower; the flags' values
   the VM's): `lower-test` 35 of 35.
+
+### Measured and checked before the rule
+
+- **The random programs** (`randomProgramsAgreeWithTheirModelUnderTheHotJitPart4`,
+  aa39a7d; `runs/random-part4-1.txt`, `random-part4-offload.txt`): the hot
+  JIT with parts 2 and 3's defaults and this part's two switches, in 14
+  configurations (part 3's eight and `tinyNurseries`, `tinyEntryChunks`,
+  `scavengeEveryAllocation`, `offloadCollection`, `backgroundCollection`,
+  `exhaustedReserveOffload`), ten seeds each, tallies of their own (rows in
+  the tally rule). Every answer the model's; the closures made by the form
+  126 to 168 a configuration, 0 under `collectEveryAllocation` and
+  `scavengeEveryAllocation` (asserted); `basicNew:` through the form 0 to
+  1422 (the programs send `basicNew:` only; printed, not asserted). The
+  first run's `offloadCollection` waited out its 120 s in the hot suites'
+  warm run: that run never drove the main worker's turns, which the
+  configuration's main tasks need (no hot suite had run the configuration
+  before); the warm run now drives them as the checked run does, and the
+  configuration passes (a test-only change).
+- **The new suites under ThreadSanitizer beside twelve busy loops**
+  (`gates/tsan-new.txt`, on b2ed9de's code with ea52a3f's tests): 23 tests
+  in 7 suites passed in 341 s, no report, 12 of 12 loops alive; no margin
+  past 0.3 of its bound.
+- **The verifiers** (`step4/verify-*.err`, b2ed9de's release `kajo`, both
+  switches on, `--verify-level all`): K 268 of 268 passed, `verify=all
+  verifies=2144`; T 367 of 367, `verify=all verifies=2261`; K beside four
+  workers under `--young stw` (`verifies=2363`) and `--young offload`
+  (`verifies=2143`), every test passed. The forms made 3.7 to 3.8 million
+  closures and 1.95 million `basicNew` objects a run of K there.
+- **`kajo aot`'s objects** (`runs/aot/aot-cmp.txt`): the start's and the
+  head's objects of the start's kernel image differ in 3.7, 12.7 and 12.2
+  million bytes in the three configurations (the method hashes cover the
+  interface version); a scratch build of the head with the interface
+  version 8 and without this part's constants (`runs/aot/hprime.diff`, the
+  lowering reading them as 0 when absent; never committed) makes each
+  configuration's object equal to the start's byte for byte (0 bytes
+  differ).
+- **`just ios-check` and `just apps`** on ea52a3f, before the rule's block
+  (`gates/ios-check.txt`, 14:25; `gates/apps.txt`, 14:28): 0 warnings and
+  rc 0; the macOS and iOS shells 0 errors and 0 warnings, `compiler ios:
+  KajoAOT=0 KajoAppJit=0 lowering=0`. The first `ios-check` on 1f0aa2c
+  asked for two `unsafe` markers PATH's toolchain had not asked for, and
+  found one it did not want (ea52a3f): the lesson of part 3, kept this
+  time before the rule.
+- **The new shapes' disassembly** (`disasm/shapes/`, by hand with
+  `KAJO_ALLOC_DISASM`): a closure's form in its hot function is straight
+  code with no frame (the values' tests, the three allocation tests, the
+  stores in order, the counter); `basicNew:`'s activation now saves two
+  callee-saved registers (`stp x19, x20`) on entry where the start's was
+  one tail call of `k_prim`, so every call of a primitive 3 method pays a
+  frame, the form's way or not.
