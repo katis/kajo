@@ -3968,3 +3968,129 @@ they were to be read beside.
 4. The foreign-function interface follows this part, whatever it
    leaves. Recommended: yes; the owner's order was the JIT, then the
    FFI.
+
+## Part 4 as built
+
+### What is not met, said first
+
+(Written at the end of the part; see the sections below until then.)
+
+Built 2026-12-15 by part 4's build agent, from 45d468b. The prompt is
+`~/kajo-scratch/inlining/v4/prompt.md`; every raw file named below is under
+`~/kajo-scratch/inlining/v4/`. Toolchain: swift.org 6.4.2 first on PATH.
+
+### Step 0
+
+1. **The store table's purposes for an allocation** (c64387a). The lowering
+   has four more purposes, `STORE_NURSERY` (4: the nursery's `top` and the
+   stash's `next`), `STORE_FRESH_BODY` (5), `STORE_FRESH_HEADER` (6) and
+   `STORE_FRESH_STATE` (7), and `scripts/store-check.awk` reads them: an
+   allocation's stores are plain (no `stlr`), and in a function a state
+   word's store closes the allocation whose stores came before it (a 7 with
+   none open, a 5 or 6 after a 7 before the next 4, or stores left open at
+   the function's end each fail with a line; the summary line ends `alloc=
+   state= order=`). `theStoreCheckReadsAnAllocationsOrder` runs the check on
+   a fixture written in the test: the VM's order passes, and the state word
+   first, a body store after the state word, an allocation left open and a
+   `stlr` among them each fail (`step0/item1-store-table.txt`). The JIT's
+   store table (`theStoreTableOfTheCompileThreadsShapesNamesEveryStore`) now
+   lowers with every flag the compile thread sets (the primitive and the
+   exec forms too) and facts that hold a primitive method with a form and a
+   method with `class_of` and `push_new_array`: 877 stores, every one with
+   its row, 12 heap stores, each a `stlr`. The broken variant the brief
+   names (the state word stored first) needs the allocation's code: it is
+   step 4's (below).
+2. **`class_of` across a class index taken again** (da7cc60):
+   `Part4LeftoverTests.classOfFollowsAnIndexTakenAgainByAnotherClass`. In a
+   stop the probe class's index is made a hole and given another class's
+   object and format, as `removeClass` and the define primitive do; compiled
+   `class_of` and interpreted `class_of` both answer the new class, and the
+   old one after the index is put back (`formClassOf=3`). It tests part 3's
+   code: it passes on the starting commit and has no broken variant.
+3. **A byte object held RELOCATING under the primitive forms** (dfec461):
+   `byteAtAndByteSizeThroughTheFormsOnARelocatingByteArray`. A ByteArray
+   promoted by the sparse cycle's scavenge, begun and copied by the
+   relocation steps and not switched (`relocating=true`): `byteAt:` 1 to 8
+   and `byteSize` through their forms answer its bytes and 8
+   (`formByteAt=8 formByteSize=1 helper132=0 helper133=0`,
+   `step0/items2-3.txt`). Part 3's code; passes on the start, no broken
+   variant.
+4. **The forms at an inlined site: priced, not built**
+   (`step0/item4-price.txt`). Not by a scratch lowering (a deviation): by
+   part 1b's measured saving of a send made inline (about 3.7 ns) times the
+   forms' answers in part 3's tally files. On K: 13 976 274 answers, 51.7 ms
+   of 3175 ms, 1.6 percent (`byteAt:` alone 0.67 percent); on T 0.76
+   percent. Built only if the owner says so.
+5. **`NativeSpecialWords`' doc comment** back above its struct (8694d42),
+   `Workers/Worker.swift` still 282 lines.
+6. **`just ios-check` and `just apps`** before the rule's block: see "The
+   default: the rule".
+
+### Step 1: the allocations' counts and prices
+
+The tally (`KAJO_JIT_TALLY=1`) has a split of the allocations
+(`NativeSlowTally.alloc`, the run line's `jitSlowAlloc`), counted in the
+counted wrappers before the VM runs the instruction or the primitive:
+`push_closure` by home and by copied count, closures with a value young in
+another nursery, closures with no home and every value an immediate, old
+or young in the worker's nursery; `push_new_array` by size; primitives 3
+and 4 by the class's kind, primitive 3's body bytes and the class
+(ea8bb2c... see the commit list; `AllocSplitTests` checks the split on a
+loop of known allocations). One launch of each row with the start's code
+and this split (`step1/bin`, `step1/tally-K.err`, `tally-T.err`):
+
+| | K | T |
+|---|---:|---:|
+| `push_closure` | 6 446 767 | 9 841 763 |
+| of which no home | 3 549 264 | 5 357 910 |
+| a Context the frame has | 28 613 | 38 543 |
+| the enclosing closure's home | 0 | 299 |
+| a Context to make | 2 868 890 | 4 445 011 |
+| copied 0 / 1 / 2 / 3 or more | 290 987 / 5 722 040 / 432 030 / 1 710 | 486 594 / 8 790 836 / 543 752 / 20 581 |
+| a value young in another nursery | 0 | 0 |
+| no home, every value allowed | 3 549 264 | 5 357 910 |
+| `push_new_array` (all of size 1 to 8) | 1 173 854 | 1 703 076 |
+| primitive 4: fixed classes (all) | 974 521 | 1 426 056 |
+| primitive 3: variable (Array 991 990 on K) | 992 019 | 1 504 640 |
+| primitive 3: bytes (ByteArray, String) | 141 447 | 195 187 |
+| primitive 3: bodies over 8184 bytes | 715 | 1 007 |
+
+Prices (`step1/price.py`, `price-start.txt`, `price-start-read.txt`): micro
+kernels of one thing an iteration, ten million iterations, five launches an
+arm rotated, the worker's instructions and cycles over the base kernel;
+`newArray` (`x := {}`, `push_new_array 0`), `basicNewArray` (`Array
+basicNew: 3`) and `basicNewString` (`String basicNew: 8`) are this part's,
+`basicNew` and `closure` part 3's again:
+
+| kernel | interpreted instr / cycles | `--jit hot` instr / cycles |
+|---|---:|---:|
+| newArray | 154.5 / 21.3 | 306.3 / 44.2 |
+| basicNew | 343.6 / 46.5 | 445.7 / 62.2 |
+| basicNewArray | 368.7 / 52.1 | 463.3 / 63.3 |
+| basicNewString | 377.5 / 50.9 | 472.1 / 64.7 |
+| closure | 242.3 / 32.2 | 394.5 / 56.5 |
+
+Ceilings (the whole price saved, at 3.1 GHz as part 3 counted, against K's
+4.53 s of CPU and 3.49 s of wall clock and T's 6.21 s and 10.5 s from part
+3's rule block):
+
+| case | K CPU | K wall | T CPU | T wall | built |
+|---|---:|---:|---:|---:|---|
+| `push_closure`, no home | 1.43% | 1.85% | 1.57% | 0.93% | yes (step 3) |
+| a Context the frame has | 0.01% | 0.01% | 0.01% | 0.01% | no |
+| the enclosing closure's home | 0.00% | 0.00% | 0.00% | 0.00% | no |
+| a Context to make | 1.15% | 1.50% | 1.30% | 0.77% | no: the brief takes no home that needs an allocation |
+| `push_new_array` | 0.37% | 0.48% | 0.39% | 0.23% | **no**: under half a percent on both rows |
+| `basicNew`, fixed | 0.43% | 0.56% | 0.46% | 0.27% | yes (step 4) |
+| `basicNew:`, variable | 0.45% | 0.58% | 0.49% | 0.29% | yes (step 4) |
+| `basicNew:`, bytes | 0.07% | 0.08% | 0.07% | 0.04% | no |
+
+So `push_new_array`, the brief's first user of the allocation function, is
+not built (by the brief's clause; a deviation from its step 2's text): the
+function's first users are the closure (step 3) and primitives 4 and 3
+(step 4), and its tests run through those. Primitives 3 and 4 together are
+1.0 percent of K's wall clock (the brief's question 2: built). The fixed and
+the variable kind pass half a percent in K's wall clock and not in its CPU;
+the wall clock is taken, as the rule's gain clause takes either. No value
+young in another nursery reached a closure in either row (one worker); the
+form's test of the values stays, for the random programs' eight workers.
