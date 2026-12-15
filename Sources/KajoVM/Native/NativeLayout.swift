@@ -186,6 +186,12 @@ package enum NativeLayout {
             ("W_NALLOC_CLOSURE", off(\Worker.part4.closures)),
             ("W_NALLOC_BASICNEW", off(\Worker.part4.basicNew)),
             ("W_NALLOC_BASICNEWN", off(\Worker.part4.basicNewSize)),
+            // The closure form reads the block method from the frame's
+            // method at run time and tests its `needsHome` (the method hash
+            // covers no block literal).
+            ("METHOD_LITERALS", UInt64(MethodLayout.literals)),
+            ("METHOD_FLAGS", UInt64(MethodLayout.flags)),
+            ("MFLAG_NEEDS_HOME", UInt64(MethodFlags.needsHome)),
         ]
     }()
 

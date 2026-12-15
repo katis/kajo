@@ -151,6 +151,31 @@ block kh args=0 copied=0 temps=0
   push_int 5
   nonlocal_return
 end
+method UndefinedObject clv: temps=0
+  push_temp 0
+  push_closure ka 1
+  value
+  return_top
+block ka args=0 copied=1 temps=0
+  push_temp 0
+  block_return
+end
+method UndefinedObject clOther: temps=0
+  push_temp 0
+  push_closure kb 1
+  push_temp 0
+  push_closure kn 1
+  pop
+  return_top
+block kb args=0 copied=1 temps=0
+  push_temp 0
+  push_int 1
+  add
+  block_return
+block kn args=0 copied=1 temps=0
+  push_temp 0
+  nonlocal_return
+end
 method UndefinedObject mkCell temps=0
   push_lit @AllocCell
   send aNew 0
@@ -435,6 +460,61 @@ struct AllocClosureTests {
 }
 
 @Suite(.serialized)
+struct AllocLiteralTests {
+    /// The block method a `push_closure` makes is read from the frame's
+    /// method's literal frame at every closure, as the VM's `pushClosure`
+    /// reads it, never folded into the code: the method hash covers no
+    /// block literal, so code bound to a method can meet another block
+    /// method at that literal (a method recompiled from the same source into
+    /// a reused entry; found by the core tier's `native-jit` gate on the
+    /// first form, which folded it: closures of a freed block method, "a
+    /// block of 1 arguments called with 2"). Here the literal is swapped in
+    /// a stop for another block method (`kb`: x + 1), then for one that
+    /// needs a home (`kn`, a non-local return): compiled `clv:` answers what
+    /// interpreted code answers, the second through VT_EXEC (the form tests
+    /// the block's `needsHome` at run time too).
+    @Test func theBlockLiteralIsReadAtEveryClosureAndItsHomeTested() throws {
+        let rt = try allocRuntime(forms: true)
+        rt.compileForms("clv:")
+        let clv = rt.method("clv:"), other = rt.method("clOther:")
+        let (ka, kb, kn) = rt.vm.inspect { om -> (Oop, Oop, Oop) in
+            let l = om.load(clv, MethodLayout.literals), lo = om.load(other, MethodLayout.literals)
+            var blocks: [Oop] = []
+            for i in 0..<Int(om.count(of: lo)) where om.load(lo, i).isObject && om.classIndex(of: om.load(lo, i)) == WellKnown.method {
+                blocks.append(om.load(lo, i))
+            }
+            var a = Oop.none
+            for i in 0..<Int(om.count(of: l)) where om.load(l, i).isObject && om.classIndex(of: om.load(l, i)) == WellKnown.method { a = om.load(l, i) }
+            return (a, blocks.first ?? .none, blocks.last ?? .none)
+        }
+        func swap(_ b: Oop) {
+            rt.vm.inspect { om in
+                let l = om.load(clv, MethodLayout.literals)
+                for i in 0..<Int(om.count(of: l)) where om.load(l, i).isObject && om.classIndex(of: om.load(l, i)) == WellKnown.method {
+                    om.store(l, i, b)
+                }
+            }
+        }
+        let x = Oop(smallInteger: 41)
+        let first = rt.formAnswer("clv:", [x])
+        swap(kb)
+        let second = rt.formAnswer("clv:", [x])
+        swap(kn)
+        let third = rt.formAnswer("clv:", [x])
+        swap(ka)
+        rt.vm.shutdown()
+        let line = "alloc-literal first=\(first) second=\(second) third=\(third) closures=\(rt.vm.nativePart4Words.closures) "
+            + "vtExec=\(rt.vm.nativeSlowExecCalls(Int(Opcode.pushClosure.rawValue))) kb=\(kb.raw) kn=\(kn.raw)"
+        print(line)
+        #expect(first == "\(Oop(smallInteger: 41).raw)" && second == "\(Oop(smallInteger: 42).raw)" && third == first, "\(line)")
+        // The first closure is the VM's (the worker's empty stash), the
+        // second the form's, the third (a home) the VM's.
+        #expect(rt.vm.nativePart4Words.closures == 1 && rt.vm.nativeSlowExecCalls(Int(Opcode.pushClosure.rawValue)) == 2, "\(line)")
+        rt.stop()
+    }
+}
+
+@Suite(.serialized)
 struct AllocBrokenTests {
     @Test func withoutTheNextBumpTheStashsEntryIsTakenTwice() throws {
         let r = try allocBrokenRound(nativeLowerBrokenAllocNoNext)
@@ -514,7 +594,8 @@ struct AllocBrokenTests {
         for name in ["W_YOUNG", "NA_TOP", "NA_END", "NA_FASTLIMIT", "NA_YOUNGMARK", "NA_STASH_BASE", "NA_STASH_NEXT", "NA_STASH_COUNT",
                      "BACKREF_WORDS_SHIFT", "HDR_MAX_SLOTS", "CLOSURE_HOME", "GC_CLASS_FORMATS", "GC_CLASS_COUNT", "CLASS_INDEX_SLOT",
                      "FMT_NAMED_MASK", "FMT_KIND_SHIFT", "FMT_SEALED_BIT", "FMT_BEHAVIORS_BIT",
-                     "W_NALLOC_CLOSURE", "W_NALLOC_BASICNEW", "W_NALLOC_BASICNEWN"] {
+                     "W_NALLOC_CLOSURE", "W_NALLOC_BASICNEW", "W_NALLOC_BASICNEWN", "METHOD_LITERALS", "METHOD_FLAGS",
+                     "MFLAG_NEEDS_HOME"] {
             let i = try #require(c.firstIndex { $0.name == name }, "\(name)")
             var moved = c
             moved[i].value += 8

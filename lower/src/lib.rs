@@ -430,6 +430,9 @@ pub struct K {
     class_index_slot: i64,
     fmt_named_mask: i64, fmt_kind_shift: i64, fmt_sealed: i64, fmt_behaviors: i64,
     w_nalloc_closure: i64, w_nalloc_basicnew: i64, w_nalloc_basicnewn: i64,
+    /// A method's literal frame and flags slots and the flag `needsHome`
+    /// (the closure form reads the block method at run time).
+    method_literals: i64, method_flags: i64, mflag_needs_home: i64,
 }
 
 impl K {
@@ -487,6 +490,7 @@ impl K {
             fmt_sealed: g("FMT_SEALED_BIT"), fmt_behaviors: g("FMT_BEHAVIORS_BIT"),
             w_nalloc_closure: g("W_NALLOC_CLOSURE"), w_nalloc_basicnew: g("W_NALLOC_BASICNEW"),
             w_nalloc_basicnewn: g("W_NALLOC_BASICNEWN"),
+            method_literals: g("METHOD_LITERALS"), method_flags: g("METHOD_FLAGS"), mflag_needs_home: g("MFLAG_NEEDS_HOME"),
             flags: 0,
             m,
         };
@@ -2171,11 +2175,15 @@ impl<'a> F<'a> {
         e
     }
     /// Part 4, step 3: `push_closure` of a block that needs no home
-    /// (`pushClosure`, Sources/KajoVM/ObjectModel/Closures.swift): every
-    /// value that goes into the closure (the receiver, the copied values;
-    /// the block method is old and pinned for good, and the home nil) tested
-    /// before the bump, then the closure with them in place of the fill.
-    /// Any other case is VT_EXEC as today. Counts `W_NALLOC_CLOSURE`.
+    /// (`pushClosure`, Sources/KajoVM/ObjectModel/Closures.swift): the block
+    /// method read from the frame's method's literal frame, as the VM reads
+    /// it (never folded: the method hash covers no block literal, so code
+    /// bound to a method can meet another block method there), and its
+    /// `needsHome` tested at run time; every value that goes into the
+    /// closure (the receiver, the copied values; the block method is old and
+    /// pinned for good, and the home nil) tested before the bump, then the
+    /// closure with them in place of the fill. Any other case is VT_EXEC as
+    /// today. Counts `W_NALLOC_CLOSURE`.
     fn form_closure(&mut self, bd: &Body, i: &Ins, d: i64) {
         let k = self.k;
         let copied = i.b;
@@ -2184,6 +2192,12 @@ impl<'a> F<'a> {
         self.guard(y, slow);
         self.in_cold(slow, |me| me.exec(bd, i, d));
         let ym = self.ld(y, k.na_youngmark);
+        let mth = self.ld(self.hdr, k.f_method * 8);
+        let lits = self.slot_c(mth, k.method_literals);
+        let block = self.slot_c(lits, i.a);
+        let bfl = self.slot_c(block, k.method_flags);
+        let nh = self.b.ins().band_imm(bfl, k.mflag_needs_home << 1);
+        self.guard_not(nh, slow);
         let rcv = self.ld(self.fp, 0);
         let mut vals = vec![];
         for j in 0..copied { vals.push(self.x(bd, d - copied + j)); }
@@ -2194,7 +2208,6 @@ impl<'a> F<'a> {
         let slots = k.closure_size + copied;
         let hdr0 = self.c(k.cls_blockclosure | slots << k.count_shift);
         let bytes = self.c(slots * 8 + 8);
-        let block = self.c(bd.p.m.lits[i.a as usize] as i64);
         let nilv = self.c(k.nilv);
         let mut words = vec![nilv; slots as usize];
         words[k.closure_method as usize] = block;
@@ -3894,7 +3907,7 @@ mod tests {
             "NA_FASTLIMIT", "NA_YOUNGMARK", "NA_STASH_BASE", "NA_STASH_NEXT", "NA_STASH_COUNT", "BACKREF_WORDS_SHIFT",
             "HDR_MAX_SLOTS", "CLOSURE_HOME", "GC_CLASS_FORMATS", "GC_CLASS_COUNT", "CLASS_INDEX_SLOT", "FMT_NAMED_MASK",
             "FMT_KIND_SHIFT", "FMT_SEALED_BIT", "FMT_BEHAVIORS_BIT", "W_NALLOC_CLOSURE", "W_NALLOC_BASICNEW",
-            "W_NALLOC_BASICNEWN",
+            "W_NALLOC_BASICNEWN", "METHOD_LITERALS", "METHOD_FLAGS", "MFLAG_NEEDS_HOME",
         ];
         let mut t = format!("kajo-facts {FACTS_VERSION}\n");
         for n in names { t += &format!("const {n} 8\n"); }
