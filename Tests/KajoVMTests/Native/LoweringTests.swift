@@ -722,13 +722,31 @@ func theStoreTableOfTheCompileThreadsShapesNamesEveryStore() throws {
       return_top
     end
     """
-    let rt = try Runtime(src, background: 1, start: false, native: false)
+    // Part 4, step 0, item 1: a primitive method with a form and a method
+    // with `class_of` and `push_new_array`, so that the JIT's every flag
+    // (the primitive and the exec forms too) has code in the object.
+    let src4 = src + """
+
+    method Object pByteAt: temps=0 prim=132
+      push_int -1
+      return_top
+    end
+    method UndefinedObject sclass:n: temps=0
+      push_temp 0
+      class_of
+      pop
+      push_new_array 3
+      return_top
+    end
+    """
+    let rt = try Runtime(src4, background: 1, start: false, native: false)
     defer { rt.stop(verifyHeap: false) }
     let library = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<4 { root.deleteLastPathComponent() }
     let awk = root.appendingPathComponent("scripts/store-check.awk").path
     let infos = rt.image.nativeMethodInfos()
+    #expect(infos.contains { $0.primitive == 132 })
     let caller = try #require(infos.first { $0.name.hasSuffix("sloop:cell:array:") })
     let callee = try #require(infos.first { $0.name.hasSuffix("SCell>>x:") })
     let facts = nativeFactsText(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
@@ -738,7 +756,7 @@ func theStoreTableOfTheCompileThreadsShapesNamesEveryStore() throws {
     o.subset = nil
     o.lowerStoreTable = true
     let plain = AOTLowering.flags(o)
-    let jit = plain | nativeLowerInline | nativeLowerSpecialForms | nativeLowerSpecialSends
+    let jit = plain | nativeLowerInline | nativeLowerSpecialForms | nativeLowerSpecialSends | nativeLowerPrimForms | nativeLowerExecForms
     func check(_ flags: UInt64, _ tag: String) throws -> [String] {
         let out = NativeTest.directory.appendingPathComponent("jit-stores-\(getpid())-\(tag).o").path
         defer {
@@ -766,6 +784,49 @@ func theStoreTableOfTheCompileThreadsShapesNamesEveryStore() throws {
     #expect(heap(with) >= heap(without) + 2, "the JIT's flags made no more heap stores: \(without.last ?? "-") \(with.last ?? "-")")
     #expect(broken.contains { $0.hasPrefix("FAIL heap store not a stlr: kn_") && $0.contains("\tstr\t") }, "\(broken)")
     #expect(broken.last?.contains(" plainheap=0") == false && without.last?.contains(" plainheap=0") == true, "\(broken)")
+}
+
+/// Inlined sends, part 4, step 0, item 1: the store table's purposes for an
+/// allocation's stores (4 the nursery's state, 5 a fresh body, 6 a fresh
+/// header, 7 a fresh state word) and `scripts/store-check.awk`'s rules for
+/// them, on a fixture (a table and a disassembly written here): the VM's
+/// order (the nursery's two words, the body, the header, the state word
+/// last) passes; the state word first, a body store after the state word,
+/// an allocation left open and a stlr among them each fail with a line.
+@Test
+func theStoreCheckReadsAnAllocationsOrder() throws {
+    var root = URL(fileURLWithPath: #filePath)
+    for _ in 0..<4 { root.deleteLastPathComponent() }
+    let awk = root.appendingPathComponent("scripts/store-check.awk").path
+    func check(_ name: String, _ purposes: [Int], op: (Int) -> String = { _ in "str" }) throws -> [String] {
+        let dir = NativeTest.directory.appendingPathComponent("store-order-\(getpid())-\(name)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var table = "", dis = "/fixture.o:\n(__TEXT,__text) section\n_kn_alloc:\n"
+        for (i, p) in purposes.enumerated() {
+            table += "kn_alloc \(i * 4) \(i * 4 + 4) \(p)\n"
+            dis += String(format: "%016x", i * 4) + "\t\(op(i))\tx1, [x0, #0x\(String(i * 8, radix: 16))]\n"
+        }
+        dis += String(format: "%016x", purposes.count * 4) + "\tret\n"
+        try table.write(to: dir.appendingPathComponent("t.stores"), atomically: true, encoding: .utf8)
+        try dis.write(to: dir.appendingPathComponent("t.s"), atomically: true, encoding: .utf8)
+        let (rc, lines) = NativeTest.run("/usr/bin/awk", ["-f", awk, dir.appendingPathComponent("t.stores").path, dir.appendingPathComponent("t.s").path])
+        #expect(rc == 0)
+        return lines.split(separator: "\n").map(String.init)
+    }
+    let vmOrder = try check("vm", [4, 4, 5, 5, 5, 6, 7, 4, 4, 5, 6, 7])
+    let stateFirst = try check("state-first", [7, 4, 4, 5, 5, 6])
+    let bodyAfter = try check("body-after", [4, 4, 5, 6, 7, 5])
+    let open = try check("open", [4, 4, 5, 6])
+    let release = try check("release", [4, 4, 5, 6, 7], op: { $0 == 6 - 2 ? "stlr" : "str" })
+    for (n, l) in [("vm", vmOrder), ("state-first", stateFirst), ("body-after", bodyAfter), ("open", open), ("release", release)] {
+        print("store order \(n): \(l.last ?? "-") \(l.first { $0.hasPrefix("FAIL") } ?? "")")
+    }
+    #expect(vmOrder.count == 1 && vmOrder[0].hasSuffix(" alloc=10 state=2 order=0") && vmOrder[0].contains(" norow=0 plainheap=0 "), "\(vmOrder)")
+    #expect(stateFirst.contains { $0.hasPrefix("FAIL state word stored with no allocation open") }, "\(stateFirst)")
+    #expect(bodyAfter.contains { $0.hasPrefix("FAIL allocation store after its state word") }, "\(bodyAfter)")
+    #expect(open.contains { $0.hasPrefix("FAIL allocation stores with no state word after them") }, "\(open)")
+    #expect(release.contains { $0.hasPrefix("FAIL allocation store not plain") }, "\(release)")
 }
 
 /// The relocation tests' program and `setPair:`, which stores 7 and 8 into

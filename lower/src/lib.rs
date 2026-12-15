@@ -236,6 +236,14 @@ pub const LOWER_BROKEN_PRIM_NO_BARRIER: u64 = 1 << 37;
 pub const STORE_FRAME: u32 = 1000;
 pub const STORE_WORKER: u32 = 2000;
 pub const STORE_HEAP: u32 = 3000;
+/// Inlined sends, part 4: an allocation's stores, each plain, the state
+/// word's last (`F::alloc_young`; scripts/store-check.awk reads the order):
+/// the nursery's state (`top`, the stash's `next`), a fresh body, a fresh
+/// entry's header, a fresh entry's state word.
+pub const STORE_NURSERY: u32 = 4000;
+pub const STORE_FRESH_BODY: u32 = 5000;
+pub const STORE_FRESH_HEADER: u32 = 6000;
+pub const STORE_FRESH_STATE: u32 = 7000;
 
 thread_local! {
     /// The store table of the module being lowered on this thread.
