@@ -3355,3 +3355,73 @@ bytes 1.0259; T 0.9958, 0.9990, 1.0155. The `value`s that ended interpreted
 with 79 and 95 blocks added. Not all go: a block whose method was never
 asked for, or is asked for after the block ran its first `value`s, still
 runs interpreted until it is asked for itself.
+
+### The default: the rule
+
+The rule is `~/kajo-scratch/inlining/v3/rule.txt` (sha256
+363ff5bc2c79380339153d1ff5d17254d3fc0c83bce056367e09722f6b0c884f, the same as
+`rule-hash.txt` at the run, `rule/rule-hash-at-run.txt`; no word changed).
+H is the release `kajo` of 883311d with its lowering (step 4's build,
+`rule/H/`; every commit after it before the defaults' is the doc); S the same
+of 61b21e9 from its exported tree (`rule/S-tree/`). Each made its own images
+(`rule/images.sh`; C1x is part 2b's `sends10`, C2x and C3x `st-ivars` and
+`st-closures` with their repetitions times ten, `rule/src/`: 3.1, 4.5 and 7.1
+s, so no factor more was needed). The launcher and the reader
+(`rule/run.py`, `read.py`) were written for this rule, the launcher from part
+2b's, the reader new in its code; their hashes and the arms that run, with
+the reason none was left out, were noted at 07:31:33 before the first launch
+(`rule/launcher-reader-time.txt`). Every row was tried once in every arm and
+the interpreter's answers read first (`rule/ref.txt`: 120 launches, every one
+rc 0, every K and T launch 268 and 367 tests passed); the block ran with
+nothing of Kajo beside it (`rule/run1.txt`, 810 launches, 15 rows of 54), and
+`rule/read.txt` is its reading.
+
+| row | q | bound | P/T | PE/T | PEB/T | PEB/start | T/start |
+|---|---|---:|---:|---:|---:|---:|---:|
+| K | wall | 0.0150 | 0.9400 | 0.9284 | 0.9094 | 0.9108 | 1.0015 |
+| K | CPU | 0.0150 | 0.9514 | 0.9409 | 0.9372 | 0.9387 | 1.0016 |
+| T | wall | 0.0150 | 0.9690 | 0.9607 | 0.9570 | 0.9599 | 1.0031 |
+| T | CPU | 0.0150 | 0.9440 | 0.9344 | 0.9265 | 0.9338 | 1.0079 |
+| C1x | wall | 0.0150 | 0.9984 | 0.9990 | 1.0002 | 1.0016 | 1.0014 |
+| C2x | wall | 0.0150 | 0.9997 | 1.0008 | 1.0003 | 0.9986 | 0.9983 |
+| C3x | wall | 0.0150 | 1.0017 | 1.0023 | 0.9992 | 1.0001 | 1.0009 |
+
+(The CPU of C1x to C3x reads as their wall within 0.0002; `read.txt` has both
+and the micro kernels, which are reported in no clause: `byteAt:` 0.470 of
+the twins under every candidate, `class` 1.004 under P and 0.482 under PE,
+a closure kernel 0.975 under PE.)
+
+- P: P1 YES (K wall 0.9400 and CPU 0.9514, T 0.9690 and 0.9440, each past
+  1 - 0.015 with the other not above 1 + 0.015); P2 YES (C1x, C2x and C3x are
+  controls: no primitive form answered there, and none is over anyway); P3
+  YES; P4 YES (13.9 million answers on K, 21.1 million on T); P5 YES (0.9985,
+  1.0027); P6 YES. Passes.
+- PE: P1 YES (0.9284, 0.9409; 0.9607, 0.9344); P2 YES (the same controls);
+  P3 YES; P4 YES (`class_of` answered 3.0 and 4.3 million times); P5 YES;
+  P6 YES. Passes.
+- PEB: P1 YES (0.9094, 0.9372; 0.9570, 0.9265); P2 YES (controls: no block
+  was added on C1x to C3x, whose methods were compiled before a block ran
+  or have none that is not inlined); P3 YES; P4 YES (80 and 94 blocks added);
+  P5 YES (0.9928, 0.9904); P6 YES. Passes.
+- The default: all three pass; PEB has the lowest median wall clock on K,
+  and neither P nor PE is within the bound of it on K (PE/PEB 1.021 in the
+  wall clock). **The default the rule names is PEB: the primitive forms, the
+  exec forms and the blocks compiled with their method on.**
+- Near: none. Every bound is the floor 0.015 on the clause rows (range/2 at
+  most 0.0125), so every cost clause could have read NO.
+- The twins against the start (the part with its switches off): every row
+  inside its bound, the highest T CPU 1.0079 against 1.015.
+
+The defaults' commit (febf057): `primFormsByDefault`, `execFormsByDefault`
+and `blocksWithMethodByDefault` are true; the three default tests read it;
+`jit-default` asks each summary for the three switches on and answering
+(the primitive forms answered, `class_of` answered, blocks added; three
+cases more in `scripts/check-tier-test.sh`, 281 checks, which fail on the
+previous check, `runs/check-tier-test-defaults-on-old-lib.txt`). Every test
+bundle passed on the flipped defaults before the commit
+(`runs/bundles-defaults/`: 741 + 252 + 43 tests and the random and resume
+shards). That commit's release `kajo`, launched once on K with no switch set
+(only `KAJO_LOWER_LIB` naming the lowering beside the checkout,
+`runs/flipped/k.err`): 268 of 268 passed, `jitPrimForms=1 jitExecForms=1
+jitBlocks=1`, 13.6 million primitive answers, 2.9 million `class_of`, 81
+blocks added.
