@@ -567,7 +567,9 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                                                                                  specialSends: NativeTest.jitSpecial,
                                                                                                  primForms: NativeTest.jitPart3,
                                                                                                  execForms: NativeTest.jitPart3,
-                                                                                                 blocksWithMethod: NativeTest.jitPart3) {
+                                                                                                 blocksWithMethod: NativeTest.jitPart3,
+                                                                                                 allocForms: NativeTest.jitPart4,
+                                                                                                 allocPrims: NativeTest.jitPart4) {
                                    c.nativeJit = jit
                                }
                                switch self {
@@ -749,7 +751,7 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.hot ? (NativeTest.jitPart3 ? randomScavengesPart3 : NativeTest.jitSpecial ? randomScavengesSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
+    let tally = native ? (NativeTest.hot ? (NativeTest.jitPart4 ? randomScavengesPart4 : NativeTest.jitPart3 ? randomScavengesPart3 : NativeTest.jitSpecial ? randomScavengesSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
                                             : NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
                           : NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
                           : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomScavengesDeps : randomScavengesReplacing)
@@ -772,6 +774,15 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
     // at a send and native code in the run that is checked.
     if native && NativeTest.hot {
         let warm = rt.spawn("root")
+        if config == .offloadCollection {
+            // Inlined sends, part 4: the main tasks need main turns in the
+            // warm run too (no hot suite ran this configuration before; its
+            // warm run waited for main tasks no turn ran).
+            let end = now() + UInt64((underThreadSanitizer ? 600.0 : 120.0) * 1e9)
+            while rt.vm.liveProcessCount > 0 && now() < end {
+                if rt.vm.runMain(budgetNs: 2_000_000).slices == 0 { usleep(200) }
+            }
+        }
         guard rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "random.hot.warm") else {
             Issue.record("seed \(p.seed) \(config): the warm run did not finish")
             rt.vm.terminateAll()
@@ -856,12 +867,15 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && ((r?.requests ?? 0) > 0) != NativeTest.hot, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            (NativeTest.hot ? (NativeTest.jitPart3 ? randomPart3 : NativeTest.jitSpecial ? randomSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
+            (NativeTest.hot ? (NativeTest.jitPart4 ? randomPart4 : NativeTest.jitPart3 ? randomPart3 : NativeTest.jitSpecial ? randomSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
                                : NativeTest.replacing ? randomHotReplacing : randomHot)
                 : NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
                                                                              whileRunning: v[.nativePublishedWhileRunning],
                                                                              cross: v[.nativeJitBatches])
-            if NativeTest.hot && NativeTest.jitPart3 {
+            if NativeTest.hot && NativeTest.jitPart4 {
+                randomPart4Counts.add(config, rt.vm.nativeJitWorkerCounters)
+                randomPart4Words.add(config, rt.vm.nativePart4Words)
+            } else if NativeTest.hot && NativeTest.jitPart3 {
                 randomPart3Counts.add(config, rt.vm.nativeJitWorkerCounters)
                 randomPart3Words.add(config, rt.vm.nativePart3Words, blocksAdded: UInt64(rt.vm.nativeJitOwn?.blocksAdded ?? 0))
             } else if NativeTest.hot && NativeTest.jitSpecial {
@@ -892,7 +906,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.hot ? (NativeTest.jitPart3 ? randomPart3Native : NativeTest.jitSpecial ? randomSpecialNative : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
+        (NativeTest.hot ? (NativeTest.jitPart4 ? randomPart4Native : NativeTest.jitPart3 ? randomPart3Native : NativeTest.jitSpecial ? randomSpecialNative : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
                            : NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
             : NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
             : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomDepsNative : randomReplacingNative) : randomLateNative)
@@ -1092,7 +1106,7 @@ final class HelperTally: @unchecked Sendable {
     static func key(_ k: RandomConfig) -> String {
         // Inlined sends, part 1b: the inlining suites have keys of their
         // own (they shared the hot suites' and one took the other's tally).
-        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitPart3 ? "part3" : NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitPart4 ? "part4" : NativeTest.jitPart3 ? "part3" : NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()
@@ -1634,6 +1648,73 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitPart3(_ config: RandomConfig
     // send none of the primitives with a form and no `class`, so the forms'
     // words stay 0 here (PrimFormsTests and ExecFormsTests reach them).
     #expect(w.blocksAdded > 0, "part3: no block was added: \(w)")
+}
+
+/// Inlined sends, part 4: the random programs under the hot JIT with the
+/// part's two switches on (closures with no home made in compiled code;
+/// `basicNew` and `basicNew:` in their activations) beside part 3's and part
+/// 2's, in part 3's configurations and those that act at an allocation;
+/// tallies of their own. The closures the forms made are asserted above 0
+/// where the configuration lets the fast path run and 0 where every
+/// nursery's `fastLimit` is 0 (`collectEveryAllocation`,
+/// `scavengeEveryAllocation`); the primitives' answers are printed (the
+/// programs send `basicNew` to make their objects).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock,
+                  .tinyNurseries, .tinyEntryChunks, .scavengeEveryAllocation, .offloadCollection, .backgroundCollection,
+                  .exhaustedReserveOffload])
+func randomProgramsAgreeWithTheirModelUnderTheHotJitPart4(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomPart4.take(config)
+    _ = randomPart4Counts.take(config)
+    _ = randomPart4Words.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$jitMode.withValue("hot") {
+            try NativeTest.$jitInline.withValue(true) {
+                try NativeTest.$jitSpecial.withValue(true) {
+                    try NativeTest.$jitPart3.withValue(true) {
+                        try NativeTest.$jitPart4.withValue(true) {
+                            try nativeRandomPrograms(config, counters: randomPart4Native, scavenges: randomScavengesPart4, label: "part4",
+                                                     seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10,
+                                                     hotEntries: randomPart4Counts)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let t = randomPart4.take(config)
+    let h = randomPart4Counts.take(config)
+    let w = randomPart4Words.take(config)
+    print("random programs \(config) part4: published=\(t.published) ticks=\(h.ticks) entered=\(h.entered) closures=\(w.closures) "
+          + "basicNew=\(w.basicNew) basicNewSize=\(w.basicNewSize)")
+    #expect(t.published > 0, "part4: nothing published")
+    if config == .collectEveryAllocation || config == .scavengeEveryAllocation {
+        #expect(w.closures == 0 && w.basicNew == 0 && w.basicNewSize == 0, "part4: a form allocated with fastLimit 0: \(w)")
+    } else {
+        #expect(w.closures > 0, "part4: no closure made in compiled code: \(w)")
+    }
+}
+
+let randomPart4 = LateTally()
+let randomPart4Native = NativeTally()
+let randomScavengesPart4 = ScavengeTally()
+let randomPart4Counts = HotTally()
+let randomPart4Words = Part4Tally()
+
+/// Inlined sends, part 4: the part's words (`Worker.part4`), by
+/// configuration, added after each seed's run.
+final class Part4Tally: @unchecked Sendable {
+    private let lock = NSLock()
+    private var by: [RandomConfig: NativePart4Words] = [:]
+    func add(_ k: RandomConfig, _ w: NativePart4Words) {
+        lock.withLock {
+            var x = by[k, default: NativePart4Words()]
+            x.closures &+= w.closures; x.basicNew &+= w.basicNew; x.basicNewSize &+= w.basicNewSize
+            by[k] = x
+        }
+    }
+    func take(_ k: RandomConfig) -> NativePart4Words { lock.withLock { by.removeValue(forKey: k) ?? NativePart4Words() } }
 }
 
 let randomPart3 = LateTally()
