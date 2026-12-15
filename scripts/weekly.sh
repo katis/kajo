@@ -121,6 +121,8 @@ gl_init
 trap 'gl_cleanup; exit 130' INT TERM
 trap 'gl_cleanup' EXIT
 [[ -n $note ]] && gl_log "NOTE:$note"
+gl_xcode_start
+gl_log "xcode=$GL_XCODE_START"
 t0=$(date +%s)
 wants() { [[ -z $ONLY || " $ONLY " == *" $1 "* ]] }
 
@@ -209,5 +211,5 @@ fi
   print "\nfailed: ${GL_FAILED:-none}"
   print "\nweekly done $(date '+%F %T') ($(( ($(date +%s) - t0) / 60 )) min)"
 } > $out/summary.md 2>&1
-gl_log "weekly done failed=${#GL_FAILED}"
+gl_log "weekly done failed=${#GL_FAILED}$(gl_xcode_change)"
 wlog "weekly done $out failed=${#GL_FAILED}${GL_FAILED:+ (${GL_FAILED})}"

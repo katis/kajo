@@ -38,6 +38,30 @@ gl_init() {
 
 gl_log() { print -r -- "$(date '+%F %T') $GL_COMMIT $*" >> $GL_LOG }
 
+# Inlined sends, part 3, step 0 (docs/modules/inlined-sends.md): which Xcode
+# a gate ran on. Xcode updated itself under a tier once (27.2 to 27.3 in the
+# night of 2026-12-15) and nothing in gates.log said so. gl_xcode prints
+# `xcodebuild -version`'s two words as <version>/<build> (none when it does
+# not answer in 30 s); GL_XCODEBUILD names a stand-in (the tests').
+# gl_xcode_gate <gate>: true for the gates that call xcodebuild or devicectl.
+gl_xcode() {
+  local v
+  v=$(gtimeout 30 ${GL_XCODEBUILD:-xcodebuild} -version 2>/dev/null | awk '/^Xcode / { x = $2 } /^Build version / { b = $3 } END { if (x != "") print x "/" b }')
+  print -r -- ${v:-none}
+}
+gl_xcode_gate() {
+  case $1 in apps|new-check|mac-shell-tests|matrix-*) return 0 ;; esac
+  return 1
+}
+# gl_xcode_start / gl_xcode_change: the run's Xcode at its start, and at its
+# end " xcode-changed=<start>-><end>" when it is not the one at its start
+# (nothing when it is), for the run's last line.
+gl_xcode_start() { GL_XCODE_START=$(gl_xcode) }
+gl_xcode_change() {
+  local x=$(gl_xcode)
+  [[ -n $GL_XCODE_START && $x != $GL_XCODE_START ]] && print -r -- " xcode-changed=$GL_XCODE_START->$x"
+}
+
 # gl_spec <gate>: sets spec_cmd (a zsh command line run in the repository
 # root), spec_timeout (seconds), spec_load (1: under twelve busy loops) and
 # spec_check (a gl_check_<name> run on the output when the command exits 0,
@@ -383,7 +407,9 @@ gl_gate() {
   gl_spec $id || { gl_log "unknown gate $id"; GL_FAILED+=($id); return 1 }
   local f=$GL_OUT/$id.txt t0=$(date +%s) rc left
   GL_TAG="kajo-gate-$id-$$-$t0-$RANDOM"
-  gl_log "start $id (swift: $GL_SWIFT) bound=${spec_timeout}s"
+  local xw=
+  gl_xcode_gate $id && xw=" xcode=$(gl_xcode)"
+  gl_log "start $id (swift: $GL_SWIFT)$xw bound=${spec_timeout}s"
   (( spec_load )) && gl_load_on
   (cd $GL_ROOT && KAJO_GATE_TAG=$GL_TAG exec gtimeout -k 60 $spec_timeout zsh -c "$spec_cmd") > $f 2>&1 &
   GL_CHILD=$!

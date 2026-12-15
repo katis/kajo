@@ -434,6 +434,35 @@ leftgate leftover-none > /dev/null 2>&1; rc=$?
 n=$((n + 1)); [[ $rc == 0 ]] && grep -q " end leftover-none rc=0 [0-9]*s leftover=0$" $lo/out/gates.log \
   || { print "FAIL: a gate that leaves nothing: rc=$rc $(grep ' end ' $lo/out/gates.log 2>/dev/null)"; fail=1 }
 rm -rf $lo
+# Inlined sends, part 3, step 0: a gate that calls xcodebuild or devicectl
+# names `xcodebuild -version`'s two words on its start line (before bound=),
+# a gate that does not names none, and the run's last word says when Xcode
+# changed under it. The stand-in xcodebuild (GL_XCODEBUILD) reads its
+# version from a file the stand-in gate rewrites.
+xc=$(mktemp -d ${TMPDIR:-/tmp}/kajo-xcode-XXXXXX)
+print -l '#!/bin/zsh' 'print "Xcode $(cat ${0:h}/v)"; print "Build version $(cat ${0:h}/b)"' > $xc/xcodebuild
+chmod +x $xc/xcodebuild
+print 27.2 > $xc/v; print 27B52 > $xc/b
+xcgate() {
+  zsh -c 'GL_ROOT=$1 GL_OUT=$2/out XC=$2 GL_XCODEBUILD=$2/xcodebuild; source $1/scripts/gates-lib.sh
+    functions[gl_spec_real]=$functions[gl_spec]
+    gl_spec() {
+      case $1 in
+        matrix-stand-in) spec_cmd="print 27.3 > $XC/v; print 27C47 > $XC/b"; spec_timeout=60 spec_load=0 spec_check=- ;;
+        plain-stand-in)  spec_cmd="true"; spec_timeout=60 spec_load=0 spec_check=- ;;
+        *) gl_spec_real "$@" ;;
+      esac
+    }
+    gl_init; gl_xcode_start; gl_gate plain-stand-in; gl_gate matrix-stand-in; gl_gate plain-stand-in
+    gl_log "done$(gl_xcode_change)"' xg $root $xc
+}
+xcgate > /dev/null 2>&1
+n=$((n + 1))
+[[ $(grep -c ' start matrix-stand-in (swift: .*) xcode=27.2/27B52 bound=60s$' $xc/out/gates.log) == 1 \
+   && $(grep ' start plain-stand-in ' $xc/out/gates.log | grep -c xcode=) == 0 \
+   && $(grep -c ' done xcode-changed=27.2/27B52->27.3/27C47$' $xc/out/gates.log) == 1 ]] \
+  || { print "FAIL: Xcode's version in gates.log: $(grep -E ' (start|done)' $xc/out/gates.log 2>/dev/null | tr '\n' '/')"; fail=1 }
+rm -rf $xc
 # The review fixes, part 2, item 11 (tools.F5): shell-report.py --bar over a
 # directory with rows passes and over one with none fails, and the Mac
 # matrix gate's command fails when its matrix step fails (the scripts stood

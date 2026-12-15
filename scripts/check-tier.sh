@@ -261,13 +261,14 @@ for g in $gates; do gl_describe $g; done
 gl_init
 trap 'gl_cleanup; exit 130' INT TERM
 trap 'gl_cleanup' EXIT
-gl_log "check-tier $tier: ${#files} files from $source_desc"
+gl_xcode_start
+gl_log "check-tier $tier: ${#files} files from $source_desc (xcode=$GL_XCODE_START)"
 t0=$(date +%s)
 for g in $gates; do
   gl_gate $g
   print "$(date '+%T') $g: $(tail -1 $GL_LOG | sed 's/.* end //')"
 done
-gl_log "check-tier done $tier failed=${#GL_FAILED} $(( $(date +%s) - t0 ))s"
+gl_log "check-tier done $tier failed=${#GL_FAILED} $(( $(date +%s) - t0 ))s$(gl_xcode_change)"
 # The weekly margins (docs/modules/weekly-margins.md): the margins the test
 # gates printed and the gates' times against their bounds, into margins.md
 # and here. It marks thin margins and decides nothing: the exit status below
