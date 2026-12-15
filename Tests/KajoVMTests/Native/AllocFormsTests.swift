@@ -532,3 +532,28 @@ struct AllocBrokenTests {
                  nativeLowerBrokenAllocStateFirst, nativeLowerBrokenAllocNoValueTest] == (38...46).map { UInt64(1) << $0 })
     }
 }
+
+/// By hand (`KAJO_ALLOC_DISASM=<dir>`): the object of the allocation source
+/// lowered with the compile thread's flags and this part's two, and its
+/// disassembly, for reading the new shapes (decision 118's lesson).
+@Test func theAllocationShapesDisassembledByHand() throws {
+    guard let dir = ProcessInfo.processInfo.environment["KAJO_ALLOC_DISASM"] else { return }
+    let rt = try Runtime(retireSrc + formsSrc + allocSrc, background: 1, start: false, native: false)
+    defer { rt.stop(verifyHeap: false) }
+    let library = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
+    let infos = rt.image.nativeMethodInfos()
+    let facts = nativeFactsText(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
+                                falseOop: rt.image.falseObject.raw, specials: rt.image.specialSelectors.map(\.raw))
+    var o = NativeTest.options
+    o.subset = nil
+    let base = AOTLowering.flags(o) | nativeLowerSpecialForms | nativeLowerPrimForms | nativeLowerExecForms
+    for (tag, flags) in [("off", base), ("on", base | nativeLowerAllocForms | nativeLowerAllocPrims)] {
+        let out = dir + "/alloc-\(tag).o"
+        if case .failure(let e) = AOTLowering.object(facts: Array(facts.utf8), flags: flags, to: out, library: library) {
+            throw NativeTest.CompileError(description: "\(e)")
+        }
+        let (_, dis) = NativeTest.run("/usr/bin/otool", ["-tV", out])
+        try dis.write(toFile: out + ".s", atomically: true, encoding: .utf8)
+    }
+    try infos.map { "\($0.oop) \($0.name)" }.joined(separator: "\n").write(toFile: dir + "/methods.txt", atomically: true, encoding: .utf8)
+}
