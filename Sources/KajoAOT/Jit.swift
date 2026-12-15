@@ -73,6 +73,9 @@ package struct JitRefusal: Error, Sendable, Equatable {
     /// `NativeJitConfig.specialFormsByDefault` and `specialSendsByDefault`).
     var specialForms = NativeJitConfig.specialFormsByDefault
     var specialSends = NativeJitConfig.specialSendsByDefault
+    /// Inlined sends, part 3: KAJO_JIT_PRIM_FORMS (0 off, 1 on, unset
+    /// `NativeJitConfig.primFormsByDefault`).
+    var primForms = NativeJitConfig.primFormsByDefault
     let failUnit0: Bool
     let broken: Bool
 
@@ -126,7 +129,8 @@ package struct JitRefusal: Error, Sendable, Equatable {
                                batch: batch, lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
                                ticks: ticks, calls: calls, entry: entry, gatherUs: gather, inline: inline,
                                specialForms: specialForms, specialSends: specialSends,
-                               tally: ProcessInfo.processInfo.environment["KAJO_JIT_TALLY"] == "1")
+                               tally: ProcessInfo.processInfo.environment["KAJO_JIT_TALLY"] == "1",
+                               primForms: primForms)
     }
 
     /// The second half, on the host's loaded image: true when the options
@@ -243,6 +247,12 @@ package enum JitSetups {
         case (.success(let a), .success(let b)): (forms, sends) = (a, b)
         case (.failure(let e), _), (_, .failure(let e)): return .failure(e)
         }
+        // Inlined sends, part 3: KAJO_JIT_PRIM_FORMS, 0 or 1.
+        let primForms: Bool
+        switch switchSetting("KAJO_JIT_PRIM_FORMS", NativeJitConfig.primFormsByDefault) {
+        case .success(let a): primForms = a
+        case .failure(let e): return .failure(e)
+        }
         let ticks: Int, calls: Int, gather: Int
         switch (setting("KAJO_JIT_TICKS", 64, 1...1_000_000), setting("KAJO_JIT_CALLS", 256, 1...65535),
                 setting("KAJO_JIT_GATHER_US", 2000, 0...1_000_000)) {
@@ -286,6 +296,7 @@ package enum JitSetups {
                                     broken: env["KAJO_JIT_BROKEN"] == "nosecondhalf")
         setup.specialForms = forms
         setup.specialSends = sends
+        setup.primForms = primForms
         return .success(setup)
     }
 }

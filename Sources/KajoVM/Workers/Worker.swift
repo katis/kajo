@@ -115,6 +115,11 @@ enum LeaveReason: UInt8, Sendable {
     /// `W_NSPECIAL_SENDS`). Last, so no offset the interpreter or a native
     /// module reads moves.
     var special = NativeSpecialWords()
+    /// Inlined sends, part 3 (docs/modules/inlined-sends.md): the words the
+    /// primitive methods' forms and the exec forms bump (`W_NPRIM_*`,
+    /// `W_NEXEC_CLASSOF`). Last, so no offset the interpreter or a native
+    /// module reads moves.
+    var part3 = NativePart3Words()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -192,6 +197,20 @@ struct NativeInlineWords: Sendable, Equatable {
 /// answers each special send's inline form gave (`size`, `//` and `\\`,
 /// `at:put:`) and the special sends native code made itself (step 2).
 /// Read after the worker ended.
+/// Inlined sends, part 3 (`Worker.part3`): each primitive form's answers
+/// (step 2) and the `class_of` form's (step 3), bumped by compiled code.
+struct NativePart3Words: Sendable, Equatable {
+    var byteAt: UInt64 = 0
+    var slotAt: UInt64 = 0
+    var byteSize: UInt64 = 0
+    var bitAnd: UInt64 = 0
+    var identityHash: UInt64 = 0
+    var scalarAt: UInt64 = 0
+    var scalarSize: UInt64 = 0
+    var classOf: UInt64 = 0
+    var prims: UInt64 { byteAt &+ slotAt &+ byteSize &+ bitAnd &+ identityHash &+ scalarAt &+ scalarSize }
+}
+
 struct NativeSpecialWords: Sendable, Equatable {
     var size: UInt64 = 0
     var divMod: UInt64 = 0

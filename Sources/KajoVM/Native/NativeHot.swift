@@ -210,6 +210,17 @@ func nativeSpecialTotals(_ vm: VMPointer) -> NativeSpecialWords {
     return w
 }
 
+/// Inlined sends, part 3: the workers' `Worker.part3` words summed.
+func nativePart3Totals(_ vm: VMPointer) -> NativePart3Words {
+    var w = NativePart3Words()
+    for i in unsafe 0..<vm.pointee.workerCount {
+        let s = unsafe vm.pointee.workers[i].pointee.part3
+        w.byteAt &+= s.byteAt; w.slotAt &+= s.slotAt; w.byteSize &+= s.byteSize; w.bitAnd &+= s.bitAnd
+        w.identityHash &+= s.identityHash; w.scalarAt &+= s.scalarAt; w.scalarSize &+= s.scalarSize; w.classOf &+= s.classOf
+    }
+    return w
+}
+
 /// Inlined sends, part 2: the run line's fields of the forms and the
 /// special sends (`--jit`): the two switches, each form's answers, and the
 /// special sends native code made.
@@ -217,7 +228,18 @@ func nativeSpecialReport(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, S
     let w = unsafe nativeSpecialTotals(vm)
     return [("jitSpecialForms", jit.specialForms ? "1" : "0"), ("jitSpecialSends", jit.specialSends ? "1" : "0"),
             ("jitFormSize", "\(w.size)"), ("jitFormDivMod", "\(w.divMod)"), ("jitFormAtPut", "\(w.atPut)"),
-            ("jitSpecialSendsMade", "\(w.sends)")]
+            ("jitSpecialSendsMade", "\(w.sends)")] + nativePart3Report(vm, jit)
+}
+
+/// Inlined sends, part 3: the run line's fields of the part's switches and
+/// each form's answers (`jitPrimForms` the switch, `jitPrimAnswers` their
+/// sum, then by primitive).
+func nativePart3Report(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, String)] {
+    let w = unsafe nativePart3Totals(vm)
+    return [("jitPrimForms", jit.primForms ? "1" : "0"), ("jitPrimAnswers", "\(w.prims)"),
+            ("jitPrimByteAt", "\(w.byteAt)"), ("jitPrimSlotAt", "\(w.slotAt)"), ("jitPrimByteSize", "\(w.byteSize)"),
+            ("jitPrimBitAnd", "\(w.bitAnd)"), ("jitPrimIdentityHash", "\(w.identityHash)"),
+            ("jitPrimScalarAt", "\(w.scalarAt)"), ("jitPrimScalarSize", "\(w.scalarSize)")]
 }
 
 /// The run line's three fields of the tally (after the workers ended):
@@ -856,6 +878,7 @@ extension VM {
     /// Inlined sends, part 2: the workers' special words summed (after
     /// they ended, or as a reading while they run).
     var nativeSpecialWords: NativeSpecialWords { unsafe nativeSpecialTotals(state) }
+    var nativePart3Words: NativePart3Words { unsafe nativePart3Totals(state) }
 
     /// Inlined sends, part 2, step 0: the workers' calls of VT_SPECIAL for
     /// the special selector `index` (both kinds of receiver, every outcome),
@@ -865,6 +888,19 @@ extension VM {
         for i in unsafe 0..<state.pointee.workerCount {
             guard let j = unsafe state.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
             for k in 0..<6 { n &+= unsafe t[NativeSlowTally.special &+ index &* 6 &+ k] }
+        }
+        return n
+    }
+    /// Inlined sends, part 3: the workers' calls of the primitive helper for
+    /// the primitive `n`, and of VT_EXEC for the opcode byte `op` (every
+    /// outcome), read after the workers ended.
+    func nativeSlowPrimCalls(_ n: Int) -> UInt64 { nativeSlowSum(NativeSlowTally.prim &+ n &* 3) }
+    func nativeSlowExecCalls(_ op: Int) -> UInt64 { nativeSlowSum(NativeSlowTally.exec &+ op &* 3) }
+    private func nativeSlowSum(_ at: Int) -> UInt64 {
+        var n: UInt64 = 0
+        for i in unsafe 0..<state.pointee.workerCount {
+            guard let j = unsafe state.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
+            for k in 0..<3 { n &+= unsafe t[at &+ k] }
         }
         return n
     }

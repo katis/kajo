@@ -259,7 +259,7 @@ extension PrimitiveHelperTests {
     /// activation calling VT_INVOKE) is refused whole by a VM of version 3,
     /// and the program runs interpreted.
     @Test func aModuleOfInterfaceVersion2IsRefused() throws {
-        #expect(nativeFormatVersion == 6)  // 4 since part 3a (W_CACHE moved), 6 since inlined sends, part 2
+        #expect(nativeFormatVersion == 7)  // 4 since part 3a (W_CACHE moved), 6 since inlined sends, part 2, 7 since part 3
         let module = try moduleLowered(from: waysSrc, editingFacts: editingConstant("FORMAT_VERSION") { _ in 2 })
         let rt = try Runtime(waysSrc, background: 1, native: false, module: module)
         let r = try #require(rt.vm.nativeReport)

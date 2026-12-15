@@ -92,14 +92,15 @@ enum NativeTest {
                           ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000,
                           inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0,
                           specialForms: Bool = NativeJitConfig.specialFormsByDefault,
-                          specialSends: Bool = NativeJitConfig.specialSendsByDefault) throws -> NativeJitConfig {
+                          specialSends: Bool = NativeJitConfig.specialSendsByDefault,
+                          primForms: Bool = NativeJitConfig.primFormsByDefault) throws -> NativeJitConfig {
         let lib = try #require(lowerLibrary, "scripts/lower-build.sh")
         let lower = try #require(AOTLowering.memorySymbol("kajo_lower_memory", library: lib))
         let release = try #require(AOTLowering.memorySymbol("kajo_lower_memory_release", library: lib))
         return NativeJitConfig(mode: mode, chosen: nil, flags: AOTLowering.flags(CompileMode.all.options) & ~UInt64(1), batch: batch,
                                lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
                                ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs, inline: inline, inlineFlags: inlineFlags,
-                               specialForms: specialForms, specialSends: specialSends, tally: true)
+                               specialForms: specialForms, specialSends: specialSends, tally: true, primForms: primForms)
     }
 
     /// The lowering's library: this checkout's `.build/lower/release/`

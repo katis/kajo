@@ -544,7 +544,7 @@ struct InlineTests {
     /// no `W_NINLINE`) is refused whole at the bind, and the program runs
     /// interpreted.
     @Test func aModuleOfInterfaceVersion4IsRefused() throws {
-        #expect(nativeFormatVersion == 6)  // 6 since inlined sends, part 2
+        #expect(nativeFormatVersion == 7)  // 6 since inlined sends, part 2; 7 since part 3
         let module = try moduleLowered(from: hotSrc, editingFacts: editingConstant("FORMAT_VERSION") { _ in 4 })
         let rt = try Runtime(hotSrc, background: 1, native: false, module: module)
         let r = try #require(rt.vm.nativeReport)

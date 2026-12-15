@@ -136,13 +136,20 @@ package struct NativeHashKey: Hashable, Sendable {
     /// into the VM (`NativeSlowTally`), by hand (`KAJO_JIT_TALLY=1`) and in
     /// the tests; off by default (it cost about 3 ns a call).
     package let tally: Bool
+    /// Inlined sends, part 3 (docs/modules/inlined-sends.md): the
+    /// primitive methods' forms (`LOWER_PRIM_FORMS`; `KAJO_JIT_PRIM_FORMS`,
+    /// step 2), set here only. Off until the part's rule
+    /// (~/kajo-scratch/inlining/v3/rule.txt) names it.
+    package let primForms: Bool
+    package static let primFormsByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
                  ticks: Int = 64, calls: Int = 256, entry: Bool = true, gatherUs: Int = 2000,
                  inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0,
                  specialForms: Bool = NativeJitConfig.specialFormsByDefault,
-                 specialSends: Bool = NativeJitConfig.specialSendsByDefault, tally: Bool = false) {
+                 specialSends: Bool = NativeJitConfig.specialSendsByDefault, tally: Bool = false,
+                 primForms: Bool = NativeJitConfig.primFormsByDefault) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -162,6 +169,7 @@ package struct NativeHashKey: Hashable, Sendable {
         self.specialForms = specialForms
         self.specialSends = specialSends
         self.tally = tally
+        self.primForms = primForms
     }
 }
 
@@ -185,6 +193,13 @@ package let nativeLowerBrokenSendNumber: UInt64 = 1 << 31
 /// for the `at:put:` form's and an inlined body's heap stores
 /// (`LOWER_BROKEN_FORM_PLAIN_STORE`; the store table's test).
 package let nativeLowerBrokenFormPlainStore: UInt64 = 1 << 32
+/// Inlined sends, part 3, step 2: `LOWER_PRIM_FORMS` and its broken
+/// variants (the upper bound left out, the long-object test left out,
+/// `slotAt:` with the barrier word ignored).
+package let nativeLowerPrimForms: UInt64 = 1 << 33
+package let nativeLowerBrokenPrimNoBounds: UInt64 = 1 << 35
+package let nativeLowerBrokenPrimNoLong: UInt64 = 1 << 36
+package let nativeLowerBrokenPrimNoBarrier: UInt64 = 1 << 37
 
 /// The resume table's spans not held by any unit: first fit, else the
 /// high-water mark. The publisher's alone.
@@ -372,8 +387,10 @@ func liveNativeMethodInfo(_ om: ObjectMemory, _ m: Oop) -> NativeMethodInfo? {
 /// `lower/src/lib.rs`). 3 since inlined sends, part 1b: a method may carry
 /// its guessed callees (`inline` ... `iend`). 4 since inlined sends,
 /// part 2: the special selectors' oops (`SPECIAL_SEL_<index>`) and the
-/// constants of interface version 6.
-package let nativeFactsVersion = 4
+/// constants of interface version 6. 5 since inlined sends, part 3, step 2:
+/// the constants of interface version 7 (`CLS_STRING`, `CLS_SYMBOL`,
+/// `CHAR_TAG`, the worker's `W_NPRIM_*` and `W_NEXEC_CLASSOF`).
+package let nativeFactsVersion = 5
 
 /// The facts as the lowering reads them: a version line, the layout
 /// constants (so the layout hash stays this side's), the unit's first index
@@ -461,7 +478,8 @@ private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String, inline: Boo
     let bytes = Array(text.utf8)
     let handle = bytes.withUnsafeBufferPointer { b in
         unsafe lower(b.baseAddress, b.count, jit.flags | (inline ? nativeLowerInline : 0) | jit.inlineFlags
-                     | (jit.specialForms ? nativeLowerSpecialForms : 0) | (jit.specialSends ? nativeLowerSpecialSends : 0),
+                     | (jit.specialForms ? nativeLowerSpecialForms : 0) | (jit.specialSends ? nativeLowerSpecialSends : 0)
+                     | (jit.primForms ? nativeLowerPrimForms : 0),
                      jit.region, report, message, 1 << 16)
     }
     func word(_ i: Int) -> Int { Int(truncatingIfNeeded: unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }

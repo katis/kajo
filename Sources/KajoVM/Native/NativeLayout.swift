@@ -26,7 +26,10 @@
 /// the two LargeIntegers, the long-bytes sentinel, and the worker's words
 /// `W_NFORM_SIZE`, `W_NFORM_DIVMOD`, `W_NFORM_ATPUT` and `W_NSPECIAL_SENDS`
 /// (`Worker.special`, at the worker's end) in the layout constants.
-package let nativeFormatVersion: UInt64 = 6
+/// 7 since inlined sends, part 3, step 2: the class indexes of String and
+/// Symbol, the Character tag, and the worker's words `W_NPRIM_*` and
+/// `W_NEXEC_CLASSOF` (`Worker.part3`, at the worker's end).
+package let nativeFormatVersion: UInt64 = 7
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -126,6 +129,19 @@ package enum NativeLayout {
             ("W_NFORM_DIVMOD", off(\Worker.special.divMod)),
             ("W_NFORM_ATPUT", off(\Worker.special.atPut)),
             ("W_NSPECIAL_SENDS", off(\Worker.special.sends)),
+            // Inlined sends, part 3, step 2: what the primitive methods'
+            // forms read and bump.
+            ("CLS_STRING", WellKnown.string),
+            ("CLS_SYMBOL", WellKnown.symbol),
+            ("CHAR_TAG", Oop.characterTag),
+            ("W_NPRIM_BYTEAT", off(\Worker.part3.byteAt)),
+            ("W_NPRIM_SLOTAT", off(\Worker.part3.slotAt)),
+            ("W_NPRIM_BYTESIZE", off(\Worker.part3.byteSize)),
+            ("W_NPRIM_BITAND", off(\Worker.part3.bitAnd)),
+            ("W_NPRIM_IDHASH", off(\Worker.part3.identityHash)),
+            ("W_NPRIM_SCALARAT", off(\Worker.part3.scalarAt)),
+            ("W_NPRIM_SCALARSIZE", off(\Worker.part3.scalarSize)),
+            ("W_NEXEC_CLASSOF", off(\Worker.part3.classOf)),
         ]
     }()
 

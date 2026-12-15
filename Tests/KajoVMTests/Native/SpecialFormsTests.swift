@@ -278,7 +278,7 @@ struct SpecialFormsTests {
     /// no `W_NSPECIAL_SENDS`, the worker's last field one struct shorter)
     /// is refused whole at the bind, and the program runs interpreted.
     @Test func aModuleOfInterfaceVersion5IsRefused() throws {
-        #expect(nativeFormatVersion == 6)
+        #expect(nativeFormatVersion == 7)  // 7 since inlined sends, part 3
         let module = try moduleLowered(from: hotSrc, editingFacts: editingConstant("FORMAT_VERSION") { _ in 5 })
         let rt = try Runtime(hotSrc, background: 1, native: false, module: module)
         let r = try #require(rt.vm.nativeReport)

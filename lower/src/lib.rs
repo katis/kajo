@@ -214,6 +214,18 @@ pub const LOWER_BROKEN_SEND_NUMBER: u64 = 1 << 31;
 /// store, not the seq_cst one; the store table's check names it (tests
 /// only). The flags past bit 31 are this part's.
 pub const LOWER_BROKEN_FORM_PLAIN_STORE: u64 = 1 << 32;
+/// Inlined sends, part 3, step 2: a primitive method's activation answers
+/// the commonest primitives itself (`byteAt:`, `slotAt:`, `byteSize`,
+/// `bitAnd:`, `identityHash`, `scalarAt:`, `scalarSizeAt:`; `F::prim_form`),
+/// each the cases the VM's primitive answers with no allocation, stop or
+/// failure, everything else `k_prim` as before. Compile thread only.
+pub const LOWER_PRIM_FORMS: u64 = 1 << 33;
+/// Step 2's broken variants (the tests' switches): the upper bound left
+/// out; the long-object test left out (`byteSize`); `slotAt:` with the
+/// barrier word ignored.
+pub const LOWER_BROKEN_PRIM_NO_BOUNDS: u64 = 1 << 35;
+pub const LOWER_BROKEN_PRIM_NO_LONG: u64 = 1 << 36;
+pub const LOWER_BROKEN_PRIM_NO_BARRIER: u64 = 1 << 37;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -356,6 +368,14 @@ pub struct K {
     w_nform_atput: i64,
     w_nspecial_sends: i64,
     special_sel: Vec<i64>,
+    /// Inlined sends, part 3, step 2: String's and Symbol's class indexes,
+    /// the Character tag, and the worker's words the primitive forms bump
+    /// (`Worker.part3`), by primitive: 132, 117, 133, 54, 19, 124, 136.
+    cls_string: i64,
+    cls_symbol: i64,
+    char_tag: i64,
+    w_nprim: [i64; 7],
+    w_nexec_classof: i64,
 }
 
 impl K {
@@ -400,6 +420,10 @@ impl K {
             w_nform_size: g("W_NFORM_SIZE"), w_nform_divmod: g("W_NFORM_DIVMOD"), w_nform_atput: g("W_NFORM_ATPUT"),
             w_nspecial_sends: g("W_NSPECIAL_SENDS"),
             special_sel: (0..23).map(|i| g(&format!("SPECIAL_SEL_{i}"))).collect(),
+            cls_string: g("CLS_STRING"), cls_symbol: g("CLS_SYMBOL"), char_tag: g("CHAR_TAG"),
+            w_nprim: [g("W_NPRIM_BYTEAT"), g("W_NPRIM_SLOTAT"), g("W_NPRIM_BYTESIZE"), g("W_NPRIM_BITAND"),
+                      g("W_NPRIM_IDHASH"), g("W_NPRIM_SCALARAT"), g("W_NPRIM_SCALARSIZE")],
+            w_nexec_classof: g("W_NEXEC_CLASSOF"),
             flags: 0,
             m,
         };
@@ -425,7 +449,10 @@ impl K {
 /// `HDR_LONG_BYTES_FROM`, the worker's words `W_NFORM_SIZE`,
 /// `W_NFORM_DIVMOD`, `W_NFORM_ATPUT` and `W_NSPECIAL_SENDS` (interface
 /// version 6), and the special selectors' oops `SPECIAL_SEL_0` to `_22`.
-pub const FACTS_VERSION: u64 = 4;
+/// 5 since inlined sends, part 3, step 2: `CLS_STRING`, `CLS_SYMBOL`,
+/// `CHAR_TAG` and the worker's words `W_NPRIM_*` and `W_NEXEC_CLASSOF`
+/// (interface version 7).
+pub const FACTS_VERSION: u64 = 5;
 
 /// The facts' text: the layout constants and every method. A text of
 /// another version, a line that does not parse and a method without its
@@ -1957,6 +1984,123 @@ impl<'a> F<'a> {
         self.setx(bd, d - 3, v);
     }
 
+    /// Inlined sends, part 3, step 2: whether a primitive method of
+    /// `primitive` with `argc` arguments has a form (`LOWER_PRIM_FORMS`).
+    fn has_prim_form(primitive: i64, argc: i64) -> bool {
+        matches!((primitive, argc), (132, 1) | (117, 1) | (133, 0) | (54, 1) | (19, 0) | (124, 1) | (136, 1))
+    }
+    /// `1 <= i <= cnt` on the tagged argument `t` (a SmallInteger already),
+    /// before any arithmetic on it: `t >= 3` and `t <= 2 * cnt + 1`.
+    fn prim_index(&mut self, t: Value, cnt: Value, slow: Block) {
+        let lo = self.b.ins().icmp_imm(IntCC::SignedGreaterThanOrEqual, t, 3);
+        self.guard(lo, slow);
+        if self.k.flags & LOWER_BROKEN_PRIM_NO_BOUNDS == 0 {
+            let c2 = self.b.ins().ishl_imm(cnt, 1);
+            let hi = self.b.ins().bor_imm(c2, 1);
+            let ok = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, t, hi);
+            self.guard(ok, slow);
+        }
+    }
+    /// Inlined sends, part 3, step 2: the primitive method's own form in
+    /// its activation (the doc's tables, "Step 2: the forms' tables").
+    /// fp the receiver's slot, a the caller's fp, c resume << 32 | pc << 8
+    /// | length. A failed check runs `slow_body` (`k_prim`, which must end
+    /// the block); an answer is stored in the receiver's slot, its word
+    /// bumped, and the caller's resume point tail-called with it. Ends the
+    /// block.
+    fn prim_form(&mut self, prim: i64, a: Value, c: Value, slow_body: impl FnOnce(&mut Self)) {
+        let k = self.k;
+        let r = self.ld(self.fp, 0);
+        let (v, word) = if prim == 19 {
+            // identityHash: a SmallInteger itself, anything else its entry
+            // index (raw >> 4), tagged. No way to the VM.
+            let t = self.b.ins().band_imm(r, 1);
+            let e = self.b.ins().ushr_imm(r, 4);
+            let e2 = self.b.ins().ishl_imm(e, 1);
+            let ev = self.b.ins().bor_imm(e2, 1);
+            (self.b.ins().select(t, r, ev), k.w_nprim[4])
+        } else if prim == 54 {
+            let x = self.ld(self.fp, 8);
+            let both = self.b.ins().band(r, x);
+            let t = self.b.ins().band_imm(both, 1);
+            let slow = self.cold();
+            self.guard(t, slow);
+            self.in_cold(slow, slow_body);
+            (both, k.w_nprim[3])
+        } else {
+            let slow = self.cold();
+            let tr = self.b.ins().band_imm(r, k.tag_mask);
+            self.guard_not(tr, slow);
+            self.in_cold(slow, slow_body);
+            let h = self.header(r);
+            let cm = self.b.ins().band_imm(h, k.count_mask);
+            let cnt = self.b.ins().ushr_imm(cm, k.count_shift);
+            let bytes = self.b.ins().band_imm(h, k.bytes_bit);
+            if prim == 117 { self.guard_not(bytes, slow); } else { self.guard(bytes, slow); }
+            if prim == 133 {
+                // byteSize answers the count: a long object's is in its back
+                // reference (the field holds the sentinel).
+                if k.flags & LOWER_BROKEN_PRIM_NO_LONG == 0 {
+                    let short = self.b.ins().icmp_imm(IntCC::UnsignedLessThan, cnt, k.long_bytes_from);
+                    self.guard(short, slow);
+                }
+                let c2 = self.b.ins().ishl_imm(cnt, 1);
+                (self.b.ins().bor_imm(c2, 1), k.w_nprim[2])
+            } else {
+                if prim == 124 || prim == 136 {
+                    let cls = self.b.ins().band_imm(h, k.class_mask);
+                    let s1 = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_string);
+                    let s2 = self.b.ins().icmp_imm(IntCC::Equal, cls, k.cls_symbol);
+                    let txt = self.b.ins().bor(s1, s2);
+                    self.guard(txt, slow);
+                }
+                let x = self.ld(self.fp, 8);
+                let tx = self.b.ins().band_imm(x, 1);
+                self.guard(tx, slow);
+                // A long byte object's count field (the sentinel) is never
+                // more than its length, so an index within the field is in
+                // bounds either way (AGENTS.md, "A sentinel in the count
+                // field"): no long-object test for a read.
+                self.prim_index(x, cnt, slow);
+                if prim == 117 && k.flags & LOWER_BROKEN_PRIM_NO_BARRIER == 0 {
+                    // keepAliveRead's barrier word: not 0, the VM reads.
+                    let fptr = self.ld(self.s, k.w_flag);
+                    let bw = self.ld32(fptr, 4 * k.flag_barrier_word);
+                    self.guard_not(bw, slow);
+                }
+                let i1 = self.b.ins().sshr_imm(x, 1);
+                let kx = self.b.ins().iadd_imm(i1, -1);
+                if prim == 117 {
+                    (self.slot_v(r, kx), k.w_nprim[1])
+                } else {
+                    let body = self.body_of(r);
+                    let at = self.b.ins().iadd(body, kx);
+                    let byte = self.b.ins().uload8(I, MemFlagsData::trusted(), at, 8);
+                    if prim == 132 {
+                        let b2 = self.b.ins().ishl_imm(byte, 1);
+                        (self.b.ins().bor_imm(b2, 1), k.w_nprim[0])
+                    } else {
+                        let ascii = self.b.ins().icmp_imm(IntCC::UnsignedLessThan, byte, 0x80);
+                        self.guard(ascii, slow);
+                        if prim == 124 {
+                            let b4 = self.b.ins().ishl_imm(byte, 4);
+                            (self.b.ins().bor_imm(b4, k.char_tag), k.w_nprim[5])
+                        } else {
+                            (self.c(1 << 1 | 1), k.w_nprim[6])
+                        }
+                    }
+                }
+            }
+        };
+        self.st(v, self.fp, 0);
+        self.incr(word);
+        let r0 = self.b.ins().ushr_imm(c, 32);
+        let ri = self.b.ins().band_imm(r0, (1 << 22) - 1);
+        let (fnv, rpc) = self.resume_entry(ri);
+        let z = self.c(0);
+        self.tail_ind(fnv, a, self.hdr, v, rpc, z);
+    }
+
     fn instruction(&mut self, bd: &Body, i: &Ins) {
         let k = self.k;
         let p = bd.p;
@@ -2698,7 +2842,13 @@ fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx:
         let sp = f.b.ins().iadd_imm(f.fp, m.argc * 8);
         let bb = f.b.ins().bor_imm(b, m.argc << 56);
         let cc = f.b.ins().bor_imm(c, m.primitive << 54);
-        f.tail(ids.sh.prim, sp, f.hdr, a, bb, cc);
+        if k.flags & LOWER_PRIM_FORMS != 0 && F::has_prim_form(m.primitive, m.argc) {
+            // Inlined sends, part 3, step 2: the primitive's own form; any
+            // check that fails, `k_prim` as below.
+            f.prim_form(m.primitive, a, c, |me| me.tail(ids.sh.prim, sp, me.hdr, a, bb, cc));
+        } else {
+            f.tail(ids.sh.prim, sp, f.hdr, a, bb, cc);
+        }
     } else if m.primitive != 0 {
         // An activation primitive: the VM's invoke; when it answers "go on",
         // the caller's resume point.
@@ -3387,7 +3537,9 @@ mod tests {
             "OP_VALUE", "W_NFLOATS", "W_RESUME", "W_NCROSS", "ACT_PRIM_FIRST", "ACT_PRIM_LAST", "RESUME_BASE", "UNIT",
             "W_NINLINE", "W_NINLINE_PLAIN", "CLS_BYTEARRAY", "CLS_FLOAT", "CLS_LARGEPOSITIVEINTEGER",
             "CLS_LARGENEGATIVEINTEGER", "HDR_LONG_BYTES_FROM", "W_NFORM_SIZE", "W_NFORM_DIVMOD", "W_NFORM_ATPUT",
-            "W_NSPECIAL_SENDS",
+            "W_NSPECIAL_SENDS", "CLS_STRING", "CLS_SYMBOL", "CHAR_TAG", "W_NPRIM_BYTEAT", "W_NPRIM_SLOTAT",
+            "W_NPRIM_BYTESIZE", "W_NPRIM_BITAND", "W_NPRIM_IDHASH", "W_NPRIM_SCALARAT", "W_NPRIM_SCALARSIZE",
+            "W_NEXEC_CLASSOF",
         ];
         let mut t = format!("kajo-facts {FACTS_VERSION}\n");
         for n in names { t += &format!("const {n} 8\n"); }
@@ -3540,6 +3692,8 @@ mod tests {
         assert_eq!((LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER),
                    (1 << 29, 1 << 30, 1 << 31));
         assert_eq!(LOWER_BROKEN_FORM_PLAIN_STORE, 1 << 32);
+        assert_eq!((LOWER_PRIM_FORMS, LOWER_BROKEN_PRIM_NO_BOUNDS, LOWER_BROKEN_PRIM_NO_LONG, LOWER_BROKEN_PRIM_NO_BARRIER),
+                   (1 << 33, 1 << 35, 1 << 36, 1 << 37));
     }
 
     /// Inlined sends, part 2, step 2: a special send (`=`, index 7) on a
