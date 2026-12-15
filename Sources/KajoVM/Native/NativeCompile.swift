@@ -181,6 +181,10 @@ package let nativeLowerBrokenFormTruncDiv: UInt64 = 1 << 28
 package let nativeLowerBrokenSendWrongSelector: UInt64 = 1 << 29
 package let nativeLowerBrokenSendWrongArgc: UInt64 = 1 << 30
 package let nativeLowerBrokenSendNumber: UInt64 = 1 << 31
+/// Inlined sends, part 3, step 0: the twin of `LOWER_BROKEN_PLAIN_STORE`
+/// for the `at:put:` form's and an inlined body's heap stores
+/// (`LOWER_BROKEN_FORM_PLAIN_STORE`; the store table's test).
+package let nativeLowerBrokenFormPlainStore: UInt64 = 1 << 32
 
 /// The resume table's spans not held by any unit: first fit, else the
 /// high-water mark. The publisher's alone.

@@ -59,6 +59,9 @@ let linuxRows: [String: LinuxRow] = [
     "LoweringTests.theStoreTableNamesEveryStoreAndAPlainHeapStoreFails": LinuxRow(
         facility: "the store table's check reads a Mach-O object's disassembly; the container lowers ELF and has no otool",
         darwin: "otool -tV"),
+    "LoweringTests.theStoreTableOfTheCompileThreadsShapesNamesEveryStore": LinuxRow(
+        facility: "the store table's check reads a Mach-O object's disassembly; the container lowers ELF and has no otool",
+        darwin: "otool -tV"),
 ]
 
 /// The ids this target's sources pass to `.notOnLinux`, file by file.

@@ -674,6 +674,100 @@ func theStoreTableNamesEveryStoreAndAPlainHeapStoreFails() throws {
     #expect(broken.last?.contains(" plainheap=0") == false, "\(broken)")
 }
 
+/// Inlined sends, part 3, step 0, item 3 (docs/modules/inlined-sends.md):
+/// the store table of code made under the compile thread's flags (the
+/// forms, the special sends, inlining), which no gate read before: a
+/// caller whose `x:` (a `store_ivar`) is inlined and whose `at:put:` is the
+/// form, its facts as the compile thread writes them (the guessed callee in
+/// `inline` lines, the image's special selectors), lowered by the object
+/// front with the store table on. Every store has its row and every heap
+/// store is a stlr; the JIT's flags add heap stores to the plain flags'
+/// (the inlined body's and the form's). Its broken variant
+/// (`LOWER_BROKEN_FORM_PLAIN_STORE`) makes those two plain stores and the
+/// check names them in the caller's functions.
+@Test(.notOnLinux("LoweringTests.theStoreTableOfTheCompileThreadsShapesNamesEveryStore"))
+func theStoreTableOfTheCompileThreadsShapesNamesEveryStore() throws {
+    let src = """
+    class SCell Object 2
+    method SCell x: temps=0
+      push_temp 0
+      store_ivar 0
+      push_self
+      return_top
+    end
+    method UndefinedObject sloop:cell:array: temps=1
+      push_int 0
+      store_temp 3
+    again:
+      push_temp 3
+      push_temp 0
+      lt
+      jump_if_false done
+      push_temp 1
+      push_temp 3
+      send x: 1
+      pop
+      push_temp 2
+      push_int 1
+      push_temp 3
+      at_put
+      pop
+      push_temp 3
+      push_int 1
+      add
+      store_temp 3
+      jump again
+    done:
+      push_temp 3
+      return_top
+    end
+    """
+    let rt = try Runtime(src, background: 1, start: false, native: false)
+    defer { rt.stop(verifyHeap: false) }
+    let library = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
+    var root = URL(fileURLWithPath: #filePath)
+    for _ in 0..<4 { root.deleteLastPathComponent() }
+    let awk = root.appendingPathComponent("scripts/store-check.awk").path
+    let infos = rt.image.nativeMethodInfos()
+    let caller = try #require(infos.first { $0.name.hasSuffix("sloop:cell:array:") })
+    let callee = try #require(infos.first { $0.name.hasSuffix("SCell>>x:") })
+    let facts = nativeFactsText(infos, nilOop: rt.image.nilObject.raw, trueOop: rt.image.trueObject.raw,
+                                falseOop: rt.image.falseObject.raw, inlines: [caller.oop: [callee]],
+                                specials: rt.image.specialSelectors.map(\.raw))
+    var o = NativeTest.options
+    o.subset = nil
+    o.lowerStoreTable = true
+    let plain = AOTLowering.flags(o)
+    let jit = plain | nativeLowerInline | nativeLowerSpecialForms | nativeLowerSpecialSends
+    func check(_ flags: UInt64, _ tag: String) throws -> [String] {
+        let out = NativeTest.directory.appendingPathComponent("jit-stores-\(getpid())-\(tag).o").path
+        defer {
+            try? FileManager.default.removeItem(atPath: out)
+            try? FileManager.default.removeItem(atPath: out + ".stores")
+            try? FileManager.default.removeItem(atPath: out + ".s")
+        }
+        if case .failure(let e) = AOTLowering.object(facts: Array(facts.utf8), flags: flags, to: out, library: library) {
+            throw NativeTest.CompileError(description: "\(e)")
+        }
+        let (rc, dis) = NativeTest.run("/usr/bin/otool", ["-tV", out])
+        #expect(rc == 0)
+        try dis.write(toFile: out + ".s", atomically: true, encoding: .utf8)
+        let (arc, lines) = NativeTest.run("/usr/bin/awk", ["-f", awk, out + ".stores", out + ".s"])
+        #expect(arc == 0)
+        return lines.split(separator: "\n").map(String.init)
+    }
+    func heap(_ l: [String]) -> Int { Int(l.last?.split(separator: " ").first { $0.hasPrefix("heap=") }?.dropFirst(5) ?? "") ?? -1 }
+    let without = try check(plain, "plain")
+    let with = try check(jit, "jit")
+    let broken = try check(jit | nativeLowerBrokenFormPlainStore, "broken")
+    print("jit store table: plain flags \(without.last ?? "-"); the JIT's \(with.last ?? "-"); broken variant \(broken.last ?? "-") "
+          + "\(broken.filter { $0.hasPrefix("FAIL") }.count) FAIL lines, the first \(broken.first ?? "-")")
+    #expect(with.count == 1 && with[0].contains(" norow=0 plainheap=0"), "\(with)")
+    #expect(heap(with) >= heap(without) + 2, "the JIT's flags made no more heap stores: \(without.last ?? "-") \(with.last ?? "-")")
+    #expect(broken.contains { $0.hasPrefix("FAIL heap store not a stlr: kn_") && $0.contains("\tstr\t") }, "\(broken)")
+    #expect(broken.last?.contains(" plainheap=0") == false && without.last?.contains(" plainheap=0") == true, "\(broken)")
+}
+
 /// The relocation tests' program and `setPair:`, which stores 7 and 8 into
 /// its argument with `x:y:` (two `store_ivar`).
 let conflictSrc = relocSrc + """

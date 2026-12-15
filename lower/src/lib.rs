@@ -208,6 +208,12 @@ pub const LOWER_BROKEN_FORM_TRUNC_DIV: u64 = 1 << 28;
 pub const LOWER_BROKEN_SEND_WRONG_SELECTOR: u64 = 1 << 29;
 pub const LOWER_BROKEN_SEND_WRONG_ARGC: u64 = 1 << 30;
 pub const LOWER_BROKEN_SEND_NUMBER: u64 = 1 << 31;
+/// Inlined sends, part 3, step 0 (docs/modules/inlined-sends.md): the
+/// twin of `LOWER_BROKEN_PLAIN_STORE` for the heap stores the compile
+/// thread's shapes make (the `at:put:` form's, an inlined body's): a plain
+/// store, not the seq_cst one; the store table's check names it (tests
+/// only). The flags past bit 31 are this part's.
+pub const LOWER_BROKEN_FORM_PLAIN_STORE: u64 = 1 << 32;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -1751,7 +1757,11 @@ impl<'a> F<'a> {
         let body = self.b.ins().iadd(heap, e1);
         let addr = self.b.ins().iadd_imm(body, 8 + slot * 8);
         self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(STORE_HEAP));
-        self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        if k.flags & LOWER_BROKEN_FORM_PLAIN_STORE != 0 {
+            self.b.ins().store(MemFlagsData::trusted(), v, addr, 0);
+        } else {
+            self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        }
         self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
         let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
         let ne = self.b.ins().icmp(IntCC::NotEqual, e2, e1);
@@ -1909,7 +1919,11 @@ impl<'a> F<'a> {
         let at = self.b.ins().iadd(body, off);
         let addr = self.b.ins().iadd_imm(at, 8);
         self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(STORE_HEAP));
-        self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        if k.flags & LOWER_BROKEN_FORM_PLAIN_STORE != 0 {
+            self.b.ins().store(MemFlagsData::trusted(), v, addr, 0);
+        } else {
+            self.b.ins().atomic_store(MemFlagsData::trusted(), v, addr);
+        }
         self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
         let e2 = self.b.ins().atomic_load(I, MemFlagsData::trusted(), sw);
         if k.flags & LOWER_BROKEN_FORM_NO_CHECK == 0 {
@@ -3525,6 +3539,7 @@ mod tests {
                     LOWER_BROKEN_FORM_TRUNC_DIV), (1 << 25, 1 << 26, 1 << 27, 1 << 28));
         assert_eq!((LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER),
                    (1 << 29, 1 << 30, 1 << 31));
+        assert_eq!(LOWER_BROKEN_FORM_PLAIN_STORE, 1 << 32);
     }
 
     /// Inlined sends, part 2, step 2: a special send (`=`, index 7) on a
