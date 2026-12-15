@@ -140,7 +140,7 @@ package struct NativeHashKey: Hashable, Sendable {
     /// primitive methods' forms (`LOWER_PRIM_FORMS`; `KAJO_JIT_PRIM_FORMS`,
     /// step 2), set here only. On since the part's rule
     /// (~/kajo-scratch/inlining/v3/rule.txt; its reading of 2026-12-15 on
-    /// 883311d, rule/read.txt) named the three switches.
+    /// 760bf9c, rule/read2.txt) named it with the exec forms.
     package let primForms: Bool
     package static let primFormsByDefault = true
     /// Step 3: `class_of` in compiled code and a hot pc after
@@ -151,9 +151,11 @@ package struct NativeHashKey: Hashable, Sendable {
     /// Step 4: when the compile thread reads a method's facts it adds the
     /// block methods of its literal frame, and theirs, to the same batch,
     /// each with a slot of the requests' weak list as a request has
-    /// (`KAJO_JIT_BLOCKS`). On by the same reading.
+    /// (`KAJO_JIT_BLOCKS`). Off: the rule's block run again on 760bf9c (the
+    /// code changed after its first block, rule/read2.txt) named PE, the
+    /// fewer switches within the bound of PEB on K and T.
     package let blocksWithMethod: Bool
-    package static let blocksWithMethodByDefault = true
+    package static let blocksWithMethodByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,

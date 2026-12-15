@@ -148,7 +148,7 @@ struct BlocksWithMethodTests {
     }
 
     @Test func theDefault() {
-        #expect(NativeJitConfig.blocksWithMethodByDefault == true)
+        #expect(NativeJitConfig.blocksWithMethodByDefault == false)
     }
 }
 
