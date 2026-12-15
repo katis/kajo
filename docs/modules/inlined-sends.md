@@ -4407,3 +4407,88 @@ the brief's Tests list:
   callee-saved registers (`stp x19, x20`) on entry where the start's was
   one tail call of `k_prim`, so every call of a primitive 3 method pays a
   frame, the form's way or not.
+
+### The default: the rule
+
+`rule/` holds the launcher (`run.py`, part 3's copied and changed for the
+arms, the rows and the keys: the collectors' summary line read too), the
+reader (`read.py`, part 3's copied and changed for the candidates, the
+counters, change 3 and the collectors), `images.sh`, their hashes and time
+(`launcher-reader-time.txt`, 14:37, before the first launch), the binaries'
+hashes, the tries (`ref.txt`), the block (`run1.txt`, 14:39 to 15:10) and its
+reading (`read.txt`). The rule's hash at the run is the one in
+`rule-hash.txt` (b3241d31...). H is a plain release `kajo` of ea52a3f, the
+last code commit before the defaults' commit, with its lowering; S the same
+of 45d468b (`S-tree`). `just ios-check` and `just apps` passed on ea52a3f
+before the first launch (above). The arms as the rule names them: A is
+`push_closure` alone (`push_new_array` was not built, step 1), AN and ANB;
+no arm dropped. Every row's launches were tried once before the block
+(`ref.txt`: every row ran; C1x, C2x and C3x take 3.1, 4.5 and 7.1 s, so no
+factor was changed; the micro rows take 0.09 to 0.34 s and are reported).
+Nothing of Kajo ran beside the block.
+
+| row | q | bound | A/T | AN/T | ANB/T | A/start | AN/start | ANB/start | T/start |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| K | wall | 0.0180 | 0.9803 | 0.9806 | 0.9556 | 0.9829 | 0.9832 | 0.9582 | 1.0027 |
+| K | CPU | 0.0154 | 0.9949 | 0.9945 | 0.9767 | 0.9999 | 0.9994 | 0.9815 | 1.0050 |
+| T | wall | 0.0150 | 0.9915 | 0.9887 | 0.9886 | 0.9887 | 0.9859 | 0.9858 | 0.9971 |
+| T | CPU | 0.0150 | 0.9906 | 0.9831 | 0.9876 | 0.9841 | 0.9767 | 0.9812 | 0.9935 |
+| C1x st-sends | wall | 0.0150 | 0.9972 | 1.0004 | 0.9997 | 0.9965 | 0.9998 | 0.9991 | 0.9994 |
+| C2x st-ivars | wall | 0.0150 | 0.9999 | 0.9982 | 1.0004 | 1.0002 | 0.9984 | 1.0007 | 1.0002 |
+| C3x st-closures | wall | 0.0150 | 0.9964 | 0.9995 | 0.9976 | 0.9948 | 0.9979 | 0.9960 | 0.9984 |
+| M:closure (reported) | wall | 0.0284 | 0.4862 | 0.4820 | 0.4866 | | | | |
+| M:basicNew (reported) | wall | 0.0216 | 0.9925 | 0.6590 | 0.6505 | | | | |
+| M:basicNewArray (reported) | wall | 0.0280 | 0.9842 | 0.6725 | 0.6678 | | | | |
+| M:basicNewString (reported) | wall | 0.0245 | 0.9970 | 1.0683 | 1.0684 | | | | |
+
+The C rows' CPU reads as their wall clock to the third digit (`read.txt`).
+
+- A: P1 YES (K wall 0.9803 under 0.9820; near: by 0.0017, less than K
+  wall's twin 0.0092); P2 YES (C1x and C2x controls: no closure made
+  there); P3 YES; P4 YES (3.78 and 5.39 million closures); P5 YES (1.007,
+  1.000); P6 YES. Passes.
+- AN: P1 YES (K wall 0.9806, near by 0.0015; T CPU 0.9831, near by 0.0019);
+  P2, P3 YES; P4 YES (closures, and 1.95 and 2.91 million `basicNew`
+  objects); P5 YES (1.002, 1.002); P6 YES. Passes.
+- ANB: P1 YES (K wall 0.9556, by 0.026; K CPU 0.9767 near by 0.0080); P2,
+  P3 YES; P4 YES (B: 79 and 93 blocks added); P5 YES (0.992, 1.000); P6 YES.
+  Passes.
+- The default: the lowest median wall clock on K is ANB. The fewest-switches
+  comparison: A and AN each lie outside the bound of ANB on K (wall
+  |A/ANB - 1| 0.0258 and |AN/ANB - 1| 0.0261 against 0.0180; CPU 0.0187
+  and 0.0182 against 0.0154), each 0.0078 and 0.0081 past K wall's bound,
+  so change 3's second block (within 0.005) is not run. The near clauses
+  are A's and AN's P1 and ANB's P1 on K's CPU; read the other way none
+  changes the default (ANB passes P1 on K's wall clock by 0.026), so no
+  second block is run for them. No row's bound came from an outlier
+  (range/2 at most 0.018 on the cost rows): every cost clause could have
+  read NO. The twins against the start: every row inside its bound (K
+  wall 1.0027, K CPU 1.0050, T 0.9971 and 0.9935).
+- **The default the rule names: ANB.** f9dbb16 turns the three on
+  (`NativeJitConfig.allocFormsByDefault`, `allocPrimsByDefault`,
+  `blocksWithMethodByDefault` true), with the tests that read them
+  (`theDefaultsAndTheFlags`, the blocks' default test, the exec forms'
+  runtime that counts VT_EXEC's closures sets the allocation forms off) and
+  `jit-default`'s check (each summary must say the allocation forms and
+  the primitives on, a closure and a `basicNew` object made in compiled
+  code, the blocks on and one added; `check-tier-test` has a fixture with
+  the forms off and one with the blocks off, each failing the check: 282
+  checks, `gates/check-tier-test.txt`). That commit's release `kajo`,
+  launched once on K with no switch set (`rule/flip-K.err`): 268 passed,
+  `jitAllocForms 1`, `jitAllocPrims 1`, `jitBlocks 1`, 3 534 458 closures
+  and 958 822 `basicNew` objects made in compiled code, 80 blocks added.
+- Reported: compiled code's bytes and the compile thread's CPU over the
+  twins' 1.017 and 1.023 (A), 1.021 and 1.023 (AN), 1.046 and 1.046 (ANB)
+  on K. The micro kernels: a closure made in compiled code 0.49 of the
+  twins' wall clock, `basicNew` and `basicNew:` of an Array 0.65 to 0.67;
+  `basicNew:` of a String (a bytes class, left to `k_prim`) 1.068 with the
+  primitives on: the activation's frame and its checks before it leaves
+  (the disassembly above), a cost of the bytes case, which step 1 left
+  unbuilt.
+- **The collectors beside the twins**: on K and T the medians of the
+  summary's pauses (47, 47), scavenges (0) and full collections (0) and
+  `collections` (39, 40) are the same in every arm and the start; on C1x
+  to C3x scavenges, stalls, fallbacks and full collections are 0 in every
+  arm. `kajo test` prints no young-collection, stall or fallback count of
+  its own (its summary line has `pauses`, `scavenges`, `full`,
+  `collections`); those of K and T are not read (not met).
