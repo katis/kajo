@@ -220,6 +220,11 @@ pub const LOWER_BROKEN_FORM_PLAIN_STORE: u64 = 1 << 32;
 /// each the cases the VM's primitive answers with no allocation, stop or
 /// failure, everything else `k_prim` as before. Compile thread only.
 pub const LOWER_PRIM_FORMS: u64 = 1 << 33;
+/// Step 3: `class_of` in compiled code (the class table read through the
+/// object memory's shared state, `F::class_oop`), and a hot pc after
+/// `push_closure` and `push_new_array` so that the method goes on in
+/// straight code after the VM ran the instruction. Compile thread only.
+pub const LOWER_EXEC_FORMS: u64 = 1 << 34;
 /// Step 2's broken variants (the tests' switches): the upper bound left
 /// out; the long-object test left out (`byteSize`); `slotAt:` with the
 /// barrier word ignored.
@@ -376,6 +381,11 @@ pub struct K {
     char_tag: i64,
     w_nprim: [i64; 7],
     w_nexec_classof: i64,
+    /// Step 3: the worker's object memory's shared state, its collector's
+    /// state, and the class table's storage pointer in it.
+    w_om_shared: i64,
+    shared_gc: i64,
+    gc_class_table: i64,
 }
 
 impl K {
@@ -424,6 +434,7 @@ impl K {
             w_nprim: [g("W_NPRIM_BYTEAT"), g("W_NPRIM_SLOTAT"), g("W_NPRIM_BYTESIZE"), g("W_NPRIM_BITAND"),
                       g("W_NPRIM_IDHASH"), g("W_NPRIM_SCALARAT"), g("W_NPRIM_SCALARSIZE")],
             w_nexec_classof: g("W_NEXEC_CLASSOF"),
+            w_om_shared: g("W_OM_SHARED"), shared_gc: g("SHARED_GC"), gc_class_table: g("GC_CLASS_TABLE"),
             flags: 0,
             m,
         };
@@ -451,8 +462,9 @@ impl K {
 /// version 6), and the special selectors' oops `SPECIAL_SEL_0` to `_22`.
 /// 5 since inlined sends, part 3, step 2: `CLS_STRING`, `CLS_SYMBOL`,
 /// `CHAR_TAG` and the worker's words `W_NPRIM_*` and `W_NEXEC_CLASSOF`
-/// (interface version 7).
-pub const FACTS_VERSION: u64 = 5;
+/// (interface version 7). 6 since step 3: `W_OM_SHARED`, `SHARED_GC` and
+/// `GC_CLASS_TABLE` (interface version 8).
+pub const FACTS_VERSION: u64 = 6;
 
 /// The facts' text: the layout constants and every method. A text of
 /// another version, a line that does not parse and a method without its
@@ -577,6 +589,12 @@ fn plan_sets(m: &Method, kk: &K) -> (BTreeSet<i64>, BTreeSet<i64>) {
             if matches!(i.op, Op::Value | Op::Value1 | Op::Value2) && has_next { hot.insert(next); }
             // Step 2: the code after a special send with no inline path
             // continues in a hot function, not through the cold one's table.
+            // Inlined sends, part 3, step 3: after the instructions the VM
+            // runs for compiled code and answers "go on", a hot function.
+            if kk.flags & LOWER_EXEC_FORMS != 0 && has_next && !i.extended
+                && matches!(i.op, Op::PushClosure | Op::PushNewArray) && m.ins[m.at[&next]].depth >= 0 {
+                hot.insert(next);
+            }
             if kk.flags & LOWER_HOT_SPECIAL != 0 && has_next && !i.extended
                 && matches!(i.op, Op::Div | Op::IntDiv | Op::Mod | Op::AtPut | Op::Size)
                 && m.ins[m.at[&next]].depth >= 0 {
@@ -2306,6 +2324,24 @@ impl<'a> F<'a> {
             Op::IntDiv | Op::Mod if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_divmod(bd, i, d),
             Op::AtPut if k.flags & LOWER_SPECIAL_FORMS != 0 => self.form_at_put(bd, i, d),
             Op::Div | Op::IntDiv | Op::Mod | Op::AtPut | Op::Size => { self.special_slow(bd, i, d); ended = true; }
+            // Inlined sends, part 3, step 3: `class_of` (`v1Instruction`,
+            // `om.classOop(classIndexOf(om, top))`): the class index as a
+            // send's probe takes it, then the class table's entry, its
+            // storage's address loaded again here (every writer runs in a
+            // stop; docs/modules/inlined-sends.md, "Step 3"). Counts
+            // `W_NEXEC_CLASSOF`.
+            Op::ClassOf if k.flags & LOWER_EXEC_FORMS != 0 && !i.extended => {
+                let v = self.x(bd, d - 1);
+                let ci = self.classof(v);
+                let sh = self.ld(self.s, k.w_om_shared);
+                let gc = self.ld(sh, k.shared_gc);
+                let tab = self.ld(gc, k.gc_class_table);
+                let off = self.b.ins().ishl_imm(ci, 3);
+                let at = self.b.ins().iadd(tab, off);
+                let co = self.ld(at, 0);
+                self.incr(k.w_nexec_classof);
+                self.setx(bd, d - 1, co);
+            }
             Op::StoreIvar if !i.extended => {
                 let o = self.ld(self.fp, 0);
                 let v = self.x(bd, d - 1);
@@ -3539,7 +3575,7 @@ mod tests {
             "CLS_LARGENEGATIVEINTEGER", "HDR_LONG_BYTES_FROM", "W_NFORM_SIZE", "W_NFORM_DIVMOD", "W_NFORM_ATPUT",
             "W_NSPECIAL_SENDS", "CLS_STRING", "CLS_SYMBOL", "CHAR_TAG", "W_NPRIM_BYTEAT", "W_NPRIM_SLOTAT",
             "W_NPRIM_BYTESIZE", "W_NPRIM_BITAND", "W_NPRIM_IDHASH", "W_NPRIM_SCALARAT", "W_NPRIM_SCALARSIZE",
-            "W_NEXEC_CLASSOF",
+            "W_NEXEC_CLASSOF", "W_OM_SHARED", "SHARED_GC", "GC_CLASS_TABLE",
         ];
         let mut t = format!("kajo-facts {FACTS_VERSION}\n");
         for n in names { t += &format!("const {n} 8\n"); }
@@ -3692,8 +3728,29 @@ mod tests {
         assert_eq!((LOWER_BROKEN_SEND_WRONG_SELECTOR, LOWER_BROKEN_SEND_WRONG_ARGC, LOWER_BROKEN_SEND_NUMBER),
                    (1 << 29, 1 << 30, 1 << 31));
         assert_eq!(LOWER_BROKEN_FORM_PLAIN_STORE, 1 << 32);
+        assert_eq!(LOWER_EXEC_FORMS, 1 << 34);
         assert_eq!((LOWER_PRIM_FORMS, LOWER_BROKEN_PRIM_NO_BOUNDS, LOWER_BROKEN_PRIM_NO_LONG, LOWER_BROKEN_PRIM_NO_BARRIER),
                    (1 << 33, 1 << 35, 1 << 36, 1 << 37));
+    }
+
+    /// Inlined sends, part 3, step 3: with `LOWER_EXEC_FORMS` the pc after a
+    /// `push_closure` (which the VM runs) is a hot pc: one more function,
+    /// `kn_R0_2`, which `k_exec`'s continuation names; a method with a
+    /// `class_of` lowers with the flag (its answer is a Swift test's).
+    #[test]
+    fn the_exec_forms_make_a_hot_pc_and_answer_class_of() {
+        let mut t = facts_with_constants();
+        t += "const OP_ADD 8\nconst OP_NOTNIL 30\n";
+        t += "method 100 0 0 2 0 0 0 4 1 2 0 0 m\nlits 0\n";
+        t += "ins 0 push_closure 0 2 0 0 0 0 0 0\nins 0 pop 2 1 0 0 0 1 0 0\nins 0 return_self 3 1 0 0 0 0 0 0\nend\n";
+        t += "method 200 0 0 2 0 0 0 3 3 4 0 0 c\nlits\n";
+        t += "ins 0 push_self 0 1 0 0 0 0 0 0\nins 0 class_of 1 1 0 0 0 1 0 0\nins 0 return_top 2 1 0 0 0 1 0 0\nend\n";
+        let (o0, r0) = object(&t, "aarch64-apple-darwin", 0).expect("lowered");
+        let (o1, r1) = object(&t, "aarch64-apple-darwin", LOWER_EXEC_FORMS).expect("lowered");
+        assert_eq!((r0.methods, r1.methods, r0.declined, r1.declined), (2, 2, 0, 0));
+        assert_eq!(r1.functions, r0.functions + 1, "one hot function more");
+        let has = |o: &[u8], s: &str| o.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(!has(&o0, "kn_R0_2") && has(&o1, "kn_R0_2"));
     }
 
     /// Inlined sends, part 2, step 2: a special send (`=`, index 7) on a

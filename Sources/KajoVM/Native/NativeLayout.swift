@@ -29,7 +29,9 @@
 /// 7 since inlined sends, part 3, step 2: the class indexes of String and
 /// Symbol, the Character tag, and the worker's words `W_NPRIM_*` and
 /// `W_NEXEC_CLASSOF` (`Worker.part3`, at the worker's end).
-package let nativeFormatVersion: UInt64 = 7
+/// 8 since inlined sends, part 3, step 3: the class table's storage reached
+/// from the worker (`W_OM_SHARED`, `SHARED_GC`, `GC_CLASS_TABLE`).
+package let nativeFormatVersion: UInt64 = 8
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -142,6 +144,13 @@ package enum NativeLayout {
             ("W_NPRIM_SCALARAT", off(\Worker.part3.scalarAt)),
             ("W_NPRIM_SCALARSIZE", off(\Worker.part3.scalarSize)),
             ("W_NEXEC_CLASSOF", off(\Worker.part3.classOf)),
+            // Step 3: `class_of`'s way to the class table's storage, loaded
+            // again at every use (docs/modules/inlined-sends.md, "Step 3: the
+            // class table's writers").
+            ("W_OM_SHARED", off(\Worker.interp.om.shared)),
+            ("SHARED_GC", UInt64(MemoryLayout<MemoryShared>.offset(of: \MemoryShared.gc)!)),
+            ("GC_CLASS_TABLE", UInt64(MemoryLayout<CollectorState>.offset(of: \CollectorState.classTable)!
+                                      + RawArray<UInt64>.storageOffset)),
         ]
     }()
 

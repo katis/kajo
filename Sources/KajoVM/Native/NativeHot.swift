@@ -236,7 +236,8 @@ func nativeSpecialReport(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, S
 /// sum, then by primitive).
 func nativePart3Report(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, String)] {
     let w = unsafe nativePart3Totals(vm)
-    return [("jitPrimForms", jit.primForms ? "1" : "0"), ("jitPrimAnswers", "\(w.prims)"),
+    return [("jitPrimForms", jit.primForms ? "1" : "0"), ("jitExecForms", jit.execForms ? "1" : "0"),
+            ("jitExecClassOf", "\(w.classOf)"), ("jitPrimAnswers", "\(w.prims)"),
             ("jitPrimByteAt", "\(w.byteAt)"), ("jitPrimSlotAt", "\(w.slotAt)"), ("jitPrimByteSize", "\(w.byteSize)"),
             ("jitPrimBitAnd", "\(w.bitAnd)"), ("jitPrimIdentityHash", "\(w.identityHash)"),
             ("jitPrimScalarAt", "\(w.scalarAt)"), ("jitPrimScalarSize", "\(w.scalarSize)")]

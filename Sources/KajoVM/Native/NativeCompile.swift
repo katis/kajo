@@ -142,6 +142,11 @@ package struct NativeHashKey: Hashable, Sendable {
     /// (~/kajo-scratch/inlining/v3/rule.txt) names it.
     package let primForms: Bool
     package static let primFormsByDefault = false
+    /// Step 3: `class_of` in compiled code and a hot pc after
+    /// `push_closure` and `push_new_array` (`LOWER_EXEC_FORMS`;
+    /// `KAJO_JIT_EXEC_FORMS`). Off until the rule names it.
+    package let execForms: Bool
+    package static let execFormsByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
@@ -149,7 +154,8 @@ package struct NativeHashKey: Hashable, Sendable {
                  inline: Bool = NativeJitConfig.inlineByDefault, inlineFlags: UInt64 = 0,
                  specialForms: Bool = NativeJitConfig.specialFormsByDefault,
                  specialSends: Bool = NativeJitConfig.specialSendsByDefault, tally: Bool = false,
-                 primForms: Bool = NativeJitConfig.primFormsByDefault) {
+                 primForms: Bool = NativeJitConfig.primFormsByDefault,
+                 execForms: Bool = NativeJitConfig.execFormsByDefault) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -170,6 +176,7 @@ package struct NativeHashKey: Hashable, Sendable {
         self.specialSends = specialSends
         self.tally = tally
         self.primForms = primForms
+        self.execForms = execForms
     }
 }
 
@@ -197,6 +204,8 @@ package let nativeLowerBrokenFormPlainStore: UInt64 = 1 << 32
 /// variants (the upper bound left out, the long-object test left out,
 /// `slotAt:` with the barrier word ignored).
 package let nativeLowerPrimForms: UInt64 = 1 << 33
+/// Step 3: `LOWER_EXEC_FORMS`.
+package let nativeLowerExecForms: UInt64 = 1 << 34
 package let nativeLowerBrokenPrimNoBounds: UInt64 = 1 << 35
 package let nativeLowerBrokenPrimNoLong: UInt64 = 1 << 36
 package let nativeLowerBrokenPrimNoBarrier: UInt64 = 1 << 37
@@ -389,8 +398,9 @@ func liveNativeMethodInfo(_ om: ObjectMemory, _ m: Oop) -> NativeMethodInfo? {
 /// part 2: the special selectors' oops (`SPECIAL_SEL_<index>`) and the
 /// constants of interface version 6. 5 since inlined sends, part 3, step 2:
 /// the constants of interface version 7 (`CLS_STRING`, `CLS_SYMBOL`,
-/// `CHAR_TAG`, the worker's `W_NPRIM_*` and `W_NEXEC_CLASSOF`).
-package let nativeFactsVersion = 5
+/// `CHAR_TAG`, the worker's `W_NPRIM_*` and `W_NEXEC_CLASSOF`). 6 since
+/// step 3: `W_OM_SHARED`, `SHARED_GC` and `GC_CLASS_TABLE` (interface 8).
+package let nativeFactsVersion = 6
 
 /// The facts as the lowering reads them: a version line, the layout
 /// constants (so the layout hash stays this side's), the unit's first index
@@ -479,7 +489,7 @@ private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String, inline: Boo
     let handle = bytes.withUnsafeBufferPointer { b in
         unsafe lower(b.baseAddress, b.count, jit.flags | (inline ? nativeLowerInline : 0) | jit.inlineFlags
                      | (jit.specialForms ? nativeLowerSpecialForms : 0) | (jit.specialSends ? nativeLowerSpecialSends : 0)
-                     | (jit.primForms ? nativeLowerPrimForms : 0),
+                     | (jit.primForms ? nativeLowerPrimForms : 0) | (jit.execForms ? nativeLowerExecForms : 0),
                      jit.region, report, message, 1 << 16)
     }
     func word(_ i: Int) -> Int { Int(truncatingIfNeeded: unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }
