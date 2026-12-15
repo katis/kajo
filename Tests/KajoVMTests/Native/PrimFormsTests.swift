@@ -419,7 +419,7 @@ struct PrimFormsTests {
     /// The default the rule decides (off until it names it), and the flags'
     /// values the lowering's.
     @Test func theDefaultAndTheFlags() {
-        #expect(NativeJitConfig.primFormsByDefault == false)
+        #expect(NativeJitConfig.primFormsByDefault == true)
         #expect([nativeLowerPrimForms, nativeLowerBrokenPrimNoBounds, nativeLowerBrokenPrimNoLong, nativeLowerBrokenPrimNoBarrier]
                 == [1 << 33, 1 << 35, 1 << 36, 1 << 37])
     }

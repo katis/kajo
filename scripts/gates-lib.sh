@@ -290,8 +290,20 @@ gl_check_jitdefault() {
   local sm=$(grep '^native: ' $1 | grep -cE '"jitSpecialSendsMade":"[1-9][0-9]*"')
   local il=$(grep '^native: ' $1 | grep -c '"jitInline":"1"')
   local ir=$(grep '^native: ' $1 | grep -cE '"jitInlined":"[1-9][0-9]*"')
-  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb, serving default ok $sv of 1, its fallbacks $fs, native events $nl of 2, special forms on $sf of 2, forms answered $fa of 2, special sends on $ss of 2, made $sm of 2, inlining on $il of 2, inlined $ir of 2" >> $1
-  [[ $n == 2 && $fb == 0 && $sv == 1 && $fs == 0 && $nl == 2 && $sf == 2 && $fa == 2 && $ss == 2 && $sm == 2 && $il == 2 && $ir == 2 ]]
+  # Inlined sends, part 3's rule (~/kajo-scratch/inlining/v3/rule/read.txt):
+  # the primitive forms, the exec forms and a method's blocks compiled with
+  # it are on by default; each summary says so, that a primitive form
+  # answered, that `class_of` was answered in compiled code and that blocks
+  # were added.
+  local pf=$(grep '^native: ' $1 | grep -c '"jitPrimForms":"1"')
+  local pa=$(grep '^native: ' $1 | grep -cE '"jitPrimAnswers":"[1-9][0-9]*"')
+  local ef=$(grep '^native: ' $1 | grep -c '"jitExecForms":"1"')
+  local ec=$(grep '^native: ' $1 | grep -cE '"jitExecClassOf":"[1-9][0-9]*"')
+  local bk=$(grep '^native: ' $1 | grep -c '"jitBlocks":"1"')
+  local ba=$(grep '^native: ' $1 | grep -cE '"jitBlocksAdded":"[1-9][0-9]*"')
+  print -r -- "gate check: summaries under the hot JIT $n of 2, fallbacks $fb, serving default ok $sv of 1, its fallbacks $fs, native events $nl of 2, special forms on $sf of 2, forms answered $fa of 2, special sends on $ss of 2, made $sm of 2, inlining on $il of 2, inlined $ir of 2, primitive forms on $pf of 2, answered $pa of 2, exec forms on $ef of 2, class_of answered $ec of 2, blocks on $bk of 2, added $ba of 2" >> $1
+  [[ $n == 2 && $fb == 0 && $sv == 1 && $fs == 0 && $nl == 2 && $sf == 2 && $fa == 2 && $ss == 2 && $sm == 2 && $il == 2 && $ir == 2 \
+     && $pf == 2 && $pa == 2 && $ef == 2 && $ec == 2 && $bk == 2 && $ba == 2 ]]
 }
 
 # The hot JIT's set-up, step 0a: the tests mode's line under jit=hot must

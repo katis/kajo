@@ -159,7 +159,7 @@ struct ExecFormsTests {
     }
 
     @Test func theDefaultAndTheFlag() {
-        #expect(NativeJitConfig.execFormsByDefault == false)
+        #expect(NativeJitConfig.execFormsByDefault == true)
         #expect(nativeLowerExecForms == 1 << 34)
     }
 }
