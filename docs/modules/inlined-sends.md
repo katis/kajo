@@ -2965,3 +2965,125 @@ left out of the later arms, and said.
 4. The foreign-function interface follows the allocation part.
    Recommended: decide after this part's numbers; the owner's order was
    the JIT, then the FFI.
+
+## Part 3 as built
+
+### What is not met, said first
+
+(Filled in as the part goes; the list at the hand-back is the one that
+counts.)
+
+Built 2026-12-15 by part 3's build agent, from 61b21e9. The prompt is
+`~/kajo-scratch/inlining/v3/prompt.md`; every raw file named below is under
+`~/kajo-scratch/inlining/v3/`. Toolchain: swift.org 6.4.2 first on PATH.
+
+### Step 0
+
+1. **The thin random suite** (bf50367). The chase's own rate first, in a
+   plain debug build with a scratch print per seed (`step0/item1-count.diff`,
+   never committed; `step0/item1-count.txt`): of 300 seeds of
+   `randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods`
+   under `collectEveryAllocation`, 5 unbound a group for a dependency (seeds
+   16, 244, 258, 281, 288). The forcing test
+   `DependencyTests.aDependencyThatDiesInAnAllocationsCollectionUnbindsTheGroup`
+   holds the event: under `collectAtEveryAllocation` a compiled loop's
+   dependency is replaced and dies in the collection of the host's next
+   allocation (no collection is asked for); the group is unbound, the
+   worker leaves at its next poll and the loop ends interpreted with its
+   answer (`depUnboundDeath=1 failures=0`). Its broken variant
+   (`depDeathKeepsGroup`, the test's second case) keeps the group and the
+   verifier reports it (`failures=1`; `step0/item13-tests-1.txt`). The
+   configuration is out of the chase and of the suite's unbinding assertion
+   (10 seeds, `step0/item1-suite-after.txt`).
+2. **Which Xcode a gate ran on** (0651508). `gates.log`'s start line of
+   `apps`, `new-check`, `mac-shell-tests` and every `matrix-*` gate names
+   `xcodebuild -version`'s two words before `bound=`
+   (`xcode=27.3/27C47`); a tier's first line names the run's Xcode and its
+   last line ends ` xcode-changed=<start>-><end>` when the version at its end
+   is another; the weekly run logs the same. `scripts/check-tier-test.sh`
+   has the case with a stand-in `xcodebuild` (`GL_XCODEBUILD`) that a gate
+   rewrites: 278 checks on the head (`step0/item2-head.txt`); the start's
+   scripts fail it (`step0/item2-start.txt`, its first line the scratch
+   tree's missing `origin`).
+3. **A store table of code made under the JIT's flags** (ab1f255), in a
+   test (no new way into `kajo aot`'s options):
+   `theStoreTableOfTheCompileThreadsShapesNamesEveryStore` lowers a caller
+   with an inlined `store_ivar` body and the `at:put:` form, its facts as
+   the compile thread writes them, by the object front with the store table
+   on. With the JIT's flags every store has its row and every heap store is
+   a `stlr` (12 heap stores against 8 with the plain flags). The broken
+   variant is a twin, `LOWER_BROKEN_FORM_PLAIN_STORE` (bit 32, the first
+   flag of this part): the existing `LOWER_BROKEN_PLAIN_STORE` does not
+   reach those two stores; with the twin the check names 4 plain heap
+   stores in the caller's functions.
+4. **`k_special_send`'s frame: not built.** The candidate split the function
+   in two (the kind test, then a tail call of a `k_special_send_go` with the
+   send), and both halves lost their frame (no `stp`/`ldp`;
+   `step0/item4/after-dispatch.s`, `after-go.s`). One release `kajo`, the
+   lowering library before and after, five launches an arm rotated
+   (`step0/item4/ab-1.txt`, `ab-1-read.txt`): part 2's special-send micro
+   kernel `m` ran 0.9995 of the worker instructions (the bar asks 0.98: its
+   special sends are at sites with an inlined callee, which keep the send in
+   the method), and the kernel's 268 tests 1.0054 of the wall clock and
+   1.0075 of the CPU. Not built by the brief's clause; the patch is kept
+   (`step0/item4/split.diff`).
+
+### Step 1: the price of one call
+
+Micro kernels in Smalltalk, one thing an iteration, ten million iterations
+and their base (`step1/src/`); one release `kajo` of the start's code
+(`step1/kajo-start-code`, the lowering `step1/lib-start.dylib`), five
+launches an arm rotated, interpreted (`--jit off`) and under `--jit hot`
+with today's defaults (`step1/micro-1.txt`). The `value` on a block with no
+code has a kernel of its own: 64 methods each looping 1000 times over a
+block of its own, each called 60 times, with `KAJO_JIT_TICKS=1` and
+`KAJO_JIT_CALLS=65535` so that the loops are compiled at once and no block
+is ever asked for (3.71 million of its 3.84 million `value`s went to the VM
+and ended interpreted, read with the tally), against the same loops with
+no value (`step1/value-1.txt`). Its literal block is made every iteration,
+so the closure kernel's price is taken off. Every checksum is the
+interpreter's. Medians over the base, per iteration (`step1/price.py`,
+`price-1.txt`):
+
+| kernel | interpreted instr | cycles | hot instr | cycles |
+|---|---:|---:|---:|---:|
+| `byteAt:` (132) | 346 | 52.9 | 453 | 67.7 |
+| `slotAt:` (117) | 261 | 30.7 | 369 | 48.6 |
+| `scalarAt:` (124) | 340 | 46.6 | 447 | 63.4 |
+| `byteSize` (133) | 318 | 50.7 | 426 | 61.5 |
+| `bitAnd:` (54) | 270 | 38.2 | 373 | 50.8 |
+| `identityHash` (19) | 193 | 25.4 | 303 | 38.2 |
+| `class` (`class_of`) | 85 | 40.9 | 240 | 34.0 |
+| a closure made, not called | 243 | 32.7 | 406 | 57.6 |
+| `basicNew` (4) | 344 | 47.1 | 446 | 62.5 |
+| `value` on a block with no code | 243 | 44.5 | 927 | 160.8 |
+| `value` on a block with code | | | 184 | 26.8 |
+
+Under the hot JIT every one of them costs more than interpreted: the
+primitive helper's way and VT_EXEC's are dearer than the interpreter's own
+send of the same primitive. Each price times its count on the kernel's 268
+tests (`look/k-tally.err`) against the row's whole. The whole is an
+estimate: the worker's CPU (4.50 s of the process's, `step0/item4/ab-1.txt`,
+less the compile thread's 1.13 s of the look) at 3.1 GHz (the `m` kernel's
+cycles over its CPU), about 10 450 million cycles; the ceilings are
+"at most", since a form still pays the send and its own work:
+
+| step | calls on K | ceiling |
+|---|---:|---:|
+| 2: `byteAt:` | 5.71 M | 3.7 % |
+| 2: `slotAt:` | 4.60 M | 2.1 % |
+| 2: `scalarAt:`, `scalarSizeAt:` | 2.31 M | 1.4 % (one-byte scalars only) |
+| 2: `byteSize` | 0.67 M | 0.39 % |
+| 2: `bitAnd:` | 0.59 M | 0.29 % |
+| 2: `identityHash` | 0.14 M | 0.05 % |
+| 3: `class_of` | 2.92 M | 0.95 % |
+| 3: the hot pc after `push_closure`, `push_new_array` | 8.28 M | under 2.7 % (the call's whole price; the continuation is part of it) |
+| 4: `value` on a block with no code | 0.67 M | 0.86 % |
+| (not this part) `basicNew`, `basicNew:` | 2.03 M | 1.2 % |
+
+No step is under half a percent, so none is ruled out. Three forms of step
+2 are each under it (`byteSize`, `bitAnd:`, `identityHash`); they are the
+brief's set and cost a few lines each, so they are built and said. Whether
+the send around a primitive costs more than the helper (the second
+candidate's condition) is read after step 2, from what a form leaves of
+its kernel's price.
