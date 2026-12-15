@@ -120,8 +120,10 @@ enum BlockKind {
 ///     bits  0..31  entry index (0: a filler, never live)
 ///     bits 32..63  body size in words, this word included
 enum BackRef {
+    /// Where the word count lies (the lowering's `BACKREF_WORDS_SHIFT`).
+    static let wordsShift: UInt64 = 32
     @inline(__always)
-    static func make(entryIndex: UInt64, words: UInt64) -> UInt64 { entryIndex | words &<< 32 }
+    static func make(entryIndex: UInt64, words: UInt64) -> UInt64 { entryIndex | words &<< wordsShift }
     @inline(__always)
     static func entryIndex(_ w: UInt64) -> UInt64 { w & 0xFFFF_FFFF }
     @inline(__always)

@@ -31,7 +31,13 @@
 /// `W_NEXEC_CLASSOF` (`Worker.part3`, at the worker's end).
 /// 8 since inlined sends, part 3, step 3: the class table's storage reached
 /// from the worker (`W_OM_SHARED`, `SHARED_GC`, `GC_CLASS_TABLE`).
-package let nativeFormatVersion: UInt64 = 8
+/// 9 since inlined sends, part 4: the worker's young allocation state
+/// (`W_YOUNG`, `NurseryAlloc`'s and its stash's words `NA_*`), the back
+/// reference's shift, the largest small object, a closure's home slot, the
+/// class formats and the class count (`GC_CLASS_FORMATS`,
+/// `GC_CLASS_COUNT`), a class's index slot and the format's fields, and
+/// the worker's words `W_NALLOC_*` (`Worker.part4`).
+package let nativeFormatVersion: UInt64 = 9
 
 /// A native return marker is a SmallInteger `nativeMarkerBase + index` in a
 /// frame's context word (or a Context's marker field): the caller resumes
@@ -151,6 +157,35 @@ package enum NativeLayout {
             ("SHARED_GC", UInt64(MemoryLayout<MemoryShared>.offset(of: \MemoryShared.gc)!)),
             ("GC_CLASS_TABLE", UInt64(MemoryLayout<CollectorState>.offset(of: \CollectorState.classTable)!
                                       + RawArray<UInt64>.storageOffset)),
+            // Inlined sends, part 4: what the allocation forms read and
+            // bump (docs/modules/inlined-sends.md, "Step 2: the allocation's
+            // words"). Offsets from the declarations, never by hand.
+            ("W_YOUNG", off(\Worker.interp.young)),
+            ("NA_TOP", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.top)!)),
+            ("NA_END", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.end)!)),
+            ("NA_FASTLIMIT", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.fastLimit)!)),
+            ("NA_YOUNGMARK", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.youngMark)!)),
+            ("NA_STASH_BASE", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.stash)!
+                                     + MemoryLayout<EntryStash>.offset(of: \EntryStash.base)!)),
+            ("NA_STASH_NEXT", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.stash)!
+                                     + MemoryLayout<EntryStash>.offset(of: \EntryStash.next)!)),
+            ("NA_STASH_COUNT", UInt64(MemoryLayout<NurseryAlloc>.offset(of: \NurseryAlloc.stash)!
+                                      + MemoryLayout<EntryStash>.offset(of: \EntryStash.count)!)),
+            ("BACKREF_WORDS_SHIFT", BackRef.wordsShift),
+            ("HDR_MAX_SLOTS", UInt64(Header.maxSlots)),
+            ("CLOSURE_HOME", UInt64(ClosureLayout.home)),
+            ("GC_CLASS_FORMATS", UInt64(MemoryLayout<CollectorState>.offset(of: \CollectorState.classFormats)!
+                                        + RawArray<UInt64>.storageOffset)),
+            ("GC_CLASS_COUNT", UInt64(MemoryLayout<CollectorState>.offset(of: \CollectorState.classTable)!
+                                      + RawArray<UInt64>.countOffset)),
+            ("CLASS_INDEX_SLOT", UInt64(ClassLayout.classIndex)),
+            ("FMT_NAMED_MASK", ClassFormat.namedMask),
+            ("FMT_KIND_SHIFT", ClassFormat.kindShift),
+            ("FMT_SEALED_BIT", ClassFormat.sealedBit),
+            ("FMT_BEHAVIORS_BIT", ClassFormat.behaviorsBit),
+            ("W_NALLOC_CLOSURE", off(\Worker.part4.closures)),
+            ("W_NALLOC_BASICNEW", off(\Worker.part4.basicNew)),
+            ("W_NALLOC_BASICNEWN", off(\Worker.part4.basicNewSize)),
         ]
     }()
 
@@ -216,10 +251,28 @@ package struct NativeMethodInfo: Sendable {
     /// The literal frame's raw words.
     package let literals: [UInt64]
     package let hash: (UInt64, UInt64)
+    /// Inlined sends, part 4: the literal indexes of the block methods a
+    /// `push_closure` makes whose flags have `needsHome` (the facts'
+    /// `bhome` line).
+    package var homeLiterals: [Int] = []
     /// The method's selector (raw; nil's for a block method). AOT 2's
     /// subset rules read it; the generated code does not.
     package var selector: UInt64 = 0
     package var isBlock: Bool { flags & MethodFlags.block != 0 }
+}
+
+/// Inlined sends, part 4: the literal indexes of `instrs`' `push_closure`
+/// block methods whose flags have `needsHome`, sorted, each once.
+func nativeHomeLiterals(_ om: ObjectMemory, _ lits: Oop, _ instrs: [NativeInstruction]) -> [Int] {
+    var out = Set<Int>()
+    let n = Int(om.count(of: lits))
+    for i in instrs where i.op == .pushClosure && i.a < n {
+        let b = om.load(lits, i.a)
+        guard b.isObject else { continue }
+        let fl = om.load(b, MethodLayout.flags)
+        if fl.isSmallInteger && fl.smallIntegerValue & MethodFlags.needsHome != 0 { out.insert(i.a) }
+    }
+    return out.sorted()
 }
 
 /// The plain bytecodes of a method (fused first bytes put back), decoded.
@@ -308,10 +361,12 @@ extension Image {
             instrs.append(NativeInstruction(op: d.op, offset: d.offset, length: d.length, a: d.a, b: d.b,
                                             extended: d.length > d.op.length, depth: v.depths[k]))
         }
-        return NativeMethodInfo(oop: m.raw, name: methodName(m) ?? "a block of \(className(UInt64(ci.smallIntegerValue)) ?? "?")",
-                                argc: int(MethodLayout.argc), temps: int(MethodLayout.temps), maxStack: int(MethodLayout.maxStack),
-                                flags: Int64(int(MethodLayout.flags)), primitive: int(MethodLayout.primitive),
-                                copied: int(MethodLayout.copied), codeLength: bytes.count, instructions: instrs,
-                                literals: literals, hash: hash, selector: om.load(m, MethodLayout.selector).raw)
+        var info = NativeMethodInfo(oop: m.raw, name: methodName(m) ?? "a block of \(className(UInt64(ci.smallIntegerValue)) ?? "?")",
+                                    argc: int(MethodLayout.argc), temps: int(MethodLayout.temps), maxStack: int(MethodLayout.maxStack),
+                                    flags: Int64(int(MethodLayout.flags)), primitive: int(MethodLayout.primitive),
+                                    copied: int(MethodLayout.copied), codeLength: bytes.count, instructions: instrs,
+                                    literals: literals, hash: hash, selector: om.load(m, MethodLayout.selector).raw)
+        info.homeLiterals = nativeHomeLiterals(om, lits, instrs)
+        return info
     }
 }

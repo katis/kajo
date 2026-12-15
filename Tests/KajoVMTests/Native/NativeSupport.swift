@@ -74,6 +74,8 @@ enum NativeTest {
     /// method's blocks compiled with it, on with the special suite's
     /// switches (the random programs' part 3 suite, tallies of its own).
     @TaskLocal static var jitPart3 = false
+    /// Inlined sends, part 4: the random programs with the allocation forms on.
+    @TaskLocal static var jitPart4 = false
 
     /// Part 2c: unit 0 for the compile thread (a batch of no method: the
     /// trampoline and the shared functions) for an image's nil, true and
@@ -99,14 +101,17 @@ enum NativeTest {
                           specialSends: Bool = NativeJitConfig.specialSendsByDefault,
                           primForms: Bool = NativeJitConfig.primFormsByDefault,
                           execForms: Bool = NativeJitConfig.execFormsByDefault,
-                          blocksWithMethod: Bool = NativeJitConfig.blocksWithMethodByDefault) throws -> NativeJitConfig {
+                          blocksWithMethod: Bool = NativeJitConfig.blocksWithMethodByDefault,
+                          allocForms: Bool = NativeJitConfig.allocFormsByDefault,
+                          allocPrims: Bool = NativeJitConfig.allocPrimsByDefault) throws -> NativeJitConfig {
         let lib = try #require(lowerLibrary, "scripts/lower-build.sh")
         let lower = try #require(AOTLowering.memorySymbol("kajo_lower_memory", library: lib))
         let release = try #require(AOTLowering.memorySymbol("kajo_lower_memory_release", library: lib))
         return NativeJitConfig(mode: mode, chosen: nil, flags: AOTLowering.flags(CompileMode.all.options) & ~UInt64(1), batch: batch,
                                lower: lower, release: release, region: region?.pointer, holdUs: holdUs,
                                ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs, inline: inline, inlineFlags: inlineFlags,
-                               specialForms: specialForms, specialSends: specialSends, tally: true, primForms: primForms, execForms: execForms, blocksWithMethod: blocksWithMethod)
+                               specialForms: specialForms, specialSends: specialSends, tally: true, primForms: primForms, execForms: execForms, blocksWithMethod: blocksWithMethod,
+                               allocForms: allocForms, allocPrims: allocPrims)
     }
 
     /// The lowering's library: this checkout's `.build/lower/release/`

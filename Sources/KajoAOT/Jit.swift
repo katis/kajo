@@ -80,6 +80,9 @@ package struct JitRefusal: Error, Sendable, Equatable {
     var execForms = NativeJitConfig.execFormsByDefault
     /// Step 4: KAJO_JIT_BLOCKS.
     var blocksWithMethod = NativeJitConfig.blocksWithMethodByDefault
+    /// Inlined sends, part 4: KAJO_JIT_ALLOC_FORMS and KAJO_JIT_ALLOC_PRIMS.
+    var allocForms = NativeJitConfig.allocFormsByDefault
+    var allocPrims = NativeJitConfig.allocPrimsByDefault
     let failUnit0: Bool
     let broken: Bool
 
@@ -134,7 +137,8 @@ package struct JitRefusal: Error, Sendable, Equatable {
                                ticks: ticks, calls: calls, entry: entry, gatherUs: gather, inline: inline,
                                specialForms: specialForms, specialSends: specialSends,
                                tally: ProcessInfo.processInfo.environment["KAJO_JIT_TALLY"] == "1",
-                               primForms: primForms, execForms: execForms, blocksWithMethod: blocksWithMethod)
+                               primForms: primForms, execForms: execForms, blocksWithMethod: blocksWithMethod,
+                               allocForms: allocForms, allocPrims: allocPrims)
     }
 
     /// The second half, on the host's loaded image: true when the options
@@ -260,6 +264,13 @@ package enum JitSetups {
         case (.success(let a), .success(let b), .success(let c)): (primForms, execForms, blocks) = (a, b, c)
         case (.failure(let e), _, _), (_, .failure(let e), _), (_, _, .failure(let e)): return .failure(e)
         }
+        // Inlined sends, part 4: KAJO_JIT_ALLOC_FORMS and KAJO_JIT_ALLOC_PRIMS.
+        let allocForms: Bool, allocPrims: Bool
+        switch (switchSetting("KAJO_JIT_ALLOC_FORMS", NativeJitConfig.allocFormsByDefault),
+                switchSetting("KAJO_JIT_ALLOC_PRIMS", NativeJitConfig.allocPrimsByDefault)) {
+        case (.success(let a), .success(let b)): (allocForms, allocPrims) = (a, b)
+        case (.failure(let e), _), (_, .failure(let e)): return .failure(e)
+        }
         let ticks: Int, calls: Int, gather: Int
         switch (setting("KAJO_JIT_TICKS", 64, 1...1_000_000), setting("KAJO_JIT_CALLS", 256, 1...65535),
                 setting("KAJO_JIT_GATHER_US", 2000, 0...1_000_000)) {
@@ -306,6 +317,8 @@ package enum JitSetups {
         setup.primForms = primForms
         setup.execForms = execForms
         setup.blocksWithMethod = blocks
+        setup.allocForms = allocForms
+        setup.allocPrims = allocPrims
         return .success(setup)
     }
 }

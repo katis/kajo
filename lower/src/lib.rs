@@ -231,6 +231,25 @@ pub const LOWER_EXEC_FORMS: u64 = 1 << 34;
 pub const LOWER_BROKEN_PRIM_NO_BOUNDS: u64 = 1 << 35;
 pub const LOWER_BROKEN_PRIM_NO_LONG: u64 = 1 << 36;
 pub const LOWER_BROKEN_PRIM_NO_BARRIER: u64 = 1 << 37;
+/// Inlined sends, part 4 (docs/modules/inlined-sends.md, "Part 4:
+/// allocation in compiled code"): a closure whose block needs no home made
+/// in compiled code with the VM's own bump (`F::form_closure`,
+/// `F::alloc_young`), and primitives 4 and 3 of a fixed or variable pointer
+/// class in their method's activation (`F::alloc_prim`). The compile
+/// thread's only: `kajo aot` never sets them.
+pub const LOWER_ALLOC_FORMS: u64 = 1 << 38;
+pub const LOWER_ALLOC_PRIMS: u64 = 1 << 39;
+/// Their broken variants, each a test's: no bump of the stash's `next`, no
+/// back reference, the `end` test left out, the `fastLimit` test left out,
+/// the young mark left out of the header, the state word stored first, and
+/// the closure's values stored with no test.
+pub const LOWER_BROKEN_ALLOC_NO_NEXT: u64 = 1 << 40;
+pub const LOWER_BROKEN_ALLOC_NO_BACKREF: u64 = 1 << 41;
+pub const LOWER_BROKEN_ALLOC_NO_END: u64 = 1 << 42;
+pub const LOWER_BROKEN_ALLOC_NO_FASTLIMIT: u64 = 1 << 43;
+pub const LOWER_BROKEN_ALLOC_NO_YOUNG_MARK: u64 = 1 << 44;
+pub const LOWER_BROKEN_ALLOC_STATE_FIRST: u64 = 1 << 45;
+pub const LOWER_BROKEN_ALLOC_NO_VALUE_TEST: u64 = 1 << 46;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -330,6 +349,9 @@ pub struct Method {
     is_block: bool,
     name: String,
     lits: Vec<u64>,
+    /// Part 4: the literal indexes of the block methods that need a home
+    /// (the facts' `bhome` line).
+    home_lits: Vec<i64>,
     ins: Vec<Ins>,
     at: HashMap<i64, usize>,
 }
@@ -394,6 +416,20 @@ pub struct K {
     w_om_shared: i64,
     shared_gc: i64,
     gc_class_table: i64,
+    /// Part 4: the worker's `young` pointer, its `NurseryAlloc`'s words,
+    /// the back reference's shift, the largest small object, a closure's
+    /// home, the class formats and the class count, a class's index slot,
+    /// the format's fields, and the part's words of the worker.
+    w_young: i64,
+    na_top: i64, na_end: i64, na_fastlimit: i64, na_youngmark: i64, na_base: i64, na_next: i64, na_count: i64,
+    backref_shift: i64,
+    max_slots: i64,
+    closure_home: i64,
+    gc_class_formats: i64,
+    gc_class_count: i64,
+    class_index_slot: i64,
+    fmt_named_mask: i64, fmt_kind_shift: i64, fmt_sealed: i64, fmt_behaviors: i64,
+    w_nalloc_closure: i64, w_nalloc_basicnew: i64, w_nalloc_basicnewn: i64,
 }
 
 impl K {
@@ -443,6 +479,14 @@ impl K {
                       g("W_NPRIM_IDHASH"), g("W_NPRIM_SCALARAT"), g("W_NPRIM_SCALARSIZE")],
             w_nexec_classof: g("W_NEXEC_CLASSOF"),
             w_om_shared: g("W_OM_SHARED"), shared_gc: g("SHARED_GC"), gc_class_table: g("GC_CLASS_TABLE"),
+            w_young: g("W_YOUNG"), na_top: g("NA_TOP"), na_end: g("NA_END"), na_fastlimit: g("NA_FASTLIMIT"),
+            na_youngmark: g("NA_YOUNGMARK"), na_base: g("NA_STASH_BASE"), na_next: g("NA_STASH_NEXT"),
+            na_count: g("NA_STASH_COUNT"), backref_shift: g("BACKREF_WORDS_SHIFT"), max_slots: g("HDR_MAX_SLOTS"),
+            closure_home: g("CLOSURE_HOME"), gc_class_formats: g("GC_CLASS_FORMATS"), gc_class_count: g("GC_CLASS_COUNT"),
+            class_index_slot: g("CLASS_INDEX_SLOT"), fmt_named_mask: g("FMT_NAMED_MASK"), fmt_kind_shift: g("FMT_KIND_SHIFT"),
+            fmt_sealed: g("FMT_SEALED_BIT"), fmt_behaviors: g("FMT_BEHAVIORS_BIT"),
+            w_nalloc_closure: g("W_NALLOC_CLOSURE"), w_nalloc_basicnew: g("W_NALLOC_BASICNEW"),
+            w_nalloc_basicnewn: g("W_NALLOC_BASICNEWN"),
             flags: 0,
             m,
         };
@@ -471,8 +515,11 @@ impl K {
 /// 5 since inlined sends, part 3, step 2: `CLS_STRING`, `CLS_SYMBOL`,
 /// `CHAR_TAG` and the worker's words `W_NPRIM_*` and `W_NEXEC_CLASSOF`
 /// (interface version 7). 6 since step 3: `W_OM_SHARED`, `SHARED_GC` and
-/// `GC_CLASS_TABLE` (interface version 8).
-pub const FACTS_VERSION: u64 = 6;
+/// `GC_CLASS_TABLE` (interface version 8). 7 since inlined sends, part 4:
+/// a method's `bhome` line (its block literals that need a home) and the
+/// constants of interface version 9 (`W_YOUNG`, `NA_*`, the class formats,
+/// `W_NALLOC_*`).
+pub const FACTS_VERSION: u64 = 7;
 
 /// The facts' text: the layout constants and every method. A text of
 /// another version, a line that does not parse and a method without its
@@ -506,7 +553,7 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
                     argc: n(2)?, temps: n(3)?, max_stack: n(4)?, primitive: n(6)?, copied: n(7)?, code_len: n(8)?,
                     h0: u(9)?, h1: u(10)?, is_block: f.get(11) == Some(&"1"),
                     name: f.get(13).unwrap_or(&"?").to_string(),
-                    lits: vec![], ins: vec![], at: HashMap::new(),
+                    lits: vec![], home_lits: vec![], ins: vec![], at: HashMap::new(),
                 });
             }
             // Part 1b: a callee a worker guessed, inside its caller's method:
@@ -518,8 +565,12 @@ pub fn read_facts(text: &str) -> Result<(K, Vec<Method>), String> {
                     oop: u(1)?, flags: n(5)?, selector: u(8)?, inl: vec![],
                     argc: n(2)?, temps: n(3)?, max_stack: n(4)?, primitive: n(6)?, copied: 0, code_len: n(7)?,
                     h0: 0, h1: 0, is_block: f.get(9) == Some(&"1"), name: format!("callee{}", u(1)?),
-                    lits: vec![], ins: vec![], at: HashMap::new(),
+                    lits: vec![], home_lits: vec![], ins: vec![], at: HashMap::new(),
                 });
+            }
+            "bhome" => {
+                let m = cur.as_mut().ok_or_else(bad)?;
+                for x in &f[1..] { m.home_lits.push(x.parse().map_err(|_| bad())?); }
             }
             "lits" | "ilits" => {
                 let m = if f[0] == "lits" { cur.as_mut() } else { inl.as_mut() }.ok_or_else(bad)?;
@@ -885,6 +936,13 @@ impl<'a> F<'a> {
     }
     fn st(&mut self, v: Value, base: Value, off: i64) {
         let p = if base == self.s { STORE_WORKER } else { STORE_FRAME };
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(p));
+        self.b.ins().store(MemFlagsData::trusted(), v, base, off as i32);
+        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
+    }
+    /// A plain store with the store table's purpose `p` (part 4's
+    /// allocation stores).
+    fn st_p(&mut self, v: Value, base: Value, off: i64, p: u32) {
         self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(p));
         self.b.ins().store(MemFlagsData::trusted(), v, base, off as i32);
         self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::default());
@@ -2012,6 +2070,248 @@ impl<'a> F<'a> {
 
     /// Inlined sends, part 3, step 2: whether a primitive method of
     /// `primitive` with `argc` arguments has a form (`LOWER_PRIM_FORMS`).
+    // MARK: part 4, allocation in compiled code
+
+    /// The insertion barrier's own test for a value about to be stored
+    /// into a fresh object of the nursery whose young mark is `ym`, made
+    /// before the bump: an immediate, an old object or one young in this
+    /// nursery goes on; one young in another nursery goes to `slow` (the
+    /// VM's store remembers the holder for it, `rememberSlow`).
+    fn young_ok(&mut self, v: Value, ym: Value, slow: Block) {
+        let k = self.k;
+        let ok = self.b.create_block();
+        let refb = self.b.create_block();
+        let yb = self.b.create_block();
+        let t = self.b.ins().band_imm(v, k.tag_mask);
+        self.b.ins().brif(t, ok, &[], refb, &[]);
+        self.b.switch_to_block(refb);
+        let h = self.header(v);
+        let y = self.b.ins().band_imm(h, k.young_bit);
+        self.b.ins().brif(y, yb, &[], ok, &[]);
+        self.b.switch_to_block(yb);
+        let x = self.b.ins().bxor(h, ym);
+        let m = self.b.ins().band_imm(x, k.nursery_mask);
+        self.b.ins().brif(m, slow, &[], ok, &[]);
+        self.b.switch_to_block(ok);
+    }
+    /// The VM's young allocation restated (`placeYoungIfRoom`, `placeYoung`
+    /// and `initializeObject`, Sources/KajoVM/Nursery/YoungAllocation.swift
+    /// and ObjectMemory/Allocation.swift), test for test and store for
+    /// store: `bytes > fastLimit`, `top + bytes > end` and `next ==
+    /// stash.count` go to `slow`; then `top`, the stash's `next`, the body's
+    /// back reference and words (`words`: each slot's value; else `fill` in
+    /// every slot), the entry's header with the nursery's young mark, and
+    /// last the entry's state word. Every word of the nursery is loaded
+    /// here, at this allocation; every load is made before the first store,
+    /// and nothing between the first store and the last calls, polls or can
+    /// fault. `hdr0` is the header with no young mark, `bytes` the body's
+    /// (the back reference included, a multiple of 8), both checked by the
+    /// caller against the limits before they were computed. Answers the new
+    /// oop.
+    fn alloc_young(&mut self, y: Value, ym: Value, hdr0: Value, bytes: Value, words: &[Value], fill: Value, slow: Block) -> Value {
+        let k = self.k;
+        let fl = k.flags;
+        if fl & LOWER_BROKEN_ALLOC_NO_FASTLIMIT == 0 {
+            let lim = self.ld(y, k.na_fastlimit);
+            let big = self.b.ins().icmp(IntCC::UnsignedGreaterThan, bytes, lim);
+            self.guard_not(big, slow);
+        }
+        let top = self.ld(y, k.na_top);
+        let nt = self.b.ins().iadd(top, bytes);
+        if fl & LOWER_BROKEN_ALLOC_NO_END == 0 {
+            let end = self.ld(y, k.na_end);
+            let past = self.b.ins().icmp(IntCC::UnsignedGreaterThan, nt, end);
+            self.guard_not(past, slow);
+        }
+        let next = self.ld(y, k.na_next);
+        let cnt = self.ld(y, k.na_count);
+        let none = self.b.ins().icmp(IntCC::Equal, next, cnt);
+        self.guard_not(none, slow);
+        let base = self.ld(y, k.na_base);
+        let at = self.b.ins().ishl_imm(next, 2);
+        let ap = self.b.ins().iadd(base, at);
+        let idx = self.b.ins().uload32(MemFlagsData::trusted(), ap, 0);
+        let e = self.b.ins().ishl_imm(idx, 4);
+        let heap = self.ld(self.s, k.w_heap);
+        let table = self.ld(self.s, k.w_table);
+        let body = self.b.ins().iadd(heap, top);
+        let ent = self.b.ins().iadd(table, e);
+        let nw = self.b.ins().ushr_imm(bytes, 3);
+        let nws = self.b.ins().ishl_imm(nw, k.backref_shift);
+        let back = self.b.ins().bor(idx, nws);
+        let header = if fl & LOWER_BROKEN_ALLOC_NO_YOUNG_MARK != 0 { hdr0 } else { self.b.ins().bor(hdr0, ym) };
+        let next1 = self.b.ins().iadd_imm(next, 1);
+        // The stores, in the VM's order.
+        if fl & LOWER_BROKEN_ALLOC_STATE_FIRST != 0 { self.st_p(top, ent, 0, STORE_FRESH_STATE); }
+        self.st_p(nt, y, k.na_top, STORE_NURSERY);
+        if fl & LOWER_BROKEN_ALLOC_NO_NEXT == 0 { self.st_p(next1, y, k.na_next, STORE_NURSERY); }
+        if fl & LOWER_BROKEN_ALLOC_NO_BACKREF == 0 { self.st_p(back, body, 0, STORE_FRESH_BODY); }
+        if !words.is_empty() {
+            for (i, w) in words.iter().enumerate() { self.st_p(*w, body, 8 + 8 * i as i64, STORE_FRESH_BODY); }
+        } else {
+            // Every slot word the fill: a loop from the first slot to the
+            // body's end (no slot: none).
+            let first = self.b.ins().iadd_imm(body, 8);
+            let stop = self.b.ins().iadd(body, bytes);
+            let lp = self.b.create_block();
+            let done = self.b.create_block();
+            self.b.append_block_param(lp, I);
+            let empty = self.b.ins().icmp(IntCC::Equal, first, stop);
+            self.b.ins().brif(empty, done, &[], lp, &[first.into()]);
+            self.b.switch_to_block(lp);
+            let q = self.b.block_params(lp)[0];
+            self.st_p(fill, q, 0, STORE_FRESH_BODY);
+            let q1 = self.b.ins().iadd_imm(q, 8);
+            let more = self.b.ins().icmp(IntCC::UnsignedLessThan, q1, stop);
+            self.b.ins().brif(more, lp, &[q1.into()], done, &[]);
+            self.b.switch_to_block(done);
+        }
+        self.st_p(header, ent, 8, STORE_FRESH_HEADER);
+        if fl & LOWER_BROKEN_ALLOC_STATE_FIRST == 0 { self.st_p(top, ent, 0, STORE_FRESH_STATE); }
+        e
+    }
+    /// Part 4, step 3: `push_closure` of a block that needs no home
+    /// (`pushClosure`, Sources/KajoVM/ObjectModel/Closures.swift): every
+    /// value that goes into the closure (the receiver, the copied values;
+    /// the block method is old and pinned for good, and the home nil) tested
+    /// before the bump, then the closure with them in place of the fill.
+    /// Any other case is VT_EXEC as today. Counts `W_NALLOC_CLOSURE`.
+    fn form_closure(&mut self, bd: &Body, i: &Ins, d: i64) {
+        let k = self.k;
+        let copied = i.b;
+        let slow = self.cold();
+        let y = self.ld(self.s, k.w_young);
+        self.guard(y, slow);
+        self.in_cold(slow, |me| me.exec(bd, i, d));
+        let ym = self.ld(y, k.na_youngmark);
+        let rcv = self.ld(self.fp, 0);
+        let mut vals = vec![];
+        for j in 0..copied { vals.push(self.x(bd, d - copied + j)); }
+        if k.flags & LOWER_BROKEN_ALLOC_NO_VALUE_TEST == 0 {
+            self.young_ok(rcv, ym, slow);
+            for v in vals.clone() { self.young_ok(v, ym, slow); }
+        }
+        let slots = k.closure_size + copied;
+        let hdr0 = self.c(k.cls_blockclosure | slots << k.count_shift);
+        let bytes = self.c(slots * 8 + 8);
+        let block = self.c(bd.p.m.lits[i.a as usize] as i64);
+        let nilv = self.c(k.nilv);
+        let mut words = vec![nilv; slots as usize];
+        words[k.closure_method as usize] = block;
+        words[k.closure_receiver as usize] = rcv;
+        words[k.closure_home as usize] = nilv;
+        for (j, v) in vals.iter().enumerate() { words[(k.closure_size + j as i64) as usize] = *v; }
+        let o = self.alloc_young(y, ym, hdr0, bytes, &words, nilv, slow);
+        self.incr(k.w_nalloc_closure);
+        self.setx(bd, d - copied, o);
+    }
+    /// Part 4, step 4: primitive 4 (`basicNew`, `size` 0) or 3 (`basicNew:`)
+    /// in its method's activation, `primBasicNew`'s checks in its order
+    /// (Sources/KajoVM/Interpreter/Primitives.swift): the receiver a
+    /// behavior and the size a SmallInteger; its class index a SmallInteger
+    /// above 0 and below the class count; not SmallInteger's, SmallFloat's
+    /// or Character's, not sealed, and the class table's entry for it the
+    /// receiver; the size not negative; then a fixed class with size 0, or
+    /// a variable one with named + size slots within a block. Every other
+    /// case (the byte and word kinds, a large object, a failure) runs
+    /// `slow_body` (`k_prim`). The class table's and the formats' storage is
+    /// loaded at this use (every writer runs in a stop or before the VM,
+    /// the doc's step 4 table). Then `alloc_young` with nil in every slot,
+    /// the answer in the receiver's slot, `W_NALLOC_BASICNEW` or `_BASICNEWN`
+    /// bumped, and the caller's resume point. Ends the block.
+    fn alloc_prim(&mut self, prim: i64, a: Value, c: Value, slow_body: impl FnOnce(&mut Self)) {
+        let k = self.k;
+        let r = self.ld(self.fp, 0);
+        let slow = self.cold();
+        let tr = self.b.ins().band_imm(r, k.tag_mask);
+        self.guard_not(tr, slow);
+        self.in_cold(slow, slow_body);
+        let sh = self.ld(self.s, k.w_om_shared);
+        let gc = self.ld(sh, k.shared_gc);
+        let formats = self.ld(gc, k.gc_class_formats);
+        let hr = self.header(r);
+        let rc = self.b.ins().band_imm(hr, k.class_mask);
+        let rco = self.b.ins().ishl_imm(rc, 3);
+        let rfa = self.b.ins().iadd(formats, rco);
+        let rf = self.ld(rfa, 0);
+        let beh = self.b.ins().band_imm(rf, k.fmt_behaviors);
+        self.guard(beh, slow);
+        let n = if prim == 3 {
+            let x = self.ld(self.fp, 8);
+            let tx = self.b.ins().band_imm(x, 1);
+            self.guard(tx, slow);
+            Some(x)
+        } else { None };
+        let ix = self.slot_c(r, k.class_index_slot);
+        let ti = self.b.ins().band_imm(ix, 1);
+        self.guard(ti, slow);
+        let ci = self.b.ins().sshr_imm(ix, 1);
+        let pos = self.b.ins().icmp_imm(IntCC::SignedGreaterThan, ci, 0);
+        self.guard(pos, slow);
+        let count = self.ld(gc, k.gc_class_count);
+        let inb = self.b.ins().icmp(IntCC::SignedLessThan, ci, count);
+        self.guard(inb, slow);
+        for imm in [k.cls_smallint, k.cls_smallfloat, k.cls_character] {
+            let is = self.b.ins().icmp_imm(IntCC::Equal, ci, imm);
+            self.guard_not(is, slow);
+        }
+        let cio = self.b.ins().ishl_imm(ci, 3);
+        let fa = self.b.ins().iadd(formats, cio);
+        let f = self.ld(fa, 0);
+        let sealed = self.b.ins().band_imm(f, k.fmt_sealed);
+        self.guard_not(sealed, slow);
+        let tab = self.ld(gc, k.gc_class_table);
+        let ta = self.b.ins().iadd(tab, cio);
+        let co = self.ld(ta, 0);
+        let same = self.b.ins().icmp(IntCC::Equal, co, r);
+        self.guard(same, slow);
+        let named = self.b.ins().band_imm(f, k.fmt_named_mask);
+        let kind = self.b.ins().ushr_imm(f, k.fmt_kind_shift);
+        let kind = self.b.ins().band_imm(kind, 7);
+        let slots = match n {
+            None => {
+                // basicNew: size 0; a fixed or a variable class.
+                let pointers = self.b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, kind, 1);
+                self.guard(pointers, slow);
+                named
+            }
+            Some(x) => {
+                let nn = self.b.ins().sshr_imm(x, 1);
+                let neg = self.b.ins().icmp_imm(IntCC::SignedLessThan, nn, 0);
+                self.guard_not(neg, slow);
+                // A fixed class: n must be 0; a variable one: named + n.
+                let fixed = self.b.ins().icmp_imm(IntCC::Equal, kind, 0);
+                let var = self.b.ins().icmp_imm(IntCC::Equal, kind, 1);
+                let z = self.b.ins().icmp_imm(IntCC::Equal, nn, 0);
+                let fixed_ok = self.b.ins().band(fixed, z);
+                let ok = self.b.ins().bor(fixed_ok, var);
+                self.guard(ok, slow);
+                // The count first, before any arithmetic on it: within a
+                // block (the VM's large object past it is `k_prim`'s).
+                let small = self.b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, nn, k.max_slots);
+                self.guard(small, slow);
+                self.b.ins().iadd(named, nn)
+            }
+        };
+        let fits = self.b.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, slots, k.max_slots);
+        self.guard(fits, slow);
+        let y = self.ld(self.s, k.w_young);
+        self.guard(y, slow);
+        let ym = self.ld(y, k.na_youngmark);
+        let sh8 = self.b.ins().ishl_imm(slots, k.count_shift);
+        let hdr0 = self.b.ins().bor(ci, sh8);
+        let b8 = self.b.ins().ishl_imm(slots, 3);
+        let bytes = self.b.ins().iadd_imm(b8, 8);
+        let nilv = self.c(k.nilv);
+        let o = self.alloc_young(y, ym, hdr0, bytes, &[], nilv, slow);
+        self.st(o, self.fp, 0);
+        self.incr(if prim == 3 { k.w_nalloc_basicnewn } else { k.w_nalloc_basicnew });
+        let r0 = self.b.ins().ushr_imm(c, 32);
+        let ri = self.b.ins().band_imm(r0, (1 << 22) - 1);
+        let (fnv, rpc) = self.resume_entry(ri);
+        let z = self.c(0);
+        self.tail_ind(fnv, a, self.hdr, o, rpc, z);
+    }
     fn has_prim_form(primitive: i64, argc: i64) -> bool {
         matches!((primitive, argc), (132, 1) | (117, 1) | (133, 0) | (54, 1) | (19, 0) | (124, 1) | (136, 1))
     }
@@ -2350,6 +2650,10 @@ impl<'a> F<'a> {
                 self.incr(k.w_nexec_classof);
                 self.setx(bd, d - 1, co);
             }
+            // Inlined sends, part 4, step 3: a closure whose block needs no
+            // home, made here.
+            Op::PushClosure if k.flags & LOWER_ALLOC_FORMS != 0 && !i.extended && !p.m.home_lits.contains(&i.a)
+                && p.m.lits.get(i.a as usize).is_some() && i.b >= 0 && i.b <= 255 => self.form_closure(bd, i, d),
             Op::StoreIvar if !i.extended => {
                 let o = self.ld(self.fp, 0);
                 let v = self.x(bd, d - 1);
@@ -2886,7 +3190,10 @@ fn define_activation(module: &mut dyn Module, g: &Gen, ids: &Ids, p: &Plan, ctx:
         let sp = f.b.ins().iadd_imm(f.fp, m.argc * 8);
         let bb = f.b.ins().bor_imm(b, m.argc << 56);
         let cc = f.b.ins().bor_imm(c, m.primitive << 54);
-        if k.flags & LOWER_PRIM_FORMS != 0 && F::has_prim_form(m.primitive, m.argc) {
+        if k.flags & LOWER_ALLOC_PRIMS != 0 && matches!((m.primitive, m.argc), (3, 1) | (4, 0)) {
+            // Inlined sends, part 4, step 4: `basicNew` and `basicNew:`.
+            f.alloc_prim(m.primitive, a, c, |me| me.tail(ids.sh.prim, sp, me.hdr, a, bb, cc));
+        } else if k.flags & LOWER_PRIM_FORMS != 0 && F::has_prim_form(m.primitive, m.argc) {
             // Inlined sends, part 3, step 2: the primitive's own form; any
             // check that fails, `k_prim` as below.
             f.prim_form(m.primitive, a, c, |me| me.tail(ids.sh.prim, sp, me.hdr, a, bb, cc));
@@ -3583,7 +3890,11 @@ mod tests {
             "CLS_LARGENEGATIVEINTEGER", "HDR_LONG_BYTES_FROM", "W_NFORM_SIZE", "W_NFORM_DIVMOD", "W_NFORM_ATPUT",
             "W_NSPECIAL_SENDS", "CLS_STRING", "CLS_SYMBOL", "CHAR_TAG", "W_NPRIM_BYTEAT", "W_NPRIM_SLOTAT",
             "W_NPRIM_BYTESIZE", "W_NPRIM_BITAND", "W_NPRIM_IDHASH", "W_NPRIM_SCALARAT", "W_NPRIM_SCALARSIZE",
-            "W_NEXEC_CLASSOF", "W_OM_SHARED", "SHARED_GC", "GC_CLASS_TABLE",
+            "W_NEXEC_CLASSOF", "W_OM_SHARED", "SHARED_GC", "GC_CLASS_TABLE", "W_YOUNG", "NA_TOP", "NA_END",
+            "NA_FASTLIMIT", "NA_YOUNGMARK", "NA_STASH_BASE", "NA_STASH_NEXT", "NA_STASH_COUNT", "BACKREF_WORDS_SHIFT",
+            "HDR_MAX_SLOTS", "CLOSURE_HOME", "GC_CLASS_FORMATS", "GC_CLASS_COUNT", "CLASS_INDEX_SLOT", "FMT_NAMED_MASK",
+            "FMT_KIND_SHIFT", "FMT_SEALED_BIT", "FMT_BEHAVIORS_BIT", "W_NALLOC_CLOSURE", "W_NALLOC_BASICNEW",
+            "W_NALLOC_BASICNEWN",
         ];
         let mut t = format!("kajo-facts {FACTS_VERSION}\n");
         for n in names { t += &format!("const {n} 8\n"); }
@@ -3759,6 +4070,36 @@ mod tests {
         assert_eq!(r1.functions, r0.functions + 1, "one hot function more");
         let has = |o: &[u8], s: &str| o.windows(s.len()).any(|w| w == s.as_bytes());
         assert!(!has(&o0, "kn_R0_2") && has(&o1, "kn_R0_2"));
+    }
+
+    /// Inlined sends, part 4: a closure of a block that needs no home is
+    /// made in the method's code under `LOWER_ALLOC_FORMS` (more code, one
+    /// function each way), one whose block the facts' `bhome` line names is
+    /// not (the same code as without the flag); primitives 4 and 3 lower
+    /// under `LOWER_ALLOC_PRIMS`; and the flags' values are the VM's
+    /// (`nativeLowerAlloc*` in Sources/KajoVM/Native/NativeCompile.swift).
+    #[test]
+    fn the_allocation_forms_lower() {
+        assert_eq!([LOWER_ALLOC_FORMS, LOWER_ALLOC_PRIMS, LOWER_BROKEN_ALLOC_NO_NEXT, LOWER_BROKEN_ALLOC_NO_BACKREF,
+                    LOWER_BROKEN_ALLOC_NO_END, LOWER_BROKEN_ALLOC_NO_FASTLIMIT, LOWER_BROKEN_ALLOC_NO_YOUNG_MARK,
+                    LOWER_BROKEN_ALLOC_STATE_FIRST, LOWER_BROKEN_ALLOC_NO_VALUE_TEST], [1u64 << 38, 1 << 39, 1 << 40, 1 << 41,
+                    1 << 42, 1 << 43, 1 << 44, 1 << 45, 1 << 46]);
+        let closure = |home: &str| {
+            let mut t = facts_with_constants();
+            t += "const OP_ADD 8\nconst OP_NOTNIL 30\n";
+            t += "const CLOSURE_METHOD 0\nconst CLOSURE_RECEIVER 1\nconst CLOSURE_HOME 2\nconst CLOSURE_SIZE 3\n";
+            t += &format!("method 100 0 0 2 0 0 0 4 1 2 0 0 m\nlits 0\nbhome{home}\n");
+            t += "ins 0 push_closure 0 2 0 0 0 0 0 0\nins 0 pop 2 1 0 0 0 1 0 0\nins 0 return_self 3 1 0 0 0 0 0 0\nend\n";
+            t
+        };
+        let size = |t: &str, f: u64| object(t, "aarch64-apple-darwin", f).expect("lowered").0.len();
+        let (off, on, home) = (size(&closure(""), 0), size(&closure(""), LOWER_ALLOC_FORMS), size(&closure(" 0"), LOWER_ALLOC_FORMS));
+        assert!(on > off && home == off, "{off} {on} {home}");
+        let mut t = facts_with_constants();
+        t += "method 300 1 0 2 0 3 0 2 5 6 0 0 n\nlits\nbhome\nins 0 push_nil 0 1 0 0 0 0 0 0\nins 0 return_top 1 1 0 0 0 1 0 0\nend\n";
+        t += "method 400 0 0 2 0 4 0 2 7 8 0 0 n0\nlits\nbhome\nins 0 push_nil 0 1 0 0 0 0 0 0\nins 0 return_top 1 1 0 0 0 1 0 0\nend\n";
+        let (p0, p1) = (size(&t, 0), size(&t, LOWER_ALLOC_PRIMS));
+        assert!(p1 > p0, "{p0} {p1}");
     }
 
     /// Inlined sends, part 2, step 2: a special send (`=`, index 7) on a

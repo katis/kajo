@@ -120,6 +120,10 @@ enum LeaveReason: UInt8, Sendable {
     /// `W_NEXEC_CLASSOF`). Last, so no offset the interpreter or a native
     /// module reads moves.
     var part3 = NativePart3Words()
+    /// Inlined sends, part 4 (docs/modules/inlined-sends.md): the words the
+    /// allocation forms bump (`W_NALLOC_*`). Last, so no offset the
+    /// interpreter or a native module reads moves.
+    var part4 = NativePart4Words()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
@@ -205,6 +209,15 @@ struct NativePart3Words: Sendable, Equatable {
     var scalarSize: UInt64 = 0
     var classOf: UInt64 = 0
     var prims: UInt64 { byteAt &+ slotAt &+ byteSize &+ bitAnd &+ identityHash &+ scalarAt &+ scalarSize }
+}
+
+/// Inlined sends, part 4 (`Worker.part4`): the closures compiled code made
+/// (step 3), and the objects primitives 4 and 3 made in their activations
+/// (step 4), bumped by compiled code.
+struct NativePart4Words: Sendable, Equatable {
+    var closures: UInt64 = 0
+    var basicNew: UInt64 = 0
+    var basicNewSize: UInt64 = 0
 }
 
 /// Inlined sends, part 2 (`Worker.special`, the worker's last field): the

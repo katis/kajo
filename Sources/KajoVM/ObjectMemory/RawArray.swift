@@ -14,6 +14,9 @@
     /// struct (the native layout constant `GC_CLASS_TABLE` reads the class
     /// table's storage through it; docs/modules/inlined-sends.md).
     static var storageOffset: Int { unsafe MemoryLayout<RawArray<Element>>.offset(of: \RawArray<Element>.base)! }
+    /// Inlined sends, part 4: the count's offset (the lowering's
+    /// `GC_CLASS_COUNT`).
+    static var countOffset: Int { unsafe MemoryLayout<RawArray<Element>>.offset(of: \RawArray<Element>.count)! }
 
     init(repeating v: Element, count n: Int) {
         reserve(n)

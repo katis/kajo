@@ -393,7 +393,7 @@ struct PrimFormsTests {
     }
 
     @Test func aModuleOfInterfaceVersion6IsRefused() throws {
-        #expect(nativeFormatVersion == 8)
+        #expect(nativeFormatVersion == 9)
         let module = try moduleLowered(from: hotSrc, editingFacts: editingConstant("FORMAT_VERSION") { _ in 6 })
         let rt = try Runtime(hotSrc, background: 1, native: false, module: module)
         let r = try #require(rt.vm.nativeReport)

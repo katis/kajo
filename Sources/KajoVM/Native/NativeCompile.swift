@@ -156,6 +156,16 @@ package struct NativeHashKey: Hashable, Sendable {
     /// fewer switches within the bound of PEB on K and T.
     package let blocksWithMethod: Bool
     package static let blocksWithMethodByDefault = false
+    /// Inlined sends, part 4 (docs/modules/inlined-sends.md): a closure
+    /// whose block needs no home made in compiled code (`LOWER_ALLOC_FORMS`;
+    /// `KAJO_JIT_ALLOC_FORMS`, step 3), and primitives 4 and 3 of a fixed or
+    /// variable class in their activation (`LOWER_ALLOC_PRIMS`;
+    /// `KAJO_JIT_ALLOC_PRIMS`, step 4). Off until the part's rule
+    /// (~/kajo-scratch/inlining/v4/rule.txt) names them.
+    package let allocForms: Bool
+    package static let allocFormsByDefault = false
+    package let allocPrims: Bool
+    package static let allocPrimsByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
@@ -165,7 +175,9 @@ package struct NativeHashKey: Hashable, Sendable {
                  specialSends: Bool = NativeJitConfig.specialSendsByDefault, tally: Bool = false,
                  primForms: Bool = NativeJitConfig.primFormsByDefault,
                  execForms: Bool = NativeJitConfig.execFormsByDefault,
-                 blocksWithMethod: Bool = NativeJitConfig.blocksWithMethodByDefault) {
+                 blocksWithMethod: Bool = NativeJitConfig.blocksWithMethodByDefault,
+                 allocForms: Bool = NativeJitConfig.allocFormsByDefault,
+                 allocPrims: Bool = NativeJitConfig.allocPrimsByDefault) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -188,6 +200,8 @@ package struct NativeHashKey: Hashable, Sendable {
         self.primForms = primForms
         self.execForms = execForms
         self.blocksWithMethod = blocksWithMethod
+        self.allocForms = allocForms
+        self.allocPrims = allocPrims
     }
 }
 
@@ -220,6 +234,17 @@ package let nativeLowerExecForms: UInt64 = 1 << 34
 package let nativeLowerBrokenPrimNoBounds: UInt64 = 1 << 35
 package let nativeLowerBrokenPrimNoLong: UInt64 = 1 << 36
 package let nativeLowerBrokenPrimNoBarrier: UInt64 = 1 << 37
+/// Inlined sends, part 4: `LOWER_ALLOC_FORMS`, `LOWER_ALLOC_PRIMS` and
+/// their broken variants (both sides' tests name the values).
+package let nativeLowerAllocForms: UInt64 = 1 << 38
+package let nativeLowerAllocPrims: UInt64 = 1 << 39
+package let nativeLowerBrokenAllocNoNext: UInt64 = 1 << 40
+package let nativeLowerBrokenAllocNoBackref: UInt64 = 1 << 41
+package let nativeLowerBrokenAllocNoEnd: UInt64 = 1 << 42
+package let nativeLowerBrokenAllocNoFastLimit: UInt64 = 1 << 43
+package let nativeLowerBrokenAllocNoYoungMark: UInt64 = 1 << 44
+package let nativeLowerBrokenAllocStateFirst: UInt64 = 1 << 45
+package let nativeLowerBrokenAllocNoValueTest: UInt64 = 1 << 46
 
 /// The resume table's spans not held by any unit: first fit, else the
 /// high-water mark. The publisher's alone.
@@ -401,9 +426,11 @@ func liveNativeMethodInfo(_ om: ObjectMemory, _ m: Oop) -> NativeMethodInfo? {
         instrs.append(NativeInstruction(op: d.op, offset: d.offset, length: d.length, a: d.a, b: d.b,
                                         extended: d.length > d.op.length, depth: v.depths[k]))
     }
-    return NativeMethodInfo(oop: m.raw, name: "m\(m.raw)", argc: argc, temps: temps, maxStack: maxStack, flags: flags,
-                            primitive: prim, copied: copied, codeLength: bytes.count, instructions: instrs, literals: literals,
-                            hash: hash, selector: om.load(m, MethodLayout.selector).raw)
+    var info = NativeMethodInfo(oop: m.raw, name: "m\(m.raw)", argc: argc, temps: temps, maxStack: maxStack, flags: flags,
+                                primitive: prim, copied: copied, codeLength: bytes.count, instructions: instrs, literals: literals,
+                                hash: hash, selector: om.load(m, MethodLayout.selector).raw)
+    info.homeLiterals = kinds.compactMap { k, v in if case .block(_, _, true) = v { return k } else { return nil } }.sorted()
+    return info
 }
 
 /// The facts' format version the lowering reads (`FACTS_VERSION` in
@@ -414,7 +441,10 @@ func liveNativeMethodInfo(_ om: ObjectMemory, _ m: Oop) -> NativeMethodInfo? {
 /// the constants of interface version 7 (`CLS_STRING`, `CLS_SYMBOL`,
 /// `CHAR_TAG`, the worker's `W_NPRIM_*` and `W_NEXEC_CLASSOF`). 6 since
 /// step 3: `W_OM_SHARED`, `SHARED_GC` and `GC_CLASS_TABLE` (interface 8).
-package let nativeFactsVersion = 6
+/// 7 since inlined sends, part 4: a method's `bhome` line (the literal
+/// indexes of its block methods that need a home) and the constants of
+/// interface version 9.
+package let nativeFactsVersion = 7
 
 /// The facts as the lowering reads them: a version line, the layout
 /// constants (so the layout hash stays this side's), the unit's first index
@@ -444,6 +474,7 @@ package func nativeFactsText(_ infos: [NativeMethodInfo], nilOop: UInt64, trueOo
         let name = String(m.name.map { $0.isWhitespace ? "_" : $0 })
         d += "method \(m.oop) \(m.argc) \(m.temps) \(m.maxStack) \(m.flags) \(m.primitive) \(m.copied) \(m.codeLength) \(m.hash.0) \(m.hash.1) \(m.isBlock ? 1 : 0) \(m.selector) \(name)\n"
         d += "lits" + m.literals.map { " \($0)" }.joined() + "\n"
+        d += "bhome" + m.homeLiterals.map { " \($0)" }.joined() + "\n"
         for i in m.instructions {
             d += "ins \(i.op.rawValue) \(i.op.mnemonic) \(i.offset) \(i.length) \(i.a) \(i.b) \(i.extended ? 1 : 0) \(i.depth) \(i.op.isJump ? 1 : 0) \(i.op.specialArgc)\n"
         }
@@ -503,7 +534,8 @@ private func lowerIntoMemory(_ jit: NativeJitConfig, _ text: String, inline: Boo
     let handle = bytes.withUnsafeBufferPointer { b in
         unsafe lower(b.baseAddress, b.count, jit.flags | (inline ? nativeLowerInline : 0) | jit.inlineFlags
                      | (jit.specialForms ? nativeLowerSpecialForms : 0) | (jit.specialSends ? nativeLowerSpecialSends : 0)
-                     | (jit.primForms ? nativeLowerPrimForms : 0) | (jit.execForms ? nativeLowerExecForms : 0),
+                     | (jit.primForms ? nativeLowerPrimForms : 0) | (jit.execForms ? nativeLowerExecForms : 0)
+                     | (jit.allocForms ? nativeLowerAllocForms : 0) | (jit.allocPrims ? nativeLowerAllocPrims : 0),
                      jit.region, report, message, 1 << 16)
     }
     func word(_ i: Int) -> Int { Int(truncatingIfNeeded: unsafe report.load(fromByteOffset: i * 8, as: UInt64.self)) }

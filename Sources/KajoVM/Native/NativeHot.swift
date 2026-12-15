@@ -266,7 +266,34 @@ func nativePart3Report(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, Str
             ("jitExecClassOf", "\(w.classOf)"), ("jitPrimAnswers", "\(w.prims)"),
             ("jitPrimByteAt", "\(w.byteAt)"), ("jitPrimSlotAt", "\(w.slotAt)"), ("jitPrimByteSize", "\(w.byteSize)"),
             ("jitPrimBitAnd", "\(w.bitAnd)"), ("jitPrimIdentityHash", "\(w.identityHash)"),
-            ("jitPrimScalarAt", "\(w.scalarAt)"), ("jitPrimScalarSize", "\(w.scalarSize)")]
+            ("jitPrimScalarAt", "\(w.scalarAt)"), ("jitPrimScalarSize", "\(w.scalarSize)")] + nativePart4Report(vm, jit)
+}
+
+/// Part 4, tests only (`VM.youngAllocWords`): a worker's allocation words
+/// and the entry its next allocation takes (0: none left).
+struct YoungAllocWords: Equatable, Sendable {
+    var top: UInt64, end: UInt64, fastLimit: UInt64, youngMark: UInt64
+    var next: Int, count: Int
+    var nextEntry: UInt64
+}
+
+/// Inlined sends, part 4: the workers' `Worker.part4` words summed.
+func nativePart4Totals(_ vm: VMPointer) -> NativePart4Words {
+    var w = NativePart4Words()
+    for i in unsafe 0..<vm.pointee.workerCount {
+        let s = unsafe vm.pointee.workers[i].pointee.part4
+        w.closures &+= s.closures; w.basicNew &+= s.basicNew; w.basicNewSize &+= s.basicNewSize
+    }
+    return w
+}
+
+/// Inlined sends, part 4: the run line's fields of the part's two switches
+/// and the forms' allocations.
+func nativePart4Report(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, String)] {
+    let w = unsafe nativePart4Totals(vm)
+    return [("jitAllocForms", jit.allocForms ? "1" : "0"), ("jitAllocPrims", jit.allocPrims ? "1" : "0"),
+            ("jitAllocClosures", "\(w.closures)"), ("jitAllocBasicNew", "\(w.basicNew)"),
+            ("jitAllocBasicNewSize", "\(w.basicNewSize)")]
 }
 
 /// The run line's three fields of the tally (after the workers ended):
@@ -943,6 +970,26 @@ extension VM {
     /// they ended, or as a reading while they run).
     var nativeSpecialWords: NativeSpecialWords { unsafe nativeSpecialTotals(state) }
     var nativePart3Words: NativePart3Words { unsafe nativePart3Totals(state) }
+    var nativePart4Words: NativePart4Words { unsafe nativePart4Totals(state) }
+    /// Part 4, tests only: worker `i`'s young allocation words (`young` nil:
+    /// nil). Read with no stop: the test drives the worker itself
+    /// (`runOneSlice`) or the worker idles.
+    func youngAllocWords(worker i: Int) -> YoungAllocWords? {
+        guard let a = unsafe state.pointee.workers[i].pointee.interp.young else { return nil }
+        return unsafe YoungAllocWords(top: a.pointee.top, end: a.pointee.end, fastLimit: a.pointee.fastLimit,
+                                      youngMark: a.pointee.youngMark, next: a.pointee.stash.next, count: a.pointee.stash.count,
+                                      nextEntry: a.pointee.stash.next < a.pointee.stash.count
+                                        ? UInt64(a.pointee.stash.base.unsafelyUnwrapped[a.pointee.stash.next]) &<< 4 : 0)
+    }
+    /// Part 4, tests only: set worker `i`'s `end`, stash `count` or
+    /// `fastLimit` (the edges of the allocation's three tests), on the
+    /// test's thread while the worker does not run; the test puts them back.
+    func setYoungAllocForTest(worker i: Int, end: UInt64? = nil, count: Int? = nil, fastLimit: UInt64? = nil) {
+        guard let a = unsafe state.pointee.workers[i].pointee.interp.young else { return }
+        if let end { unsafe a.pointee.end = end }
+        if let count { unsafe a.pointee.stash.count = count }
+        if let fastLimit { unsafe a.pointee.fastLimit = fastLimit }
+    }
 
     /// Inlined sends, part 2, step 0: the workers' calls of VT_SPECIAL for
     /// the special selector `index` (both kinds of receiver, every outcome),

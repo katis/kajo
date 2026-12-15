@@ -735,7 +735,21 @@ func theStoreTableOfTheCompileThreadsShapesNamesEveryStore() throws {
       push_temp 0
       class_of
       pop
+      push_temp 1
+      push_closure sb 1
+      pop
       push_new_array 3
+      return_top
+    block sb args=0 copied=1 temps=0
+      push_temp 0
+      block_return
+    end
+    method Object pNew temps=0 prim=4
+      push_nil
+      return_top
+    end
+    method Object pNew: temps=0 prim=3
+      push_nil
       return_top
     end
     """
@@ -784,6 +798,18 @@ func theStoreTableOfTheCompileThreadsShapesNamesEveryStore() throws {
     #expect(heap(with) >= heap(without) + 2, "the JIT's flags made no more heap stores: \(without.last ?? "-") \(with.last ?? "-")")
     #expect(broken.contains { $0.hasPrefix("FAIL heap store not a stlr: kn_") && $0.contains("\tstr\t") }, "\(broken)")
     #expect(broken.last?.contains(" plainheap=0") == false && without.last?.contains(" plainheap=0") == true, "\(broken)")
+    // Part 4: with the allocation forms (a closure, primitives 4 and 3) the
+    // allocations' stores have their rows, are plain, and each state word
+    // is stored last; the broken variant that stores it first fails the
+    // order.
+    let alloc = jit | nativeLowerAllocForms | nativeLowerAllocPrims
+    let with4 = try check(alloc, "alloc")
+    let stateFirst = try check(alloc | nativeLowerBrokenAllocStateFirst, "state-first")
+    func field(_ l: [String], _ k: String) -> Int { Int(l.last?.split(separator: " ").first { $0.hasPrefix(k + "=") }?.dropFirst(k.count + 1) ?? "") ?? -1 }
+    print("jit store table, part 4: \(with4.last ?? "-"); state word first: \(stateFirst.last ?? "-") \(stateFirst.first { $0.hasPrefix("FAIL") } ?? "-")")
+    #expect(with4.count == 1 && with4[0].contains(" norow=0 plainheap=0") && field(with4, "order") == 0, "\(with4)")
+    #expect(field(with4, "state") >= 3 && field(with4, "alloc") >= 4 * field(with4, "state"), "\(with4)")
+    #expect(stateFirst.contains { $0.hasPrefix("FAIL state word stored with no allocation open") } && field(stateFirst, "order") > 0, "\(stateFirst)")
 }
 
 /// Inlined sends, part 4, step 0, item 1: the store table's purposes for an
