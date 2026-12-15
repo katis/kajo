@@ -4555,3 +4555,66 @@ kernel's tests under `--jit all` with `--verify-level all` 272 of 272
 warnings (`gates/ios-check-2.txt`, 18:14; `apps-2.txt`, 18:16). The code
 changed after the rule's block, so the block is run again on 99306a3 with
 the rule, the launcher and the reader unchanged (below).
+
+### The rule run again on the fixed form, and the default it names
+
+The first block's default (ANB, f9dbb16) stood on code that then changed
+(99306a3), so the block was run again with the rule, the launcher and the
+reader unchanged (`rule/run2-header.txt`, 18:17: their hashes as at the
+first run; H is now a plain release `kajo` of 99306a3, after the first
+defaults' commit, every arm spelling its switches out; S unchanged; `just
+ios-check` and `just apps` passed on 99306a3 before it, `gates/ios-check-2.txt`
+and `apps-2.txt`). The tries (`ref2.txt`), the block (`run2.txt`, 18:19 to
+18:49) and its reading (`read2.txt`):
+
+| row | q | bound | A/T | AN/T | ANB/T | A/start | AN/start | ANB/start | T/start |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| K | wall | 0.0163 | 0.9784 | 0.9716 | 0.9541 | 0.9880 | 0.9811 | 0.9634 | 1.0098 |
+| K | CPU | 0.0198 | 0.9927 | 0.9878 | 0.9756 | 1.0052 | 1.0002 | 0.9878 | 1.0125 |
+| T | wall | 0.0150 | 0.9940 | 0.9936 | 0.9898 | 0.9914 | 0.9911 | 0.9872 | 0.9974 |
+| T | CPU | 0.0163 | 0.9974 | 0.9947 | 0.9912 | 0.9948 | 0.9921 | 0.9886 | 0.9974 |
+| C1x | wall | 0.0150 | 0.9994 | 0.9993 | 0.9997 | 1.0001 | 1.0000 | 1.0005 | 1.0007 |
+| C2x | wall | 0.0150 | 1.0018 | 1.0000 | 0.9993 | 1.0005 | 0.9987 | 0.9980 | 0.9987 |
+| C3x | wall | 0.0150 | 0.9968 | 0.9987 | 0.9963 | 0.9953 | 0.9972 | 0.9948 | 0.9985 |
+| M:closure (reported) | wall | 0.0150 | 0.5244 | 0.5355 | 0.5231 | | | | |
+| M:basicNew (reported) | wall | 0.0286 | 0.9932 | 0.6591 | 0.6619 | | | | |
+| M:basicNewString (reported) | wall | 0.0275 | 1.0074 | 1.0606 | 1.0711 | | | | |
+
+- A, AN and ANB each pass P1 to P6 (P1 on K's wall clock: 0.9784, 0.9716,
+  0.9541 under 0.9837; P2 and P3 none over, C1x and C2x controls; P4 3.75
+  and 5.41 million closures, 1.95 and 2.91 million `basicNew` objects, 80
+  and 93 blocks added; P5 within 1.010 of the twins; P6 every launch).
+  No clause near. The twins against the start inside every bound (K wall
+  1.0098 against 1.0163, K CPU 1.0125 against 1.0198).
+- Lowest median wall clock on K: ANB. Fewest switches: A lies outside
+  ANB's bound on K's wall clock (0.0255 against 0.0163, 0.0092 past it); AN
+  lies outside it by 0.0021 (|AN/ANB - 1| = 0.0184 against 0.0163), inside
+  on K's CPU (0.0125 against 0.0198) and on T (0.0039 and 0.0035): within
+  0.005 of the bound, so change 3's second block of the same arms and rows
+  was run (`run3.txt`, 18:50 to 19:16; a `lghub_updater` and `lghub_agent`
+  of the owner's at 10 to 13 percent of a core beside it at its end) and
+  the comparison decided on the two blocks pooled, 18 launches an arm:
+  |AN/ANB - 1| = 0.0159 on K's wall clock against the pooled bound 0.0326
+  (the pooled twins' range/2; `read2-pooled.txt`). AN is within ANB's bound
+  on K and T in the wall clock and the CPU.
+- **The default the rule names: AN** (the allocation forms and the
+  primitives on, part 3's blocks with their method off). The reader's own
+  verdict line in `read2-pooled.txt` still says ANB: it joins the pooled
+  comparison to the first block's K-wall clause where change 3 says the
+  pooled comparison decides that clause alone; the clause is read here by
+  hand from the reader's own numbers, and the reader was not changed
+  (the rule asks it unchanged for a block run again). The second block
+  read alone (`read3.txt`) passes ANB only, its twins spreading 0.0327 on
+  K's wall clock; it decides nothing alone under change 3.
+- bccf07e turns the blocks off again (`blocksWithMethodByDefault` false),
+  with the blocks' default test and `jit-default`'s check (the blocks'
+  clauses out; `check-tier-test` 281 checks, `gates/check-tier-test-2.txt`).
+  That commit's release `kajo` on K with no switch set
+  (`rule/flip2-K.err`): 268 passed, `jitAllocForms 1`, `jitAllocPrims 1`,
+  `jitBlocks 0`, 3 709 159 closures and 956 265 `basicNew` objects made in
+  compiled code.
+- The collectors beside the twins (`read2.txt`): K and T pauses 47 and 47,
+  scavenges 0, full collections 0, `collections` 39 and 40 in every arm and
+  the start; C1x to C3x scavenges, stalls, fallbacks and full collections 0.
+  Compiled code and the compile thread's CPU over the twins' on K: 1.031
+  and 1.029 (A), 1.026 and 1.021 (AN), 1.050 and 1.036 (ANB).
