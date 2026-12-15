@@ -2970,8 +2970,52 @@ left out of the later arms, and said.
 
 ### What is not met, said first
 
-(Filled in as the part goes; the list at the hand-back is the one that
-counts.)
+- **The core tier read `failed=1`** (`check/gates.log`, on 2022328, code
+  6885bbd): `matrix-iphone` at the iOS shell's build, as in part 2b's tier
+  (Xcode 27.3's device components not installed; Xcode 27.3 (27C47) at the
+  tier's start and end). The iPhone matrix is not measured; the tier was not
+  run again.
+- **The rule ran twice and the defaults changed twice.** Its first block (on
+  883311d) named PEB and febf057 turned the three switches on. Then `just
+  ios-check` found two expressions to mark `unsafe` (760bf9c), a code change
+  after the block (431 bytes of the run line's report function moved), so
+  the block ran again; the second block (on 760bf9c) named PE, and 6885bbd
+  turned the blocks off again. `just ios-check` should have run before the
+  rule, not after the defaults' commit. In the second block H is after the
+  first defaults' commit; every arm spells its switches out.
+- **The blocks compiled with their method are off by default**: their own
+  gain on K is about one percent (0.986 of the wall clock in step 4), at the
+  rule's bound, and the two blocks fell on either side of it.
+- **The random programs reach no primitive form and no `class_of`** (they
+  send none of the seven primitives and no `class`): the forms are reached by
+  their own suites only; the part 3 random suite adds blocks (133 to 182 a
+  configuration).
+- **No byte object is held relocating under a form**: the relocation tests'
+  sparse cycle makes Arrays, and `slotAt:` on an Array held RELOCATING is the
+  test.
+- **`class_of` has no broken variant**; its tests fail on the start only by
+  the form's counter.
+- **Not built, each by the brief's clause**: `k_special_send`'s frame (step 0
+  item 4: 0.9995 of the micro kernel's instructions, the bar 0.98), the
+  forms at an inlined site (the send around a primitive costs less than the
+  helper did), primitive 118 (its ceiling about 0.2 percent, and adding it to
+  P after P was measured would change the arm).
+- **Step 3's hot pc buys nothing measurable on the two test rows** beyond
+  `class_of` (10.9 instructions an iteration on the closure kernel, the rows
+  inside the arms' spread) for 2.3 and 1.6 percent more compiled code, kept
+  with the exec forms.
+- **One interpreted A/B row is past its control by the letter**:
+  `st-closures` at 1 worker 1.006 against the control's 1.005 at equal
+  instructions; the head's loop moved from 0 to 32 mod 64.
+- **Step 1's ceilings are against an estimated whole** (the worker's CPU at
+  3.1 GHz), and the `value` kernel's price is net of a closure made in the
+  same iteration.
+- **The model lets the added block die only before it is bound** (after its
+  worker is done); a bound block's death is the bound list's rule, modelled
+  for the method.
+- `scripts/lower-build.sh test` and `just model-check` ran by hand on
+  febf057, before the final code commit (neither `lower/` nor `models/`
+  changed after it; the tier ran both on the final code).
 
 Built 2026-12-15 by part 3's build agent, from 61b21e9. The prompt is
 `~/kajo-scratch/inlining/v3/prompt.md`; every raw file named below is under
@@ -3523,3 +3567,72 @@ jitBlocks=0`, 14.0 million primitive answers, 3.0 million `class_of`. The
 scratch build with the versions and the new constants put back,
 `Hprime2-tree`): 0 bytes differ from the start's in all three
 configurations.
+
+### By hand on the final code commit (6885bbd, 09:23:57)
+
+Each file's time beside the commit's (`gates/`; the first runs on febf057
+are kept in `gates/first-febf057/`):
+
+- the disassembly diff (09:25 to 09:27, `disasm/final2/list.txt`): 430
+  functions compared, 429 the same, `interpret` among them; the specialized
+  `Interpreter.init(image:)` differs as on febf057 (the worker 1408 bytes,
+  `Worker.part3` zeroed), and the same three `Array<NativeReqDep>`
+  specializations are the start's only;
+- `native-late` rc 0 (09:28), `native-memory` rc 0 (09:30);
+- `just seeded` ok in 258 s (09:34);
+- `just ios-check` 0 warnings (09:35); `just apps` rc 0 (09:38: macOS and
+  iOS 0 warnings, the Kajo app's default `engine=jit-hot`, the tests mode
+  under `jit=hot` 272 tests, 0 failed, 478 methods lowered);
+- the new and changed suites under ThreadSanitizer beside twelve loops
+  (09:38 to 09:47, `gates/tsan-new.txt`): 53 tests in 8 suites passed, 0
+  reports, 12 of 12 loops alive, no margin past half its bound;
+- the same suites in a release build (09:49, `gates/release-new.txt`): 41
+  tests in 5 suites;
+- the Linux VM pieces (09:49 to 10:14, `gates/linux.txt`): `vm-tests` and
+  `vm-tests-load` 756 tests each, 0 failed, 0 sanitizer reports, two rows
+  skipped (the new store-table test has its row) and one finding as before,
+  12 of 12 loops alive; the build's 39 KajoVM warnings are all "no unsafe
+  operations occur within 'unsafe' expression" in `Headless.swift`, which
+  this part does not touch;
+- `scripts/lower-build.sh test` 34 of 34 and `just model-check` 98 tests ran
+  at 08:36 and 08:37 on febf057 (`gates/lower-test.txt`, `model-check.txt`):
+  neither `lower/` nor `models/` changed after it, and the tier runs both;
+- the `kajo aot` comparison on 6885bbd (`runs/aot/aot-cmp-2.txt`, above).
+
+### The tier
+
+`just check` on 2022328 (code 6885bbd; the commits after it are this doc
+only), core tier, 25 gates: `failed=1` in 10 125 s (`check/gates.log`, last
+line `2026-12-15 13:03:03 2022328 check-tier done core failed=1 10125s`),
+every gate `leftover=0`. The one failure is `matrix-iphone`, 66 s, at the
+iOS shell's build as in part 2b's tier: "Unable to find a device matching the
+provided destination specifier", the CoreDevice plug-in failing to load
+(`check/matrix-iphone.txt`); Xcode's device components are not installed.
+The tier's first line and every Xcode gate's start line say
+`xcode=27.3/27C47`, and its last line names no change. Not run again.
+Against part 2b's tier (10 957 s): `tsan-load` 3564 s against 4094 (the
+inlining suite under `collectEveryAllocation` no longer chases its seeds),
+`arc-check` 59 against 146 and `seeded` 44 against 258 (warm builds: part 2b's
+were cold), `linux` 1618 against 1546; every other gate within 30 s. Test
+counts: the VM shard 741 in 35 suites, the compiler shard 252, the tools phase
+43, the random 14, the resume 2; `test-release` 741; Linux 756 a piece;
+`lower-test` 34 of 34; the fuzzers 2.01, 3.16, 0.74 and 1.90 million runs. No
+sanitizer report. Margins (`check/margins.md`): no THIN and no PAST row. The
+Mac matrix: 159 rows, the `scenarios` rows missed 12 frames in 3 rows (part
+2b's 10 in 3), the `hog` rows (no budget) 3579 as always, no fallback.
+`just arc-check` prints the loop at 32 mod 64 in its `-enable-testing` build
+and at 8 mod 64 in the product's form, and finds 162 of 162 names.
+
+### What the next part should know
+
+- What compiled code still asks of the VM on K with the defaults (P and E
+  on, step 3's tally line): about 16.4 million calls, of which VT_EXEC's
+  `push_closure` 7.0 million and `push_new_array` 1.2 million, the primitive
+  helper 5.6 million (`basicNew:` 1.1, `encode:at:` 1.0, `basicNew` 0.9,
+  `sameBytesAs:` 0.65, `classAt:` 0.5 among them), and VT_SPECIAL 1.9 million.
+  Allocation in compiled code is the largest single item left.
+- The pc after `push_closure` is a hot pc under the exec forms already, so a
+  closure made in compiled code goes on in straight code.
+- The blocks compiled with their method are built and off by default: the
+  second block read them within the bound of the forms alone. They remove
+  about a quarter to a half of the `value`s that end interpreted.
