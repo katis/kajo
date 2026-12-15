@@ -3190,3 +3190,73 @@ Primitive 118 (`classAt:`, 0.46 million calls on K, about 0.2 percent by
 step 1's arithmetic) could take the same words. It is not built: it is a
 primitive form, and adding it to `LOWER_PRIM_FORMS` after that switch was
 measured would change the rule's arm P.
+
+### Step 2: the forms, as built and measured
+
+Built in 160d96c (the lowering's `F::prim_form`; the worker's last field
+`Worker.part3`; interface version 7, facts version 5). Two readings of the
+tables changed in the code, both said here: `byteAt:`, `scalarAt:` and
+`scalarSizeAt:` make no long-object test, since a long byte object's count
+field (the sentinel) is never more than its length and an index within the
+field is in bounds either way (AGENTS.md, "A sentinel in the count field is
+free only when the field is never more than the truth"); only `byteSize`,
+which answers the count, tests it. The broken variant
+`LOWER_BROKEN_PRIM_NO_LONG` is therefore `byteSize`'s.
+
+Tests (`PrimFormsTests`, 9 tests; `step2/tests-3.txt`): 825 cases over the
+seven primitives (ASCII and multibyte text, a Symbol, a ByteArray, a long
+ByteArray past the sentinel, an Array, a ByteArray made read-only, nil,
+SmallIntegers, a Character; indexes 0 to 11, -1, the sentinel and one past
+it, the extreme SmallIntegers, nil and a Character): every compiled answer
+the interpreter's, each form answered (132: 37, 117: 4, 133: 5, 54: 6, 19:
+11, 124 and 136: 10 each) and the helper called for exactly the cases the
+tables leave (150, 183, 6, 49, 0, 177, 177), counted by a Swift predicate
+written from the tables. With the forms off every case calls the VM. The
+broken variants: no upper bound (`byteAt:`, `scalarAt:`, `scalarSizeAt:` past
+the end answer bytes beyond the object: 72 wrong answers; for `slotAt:` it
+reads a word that is no reference and traps, by hand with
+`KAJO_PRIM_FORMS_BROKEN=slotat`: "KajoVM/ObjectMemory.swift:241: Assertion
+failed", `step2/broken-slotat-byhand.txt`); no long-object test (`byteSize`
+answers 16 777 208 for a ByteArray of 16 777 224); `slotAt:` with the barrier
+word ignored, beside marking (below). `slotAt:` beside marking, the marking
+suite's keep-alive test with its program compiled: with the barrier word set
+the form leaves for the VM (`formSlotAt=0 helper117=1`) and the weak
+referent stays alive; the broken variant reads it itself (`formSlotAt=1`) and
+the final mark reports it missed (`missed=1`). `slotAt:` on an Array the
+relocator holds RELOCATING after its copy: its 200 slots read through the
+form (`formSlotAt=200`), each the interpreter's. Not held: a *byte* object
+relocated under a form (the relocation tests' sparse cycle makes Arrays;
+the read is the same state-word read). An interface 6 module is refused.
+
+Measured on a release `kajo` of 160d96c (`step2/bin/`), the forms off (P0)
+and on (P1), the switches otherwise at today's defaults, five launches an
+arm rotated (`step2/kt-1.txt`, `kt-1-read.txt`; images by this `kajo`,
+`step2/img/`):
+
+| row | wall P1/P0 | CPU P1/P0 | P0's spread (wall, CPU) |
+|---|---:|---:|---:|
+| the kernel's 268 tests | 0.9348 | 0.9513 | 0.016, 0.013 |
+| the development tests | 0.9705 | 0.9476 | 0.011, 0.021 |
+
+The calls into the VM by the tally (one launch an arm, `step2/tally-*.err`,
+`tally-read.txt`): on K 33.7 million before and 19.6 million after (the
+primitive helper 19.6 to 5.6, VT_EXEC 12.1, VT_SPECIAL 2.1 and 2.0); on T 48.5
+to 27.7 (the helper 29.3 to 8.2). The forms answered 13.9 million calls on K
+and 21.2 million on T; the seven primitives' helper calls fell from 13.1
+million to 0.17 million on K (what is left: calls before a primitive method
+was compiled, and the cases the tables leave, most of them multibyte text).
+
+The micro kernels (`step2/micro-1.txt`, five launches an arm; instructions
+and cycles an iteration over the base): `byteAt:` 455 and 68.0 without the
+forms, 142.5 and 16.8 with them; `slotAt:` 369 to 145; `scalarAt:` 448 to 152;
+`byteSize` 427 to 127; `bitAnd:` 374 to 105; `identityHash` 301 to 118. The
+counters' price (the same with a scratch lowering that bumps no word,
+`step2/noctr.diff`, never committed): `byteAt:` 5.9 instructions and 1.2
+cycles a call, `slotAt:` 3.0, the others within the launches' noise (0 or
+less).
+
+The second candidate (the forms at an inlined site) is not built: the
+condition was the send around the primitive costing more than the helper,
+and with the forms what is left of a call (the send, the activation and the
+form, 105 to 152 instructions) is less than what the forms removed (the
+helper's part, 183 to 313).
