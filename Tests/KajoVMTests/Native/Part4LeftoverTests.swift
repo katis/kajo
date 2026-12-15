@@ -73,4 +73,53 @@ struct Part4LeftoverTests {
         #expect(words.classOf == 3 && !rt.vm.isNativeBound(rt.method("cClass2:")), "\(line)")
         rt.stop()
     }
+
+    /// Item 3: a byte object held RELOCATING under the primitive forms, as
+    /// part 3 held an Array (`slotAtDuringRelocating`): a ByteArray promoted
+    /// into the sparse cycle's blocks, begun and copied by the relocation
+    /// steps and not yet switched, read by `byteAt:` and `byteSize` through
+    /// their forms. The forms read through the state word they load (the old
+    /// body until the switch) and answer what the bytes are.
+    @Test func byteAtAndByteSizeThroughTheFormsOnARelocatingByteArray() throws {
+        let rt = try hotRuntime(relocSrc + formsSrc + primFormsSrc, ticks: 1 << 30, calls: 65535, thread: false, start: false, inline: false,
+                                specialSends: false, primForms: true) { c in
+            c.nursery.bytes = 1 << 20
+            c.nursery.age = 1
+            c.marking.markerThread = false
+            c.relocation.testSwitches.manualRelocation = true
+        }
+        func run(_ sel: String, _ args: [Oop]) -> Oop {
+            let p = rt.spawn(sel, args)
+            while rt.vm.liveProcessCount > 0 { _ = rt.vm.runOneSlice(worker: 1) }
+            let r = rt.vm.result(of: p)
+            return r
+        }
+        let b = run("mkBytes:", [Oop(smallInteger: 8)])
+        #expect(rt.image.om.classIndex(of: b) == WellKnown.byteArray)
+        let expected: [Int64] = [3, 1, 4, 1, 5, 9, 2, 6]
+        for (i, v) in expected.enumerated() { rt.image.om.storeByte(b, i, UInt8(v)) }
+        for m in ["cByteAt:at:", "pByteAt:", "cByteSize:", "pByteSize"] { #expect(rt.vm.jitAskForTest(rt.method(m))) }
+        rt.compileAll()
+        rt.sparseCycle()
+        #expect(!rt.image.om.header(b).isYoung)
+        guard let step = rt.vm.stepBegin(b) else {
+            Issue.record("the CAS failed")
+            rt.stop()
+            return
+        }
+        rt.vm.stepCopy(step)
+        let relocating = rt.image.om.stateWord(b.raw) & EntryState.relocatingBit != 0
+        var answers: [Int64] = []
+        for i in 1...expected.count { answers.append(run("cByteAt:at:", [b, Oop(smallInteger: Int64(i))]).smallIntegerValue) }
+        let size = run("cByteSize:", [b]).smallIntegerValue
+        rt.vm.stepSwitch(step)
+        let w = rt.vm.nativePart3Words
+        let line = "part4 reloc bytes relocating=\(relocating) answers=\(answers) size=\(size) formByteAt=\(w.byteAt) formByteSize=\(w.byteSize) "
+            + "helper132=\(rt.vm.nativeSlowPrimCalls(132)) helper133=\(rt.vm.nativeSlowPrimCalls(133))"
+        print(line)
+        #expect(relocating, "\(line)")
+        #expect(answers == expected && size == 8, "\(line)")
+        #expect(w.byteAt == UInt64(expected.count) && w.byteSize == 1, "\(line)")
+        rt.stop()
+    }
 }
