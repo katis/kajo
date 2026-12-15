@@ -3308,3 +3308,50 @@ million stay: allocation is the next part's), all calls into the VM 19.7 to
 compiled code grows 2.3 percent on K and 1.6 percent on T (the hot
 functions after the VM's instructions), which is kept: the rule's
 candidates carry it.
+
+### Step 4: a method's blocks compiled with it, as built and measured
+
+The model first (5e15ea8, `docs/models/native-tier.md`, "Part 3 of inlined
+sends, step 4"): part 3a's N, the second group of a batch, is a member no
+worker asked for; the configuration switch `blockAdded` lets it be added at
+the method's facts' read and die before its publication, and the rule
+`addedHasSlot` gives it a request's slot. `blockAddedAndForward`: 29 934
+states, no violation (11 065 under sequential consistency); the rule off
+finds claim 4. So an added block takes exactly a request's slot and needs
+no other rule.
+
+Built in 883311d: with `NativeJitConfig.blocksWithMethod`
+(`KAJO_JIT_BLOCKS`) `compileBatch` adds, inside the facts' participation,
+every block method of a method's literal frame, and theirs, that is not
+bound and not already in the batch, each with a slot taken with
+`takeRequestSlot` and published as a request is (`publishCompiled` reads the
+slot again inside its participation). The broken variant
+`jitBlocksAddedRaw` (a row in `SwitchTableTests`) keeps the raw oop. The
+counter `jitBlocksAdded` is on the run line. A slot taken here can grow the
+weak list's array under `requestLock` on the compile thread (`take`
+appends past the reserved room); workers never do.
+
+Tests (`BlocksWithMethodTests`, 4 tests, `step4/tests-2.txt`): a method
+asked for binds its two blocks (one inside the other) with it, and the
+loop's 100 `value:`s on the outer block run compiled (0 VT_SPECIAL calls of
+`value:` against 100 with the switch off); the method forwarded while its
+batch is lowered and a collection after it: both blocks are dropped as dead
+(`dead=2`, the method's own request dropped by the comparison, nothing
+published, the verifier silent); with `jitBlocksAddedRaw` the publication
+reads the freed entries and the verifier reports two. (A replaced method's
+copy shares its blocks, so the forward is what makes them die.) The random
+programs under the hot JIT with the three switches on
+(`randomProgramsAgreeWithTheirModelUnderTheHotJitPart3`, 8 configurations
+of 10 seeds, tallies of their own; `step4/random-1.txt`): every answer the
+model's, 140 to 182 blocks added a configuration; the programs send none of
+the primitives with a form and no `class`, so the forms' words stay 0 there.
+
+Measured on a release `kajo` of 883311d (`step4/bin/`), the primitive and
+exec forms on in both arms, the blocks off (PE) and on (PEB), five launches
+an arm (`step4/ab-1.txt`, `ab-1-read.txt`): K wall 0.9857, CPU 0.9879, code
+bytes 1.0259; T 0.9958, 0.9990, 1.0155. The `value`s that ended interpreted
+(the tally's `value*` entries' nil outcome, one launch an arm,
+`step4/tally-read.txt`): on K 657 416 to 485 919, on T 749 659 to 343 555,
+with 79 and 95 blocks added. Not all go: a block whose method was never
+asked for, or is asked for after the block ran its first `value`s, still
+runs interpreted until it is asked for itself.
