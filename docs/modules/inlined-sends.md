@@ -4504,3 +4504,17 @@ The C rows' CPU reads as their wall clock to the third digit (`read.txt`).
   field, `Worker.part4`); 2 unpaired (`nativeAllocSplitExec`,
   `nativeAllocSplitPrim`, the split itself). The plain wrappers the
   interface holds by default are all the same.
+- **The A/B** (`ab-control/` the start against itself, a local clone at
+  45d468b; `ab-head/` the start against f9dbb16's tree, the defaults on;
+  `ab-control/run.sh`, 15:16 to 15:32): interpreted at 1 worker the head
+  reads 0.996 to 1.005 (the control 0.991 to 1.005), at 8 workers 0.965 to
+  1.052 (the control 0.957 to 1.089), instructions 0.999 to 1.005; the loop
+  at 32 mod 64 on both sides of both runs. Under `--jit hot` with the
+  switches at their defaults (`ab-*/jit.out`), at 1 worker the head reads
+  0.716 on `alloc` (instructions 0.740: closures and `basicNew` in compiled
+  code) and 0.971 to 1.016 on the rest, the control 0.983 to 1.006; two
+  rows are past the control by the letter, `arith` 1.016 (cycles 1.000,
+  instructions 1.001) and `storeheavy` 1.014 (1.006, 1.000), at equal
+  instructions; at 8 workers 0.834 to 1.153 against the control's 0.891 to
+  1.148 (`arith` 1.153, instructions 1.133 against the control's own 1.063
+  on the same row: the 8-worker spread the prompt names).
