@@ -3999,7 +3999,7 @@ Built 2026-12-15 by part 4's build agent, from 45d468b. The prompt is
    method with `class_of` and `push_new_array`: 877 stores, every one with
    its row, 12 heap stores, each a `stlr`. The broken variant the brief
    names (the state word stored first) needs the allocation's code: it is
-   step 4's (below).
+   step 3's (below).
 2. **`class_of` across a class index taken again** (da7cc60):
    `Part4LeftoverTests.classOfFollowsAnIndexTakenAgainByAnotherClass`. In a
    stop the probe class's index is made a hole and given another class's
@@ -4035,7 +4035,7 @@ counted wrappers before the VM runs the instruction or the primitive:
 another nursery, closures with no home and every value an immediate, old
 or young in the worker's nursery; `push_new_array` by size; primitives 3
 and 4 by the class's kind, primitive 3's body bytes and the class
-(ea8bb2c... see the commit list; `AllocSplitTests` checks the split on a
+(06f625b; `AllocSplitTests` checks the split on a
 loop of known allocations). One launch of each row with the start's code
 and this split (`step1/bin`, `step1/tally-K.err`, `tally-T.err`):
 
@@ -4094,3 +4094,69 @@ the variable kind pass half a percent in K's wall clock and not in its CPU;
 the wall clock is taken, as the rule's gain clause takes either. No value
 young in another nursery reached a closure in either row (one worker); the
 form's test of the values stays, for the random programs' eight workers.
+
+### Step 2: the allocation's words, before the code
+
+Who reads and writes each word the form touches, found by a grep of
+`Sources/KajoVM` (`NurseryAlloc`, `.alloc(`, `pointee.young`, `.stash`,
+`stash2`, `.top`, `fastLimit`, `youngMark`, `BackRef.words(` walkers,
+`blockingBegin`, `leaveVM`) and read site by site (a reader agent of this
+session read the sites; the rows are its and were checked against the code
+at the lines named). Paths are under `Sources/KajoVM/`. O is the owner, the
+worker allocating, on its own thread; S the stopper in a stop (every other
+worker parked at a poll or inside its own slow path's stop); P a
+participant in a scavenge's parallel phase (inside the stop); X a proxy
+under the safepoint mutex; C the young collector thread; M the marker
+thread; I a host inspection (a stop).
+
+| site | words | thread | what keeps it from O between two polls |
+|---|---|---|---|
+| `YoungAllocation.swift` 30-47 (`placeYoungIfRoom`, `placeYoung`) | R `top`, `end`, `fastLimit`, `stash.next`, `stash.count`, `stash.base[next]`, `youngMark`; W `top`, `stash.next`, the body, the entry | O | its own |
+| `YoungAllocation.swift` 60-175 (`allocateYoungSlow`), `Generations.swift` 321-352 (`refillStash`) | R/W the stash (base, count by append), `top`, `fastLimit`, `end` | O | its own, in its slow path |
+| `Barrier.swift` 66, `Mutator.swift` 22, `Finalization.swift` 35, `NativeInterface.swift` (the tally) | R `young` | O | its own |
+| `Owner.swift` 20, 76 | W `top` | O | after its own local collection |
+| `Collect.swift` 34-83 (`openYoungCollection`) | R `stash.next`, `top`; W `swap(stash, stash2)`, `top`, `end` | O, mutex held | from its own slow path (`collectOwnNursery`); the swap waits for the previous collection's `done[k]` |
+| `Collect.swift` 110-112 | R `top` | O | its own nursery |
+| `Collect.swift` 210, 765-812 (local collection's sweep) | R/W O's stash | O | a local collection runs on the owner's thread only |
+| `Rounds.swift` 106-109 (H1 work) | R `top`, `edenStart` into `newHalfHi`, `newHalfLo` | O at its poll, or X on C | X only while O is outside the VM or in a blocking region (`Rounds.swift` 280-290) |
+| `Scavenge.swift` 54-58, 194-197, 752-781, 922-928 | R/W `top`, `stash.next`, the stash | S | world stopped |
+| `Scavenge.swift` 644-697 (`sweepNursery`) | R/W the stash, each handed-out entry | P | inside the stop |
+| `Collector.swift` 262-265 | W `stash.next`, `stash.count` = 0 | S | world stopped |
+| `Verifier.swift` 325-341, `NurseryVerifier.swift` 253-284, `YoungVerifier.swift` 41-44, `Owner.swift` 379 | R the stash, `top`, eden bodies | S | in a stop |
+| `RootScans.swift` 94-98 | R `top` into the marker's ranges | S | the initial mark's stop |
+| `NurseryHost.swift` 47-50, 98-100 | R `stash.next`, `top` | I | a stop |
+| `NurseryState.swift` 459-510, `YoungAllocation.swift` 346, 365 | W every word, `young` | setup and teardown | the VM not running |
+| `Collect.swift` 765-781, offloaded | R/W the handed-out entries of `stash2` | C, while O runs | not O's stash: swapped at the flip, under the mutex |
+| `Collect.swift` 684-709 (`scanNewHalf`) | R O's current half's bodies below `newHalfHi` | C, while O runs | below a copy of `top` made at O's own poll (or by proxy while O was outside or blocking) |
+| `RootScans.swift` 118-148 (`walkYoungRoots`) | R eden bodies below the recorded tops | M or C, while O runs | below a copy of `top` made in the initial mark's stop |
+
+What it shows:
+
+- **No thread but O reads or writes `top`, `end`, `fastLimit`, the stash
+  or `young` while O runs between two polls.** Every other access is in a
+  stop, by proxy only while O is outside the VM or in a blocking region,
+  or before and after the VM runs. `youngMark` is a `let`.
+- **The three walks that run beside O read below a copy of `top`** taken
+  at O's poll, in a stop, or by proxy while O was outside: never a body
+  between the live `top` and such a copy. A form that bumps `top` and
+  writes the body, the header and the state word with no poll between the
+  first store and the last is never seen half-built by them, for the same
+  reason the VM's `placeYoung` is not (the facts' S4).
+- **The entry sweeps** read a handed-out entry's header in a stop (S, P)
+  or in `stash2` after a flip (C); a flip and a stop both happen at O's
+  poll or slow path, so `next` bumped and the header not yet written is
+  never seen (the facts' S5).
+- **Compiled code never runs "in a blocking region"**: the native
+  interface's wrappers call no `blockingBegin`, `leaveVM` or `enterVM`;
+  every `blockingBegin` is paired with its `blockingEnd` inside one Swift
+  primitive. So between two of its stores native code is inside the VM and
+  not blocking, and no proxy acts for it.
+- Found and not this part's: `YoungHost.swift` 265 `flipYoung(worker:)`, a
+  test seam, has no precondition that the worker has no thread, where
+  `collectYoung(worker:)` at 252 has one.
+
+So the form may be built. The model's assumption it leans on: the young
+collection model's `alloc` is one atomic step of the owner between two
+polls (`models/Sources/YoungCollectionModel/YoungCollection.swift`
+553-577); the code keeps it by having no poll, no call and no load that
+can fault between the form's first store and its last, as `placeYoung`.
