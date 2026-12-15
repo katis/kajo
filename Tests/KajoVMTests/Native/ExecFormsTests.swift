@@ -60,10 +60,11 @@ end
 
 /// A runtime over the exec forms' source with the exec forms on (or off),
 /// the compile thread driven by the test, the special sends and inlining
-/// off.
+/// off, and part 4's allocation forms off (its default is on since part 4's
+/// rule; these tests count the closures VT_EXEC makes).
 func execFormsRuntime(forms: Bool = true) throws -> Runtime {
     try hotRuntime(retireSrc + formsSrc + execFormsSrc, ticks: 1 << 30, calls: 65535, thread: false, inline: false,
-                   specialSends: false, execForms: forms)
+                   specialSends: false, execForms: forms, allocForms: false)
 }
 
 @Suite(.serialized)

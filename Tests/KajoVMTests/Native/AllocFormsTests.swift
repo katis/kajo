@@ -523,10 +523,10 @@ struct AllocBrokenTests {
         #expect(BackRef.make(entryIndex: 0, words: 1) == 1 << BackRef.wordsShift)
     }
 
-    /// The defaults the rule decides (off until it names them), and the
-    /// flags' values the lowering's.
+    /// The defaults the rule named (ANB: both on, and part 3's blocks), and
+    /// the flags' values the lowering's.
     @Test func theDefaultsAndTheFlags() {
-        #expect(NativeJitConfig.allocFormsByDefault == false && NativeJitConfig.allocPrimsByDefault == false)
+        #expect(NativeJitConfig.allocFormsByDefault == true && NativeJitConfig.allocPrimsByDefault == true)
         #expect([nativeLowerAllocForms, nativeLowerAllocPrims, nativeLowerBrokenAllocNoNext, nativeLowerBrokenAllocNoBackref,
                  nativeLowerBrokenAllocNoEnd, nativeLowerBrokenAllocNoFastLimit, nativeLowerBrokenAllocNoYoungMark,
                  nativeLowerBrokenAllocStateFirst, nativeLowerBrokenAllocNoValueTest] == (38...46).map { UInt64(1) << $0 })

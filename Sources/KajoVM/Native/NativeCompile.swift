@@ -153,19 +153,22 @@ package struct NativeHashKey: Hashable, Sendable {
     /// each with a slot of the requests' weak list as a request has
     /// (`KAJO_JIT_BLOCKS`). Off: the rule's block run again on 760bf9c (the
     /// code changed after its first block, rule/read2.txt) named PE, the
-    /// fewer switches within the bound of PEB on K and T.
+    /// fewer switches within the bound of PEB on K and T. On since part 4's
+    /// rule (~/kajo-scratch/inlining/v4/rule.txt; its reading of
+    /// 2026-12-15 on ea52a3f, rule/read.txt) named ANB.
     package let blocksWithMethod: Bool
-    package static let blocksWithMethodByDefault = false
+    package static let blocksWithMethodByDefault = true
     /// Inlined sends, part 4 (docs/modules/inlined-sends.md): a closure
     /// whose block needs no home made in compiled code (`LOWER_ALLOC_FORMS`;
     /// `KAJO_JIT_ALLOC_FORMS`, step 3), and primitives 4 and 3 of a fixed or
     /// variable class in their activation (`LOWER_ALLOC_PRIMS`;
-    /// `KAJO_JIT_ALLOC_PRIMS`, step 4). Off until the part's rule
-    /// (~/kajo-scratch/inlining/v4/rule.txt) names them.
+    /// `KAJO_JIT_ALLOC_PRIMS`, step 4). On since the part's rule
+    /// (~/kajo-scratch/inlining/v4/rule.txt; its reading of 2026-12-15 on
+    /// ea52a3f, rule/read.txt) named ANB: both, and part 3's blocks.
     package let allocForms: Bool
-    package static let allocFormsByDefault = false
+    package static let allocFormsByDefault = true
     package let allocPrims: Bool
-    package static let allocPrimsByDefault = false
+    package static let allocPrimsByDefault = true
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,

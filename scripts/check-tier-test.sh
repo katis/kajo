@@ -669,19 +669,24 @@ rm -rf $mt
 # them off made 2 matching lines and passed before.
 jt=$(mktemp -d ${TMPDIR:-/tmp}/kajo-jitdefault-XXXXXX)
 ks='kajo test: engine=jit-hot verify=stops verifies=0'
-ev_on='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80"}'
-ev_off='{"v":1,"kind":"native","jitSpecialForms":"0","jitFormSize":"0","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80"}'
-ev_quiet='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"0","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80"}'
+ev_on='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
+ev_off='{"v":1,"kind":"native","jitSpecialForms":"0","jitFormSize":"0","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
+ev_quiet='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"0","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
 # Inlined sends, part 3's rule (~/kajo-scratch/inlining/v3/rule/read2.txt):
 # the primitive forms and the exec forms are on by default; a summary with
 # one of them off or idle fails.
-ev_noprim='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"0","jitPrimAnswers":"0","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80"}'
-ev_noexec='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"0","jitExecClassOf":"0","jitBlocks":"1","jitBlocksAdded":"80"}'
+ev_noprim='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"0","jitPrimAnswers":"0","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
+ev_noexec='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"0","jitExecClassOf":"0","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
 # Part 2b: the special sends and inlining on by default; a summary with
 # either off, or with nothing made or inlined, fails.
 ev_nosends='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"0","jitSpecialSendsMade":"0","jitInline":"1","jitInlined":"27588703"}'
 ev_noinline='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"0","jitInlined":"0"}'
 ev_nomade='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"0","jitInline":"1","jitInlined":"0"}'
+# Inlined sends, part 4's rule (~/kajo-scratch/inlining/v4/rule/read.txt):
+# the allocation forms and the blocks with their method are on by default;
+# a summary with the forms off, no closure made or no block added fails.
+ev_noalloc='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"0","jitAllocClosures":"0","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
+ev_noblocks='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"0","jitBlocksAdded":"0","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
 sd='serve-default ok kajo: engine=jit-hot session=jit-hot'
 for c in "0 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\nnative: $ev_on\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_off\n$ks\nnative: $ev_off\n$sd" \
@@ -692,7 +697,9 @@ for c in "0 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\nnative: $ev_on\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noinline\n$ks\nnative: $ev_noinline\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_nomade\n$ks\nnative: $ev_nomade\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noprim\n$ks\nnative: $ev_noprim\n$sd" \
-         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noexec\n$ks\nnative: $ev_noexec\n$sd"; do
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noexec\n$ks\nnative: $ev_noexec\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noalloc\n$ks\nnative: $ev_noalloc\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noblocks\n$ks\nnative: $ev_noblocks\n$sd"; do
   print -- "${c#* }" > $jt/out.txt
   ( source $root/scripts/gates-lib.sh > /dev/null 2>&1; gl_check_jitdefault $jt/out.txt ); rc=$?
   n=$((n + 1)); [[ $rc == 0 && ${c%% *} == 0 || $rc != 0 && ${c%% *} == 1 ]] \
