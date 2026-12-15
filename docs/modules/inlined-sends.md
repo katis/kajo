@@ -2698,3 +2698,56 @@ in 3 rows, the `hog` rows (no budget) 3579 as always, no fallback.
 - The special sends and inlining are on by default under `--jit`; tests
   that count VM calls of special sends name the switches they need
   (`formsRuntime`, `sendsRuntime`).
+
+## The main session's check of part 2b
+
+2026-12-15, under `~/kajo-scratch/inlining/v2/part2b/verify/rule.txt`
+(written before the agent started). The record is
+`docs/decisions/118-inlined-sends-part-2b.md`; what is not met is said
+there first.
+
+**What the check found.**
+
+- The lowering's diff read whole. `k_special_send`'s tests are the inline
+  code's and the VM's fast path's, kind by kind, and the words it hands
+  the send are the words a send in a cold function hands `k_send`.
+- Step 1's count read in the agent's traces by instruction kind: seven
+  more register moves up to the send; after the return a pair and a
+  register saved and restored, the frame pointer set, five more moves
+  and a branch. 18 and 17 more, 17.67 an iteration.
+- The rule's block read again by a reader written from the rule's text
+  (`verify/rd2b.py`, `read-mine.txt`): the agent's ratios to four digits,
+  both candidates pass, the same default, the same near clause.
+- A plain release build of the head and launches of its own
+  (`verify/z.py`, `z.txt`). On `st-sends` at ten times its length the
+  special sends read 1.0001 and 1.0002 of the forms alone in the worker's
+  instructions. On the kernel's 268 tests the head with nothing set says
+  `jitSpecialSends=1 jitInline=1` and reads 0.892 of the wall clock and
+  0.949 of the CPU of the forms alone, and 0.900 and 0.951 of the start
+  (two launches an arm).
+- The new and changed suites in a debug build, 43 tests in 5 suites
+  (`verify/z5-suites.txt`); the lowering's unit tests 33 of 33; the gate
+  scripts' test 277 checks.
+- The disassembly diff of the hot path's objects, 8b4d3ba against
+  4ee44f0 (`verify/z6/out/list.txt`): 433 compared, 433 the same,
+  `interpret` with 1543 lines among them.
+- The tier's files: every gate `leftover=0`, no THIN and no PAST margin,
+  the test counts as the agent gave them, the Mac matrix's counts counted
+  again.
+
+**Corrections to "Part 2b as built".**
+
+- The margin it calls growing is not shown to grow. The suite read 200
+  seeds twice in part 1b's runs by hand, before the default changed; six
+  kept runs of its present form read 94 to 258 of 300. It is thin by its
+  rate, and it fails at 300.
+- Xcode did not only change its folder at 02:38: it updated itself from
+  27.2 (27B52) to 27.3 (27C47), read from the kept tool records, and the
+  tier's `apps` and `new-check` ran on the new one.
+- The rule's block ran on the commit before the final code commit; the
+  rule asks for the final one. The two differ in the two defaults, which
+  every arm spells out.
+
+**Not verified.** The agent's runs by hand under the sanitizer, in a
+release build, on Linux and under seeds; its `kajo aot` comparison; the
+iPhone matrix, which did not run.
