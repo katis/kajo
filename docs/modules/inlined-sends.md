@@ -2304,7 +2304,39 @@ The owner may reverse each.
 
 ### What is not met, said first
 
-Written as the part goes; this list is completed at the hand-back.
+- **The core tier read `failed=1`** (`check/gates.log`, on f38f265, code
+  4ee44f0): `matrix-iphone` failed in 66 s before any row, at the iOS
+  shell's build: xcodebuild found no device for the destination, with
+  "CoreSimulator is out of date. Current version (1174.21.0) is older
+  than build version (1215.3.0)" and the CoreDevice plug-in failing to
+  load (`check/matrix-iphone/build.txt`). `/Applications/Xcode.app`'s
+  folder changed at 02:38 this night; `just apps` and `new-check` built
+  with xcodebuild in the same tier at 05:12 and 05:46 and passed. A
+  `devicectl list devices` by hand did not answer in 120 s and was
+  stopped. Nothing of this part touches the iOS build; the machine's
+  Xcode needs the owner. The iPhone matrix was not measured; the tier was
+  not run again.
+- **Three single A/B rows of my own A/B (`ab-head/`) past the control's
+  spread by the letter**: interpreted `alloc` at 1 worker 1.011 (control
+  up to 1.005; instructions 1.000, identical code), `st-sends` at 8
+  workers 1.087 (control 1.083), and under `--jit hot` at 8 workers
+  `arith` 1.094 and `sends` 1.070 (control up to 1.066). The tier's own
+  A/B (`check/ab.txt`) reads 0.994 to 1.003 at 1 worker and 0.980 to
+  1.016 at 8, inside the control; the `--jit hot` rows were not run by
+  the tier.
+- **`k_special_send` has a frame** on every call (`stp x29, x30`, `stp
+  x19, x20`): about eight instructions for each special send made
+  natively (19.6 million a run of K). Not a bar item; no second
+  candidate was built because the first met the bar.
+- **A growing margin**: `random.inlineEdge.collectEveryAllocation.inline-replacing`
+  took 200 seeds of its 300 under the loaded sanitizer in the tier (94 in
+  part 2's tier, 161 by hand), now that the inlining suites run with the
+  special sends on by default. Not THIN (0.67).
+- **Step 0 item 4**: the no-reply of `session.open` is not forced by a
+  held main thread; its cause is not established.
+- **Step 1's reading** is of the lowering's object front (position
+  independent) fed the compile thread's facts, not of the code the memory
+  front wrote; the hot paths have no address that differs.
 
 Built 2026-12-15 by part 2b's build agent, from 8b4d3ba. The prompt is
 `~/kajo-scratch/inlining/v2/part2b/prompt.md`; every raw file named below
@@ -2633,3 +2665,36 @@ of 2, inlined 2 of 2" (`gates/jitdefault/out.txt`).
   0.998 (fastest 121 against 121) are past the control's spread. No row
   at 1 worker is past in the `--jit hot` rows; three single rows are past
   by the letter, said first.
+
+### The tier
+
+`just check` on f38f265 (code 4ee44f0; the commits after it are this doc
+only), core tier, 25 gates: `failed=1` in 10 957 s (`check/gates.log`,
+last line `2026-12-15 06:14:50 f38f265 check-tier done core failed=1
+10957s`), every gate `leftover=0`, the one failure `matrix-iphone` above.
+Part 2's tier took 11 146 s. Against it: `tsan-load` 4094 s against 3618
+(its random shard 3356 s against 2675: the inlining suite with a
+replacing thread took 200 seeds where it took 94); `test-release` 242
+against 112 (a cold build, 144.6 s against 0.5; the tests' own time 80 s
+against 96); `seeded` 258 against 45 (a cold build); `swift-test-load`
+737 against 699; `linux` 1546 against 1773; `matrix-iphone` 66 against
+940 (it failed); every other gate within 40 s. Test counts: the VM shard
+720 in 32 suites (712), the compiler shard 252, the tools phase 43, the
+random 13, the resume 2; `test-release` 720 and 295; Linux 734 a piece;
+`lower-test` 33 of 33; the fuzzers 2.05, 3.09, 0.75 and 1.93 million
+runs. No sanitizer report. Margins (`check/margins.md`): no THIN and no
+PAST row. The Mac matrix: 159 rows, the `scenarios` rows missed 10 frames
+in 3 rows, the `hog` rows (no budget) 3579 as always, no fallback.
+
+### What the next part should know
+
+- The primitive helper's calls and the closures made in the VM
+  (`pushClosure`, `pushNewArray` through VT_EXEC) are as part 2 left them
+  (19.4 and 12.1 million on K); this part did not touch them.
+- A shared function in Cranelift pays a frame when its body needs a
+  callee-saved register; `k_special_send`'s does. Moving the kind test
+  before anything that needs one, or a function per kind, would remove it
+  from the `k_special` way at least.
+- The special sends and inlining are on by default under `--jit`; tests
+  that count VM calls of special sends name the switches they need
+  (`formsRuntime`, `sendsRuntime`).
