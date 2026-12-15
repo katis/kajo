@@ -3425,3 +3425,46 @@ shards). That commit's release `kajo`, launched once on K with no switch set
 `runs/flipped/k.err`): 268 of 268 passed, `jitPrimForms=1 jitExecForms=1
 jitBlocks=1`, 13.6 million primitive answers, 2.9 million `class_of`, 81
 blocks added.
+
+### Measured and checked on the final code commit (febf057)
+
+- **`interpret` and the hot path** (`disasm/final/list.txt`, the start's
+  tree against febf057's, `-enable-testing` release builds): 430 functions
+  compared, 429 the same, `interpret` among them (1543 lines). The one that
+  differs is the specialized `Interpreter.init(image:)`: the worker is 1408
+  bytes where it was 1280 (one more 128-byte line) and four 16-byte stores
+  of zeros more (`disasm/init-S-tree.s`, `init-kajo.s`), `Worker.part3`, the
+  worker's new last field. Three functions are the start's only: three
+  specializations of `Array<NativeReqDep>`'s growth, which the compiler
+  emitted into `Interpreter.o` at the start and elsewhere now (part 1b's
+  dependencies' array; no code of this part touches it).
+- **`kajo aot`'s objects** (`runs/aot/aot-cmp.txt`, the kernel image built by
+  S, the three configurations of `native-check`): febf057's against the
+  start's differ in 3.7, 12.6 and 12.3 million bytes. The interface
+  version, the layout hash and the facts' version moved, and with the
+  version every method's hash, which orders the groups, so every function
+  lies elsewhere. A scratch build of febf057 with only the two versions and
+  the fourteen new constants put back (`runs/aot/hprime.diff`, never
+  committed; the lowering reads the new constants as 0) writes the start's
+  objects byte for byte in all three configurations (0 bytes differing): no
+  code under the flags `kajo aot` sets changed. `scripts/native-sends.txt`
+  and `native-cc`'s ceiling are unchanged.
+- **Versions**: the interface 6 to 7 (step 2) to 8 (step 3), the facts 4 to 5
+  to 6; an interface 6 and an interface 7 module are each refused by a test.
+- **The model**: `just model-check` 98 tests in five runs, rc 0
+  (`gates/model-check.txt`, 08:37, after febf057's 08:19); 96 before, the
+  two of `TheAddedBlockClaimsHold`.
+- **The lowering's unit tests**: 34 of 34 (`gates/lower-test.txt`, 08:36; 33
+  before: `the_exec_forms_make_a_hot_pc_and_answer_class_of`).
+- **The A/B with the switches at their defaults** (`ab-control/` the start
+  against itself from a local clone at 61b21e9, `ab-head/` the start against
+  febf057's tree; `ab-control/run.log`, 08:21 to 08:36). The head's loop
+  moved from 0 to 32 mod 64 (`interpret` at 0x10003f2e0 against
+  0x10003f240: 160 bytes of code before it); the control's two sides are both
+  at 0. Interpreted at 1 worker: the control 0.990 to 1.005, the head 0.997
+  to 1.006 (`st-closures` 1.006, past by 0.001 at instructions 1.000, the
+  kernel known to move with where the code lies); at 8 workers the control
+  0.980 to 1.055, the head 0.995 to 1.031. Under `--jit hot` at 1 worker the
+  control 0.978 to 1.017, the head 0.979 to 1.005; at 8 workers the control
+  0.962 to 1.120, the head 0.961 to 1.077. No row past its control but the
+  one said.
