@@ -4518,3 +4518,40 @@ The C rows' CPU reads as their wall clock to the third digit (`read.txt`).
   instructions; at 8 workers 0.834 to 1.153 against the control's 0.891 to
   1.148 (`arith` 1.153, instructions 1.133 against the control's own 1.063
   on the same row: the 8-worker spread the prompt names).
+
+### The tier's first run, stopped, and the fault it found
+
+The core tier started at 16:10 on 8780f9f (`check-1-stopped/gates.log`):
+`check-tier-test`, `clean-build`, `swift-test-load` (833 s),
+`tsan-load` (3661 s), `ios-check`, `arc-check`, `seeded`, `golden`,
+`native-golden`, `native-kernel-test` and `native-cc` passed; `native-jit`
+hung in its kernel tests under `--jit all` (one `kajo test` at 99.8 percent
+of a core for 28 minutes). Reproduced by hand with H's binary and the
+switches spelled out (`runs/hang/`): all three on and the allocation forms
+alone hang, the primitives alone and the blocks alone pass, and with
+`--verify-level all` the tests before the hang fail with "a block of 1
+arguments called with 2", "Integer does not understand #methodClass" and
+"undeclared variable 'each'". The cause: the first closure form folded the
+block method (the literal's oop in the facts) into the code, but the method
+hash (`nativeMethodHash`) covers only `push_lit` and `send` literals, so a
+method recompiled from the same source into a reused entry matched the old
+code's hash and ran it, and its closures named the old, freed block method.
+The tier was stopped at 18:05 (its processes killed by pid; the gate never
+ended) and not counted.
+
+The fix (99306a3): the form reads the block method from the frame's
+method's literal frame at every closure, as `pushClosure` does
+(`METHOD_LITERALS`, two loads through state words), and tests its
+`needsHome` at run time (`METHOD_FLAGS`, `MFLAG_NEEDS_HOME`; the `bhome`
+line stays as the static refusal). Its test
+(`AllocLiteralTests.theBlockLiteralIsReadAtEveryClosureAndItsHomeTested`):
+`clv:`'s block literal swapped in a stop for another block method and then
+for one with a non-local return; on b2ed9de's form it answers the old
+block's 41 where interpreted code answers 42 (`second=83`), and on the fix
+42 and, for the block with a home, VT_EXEC. By hand after the fix: the
+kernel's tests under `--jit all` with `--verify-level all` 272 of 272
+(`runs/hang/fixed-all.out`), `native-jit`'s two scripts rc 0
+(`gates/native-jit-fix.txt`), `just ios-check` 0 warnings and `just apps` 0
+warnings (`gates/ios-check-2.txt`, 18:14; `apps-2.txt`, 18:16). The code
+changed after the rule's block, so the block is run again on 99306a3 with
+the rule, the launcher and the reader unchanged (below).
