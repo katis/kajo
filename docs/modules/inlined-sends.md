@@ -4618,3 +4618,37 @@ and `apps-2.txt`). The tries (`ref2.txt`), the block (`run2.txt`, 18:19 to
   the start; C1x to C3x scavenges, stalls, fallbacks and full collections 0.
   Compiled code and the compile thread's CPU over the twins' on K: 1.031
   and 1.029 (A), 1.026 and 1.021 (AN), 1.050 and 1.036 (ANB).
+
+### By hand on the final code commit (bccf07e)
+
+`gates/final/byhand.log` and its files (each names bccf07e; started 19:19):
+
+- **The disassembly diff** (`disasm/final-2/list.txt`, 19:21): 430
+  functions compared, 426 the same, `interpret` (1543 lines) among them; 4
+  differ, the same four as on f9dbb16 (the three counted wrappers, step
+  1's split, by hand only; `Interpreter.init(image:)`, the worker's new
+  last field); 2 unpaired (the split's two functions).
+- **`kajo aot`'s objects** (`runs/aot/aot-cmp-2.txt`, 19:23): against the
+  start's, 3.7, 12.7 and 12.2 million bytes differ in the three
+  configurations; the scratch build with the interface version 8 and
+  without this part's 24 constants (`runs/aot/hprime2.diff`) gives 0 bytes
+  different in each. `scripts/native-sends.txt` and `native-cc`'s ceiling
+  are not touched by this part.
+- **The A/B of the head** (`ab-head-2/`, 19:29 and 19:31; the control of
+  15:16 kept, the start being the same): interpreted at 1 worker 0.966 to
+  1.008 at instructions 1.000 against the control's 0.991 to 1.005, so
+  three rows past it by the letter: `alloc` 0.966 (faster; cycles 0.985),
+  `arith` 1.008 and `st-closures` 1.008 (cycles 1.001 and 1.007); at 8
+  workers 0.934 to 1.069 against 0.957 to 1.089. The loop at 32 mod 64 on
+  both sides. Under `--jit hot` with the defaults: at 1 worker `alloc` 0.709
+  (instructions 0.740), the rest 0.985 to 1.025 against the control's
+  0.983 to 1.006: `ivars` 1.025 (instructions 1.009, cycles 1.013) and
+  `storeheavy` 1.017 (instructions 1.000, cycles 0.997) past it; at 8
+  workers 0.848 to 1.057 against 0.891 to 1.148. `ivars`' extra
+  instructions are not read (not met).
+- `lower-test` rc 0, `just model-check` rc 0, `just seeded` rc 0 (with
+  stdin from `/dev/null`), `native-late`, `native-memory` and the
+  `native-jit` gate's two scripts rc 0 (19:31 to 19:42); the new and
+  changed suites in a release build passed (`release-new.txt`, 19:44) and
+  under ThreadSanitizer beside twelve loops 19 tests in 7 suites passed,
+  no report, 12 of 12 alive (`tsan-new.txt`, 19:51).
