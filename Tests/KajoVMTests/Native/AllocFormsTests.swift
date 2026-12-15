@@ -604,7 +604,7 @@ struct AllocBrokenTests {
         #expect(BackRef.make(entryIndex: 0, words: 1) == 1 << BackRef.wordsShift)
     }
 
-    /// The defaults the rule named (ANB: both on, and part 3's blocks), and
+    /// The defaults the rule named (AN: both on, part 3's blocks off), and
     /// the flags' values the lowering's.
     @Test func theDefaultsAndTheFlags() {
         #expect(NativeJitConfig.allocFormsByDefault == true && NativeJitConfig.allocPrimsByDefault == true)
