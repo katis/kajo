@@ -193,10 +193,6 @@ struct NativeInlineWords: Sendable, Equatable {
     var plain: UInt64 = 0
 }
 
-/// Inlined sends, part 2 (`Worker.special`, the worker's last field): the
-/// answers each special send's inline form gave (`size`, `//` and `\\`,
-/// `at:put:`) and the special sends native code made itself (step 2).
-/// Read after the worker ended.
 /// Inlined sends, part 3 (`Worker.part3`): each primitive form's answers
 /// (step 2) and the `class_of` form's (step 3), bumped by compiled code.
 struct NativePart3Words: Sendable, Equatable {
@@ -211,6 +207,10 @@ struct NativePart3Words: Sendable, Equatable {
     var prims: UInt64 { byteAt &+ slotAt &+ byteSize &+ bitAnd &+ identityHash &+ scalarAt &+ scalarSize }
 }
 
+/// Inlined sends, part 2 (`Worker.special`, the worker's last field): the
+/// answers each special send's inline form gave (`size`, `//` and `\\`,
+/// `at:put:`) and the special sends native code made itself (step 2).
+/// Read after the worker ended.
 struct NativeSpecialWords: Sendable, Equatable {
     var size: UInt64 = 0
     var divMod: UInt64 = 0
