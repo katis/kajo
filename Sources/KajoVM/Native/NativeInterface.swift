@@ -564,14 +564,17 @@ func nativeAllocSplitExec(_ s: StatePointer, _ t: UnsafeMutablePointer<UInt64>, 
         unsafe t[T.closureHome &+ home] &+= 1
         unsafe t[T.closureCopied &+ min(copied, 8)] &+= 1
         let mark = unsafe s.pointee.young?.pointee.youngMark ?? 0
+        // The receiver and each copied value, counted when young in another
+        // nursery. A plain loop: a nested function that bumped a captured
+        // count made Xcode's optimizing build say the count's branch will
+        // never be executed (new-check's frameworks, 2026-12-15).
         var foreign = 0
-        func check(_ v: UInt64) {
-            guard v & Oop.objectTagMask == 0 else { return }
+        for i in -1..<copied {
+            let v = unsafe i < 0 ? fp.pointee : (sp - copied + 1 + i).pointee
+            guard v & Oop.objectTagMask == 0 else { continue }
             let h = om.header(Oop(raw: v)).raw
             if h & Header.youngBit != 0 && (h ^ mark) & Header.youngNurseryMask != 0 { foreign &+= 1 }
         }
-        unsafe check(fp.pointee)
-        for i in 0..<copied { unsafe check((sp - copied + 1 + i).pointee) }
         if foreign > 0 { unsafe t[T.closureForeign] &+= 1; unsafe t[T.closureForeignValues] &+= UInt64(foreign) }
         if foreign == 0 && home == 0 && mark != 0 { unsafe t[T.closureEligible] &+= 1 }
     default:
