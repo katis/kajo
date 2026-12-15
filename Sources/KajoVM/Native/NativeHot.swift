@@ -226,9 +226,10 @@ func nativePart3Totals(_ vm: VMPointer) -> NativePart3Words {
 /// special sends native code made.
 func nativeSpecialReport(_ vm: VMPointer, _ jit: NativeJitConfig) -> [(String, String)] {
     let w = unsafe nativeSpecialTotals(vm)
+    let part3 = unsafe nativePart3Report(vm, jit)
     return [("jitSpecialForms", jit.specialForms ? "1" : "0"), ("jitSpecialSends", jit.specialSends ? "1" : "0"),
             ("jitFormSize", "\(w.size)"), ("jitFormDivMod", "\(w.divMod)"), ("jitFormAtPut", "\(w.atPut)"),
-            ("jitSpecialSendsMade", "\(w.sends)")] + nativePart3Report(vm, jit)
+            ("jitSpecialSendsMade", "\(w.sends)")] + part3
 }
 
 /// Inlined sends, part 3: the run line's fields of the part's switches and
