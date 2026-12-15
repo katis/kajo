@@ -3159,3 +3159,34 @@ The broken variants, each a flag the tests set: `LOWER_BROKEN_PRIM_NO_BOUNDS`
 (bit 35: the upper bound left out), `LOWER_BROKEN_PRIM_NO_LONG` (bit 36: the
 long-object test left out) and `LOWER_BROKEN_PRIM_NO_BARRIER` (bit 37:
 `slotAt:` with the barrier word ignored).
+
+### Step 3: the class table's writers, before the code
+
+`class_of` reads `gc.pointee.classTable[i]` (`ObjectMemory.classOop`,
+`ObjectMemory/Roots.swift:71`), a `RawArray` in the collector's state whose
+storage `append` reallocates (`ObjectMemory/RawArray.swift:19-31`). Every
+writer of the table's storage, read at 160d96c:
+
+| writer | file and line | when |
+|---|---|---|
+| `registerClass` (append, may reallocate) | `ObjectMemory/Roots.swift:53-59` | the image build and load (`Loader/Image.swift:69, 309-310, 714-715`), before any VM; the define primitive (145, `defineClass`, `ObjectModel/LiveClasses.swift:282-283`), in its stop (`inStop`, `LiveClasses.swift:94-103`) |
+| `unregisterLastClasses` (pop) | `Roots.swift:64-69` | the define primitive when the heap fills, `LiveClasses.swift:291`, in its stop |
+| `setClassOop` | `Roots.swift:75-78` | the loader (`Image.swift:82-83, 313-314, 717-718`), before any VM; the define primitive (`LiveClasses.swift:285, 295`) and primitive 163 (`freeObsoleteClasses`, `LiveClasses.swift:812, 819`), each in its stop |
+| `makeClassHole` | `Roots.swift:91-95` | the define primitive (`LiveClasses.swift:288-289`) and primitive 163 (`LiveClasses.swift:823-824`), in their stops |
+| `becomeForward`'s rewrite of every entry | `ObjectMemory/Become.swift:94-96` | the redefine primitive (146, `LiveClasses.swift:635`) and the seam `VM.forwardMethods` (`Workers/VM.swift:737`), each in a stop (`stopWorld`) |
+| the snapshot loader's append | `ObjectMemory/Snapshot.swift:289` | loading an image, before any VM |
+| `free` | `ObjectMemory/ObjectMemory.swift:564` | the object memory's end, after the VM's |
+
+Every writer runs before the VM, after it, or in a stop. A worker runs
+compiled code only outside a stop, and no poll lies between the form's
+loads, so it reads the storage's address and the entry in one stretch no
+writer can split. The form is built: the worker reaches the storage through
+the object memory's shared state (`Worker.interp.om.shared`, then
+`MemoryShared.gc`, then `CollectorState.classTable`'s storage pointer), three
+layout constants and no new word of the worker; the address is loaded again
+at every `class_of`, never kept.
+
+Primitive 118 (`classAt:`, 0.46 million calls on K, about 0.2 percent by
+step 1's arithmetic) could take the same words. It is not built: it is a
+primitive form, and adding it to `LOWER_PRIM_FORMS` after that switch was
+measured would change the rule's arm P.
