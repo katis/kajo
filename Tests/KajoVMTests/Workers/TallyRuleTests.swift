@@ -71,6 +71,12 @@ let tallyRows: [(tally: String, function: String, reason: String)] = [
     ("randomSpecialCounts", "runRandom", "adds the workers' counters; the special test takes it"),
     ("randomSpecialWords", "runRandom", "adds the inlined sends; the special test takes it"),
     ("randomSpecialForms", "runRandom", "adds the forms' answers and the special sends; the special test takes it"),
+    // Inlined sends, part 3: the part 3 suite's tallies.
+    ("randomPart3", "runRandom", "adds; the part 3 test takes it"),
+    ("randomPart3Native", "runRandom", "adds; the part 3 test takes it"),
+    ("randomScavengesPart3", "runRandom", "adds; the part 3 test takes it"),
+    ("randomPart3Counts", "runRandom", "adds the workers' counters; the part 3 test takes it"),
+    ("randomPart3Words", "runRandom", "adds the part's words and the blocks added; the part 3 test takes it"),
 ]
 
 /// What the rule found in `files` (path and text): the tallies, and each

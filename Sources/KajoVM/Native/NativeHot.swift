@@ -559,7 +559,8 @@ func nativeInlineReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeComp
     }
     func v(_ k: Counter) -> String { "\(unsafe vm.pointee.counters[k.rawValue].load(ordering: .relaxed))" }
     let not = c.inlineNot.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
-    return [("jitInline", jit.inline ? "1" : "0"), ("jitInlineGuesses", "\(c.inlineGuesses)"),
+    return [("jitBlocks", jit.blocksWithMethod ? "1" : "0"), ("jitBlocksAdded", "\(c.blocksAdded)"),
+            ("jitInline", jit.inline ? "1" : "0"), ("jitInlineGuesses", "\(c.inlineGuesses)"),
             ("jitInlineSites", "\(c.inlineSites)"), ("jitInlineGroups", "\(c.inlineGroups)"),
             ("jitInlineNot", not.isEmpty ? "-" : not), ("jitInlined", "\(ran)"), ("jitInlinePlain", "\(plain)"),
             ("jitInlineOutRead", v(.nativeInlineOutRead)), ("jitInlineOutStore", v(.nativeInlineOutStore)),

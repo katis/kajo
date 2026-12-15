@@ -460,6 +460,12 @@ struct NativeCompileTestSwitches: Sendable {
     /// facts reader's check that the request names a method (a native
     /// verifier failure) is what fails.
     var jitRequestNoSlot = false
+    /// Inlined sends, part 3, step 4, the broken variant of a block added to
+    /// a batch with its method: its raw oop with no slot of the weak list,
+    /// so no stop clears it: a block that dies before the publication is
+    /// published freed, and the publication's check that the request names
+    /// a method (a native verifier failure) is what fails.
+    var jitBlocksAddedRaw = false
     /// Part 3a, the broken variant of the flush after a publication: a
     /// worker's budget check never flushes its caches after a publication,
     /// so a bound method it holds in its interpreter's cache from before is

@@ -147,6 +147,12 @@ package struct NativeHashKey: Hashable, Sendable {
     /// `KAJO_JIT_EXEC_FORMS`). Off until the rule names it.
     package let execForms: Bool
     package static let execFormsByDefault = false
+    /// Step 4: when the compile thread reads a method's facts it adds the
+    /// block methods of its literal frame, and theirs, to the same batch,
+    /// each with a slot of the requests' weak list as a request has
+    /// (`KAJO_JIT_BLOCKS`). Off until the rule names it.
+    package let blocksWithMethod: Bool
+    package static let blocksWithMethodByDefault = false
 
     package init(mode: String, chosen: Set<NativeHashKey>?, flags: UInt64, batch: Int = 32, unitCapacity: Int = 16384,
                  lower: UnsafeRawPointer, release: UnsafeRawPointer, region: UnsafeRawPointer? = nil, holdUs: Int = 0,
@@ -155,7 +161,8 @@ package struct NativeHashKey: Hashable, Sendable {
                  specialForms: Bool = NativeJitConfig.specialFormsByDefault,
                  specialSends: Bool = NativeJitConfig.specialSendsByDefault, tally: Bool = false,
                  primForms: Bool = NativeJitConfig.primFormsByDefault,
-                 execForms: Bool = NativeJitConfig.execFormsByDefault) {
+                 execForms: Bool = NativeJitConfig.execFormsByDefault,
+                 blocksWithMethod: Bool = NativeJitConfig.blocksWithMethodByDefault) {
         self.mode = mode
         self.chosen = chosen
         self.flags = flags
@@ -177,6 +184,7 @@ package struct NativeHashKey: Hashable, Sendable {
         self.tally = tally
         self.primForms = primForms
         self.execForms = execForms
+        self.blocksWithMethod = blocksWithMethod
     }
 }
 
@@ -334,6 +342,9 @@ struct NativeCompileOwn {
     var inlineSites = 0
     var inlineGroups = 0
     var inlineNot: [String: Int] = [:]
+    /// Inlined sends, part 3, step 4: block methods added to a batch with
+    /// the method whose literal frame named them.
+    var blocksAdded = 0
     /// The QoS to restore after a participation (raised for it).
     var restore: UInt32? = nil
 }
@@ -730,6 +741,29 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
         kept.clearGuesses()
         infos.append(info)
         reqs.append(kept)
+        // Inlined sends, part 3, step 4: the block methods of the literal
+        // frame, and theirs, read here, inside the participation, from a
+        // method the request's slot named (so each is alive), each given a
+        // slot of the weak list as a request has, which a death clears and
+        // a forward rewrites until the publication reads it again. The
+        // broken variant `jitBlocksAddedRaw` keeps the raw oop instead.
+        if jit.blocksWithMethod && !outside {
+            var work = info.literals
+            while let l = work.popLast() {
+                guard l != 0, Oop(raw: l).isObject, requestNamesAMethod(om, l),
+                      unsafe nativeGroup(b.pointee.table, l) == nil, !seen.contains(l),
+                      let bi = liveNativeMethodInfo(om, Oop(raw: l)), bi.isBlock else { continue }
+                seen.insert(l)
+                if csw.jitBlocksAddedRaw {
+                    reqs.append(NativeRequest(slot: -1, unit: -1, group: 0, atRunTime: true, raw: l))
+                } else {
+                    reqs.append(NativeRequest(slot: unsafe takeRequestSlot(b, l), unit: -1, group: 0, atRunTime: true))
+                }
+                infos.append(bi)
+                unsafe own.pointee.compile.blocksAdded += 1
+                work.append(contentsOf: bi.literals)
+            }
+        }
     }
     if !outside { unsafe leaveTimed(vm, pw, own, since: t) }
     unsafe own.pointee.compile.factsNs &+= nanoseconds() &- tf

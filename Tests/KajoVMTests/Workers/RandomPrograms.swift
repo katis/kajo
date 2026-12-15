@@ -564,7 +564,10 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                                                                                  calls: NativeTest.hot ? 2 : 256,
                                                                                                  inline: NativeTest.jitInline,
                                                                                                  specialForms: NativeTest.jitSpecial,
-                                                                                                 specialSends: NativeTest.jitSpecial) {
+                                                                                                 specialSends: NativeTest.jitSpecial,
+                                                                                                 primForms: NativeTest.jitPart3,
+                                                                                                 execForms: NativeTest.jitPart3,
+                                                                                                 blocksWithMethod: NativeTest.jitPart3) {
                                    c.nativeJit = jit
                                }
                                switch self {
@@ -746,7 +749,7 @@ let randomScavengesNative = ScavengeTally()
 @discardableResult
 func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false) throws -> Int64? {
     let rt = try config.runtime(p, native: native)
-    let tally = native ? (NativeTest.hot ? (NativeTest.jitSpecial ? randomScavengesSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
+    let tally = native ? (NativeTest.hot ? (NativeTest.jitPart3 ? randomScavengesPart3 : NativeTest.jitSpecial ? randomScavengesSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomScavengesInlineReplacing : randomScavengesInline)
                                             : NativeTest.replacing ? randomScavengesHotReplacing : randomScavengesHot)
                           : NativeTest.jit ? (NativeTest.replacing ? randomScavengesJitReplacing : randomScavengesJit)
                           : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomScavengesDeps : randomScavengesReplacing)
@@ -853,12 +856,15 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && ((r?.requests ?? 0) > 0) != NativeTest.hot, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(v[.nativePublicationStops] == 0 && v[.nativeVerifierFailures] == 0,
                     "seed \(p.seed) \(config): \(v[.nativeVerifierFailures] > 0 ? rt.vm.nativeVerifierMessages.joined(separator: " | ") : "")")
-            (NativeTest.hot ? (NativeTest.jitSpecial ? randomSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
+            (NativeTest.hot ? (NativeTest.jitPart3 ? randomPart3 : NativeTest.jitSpecial ? randomSpecial : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacing : randomInline)
                                : NativeTest.replacing ? randomHotReplacing : randomHot)
                 : NativeTest.replacing ? randomJitReplacing : randomJit).add(config, published: v[.nativeGroupsPublished],
                                                                              whileRunning: v[.nativePublishedWhileRunning],
                                                                              cross: v[.nativeJitBatches])
-            if NativeTest.hot && NativeTest.jitSpecial {
+            if NativeTest.hot && NativeTest.jitPart3 {
+                randomPart3Counts.add(config, rt.vm.nativeJitWorkerCounters)
+                randomPart3Words.add(config, rt.vm.nativePart3Words, blocksAdded: UInt64(rt.vm.nativeJitOwn?.blocksAdded ?? 0))
+            } else if NativeTest.hot && NativeTest.jitSpecial {
                 randomSpecialCounts.add(config, rt.vm.nativeJitWorkerCounters)
                 randomSpecialWords.add(config, rt.vm.nativeInlined, sites: UInt64(rt.vm.nativeJitOwn?.inlineSites ?? 0),
                                        unbound: v[.nativeDepUnboundDeath] &+ v[.nativeDepUnboundForward])
@@ -886,7 +892,7 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
             #expect(r?.refused == nil && all && (r?.bound ?? 0) > 0, "seed \(p.seed) \(config): \(String(describing: r))")
             #expect(n.entries > 0 && n.nativeSends > 0, "seed \(p.seed) \(config): \(n)")
         }
-        (NativeTest.hot ? (NativeTest.jitSpecial ? randomSpecialNative : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
+        (NativeTest.hot ? (NativeTest.jitPart3 ? randomPart3Native : NativeTest.jitSpecial ? randomSpecialNative : NativeTest.jitInline ? (NativeTest.replacing ? randomInlineReplacingNative : randomInlineNative)
                            : NativeTest.replacing ? randomHotReplacingNative : randomHotNative)
             : NativeTest.jit ? (NativeTest.replacing ? randomJitReplacingNative : randomJitNative)
             : NativeTest.lateBinding ? (NativeTest.replacing ? (NativeTest.dependencies ? randomDepsNative : randomReplacingNative) : randomLateNative)
@@ -1086,7 +1092,7 @@ final class HelperTally: @unchecked Sendable {
     static func key(_ k: RandomConfig) -> String {
         // Inlined sends, part 1b: the inlining suites have keys of their
         // own (they shared the hot suites' and one took the other's tally).
-        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitPart3 ? "part3" : NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()
@@ -1588,6 +1594,71 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends(_ config: Rando
     let flushed = config == .collectEveryAllocation
     #expect(t.published > 0, "special: nothing published")
     #expect(due || flushed || (f.size + f.atPut > 0 && f.sends > 0), "special: no form answered or no special send made natively: \(f)")
+}
+
+/// Inlined sends, part 3: the random programs under the hot JIT with the
+/// part's three switches on (the primitive forms, the exec forms, a method's
+/// blocks compiled with it) beside part 2's forms, special sends and
+/// inlining, in the configurations part 2's suite runs, its programs with the
+/// special steps; tallies of their own. Driven past their ten seeds while no
+/// entry at a send was counted, as the hot suites are; the answers, a
+/// publication and the part's counters are asserted (the forms and the
+/// blocks added only where the programs reach them: printed on every run).
+@Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
+                  .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
+func randomProgramsAgreeWithTheirModelUnderTheHotJitPart3(_ config: RandomConfig) throws {
+    if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
+    _ = randomPart3.take(config)
+    _ = randomPart3Counts.take(config)
+    _ = randomPart3Words.take(config)
+    try NativeTest.$jit.withValue(true) {
+        try NativeTest.$jitMode.withValue("hot") {
+            try NativeTest.$jitInline.withValue(true) {
+                try NativeTest.$jitSpecial.withValue(true) {
+                    try NativeTest.$jitPart3.withValue(true) {
+                        try nativeRandomPrograms(config, counters: randomPart3Native, scavenges: randomScavengesPart3, label: "part3",
+                                                 seeds: Int(ProcessInfo.processInfo.environment["KAJO_NATIVE_SEEDS"] ?? "") ?? 10,
+                                                 hotEntries: randomPart3Counts)
+                    }
+                }
+            }
+        }
+    }
+    let t = randomPart3.take(config)
+    let h = randomPart3Counts.take(config)
+    let w = randomPart3Words.take(config)
+    print("random programs \(config) part3: published=\(t.published) ticks=\(h.ticks) entered=\(h.entered) primAnswers=\(w.words.prims) "
+          + "classOf=\(w.words.classOf) blocksAdded=\(w.blocksAdded)")
+    #expect(t.published > 0, "part3: nothing published")
+    // The programs make closures, so their methods' blocks are added; they
+    // send none of the primitives with a form and no `class`, so the forms'
+    // words stay 0 here (PrimFormsTests and ExecFormsTests reach them).
+    #expect(w.blocksAdded > 0, "part3: no block was added: \(w)")
+}
+
+let randomPart3 = LateTally()
+let randomPart3Native = NativeTally()
+let randomScavengesPart3 = ScavengeTally()
+let randomPart3Counts = HotTally()
+let randomPart3Words = Part3Tally()
+
+/// Inlined sends, part 3: the part's words (`Worker.part3`) and the blocks
+/// added to batches, by configuration, added after each seed's run.
+final class Part3Tally: @unchecked Sendable {
+    struct Sum { var words = NativePart3Words(), blocksAdded: UInt64 = 0 }
+    private let lock = NSLock()
+    private var by: [RandomConfig: Sum] = [:]
+    func add(_ k: RandomConfig, _ w: NativePart3Words, blocksAdded: UInt64) {
+        lock.withLock {
+            var x = by[k, default: Sum()]
+            x.words.byteAt &+= w.byteAt; x.words.slotAt &+= w.slotAt; x.words.byteSize &+= w.byteSize
+            x.words.bitAnd &+= w.bitAnd; x.words.identityHash &+= w.identityHash; x.words.scalarAt &+= w.scalarAt
+            x.words.scalarSize &+= w.scalarSize; x.words.classOf &+= w.classOf
+            x.blocksAdded &+= blocksAdded
+            by[k] = x
+        }
+    }
+    func take(_ k: RandomConfig) -> Sum { lock.withLock { by.removeValue(forKey: k) ?? Sum() } }
 }
 
 let randomSpecial = LateTally()

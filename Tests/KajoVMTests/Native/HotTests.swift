@@ -68,6 +68,7 @@ func hotRuntime(_ src: String = retireSrc + hotSrc, atStart: [String] = [], bloc
                 specialSends: Bool = NativeJitConfig.specialSendsByDefault,
                 primForms: Bool = NativeJitConfig.primFormsByDefault,
                 execForms: Bool = NativeJitConfig.execFormsByDefault,
+                blocksWithMethod: Bool = NativeJitConfig.blocksWithMethodByDefault,
                 configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
     let lib = try #require(NativeTest.lowerLibrary, "scripts/lower-build.sh")
     let probe = try Runtime(src, background: 1, start: false, native: false)
@@ -79,7 +80,7 @@ func hotRuntime(_ src: String = retireSrc + hotSrc, atStart: [String] = [], bloc
     guard let unit0 else { throw NativeTest.CompileError(description: "unit 0: \(r.message)") }
     let jit = try NativeTest.jitConfig(mode: "hot", batch: batch, ticks: ticks, calls: calls, entry: entry, gatherUs: gatherUs,
                                        inline: inline, inlineFlags: inlineFlags, specialForms: specialForms,
-                                       specialSends: specialSends, primForms: primForms, execForms: execForms)
+                                       specialSends: specialSends, primForms: primForms, execForms: execForms, blocksWithMethod: blocksWithMethod)
     return try Runtime(src, background: background, start: start, configure: { c in
         c.nativeCodeOwner = owner
         c.nativeJit = jit

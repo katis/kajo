@@ -84,6 +84,7 @@ let switchTable: [String: SwitchRow] = [
     "NativeCompileTestSwitches.jitFactsReadOutside": .test("JitTests.swift", "withTheFactsReadOutsideTheCompileThreadReadsAFreedEntry"),
     "NativeCompileTestSwitches.jitPublishIntoRetired": .test("JitTests.swift", "publishedIntoItsRetiredUnitALineNamesARetiredGroup"),
     "NativeCompileTestSwitches.jitRequestNoSlot": .test("HotTests.swift", "aRequestWithNoSlotReadsAFreedEntry"),
+    "NativeCompileTestSwitches.jitBlocksAddedRaw": .test("BlocksWithMethodTests.swift", "withTheBlocksRawADeadBlockIsPublishedFreed"),
     "NativeCompileTestSwitches.jitNoFlushAfterPublication": .test("HotTests.swift", "withoutTheFlushABoundMethodInTheCacheIsNeverEntered"),
     "NativeCompileTestSwitches.jitEntryIgnoresStepping": .test("HotTests.swift", "theBrokenEntryWhileSteppingIsCounted"),
     "NativeCompileTestSwitches.jitEntryInsideNative": .test("HotTests.swift", "theBrokenEntryInsideNativeCodeIsCounted"),
