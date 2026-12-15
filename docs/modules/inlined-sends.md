@@ -4160,3 +4160,81 @@ collection model's `alloc` is one atomic step of the owner between two
 polls (`models/Sources/YoungCollectionModel/YoungCollection.swift`
 553-577); the code keeps it by having no poll, no call and no load that
 can fault between the form's first store and its last, as `placeYoung`.
+
+### Step 3: what the VM's store does for a fresh closure, before the code
+
+`pushClosure` (`ObjectModel/Closures.swift` 37-42) fills every slot with
+`m.store(c, slot, value, .closureSlot)`, which is `storeWithBarrier`
+(`Nursery/Barrier.swift` 17-46). What each of its parts does when the
+holder `c` is the closure the same function has just allocated (young in
+this worker's nursery, its slot holding the fill, nil), by the value's kind:
+
+| part | file and line | immediate | old object | young, this nursery | young, another nursery |
+|---|---|---|---|---|---|
+| barrier word not 0: `storeWithBarriers` | `Barrier.swift` 26-28, `Marking/SATB.swift` 16-33 | the parts below | the parts below | the parts below | the parts below |
+| SATB record of the old value (marking) | `SATB.swift` 44-55 | the old value is the fill, nil: never pushed (nil is no candidate; and a young holder whose nursery's root scan is done returns at 50) | same | same | same |
+| young deletion record of the old value | `Mutator.swift` 14-39 | the old value nil: returns at 15 | same | same | same |
+| the post-store check | `ObjectMemory.swift` 239-253 | a fresh entry is never RELOCATING (its state word is its body's offset, and the young collector sets RELOCATING only inside Y's ranges, recorded at the owner's slow path; the facts' D12): succeeds | succeeds | succeeds | succeeds |
+| the insertion barrier | `Barrier.swift` 38-44 | nothing (not a reference) | nothing (the value's header not young) | nothing (`(holder ^ value) & youngNurseryMask` is 0) | `rememberSlow` (`Barrier.swift` 65-81): counted, and with young collection beside the workers (`rememberYoungHolders`) the holder's remembered bit set and the holder pushed on this worker's buffer |
+| the store itself | `ObjectMemory.swift` 239-253 | a seq_cst store of the slot | same | same | same |
+
+So for an immediate, an old object or a value young in this nursery the VM's
+store does nothing but the store (and counts SATB slow calls while the
+barrier word is set); for a value young in another nursery it remembers the
+closure. The form stores the slots plainly with the body and leaves for
+VT_EXEC (the whole instruction, as today) when any value is young in
+another nursery, tested before the bump with the insertion barrier's own
+test against the nursery's young mark. The plain store is the allocation's
+own initialising store (amendment 13, `initializeObject`'s relaxed
+stores), which the young-collection model's `alloc` makes; the VM's
+seq_cst store of a fresh slot buys no ordering a reader can use, since no
+thread can reach the closure before its oop is published (the step 2
+table). The values: the block method is a literal of a verified method,
+old and pinned for good (`materialize` stores it raw for that reason,
+`Frames.swift` 100); the home is nil (the form takes only blocks with no
+`needsHome`, which the facts' new `bhome` line names); the receiver and the
+copied values are tested.
+
+The facts gain, for each method, a `bhome` line: the literal indexes of the
+block methods its `push_closure`s make whose flags have `needsHome` (read
+from the heap by `liveNativeMethodInfo` from the verifier's literal kinds,
+and by `nativeHomeLiterals` for `kajo aot`). The facts' version is 7.
+
+### Step 4: the class formats' writers and `primBasicNew`'s checks, before the code
+
+The class format words are `CollectorState.classFormats`, a `RawArray`
+beside the class table, appended and popped with it. Its writers (grep of
+`classFormats` and `setClassFormat` over `Sources/KajoVM`):
+
+| writer | file and line | when |
+|---|---|---|
+| `registerClass` (append), `unregisterLastClasses` (pop), `makeClassHole` | `ObjectMemory/Roots.swift` 57, 67, 94 | the image loader (before the VM), the define primitive's and `freeObsoleteClasses`' stops (`ObjectModel/LiveClasses.swift` 50, 69, `inStop` 95-98) |
+| `setClassFormat` from the loader | `Loader/Image.swift` 80-81, 273-274, 312, 716 | before the VM runs |
+| `setClassFormat` from the define primitive | `ObjectModel/LiveClasses.swift` 284, 296 | in its stop (`inStop`, 50) |
+| `setClassFormat` with the sealed bit (`removeClass`) | `ObjectModel/LiveClasses.swift` 779 | in its stop (62) |
+| `commitReshape`'s named-slot count | `ObjectMemory/Reshape.swift` 142 | the redefine primitive's stop (`LiveClasses.swift` 56, 626-642) and `reshape` ("World stopped", Reshape.swift 40) |
+| the snapshot loader's append | `ObjectMemory/Snapshot.swift` 294 | before the VM runs |
+
+No writer runs beside running workers. The storage's address and the
+class count are loaded from the collector's state at every use (the class
+table's way of part 3's `class_of`), never kept.
+
+`primBasicNew` (`Interpreter/Primitives.swift` 108-137), its checks in
+order, and what the form makes of each:
+
+| check | the VM | the form |
+|---|---|---|
+| the receiver a behavior | `isBehavior`: an object whose class's format has the behaviors bit | the receiver not an immediate, its class index's format word has the bit |
+| the size a SmallInteger (3) | `size.isSmallInteger` | bit 0 |
+| the class index slot a SmallInteger above 0 and below the class count | 110-111 | the same, the count read at this use |
+| not SmallInteger's, SmallFloat's or Character's | 113 | three compares |
+| not sealed | `isSealed` | the format's sealed bit |
+| the class table's entry is the receiver | `classOop(ci) == cls` | the entry read at this use |
+| the size not negative | 117 | the same |
+| fixed: size 0, `named` slots | 119-121 | the same (4 always size 0) |
+| variable: named + n up to `maxLargeCount`, large past a block | 122-127 | n at most a block's slots before the add, then named + n at most `Header.maxSlots`; past it `k_prim` (the VM's large path) |
+| bytes and words | 128-136 | `k_prim` (step 1: under half a percent) |
+| the allocation | `m.allocate`, the fill nil | `alloc_young` with nil in every slot; any of its tests failing is `k_prim` |
+
+A failure of any check is `k_prim`, which runs the VM's primitive and its
+checks again: the form decides nothing the VM would answer otherwise.
