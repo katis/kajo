@@ -4492,3 +4492,15 @@ The C rows' CPU reads as their wall clock to the third digit (`read.txt`).
   arm. `kajo test` prints no young-collection, stall or fallback count of
   its own (its summary line has `pauses`, `scavenges`, `full`,
   `collections`); those of K and T are not read (not met).
+
+### On the final code commit (f9dbb16)
+
+- **The disassembly diff** (`disasm/final/list.txt`, 15:17; the start's
+  tree against f9dbb16's, `-enable-testing` release builds): 430 functions
+  compared, 426 the same, `interpret` (1543 lines) among them; 4 differ:
+  `nativeExecCounted`, `nativeSendSlowCounted` and `nativePrimitiveCounted`
+  (the counted wrappers, in the interface only with `KAJO_JIT_TALLY=1`:
+  step 1's split) and `Interpreter.init(image:)` (the worker's new last
+  field, `Worker.part4`); 2 unpaired (`nativeAllocSplitExec`,
+  `nativeAllocSplitPrim`, the split itself). The plain wrappers the
+  interface holds by default are all the same.
