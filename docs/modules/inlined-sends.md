@@ -3736,3 +3736,235 @@ Not verified: the agent's sanitizer, release, Linux and seeded runs by
 hand (read, not repeated); the development tests by launches of the
 main session's own; the tallies' readings; why the two blocks differ on
 the blocks' gain.
+
+## Part 4: allocation in compiled code
+
+Briefed 2026-12-15 by the main session while the owner was away, from a
+reader's facts (`~/kajo-scratch/inlining/v4/facts.md`, read at c2d79ed;
+a fact is checked in the code before it is leaned on) and part 3's
+tallies (`~/kajo-scratch/inlining/v3/step3/`). The defaults are decided
+by a rule written before the agent started
+(`~/kajo-scratch/inlining/v4/rule.txt`, with its time and hash).
+
+### Where compiled code still calls the VM
+
+With part 3's defaults a run of the kernel's 268 tests makes 16.4 million
+calls from compiled code into the VM (23.3 million on the development
+tests), and two thirds of them allocate:
+
+| way in | kernel's tests | development tests |
+|---|---:|---:|
+| `push_closure` (VT_EXEC) | 6.97 million | 9.83 million |
+| `push_new_array` (VT_EXEC) | 1.20 million | 1.68 million |
+| `basicNew:` (primitive 3) | 1.13 million | 1.70 million |
+| `basicNew` (primitive 4) | 0.88 million | 1.43 million |
+| `copyFrom:to:` (primitive 127) | 0.31 million | 0.45 million |
+
+By part 3's prices (a closure made 57.6 cycles under the hot JIT,
+`basicNew` 62.5) that is at most about 5 to 6 percent of the kernel's
+tests. No counter says how many closures need a home or copy values, how
+large the Arrays are, or which classes `basicNew` is sent to (the
+facts' H8).
+
+What the reader found (the facts' letters):
+
+- The VM's own fast path is three tests on words of the worker's
+  `NurseryAlloc` (`bytes > fastLimit`, `top + bytes > end`, `next ==
+  stash.count`), two plain stores (`top`, `stash.next`), then the body
+  (the back reference, the fill), the entry's header word and last the
+  entry's state word, all plain stores (B4 to B6). It counts nothing:
+  the counts come from `stash.next` and `top` (B20).
+- Every stress flag that acts at an allocation acts through one of those
+  three words (`fastLimit` 0, a small `end`, a small `stash.count`), and
+  a VM with no nursery has a nil `young` pointer (E1 to E9).
+- No thread but the owner touches the stash or the limits of a running
+  owner's nursery outside a stop; another thread reads an owner's `top`
+  only at the owner's own poll, by proxy while the owner is outside the
+  VM or blocking, or in a stop (C6, C21). The walks of fresh eden stop
+  at a recorded top (C7, C12).
+- The entry sweeps take a handed-out entry whose header is not young for
+  a promoted one (C4): "bump `next`, then write the header" is safe only
+  because nothing can stop between the two (S5).
+- A store into a brand-new young object does nothing but the store when
+  the value is an immediate, old, or young in the holder's own nursery;
+  a value young in another nursery is remembered (D6 to D8, S2). A fresh
+  object is never RELOCATING (D12). The VM's `pushClosure` nevertheless
+  makes every fill a barrier store (S1).
+- A closure whose block needs its home takes the home from the
+  enclosing closure (a block frame) or materializes a Context (a method
+  frame, unless the frame already has one) (A4, A5). The facts' text
+  does not carry a block literal's `needsHome` (G6).
+- Primitives 3 and 4 read the class's format word, a second array
+  beside the class table with writers of its own; the reshape's writer
+  was not traced to a stop (A22).
+- The model's allocation is one atomic step; no model and no test has
+  an entry taken and a body not yet filled (S7, I9). The store table has
+  no purpose for a store into the nursery's state, an entry or a fresh
+  body (S10).
+
+### What is built
+
+Compile thread only: every new shape is under a flag `kajo aot` never
+sets. A form takes the cases in which the VM's own path does the bump
+and nothing else, in the VM's order of stores, with no call and no poll
+between its first store and its last; every other case is the call it is
+today.
+
+**Step 0: leftovers of part 3, each its own commit.**
+
+1. The store table is made with every flag the compile thread sets and
+   facts that hold a primitive method with a form; every store has its
+   row. The table gets purposes for this part's stores (the nursery's
+   state, a fresh body, a fresh entry's header, a fresh entry's state
+   word) and `scripts/store-check.awk` reads them: a fresh object's
+   stores are plain, and in an allocation the state word's store is the
+   last. Its broken variant: the state word stored first.
+2. `class_of` across a class removed and its index taken again (the
+   brief of part 3 asked for it).
+3. A byte object held RELOCATING under a primitive form, as the
+   relocation tests hold an Array.
+4. The forms at an inlined site, priced only: what a `byteAt:` costs
+   with the form at the site against the form in the activation, by a
+   scratch lowering (never committed), and the ceiling on the kernel's
+   tests. Built only if the owner says so after the number.
+5. The doc comment of `NativeSpecialWords` in `Workers/Worker.swift`
+   back above its struct, the file's line count kept.
+6. `just ios-check` and `just apps` run before any block of the rule
+   (part 3's rule ran twice for want of it); said in the hand-back with
+   their times.
+
+**Step 1: counts and prices, before any allocation code.** The tally
+(`KAJO_JIT_TALLY=1`, by hand) splits, on both test rows: `push_closure`
+by home (none; the enclosing closure's; a Context the frame already has;
+a Context to make) and by copied count; `push_new_array` by size;
+primitives 3 and 4 by the class's kind (fixed, variable, bytes, words),
+by size bucket and by the ten classes sent most; and how many values
+stored into a fresh closure are young in another nursery. Prices for
+the two kernels part 3 lacks (`push_new_array`, `basicNew:` of an Array
+and of a String). The table says what each step below can buy at most;
+it is written into the doc and committed before step 2's code. A step
+or a case whose ceiling is under half a percent of the kernel's tests
+is not built, and said.
+
+**Step 2: the allocation's words, and `push_new_array`**
+(`LOWER_ALLOC_FORMS`). Before the code, a table in the doc of every
+reader and writer of the words the form touches (`top`, `end`,
+`fastLimit`, `youngMark`, the stash's `base`, `next` and `count`, a
+handed-out entry's two words, the body), each with its thread and the
+protocol that keeps it apart from a worker between two polls, found by
+the agent's own grep and read (the facts' section C is the start, not
+the answer). If any reader can meet a worker between its bump and its
+last store, the form is not built and the finding is the hand-back's
+first line.
+
+Then the constants (the worker's `young` pointer, `NurseryAlloc`'s and
+the stash's fields, the back reference's shape; the layout hash and the
+versions move) and one function of the lowering that is the VM's
+`placeYoungIfRoom`, `placeYoung` and `initializeObject`, test for test
+and store for store: a nil `young` pointer or any of the three tests
+failing is the VM's call as today; the nursery's words are loaded at
+every allocation and never kept across a call. `push_new_array` is its
+first user (an Array of n nils, no fill but the allocation's). A
+counter a form in the worker's last field.
+
+**Step 3: `push_closure`.** The facts' text gains what a block literal
+needs (its `needsHome`; the version moves). A closure is made in
+compiled code when its home needs no allocation (the block needs none;
+or, if step 1's count says they matter, the enclosing closure's home or
+a Context the frame already has) and every value that goes into it (the
+receiver, the home, the copied values) is an immediate, old, or young
+in this worker's nursery, tested before the bump; then the body is
+written with the values in place of the fill. Any other case is
+VT_EXEC. Before the code, the table of step 2's kind for the fills:
+each store of `pushClosure`, what `storeWithBarrier` does for a fresh
+holder by the value's kind, with file and line; the form may skip only
+what that table shows to be nothing.
+
+**Step 4: primitives 4 and 3** (`LOWER_ALLOC_PRIMS`), in the primitive
+method's activation as part 3's forms are. Before the code, the class
+formats' writers listed as the class table's were, the reshape's among
+them; a writer that runs beside workers ends the step. The checks are
+`primBasicNew`'s in its order; the cases are a fixed pointer class, and
+by step 1's count a variable pointer class and a bytes class, each
+within the fast limit; the word kinds, sealed classes, large objects and
+every failure are `k_prim`.
+
+**Blocks with their method** (part 3's switch, built and off) are an
+arm of this part's rule again: closures made in compiled code are what
+they were to be read beside.
+
+**The defaults.** Each step's switch is off until the rule names it.
+
+### Tests
+
+- The allocation function against the VM's: for sizes from 0 slots to
+  the fast limit and one past it, an eden with room for exactly one
+  more, a stash with one entry left and none, `fastLimit` 0, no
+  nursery: the form's answer and every word it leaves (`top`,
+  `stash.next`, the body, the header, the state word) equal to what the
+  VM's path leaves for the same request; the VM called for exactly the
+  cases the three tests refuse.
+- Each form's answers equal to the interpreter's on its own table of
+  cases (a closure with 0 to 4 copied values, each kind of home; Arrays
+  of 0, 1, 255; each class kind and the refusals of `primBasicNew`),
+  its counter, and the VM called for the cases it leaves.
+- A value young in another nursery stored into a fresh closure: the
+  state held with two workers, the form leaves for the VM and the
+  holder is remembered; the broken variant (the test left out) loses
+  the object or fails the young verifier, said which.
+- The heap, nursery and young verifiers after a program that allocates
+  through every form, in a build and at a level where they run
+  (`verify=all`, `verifies` above 0), under `young=offload` and
+  `young=stw`.
+- Broken variants, each failing a named check: no `stash.next` bump, no
+  back reference, the `end` test left out, the `fastLimit` test left out
+  (under `collectAtEveryAllocation`), the young mark left out, the state
+  word stored first (the store table's order).
+- The random programs under the hot JIT with this part's switches on,
+  tallies of their own, in every configuration part 3's suite runs and
+  those that act at an allocation (`tinyNurseries`, `tinyEntryChunks`,
+  `scavengeEveryAllocation`, `offloadCollection`,
+  `backgroundCollection`, `exhaustedReserveOffload`); the forms'
+  counters above 0 where the configuration lets the fast path run and 0
+  under `collectEveryAllocation`, each asserted.
+- The kernel's tests and the development tests under the hot JIT with
+  the switches on and the verifiers at `all`, once each, by hand, the
+  line quoted.
+- An older module refused at the bind.
+
+### The bar
+
+- `interpret` and every checked function of the hot path the same, or
+  each difference named with its reason; new words of the worker are in
+  its last field.
+- `kajo aot`'s objects the start's byte for byte in the three
+  configurations once the versions and the new constants are put back
+  (a scratch build, as part 3's); `scripts/native-sends.txt` and
+  `native-cc`'s ceiling unmoved.
+- The young-collection model: no protocol changes, so no step is added;
+  the doc says which of the model's assumptions the form leans on (the
+  allocation is one step of the owner between two polls) and where the
+  code keeps it.
+- No provisioning rule worse: on both test rows the scavenges, the
+  stalls and the fallbacks of the candidates beside the twins', said.
+- The A/B beside its control, interpreted and under `--jit hot`, the
+  loop's place printed on both sides.
+- The rule's reading, and the defaults in the code what it names, with
+  the tests that read a default and `jit-default`'s check changed in
+  the same commit.
+- The core tier on the final code commit. `matrix-iphone` fails at its
+  build until the owner installs Xcode 27.3's device components; a tier
+  whose one failure is that is said so and not run again.
+
+### Questions, each built as recommended (the owner may reverse)
+
+1. A closure's fills are plain stores after a test of each value, not
+   the VM's barrier store each. Recommended: yes; the barrier does
+   nothing for those values, and the table of step 3 is what shows it.
+2. Primitives 3 and 4 in this part. Recommended: yes, if step 1's
+   ceiling passes half a percent.
+3. Blocks compiled with their method decided again by this part's rule.
+   Recommended: yes.
+4. The foreign-function interface follows this part, whatever it
+   leaves. Recommended: yes; the owner's order was the JIT, then the
+   FFI.
