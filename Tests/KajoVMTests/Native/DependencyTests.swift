@@ -53,8 +53,8 @@ end
 
 /// The ring's units over `depSrc`, bound late, the publisher driven by the
 /// test.
-func depRuntime(start: Bool = true, configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
-    try Runtime(depSrc, background: 1, start: start, configure: { c in
+func depRuntime(start: Bool = true, stress: StressFlags = [], configure: (inout VMConfig) -> Void = { _ in }) throws -> Runtime {
+    try Runtime(depSrc, background: 1, start: start, stress: stress, configure: { c in
         c.nativeBindLate = true
         c.nativePublisherThread = false
         configure(&c)
@@ -74,8 +74,14 @@ struct DepRoundResult {
 
 /// A dependency of `spinUntil` dies (replaced, then collected) or is
 /// forwarded (to `f4:`) while worker 1 runs `spinUntil`'s compiled loop.
-func depLoopRound(_ event: DepEvent, configure: (inout NativeDepTestSwitches) -> Void = { _ in }) throws -> DepRoundResult {
-    let rt = try depRuntime { c in
+/// Inlined sends, part 3, step 0, item 1: with `allocation` every
+/// allocation collects (`collectAtEveryAllocation`, the random suite's
+/// configuration that chased this event) and the death comes from the
+/// collection of an allocation (the host's Array), not from a collection
+/// asked for.
+func depLoopRound(_ event: DepEvent, allocation: Bool = false,
+                  configure: (inout NativeDepTestSwitches) -> Void = { _ in }) throws -> DepRoundResult {
+    let rt = try depRuntime(stress: allocation ? .collectAtEveryAllocation : []) { c in
         c.sliceNs = 60_000_000_000
         configure(&c.nativeDepSwitches)
     }
@@ -92,7 +98,7 @@ func depLoopRound(_ event: DepEvent, configure: (inout NativeDepTestSwitches) ->
     switch event {
     case .death:
         _ = rt.vm.replaceMethods([d])
-        rt.vm.collect()
+        if allocation { _ = rt.vm.newArray(1) } else { rt.vm.collect() }
     case .forward:
         #expect(rt.vm.forwardMethods([d], to: [to]), "the forward was refused: \(rt.vm.lastForwardRefusal ?? "")")
     }
@@ -115,7 +121,7 @@ func depLoopRound(_ event: DepEvent, configure: (inout NativeDepTestSwitches) ->
     rt.vm.release(p)
     rt.vm.shutdown()
     let pc = rt.vm.nativePollCounters
-    r.line = "dep-loop event=\(event.rawValue) bound=\(r.bound) inside=\(r.inside) unboundAfter=\(r.unboundAfter) left=\(r.left) "
+    r.line = "dep-loop event=\(event.rawValue) allocation=\(allocation) bound=\(r.bound) inside=\(r.inside) unboundAfter=\(r.unboundAfter) left=\(r.left) "
         + "stillInside=\(r.stillInside) answer=\(r.answer) depGroups=\(rt.counter(.nativeDepGroups)) "
         + "depUnboundDeath=\(rt.counter(.nativeDepUnboundDeath)) depUnboundForward=\(rt.counter(.nativeDepUnboundForward)) "
         + "pollsLeftAfterStop=\(pc.leftAfterStop) pollsIgnored=\(pc.ignored) failures=\(rt.nativeVerifierFailures) \(rt.retireLine)"
@@ -185,6 +191,26 @@ struct DependencyTests {
         #expect(r.unboundAfter, "\(r.line)")
         #expect(r.line.contains("pollsLeftAfterStop=0") && !r.line.contains("pollsIgnored=0"), "\(r.line)")
         #expect(r.stillInside, "the worker left native code: \(r.line)")
+    }
+
+    /// Inlined sends, part 3, step 0, item 1: what the random suite with a
+    /// replacing thread chased under `collectEveryAllocation` (a group
+    /// unbound for a dependency while every allocation collects), held: the
+    /// dependency dies in the collection of the host's next allocation, the
+    /// group is unbound and the loop goes on interpreted. Its broken variant
+    /// (`depDeathKeepsGroup`) keeps the group and the verifier reports it.
+    @Test(arguments: [false, true])
+    func aDependencyThatDiesInAnAllocationsCollectionUnbindsTheGroup(_ broken: Bool) throws {
+        let r = try depLoopRound(.death, allocation: true) { s in s.depDeathKeepsGroup = broken }
+        #expect(r.bound && r.inside, "\(r.line)")
+        if broken {
+            #expect(!r.unboundAfter, "the broken variant unbound the group: \(r.line)")
+            #expect(!r.line.contains("failures=0"), "the verifier was silent: \(r.line)")
+        } else {
+            #expect(r.unboundAfter && r.line.contains("depUnboundDeath=1"), "the dependent group is still bound: \(r.line)")
+            #expect(r.left && !r.stillInside && r.answer > 0, "\(r.line)")
+            #expect(r.line.contains("failures=0"), "\(r.line)")
+        }
     }
 
     @Test(arguments: [DepEvent.death, .forward])

@@ -1143,11 +1143,14 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     // so no inlined body runs there by design.
     // Under `collectEveryAllocation` 300 seeds ran no inlined send (every
     // allocation's stop flushes the caches the probe reads; 1 of 29 seeds
-    // ran one in a plain build and 0 of 300 under the sanitizer): only the
-    // replacing run's unbinding is driven there.
+    // ran one in a plain build and 0 of 300 under the sanitizer). Inlined
+    // sends, part 3, step 0, item 1: nor is the replacing run's unbinding
+    // chased there any more (5 seeds of 300 unbound in a plain build,
+    // ~/kajo-scratch/inlining/v3/step0/item1-count.txt; the chase took 94
+    // to 258 of 300); `DependencyTests.aDependencyThatDiesInAnAllocations
+    // CollectionUnbindsTheGroup` holds that event.
     let inlineEdge = inline != nil && config != .preemptEveryPoll && config != .stopEveryPoll
-        && !(config == .collectEveryAllocation && !NativeTest.replacing)
-    let unbindOnly = NativeTest.replacing && config == .collectEveryAllocation
+        && config != .collectEveryAllocation
     // Inlined sends, part 2: the special suite takes seeds past its count
     // while no form answered or no special send was made natively, at most
     // `hotEntrySeedBound`; not where every send's poll is due nor where
@@ -1160,7 +1163,6 @@ func nativeRandomPrograms(_ config: RandomConfig, counters: NativeTally, scaveng
     let bound = edge ? randomSeedBound(config, count: n) : (hotEdge || inlineEdge || specialEdge) ? hotEntrySeedBound(count: n) : n
     func inlineShort() -> Bool {
         guard let w = inline?.peek(config) else { return false }
-        if unbindOnly { return w.unbound == 0 }
         return w.ran == 0 || (NativeTest.replacing && w.unbound == 0)
     }
     var ran = 0
@@ -1644,7 +1646,9 @@ private func inlineRandom(_ config: RandomConfig, replacing: Bool) throws {
     let due = config == .preemptEveryPoll || config == .stopEveryPoll
     let flushed = config == .collectEveryAllocation
     #expect(t.published > 0 && (w.ran > 0 || due || flushed), "inline\(replacing ? "-replacing" : ""): no inlined send ran: sites \(w.sites)")
-    if replacing { #expect(w.unbound > 0 || due, "no group was unbound for a dependency: \(w)") }
+    // Part 3, step 0, item 1: not asserted where every allocation collects
+    // (a forcing test in DependencyTests holds it).
+    if replacing { #expect(w.unbound > 0 || due || flushed, "no group was unbound for a dependency: \(w)") }
 }
 
 let randomInline = LateTally()
