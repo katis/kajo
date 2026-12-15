@@ -529,13 +529,84 @@ func nativeSpecialCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, 
     return unsafe a
 }
 
-/// VT_EXEC counted: by the instruction's first byte.
+/// VT_EXEC counted: by the instruction's first byte; part 4, step 1: a
+/// plain `push_closure` and `push_new_array` split (`NativeSlowTally.alloc`).
 func nativeExecCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP, _ fp: NP, _ hdr: NP) -> NativeAnswer {
     let s = unsafe nState(w)
-    let key = unsafe NativeSlowTally.exec &+ Int((nCode(s, hdr) + Int(pc)).pointee) &* 3
+    let code = unsafe nCode(s, hdr) + Int(pc)
+    let key = unsafe NativeSlowTally.exec &+ Int(code.pointee) &* 3
+    if let t = unsafe nativeSlowTally(s) { unsafe nativeAllocSplitExec(s, t, code, sp, fp, hdr) }
     let a = unsafe nativeExec(w, pc, sp, fp, hdr)
     if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, key, a) }
     return unsafe a
+}
+
+/// Part 4, step 1: what a plain `push_closure` or `push_new_array` at
+/// `code` is about to make, counted before the VM makes it.
+func nativeAllocSplitExec(_ s: StatePointer, _ t: UnsafeMutablePointer<UInt64>, _ code: UnsafePointer<UInt8>, _ sp: NP, _ fp: NP,
+                          _ hdr: NP) {
+    typealias T = NativeSlowTally
+    let om = unsafe s.pointee.om
+    switch unsafe Opcode.decode(code.pointee)?.base {
+    case .pushNewArray?:
+        let n = unsafe Int(code[1])
+        let b = T.newArrayBuckets.firstIndex { n <= $0 } ?? T.newArrayBuckets.count
+        unsafe t[T.newArray &+ b] &+= 1
+    case .pushClosure?:
+        let lit = unsafe Int(code[1]), copied = unsafe Int(code[2])
+        let method = unsafe Oop(raw: hdr[Frame.method])
+        let block = om.load(om.load(method, MethodLayout.literals), lit)
+        var home = 0
+        if methodFlags(om, block.raw) & MethodFlags.needsHome != 0 {
+            if methodFlags(om, method.raw) & MethodFlags.block != 0 { home = 1 }
+            else { home = unsafe hdr[Frame.context] & Oop.objectTagMask == 0 ? 2 : 3 }
+        }
+        unsafe t[T.closureHome &+ home] &+= 1
+        unsafe t[T.closureCopied &+ min(copied, 8)] &+= 1
+        let mark = unsafe s.pointee.young?.pointee.youngMark ?? 0
+        var foreign = 0
+        func check(_ v: UInt64) {
+            guard v & Oop.objectTagMask == 0 else { return }
+            let h = om.header(Oop(raw: v)).raw
+            if h & Header.youngBit != 0 && (h ^ mark) & Header.youngNurseryMask != 0 { foreign &+= 1 }
+        }
+        unsafe check(fp.pointee)
+        for i in 0..<copied { unsafe check((sp - copied + 1 + i).pointee) }
+        if foreign > 0 { unsafe t[T.closureForeign] &+= 1; unsafe t[T.closureForeignValues] &+= UInt64(foreign) }
+        if foreign == 0 && home == 0 && mark != 0 { unsafe t[T.closureEligible] &+= 1 }
+    default:
+        break
+    }
+}
+
+/// Part 4, step 1: what primitive 3 or 4 is about to be asked (the
+/// receiver at `sp - argc`), counted before it runs.
+func nativeAllocSplitPrim(_ s: StatePointer, _ t: UnsafeMutablePointer<UInt64>, _ prim: Int, _ argc: Int, _ sp: NP) {
+    typealias T = NativeSlowTally
+    guard prim == 3 || prim == 4 else { return }
+    let om = unsafe s.pointee.om
+    let cls = unsafe Oop(raw: (sp - argc).pointee)
+    let kindBase = prim == 3 ? T.p3Kind : T.p4Kind
+    guard om.isBehavior(cls) else { unsafe t[kindBase &+ 7] &+= 1; return }
+    let index = om.load(cls, ClassLayout.classIndex)
+    guard index.isSmallInteger, index.smallIntegerValue > 0, index.smallIntegerValue < Int64(om.classCount) else {
+        unsafe t[kindBase &+ 7] &+= 1
+        return
+    }
+    let ci = UInt64(index.smallIntegerValue)
+    let f = om.classFormat(ci)
+    let kind = Int(truncatingIfNeeded: (f.raw & ClassFormat.kindMask) &>> ClassFormat.kindShift)
+    unsafe t[kindBase &+ min(kind, 6)] &+= 1
+    if ci < UInt64(T.allocClasses) { unsafe t[(prim == 3 ? T.p3Class : T.p4Class) &+ Int(ci)] &+= 1 }
+    if prim == 3, argc == 1 {
+        let n = unsafe Oop(raw: sp.pointee)
+        if n.isSmallInteger, n.smallIntegerValue >= 0, n.smallIntegerValue < 1 << 31 {
+            let k = Int(n.smallIntegerValue)
+            let bytes = f.kind.isPointers ? (Int(f.namedSlots) &+ k) &* 8 : k &* f.kind.elementBytes
+            let b = T.p3ByteBuckets.firstIndex { bytes <= $0 } ?? T.p3ByteBuckets.count
+            unsafe t[T.p3Bytes &+ b] &+= 1
+        }
+    }
 }
 
 /// VT_PRIM counted: by the primitive's number (`x >> 16`).
@@ -543,6 +614,7 @@ func nativePrimitiveCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP
                             _ x: UInt64) -> NativeAnswer {
     let s = unsafe nState(w)
     let prim = Int(truncatingIfNeeded: x &>> 16)
+    if let t = unsafe nativeSlowTally(s) { unsafe nativeAllocSplitPrim(s, t, prim, Int(x & 0xFF), sp) }
     let a = unsafe nativePrimitive(w, pc, sp, fp, hdr, method, x)
     if let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(max(prim, 0), NativeSlowTally.prims &- 1) &* 3, a) }
     return unsafe a
@@ -560,6 +632,7 @@ func nativeSendSlowCounted(_ w: UnsafeMutableRawPointer, _ pc: UInt64, _ sp: NP,
         prim = untagged(om.loadAtomic(bodyOffset: om.stateWord(method), MethodLayout.primitive))
         if prim >= ActivationPrimitive.first && prim <= ActivationPrimitive.last { prim = 0 }
     }
+    if prim != 0, let t = unsafe nativeSlowTally(s) { unsafe nativeAllocSplitPrim(s, t, prim, Int(argcLen & 0xFF), sp) }
     let a = unsafe nativeSendSlow(w, pc, sp, fp, hdr, sel, argcLen, method)
     if prim != 0, let t = unsafe nativeSlowTally(s) { unsafe nativeSlowCount(t, NativeSlowTally.prim &+ min(prim, NativeSlowTally.prims &- 1) &* 3, a) }
     return unsafe a

@@ -172,7 +172,32 @@ enum NativeSlowTally {
     static let exec = specials * 2 * 3
     static let prim = exec + 256 * 3
     static let prims = 512
-    static let words = prim + prims * 3
+    /// Inlined sends, part 4, step 1: the allocations' split (one word a
+    /// key, counted before the VM runs the instruction or the primitive):
+    /// `push_closure` by its home (none; the enclosing closure's; a Context
+    /// the frame has; a Context to make) and by its copied count (0 to 7,
+    /// 8 and more); closures with a value young in another nursery and the
+    /// values; closures with no home and every value an immediate, old or
+    /// young in this worker's nursery; `push_new_array` by size; primitives
+    /// 3 and 4 by the class's kind (the six kinds, then refused before the
+    /// kind), primitive 3's body bytes, and by class index (up to
+    /// `allocClasses`).
+    static let alloc = prim + prims * 3
+    static let closureHome = alloc
+    static let closureCopied = alloc + 4
+    static let closureForeign = alloc + 13
+    static let closureForeignValues = alloc + 14
+    static let closureEligible = alloc + 15
+    static let newArray = alloc + 16
+    static let newArrayBuckets = [0, 1, 2, 3, 4, 8, 16, 32, 64, 128, 255]
+    static let p3Kind = alloc + 28
+    static let p4Kind = alloc + 36
+    static let p3Bytes = alloc + 44
+    static let p3ByteBuckets = [0, 64, 512, 8184, 32760]
+    static let allocClasses = 8192
+    static let p3Class = alloc + 50
+    static let p4Class = p3Class + allocClasses
+    static let words = p4Class + allocClasses
 }
 
 /// The outcome's word of a wrapper's answer: 0 "go on", 1 a function, 2 nil.
@@ -252,7 +277,7 @@ func nativeSlowReport(_ vm: VMPointer) -> [(String, String)] {
     var sum = [UInt64](repeating: 0, count: NativeSlowTally.words)
     var any = false
     for i in unsafe 0..<vm.pointee.workerCount where unsafe vm.pointee.workers[i].pointee.jit?.pointee.slow != nil { any = true }
-    if !any { return [("jitSlowSpecial", "-"), ("jitSlowExec", "-"), ("jitSlowPrim", "-")] }
+    if !any { return [("jitSlowSpecial", "-"), ("jitSlowExec", "-"), ("jitSlowPrim", "-"), ("jitSlowAlloc", "-")] }
     for i in unsafe 0..<vm.pointee.workerCount {
         guard let j = unsafe vm.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
         for k in 0..<NativeSlowTally.words { sum[k] &+= unsafe t[k] }
@@ -272,7 +297,43 @@ func nativeSlowReport(_ vm: VMPointer) -> [(String, String)] {
     return [("jitSlowSpecial", entries(NativeSlowTally.special, NativeSlowTally.specials * 2) { k in
                 "\(op(add + k / 2)).\(k % 2 == 0 ? "obj" : "imm")" }),
             ("jitSlowExec", entries(NativeSlowTally.exec, 256, op)),
-            ("jitSlowPrim", entries(NativeSlowTally.prim, NativeSlowTally.prims) { "p\($0)" })]
+            ("jitSlowPrim", entries(NativeSlowTally.prim, NativeSlowTally.prims) { "p\($0)" }),
+            ("jitSlowAlloc", nativeAllocSplit(vm, sum))]
+}
+
+/// Inlined sends, part 4, step 1: the allocations' split of the tally as
+/// one field (`NativeSlowTally.alloc`), `;`-separated parts of
+/// `name:count` entries; the classes as `index:count`, the ten largest.
+func nativeAllocSplit(_ vm: VMPointer, _ sum: [UInt64]) -> String {
+    typealias T = NativeSlowTally
+    func part(_ name: String, _ base: Int, _ names: [String]) -> String {
+        name + "=" + names.enumerated().map { "\($0.element):\(sum[base + $0.offset])" }.joined(separator: ",")
+    }
+    func buckets(_ b: [Int]) -> [String] {
+        var out: [String] = []
+        var lo = 0
+        for (i, hi) in b.enumerated() {
+            out.append(lo == hi ? "\(hi)" : "\(lo)-\(hi)")
+            lo = hi + 1
+            if i == b.count - 1 { out.append(">\(hi)") }
+        }
+        return out
+    }
+    func classes(_ base: Int) -> String {
+        var e: [(Int, UInt64)] = []
+        for c in 0..<T.allocClasses where sum[base + c] > 0 { e.append((c, sum[base + c])) }
+        e.sort { $0.1 > $1.1 }
+        return e.prefix(10).map { "\($0.0):\($0.1)" }.joined(separator: ",")
+    }
+    let kinds = ["fixed", "variable", "bytes", "words16", "words32", "words64", "other", "refused"]
+    return [part("closureHome", T.closureHome, ["none", "enclosing", "context", "make"]),
+            part("closureCopied", T.closureCopied, ["0", "1", "2", "3", "4", "5", "6", "7", "8+"]),
+            "closureForeign=\(sum[T.closureForeign]),values:\(sum[T.closureForeignValues])",
+            "closureEligible=\(sum[T.closureEligible])",
+            part("newArray", T.newArray, buckets(T.newArrayBuckets)),
+            part("p3Kind", T.p3Kind, kinds), part("p4Kind", T.p4Kind, kinds),
+            part("p3Bytes", T.p3Bytes, buckets(T.p3ByteBuckets)),
+            "p3Class=" + classes(T.p3Class), "p4Class=" + classes(T.p4Class)].joined(separator: ";")
 }
 
 /// Attach a worker's part 3a state (`attachNative`, with `--jit`): its
@@ -899,6 +960,16 @@ extension VM {
     /// outcome), read after the workers ended.
     func nativeSlowPrimCalls(_ n: Int) -> UInt64 { nativeSlowSum(NativeSlowTally.prim &+ n &* 3) }
     func nativeSlowExecCalls(_ op: Int) -> UInt64 { nativeSlowSum(NativeSlowTally.exec &+ op &* 3) }
+    /// Part 4, step 1, tests only: one word of the tally summed over the
+    /// workers (`NativeSlowTally.alloc`'s keys).
+    func nativeSlowWord(_ at: Int) -> UInt64 {
+        var n: UInt64 = 0
+        for i in unsafe 0..<state.pointee.workerCount {
+            guard let j = unsafe state.pointee.workers[i].pointee.jit, let t = unsafe j.pointee.slow else { continue }
+            n &+= unsafe t[at]
+        }
+        return n
+    }
     private func nativeSlowSum(_ at: Int) -> UInt64 {
         var n: UInt64 = 0
         for i in unsafe 0..<state.pointee.workerCount {
