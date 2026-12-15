@@ -3087,3 +3087,75 @@ brief's set and cost a few lines each, so they are built and said. Whether
 the send around a primitive costs more than the helper (the second
 candidate's condition) is read after step 2, from what a form leaves of
 its kernel's price.
+
+### Step 2: the forms' tables, before the code
+
+Each form is in the primitive method's activation function under
+`LOWER_PRIM_FORMS` (bit 33), for a method whose primitive is the form's and
+whose argument count is the primitive's own (a method of another count has
+no form: the VM's primitive fails it). Every check that does not hold
+tail-calls `k_prim` with the words the activation hands it today, so the
+VM's `primitiveSend` decides every case a form does not take. A form that
+answers stores its value in the receiver's slot (the slot the VM's
+`primitiveSend` writes, which a cold continuation loads), bumps its own
+word of the worker, and goes on at the caller's resume point as `k_prim`'s
+"go on" does (the resume table's entry for the send's resume index, the
+caller's fp and hdr, the value as the top operand). No form allocates,
+stores into the heap, stops or calls anything. A bound is checked on the
+tagged argument before any arithmetic on it.
+
+`byteAt:` (132, `Strings.swift`, `stringPrimitive`):
+
+| the VM checks, in order | the form |
+|---|---|
+| one argument | the method's argc is 1, at the lowering |
+| the receiver an object | the tag mask's bits 0 |
+| the receiver bytes (`isBytes`) | the header's bytes bit |
+| the argument a SmallInteger | its tag bit |
+| `i >= 1` | the tagged argument at least 3 (signed) |
+| `i <= count(of:)`, a long byte object's count from its back reference | the count field below `HDR_LONG_BYTES_FROM` (a long object is the VM's), then the tagged argument at most 2 × count + 1 |
+| the byte `loadByte(r, i - 1)`: the state word, then the byte | the state word loaded for this read, the byte at heap + state + 8 + i - 1, tagged |
+
+`slotAt:` (117, `KernelPrimitives.swift`):
+
+| the VM checks, in order | the form |
+|---|---|
+| one argument | argc 1 at the lowering |
+| the receiver an object | the tag mask's bits 0 |
+| not bytes | the bytes bit clear |
+| the argument a SmallInteger | its tag bit |
+| `1 <= i <= count(of:)` (a pointer object's count is the field's) | the tagged argument from 3 to 2 × count + 1 |
+| the slot (`load`: the state word, then the slot) | the barrier word first (below), then the state word loaded for this read and the slot |
+| `keepAliveRead`: when the barrier word is not 0, the out-of-line weak read barrier | the barrier word (the flag line's word `FLAG_BARRIER_WORD`) not 0: `k_prim`, so the VM reads with its barrier. Tested before the load, as the `at:put:` form tests it before its store: no poll lies between the test and the load, and a marking cycle's barrier-on round waits for every worker's acknowledgement at a poll before any stack is scanned, so a value read before this worker acknowledged is on its stack when the stacks are scanned |
+
+`byteSize` (133): one argument fewer (argc 0); the receiver an object; bytes;
+the count (a long object's from its back reference). The form: the tag
+mask, the bytes bit, the count field below the sentinel, the count tagged.
+
+`bitAnd:` (54, `objectModelPrimitive`, `integerArith`): argc 1; the receiver
+a SmallInteger or a LargeInteger; two SmallIntegers answer `x & y`; a
+LargeInteger on either side builds `BigInt`s and may allocate; anything
+else fails. The form: both tag bits (one test of `r & a & 1`), the answer
+`r & a` (two tagged SmallIntegers and-ed are the tagged and).
+
+`identityHash` (19, `primIdentityHash`): argc 0; a SmallInteger answers
+itself, anything else its entry index (`raw >> 4`) as a SmallInteger, an
+immediate included. The form: the same two cases, all its own; it has no
+way to `k_prim`.
+
+`scalarAt:` (124) and `scalarSizeAt:` (136, one case of `stringPrimitive`,
+with `decodeScalar`):
+
+| the VM checks, in order | the form |
+|---|---|
+| one argument | argc 1 at the lowering |
+| `isText`: an object whose class index is String's or Symbol's, with the bytes bit | the tag mask, the header's class field equal to `CLS_STRING` or `CLS_SYMBOL`, the bytes bit |
+| the argument a SmallInteger | its tag bit |
+| `decodeScalar(count, i - 1)`: `0 <= i - 1 < count` | the count field below the sentinel (a long object is the VM's), the tagged argument from 3 to 2 × count + 1 |
+| the first byte below 0x80 answers it (one byte); anything else decodes a longer scalar or fails | the byte read as `byteAt:`'s; below 0x80 answers, anything else `k_prim` |
+| 124: `Character(scalar)`; 136: the length | 124: the byte << 4 \| `CHAR_TAG` (`Oop(character:)`); 136: SmallInteger 1 |
+
+The broken variants, each a flag the tests set: `LOWER_BROKEN_PRIM_NO_BOUNDS`
+(bit 35: the upper bound left out), `LOWER_BROKEN_PRIM_NO_LONG` (bit 36: the
+long-object test left out) and `LOWER_BROKEN_PRIM_NO_BARRIER` (bit 37:
+`slotAt:` with the barrier word ignored).
