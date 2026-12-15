@@ -3468,3 +3468,58 @@ blocks added.
   control 0.978 to 1.017, the head 0.979 to 1.005; at 8 workers the control
   0.962 to 1.120, the head 0.961 to 1.077. No row past its control but the
   one said.
+
+### The rule's second block, and the defaults it names
+
+After the defaults' commit `just ios-check` (Xcode's compiler under strict
+memory safety) found two expressions to mark `unsafe` that PATH's toolchain
+had passed (the run line's report function's call with the VM's pointer;
+`RawArray.storageOffset`); 760bf9c marks them, and both toolchains build
+them clean (`gates/ios-check-2.txt`, `gates/clean-build-path.txt`). Its
+release `kajo`'s text is the same length as febf057's and differs in 431
+bytes of the report function, whose instructions moved (`runs/fixcmp/`).
+That is code that changed after the block, so by the rule the block ran
+again, with the rule, the launcher and the reader unchanged (their hashes the
+same), on a release `kajo` of 760bf9c as H (`rule/H/`; the first block's H is
+kept in `rule/H-883311d/` with its images; H's images made again by it;
+`images.sh` takes `SIDES` now, an image script, neither the launcher nor the
+reader). 760bf9c is after the first defaults' commit; every arm spells its
+three switches out, so the defaults in the binary decide nothing in the
+block. The block ran 08:54 to about 09:20 (`rule/run2.txt`, 810 launches)
+and `rule/read2.txt` is its reading. Both blocks are kept.
+
+| row | q | bound | P/T | PE/T | PEB/T | PEB/start | T/start |
+|---|---|---:|---:|---:|---:|---:|---:|
+| K | wall | 0.0150 | 0.9340 | 0.9282 | 0.9162 | 0.9213 | 1.0055 |
+| K | CPU | 0.0150 | 0.9443 | 0.9472 | 0.9407 | 0.9413 | 1.0007 |
+| T | wall | 0.0150 | 0.9681 | 0.9605 | 0.9576 | 0.9613 | 1.0039 |
+| T | CPU | 0.0164 | 0.9349 | 0.9309 | 0.9245 | 0.9315 | 1.0075 |
+| C1x | wall | 0.0150 | 1.0010 | 0.9984 | 1.0007 | 1.0010 | 1.0003 |
+| C2x | wall | 0.0150 | 1.0018 | 0.9998 | 1.0010 | 1.0004 | 0.9994 |
+| C3x | wall | 0.0150 | 0.9989 | 0.9982 | 0.9984 | 0.9988 | 1.0004 |
+
+Every clause reads YES for each of P, PE and PEB again (P4: 13.9 and 21.1
+million primitive answers, 3.0 and 4.3 million `class_of`, 80 and 94 blocks;
+P5 at most 1.0071; every launch right), no clause is near, and every bound
+is the floor or range/2 (at most 0.0164), so every cost clause could have
+read NO. PEB has the lowest median wall clock on K, and PE is within the
+bound of it on K and on T in both quantities (K wall 0.9282 against 0.9162,
+1.0131 against a bound of 0.015; K CPU 1.0069; T 1.0030 and 1.0069), so
+**the default the rule names is PE: the primitive forms and the exec forms
+on, the blocks off**. In the first block PE was 1.021 of PEB in K's wall
+clock, outside the bound; the blocks' own gain is about one percent of K
+(step 4's own before and after: 0.986), at the bound's edge, and the two
+blocks fall on either side of it. The rule decides on the block on the
+last code commit, which is the second.
+
+The second defaults' commit (6885bbd, the final code commit):
+`blocksWithMethodByDefault` is false again, its test reads it, and
+`jit-default` no longer asks for blocks added (280 checks in
+`scripts/check-tier-test.sh`). The native suites passed on it (130 + 8 tests,
+`runs/defaults2-tests.txt`). Its release `kajo` launched once on K with no
+switch set (`runs/final/k.err`): 268 of 268, `jitPrimForms=1 jitExecForms=1
+jitBlocks=0`, 14.0 million primitive answers, 3.0 million `class_of`. The
+`kajo aot` comparison done again on 6885bbd (`runs/aot/aot-cmp-2.txt`, the
+scratch build with the versions and the new constants put back,
+`Hprime2-tree`): 0 bytes differ from the start's in all three
+configurations.
