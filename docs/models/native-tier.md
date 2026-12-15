@@ -727,3 +727,33 @@ per unit, as in part 1a; the unbinding by the test seam
 (`VM.unbindNativeForTest`), which the code treats as a dependency's; a
 wrapper that is a primitive's early answer ("go on" with no stop since
 the call) is the no-stop branch, which reads nothing in either form.
+
+## Part 3 of inlined sends, step 4: a block added to a batch (2026-12-15)
+
+`docs/modules/inlined-sends.md`, "Part 3", step 4, written by part 3's
+build agent before the step's code. When the compile thread reads a
+method's facts it adds the block methods of its literal frame to the same
+batch; no worker asked for them. Part 3a's N (`twoGroups`) is such a member
+already (a second group in the method's unit, published in a participation
+of its own) but never dies. What the model gains, as the configuration
+switch `blockAdded` (with `twoGroups`; off by default, so every earlier
+configuration keeps its states) and the rule `addedHasSlot`:
+
+| Step | Production (part 3, step 4) |
+|---|---|
+| N added | at the method's facts' read (`P reads method 1's facts and adds N`), inside the facts' participation, N reachable from the method's literal frame: `compileBatch` takes a slot of the requests' weak list for it (`takeRequestSlot`) |
+| N dies | a stop of its own, once N's worker is done and before N is bound: the death pass clears the slot (`nativeDeathPass`) |
+| N's publication | reads N's slot inside N's participation (`requestMethod` in `publishCompiled`): cleared, N is dropped (`nativeRequestsDead`) |
+| `addedHasSlot` off | N is held by its raw id (the code's broken variant `jitBlocksAddedRaw`): nothing clears it and the publisher publishes a freed entry |
+
+Run: `~/kajo-scratch/inlining/v3/step4/model-1.txt` (`swift test -c release`,
+the new suite and part 3a's). `blockAddedAndForward` (part 3a's
+`twoGroupsAndForward` with `blockAdded`): 29 934 states, 115 693
+transitions, no violation under the store-buffer model; 11 065 states under
+sequential consistency, none. `twoGroupsAndForward` keeps its 23 663. With
+`addedHasSlot` off the explorer finds claim 4 (the publisher publishes N, an
+added block whose entry was freed). So an added block needs exactly a
+request's rule, a slot of the weak list read inside the publication's
+participation, and no other: it is alive when it is added (read from a
+live method's literal frame inside the facts' participation), which is the
+one point where it differs from a request.

@@ -237,6 +237,17 @@ public struct Configuration: Sendable {
     /// a request for a bound method was taken (asked twice), or in which N's
     /// group shares the unit of the method's (two groups).
     public var witnessAskedTwice = false
+    /// Inlined sends, part 3, step 4 (a configuration, with `twoGroups`): N
+    /// is a block the compile thread added to the method's batch, which no
+    /// worker asked for. It is added at the method's facts' read, alive
+    /// there, and may die (a stop of its own) once its worker is done and
+    /// before its publication.
+    public var blockAdded = false
+    /// Its rule: an added block takes a slot of the requests' weak list,
+    /// which the death stop clears, and N's publication reads it inside its
+    /// participation and drops N when it is cleared. Off: N is held by its
+    /// raw id, and its publication publishes an entry that was freed.
+    public var addedHasSlot = true
 
     /// Part 1a of inlined sends (a configuration): the unit's code names a
     /// second method D, whose body it runs inlined.
@@ -323,6 +334,13 @@ public struct Configuration: Sendable {
         var c = compileAndDie
         c.workerRequests = true
         c.interpreterEntry = true
+        return c
+    }
+    /// Inlined sends, part 3, step 4: N a block added to the batch, which
+    /// may die before its publication; the method forwarded at any point.
+    public static var blockAddedAndForward: Configuration {
+        var c = twoGroupsAndForward
+        c.blockAdded = true
         return c
     }
     /// Part 3a, step 0d: one unit of two groups and a forward between them.
@@ -503,6 +521,11 @@ public struct State: Hashable {
     /// Part 1b, step 0: workers that have not passed a point outside native
     /// code since the last stop that unbound M's group for D.
     var unbindNeeds: [Bool] = []
+    /// Inlined sends, part 3, step 4: N added to the batch (at the method's
+    /// facts' read), N dead, and N's slot cleared by its death.
+    var nAdded = false
+    var nDead = false
+    var nSlotCleared = false
 }
 
 /// Where a request's entry leads (part 2b).
@@ -1023,7 +1046,8 @@ struct Model: ExplorableModel {
                     n.pub.dep = depRead(s)
                     n.pub.epoch = s.methodEpoch
                     n.pub.pc = next(.factsRead)
-                    add("P reads method \(s.content)'s facts", n)
+                    if c.blockAdded { n.nAdded = true }
+                    add("P reads method \(s.content)'s facts\(c.blockAdded ? " and adds N, the block of its literal frame" : "")", n)
                 }
             case .factsLeave:
                 n.pub.participating = false
@@ -1157,7 +1181,17 @@ struct Model: ExplorableModel {
                 n.pub.pc = .checkN
                 add("P becomes a participant to publish N", n)
             case .checkN:
-                if c.publishReadsUnitState && s.unitLife[Int(p.unit)] != 1 {
+                // Part 3, step 4: an added block's slot, read inside N's
+                // participation; cleared by its death, N is dropped. Held
+                // by its raw id (the rule off), a dead N is published.
+                if c.blockAdded && c.addedHasSlot && s.nSlotCleared {
+                    n.pub.participating = false
+                    n.pub.unit = -1
+                    n.pub.pc = .request
+                    add("P reads N's slot: cleared (N died), N is dropped", n)
+                } else if c.blockAdded && s.nDead {
+                    add("P publishes N", n, bad(.nothingFreedIsUsed, "the publisher publishes N, an added block whose entry was freed"))
+                } else if c.publishReadsUnitState && s.unitLife[Int(p.unit)] != 1 {
                     n.pub.participating = false
                     n.pub.unit = -1
                     n.pub.pc = .request
@@ -1232,6 +1266,17 @@ struct Model: ExplorableModel {
                 }
                 add("STOP final mark: the method is dead\(s.bound && c.weakBoundList ? ", its line is emptied and unit \(s.boundUnit) retired" : "")", n)
             }
+        }
+        // Inlined sends, part 3, step 4: N, a block added to the batch, dies
+        // once its worker is done and before it is bound (a stop of its
+        // own); its slot is cleared in that stop.
+        if c.blockAdded && s.nAdded && !s.nDead && !s.boundN && stopEnabled(s)
+            && s.workers.indices.contains(where: { sendsN($0) && s.workers[$0].pc == .done }) {
+            var n = s
+            n.nDead = true
+            if c.addedHasSlot { n.nSlotCleared = true }
+            noteStop(&n)
+            add("STOP final mark: N, the added block, is dead\(c.addedHasSlot ? ", its slot cleared" : "")", n)
         }
         // Part 1a: D's program step and stops.
         if c.depMayDie && !s.dDropped && s.dContent == 1 {

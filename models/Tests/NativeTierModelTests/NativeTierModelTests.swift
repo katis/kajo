@@ -23,6 +23,7 @@ func configuration(_ name: String) -> Configuration {
     case "hotAndForward": .hotAndForward
     case "hotAndDie": .hotAndDie
     case "twoGroupsAndForward": .twoGroupsAndForward
+    case "blockAddedAndForward": .blockAddedAndForward
     case "depAndForward": .depAndForward
     case "depAndDie": .depAndDie
     case "depCompileAndForward": .depCompileAndForward
@@ -468,5 +469,31 @@ func configuration(_ name: String) -> Configuration {
         c.pollRechecksAfterStop = false
         let r = check("wrapper: a poll goes on with no read after a stop (\(name))", c)
         #expect(r.violations[.codeMatchesMethod] != nil)
+    }
+}
+
+/// Inlined sends, part 3, step 4 (docs/modules/inlined-sends.md, "Part 3"):
+/// N is a block the compile thread added to the method's batch at the
+/// method's facts' read (no worker asked for it); it may die before its
+/// publication. With its slot of the weak list (cleared at its death, read
+/// inside N's participation) every claim holds; held by a raw id the
+/// publisher publishes a freed entry.
+@Suite struct TheAddedBlockClaimsHold {
+    @Test func inItsConfiguration() {
+        let c = Configuration.blockAddedAndForward
+        let r = check("blockAddedAndForward", c)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0 && r.witnesses > 0, "\(r)")
+        var sc = c
+        sc.sequentiallyConsistent = true
+        let r2 = check("blockAddedAndForward (sequentially consistent)", sc)
+        #expect(r2.violations.isEmpty && r2.finishedRuns > 0, "sc")
+    }
+
+    @Test func anAddedBlockHasASlot() {
+        var c = Configuration.blockAddedAndForward
+        c.addedHasSlot = false
+        let r = check("block added: a raw id", c)
+        #expect(r.violations[.nothingFreedIsUsed] != nil)
+        print("found: \(r.violations.keys.sorted { $0.rawValue < $1.rawValue })")
     }
 }
