@@ -2751,3 +2751,217 @@ there first.
 **Not verified.** The agent's runs by hand under the sanitizer, in a
 release build, on Linux and under seeds; its `kajo aot` comparison; the
 iPhone matrix, which did not run.
+
+## Part 3: the VM's calls from compiled code
+
+Briefed 2026-12-15 by the main session while the owner was away, from a
+reader's facts (`~/kajo-scratch/inlining/v3/facts.md`, read at e0cf756;
+a fact is checked in the code before it is leaned on) and from a count
+of its own on the head (`~/kajo-scratch/inlining/v3/look/`, one launch a
+row with `KAJO_JIT_TALLY=1`). The defaults are decided by a rule written
+before the agent started (`~/kajo-scratch/inlining/v3/rule.txt`, with
+its time and hash).
+
+### Where compiled code still calls the VM
+
+With the forms, the special sends and inlining on, a run of the
+kernel's 268 tests makes 33.3 million calls from compiled code into the
+VM (48.8 million on the development tests):
+
+| way in | kernel's tests | what |
+|---|---:|---|
+| the primitive helper | 19.3 million | `String>>byteAt:` (132) 5.7, `Object>>slotAt:` (117) 4.6, `scalarSizeAt:` (136) 1.2, `basicNew:` (3) 1.1, `scalarAt:` (124) 1.1, `encode:at:` (128) 1.0, `basicNew` (4) 0.9, `byteSize` (133) 0.67, `sameBytesAs:` (121) 0.65, `bitAnd:` (54) 0.59, `classAt:` (118) 0.46, `replaceFrom:...` (38) 0.30, `copyFrom:to:` (127) 0.28, `identityHash` (19) 0.14 |
+| VT_EXEC | 12.0 million | `push_closure` 7.1, `class_of` 2.9, `push_new_array` 1.2, `nonlocal_return` 0.83 |
+| VT_SPECIAL | 1.9 million | `at:put:` the form does not take 1.27, `value`s on a closure whose block has no code 0.67 |
+
+What the reader found about them (the facts' letters):
+
+- A primitive the helper runs pays a `save`, a `restore`, a method held
+  and released, a token compared and up to three out-of-line calls
+  around a body that is five lines for `byteAt:` (A0b, B9, B10, S4).
+  None of the fourteen has a quick path.
+- After every instruction the VM runs through VT_EXEC, the method goes
+  on in its cold function: a jump table over every pc and every operand
+  loaded again from the frame, until the next send or backward jump
+  (D6, D7, S3). 11.2 million times on the kernel's tests.
+- `class_of` allocates nothing and stops nowhere; it needs the class
+  table, which no layout constant reaches (D11, A21, S10).
+- A block is compiled only when it is asked for itself, on a
+  direct-mapped table of 512 lines that asks once for good; the run
+  shows 58 734 evictions beside the 0.67 million `value`s on blocks
+  with no code (F15 to F17, S9).
+- No gate and no test reads a store table of code made under the JIT's
+  flags (C18, S2).
+
+### What is built
+
+Compile thread only, as part 2: every new shape is under a flag `kajo
+aot` never sets, and its objects stay the start's byte for byte. The
+flags' bits 0 to 31 are taken; new ones start at 32 (J8).
+
+**Step 0: leftovers, each its own commit.**
+
+1. The random suite that is thin by its rate (decision 118:
+   `randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods`
+   under `collectEveryAllocation`, 94 to 258 of 300 seeds). A forcing
+   test holds what the chase waits for (a group unbound for a
+   dependency while every allocation collects), with its broken variant;
+   then the configuration is taken out of the seed chase, as part 3b did
+   for `stopEveryPoll`. The chase's own rate is counted first (how many
+   seeds of 300 unbind, in a plain build) and said.
+2. A gate run says which Xcode it ran on: `gates.log`'s start line of
+   each gate that calls `xcodebuild` or `devicectl` names `xcodebuild
+   -version`'s two words, and the run's last line says when the version
+   at its end is not the one at its start. `check-tier-test` has the
+   case.
+3. A store table of code made under the JIT's flags. The lowering's
+   object front, given the JIT's flags (the forms, the special sends,
+   inlining, and this part's), writes its table and
+   `scripts/store-check.awk` reads it, in a test or in `native-cc`,
+   whichever needs no new way into `kajo aot`'s options; `form_at_put`'s
+   and `inline_store`'s heap stores are then rows that must be `stlr`s.
+   Its broken variant: `LOWER_BROKEN_PLAIN_STORE`'s twin for a form's
+   store, or the existing one if it reaches it.
+4. `k_special_send`'s frame (decision 118). Moved off the `k_special`
+   way, or the function split by kind, if the special-send micro kernel
+   (`~/kajo-scratch/inlining/v2/part2/rule/m`) then runs at least 2
+   percent fewer worker instructions and the kernel's tests no more;
+   else not built and the reading said.
+
+**Step 1: the price of one call, before any of step 2's code.** Micro
+kernels in kasm or Smalltalk that do one thing an iteration (`byteAt:`,
+`slotAt:`, a closure made and not called, `class`, `basicNew`, a `value`
+on a block with no code) and their base; the worker's instructions and
+cycles an iteration over the base, interpreted and under the hot JIT.
+Each price is multiplied by the count above and set against the row's
+whole: the table says what each step below can buy at most on the
+kernel's tests. Written into the doc and committed first. A step whose
+ceiling is under half a percent of the row is not built, and said.
+
+**Step 2: primitives answered in compiled code** (`LOWER_PRIM_FORMS`).
+A primitive method's activation function is today one tail call of
+`k_prim` (B4). Under the flag the activation of a chosen primitive makes
+the primitive's own checks, answers, and goes on at the caller's resume
+point as `k_prim`'s "go on" does (B5), with no call of the VM; any
+failed check takes `k_prim` as before, so the VM's code stays the one
+place every refusal is decided. The first set, by count and by what
+they need:
+
+- 132 `byteAt:` (an object with the bytes bit, a SmallInteger index in
+  the count field's range, not a long byte object);
+- 117 `slotAt:` (not bytes, the index in range, and the barrier word 0:
+  the VM's `keepAliveRead` runs only when it is not, I6);
+- 133 `byteSize`, 54 `bitAnd:` on two SmallIntegers, 19 `identityHash`;
+- 136 and 124 for a one-byte scalar (text, the offset in range, the byte
+  below 0x80), every other case the VM's.
+
+Each form takes only cases the VM's primitive answers without
+allocating, stopping or failing, reads a body through the state word
+just loaded (I9), and has a counter of its own in the worker's last
+field. What a form needs that the facts lack (the classes of String and
+Symbol, the Character immediate's shape) is a new constant; the facts'
+version moves, and the interface version and layout hash with the
+worker's new words. Not in the set: anything that stores (128, 38),
+loops over bytes (121) or allocates (3, 4, 127).
+
+If step 1 shows the send around the primitive (the flush, two indirect
+tail calls, the operands loaded again) costing more than the helper, a
+second candidate is the same forms at an inlined site: part 1b's
+inliner takes a guessed callee whose primitive has a form, behind the
+send's own lookup and compare. Built only then, and only after the
+first is measured.
+
+**Step 3: the instructions VT_EXEC runs** (`LOWER_EXEC_FORMS`).
+
+- `class_of` in compiled code, if the class table can be read safely:
+  the agent finds every writer of the table's storage and whether each
+  runs in a stop; if so the worker gets a word that reaches it and the
+  form is the VM's `classIndexOf` and one load; if any writer runs
+  beside workers, `class_of` stays the VM's and only its continuation
+  changes. Primitive 118 takes the same word if it is built.
+- The pc after `push_closure`, `push_new_array` and `class_of` becomes a
+  hot pc under the flag, so the method goes on in straight code. What
+  that adds in compiled bytes is measured on both test rows before it
+  is kept.
+
+Allocating in compiled code (a closure, an Array, `basicNew`) is not
+this part: it is the next one, with the nursery's words, their other
+writers and the verifiers' expectations written down first (the facts'
+section E is its start).
+
+**Step 4: a method's blocks are compiled with it**
+(`NativeJitConfig.blocksWithMethod`). When the compile thread reads a
+method's facts it adds the block methods of its literal frame, and
+theirs, to the same batch (each a method of its own with its own weak
+slot, hash and line, as a requested block is today). The model is read
+for whether a batch member that was not asked for needs anything a
+request has (a slot under `requestLock`, the drop when it dies before
+its turn); what the model lacks is added first. Its counters: blocks
+added, and `value`s on a block with no code before and after.
+
+**The defaults.** Each step is a switch that is off until the rule
+names it. The rule's candidates are cumulative (the primitive forms;
+those and the exec forms; those and the blocks); a step whose own
+before and after on the two test rows shows a cost above the bound is
+left out of the later arms, and said.
+
+### Tests
+
+- Each primitive form: its answer on every case of the primitive's own
+  table (in range, out of range, wrong kinds, a long byte object, a
+  read-only receiver where it matters, the barrier word set for 117),
+  equal to the interpreter's; its counter; the VM called for exactly the
+  cases the form leaves. A broken variant a form (a missing bounds
+  check, the long-object test left out, 117 with the barrier word
+  ignored) each failing a named check.
+- 117 beside marking: a weak holder read through the form while a cycle
+  marks, the state held, the referent kept alive by the VM's path; the
+  broken variant loses it (the marking suite's keep-alive test is the
+  model).
+- A byte object relocated while a form reads it: the state held as the
+  relocation tests hold it.
+- `class_of`: every kind of receiver (each immediate, an object, a
+  class, a metaclass), and a class defined and removed between two
+  reads.
+- The hot continuation: a method that makes a closure in a loop runs no
+  cold function after the first iteration (a counter or the disassembly,
+  said which).
+- Blocks with their method: a block never asked for is bound when its
+  method is; a block method that dies before the batch publishes is
+  dropped; `value`s on unbound blocks fall on a kernel that makes them.
+- The random programs under the hot JIT with the three switches on,
+  tallies of their own, in the configurations part 2's suite runs.
+- The store table under the JIT's flags (step 0), with this part's
+  shapes in it.
+- An older module refused at the bind (the interface version).
+
+### The bar
+
+- `interpret` and every checked function of the hot path the same, or
+  each difference named with its reason; a new word of the worker is
+  its last field.
+- `kajo aot`'s objects the start's byte for byte in the three
+  configurations; `scripts/native-sends.txt` and `native-cc`'s ceiling
+  unmoved.
+- The A/B beside its control, interpreted and under `--jit hot`, the
+  loop's place printed on both sides; no row under two seconds decides
+  anything.
+- The rule's reading, and the defaults in the code what it names, with
+  the tests that read a default and `jit-default`'s check changed in
+  the same commit.
+- The core tier on the final code commit. `matrix-iphone` fails at its
+  build until the owner installs Xcode 27.3's device components; a tier
+  whose one failure is that is said so and not run again.
+
+### Questions, each built as recommended (the owner may reverse)
+
+1. Primitives answered in the activation first, at an inlined site only
+   if the price says so. Recommended: yes.
+2. Allocation in compiled code waits for the next part. Recommended:
+   yes; it is the largest single count (closures, 7.1 million) and the
+   most delicate.
+3. Blocks compiled with their method by default if the rule passes it.
+   Recommended: yes; it is what a usual JIT does.
+4. The foreign-function interface follows the allocation part.
+   Recommended: decide after this part's numbers; the owner's order was
+   the JIT, then the FFI.
