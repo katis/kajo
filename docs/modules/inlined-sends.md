@@ -3636,3 +3636,103 @@ and at 8 mod 64 in the product's form, and finds 162 of 162 names.
 - The blocks compiled with their method are built and off by default: the
   second block read them within the bound of the forms alone. They remove
   about a quarter to a half of the `value`s that end interpreted.
+
+## The main session's check of part 3
+
+2026-12-15, under a rule written before the agent started
+(`~/kajo-scratch/inlining/v3/verify/rule.txt`, with its time). The files
+are under `~/kajo-scratch/inlining/v3/verify/`.
+
+- **The forms beside the VM's primitives.** `F::prim_form` read whole
+  beside primitives 132, 133, 124 and 136 (`ObjectModel/Strings.swift`),
+  117 (`ObjectModel/KernelPrimitives.swift`), 19
+  (`Interpreter/Primitives.swift`) and `integerArith` for 54, with
+  `count(of:)`, `loadByte`, `isBytes`, `Oop(character:)` and
+  `Oop(smallInteger:)`: each case a form answers is a case the primitive
+  answers the same, with no allocation, stop or failure; a form reads the
+  header from the entry and the body through the state word loaded for
+  that read; the way on (the receiver's slot, the caller's resume entry,
+  the caller's fp and hdr) is `k_prim`'s "go on" word for word. A form
+  takes no token as `k_prim` does: no stop lies between the caller's send
+  and the form's answer, as for a compiled leaf's own return. No fault
+  found.
+- **The class table.** Its writers found again by a grep of the main
+  session's own (`registerClass`, `unregisterLastClasses`, `setClassOop`,
+  `makeClassHole`, `becomeForward`'s rewrite, the snapshot loader's
+  append, `free`): the agent's seven, each before the VM, after it or
+  inside `inStop` or `stopWorld`. The table holds oops, which a moved
+  body does not change.
+- **The added blocks.** Two things suspected and read away:
+  `requestNamesAMethod` on a literal reads the entry table only (the
+  state word and the header are the entry's two words), so the compile
+  thread reads no body that is not pinned; and `publishCompiled` makes
+  the republication wait (`nativeRebindWait`) for every member of a
+  batch, an added block among them. The model's change read: N added at
+  the facts' read, its slot cleared by its death, the rule off finding
+  claim 4.
+- **Read against the brief's Tests list**, two items are narrower than
+  the list and were not said: `classOfReadsTheTableAfterItGrewInAStop`
+  grows the table and removes no class; the store table's test
+  (`theStoreTableOfTheCompileThreadsShapesNamesEveryStore`) lowers with
+  the flags of parts 1b and 2 and none of this part's, and its facts
+  hold no primitive method. Also found: the doc comment of
+  `NativeSpecialWords` in `Workers/Worker.swift` now sits above
+  `NativePart3Words`.
+- **Step 1.** The ceilings' arithmetic done again from `price-1.txt` and
+  the counts: each as the table has it but the hot pc's, which is 4.6
+  percent by the table's own price and not "under 2.7". One price
+  repeated (`z3.txt`): `byteAt:` under the hot JIT 452.4 and 453.3
+  instructions and 67.4 and 68.2 cycles an iteration over the base, the
+  agent's 453.0 and 67.7.
+- **Runs of its own** (`w3.sh`, `w3-log.txt`): `just model-check` 98
+  tests, rc 0; the new and changed suites in a debug build, 35 tests in 6
+  suites (`v7-suites.txt`: `PrimFormsTests`, `ExecFormsTests`,
+  `BlocksWithMethodTests`, `DependencyTests`, `SwitchTableTests`,
+  `TallyRuleTests`, the layout tests, the store table's test, the part 3
+  random suite with 135 to 182 blocks added a configuration);
+  `KAJO_PRIM_FORMS_BROKEN=slotat` traps with "KajoVM/ObjectMemory.swift:241:
+  Assertion failed" (`v7-broken-slotat.txt`); `scripts/lower-build.sh
+  test` 34 of 34; `scripts/check-tier-test.sh` 280 checks, ok.
+- **The disassembly diff** by the main session (`z8/out/list.txt`,
+  61b21e9 against 6885bbd): 430 functions compared, 429 the same,
+  `interpret` among them (1543 lines); the specialized
+  `Interpreter.init(image:)` differs (the worker's new last field) and
+  three `Array<NativeReqDep>` specializations are the start's only.
+- **The rule.** The file's hash is the one noted before the agent
+  started. A reader of the main session's own (`rd3.py`, part 2b's
+  `rd2b.py` changed for the arms, the rows, each switch's counter and
+  the fewest-switches clause) over both blocks (`read-mine-run1.txt`,
+  `read-mine-run2.txt`): the agent's ratios to four digits, every clause
+  YES for P, PE and PEB in both, no clause near; the first block names
+  PEB (PE at 1.0208 of it in K's wall clock, bound 0.0150), the second
+  PE (1.0131). The defaults in the code are the second block's, and
+  6885bbd changes the default, its test and `jit-default`'s check and
+  nothing else.
+- **Launches of its own** (`z3.py`, `z3.txt`; the head's release `kajo`
+  built by `w3.sh` with its own image, the start's from the agent's
+  `rule/S`; K, two launches an arm, rotated): the default with nothing
+  set says `jitPrimForms=1 jitExecForms=1 jitBlocks=0` and reads 0.915
+  of the twins' wall clock and 0.939 of their CPU (the spelled-out PE
+  0.903 and 0.931), 0.930 and 0.949 of the start's; the twins against
+  the start 1.016 and 1.010, where the block's eighteen launches read
+  1.0055 and 1.0007. Every launch 268 of 268.
+- **The tier from its files** (`check/`): `failed=1` on 2022328, the one
+  failure `matrix-iphone` at its build (CoreSimulator out of date, the
+  CoreDevice plug-in not loading); every gate `leftover=0`; `margins.md`
+  with no THIN and no PAST row; against part 2b's tier `arc-check` and
+  `seeded` much shorter (warm builds: `Build complete` in 0.57 s where
+  part 2b's read 152 s) and `tsan-load` 3564 s against 4094; the A/B's
+  1-worker rows 0.991 to 1.008 at equal instructions with the loop at 0
+  and 32 mod 64; the Mac matrix 159 rows, 12 frames missed in 3 ring
+  rows under the oracle, no fallback; Xcode 27.3/27C47 on the run's
+  first line and each Xcode gate's.
+- **The doc and the tree.** The agent's hunks are one, at the file's
+  end; the brief above them is unchanged; no process and no container
+  of the agent's alive; the tree clean; no token and no environment dump
+  in a kept file (the launcher hands its own environment to its
+  children and writes none of it).
+
+Not verified: the agent's sanitizer, release, Linux and seeded runs by
+hand (read, not repeated); the development tests by launches of the
+main session's own; the tallies' readings; why the two blocks differ on
+the blocks' gain.
