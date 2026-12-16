@@ -353,7 +353,7 @@ public enum Headless {
         }
         let c = image.om.counters
         let ts = Clock.wallNs() / 1000
-        events(Array("{\"v\":1,\"kind\":\"gc\",\"ts\":\(ts),\"collection\":\"summary\",\"pauses\":\(scavenges + full + other),\"scavenges\":\(scavenges),\"full\":\(full),\"collections\":\(c.collections),\"allocations\":\(c.allocations),\"verify\":\"\(options.level.name)\",\"verifies\":\(c.verifierRuns),\"weakOnlyCopies\":\(vm.youngCounters.weakOnlyCopies),\"ycPromoted\":\(vm.youngCounters.promotedObjects),\(delayLatenessJSON(vm.delayLateness, form: vm.life.timerForm))}".utf8))
+        events(Array("{\"v\":1,\"kind\":\"gc\",\"ts\":\(ts),\"collection\":\"summary\",\"pauses\":\(scavenges + full + other),\"scavenges\":\(scavenges),\"full\":\(full),\"collections\":\(c.collections),\"allocations\":\(c.allocations),\"verify\":\"\(options.level.name)\",\"verifies\":\(c.verifierRuns),\"weakOnlyCopies\":\(vm.youngCounters.weakOnlyCopies),\"ycPromoted\":\(vm.youngCounters.promotedObjects),\(delayLatenessJSON(vm.delayLateness, form: vm.life.timerForm)),\(foreignJSON(vm))}".utf8))
         if let error { return .failure(.vm(error)) }
         guard answer.isSmallInteger else { return .failure(.notAnInteger("\(answer)")) }
         return .success(answer.smallIntegerValue)
@@ -577,7 +577,7 @@ public enum Headless {
             ("savesDropped", v[.savesDropped]),
             // Calling C, part 1: C functions called, and calls refused for a value.
             ("foreignCalls", v[.foreignCalls]), ("foreignRefused", v[.foreignRefused]),
-            ("foreignDirect", v[.foreignDirect]), ("foreignCopied", v[.foreignCopied]),
+            ("foreignDirect", v[.foreignDirect]), ("foreignCopied", v[.foreignCopied]), ("foreignFindings", v[.foreignFindings]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),
@@ -596,6 +596,14 @@ extension Headless {
     /// lateness counter's run-line fields.
     /// Since the strict timer (docs/modules/strict-delay-timer.md) the
     /// first field is the form the Delays' timers were armed in.
+    /// Calling C (parts 1 and 2): the calls' counters in the gc summary
+    /// event, which `kajo test` prints.
+    static func foreignJSON(_ vm: VM) -> String {
+        let v = vm.counters
+        return "\"foreignCalls\":\(v[.foreignCalls]),\"foreignRefused\":\(v[.foreignRefused]),\"foreignDirect\":\(v[.foreignDirect]),"
+            + "\"foreignCopied\":\(v[.foreignCopied]),\"foreignFindings\":\(v[.foreignFindings]),\"foreignChecking\":\(vm.life.foreign.config?.checking == true)"
+    }
+
     static func delayLatenessFields(_ d: DelayLateness, form: DelayTimerForm) -> [(String, String)] {
         [("delayTimer", form.name), ("delaysFired", "\(d.fired)"),
          ("delayLateMeanMs", d.fired == 0 ? "-" : unsafe String(format: "%.3f", d.meanMs)),

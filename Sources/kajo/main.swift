@@ -27,7 +27,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo run|test ... --compile all|product [--compile-verify]
        kajo run|test ... --jit all|product|hot|off [--native <unit 0.dylib>]
-       kajo run|test ... --foreign on|off
+       kajo run|test ... --foreign on|off|check
        kajo version
 \(clientUsage)
 
@@ -47,7 +47,11 @@ foreign (run, test, run --protocol): a method with a <cfunction: 'name'>
 pragma calls that C function (docs/modules/ffi-call.md). kajo run and
 kajo test allow it on a development image; a serving kajo (--protocol)
 only with --foreign on; --foreign off refuses it anywhere; a release image
-never calls C.
+never calls C. --foreign check allows calls as on does and copies every
+byte argument between guards of known bytes, a ByteArray's copy compared
+after the call: each byte C wrote outside its buffer, or into one it may
+only read, is one line on standard error and counted (foreignFindings);
+the call's answer stands.
 
 saves (run, test, run --protocol): a program saves its image with
 Smalltalk snapshot: 'name', where name is a file name and never a path

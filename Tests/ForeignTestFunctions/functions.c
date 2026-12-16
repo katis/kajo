@@ -131,6 +131,9 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
     for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)(seed + i);
     atomic_store(&holding, 0);
 }
+void kt_over(uint8_t *b, uint32_t n) { atomic_fetch_add(&counted, 1); b[n] = 0x11; }
+void kt_under(uint8_t *b) { atomic_fetch_add(&counted, 1); b[-1] = 0x22; }
+void kt_write_ro(uint8_t *b) { atomic_fetch_add(&counted, 1); b[0] ^= 0xFF; }
 uint64_t kt_count_sum(const uint8_t *b, int64_t n) {
     atomic_fetch_add(&counted, 1);
     uint64_t s = 0;
@@ -200,6 +203,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_count_str), F(kt_fill_check), F(kt_static_str), F(kt_bad_utf8), F(kt_null_str), F(kt_long_str), F(kt_free),
     F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_hold_fill_found), F(kt_hold_fill_found_after), F(kt_holding), F(kt_release), F(kt_fill_check2), F(kt_fill_check_in),
     F(kt_count_sum), F(kt_count_cell32), F(kt_count_cell64), F(kt_count_two),
+    F(kt_over), F(kt_under), F(kt_write_ro),
     { 0, 0 }
 };
 

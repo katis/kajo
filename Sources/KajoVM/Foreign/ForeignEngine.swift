@@ -69,14 +69,25 @@ public final class ForeignConfig: Sendable {
     /// system's loader.
     public let libraries: [String: [String: UInt]]
     public let switches: ForeignTestSwitches
+    /// Calling C, part 2, part 5: the checking mode (`--foreign check`).
+    /// Every byte argument is copied whatever its size, between guards of
+    /// known bytes, and a `ByteArray` or `CString` argument's copy is
+    /// compared after the call with what went in; each finding is a line
+    /// handed to `report` and counted (`foreignFindings`), and never fails
+    /// the call, which has run.
+    public let checking: Bool
+    public let report: (@Sendable (String) -> Void)?
 
     public init(engine: ForeignEngine?, refusal: String? = nil, stamp: Int64? = nil,
-                libraries: [String: [String: UInt]] = [:], switches: ForeignTestSwitches = ForeignTestSwitches()) {
+                libraries: [String: [String: UInt]] = [:], switches: ForeignTestSwitches = ForeignTestSwitches(),
+                checking: Bool = false, report: (@Sendable (String) -> Void)? = nil) {
         self.engine = engine
         self.refusal = refusal
         self.stamp = stamp
         self.libraries = libraries
         self.switches = switches
+        self.checking = checking
+        self.report = report
     }
 }
 

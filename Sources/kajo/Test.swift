@@ -125,6 +125,11 @@ func runTests(_ args: [String]) -> Never {
     let delays = "delayTimer=\(summary?["delayTimer"] as? String ?? "-") " + ["delaysFired", "delayLateMaxUs", "delaysLate10ms", "delaysLate100ms"]
         .map { "\($0)=\((summary?[$0] as? Int).map(String.init) ?? "-")" }.joined(separator: " ")
     FileHandle.standardError.write("kajo test: \(delays)\n".data(using: .utf8)!)
+    // Calling C (parts 1 and 2): the calls, refusals, byte arguments passed
+    // where they lie and copied, and what the checking mode found.
+    let foreignFields = ["foreignCalls", "foreignRefused", "foreignDirect", "foreignCopied", "foreignFindings"]
+        .map { "\($0)=\((summary?[$0] as? Int).map(String.init) ?? "-")" }.joined(separator: " ")
+    FileHandle.standardError.write("kajo test: foreign=\((summary?["foreignChecking"] as? Bool) == true ? "check" : "-") \(foreignFields)\n".data(using: .utf8)!)
     // AOT 1: the native engine's counts (bound, interpreted, declined, switches).
     for e in events where e.starts(with: Array("{\"v\":1,\"kind\":\"native\"".utf8)) {
         FileHandle.standardError.write(Data(Array("native: ".utf8) + e + [10]))

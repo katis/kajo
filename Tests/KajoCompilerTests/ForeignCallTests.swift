@@ -86,6 +86,10 @@ FT class >> box [
     "release ^<Void>|kt_release",
     "addEachRO: b <ByteArray> n: n <UInt32> d: d <UInt8> ^<Void>|kt_add_each",
     "lsum: b <ByteArray> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
+    "over: b <InOutBytes> n: n <UInt32> ^<Void>|kt_over",
+    "under: b <InOutBytes> ^<Void>|kt_under",
+    "writeRO: b <ByteArray> ^<Void>|kt_write_ro",
+    "writeROString: s <CString> ^<Void>|kt_write_ro",
     "lsumInOut: b <InOutBytes> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
     "lsumAt: b <ExternalAddress> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
     "lcell32: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell32|<length: #n of: #b>",
@@ -118,7 +122,8 @@ let foreignTestLibrary: [String: UInt] = {
 
 /// A shell over the foreign image with the engine and the test library.
 func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engine: Bool = true, refusal: String? = nil,
-                  workers: Int = 2, stress: String = "", relocationStress: String = "", markingStress: String = "") throws -> ShellVM {
+                  workers: Int = 2, stress: String = "", relocationStress: String = "", markingStress: String = "",
+                  checking: Bool = false, report: (@Sendable (String) -> Void)? = nil) throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
@@ -126,7 +131,7 @@ func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engin
     o.relocationStress = relocationStress
     o.markingStress = markingStress
     o.foreign = ForeignConfig(engine: engine ? KajoForeign.engine : nil, refusal: refusal, libraries: ["kajo-test": foreignTestLibrary],
-                              switches: switches)
+                              switches: switches, checking: checking, report: report)
     let vm = try ShellVM(image: foreignImage, options: o, callbacks: TestShell().callbacks)
     vm.start()
     return vm

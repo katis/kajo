@@ -492,6 +492,9 @@ enum Counter: Int, CaseIterable {
     /// Calling C, part 2, part 3: byte arguments passed where they lie (a
     /// run) and copied, in the calls made.
     case foreignDirect, foreignCopied
+    /// Calling C, part 2, part 5: what the checking mode found after calls
+    /// (a guard byte written, a ByteArray argument written), one each.
+    case foreignFindings
 }
 
 /// A snapshot of the counters.

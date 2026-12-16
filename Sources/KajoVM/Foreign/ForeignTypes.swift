@@ -122,6 +122,11 @@ struct ForeignLength: Sendable, Equatable {
     var owned = false
     /// Passed where it lies (part 3): `word` is the body's address.
     var direct = false
+    /// The checking mode (part 5): the allocation the guarded copy is in
+    /// (`buffer` is inside it, after the guard), and whether a copy of what
+    /// went in follows the second guard (a `ByteArray` or `CString`).
+    var guardBase: UnsafeMutableRawPointer? = nil
+    var pristine = false
 
     init(word: UInt64 = 0) { self.word = word }
     init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {
@@ -133,7 +138,7 @@ struct ForeignLength: Sendable, Equatable {
 
     /// Free the copy if it was malloc'd.
     func release() {
-        if owned { unsafe buffer?.deallocate() }
+        if let g = unsafe guardBase { unsafe g.deallocate() } else if owned { unsafe buffer?.deallocate() }
     }
 }
 

@@ -119,6 +119,13 @@ uint64_t kt_count_sum(const uint8_t *b, int64_t n);
 uint64_t kt_count_cell32(const uint8_t *b, uint32_t *n);
 uint64_t kt_count_cell64(const uint8_t *b, uint64_t *n);
 uint64_t kt_count_two(const uint8_t *a, uint32_t na, const uint8_t *b, uint32_t nb);
+/// Calling C, part 2, part 5 (the checking mode): wrong functions, each
+/// counted (kt_count_now): one byte written one past the end, one before
+/// the start, and the first byte of a buffer the binding declares
+/// `ByteArray` (C may only read it).
+void kt_over(uint8_t *b, uint32_t n);
+void kt_under(uint8_t *b);
+void kt_write_ro(uint8_t *b);
 /// A ByteArray argument (read only): the bytes not `seed + i`.
 uint32_t kt_fill_check_in(const uint8_t *b, uint32_t n, uint8_t seed);
 uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_t nb, uint8_t sb);

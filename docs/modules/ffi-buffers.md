@@ -613,3 +613,38 @@ the seed `LibZ-length.class.st`. The type checker reads a binding with
 lengths as before (`TypeCheckerTest>>testABindingReadsItsCTypes` over
 LibZ's `crc32:`, which now declares its length; the tools' 379 tests pass).
 The address in an `ExternalBytes` is part 6's test.
+
+### Part 5: the checking mode
+
+`kajo run`, `kajo test` and a serving `kajo` take `--foreign check`: calls
+are allowed as with `on`, and every byte argument (`ByteArray`,
+`InOutBytes`, `CString`) is copied whatever its size, a run too
+(`foreignCopyChecked`): malloc'd, 64 bytes of a known pattern before it,
+the bytes (and a C string's NUL), 64 more right after them, and for a
+`ByteArray` or `CString` a copy of what went in. After the call
+(`foreignCheckAfter`) each guard byte that changed and each byte C wrote
+into a buffer it may only read is a finding: the answer stands (the
+function has run, so nothing after it fails the primitive), the host gets
+one line naming the function, the argument, its type and size and what was
+written where ("kajo: foreign check: memset argument 1 (InOutBytes, 10
+bytes): 1 byte written after its end (from +0 to +0)"), `kajo` writes it on
+standard error, and the run line counts it (`foreignFindings`). Refusals are
+the same as without the mode (a read-only object past 16 MiB is still
+refused), so a program that runs under it runs without it.
+`ForeignConfig.checking` and `report` carry it from the host. `kajo test`
+prints a line of the calls' counters (`kajo test: foreign=check
+foreignCalls= ... foreignFindings=`), from the gc summary event, which has
+them now.
+
+By hand (`~/kajo-scratch/ffi/buffers/part5/byhand/runs.txt`): a binding of
+the C library's `memset` with no declared length sent 11 bytes of a 10-byte
+buffer, under `kajo run --foreign check`: the line above and
+`foreignFindings=1`; the same program with 10 bytes: no line,
+`foreignFindings=0`.
+
+Tests (`ForeignCheckTests`): `kt_over` (one byte past, a buffer of 10 bytes
+and a run of 40 000), `kt_under` (one before) and `kt_write_ro` into a
+`ByteArray` and a `CString`: each found and named in one line, counted once,
+the function called once (counted in C), the answer standing; part 2's copies
+at every size of the stress list and a run under the mode: nothing found;
+outside the mode no line and a run passed where it lies.

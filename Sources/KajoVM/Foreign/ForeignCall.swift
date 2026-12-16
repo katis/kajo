@@ -97,6 +97,9 @@ struct ForeignTable {
 
     var switches: ForeignTestSwitches { config?.switches ?? ForeignTestSwitches() }
 
+    /// The checking mode (part 5), read once at the VM's start.
+    var checking: Bool { config?.checking == true }
+
     /// The entry for `method`, if its root still names it.
     func entry(_ vm: VMPointer, _ method: UInt64) -> ForeignEntry? {
         guard let e = unsafe table.withLock({ $0.entries[method] }) else { return nil }
@@ -491,7 +494,8 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
             for k in 0..<n where om.loadByte(v, k) == 0 { return no("a String with a NUL inside") }
             return .success(ForeignArgument())
         }
-        let arg = unsafe foreignCopyIn(om, v, n, nul: true, a)
+        let arg = fs.checking ? foreignCopyChecked(om, v, n, nul: true, pristine: true)
+            : unsafe foreignCopyIn(om, v, n, nul: true, a)
         if unsafe foreignHasNul(arg.buffer!, n) {
             arg.release()
             return no("a String with a NUL inside")
@@ -506,6 +510,7 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
             return no("a read-only byte object past \(Header.longBytesFrom) bytes (one is copied, and past that refused)")
         }
         guard let a = unsafe arena else { return .success(ForeignArgument()) }
+        if fs.checking { return .success(foreignCopyChecked(om, v, Int(om.count(of: v)), nul: false, pristine: true)) }
         if direct { return .success(foreignDirect(om, v)) }
         if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
@@ -515,6 +520,7 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray else { return no("not a ByteArray") }
         if om.isReadOnly(v) { return no("a read-only ByteArray") }
         guard let a = unsafe arena else { return .success(ForeignArgument()) }
+        if fs.checking { return .success(foreignCopyChecked(om, v, Int(om.count(of: v)), nul: false, pristine: false)) }
         if om.header(v).isLarge || fs.switches.directForAny { return .success(foreignDirect(om, v)) }
         if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
@@ -568,6 +574,77 @@ func foreignDirect(_ om: ObjectMemory, _ v: Oop) -> ForeignArgument {
     var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v))))
     a.direct = true
     return a
+}
+
+/// The checking mode's guards (part 5): this many bytes of a known pattern
+/// before and after a checked copy.
+let foreignGuardBytes = 64
+
+/// The guard's byte at `k`: a pattern a stray write is unlikely to repeat.
+@inline(__always)
+func foreignGuardByte(_ k: Int) -> UInt8 { UInt8(truncatingIfNeeded: 0xA5 &+ k &* 37) }
+
+/// Calling C, part 2, part 5: the checking mode's copy of a byte argument,
+/// whatever its size, malloc'd: a guard, the bytes (one more for a C
+/// string's NUL), a second guard right after them, and when `pristine` a
+/// copy of what went in, for the comparison after the call. The bytes are
+/// read as `foreignCopyIn` reads them.
+func foreignCopyChecked(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, pristine: Bool) -> ForeignArgument {
+    let g = foreignGuardBytes, room = n &+ (nul ? 1 : 0)
+    let words = (n &+ 7) &>> 3
+    let total = g &+ max(room, words &<< 3) &+ g &+ (pristine ? n : 0)
+    let base = UnsafeMutableRawPointer.allocate(byteCount: max(total, 1), alignment: 16)
+    let data = unsafe base + g
+    let src = om.stateWord(o.raw) &+ 8
+    let d = unsafe data.assumingMemoryBound(to: UInt64.self)
+    var k = 0
+    while k < words {
+        unsafe d[k] = om.wordAtomic(atOffset: src &+ UInt64(k &<< 3))
+        k &+= 1
+    }
+    if nul { unsafe data.storeBytes(of: 0, toByteOffset: n, as: UInt8.self) }
+    for j in 0..<g {
+        unsafe base.storeBytes(of: foreignGuardByte(j), toByteOffset: j, as: UInt8.self)
+        unsafe data.storeBytes(of: foreignGuardByte(j), toByteOffset: room &+ j, as: UInt8.self)
+    }
+    if pristine {
+        let p = unsafe data + (room &+ g)
+        for j in 0..<n { unsafe p.storeBytes(of: data.load(fromByteOffset: j, as: UInt8.self), toByteOffset: j, as: UInt8.self) }
+    }
+    var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: data)), buffer: data, count: n, owned: false)
+    unsafe a.guardBase = base
+    a.pristine = pristine
+    return a
+}
+
+/// After a checked call (part 5): what C wrote outside a checked copy, or
+/// into one it may only read. Each finding is one line handed to the host
+/// and counted; nothing fails the primitive, the call has run.
+func foreignCheckAfter(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry, _ i: Int, _ a: ForeignArgument) {
+    guard let base = unsafe a.guardBase, let data = unsafe a.buffer else { return }
+    let g = foreignGuardBytes, n = a.count
+    let room = n &+ (e.types.arguments[i] == .cString ? 1 : 0)
+    let what = "\(e.name) argument \(i + 1) (\(e.types.arguments[i].name), \(n) bytes)"
+    func found(_ line: String) {
+        unsafe vm.count(.foreignFindings)
+        fs.config?.report?("kajo: foreign check: \(what): \(line)")
+    }
+    var before: [Int] = [], after: [Int] = []
+    for j in 0..<g {
+        if unsafe base.load(fromByteOffset: j, as: UInt8.self) != foreignGuardByte(j) { before.append(j &- g) }
+        if unsafe data.load(fromByteOffset: room &+ j, as: UInt8.self) != foreignGuardByte(j) { after.append(j) }
+    }
+    if !before.isEmpty { found("\(before.count) byte\(before.count == 1 ? "" : "s") written before its start (from \(before.first!) to \(before.last!))") }
+    if !after.isEmpty { found("\(after.count) byte\(after.count == 1 ? "" : "s") written after its end (from +\(after.first!) to +\(after.last!))") }
+    if a.pristine {
+        let p = unsafe data + (room &+ g)
+        var changed = 0, first = -1
+        for j in 0..<n where unsafe data.load(fromByteOffset: j, as: UInt8.self) != p.load(fromByteOffset: j, as: UInt8.self) {
+            changed &+= 1
+            if first < 0 { first = j }
+        }
+        if changed > 0 { found("\(changed) byte\(changed == 1 ? "" : "s") written into it, which C may only read (the first at \(first))") }
+    }
 }
 
 /// Whether the `n` bytes at `p` hold a 0.
@@ -727,6 +804,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             // From here nothing fails the primitive.
             for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
                 unsafe vm.count(args[i].direct ? .foreignDirect : .foreignCopied)
+                if unsafe args[i].guardBase != nil { unsafe foreignCheckAfter(vm, fs, e, i, args[i]) }
             }
             for i in 0..<argc where e.types.arguments[i] == .inOutBytes {
                 let o = value(i)
