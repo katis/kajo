@@ -254,6 +254,8 @@ package let nativeLowerBrokenAllocNoFastLimit: UInt64 = 1 << 43
 package let nativeLowerBrokenAllocNoYoungMark: UInt64 = 1 << 44
 package let nativeLowerBrokenAllocStateFirst: UInt64 = 1 << 45
 package let nativeLowerBrokenAllocNoValueTest: UInt64 = 1 << 46
+/// Calling C, part 1, part 0 b: `LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE`.
+package let nativeLowerBrokenAllocFixedAnySize: UInt64 = 1 << 47
 
 /// The resume table's spans not held by any unit: first fit, else the
 /// high-water mark. The publisher's alone.

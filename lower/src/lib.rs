@@ -250,6 +250,10 @@ pub const LOWER_BROKEN_ALLOC_NO_FASTLIMIT: u64 = 1 << 43;
 pub const LOWER_BROKEN_ALLOC_NO_YOUNG_MARK: u64 = 1 << 44;
 pub const LOWER_BROKEN_ALLOC_STATE_FIRST: u64 = 1 << 45;
 pub const LOWER_BROKEN_ALLOC_NO_VALUE_TEST: u64 = 1 << 46;
+/// Calling C, part 1, part 0 b (docs/modules/ffi-call.md): `basicNew:`'s
+/// form with no test that a fixed class takes size 0, the broken variant of
+/// the refusals' own test.
+pub const LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE: u64 = 1 << 47;
 /// The purposes, 1000 apart: a source location is kept relative to the
 /// function's first one, and a difference of -1 would read as none.
 pub const STORE_FRAME: u32 = 1000;
@@ -2296,7 +2300,7 @@ impl<'a> F<'a> {
                 let fixed = self.b.ins().icmp_imm(IntCC::Equal, kind, 0);
                 let var = self.b.ins().icmp_imm(IntCC::Equal, kind, 1);
                 let z = self.b.ins().icmp_imm(IntCC::Equal, nn, 0);
-                let fixed_ok = self.b.ins().band(fixed, z);
+                let fixed_ok = if k.flags & LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE != 0 { fixed } else { self.b.ins().band(fixed, z) };
                 let ok = self.b.ins().bor(fixed_ok, var);
                 self.guard(ok, slow);
                 // The count first, before any arithmetic on it: within a
@@ -4095,8 +4099,8 @@ mod tests {
     fn the_allocation_forms_lower() {
         assert_eq!([LOWER_ALLOC_FORMS, LOWER_ALLOC_PRIMS, LOWER_BROKEN_ALLOC_NO_NEXT, LOWER_BROKEN_ALLOC_NO_BACKREF,
                     LOWER_BROKEN_ALLOC_NO_END, LOWER_BROKEN_ALLOC_NO_FASTLIMIT, LOWER_BROKEN_ALLOC_NO_YOUNG_MARK,
-                    LOWER_BROKEN_ALLOC_STATE_FIRST, LOWER_BROKEN_ALLOC_NO_VALUE_TEST], [1u64 << 38, 1 << 39, 1 << 40, 1 << 41,
-                    1 << 42, 1 << 43, 1 << 44, 1 << 45, 1 << 46]);
+                    LOWER_BROKEN_ALLOC_STATE_FIRST, LOWER_BROKEN_ALLOC_NO_VALUE_TEST, LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE],
+                   [1u64 << 38, 1 << 39, 1 << 40, 1 << 41, 1 << 42, 1 << 43, 1 << 44, 1 << 45, 1 << 46, 1 << 47]);
         let closure = |home: &str| {
             let mut t = facts_with_constants();
             t += "const OP_ADD 8\nconst OP_NOTNIL 30\n";
