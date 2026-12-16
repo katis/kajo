@@ -629,3 +629,11 @@ that makes an `ExternalBytes` does not end.
   the new seed (`INITED` at run 3096, 40 579 runs, 574 new units, no
   crash), and the kernel's tests under `--jit hot` and `--jit all` with
   `--verify-level all` (279 of 279 each, 2158 verifier runs).
+- The first core tier (`~/kajo-scratch/ffi/call/check/gates.log`, on
+  a3c044a) failed `swift-test-load` on four tests of the compiler bundle,
+  all this module's, and was stopped there (its process group killed, the
+  loops and the test processes it left killed by pid): the kernel's tests
+  in Swift ran headless with no engine; the Swift twin of
+  `typesCompileToNothing` compiled the bindings with their types blanked;
+  the types package now has 35 tests. Fixed in the commit after 3d895c9's
+  successors (three test files), then the tier ran again into `check-2/`.
