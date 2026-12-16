@@ -1,4 +1,4 @@
-"Calling C (docs/modules/ffi-call.md, ADR 0017). A binding is a method whose body is only a <cfunction: 'name'> pragma and whose pattern declares a C type for each argument and for the result; the compilers make its primitive 173. When the primitive does not answer (the function not resolved yet, a value that does not fit, a VM that calls no C) the method's body sends #foreignCall: to its Context, which comes here: the function is resolved through the library its class names (a class-side #library method with a <library: ... macOS: ... linux: ...> pragma), the values are checked, and the send is made again; or a ForeignError names the function and the reason."
+"Calling C (docs/modules/ffi-call.md, ADR 0017). A binding is a method whose body is only a <cfunction: 'name'> pragma and whose pattern declares a C type for each argument and for the result; the compilers make its primitive 173. When the primitive does not answer (the function not resolved yet, a value that does not fit, a VM that calls no C) the method's body sends #foreignCall: to its Context, which comes here: the function is resolved through the library its class names (a class-side #library method with a <library: ... macOS: ... linux: ...> pragma), the values are checked, and the method is called by itself (primitive 176); or a ForeignError names the function and the reason."
 Class {
 	#name : #Foreign,
 	#superclass : #Object
@@ -42,17 +42,14 @@ Foreign class >> whyNot ^<String | Nil> [
 ]
 
 { #category : #calling }
-Foreign class >> call: aMethod <CompiledMethod> receiver: anObject arguments: anArray <Array> ^<Dynamic> [
-	"The body of a binding whose primitive did not answer. A second pass through here for the same send (the primitive failed again after every check passed) is an error, never a loop."
+Foreign class >> call: aMethod <CompiledMethod> receiver: anObject <Object> arguments: anArray <Array> ^<Dynamic> [
+	"The body of a binding whose primitive did not answer: resolve its function, then call the method itself (primitive 176), never by its selector, so a binding reached through super or perform: calls this method and runs no override again. anObject is the receiver the binding was sent to; a C function takes none."
 	| why r |
-	ForeignRetry new signal ifNotNil: [:x | ^ self error: aMethod reason: 'the call could not be made'].
 	why := self whyNot.
 	why ifNotNil: [^ self error: aMethod reason: why].
 	r := self primResolve: aMethod library: (self libraryOf: aMethod) addressClass: ExternalAddress.
 	r == true ifFalse: [^ self error: aMethod reason: r].
-	why := self primWhy: aMethod arguments: anArray.
-	why ifNotNil: [^ self error: aMethod reason: why].
-	^ [anObject perform: aMethod selector withArguments: anArray] on: ForeignRetry do: [:e | e resume: true]
+	^ self primCall: aMethod arguments: anArray
 ]
 
 { #category : #calling }
@@ -61,10 +58,24 @@ Foreign class >> error: aMethod reason: aString [
 ]
 
 { #category : #primitives }
+Foreign class >> primCall: aMethod arguments: anArray [
+	"The binding aMethod called with anArray's values, each read once; fails having called nothing, and then says why."
+	<primitive: 176>
+	^ self error: aMethod reason: ((self primWhy: aMethod arguments: anArray) ifNil: ['the call could not be made'])
+]
+
+{ #category : #primitives }
 Foreign class >> primResolve: aMethod library: names addressClass: aClass [
 	"True, or why the binding's function was not resolved (a String)."
 	<primitive: 174>
 	^ 'this VM calls no C'
+]
+
+{ #category : #primitives }
+Foreign class >> primTake: anAddress [
+	"Set anAddress's stamp to 0 and answer the stamp it had (0: taken already), in one step that no other taker and no termination can split."
+	<primitive: 177>
+	^ self primitiveFailed
 ]
 
 { #category : #primitives }

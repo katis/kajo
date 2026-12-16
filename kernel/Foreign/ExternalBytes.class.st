@@ -21,7 +21,7 @@ ExternalBytes >> at: i <Integer> put: aByte <Integer> ^<Integer> [
 
 { #category : #accessing }
 ExternalBytes >> isFreed ^<Boolean> [
-	^ stamp = 0
+	^ stamp = 0 or: [cell stamp = 0]
 ]
 
 { #category : #accessing }
@@ -54,11 +54,12 @@ ExternalBytes >> replaceFrom: start <Integer> to: stop <Integer> with: aByteArra
 
 { #category : #freeing }
 ExternalBytes >> free [
-	"Free the memory now; any use after this, a second free among them, is a ForeignError."
-	self checkLive.
-	LibC free: self asExternalAddress.
-	cell setAddress: address stamp: 0.
-	stamp := 0
+	"Free the memory now; any use after this, a second free among them, is a ForeignError. The cell's stamp is taken (set to 0, its old value answered) in one step by Foreign class>>primTake:, which the finalizer takes too, before C's free runs: of two senders, or a sender and the finalizer, exactly one frees, and a termination between the take and the free leaks the memory rather than freeing it twice."
+	| s |
+	s := Foreign primTake: cell.
+	stamp := 0.
+	s = 0 ifTrue: [^ ForeignError new function: 'free'; signal: 'ExternalBytes used after free'].
+	LibC free: (ExternalAddress basicNew setAddress: address stamp: s)
 ]
 
 { #category : #initialization }
@@ -82,7 +83,7 @@ ExternalBytes >> checkFrom: start to: stop [
 
 { #category : #private }
 ExternalBytes >> checkLive [
-	stamp = 0 ifTrue: [^ ForeignError new function: 'free'; signal: 'ExternalBytes used after free']
+	(stamp = 0 or: [cell stamp = 0]) ifTrue: [^ ForeignError new function: 'free'; signal: 'ExternalBytes used after free']
 ]
 
 { #category : #'instance creation' }
@@ -99,8 +100,9 @@ ExternalBytes class >> new: n <Integer> ^<ExternalBytes> [
 
 { #category : #'instance creation' }
 ExternalBytes class >> release: aCell [
-	"The finalizer: free the memory unless it was freed, or is of another launch (an image saved and loaded: nothing to free)."
-	aCell stamp = 0 ifTrue: [^ self].
-	[LibC free: aCell] on: ForeignError do: [:e | ^ self].
-	aCell setAddress: aCell address stamp: 0
+	"The finalizer: free the memory unless it was freed, or is of another launch (an image saved and loaded: nothing to free). The stamp is taken first (Foreign class>>primTake:, as #free takes it), then the memory freed: never twice."
+	| s |
+	s := Foreign primTake: aCell.
+	s = 0 ifTrue: [^ self].
+	[LibC free: (ExternalAddress basicNew setAddress: aCell address stamp: s)] on: ForeignError do: [:e | ^ self]
 ]

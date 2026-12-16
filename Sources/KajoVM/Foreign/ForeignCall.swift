@@ -7,7 +7,18 @@
 //   174  `Foreign primResolve:library:addressClass:` resolves a binding's
 //        function: true, or the reason as a String;
 //   175  `Foreign primWhy:arguments:` answers what is wrong with a call
-//        (nil: nothing), and with a nil method whether this VM may call C.
+//        (nil: nothing), and with a nil method whether this VM may call C;
+//   176  `Foreign primCall:arguments:` (the follow-up) calls a resolved
+//        binding by the method itself, with its arguments in an Array:
+//        the body of a binding whose primitive did not answer, so a binding
+//        reached through super, `perform:` or a selector another class
+//        overrides calls the method it was, never a lookup's;
+//   177  `Foreign primTake: anAddress` (the follow-up) sets an address's
+//        stamp to 0 and answers the stamp it had, in one step under the
+//        state's lock that every taker takes: of two takers of one address
+//        (two senders of `ExternalBytes>>free`, or one and the finalizer)
+//        exactly one gets the stamp, and the primitive has no poll, so no
+//        termination lands between the read and the write.
 //
 // Exactly once (the doc's table of a call's steps): every check, every
 // copy into C memory and the lookup are made before the call, and each
@@ -33,6 +44,17 @@
     let name: String
 }
 
+/// The table and the entries it let go of (the follow-up's item 2).
+struct ForeignTable {
+    var entries: [UInt64: ForeignEntry] = [:]
+    /// Entries let go of because their method was forwarded: their roots
+    /// are given back at once, their signatures only at the VM's end, since
+    /// a worker that read the entry before the forward may still be inside
+    /// a call with it (a call is a blocking region; a stop does not wait
+    /// for it to end).
+    var retired: [ForeignEntry] = []
+}
+
 /// The VM's calling-C state, one per VM (held by `VMLife`): what the host
 /// handed over, the launch's stamp and the table of resolved functions.
 /// The table belongs to the VM and never to the image; its key is the
@@ -40,59 +62,87 @@
 /// entry holds it, so an entry number freed and given to another method
 /// never finds the old function. A forwarding stop rewrites the root; the
 /// entry then no longer matches and the method is resolved again.
+///
+/// Where a prepared signature is freed, and why no worker is inside a call
+/// with it (the follow-up's item 2; the doc lists them too):
+///   - the loser of two resolutions of one method frees its own signature,
+///     which it never put in the table, so nobody else has read it;
+///   - `deinit`, at the VM's end, frees the table's and the retired ones:
+///     no worker runs any more.
+/// Nothing else frees one: an entry whose root still names its method is
+/// never replaced, and an entry of a forwarded method is retired, not freed.
 @safe final class ForeignState: @unchecked Sendable {
     let config: ForeignConfig?
     let stamp: Int64
-    private let table: LockedState<[UInt64: ForeignEntry]>
+    private let table: LockedState<ForeignTable>
 
     init(_ config: ForeignConfig?) {
         self.config = config
         // 61 bits, never 0 (0 is the stamp a freed `ExternalBytes` keeps).
         self.stamp = config?.stamp ?? Int64(PlatformFiles.randomWord() >> 3 | 1)
-        unsafe table = LockedState.make([:])
+        unsafe table = LockedState.make(ForeignTable())
     }
 
     deinit {
         let release = unsafe config?.engine?.release
         unsafe table.withLock { t in
-            for e in t.values { unsafe release?(e.signature) }
-            t.removeAll()
+            for e in t.entries.values { unsafe release?(e.signature) }
+            for e in t.retired { unsafe release?(e.signature) }
+            t.entries.removeAll()
+            t.retired.removeAll()
         }
         unsafe table.free()
+        unsafe takeLock.free()
     }
 
     var switches: ForeignTestSwitches { config?.switches ?? ForeignTestSwitches() }
 
     /// The entry for `method`, if its root still names it.
     func entry(_ vm: VMPointer, _ method: UInt64) -> ForeignEntry? {
-        guard let e = unsafe table.withLock({ $0[method] }) else { return nil }
+        guard let e = unsafe table.withLock({ $0.entries[method] }) else { return nil }
         if e.handle >= 0 && (unsafe vm.pointee.pendingSlots[e.handle]) != method { return nil }
         return e
     }
 
-    /// Put `e` in the table, letting go of an entry its method's root no
-    /// longer names (a forward) and of the one it replaces.
+    /// Put `e` in the table unless an entry for its method whose root still
+    /// names the method is there (another worker resolved it first: `e`
+    /// loses, its root and its signature are given back here, and nobody
+    /// has read them). Entries whose roots no longer name their methods (a
+    /// forward), the replaced one among them, are retired: their roots
+    /// given back, their signatures kept until the VM's end.
     func insert(_ vm: VMPointer, _ e: ForeignEntry) {
-        let release = unsafe config?.engine?.release
         var gone: [ForeignEntry] = []
-        unsafe table.withLock { t in
-            if let old = t[e.method] { gone.append(old) }
-            t[e.method] = e
-            for (k, x) in t where x.handle >= 0 && k != e.method && (unsafe vm.pointee.pendingSlots[x.handle]) != k {
-                gone.append(x)
-                t[k] = nil
+        let won = unsafe table.withLock { t -> Bool in
+            if let old = t.entries[e.method], old.handle < 0 || (unsafe vm.pointee.pendingSlots[old.handle]) == e.method {
+                return false
             }
+            if let old = t.entries[e.method] { gone.append(old) }
+            t.entries[e.method] = e
+            for (k, x) in t.entries where x.handle >= 0 && k != e.method && (unsafe vm.pointee.pendingSlots[x.handle]) != k {
+                gone.append(x)
+                t.entries[k] = nil
+            }
+            t.retired.append(contentsOf: gone)
+            return true
         }
-        for g in gone {
-            if g.handle >= 0 { unsafe unregisterPending(vm, g.handle) }
-            unsafe release?(g.signature)
+        for g in gone where g.handle >= 0 { unsafe unregisterPending(vm, g.handle) }
+        if !won {
+            if e.handle >= 0 { unsafe unregisterPending(vm, e.handle) }
+            unsafe config?.engine?.release(e.signature)
         }
     }
 
-    var entryCount: Int { unsafe table.withLock { $0.count } }
+    /// Primitive 177's lock: one taker of a stamp at a time.
+    private let takeLock = LockedState.make(0)
+    func take(_ body: () -> Oop) -> Oop { unsafe takeLock.withLock { _ in body() } }
+
+    var entryCount: Int { unsafe table.withLock { $0.entries.count } }
+
+    /// The entries let go of and kept until the VM's end.
+    var retiredCount: Int { unsafe table.withLock { $0.retired.count } }
 
     /// The methods the table holds entries for (the tests' look).
-    var methodKeys: [UInt64] { unsafe table.withLock { Array($0.keys) } }
+    var methodKeys: [UInt64] { unsafe table.withLock { Array($0.entries.keys) } }
 }
 
 /// Primitives 173 to 175 (`Primitives.swift` sends them here; out of line,
@@ -100,7 +150,8 @@
 enum ForeignPrimitives {
     static let table: [(number: Int, selector: String, argc: Int)] = [
         (173, "a binding (<cfunction:>)", -1), (174, "Foreign class primResolve:library:addressClass:", 3),
-        (175, "Foreign class primWhy:arguments:", 2),
+        (175, "Foreign class primWhy:arguments:", 2), (176, "Foreign class primCall:arguments:", 2),
+        (177, "Foreign class primTake:", 1),
     ]
 }
 
@@ -115,10 +166,23 @@ func foreignPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     let fs = unsafe vm.pointee.life.foreign
     switch n {
     case 173: return unsafe foreignCall(m, vm, w, fs, c)
+    case 176:
+        guard c.argc == 2 else { return .none }
+        return unsafe foreignCallByMethod(m, vm, w, fs, c.arg0, c.arg1)
+    case 177:
+        guard c.argc == 1 else { return .none }
+        let a = c.arg0
+        guard a.isObject, !m.om.isBytes(a), m.om.count(of: a) >= 2, !m.om.isReadOnly(a) else { return .none }
+        return fs.take { () -> Oop in
+            let s = m.om.load(a, 1)
+            guard s.isSmallInteger, s.smallIntegerValue != 0 else { return Oop(smallInteger: 0) }
+            m.store(a, 1, Oop(smallInteger: 0), .atPut)
+            return s
+        }
     case 174:
         guard c.argc == 3 else { return .none }
         if let why = foreignUnavailable(m, fs) { return m.newString(Array(why.utf8)) }
-        switch unsafe foreignResolve(m, vm, fs, c.arg0, c.arg1, m.argument(2, of: c)) {
+        switch unsafe foreignResolve(m, vm, w, fs, c.arg0, c.arg1, m.argument(2, of: c)) {
         case .success: return m.trueObject
         case .failure(let why): return m.newString(Array(why.reason.utf8))
         }
@@ -212,7 +276,7 @@ func foreignLibraryName(_ m: Machine, _ names: Oop) -> String? {
     #endif
 }
 
-func foreignResolve(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop, _ names: Oop,
+func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ names: Oop,
                     _ addressClass: Oop) -> Result<Void, ForeignRefusal> {
     guard let engine = fs.config?.engine else { return .failure(.init(reason: "this host calls no C")) }
     let b: (name: String, types: ForeignSignature, argc: Int)
@@ -242,7 +306,14 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method:
         }
         unsafe fn = p
     } else {
-        switch unsafe NativeLoading.librarySymbol(lib, b.name) {
+        // The follow-up's item 5: a library can be slow to open, so the
+        // opening is a blocking region (stops and young rounds go on
+        // without this worker); nothing of the heap is read or held across
+        // it (the names are Swift strings by now).
+        unsafe blockingBegin(vm, w)
+        let found = unsafe NativeLoading.librarySymbol(lib, b.name)
+        unsafe blockingEnd(vm, w)
+        switch found {
         case .success(let f): unsafe fn = f
         case .failure(.cannotOpen(let why)): return .failure(.init(reason: "no library '\(lib)': \(why)"))
         case .failure(.noSymbol): return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
@@ -400,12 +471,52 @@ func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreig
     // The method the worker runs the primitive of (`primitiveSend`'s word).
     let method = unsafe w.pointee.primitiveMethod
     guard let e = unsafe fs.entry(vm, method), e.types.arguments.count == c.argc else { return .none }
-    let argc = c.argc
+    // The arguments are on the sender's stack, a root of every stop, read
+    // before the call and, for the copies back, after it.
+    return unsafe foreignCallMade(m, vm, w, fs, engine, e, value: { m.argument($0, of: c) })
+}
+
+/// Primitive 176, `Foreign primCall: aMethod arguments: anArray`: the
+/// binding `aMethod` called with the values of `anArray`, each slot read
+/// once before any check (another Process may write the Array during the
+/// call); an `InOutBytes` value is held by a pending root for the call, a
+/// root of every stop that a forward rewrites, and its bytes are copied
+/// back into the object that root names after the call. Fails, having
+/// called nothing, as 173 does.
+func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ array: Oop) -> Oop {
+    guard foreignUnavailable(m, fs) == nil, let engine = fs.config?.engine else { return .none }
+    guard method.isObject, array.isObject, m.classIndex(of: array) == WellKnown.array else { return .none }
+    guard let e = unsafe fs.entry(vm, method.raw) else { return .none }
+    let n = e.types.arguments.count
+    guard m.om.count(of: array) == UInt64(n) else { return .none }
+    var values: [Oop] = []
+    values.reserveCapacity(n)
+    for i in 0..<n { values.append(m.om.load(array, i)) }
+    var handles: [Int] = Array(repeating: -1, count: n)
+    defer { for h in handles where h >= 0 { unsafe unregisterPending(vm, h) } }
+    for i in 0..<n where e.types.arguments[i] == .inOutBytes {
+        let h = unsafe registerPending(vm, values[i])
+        if h < 0 { return .none }
+        handles[i] = h
+    }
+    return unsafe foreignCallMade(m, vm, w, fs, engine, e, value: { i in
+        handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i]
+    })
+}
+
+/// The call itself, for both primitives: every check and copy into C
+/// memory, the call in a blocking region, the copies back and the answer.
+/// `value(i)` is the i-th argument; it is read before the call for the
+/// checks and copies, and again after it, for an `InOutBytes`, to find the
+/// object its bytes go back into.
+private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ engine: ForeignEngine,
+                             _ e: ForeignEntry, value: (Int) -> Oop) -> Oop {
+    let argc = e.types.arguments.count
     return withUnsafeTemporaryAllocation(of: ForeignArgument.self, capacity: max(argc, 1)) { args in
         var made = 0
         defer { for k in 0..<made { unsafe args[k].buffer?.deallocate() } }
         for i in 0..<argc {
-            switch foreignArgument(m, fs, e, i, m.argument(i, of: c), copy: true) {
+            switch foreignArgument(m, fs, e, i, value(i), copy: true) {
             case .success(let a):
                 unsafe (args.baseAddress! + i).initialize(to: a)
                 made += 1
@@ -426,9 +537,16 @@ func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreig
             unsafe vm.count(.foreignCalls)
             // From here nothing fails the primitive.
             for i in 0..<argc where e.types.arguments[i] == .inOutBytes {
-                let o = m.argument(i, of: c)
-                guard let p = unsafe args[i].buffer, !m.om.isReadOnly(o) else { continue }
-                for k in 0..<(unsafe args[i].count) { unsafe checkedStoreByte(m.state, o, k, p.load(fromByteOffset: k, as: UInt8.self)) }
+                let o = value(i)
+                // The object read before the call, as its root names it now
+                // (a byte object still, short, writable: a `become:` during
+                // the call may have changed it, and then nothing is written).
+                guard let p = unsafe args[i].buffer, o.isObject, m.om.isBytes(o), !m.om.isReadOnly(o),
+                      let now = m.om.bytesIfShort(of: o) else { continue }
+                let room = now.count
+                for k in 0..<min(unsafe args[i].count, room) {
+                    unsafe checkedStoreByte(m.state, o, k, p.load(fromByteOffset: k, as: UInt8.self))
+                }
             }
             var answer = fs.switches.answerFails ? Oop.none : foreignAnswer(m, fs, e, result)
             if answer == .none && !m.failed {

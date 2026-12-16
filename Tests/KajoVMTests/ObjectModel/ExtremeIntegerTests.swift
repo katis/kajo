@@ -96,6 +96,11 @@ private let cases: [PrimitiveCase] = {
     for k in 1...2 { c.append(PrimitiveCase(prim: 173, receiver: "  push_nil\n", args: Array(repeating: nil, count: k), count: 0)) }
     c.append(PrimitiveCase(prim: 174, receiver: "  push_nil\n", args: [nil, "  push_lit 'z'\n", "  push_lit @Array\n"], count: 0))
     c.append(PrimitiveCase(prim: 175, receiver: "  push_nil\n", args: [nil, nil], count: 0))
+    // The follow-up: a call by the method (176), an integer where it takes
+    // the method and where it takes the Array.
+    c.append(PrimitiveCase(prim: 176, receiver: "  push_nil\n", args: [nil, nil], count: 0))
+    // and the stamp's take (177), an integer where it takes an address.
+    c.append(PrimitiveCase(prim: 177, receiver: "  push_nil\n", args: [nil], count: 0))
     return c
 }()
 
