@@ -1,0 +1,111 @@
+// Calling C, part 1 (docs/modules/ffi-call.md): the tests' C functions.
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "kajo_test_functions.h"
+
+int64_t kt_add3(int64_t a, int32_t b, uint8_t c) { return a + b + c; }
+double kt_mix(double x, int64_t n) { return x * 1.5 + (double)n; }
+float kt_f32(float x) { return x * 0.5f + 1.0f; }
+int64_t kt_nine(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9) {
+    return a1 + 2 * a2 + 3 * a3 + 4 * a4 + 5 * a5 + 6 * a6 + 7 * a7 + 8 * a8 + 9 * a9;
+}
+uint64_t kt_u64(uint64_t a) { return a ^ 0xF0F0F0F0F0F0F0F0ull; }
+int8_t kt_neg8(void) { return -1; }
+uint8_t kt_max8(void) { return 255; }
+const char *kt_str(int32_t n) { return n > 0 ? "positive" : "not positive"; }
+void *kt_ptr(void *p) { return (char *)p + 8; }
+bool kt_not(bool b) { return !b; }
+
+static uint64_t kt_last;
+uint64_t kt_last_bits(void) { return kt_last; }
+#define ECHO(name, T) T name(T v) { kt_last = 0; memcpy(&kt_last, &v, sizeof v); return v; }
+ECHO(kt_echo_i8, int8_t)
+ECHO(kt_echo_i16, int16_t)
+ECHO(kt_echo_i32, int32_t)
+ECHO(kt_echo_i64, int64_t)
+ECHO(kt_echo_u8, uint8_t)
+ECHO(kt_echo_u16, uint16_t)
+ECHO(kt_echo_u32, uint32_t)
+ECHO(kt_echo_u64, uint64_t)
+ECHO(kt_echo_f32, float)
+ECHO(kt_echo_f64, double)
+ECHO(kt_echo_bool, bool)
+const char *kt_echo_str(const char *s) { kt_last = (uint64_t)(uintptr_t)s; return s; }
+void *kt_echo_ptr(void *p) { kt_last = (uint64_t)(uintptr_t)p; return p; }
+uint64_t kt_strlen(const char *s) { return s ? strlen(s) : (uint64_t)-1; }
+uint64_t kt_sum(const uint8_t *b, uint32_t n) {
+    uint64_t s = 0;
+    for (uint32_t i = 0; i < n; i++) s += b[i];
+    return s;
+}
+void kt_add_each(uint8_t *b, uint32_t n, uint8_t d) { for (uint32_t i = 0; i < n; i++) b[i] += d; }
+
+static double kt_sixteen_got[16];
+double kt_sixteen_arrived(int i) { return kt_sixteen_got[i]; }
+double kt_sixteen(int64_t a0, double a1, int32_t a2, double a3, int64_t a4, double a5, uint8_t a6, double a7,
+                  int64_t a8, double a9, int16_t a10, double a11, int64_t a12, double a13, uint32_t a14, double a15) {
+    double v[16] = { (double)a0, a1, (double)a2, a3, (double)a4, a5, (double)a6, a7,
+                     (double)a8, a9, (double)a10, a11, (double)a12, a13, (double)a14, a15 };
+    double s = 0;
+    for (int i = 0; i < 16; i++) { kt_sixteen_got[i] = v[i]; s += v[i] * (i + 1); }
+    return s;
+}
+
+static _Atomic uint64_t counted;
+uint64_t kt_count(void) { return atomic_fetch_add(&counted, 1) + 1; }
+uint64_t kt_count_now(void) { return atomic_load(&counted); }
+void kt_count_reset(void) { atomic_store(&counted, 0); }
+uint64_t kt_count_large(void) { return (atomic_fetch_add(&counted, 1) + 1) | (1ull << 63); }
+const char *kt_count_str(void) { atomic_fetch_add(&counted, 1); return "counted"; }
+
+uint32_t kt_fill_check(uint8_t *b, uint32_t n, uint8_t seed, uint32_t spin) {
+    uint32_t bad = 0;
+    for (uint32_t i = 0; i < n; i++) if (b[i] != (uint8_t)(seed + i)) bad++;
+    volatile uint64_t x = 0;
+    for (uint32_t k = 0; k < spin; k++) x += k;
+    for (uint32_t i = 0; i < n; i++) if (b[i] != (uint8_t)(seed + i)) bad++;
+    for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)(seed + 1 + i);
+    return bad;
+}
+
+const char *kt_static_str(void) { return "static"; }
+const char *kt_bad_utf8(void) { return "a\xff" "b"; }
+const char *kt_null_str(void) { return NULL; }
+
+static char long_str[1 << 20];
+const char *kt_long_str(uint32_t n) {
+    if (n >= sizeof long_str) n = sizeof long_str - 1;
+    memset(long_str, 'x', n);
+    long_str[n] = 0;
+    return long_str;
+}
+
+static _Atomic uint64_t freed;
+void kt_free(void *p) { atomic_fetch_add(&freed, 1); free(p); }
+uint64_t kt_frees(void) { return atomic_load(&freed); }
+
+uint64_t kt_spin_ms(uint32_t ms) {
+    struct timespec t0, t;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    uint64_t n = 0;
+    do {
+        n++;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+    } while ((uint64_t)(t.tv_sec - t0.tv_sec) * 1000000000ull + (uint64_t)(t.tv_nsec - t0.tv_nsec) < (uint64_t)ms * 1000000ull);
+    return n;
+}
+
+#define F(n) { #n, (void *)n }
+static const kajo_test_function kajo_test_functions[] = {
+    F(kt_add3), F(kt_mix), F(kt_f32), F(kt_nine), F(kt_u64), F(kt_neg8), F(kt_max8), F(kt_str), F(kt_ptr), F(kt_not),
+    F(kt_echo_i8), F(kt_echo_i16), F(kt_echo_i32), F(kt_echo_i64), F(kt_echo_u8), F(kt_echo_u16), F(kt_echo_u32),
+    F(kt_echo_u64), F(kt_echo_f32), F(kt_echo_f64), F(kt_echo_bool), F(kt_echo_str), F(kt_echo_ptr), F(kt_strlen),
+    F(kt_sum), F(kt_add_each), F(kt_sixteen), F(kt_count), F(kt_count_now), F(kt_count_reset), F(kt_count_large),
+    F(kt_count_str), F(kt_fill_check), F(kt_static_str), F(kt_bad_utf8), F(kt_null_str), F(kt_long_str), F(kt_free),
+    F(kt_frees), F(kt_spin_ms),
+    { 0, 0 }
+};
+
+const kajo_test_function *kajo_test_function_table(void) { return kajo_test_functions; }

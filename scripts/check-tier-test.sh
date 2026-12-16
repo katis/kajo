@@ -69,7 +69,7 @@ expect core - lower/src/lib.rs
 expect core - lower/Cargo.lock docs/modules/cranelift-release.md
 expect core - Sources/KajoVM/Loader/Image.swift Sources/KajoDev/Client.swift kernel/Object.class.st
 expect core - Sources/KajoVM/Platform/Locks.swift
-for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Relocation YoungCollection ObjectModel Native Platform; do
+for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Relocation YoungCollection ObjectModel Native Platform Foreign; do
   expect core - Sources/KajoVM/$d/X.swift
 done
 # The tier's gates, as the doc lists them.

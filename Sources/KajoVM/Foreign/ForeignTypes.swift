@@ -1,0 +1,158 @@
+// Calling C, part 1 (docs/modules/ffi-call.md, "The C types"): each C type
+// a binding may declare, with every check its value meets before the call,
+// its place in the argument buffer and its way back. The table is the doc's
+// ("As built", the types' table); this file is its code.
+
+/// The kind of a C value as the engine prepares it (`kajo_ffi.h`).
+enum ForeignKind: UInt8 {
+    case void = 0, sint8, uint8, sint16, uint16, sint32, uint32, sint64, uint64, float, double, pointer
+}
+
+/// A declared C type: the name of its Kajo class in the method's pattern.
+enum ForeignType: Equatable, Sendable {
+    case int8, int16, int32, int64, uint8, uint16, uint32, uint64
+    case float32, double, cBool, cString, byteArray, inOutBytes, address, void
+
+    init?(name: String) {
+        switch name {
+        case "Int8": self = .int8
+        case "Int16": self = .int16
+        case "Int32": self = .int32
+        case "Int64": self = .int64
+        case "UInt8": self = .uint8
+        case "UInt16": self = .uint16
+        case "UInt32": self = .uint32
+        case "UInt64": self = .uint64
+        case "Float32": self = .float32
+        case "Double": self = .double
+        case "CBool": self = .cBool
+        case "CString": self = .cString
+        case "ByteArray": self = .byteArray
+        case "InOutBytes": self = .inOutBytes
+        case "ExternalAddress": self = .address
+        case "Void": self = .void
+        default: return nil
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .int8: "Int8"
+        case .int16: "Int16"
+        case .int32: "Int32"
+        case .int64: "Int64"
+        case .uint8: "UInt8"
+        case .uint16: "UInt16"
+        case .uint32: "UInt32"
+        case .uint64: "UInt64"
+        case .float32: "Float32"
+        case .double: "Double"
+        case .cBool: "CBool"
+        case .cString: "CString"
+        case .byteArray: "ByteArray"
+        case .inOutBytes: "InOutBytes"
+        case .address: "ExternalAddress"
+        case .void: "Void"
+        }
+    }
+
+    var kind: ForeignKind {
+        switch self {
+        case .int8: .sint8
+        case .int16: .sint16
+        case .int32: .sint32
+        case .int64: .sint64
+        case .uint8, .cBool: .uint8
+        case .uint16: .uint16
+        case .uint32: .uint32
+        case .uint64: .uint64
+        case .float32: .float
+        case .double: .double
+        case .cString, .byteArray, .inOutBytes, .address: .pointer
+        case .void: .void
+        }
+    }
+
+    var isArgument: Bool { self != .void }
+    var isResult: Bool { self != .byteArray && self != .inOutBytes }
+
+    /// An integer type's range, as Int64 for the signed and the unsigned
+    /// below 64 bits; nil for the others (UInt64 is read on its own).
+    var range: ClosedRange<Int64>? {
+        switch self {
+        case .int8: Int64(Int8.min)...Int64(Int8.max)
+        case .int16: Int64(Int16.min)...Int64(Int16.max)
+        case .int32: Int64(Int32.min)...Int64(Int32.max)
+        case .int64: Int64.min...Int64.max
+        case .uint8: 0...Int64(UInt8.max)
+        case .uint16: 0...Int64(UInt16.max)
+        case .uint32: 0...Int64(UInt32.max)
+        default: nil
+        }
+    }
+}
+
+/// The most arguments a binding may declare.
+let foreignMaxArguments = 16
+
+/// What a resolved function's signature is: its argument types, its result.
+struct ForeignSignature: Sendable, Equatable {
+    let arguments: [ForeignType]
+    let result: ForeignType
+}
+
+/// One argument made ready for C: the 8 bytes its slot holds and, for a
+/// byte argument, the buffer the slot points at (C memory, malloc'd, freed
+/// after the call) and, for `InOutBytes`, the argument's index to copy back.
+@safe struct ForeignArgument {
+    var word: UInt64 = 0
+    var buffer: UnsafeMutableRawPointer? = nil
+    var count = 0
+
+    init(word: UInt64 = 0) { self.word = word }
+    init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int) {
+        self.word = word
+        unsafe self.buffer = buffer
+        self.count = count
+    }
+}
+
+extension Machine {
+    /// An Integer as a 64-bit two's complement word, read without any
+    /// arithmetic before its size is known: a SmallInteger, or a
+    /// LargeInteger of at most 8 bytes. `negative` tells the two apart for
+    /// the range checks; `tooLarge`, a LargeInteger past 8 bytes. nil for
+    /// anything else.
+    func foreignInteger(_ v: Oop) -> (magnitude: UInt64, negative: Bool, tooLarge: Bool)? {
+        if v.isSmallInteger {
+            let x = v.smallIntegerValue
+            return x < 0 ? (UInt64(bitPattern: 0 &- x), true, false) : (UInt64(x), false, false)
+        }
+        guard v.isObject, om.isBytes(v) else { return nil }
+        let c = om.classIndex(of: v)
+        guard c == WellKnown.largePositiveInteger || c == WellKnown.largeNegativeInteger else { return nil }
+        let n = om.count(of: v)
+        // Past 8 bytes no C integer holds it (a non-normalized one with
+        // leading zeros too: refused, as no arithmetic made it).
+        guard n >= 1, n <= 8 else { return (0, c == WellKnown.largeNegativeInteger, true) }
+        var mag: UInt64 = 0
+        for i in 0..<Int(n) { mag |= UInt64(om.loadByte(v, i)) << (8 * UInt64(i)) }
+        return (mag, c == WellKnown.largeNegativeInteger, false)
+    }
+
+    /// The integer a C result holds, made in Kajo: a SmallInteger, or a
+    /// LargeInteger of 8 bytes (every 64-bit value past SmallInteger's
+    /// range has an 8-byte magnitude). `.none` when the heap is full.
+    func foreignMakeInteger(magnitude: UInt64, negative: Bool) -> Oop {
+        if magnitude <= UInt64(Oop.smallIntegerMax) || (negative && magnitude == UInt64(Oop.smallIntegerMax) + 1) {
+            let v = negative ? 0 &- Int64(magnitude) : Int64(magnitude)
+            if Oop.fitsSmallInteger(v) { return Oop(smallInteger: v) }
+        }
+        var bytes = 8
+        while bytes > 1 && (magnitude >> (8 * UInt64(bytes - 1))) & 0xFF == 0 { bytes -= 1 }
+        let o = allocateBytes(negative ? WellKnown.largeNegativeInteger : WellKnown.largePositiveInteger, count: bytes)
+        if o == .none { return .none }
+        for i in 0..<bytes { om.storeByte(o, i, UInt8(truncatingIfNeeded: magnitude >> (8 * UInt64(i)))) }
+        return o
+    }
+}

@@ -1,0 +1,84 @@
+// Calling C, part 1 (docs/modules/ffi-call.md): the C functions the tests
+// call through the foreign-function interface. Linked by the test targets
+// only; no product carries them.
+#ifndef KAJO_TEST_FUNCTIONS_H
+#define KAJO_TEST_FUNCTIONS_H
+
+#include <stdint.h>
+#include <stdbool.h>
+
+/// The table the tests hand the VM as the library `kajo-test`: each name
+/// with its function's address, ended by a NULL name.
+typedef struct { const char *name; void *function; } kajo_test_function;
+const kajo_test_function *kajo_test_function_table(void);
+
+// Part 1's ten, after the experiment's (structures and variadic functions
+// are not in this module).
+int64_t kt_add3(int64_t a, int32_t b, uint8_t c);
+double kt_mix(double x, int64_t n);
+float kt_f32(float x);
+int64_t kt_nine(int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8, int64_t a9);
+uint64_t kt_u64(uint64_t a);
+int8_t kt_neg8(void);
+uint8_t kt_max8(void);
+const char *kt_str(int32_t n);
+void *kt_ptr(void *p);
+bool kt_not(bool b);
+
+// Echoes: each answers what it got and keeps its bits (`kt_last_bits`).
+uint64_t kt_last_bits(void);
+int8_t kt_echo_i8(int8_t v);
+int16_t kt_echo_i16(int16_t v);
+int32_t kt_echo_i32(int32_t v);
+int64_t kt_echo_i64(int64_t v);
+uint8_t kt_echo_u8(uint8_t v);
+uint16_t kt_echo_u16(uint16_t v);
+uint32_t kt_echo_u32(uint32_t v);
+uint64_t kt_echo_u64(uint64_t v);
+float kt_echo_f32(float v);
+double kt_echo_f64(double v);
+bool kt_echo_bool(bool v);
+const char *kt_echo_str(const char *s);
+void *kt_echo_ptr(void *p);
+/// The length of a C string and of a buffer's sum, to see what arrived.
+uint64_t kt_strlen(const char *s);
+uint64_t kt_sum(const uint8_t *b, uint32_t n);
+/// Adds `d` to each of `n` bytes of `b`.
+void kt_add_each(uint8_t *b, uint32_t n, uint8_t d);
+
+/// Sixteen arguments, integers and doubles mixed: each is kept in
+/// `kt_sixteen_got` and the answer is a weighted sum.
+double kt_sixteen_arrived(int i);
+double kt_sixteen(int64_t a0, double a1, int32_t a2, double a3, int64_t a4, double a5, uint8_t a6, double a7,
+                  int64_t a8, double a9, int16_t a10, double a11, int64_t a12, double a13, uint32_t a14, double a15);
+
+/// Exactly once: each call adds one and answers the new count.
+uint64_t kt_count(void);
+uint64_t kt_count_now(void);
+void kt_count_reset(void);
+/// The same, answering a value that needs an allocation in Kajo (a
+/// LargePositiveInteger), and a C string.
+uint64_t kt_count_large(void);
+const char *kt_count_str(void);
+
+/// The copies: checks that `b` holds `seed + i` at each of `n` bytes, then
+/// spins `spin` times writing nothing, checks again, then writes `seed + 1
+/// + i`. Answers the number of bytes that did not hold what they should.
+uint32_t kt_fill_check(uint8_t *b, uint32_t n, uint8_t seed, uint32_t spin);
+
+/// Strings: a static one, one with bytes that are not UTF-8, NULL.
+const char *kt_static_str(void);
+const char *kt_bad_utf8(void);
+const char *kt_null_str(void);
+
+/// A NUL-terminated string of `n` bytes 'x' in static memory (n < 1 << 20).
+const char *kt_long_str(uint32_t n);
+
+/// free() counted (the ExternalBytes finalizer's test).
+void kt_free(void *p);
+uint64_t kt_frees(void);
+
+/// Spins about `ms` milliseconds (a call a stop waits for).
+uint64_t kt_spin_ms(uint32_t ms);
+
+#endif

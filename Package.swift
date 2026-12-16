@@ -103,11 +103,40 @@ let package = Package(
             dependencies: ["KajoApp", "KajoAOT", "KajoVM"],
             swiftSettings: [.strictMemorySafety()]
         ),
+        // Calling C, part 1 (docs/modules/ffi-call.md, ADR 0017): libffi
+        // 3.8.3's files for arm64, unchanged, with its made headers for
+        // Apple's systems and for Linux, and Kajo's three functions over it
+        // (`kajo_ffi.c`, the one public header). Not a dependency of KajoVM:
+        // a host hands the VM the engine (KajoForeign) or hands nothing.
+        // README.md names each file taken and why each one left out is not
+        // needed.
+        .target(
+            name: "CFFI",
+            exclude: ["README.md", "libffi/LICENSE", "libffi/src/dlmalloc.c"],
+            sources: ["kajo_ffi.c", "libffi/src"],
+            publicHeadersPath: "include",
+            cSettings: [.headerSearchPath("made"), .headerSearchPath("libffi/include"),
+                        .headerSearchPath("libffi/src/aarch64")]
+        ),
+        // Calling C, part 1: the engine a host hands the VM (`ForeignEngine`
+        // in Sources/KajoVM/Foreign/): prepare a signature, make a call.
+        // Linked by `kajo` and the tests only; no shell and no app carries it.
+        .target(
+            name: "KajoForeign",
+            dependencies: ["KajoVM", "CFFI"],
+            swiftSettings: [.strictMemorySafety()]
+        ),
+        // Calling C, part 1: the C functions the tests call through the
+        // interface. The test targets only.
+        .target(
+            name: "ForeignTestFunctions",
+            path: "Tests/ForeignTestFunctions"
+        ),
         // Headless command line: boot an image, run tests, serve the
         // development protocol. No UI here.
         .executableTarget(
             name: "kajo",
-            dependencies: ["KajoVM", "KajoCompiler", "KajoDev", "KajoGenerator", "KajoAOT"],
+            dependencies: ["KajoVM", "KajoCompiler", "KajoDev", "KajoGenerator", "KajoAOT", "KajoForeign"],
             swiftSettings: [.strictMemorySafety()]
         ),
         // libFuzzer targets for the kasm and snapshot loaders (`just fuzz`).
@@ -136,7 +165,7 @@ let package = Package(
         ),
         .testTarget(
             name: "KajoVMTests",
-            dependencies: ["KajoVM", "KajoAOT"],
+            dependencies: ["KajoVM", "KajoAOT", "KajoForeign", "ForeignTestFunctions"],
             exclude: ["Fixtures"]
         ),
         .testTarget(
@@ -145,7 +174,7 @@ let package = Package(
             // for the JIT's set-up of a target under test; since the Mac apps
             // under the hot JIT KajoAppJit, the shells' engine under test.
             dependencies: ["KajoVM", "KajoCompiler", "KajoShellCore", "KajoDev", "KajoApp", "KajoAppDevelopment", "KajoGenerator", "KajoAOT",
-                           "KajoAppJit"],
+                           "KajoAppJit", "KajoForeign", "ForeignTestFunctions"],
             exclude: ["Fixtures"]
         ),
     ]

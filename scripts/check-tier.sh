@@ -66,7 +66,7 @@ done
 # classify <path>: the tier one file asks for.
 classify() {
   case $1 in
-    Sources/KajoVM/(ObjectMemory|Interpreter|Loader|Workers|Processes|Nursery|Marking|Relocation|YoungCollection|ObjectModel|Native|Platform)/*) print core ;;
+    Sources/KajoVM/(ObjectMemory|Interpreter|Loader|Workers|Processes|Nursery|Marking|Relocation|YoungCollection|ObjectModel|Native|Platform|Foreign)/*) print core ;;
     Sources/KajoAOT/*) print core ;;
     lower/*) print core ;;
     kernel/*|tools/*|types/*|apps/Shared/smalltalk/*) print smalltalk ;;

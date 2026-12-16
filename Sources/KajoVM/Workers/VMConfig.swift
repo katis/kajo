@@ -538,12 +538,15 @@ final class NativeTierConfig: Sendable {
     let jit: NativeJitConfig?
     /// Inlined sends, part 1a: the dependencies' test switches.
     let depSwitches: NativeDepTestSwitches
+    /// Calling C, part 1 (docs/modules/ffi-call.md): what the host hands
+    /// the VM for calling C (nil: it calls none).
+    let foreign: ForeignConfig?
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
          testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil,
          compileSwitches: NativeCompileTestSwitches? = nil, jit: NativeJitConfig?? = nil,
-         depSwitches: NativeDepTestSwitches? = nil) {
+         depSwitches: NativeDepTestSwitches? = nil, foreign: ForeignConfig?? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -555,5 +558,6 @@ final class NativeTierConfig: Sendable {
         self.codeOwner = codeOwner ?? o?.codeOwner
         self.jit = jit ?? o?.jit
         self.depSwitches = depSwitches ?? o?.depSwitches ?? NativeDepTestSwitches()
+        self.foreign = foreign ?? o?.foreign
     }
 }
