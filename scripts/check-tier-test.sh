@@ -686,6 +686,9 @@ ev_nomade='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976",
 # and the pooled second block): the allocation forms are on by default; a
 # summary with the forms off or no closure made fails.
 ev_noalloc='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"1","jitBlocksAdded":"80","jitAllocForms":"0","jitAllocClosures":"0","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
+# Calling C, part 1, part 0 a: a method's blocks compiled with it are on by
+# default; a summary with them off or no block added fails.
+ev_noblocks='{"v":1,"kind":"native","jitSpecialForms":"1","jitFormSize":"9123976","jitSpecialSends":"1","jitSpecialSendsMade":"19556269","jitInline":"1","jitInlined":"27588703","jitPrimForms":"1","jitPrimAnswers":"13894205","jitExecForms":"1","jitExecClassOf":"2977435","jitBlocks":"0","jitBlocksAdded":"0","jitAllocForms":"1","jitAllocClosures":"3778348","jitAllocPrims":"1","jitAllocBasicNew":"954348"}'
 sd='serve-default ok kajo: engine=jit-hot session=jit-hot'
 for c in "0 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\nnative: $ev_on\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_off\n$ks\nnative: $ev_off\n$sd" \
@@ -697,7 +700,8 @@ for c in "0 $ev_on\n$ks\nnative: $ev_on\n$ev_on\n$ks\nnative: $ev_on\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_nomade\n$ks\nnative: $ev_nomade\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noprim\n$ks\nnative: $ev_noprim\n$sd" \
          "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noexec\n$ks\nnative: $ev_noexec\n$sd" \
-         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noalloc\n$ks\nnative: $ev_noalloc\n$sd"; do
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noalloc\n$ks\nnative: $ev_noalloc\n$sd" \
+         "1 $ev_on\n$ks\nnative: $ev_on\n$ev_noblocks\n$ks\nnative: $ev_noblocks\n$sd"; do
   print -- "${c#* }" > $jt/out.txt
   ( source $root/scripts/gates-lib.sh > /dev/null 2>&1; gl_check_jitdefault $jt/out.txt ); rc=$?
   n=$((n + 1)); [[ $rc == 0 && ${c%% *} == 0 || $rc != 0 && ${c%% *} == 1 ]] \

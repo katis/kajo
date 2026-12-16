@@ -157,8 +157,12 @@ package struct NativeHashKey: Hashable, Sendable {
     /// (~/kajo-scratch/inlining/v4/rule.txt) named ANB on ea52a3f and,
     /// run again on the fixed closure form (99306a3, rule/read2.txt with
     /// the pooled second block of change 3, run3.txt), AN: off again.
+    /// Calling C, part 1, part 0 a (docs/modules/ffi-call.md): one
+    /// confirming block under ~/kajo-scratch/ffi/call/rule-blocks.txt on
+    /// 843ea98 (blocks/read.txt: G 0.9838, C 1.0013 at most, F 0.9993 and
+    /// 0.9982, R and Q held): on.
     package let blocksWithMethod: Bool
-    package static let blocksWithMethodByDefault = false
+    package static let blocksWithMethodByDefault = true
     /// Inlined sends, part 4 (docs/modules/inlined-sends.md): a closure
     /// whose block needs no home made in compiled code (`LOWER_ALLOC_FORMS`;
     /// `KAJO_JIT_ALLOC_FORMS`, step 3), and primitives 4 and 3 of a fixed or

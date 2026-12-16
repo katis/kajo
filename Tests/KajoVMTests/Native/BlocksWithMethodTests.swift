@@ -148,7 +148,8 @@ struct BlocksWithMethodTests {
     }
 
     @Test func theDefault() {
-        #expect(NativeJitConfig.blocksWithMethodByDefault == false)
+        // Calling C, part 1, part 0 a: the confirming block turned them on.
+        #expect(NativeJitConfig.blocksWithMethodByDefault == true)
     }
 }
 
