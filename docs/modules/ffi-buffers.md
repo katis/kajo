@@ -704,3 +704,30 @@ The suites that use the tests' C library's globals (its call count, its
 hold, its counted frees) run one at a time, nested in one serialized parent
 suite, `ForeignCSuites`, part 1's `ForeignCallTests` and
 `ExternalBytesFreeTests` among them.
+
+### Part 7: the price, and what makes a cached entry stale (written before the code)
+
+A worker keeps the last binding it called beside it (`Worker.foreignCache`,
+the worker's last field): the method's oop, the table's entry for it and a
+generation word read when the line was filled. A call whose method is the
+line's and whose generation is still the table's uses the entry with no
+lock, no look-up and no copy of it; any other call looks up as before and
+fills the line. The line is the worker's own, written by its own thread
+only. The events that can make a line name the wrong function, each read in
+the code at b661e4e:
+
+| event | what it does to the method and its entry | why the line cannot call the old function |
+|---|---|---|
+| a binding compiled again (`compile:`, the install primitive) | a new method with its own oop; the old method keeps its entry while the table's pending root holds it | the new method misses the line (another oop); the old one, while anything still sends it, is still the old binding and calls its own function, as without the cache |
+| a binding removed (`removeSelector:`) | the method leaves its class; the table's root keeps it, so its oop is never freed or given to another method while the table holds it | the line names a live method that is still that binding |
+| a binding forwarded (a reshape's `redefine`, the seam `VM.forwardMethods`; both through `becomeForward`, then `forwardPendingRoots`) | every reference to the old method names the new one; the old oop's entry is freed in the stop and may be given to any new method afterwards | `forwardPendingRoots`, inside the stop, bumps the generation; every worker resumes after it and its next call finds the line stale and looks up |
+| an entry retired (`insert`, an entry whose root no longer names its method) | its root given back, its entry number free afterwards | only after a forward, which bumped the generation; `insert` bumps it too |
+| another worker resolves a binding (`insert` of a new entry) | a new entry for a method the line does not name, or for the line's own method only after a miss that left the line empty for it | `insert` bumps the generation; a worker that has not yet seen the bump holds a line for another method, which stays right |
+| a method's death (a final mark's stop) | cannot happen to a method the table holds (its root); a method the table does not hold was never in a line | the line is filled only from the table |
+| a `become:` of a method | refused (a method is sealed) | |
+| the VM's end, a saved image loaded | a new VM, new workers, empty lines | |
+
+The broken variant `cacheIgnoresGeneration` uses the line whenever its
+method matches. Its test holds the state a forward leaves: a line that
+names a method oop with another binding's entry, as an entry freed by a
+forward and given to a new binding would.
