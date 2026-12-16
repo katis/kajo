@@ -284,9 +284,57 @@ under `~/kajo-scratch/ffi/call/`, the hand-back's map.
 
 ## As built
 
-Built by a build agent from 843ea98 (2026-12-16). What is not met is
-said first in "What is not met" below, which is written last; the two
-tables come first because the core was built after them.
+Built by a build agent from 843ea98 (2026-12-16). The final code commit
+is 2889c59.
+
+### What is not met, said first
+
+- **A call costs about 100 ns** (1577 instructions over the loop),
+  against 9 ns for an interpreted primitive send of two arguments and 1 ns
+  under the hot JIT: ten primitive sends. And a byte argument is copied
+  one relaxed atomic load a byte, so a `crc32` of 1 MiB from Kajo takes
+  448 µs where zlib takes 33 to 45 µs from Swift. Reported, refusing
+  nothing (the brief's part 7); the copy and the table's lock are the
+  first levers.
+- **The copies' test does not hold the state.** `theCopiesSurviveCollectionsDuringTheCall`
+  calls with collections around the call (the `scavenge` flag, eight
+  workers) but nothing makes a collection or a relocation move the buffer
+  while C runs: its broken variant `heapPointerPassed`, run by hand, did not
+  fail (`runs/byhand-heapPointerPassed.txt`). A young object is not moved
+  during the call (its own nursery is collected only by its owner or in a
+  stop, and every stop waits for the call); an old one can be moved by the
+  relocator, and that is what a holding test needs. Narrower than the
+  brief's line.
+- **The table's broken variant shows the state, not the wrong call.**
+  With `keyNotRooted` the table names a freed entry after the binding is
+  removed and collected; no new binding took that entry in 200 tries, so
+  the old function being called through it was not seen.
+- **Not tested**: the `ExternalBytes` finalizer counted on the C side
+  (argued: the finalizer calls `LibC free:`), and the whole of
+  `ExternalBytes` under the sanitizer (only the Swift-level suites ran
+  there); the image saved with addresses in it is by hand, not a test.
+- **The `every` stress flag is left out of the exactly-once test**: a
+  collection at every allocation made the expression's own compile outlast
+  the drive's bound. The allocation that fails is held by the switch
+  `answerFails` instead.
+- **`stopWorld` differs** in the disassembly diff (an inlining of
+  `parkLocked` that moved with 40f5729), named but its cause not read.
+- **A `kajo run` of a program that makes an `ExternalBytes` does not end**:
+  an existing fault of any Ephemeron under `kajo run`, found here.
+- **The core tier ran three times.** The first (`check/`, a3c044a) was
+  stopped after `swift-test-load` failed four tests of the module's own; the
+  second (`check-2/`, 41d79f8) read `failed=2`: the stop test timed its
+  call and read a 91 ms stop under the loaded sanitizer (now it holds the
+  call in C), and `native-cc`'s size ceiling (the product module grew 2.9
+  percent with the kernel's new classes; the ceiling moved with it); the
+  third (`check-3/`, 2889c59) `failed=0` in 11 648 s.
+- **The A/B past its control**: at 1 worker `st-closures` 1.007 (the
+  start against itself 0.996 to 1.004) at equal instructions, the loop
+  moved from 32 to 0 mod 64; at 8 workers `st-closures` 1.063 (control at
+  most 1.039), instructions 1.001. Read as placement and the 8-worker
+  spread, cause not established.
+- The part 3 code was written before the two tables, which were committed
+  before it.
 
 ### The C types: each check, its place in the argument buffer, its way back
 
@@ -358,50 +406,6 @@ with its row in `SwitchTableTests`:
 - `LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE` (part 0 b): `basicNew:`'s form with no
   test that a fixed class takes size 0
   (`withoutTheFixedClassTestTheFormAnswersWhereTheVMRefuses`).
-
-### Binding a C function: the page for the person who writes one
-
-You write one class per library and one class-side method per C function.
-Nothing else: no C, no Swift.
-
-    MyLib class >> library [
-        <library: 'mylib' macOS: 'libmylib.dylib' linux: 'libmylib.so.1'>
-    ]
-
-    MyLib class >> add: a <Int32> to: b <Int32> ^<Int32> [
-        <cfunction: 'add'>
-    ]
-
-- **The library.** A class-side method `library` with a `<library:>`
-  pragma: the library's base name, and optionally its file name on the Mac
-  and on Linux. A name with a `/` is a path; `''` is the process itself
-  (the C library is always there: `<library: ''>`).
-- **The function.** A method whose body is only `<cfunction: 'name'>`, the
-  C name. Every argument and the result carry a C type; a function that
-  answers nothing says `^<Void>`. At most 16 arguments. Both compilers
-  refuse a body, a temporary, a missing type, a type that is not one plain
-  name and a second primitive.
-- **The types.** `Int8` `Int16` `Int32` `Int64`, `UInt8` to `UInt64`
-  (Integers in range), `Float32` and `Double` (Floats, or Integers that
-  convert exactly), `CBool` (true or false), `CString` (a String with no
-  NUL, or nil; a String back, or nil for NULL), `ByteArray` (bytes copied
-  in), `InOutBytes` (a ByteArray copied in and back), `ExternalAddress` (a C
-  pointer, or nil for NULL), `Void` (nothing). Structures, callbacks and
-  variadic functions are not in this part.
-- **Errors.** A wrong value is a `ForeignError` before anything is called;
-  its `function` is the C name and its `messageText` says which argument
-  and why. So is a library or a function that does not exist.
-- **C memory.** `ExternalBytes new: n` is C memory of `n` bytes (`malloc`),
-  read with `copyFrom:to:` and `at:`, written with
-  `replaceFrom:to:with:startingAt:` and `at:put:`, freed with `free` or by
-  the collector when forgotten. A second free or a use after it is an error.
-- **Where it runs.** `kajo run` and `kajo test` call C on a development
-  image; a serving `kajo` only when started with `--foreign on`; nothing
-  calls C in an app or a release image yet. `Foreign isAvailable` and
-  `Foreign whyNot` say whether and why not.
-- **What no check catches.** A wrong declaration (a type that is not the
-  C function's) corrupts memory or ends the process. A binding is as
-  powerful as C.
 
 ### Part 0
 
@@ -637,3 +641,57 @@ that makes an `ExternalBytes` does not end.
   `typesCompileToNothing` compiled the bindings with their types blanked;
   the types package now has 35 tests. Fixed in the commit after 3d895c9's
   successors (three test files), then the tier ran again into `check-2/`.
+- The core tier on 2889c59 (`~/kajo-scratch/ffi/call/check-3/gates.log`):
+  `failed=0` in 11 648 s, 31 gates with `native-late` and `native-memory`
+  (owed by the changed `scripts/native-check.sh`); against part 4's
+  (`~/kajo-scratch/inlining/v4/check-2/gates.log`, 29 gates) `tsan-load`
+  3873 s (3709), `swift-test-load` 744 (795), `test-release` 253 (168, a
+  cold release-tests build), `soak` 324 (262), `seeded` 190 (146),
+  `arc-check` 64 (112, warm). No THIN or PAST margin. Both matrices 159 rows,
+  no fallback, frames missed only in the oracle's ring rows (Mac 2 to 5,
+  iPhone 4 to 6) and the hog control. The compiler bundle 266 tests, the VM
+  bundle 764.
+
+### Binding a C function: the page for the person who writes one
+
+You write one class per library and one class-side method per C function.
+Nothing else: no C, no Swift.
+
+    MyLib class >> library [
+        <library: 'mylib' macOS: 'libmylib.dylib' linux: 'libmylib.so.1'>
+    ]
+
+    MyLib class >> add: a <Int32> to: b <Int32> ^<Int32> [
+        <cfunction: 'add'>
+    ]
+
+- **The library.** A class-side method `library` with a `<library:>`
+  pragma: the library's base name, and optionally its file name on the Mac
+  and on Linux. A name with a `/` is a path; `''` is the process itself
+  (the C library is always there: `<library: ''>`).
+- **The function.** A method whose body is only `<cfunction: 'name'>`, the
+  C name. Every argument and the result carry a C type; a function that
+  answers nothing says `^<Void>`. At most 16 arguments. Both compilers
+  refuse a body, a temporary, a missing type, a type that is not one plain
+  name and a second primitive.
+- **The types.** `Int8` `Int16` `Int32` `Int64`, `UInt8` to `UInt64`
+  (Integers in range), `Float32` and `Double` (Floats, or Integers that
+  convert exactly), `CBool` (true or false), `CString` (a String with no
+  NUL, or nil; a String back, or nil for NULL), `ByteArray` (bytes copied
+  in), `InOutBytes` (a ByteArray copied in and back), `ExternalAddress` (a C
+  pointer, or nil for NULL), `Void` (nothing). Structures, callbacks and
+  variadic functions are not in this part.
+- **Errors.** A wrong value is a `ForeignError` before anything is called;
+  its `function` is the C name and its `messageText` says which argument
+  and why. So is a library or a function that does not exist.
+- **C memory.** `ExternalBytes new: n` is C memory of `n` bytes (`malloc`),
+  read with `copyFrom:to:` and `at:`, written with
+  `replaceFrom:to:with:startingAt:` and `at:put:`, freed with `free` or by
+  the collector when forgotten. A second free or a use after it is an error.
+- **Where it runs.** `kajo run` and `kajo test` call C on a development
+  image; a serving `kajo` only when started with `--foreign on`; nothing
+  calls C in an app or a release image yet. `Foreign isAvailable` and
+  `Foreign whyNot` say whether and why not.
+- **What no check catches.** A wrong declaration (a type that is not the
+  C function's) corrupts memory or ends the process. A binding is as
+  powerful as C.
