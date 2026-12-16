@@ -74,7 +74,13 @@ import Synchronization
     /// at the VM's making as `delaysOnGlobalQueue` is.
     let timerForm: DelayTimerForm
 
-    init(ignoresEnd: Bool = false, delaysOnGlobalQueue: Bool = false, timerForm: DelayTimerForm = .now) {
+    /// Calling C, part 1 (Foreign/ForeignCall.swift): the VM's table of
+    /// resolved functions and the launch's stamp, one per VM.
+    let foreign: ForeignState
+
+    init(ignoresEnd: Bool = false, delaysOnGlobalQueue: Bool = false, timerForm: DelayTimerForm = .now,
+         foreign: ForeignConfig? = nil) {
+        self.foreign = ForeignState(foreign)
         self.ignoresEnd = ignoresEnd
         self.delaysOnGlobalQueue = delaysOnGlobalQueue
         self.timerForm = timerForm

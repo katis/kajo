@@ -17,6 +17,25 @@ enum NativeLoading {
         return unsafe .success(UnsafeRawPointer(d))
     }
 
+    /// Calling C, part 1 (docs/modules/ffi-call.md): the address of
+    /// `symbol` in the library `name` (opened for the process's life, by
+    /// the system's loader and its search rules), or in every image the
+    /// process has loaded when `name` is empty; or why not, in the loader's
+    /// words.
+    static func librarySymbol(_ name: String, _ symbol: String) -> Result<UnsafeRawPointer, NativeLoadFailure> {
+        let h: UnsafeMutableRawPointer?
+        if name.isEmpty {
+            unsafe h = UnsafeMutableRawPointer(bitPattern: 0)
+        } else {
+            guard let o = unsafe dlopen(name, RTLD_NOW | RTLD_LOCAL) else {
+                return unsafe .failure(.cannotOpen(dlerror().map { unsafe String(cString: $0) } ?? name))
+            }
+            unsafe h = o
+        }
+        guard let d = unsafe dlsym(h, symbol) else { return unsafe .failure(.noSymbol) }
+        return unsafe .success(UnsafeRawPointer(d))
+    }
+
     /// The address of `symbol` in the main executable, nil when it exports
     /// none (`dlopen(NULL)` is the main program).
     static func mainImageSymbol(_ symbol: String) -> UnsafeRawPointer? {

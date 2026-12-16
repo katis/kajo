@@ -150,6 +150,9 @@ public enum Headless {
         /// the tests of a serving target under the JIT. No option of `kajo`
         /// sets them.
         var nativeTierSwitches = NativeTierTestSwitches()
+        /// Calling C, part 1 (docs/modules/ffi-call.md): the engine and the
+        /// permission a host hands the VM; nil: the VM calls no C.
+        public var foreign: ForeignConfig? = nil
         /// The native tier, compiling in the process, part 2c: the compile
         /// thread (`kajo run|test --jit all|product`); `native` is then its
         /// trampoline unit (a batch of no method compiled before the start)
@@ -426,6 +429,8 @@ public enum Headless {
             return .failure(.unsupported("--jit: needs its trampoline unit, and binds no module late"))
         }
         vc.nativeJit = options.jit
+        // Calling C, part 1 (docs/modules/ffi-call.md): what the host hands.
+        vc.foreign = options.foreign
         guard let form = DelayTimerForm(name: options.delayTimer) else { return .failure(.unsupported(DelayTimerForm.refusal(options.delayTimer))) }
         vc.delayTimer = form
         guard options.logCapacity >= 1 else { return .failure(.unsupported("log capacity: at least 1")) }
@@ -567,6 +572,8 @@ public enum Headless {
             // Where an image may be saved: saves made, written, refused, dropped.
             ("snapshots", v[.snapshots]), ("savesWritten", v[.savesWritten]), ("savesRefused", v[.savesRefused]),
             ("savesDropped", v[.savesDropped]),
+            // Calling C, part 1: C functions called, and calls refused for a value.
+            ("foreignCalls", v[.foreignCalls]), ("foreignRefused", v[.foreignRefused]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),

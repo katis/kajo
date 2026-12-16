@@ -481,6 +481,9 @@ enum Counter: Int, CaseIterable {
     /// a non-Boolean.
     case nativeInlineOutRead, nativeInlineOutStore, nativeInlineOutBarriers, nativeInlineOutConflict
     case nativeInlineOutRemember, nativeInlineOutArith, nativeInlineOutJump
+    /// Calling C, part 1 (Foreign/ForeignCall.swift): C functions called,
+    /// and calls primitive 173 refused for a value (the body then says why).
+    case foreignCalls, foreignRefused
 }
 
 /// A snapshot of the counters.

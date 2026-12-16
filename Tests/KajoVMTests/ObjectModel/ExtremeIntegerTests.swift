@@ -89,6 +89,13 @@ private let cases: [PrimitiveCase] = {
     // Where an image may be saved: primitive 142 takes nil or a file name;
     // an integer is refused as a value (a String) before anything is saved.
     c.append(PrimitiveCase(prim: 142, receiver: "  push_nil\n", args: [nil], count: 0))
+    // Calling C, part 1: a binding's primitive (173, of a method that is no
+    // binding here: it fails before any call), the resolver (174) and the
+    // question (175), each with integers where they take a method, names
+    // and a class or an Array.
+    for k in 1...2 { c.append(PrimitiveCase(prim: 173, receiver: "  push_nil\n", args: Array(repeating: nil, count: k), count: 0)) }
+    c.append(PrimitiveCase(prim: 174, receiver: "  push_nil\n", args: [nil, "  push_lit 'z'\n", "  push_lit @Array\n"], count: 0))
+    c.append(PrimitiveCase(prim: 175, receiver: "  push_nil\n", args: [nil, nil], count: 0))
     return c
 }()
 
@@ -150,6 +157,8 @@ private func extremeSource() -> (src: String, calls: [String]) {
 @Test func everyPrimitiveAnswersExtremeIntegerArguments() throws {
     let (src, calls) = extremeSource()
     #expect(calls.count > 800)
+    // Calling C, part 1: the holders take callsPerHolder calls each.
+    try #require(calls.count <= holders.count * callsPerHolder, "\(calls.count) calls")
     let rt = try Runtime(src, background: 1, start: false)
     for (k, name) in calls.enumerated() {
         let p = try #require(rt.vm.spawn(receiver: holderReceiver(k / callsPerHolder, rt.image), selector: name))
