@@ -34,6 +34,17 @@ TypeCheckerTest >> setUp [
 ]
 
 { #category : #tests }
+TypeCheckerTest >> testABindingReadsItsCTypes [
+	"Calling C (docs/modules/ffi-call.md): a binding's declared C types read as what each type takes and gives (its class-side foreignTakes and foreignGives), so a correct call has no diagnostic and a String where UInt32 is declared has one."
+	| kinds |
+	kinds := [:src | ((checker checkSource: src named: 'test' bindings: Dictionary new) diagnostics collect: [:d | d kind]) asArray].
+	self assert: (kinds value: 'LibZ crc32: 0 bytes: ''abc'' length: 3') equals: #().
+	self assert: (kinds value: 'LibZ crc32: 0 bytes: #[1 2] length: 2') equals: #().
+	self assert: (kinds value: '(LibZ crc32: 0 bytes: ''abc'' length: 3) + 1') equals: #().
+	self assert: (kinds value: 'LibZ crc32: 0 bytes: ''abc'' length: ''x''') equals: #(#argType)
+]
+
+{ #category : #tests }
 TypeCheckerTest >> testArgType [
 	self assert: (self kindsOf: #okArgType) equals: #().
 	self assert: (self kindsOf: #badArgType) equals: #(#argType)

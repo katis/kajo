@@ -97,6 +97,9 @@ TypeTable >> addSignaturesFrom: anArray into: aTypedClass [
 	1 to: n do: [:k | | args res |
 		args := argNodes collect: [:t | self typeFrom: (self alternative: k of: t) params: aTypedClass params vars: vars class: b theNonMetaClass into: aTypedClass key: key].
 		res := self typeFrom: (self alternative: k of: resNode) params: aTypedClass params vars: vars class: b theNonMetaClass into: aTypedClass key: key.
+		(self isBinding: sel in: b) ifTrue: [
+			args := (1 to: args size) collect: [:i | self foreign: (args at: i) node: (argNodes at: i) side: #foreignTakes].
+			res := self foreign: res node: resNode side: #foreignGives].
 		aTypedClass addSignature: (TypeSignature selector: sel argTypes: args asArray result: res vars: vars meta: b isMeta owner: b theNonMetaClass kind: (anArray at: 3))]
 ]
 
@@ -157,9 +160,30 @@ TypeTable >> declaredVariablesIn: aTypeNode into: aSet [
 ]
 
 { #category : #building }
+TypeTable >> foreign: aType node: aTypeNodeOrNil side: aSelector [
+	"Calling C (docs/modules/ffi-call.md): in a binding a declared C type reads as what its class says it takes (#foreignTakes, for an argument) or gives (#foreignGives, for the result), so a correct call has no diagnostic. The knowledge is the type's own; a class that says nothing is read as written."
+	| c names |
+	(aTypeNodeOrNil notNil and: [aTypeNodeOrNil kind == #name and: [aTypeNodeOrNil parts isEmpty]]) ifFalse: [^ aType].
+	c := Smalltalk classNamed: aTypeNodeOrNil name.
+	(c notNil and: [c class canUnderstand: aSelector]) ifFalse: [^ aType].
+	names := c perform: aSelector.
+	names isEmpty ifTrue: [^ aType].
+	^ Type union: (names collect: [:x |
+		x = #Nil ifTrue: [Type nilType] ifFalse: [NominalType cls: (Smalltalk classNamed: x) args: #()]])
+]
+
+{ #category : #building }
 TypeTable >> hasTypes: aPattern [
 	"Whether a parsed pattern writes any type."
 	^ ((aPattern at: 3) anySatisfy: [:t | t notNil]) or: [(aPattern at: 4) notNil]
+]
+
+{ #category : #building }
+TypeTable >> isBinding: aSelector in: aBehavior [
+	"Whether aBehavior's method aSelector calls C (its primitive is 173: the compilers' rule for <cfunction:>)."
+	| m |
+	m := aBehavior compiledMethodAt: aSelector ifAbsent: [nil].
+	^ m notNil and: [m primitive = 173]
 ]
 
 { #category : #building }
