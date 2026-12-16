@@ -1,0 +1,57 @@
+# ADR 0017: Calling C from Kajo
+
+Date: 2026-12-16
+Status: the direction is the owner's (2026-12-07, 2026-12-10 and
+2026-12-11, decisions 100, 101 and 104); the points marked (main
+session) are the main session's readings and the owner may reverse each.
+Nothing is built yet. The design and its history are
+`docs/modules/ffi.md`; the facts are `~/kajo-scratch/ffi/part2/facts.md`.
+
+## Decision
+
+1. **A binding is Kajo source.** One method per C function: the C name in
+   a pragma, the C types in the method's typed pattern. No C and no Swift
+   is written by the person who binds a library.
+2. **A call is made through libffi**, built from its source inside the
+   package (the owner: "libffi").
+3. **A call runs on the worker that makes it**, inside the blocking
+   region. Every stop of the VM waits for it. A function that may take
+   long, or that must run on the main thread, gets its own kind of call
+   later, declared by the author of the binding.
+4. **C never holds a Kajo object.** Values are copied in before the call
+   and out after it. Memory that C keeps is C memory.
+5. **A C pointer may live in the heap, as a number with a stamp.** ADR
+   0010 says "no native pointer in the heap", for the views, and it stays
+   so for them. An `ExternalAddress` holds the address and the number of
+   the launch that made it. The VM refuses an address of another launch,
+   so an image saved with one in it fails cleanly when it is loaded and
+   the address is used.
+6. **The VM core holds no C code** (main session). The core checks and
+   copies the values and keeps the table of resolved functions; what
+   prepares and makes the call is handed to it by the host, as the
+   compiler is handed to an app. A host that hands nothing has a VM that
+   calls no C: every app today.
+7. **An app calls only the functions its build found in its image**; that
+   is a later part. A release image calls nothing until then.
+8. **A target that serves a development session calls no C unless it was
+   started with `--foreign on`** (main session). ADR 0011 promises that a
+   client, an agent among them, reaches no file outside the project
+   directory. One call to `unlink` would end that promise, so the person
+   who starts the target decides. A `kajo run` and a `kajo test` that
+   serve nobody may call C on a development image.
+
+## What no design prevents
+
+A wrong declaration corrupts memory or ends the process. A binding is as
+powerful as native code. Every wrong value that the VM can see (a String
+where a number is declared, a number out of range, a stale address, a
+function that does not exist) is an ordinary Kajo error raised before
+the call.
+
+## Consequences
+
+- The package has its first C and assembly sources, third-party ones,
+  unchanged and with their licence.
+- Both compilers learn one pragma.
+- A C function that does not return keeps a worker for good, and every
+  stop with it.

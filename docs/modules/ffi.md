@@ -13,8 +13,9 @@ experiment as run" at the end): libffi from source gets all ten test
 functions right and costs about 11 ns a call; by the letter of the rule
 it is not chosen, by 2 ns on one clause, and the choice was put to the
 owner with libffi recommended. The owner on 2026-12-11: "libffi" (after
-"Is that 2 ns really significant?"; decisions 101 and 104). Part 2 is
-not briefed.
+"Is that 2 ns really significant?"; decisions 101 and 104). The
+call is briefed as `docs/modules/ffi-call.md` (2026-12-16) with ADR 0017;
+where they differ from this draft they are newer.
 
 ## The goal, in the owner's words
 
