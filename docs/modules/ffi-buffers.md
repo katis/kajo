@@ -277,11 +277,13 @@ the VM (`Processes/Debugging.swift`):
   done, so a termination before that finds the frame pending and runs the
   block itself, once either way.
 - **The termination.** `Process>>terminateUnwinding`, the VM's interrupt,
-  first looks for a frame whose flag is `true`. If one is there it marks it
-  `#terminate` and answers: the interrupted Process goes on where it stood,
-  the block runs to its end, and the frame's own code (`ensure:`'s and
-  `runExit:`'s last test, which no send precedes after the block returns,
-  so no poll) sends `terminateUnwinding` again, which unwinds the rest.
+  first looks for a frame whose flag is `true` or `#terminate` (a second
+  termination waits for the block the first waits for). If one is there it
+  marks it `#terminate` and answers: the interrupted Process goes on where
+  it stood, the block runs to its end, and the frame's own code (`ensure:`'s
+  and `runExit:`'s last test, which no send precedes after the block
+  returns, so no poll) sets the flag to `false` (ended) and sends
+  `terminateUnwinding` again, which unwinds the rest.
   Otherwise it unwinds as before (`Process>>unwindToEnd`, the old body).
   A Process that terminates itself, and the debugger's terminate of a
   stopped Process (`DebugStop>>terminateReplyTo:session:`), call
@@ -297,8 +299,9 @@ the VM (`Processes/Debugging.swift`):
   handled as anywhere else; the termination still waits for the block. A
   non-local return or an exception's return that leaves a block a
   termination waits for meets the frame's `#terminate` in the unwinder,
-  which then terminates the Process instead of returning (before this part
-  that termination was lost with the rest of the block).
+  which sets the flag to `false` and terminates the Process instead of
+  returning (before this part that termination was lost with the rest of
+  the block).
 - **What it costs an `ensure:`.** The test after the block (push the flag,
   push true, one compare-and-jump): an interpreted `ensure:` 26.9 ns and 295
   instructions on the start, 31.4 ns and 364 here; under `--jit hot` 6.1 and
@@ -317,9 +320,20 @@ the VM (`Processes/Debugging.swift`):
   (`~/kajo-scratch/ffi/buffers/part0/exits-before-final.txt`: the four locks
   stay taken at the first poll inside their exit, and the three counted
   exits lose their block 33 to 35 times); the bare `ifCurtailed:`, whose
-  block only an unwinder runs, passes on both. `DevelopmentTest` has
-  `testTerminateLetsAnExitBlockThatHasBegunRunToItsEnd` (fails on the start)
-  and `testTerminateCutsOffAnExitBlockThatHasBegunAndNeverEnds`.
+  block only an unwinder runs, passes on both. A second termination one or
+  two slices after the first, at each poll of a Mutex's exit, an `ensure:`
+  and the two blocks a non-local return leaves
+  (`aSecondTerminationWaitsForTheSameExit`): on the first form of this fix
+  (0fccab7) the second termination cut the block the first waited for, at 1
+  and 33 polls (`~/kajo-scratch/ffi/buffers/part0/twice-before.txt`; found
+  by trying the work as the prompt asks, before the hand-back); now at none.
+  `DevelopmentTest` has `testTerminateLetsAnExitBlockThatHasBegunRunToItsEnd`
+  (fails on the start), `testTerminateCutsOffAnExitBlockThatHasBegunAndNeverEnds`
+  and `testTerminateLetsAnExitBlockThatRaisesAndHandlesRunToItsEnd` (an error
+  inside the block, handled there, then the block's end). An unhandled error
+  inside such a block does what it did: in a development host the Process
+  stops for the debugger inside the block, and a terminator's bound then
+  cuts it off; in a batch host the error ends the Process.
   `DevelopmentAnswersTests.aCutOffUnwindingIsReportedThroughTheProtocol`
   changes its last step: a waiting Process terminated inside a block a
   debugger's restart began now waits for that block, which never ends, and
