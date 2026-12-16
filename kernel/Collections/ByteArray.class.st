@@ -92,3 +92,15 @@ ByteArray >> utf8ScalarAt: i [
 	1 to: n do: [:k | v := (v bitShift: 6) bitOr: ((self at: i + k) bitAnd: 16r3F)].
 	^ Character value: v
 ]
+
+{ #category : #types }
+ByteArray class >> foreignGives [
+	"Calling C: not a result (the type checker reads it): the names of its types, empty for none."
+	^ #()
+]
+
+{ #category : #types }
+ByteArray class >> foreignTakes [
+	"Calling C: an argument declared ByteArray takes a ByteArray or a String's bytes, copied in (the type checker reads it)."
+	^ #(ByteArray String)
+]

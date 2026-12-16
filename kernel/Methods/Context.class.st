@@ -39,6 +39,12 @@ Context >> findNextUnwindContextUpTo: aContext [
 ]
 
 { #category : #accessing }
+Context >> foreignCall: anArray [
+	"Calling C (docs/modules/ffi-call.md): the body of a binding, a method with a <cfunction:> pragma, whose primitive did not answer."
+	^ Foreign call: self method receiver: self receiver arguments: anArray
+]
+
+{ #category : #accessing }
 Context >> isContext [
 	^ true
 ]

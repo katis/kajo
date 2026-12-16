@@ -1,0 +1,110 @@
+"Calling C (docs/modules/ffi-call.md): zlib from Kajo, ExternalBytes, the refusals' messages. A host that calls no C (the shells, the iPhone) runs none of the calls; one test asserts that a headless host does call (kajo test on the Mac and on Linux), so no gate passes by skipping everything."
+Class {
+	#name : #ForeignTest,
+	#superclass : #TestCase
+}
+
+{ #category : #private }
+ForeignTest >> put: n into: aByteArray [
+	1 to: 8 do: [:i | aByteArray at: i put: ((n bitShift: (i - 1) * -8) bitAnd: 255)]
+]
+
+{ #category : #private }
+ForeignTest >> read: aByteArray [
+	| n |
+	n := 0.
+	8 to: 1 by: -1 do: [:i | n := (n bitShift: 8) + (aByteArray at: i)].
+	^ n
+]
+
+{ #category : #running }
+ForeignTest >> calls [
+	"Whether this host calls C."
+	^ Foreign isAvailable
+]
+
+{ #category : #tests }
+ForeignTest >> testAHeadlessHostCallsC [
+	"kajo test hands the engine on the Mac and on Linux: here C must be called. A shell (View hasShell) hands none, and a serving target refuses without --foreign on."
+	| why |
+	why := Foreign whyNot.
+	why ifNil: [^ self].
+	Smalltalk isReleaseImage ifTrue: [^ self assert: why equals: 'a release image calls no C'].
+	(why beginsWith: 'a serving target') ifTrue: [^ self].
+	(why beginsWith: 'this kajo was started with --foreign off') ifTrue: [^ self].
+	self assert: View hasShell.
+	self assert: why equals: 'this host calls no C (it handed the VM no engine)'
+]
+
+{ #category : #tests }
+ForeignTest >> testCompressAndUncompress [
+	| src bound dst len out olen |
+	self calls ifFalse: [^ self].
+	src := ByteArray new: 1024.
+	1 to: src size do: [:i | src at: i put: i \\ 7].
+	bound := LibZ compressBound: src size.
+	dst := ByteArray new: bound.
+	len := ByteArray new: 8.
+	self put: bound into: len.
+	self assert: (LibZ compress: dst length: len from: src size: src size) equals: 0.
+	self assert: (self read: len) < src size.
+	out := ByteArray new: src size.
+	olen := ByteArray new: 8.
+	self put: src size into: olen.
+	self assert: (LibZ uncompress: out length: olen from: (dst copyFrom: 1 to: (self read: len)) size: (self read: len)) equals: 0.
+	self assert: (self read: olen) equals: src size.
+	self assert: out equals: src.
+	self assert: (LibZ crc32: 0 bytes: out length: out size) equals: (LibZ crc32: 0 bytes: src length: src size)
+]
+
+{ #category : #tests }
+ForeignTest >> testCrc32 [
+	self calls ifFalse: [^ self].
+	self assert: (LibZ crc32: 0 bytes: 'abc' length: 3) equals: 891568578.
+	self assert: (LibZ crc32: 0 bytes: 'The quick brown fox jumps over the lazy dog' length: 43) equals: 1095738169.
+	self assert: (LibZ crc32: 0 bytes: ByteArray new length: 0) equals: 0
+]
+
+{ #category : #tests }
+ForeignTest >> testExternalBytes [
+	| b |
+	self calls ifFalse: [^ self].
+	b := ExternalBytes new: 16.
+	self assert: b size equals: 16.
+	b replaceFrom: 1 to: 4 with: #[1 2 3 4] startingAt: 1.
+	self assert: (b copyFrom: 1 to: 4) equals: #[1 2 3 4].
+	b at: 16 put: 200.
+	self assert: (b at: 16) equals: 200.
+	self should: [b at: 17] raise: ForeignError.
+	self should: [b at: 0] raise: ForeignError.
+	self should: [b copyFrom: 10 to: 20] raise: ForeignError.
+	self should: [b replaceFrom: 1 to: 4 with: #[1 2] startingAt: 1] raise: ForeignError.
+	b free.
+	self assert: b isFreed.
+	self should: [b free] raise: ForeignError.
+	self should: [b at: 1] raise: ForeignError.
+	self should: [LibC free: b] raise: ForeignError
+]
+
+{ #category : #tests }
+ForeignTest >> testRefusalsAreForeignErrorsThatNameTheFunction [
+	| e |
+	self calls ifFalse: [^ self].
+	e := [LibZ crc32: -1 bytes: 'abc' length: 3] on: ForeignError do: [:x | x].
+	self assert: e function equals: 'crc32'.
+	self assert: e messageText equals: 'argument 1 of crc32 (UInt64): negative'.
+	e := [LibZ crc32: 0 bytes: 3 length: 3] on: ForeignError do: [:x | x].
+	self assert: e messageText equals: 'argument 2 of crc32 (ByteArray): not a ByteArray or a String'.
+	e := [LibZ crc32: 0 bytes: 'abc' length: 4294967296] on: ForeignError do: [:x | x].
+	self assert: e messageText equals: 'argument 3 of crc32 (UInt32): out of range'.
+	e := [LibC free: (ExternalAddress basicNew setAddress: 4096 stamp: 1)] on: ForeignError do: [:x | x].
+	self assert: e messageText equals: 'argument 1 of free (ExternalAddress): an address of another launch, or freed'
+]
+
+{ #category : #tests }
+ForeignTest >> testWithNoCallingAMessageSaysWhy [
+	| e |
+	self calls ifTrue: [^ self].
+	e := [LibZ crc32: 0 bytes: 'abc' length: 3] on: ForeignError do: [:x | x].
+	self assert: e messageText equals: Foreign whyNot
+]
