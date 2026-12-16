@@ -513,8 +513,10 @@ Measured as part 2 (`~/kajo-scratch/ffi/buffers/part3/raw.txt`,
 101.4 ns.
 
 Tests (`ForeignDirectTests`): runs of 32 761, 40 000 bytes, 1 MiB and 16 MiB
-+ 17 (and 32 760, copied) read and written by C, every byte compared, the
-run line counting 8 passed directly and 2 copied; a read-only run copied
++ 17 (and 32 760, copied) read and written by C, every byte compared (past
+1 MiB C fills and checks every byte and Kajo reads every 4099th back: an
+interpreted loop over 16 MiB takes minutes under the sanitizer), the run
+line counting 9 passed directly and 2 copied; a read-only run copied
 and unchanged by a C function that writes into its copy (a binding that
 declares `ByteArray`), refused as an `InOutBytes`, refused past 16 MiB; a
 direct buffer of 40 000 bytes held in C (`kt_hold_fill`) while six Processes
@@ -606,8 +608,9 @@ of 8 bytes, one past 8 bytes; a cell of 4 and of 8 bytes and of 5; an
 `InOutBytes` buffer; two buffers with two lengths, each refused by its own
 argument; through 176 and through super (an override in `FTSub`): each
 answer right and each refusal's words, with the C calls counted, 0 for
-every refusal), and the rule's nine refusals compiled by both compilers,
-the words the same. The corpus has 16 entries more (four accepted forms,
+every refusal; the broken variant `lengthsNotChecked` calls C with 11 of 10
+bytes), and the rule's nine refusals compiled by both compilers, the words
+the same (on a6c44ab both compilers accepted each of them). The corpus has 16 entries more (four accepted forms,
 twelve refused), both compilers agree on all 220; the syntax fuzzer has
 the seed `LibZ-length.class.st`. The type checker reads a binding with
 lengths as before (`TypeCheckerTest>>testABindingReadsItsCTypes` over

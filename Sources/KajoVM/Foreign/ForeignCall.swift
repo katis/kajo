@@ -914,7 +914,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 return .none
             }
         }
-        if !e.types.lengths.isEmpty, foreignLengthRefusal(m, fs, e, value: value) != nil {
+        if !e.types.lengths.isEmpty, !fs.switches.lengthsNotChecked, foreignLengthRefusal(m, fs, e, value: value) != nil {
             unsafe vm.count(.foreignRefused)
             return .none
         }

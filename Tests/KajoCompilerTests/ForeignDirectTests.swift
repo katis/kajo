@@ -31,7 +31,19 @@ extension ForeignCSuites {
         let d0 = vm.vm.counters[.foreignDirect], c0 = vm.vm.counters[.foreignCopied]
         var lines: [String] = []
         for n in [32_760, 32_761, 40_000, 1 << 20, (1 << 24) + 17] {
-            let got = try fevLong(vm, """
+            // Past 1 MiB C fills the buffer and Kajo reads every 4099th byte
+            // back (an interpreted loop over 16 MiB is minutes under the
+            // sanitizer); C reads every byte both ways.
+            let big = n > 1 << 20
+            let got = try fevLong(vm, big ? """
+            | b bad | bad := 0. b := ByteArray new: \(n).
+            FT fill: b n: \(n) seed: 3 spin: 0.
+            bad := bad + (FT check: b n: \(n) seed: 4).
+            bad := bad + (FT fill: b n: \(n) seed: 4 spin: 0).
+            1 to: \(n) by: 4099 do: [:i | (b at: i) = ((4 + i) \\\\ 256) ifFalse: [bad := bad + 1]].
+            (b at: \(n)) = ((4 + \(n)) \\\\ 256) ifFalse: [bad := bad + 1].
+            bad
+            """ : """
             | b bad | bad := 0. b := \(patterned(n, 5)).
             bad := bad + (FT check: b n: \(n) seed: 4).
             bad := bad + (FT fill: b n: \(n) seed: 4 spin: 0).
@@ -43,8 +55,9 @@ extension ForeignCSuites {
         }
         let direct = vm.vm.counters[.foreignDirect] - d0, copied = vm.vm.counters[.foreignCopied] - c0
         print("foreign direct sizes \(lines) direct=\(direct) copied=\(copied)")
-        // Four sizes are runs (two calls each), one is not (two copies).
-        #expect(direct == 8 && copied == 2, "direct \(direct) copied \(copied)")
+        // Four sizes are runs (two calls each, three for the largest), one
+        // is not (two copies).
+        #expect(direct == 9 && copied == 2, "direct \(direct) copied \(copied)")
     }
 
     /// A read-only run is copied and stays as it was though C writes into

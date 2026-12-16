@@ -62,6 +62,20 @@ extension ForeignCSuites {
         #expect(bad.isEmpty, "\(bad)")
     }
 
+    /// The broken variant `lengthsNotChecked`: a length past its buffer
+    /// reaches C (counted there; the test's C function reads a copy with
+    /// room past the bytes, so nothing is damaged at these sizes).
+    @Test func withTheLengthsNotCheckedCIsCalledPastTheBuffer() throws {
+        var sw = ForeignTestSwitches()
+        sw.lengthsNotChecked = true
+        let vm = try foreignShell(sw)
+        defer { _ = vm.close() }
+        _ = try lengthCall(vm, "FT lsum: b n: 10")
+        let (got, calls) = try lengthCall(vm, "FT lsum: b n: 11")
+        print("foreign length broken got=\(got) calls=\(calls)")
+        #expect(calls == 1 && !got.contains("error"), "\(got), \(calls) calls")
+    }
+
     /// Both compilers refuse each wrong form of the pragma, and in the
     /// same words; the corpus compares what they accept.
     @Test func bothCompilersRefuseAWrongLengthInTheSameWords() throws {

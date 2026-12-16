@@ -56,6 +56,9 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// The broken variant of part 7's line: a worker uses its line whenever
     /// the method matches, at any generation.
     public var cacheIgnoresGeneration = false
+    /// The broken variant of part 4's rule: a declared length is not
+    /// checked before the call.
+    public var lengthsNotChecked = false
     public init() {}
 }
 
