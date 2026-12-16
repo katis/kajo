@@ -3973,7 +3973,55 @@ they were to be read beside.
 
 ### What is not met, said first
 
-(Written at the end of the part; see the sections below until then.)
+- **The tier ran four times.** The first (8780f9f) found a fault of this
+  part's in `native-jit` and was stopped; the second was killed by the
+  end of the agent's session; the third read `failed=1` on `new-check`,
+  a warning in this part's by-hand tally that only Xcode's optimizing
+  build of the frameworks gives; the fourth, on 9b52647, `failed=0` in
+  11 290 s. Below, "The tier, four runs".
+- **The first closure form ran a freed block method** under `--jit all`:
+  it folded the block literal into the code and the method hash covers no
+  block literal. Every test and the rule's first block had passed over it
+  (the tests and the rule's rows never recompile a method into a reused
+  entry while its old code is bound). Fixed in 99306a3 (the literal read
+  at every closure, `needsHome` tested at run time) with a test that fails
+  on the old form.
+- **The rule ran twice and the default changed from ANB to AN.** The first
+  block (ea52a3f) named ANB; the code then changed, and the second block
+  (99306a3) put AN within 0.005 of ANB's bound, so change 3's second block
+  was run and the pooled comparison named AN. The reader's verdict line
+  in `read2-pooled.txt` still says ANB (it joins the pooled comparison to
+  a single block's clause); the clause was read by hand from its numbers
+  and the reader not changed.
+- **Not built, by the brief's clauses on step 1's ceilings:** `push_new_array`
+  (0.37 and 0.48 percent), `basicNew:` of byte objects, closures that need
+  a home context. Step 0 item 4 (the forms at an inlined site) was priced
+  by arithmetic, not by a build (a ceiling of 1.6 percent of K), and not
+  built.
+- **Step 0 items 2 and 3** (`class_of` across a reused index, the forms on
+  a relocating byte object) pass on the starting commit too and have no
+  broken variant: they hold what was argued, they show no fault.
+- **Narrower than the brief's list:** the `collectAtEveryAllocation` case
+  sets `fastLimit` to 0 through a test seam (that configuration refuses
+  the JIT's ask seam); the random suite asserts closures made in compiled
+  code and nothing for `basicNew`; `primBasicNew`'s refusals are in the
+  step 4 table and the form's tests, not in a test of their own; steps 2
+  to 4 are one code commit (b2ed9de), not three.
+- **`kajo test` prints no stalls, fallbacks or young collections**, so the
+  rule's collectors clause was read from the pauses, scavenges, full
+  collections and `collections` it prints and from the C rows.
+- **`basicNew` on a String** reads 1.06 to 1.07 with the primitives on
+  (the activation's frame and the checks before the bump; `basicNew` on a
+  fixed class 0.66).
+- **Rows past the A/B control by the letter** on bccf07e: interpreted
+  `alloc` 0.966, `arith` and `st-closures` 1.008 at 1 worker; under the
+  JIT `ivars` 1.025 (instructions 1.009, not read) and `storeheavy` 1.017.
+  The tier's own A/B on 9b52647 reads instructions 1.000 to 1.001 on every
+  row.
+- **Xcode 27.3's device components were installed at 17:12** inside the
+  first run's `tsan-load`; runs 3 and 4 ran every Xcode gate after it and
+  `matrix-iphone` builds and passes again.
+
 
 Built 2026-12-15 by part 4's build agent, from 45d468b. The prompt is
 `~/kajo-scratch/inlining/v4/prompt.md`; every raw file named below is under
@@ -4652,3 +4700,73 @@ and `apps-2.txt`). The tries (`ref2.txt`), the block (`run2.txt`, 18:19 to
   changed suites in a release build passed (`release-new.txt`, 19:44) and
   under ThreadSanitizer beside twelve loops 19 tests in 7 suites passed,
   no report, 12 of 12 alive (`tsan-new.txt`, 19:51).
+
+### The tier, four runs
+
+Four runs of the core tier were started; the last is the one that
+counts.
+
+1. **16:10 on 8780f9f, stopped.** `native-jit` hung under `--jit all`: the
+   fault above (a freed block method run by a folded closure literal). Its
+   gates up to `native-cc` had passed; the run was stopped at 18:05 and is
+   kept in `check-1-stopped/`. Not counted.
+2. **20:17 on 5b2cb69 (code bccf07e), interrupted.** `check-tier-test`,
+   `clean-build` and `swift-test-load` ended rc 0; `tsan-load` started at
+   20:32:57 and was killed from outside at about 21:16 when the build
+   agent's session ended on an expired login (the tier was a child of the
+   session). Kept in `check-2-interrupted/`; no gate of it is counted.
+3. **21:20 on 5b2cb69, `failed=1` in 10 987 s** (`check/gates.log`;
+   started detached, in a session of its own, its pid in
+   `check/tier.pid`). Every gate passed but `new-check` (152 s): the
+   distribution's macOS frameworks, built optimized by Xcode 27.3's
+   compiler, had one warning, `NativeInterface.swift:575:35: will never be
+   executed` (the foreign-value count of step 1's by-hand tally: a nested
+   function that bumped a captured count; `dist.sh` fails on any warning).
+   PATH's toolchain (`swift build`, `just ios-check`) and `just apps` see
+   no warning there. The fault is this part's own, so it was fixed and the
+   tier run again, as the prompt says.
+4. **00:34 on 9b52647, `failed=0` in 11 290 s** (`check-2/gates.log`, the
+   last line `2026-12-16 03:42:53 9b52647 check-tier done core failed=0
+   11290s`; Xcode 27.3/27C47 at the start and the end, no
+   `xcode-changed=`). 9b52647 writes the count as a plain loop and is the
+   final code commit; before the tier `just new-check` by hand passed on it
+   (`gates/fix-new-check/new-check.txt`, 00:24 to 00:31, rc 0, every
+   product 0 warnings), `just ios-check` 0 warnings
+   (`gates/fix-new-check/ios-check.txt`), the step 1 and closure suites
+   passed, and the disassembly diff (`disasm/final-3/list.txt`,
+   `gates/fix-new-check/disasm.txt`, 00:32 to 00:34) reads as on bccf07e:
+   430 compared, 426 the same with `interpret` among them, the same 4
+   differ, the same 2 unpaired. The function changed is by hand only (in
+   the counted wrappers, which the interface holds only under
+   `KAJO_JIT_TALLY=1`), so the rule's blocks and the defaults are not
+   touched; the other checks by hand stand on bccf07e.
+
+Xcode 27.3's device components were installed by the owner at 17:12 EET,
+inside the first run's `tsan-load`; runs 3 and 4 started after it, so
+every gate of theirs that calls Xcode (`ios-check`, `apps`, `new-check`,
+`matrix-mac`, `matrix-iphone`) ran after the install. `matrix-iphone`
+builds again and passes in both: run 4 reads 159 rows, 0 launches failed,
+0 checksums not ok, 5 rows missing 3578 frames, 0 fallbacks (the iPhone
+ring under `young=stw` 2 and 1 frames of 1200, the three `hog` rows with
+the budget off 1192 each, as that control always does); run 3 read 6
+rows and 3581 frames the same way. `matrix-mac` in run 4: 159 rows, 0
+failed, 6 rows missing 3586 frames (the ring under `young=stw` 5, 2 and 1;
+the three `hog` rows), 0 fallbacks.
+
+Gate times of run 4 against part 3's tier (`../v3/check/gates.log`):
+`swift-test-load` 795 s (727), `tsan-load` 3709 s (3564), `arc-check` 112 s
+(59), `seeded` 146 s (44: its release build from cold; its tests took 41
+s), `test-release` 168 s (253), `soak` 262 s (335), `linux` 1774 s (1618),
+`new-check` 396 s (396), `matrix-iphone` 912 s (66, the build failure),
+the whole 11 290 s (10 125). The random shard grew with this part's suite
+(14 configurations). Test counts in the shards: 760 VM tests in 42
+suites, 252 compiler tests in 51, 43 tools tests in 6, and the random
+shard's 15 and the two of the phase that talks to a target, all passed,
+plain and under the loaded sanitizer. The margins table
+(`check-2/margins.md`) has one THIN and no PAST: `marker.cycleDone`, 2.4 of
+3.0 s in `swift-test-load` (`markingCompletesPromptlyAfterIdling`'s plain
+bound; run 3 read 0.71 of 5.0 for the same name, from the other caller),
+a marking test this part does not touch; read once, not run again. The
+tier's A/B (`check-2/ab.txt`, interpreted): every row's instructions
+1.000 or 1.001, times 0.977 to 1.031 (`storeheavy` at 8 workers 1.031,
+cycles 1.009), the loop at 32 mod 64 on both sides.
