@@ -418,3 +418,35 @@ f: x <A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A[A]]]]]]]]]
 f ^<[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^A]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]> ^ 1
 
 f: x <((((((((((((((((((((((((((((((((A))))))))))))))))))))))))))))))))> ^ x
+
+crc: c <UInt32> bytes: b <ByteArray> n: n <UInt32> ^<UInt32> <cfunction: 'crc32'> <length: #n of: #b>
+
+f: d <InOutBytes> c: c <InOutBytes> s: s <ByteArray> n: n <UInt64> ^<Int32> <cfunction: 'compress'> <length: #c of: #d> <length: #n of: #s>
+
+f: a <ExternalAddress> n: n <Int64> ^<Void> <cfunction: 'f'> <length: #n of: #a>
+
+f: d <InOutBytes> s: s <ExternalAddress> n: n <UInt64> ^<Void> <cfunction: 'memcpy'> <length: #n of: #d> <length: #n of: #s>
+
+f: b <ByteArray> n: n <UInt32> ^<Void> <length: #n of: #b> <cfunction: 'f'> <foo: 1>
+
+f ^<Void> <cfunction: 'f' length: 3>
+
+f ^<Void> <cfunction:types: 'f' types: #()>
+
+f <cfunction: 'f' lengths: #(1 2)> ^ 1
+
+f <length: #n of: #b> ^ 1
+
+f: b <ByteArray> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: 'n' of: #b>
+
+f: b <ByteArray> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #m of: #b>
+
+f: b <ByteArray> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #b of: #b>
+
+f: b <CString> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #n of: #b>
+
+f: b <ByteArray> n: n <Double> ^<Void> <cfunction: 'f'> <length: #n of: #b>
+
+f: b <ByteArray> n: n <UInt32> m: m <UInt32> ^<Void> <cfunction: 'f'> <length: #n of: #b> <length: #m of: #b>
+
+f: b <ByteArray> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #n>

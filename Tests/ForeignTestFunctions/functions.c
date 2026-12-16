@@ -131,6 +131,18 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
     for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)(seed + i);
     atomic_store(&holding, 0);
 }
+uint64_t kt_count_sum(const uint8_t *b, int64_t n) {
+    atomic_fetch_add(&counted, 1);
+    uint64_t s = 0;
+    for (int64_t i = 0; i < n; i++) s += b[i];
+    return s;
+}
+uint64_t kt_count_cell32(const uint8_t *b, uint32_t *n) { return kt_count_sum(b, *n); }
+uint64_t kt_count_cell64(const uint8_t *b, uint64_t *n) { return kt_count_sum(b, (int64_t)*n); }
+uint64_t kt_count_two(const uint8_t *a, uint32_t na, const uint8_t *b, uint32_t nb) {
+    atomic_fetch_sub(&counted, 1);
+    return kt_count_sum(a, na) + kt_count_sum(b, nb);
+}
 uint32_t kt_fill_check_in(const uint8_t *b, uint32_t n, uint8_t seed) {
     uint32_t bad = 0;
     for (uint32_t i = 0; i < n; i++) if (b[i] != (uint8_t)(seed + i)) bad++;
@@ -187,6 +199,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_sum), F(kt_add_each), F(kt_sixteen), F(kt_count), F(kt_count_now), F(kt_count_reset), F(kt_count_large),
     F(kt_count_str), F(kt_fill_check), F(kt_static_str), F(kt_bad_utf8), F(kt_null_str), F(kt_long_str), F(kt_free),
     F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_hold_fill_found), F(kt_hold_fill_found_after), F(kt_holding), F(kt_release), F(kt_fill_check2), F(kt_fill_check_in),
+    F(kt_count_sum), F(kt_count_cell32), F(kt_count_cell64), F(kt_count_two),
     { 0, 0 }
 };
 

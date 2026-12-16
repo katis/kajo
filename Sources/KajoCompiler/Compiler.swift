@@ -844,8 +844,27 @@ struct Compiler {
     /// argument}`, the code that runs when the primitive does not answer.
     /// The kernel's `Compiler>>foreignForm:` states the same rule in the
     /// same words. nil: not a binding.
+    ///
+    /// Calling C, part 2, part 4 (docs/modules/ffi-buffers.md): a binding
+    /// may say which argument is the length of which buffer, `<length: #n
+    /// of: #buf>`, one for each buffer that has one. Refused, in the same
+    /// words and order by both compilers: a pragma that begins with
+    /// `cfunction:` and is not `cfunction:` (any method); `length:of:`
+    /// outside a binding; one whose two arguments are not Symbols, or not
+    /// arguments of the binding, or the same one; a buffer that is not a
+    /// `ByteArray`, an `InOutBytes` or an `ExternalAddress`; a length that is
+    /// not an integer type or an `InOutBytes` (a cell C reads and writes);
+    /// a second length for one buffer. The pairs are kept, by argument
+    /// index from 1, in a `cfunction:lengths:` pragma beside
+    /// `cfunction:types:` (the C name, then the Array of pairs).
     func foreignForm(_ m: MethodNode) throws(CompileError) -> (statements: [Statement], pragmas: [PragmaNode])? {
-        guard let p = m.pragmas.first(where: { $0.selector == "cfunction:" }) else { return nil }
+        if let bad = m.pragmas.first(where: { $0.selector.hasPrefix("cfunction:") && $0.selector != "cfunction:" }) {
+            throw fail("cfunction: is a pragma of its own", bad.line)
+        }
+        guard let p = m.pragmas.first(where: { $0.selector == "cfunction:" }) else {
+            if let l = m.pragmas.first(where: { $0.selector == "length:of:" }) { throw fail("length:of: belongs to a binding", l.line) }
+            return nil
+        }
         if m.pragmas.contains(where: { $0.selector == "primitive:" }) || m.pragmas.filter({ $0.selector == "cfunction:" }).count > 1 {
             throw fail("a binding has no other primitive", p.line)
         }
@@ -863,13 +882,37 @@ struct Compiler {
             guard case .name(let n, let args) = t.kind, args.isEmpty else { throw fail("a binding's types are plain names", p.line) }
             types.append(.symbol(n))
         }
+        var lengths: [Literal] = []
+        var buffers: Set<Int> = []
+        for l in m.pragmas where l.selector == "length:of:" {
+            guard l.arguments.count == 2, case .symbol(let ln) = l.arguments[0], case .symbol(let bn) = l.arguments[1] else {
+                throw fail("length:of: takes two argument names as Symbols", l.line)
+            }
+            guard let li = m.arguments.firstIndex(where: { $0.name == ln }), let bi = m.arguments.firstIndex(where: { $0.name == bn }) else {
+                throw fail("length:of: names arguments of the binding", l.line)
+            }
+            if li == bi { throw fail("length:of: names two arguments", l.line) }
+            guard case .symbol(let bt) = types[bi], Self.foreignBufferTypes.contains(bt) else {
+                throw fail("length:of:'s buffer is a ByteArray, an InOutBytes or an ExternalAddress", l.line)
+            }
+            guard case .symbol(let lt) = types[li], Self.foreignLengthTypes.contains(lt) else {
+                throw fail("length:of:'s length is an integer type or an InOutBytes", l.line)
+            }
+            if !buffers.insert(bi).inserted { throw fail("a buffer has one length", l.line) }
+            lengths += [.integer(Int64(bi + 1)), .integer(Int64(li + 1))]
+        }
         let line = m.line
         let send = SendNode(VariableNode("thisContext", line: line), "foreignCall:",
                             [ArrayNode(m.arguments.map { VariableNode($0.name, line: line) }, line: line)], line: line)
-        var pragmas = m.pragmas.filter { $0.selector != "cfunction:" }
+        var pragmas = m.pragmas.filter { $0.selector != "cfunction:" && $0.selector != "length:of:" }
         pragmas.append(PragmaNode(selector: "cfunction:types:", arguments: [.string(name), .array(types)], line: p.line))
+        if !lengths.isEmpty { pragmas.append(PragmaNode(selector: "cfunction:lengths:", arguments: [.string(name), .array(lengths)], line: p.line)) }
         return ([.ret(send, line: line)], pragmas)
     }
+
+    /// A buffer a length may name, and the types a length may have.
+    static let foreignBufferTypes: Set<String> = ["ByteArray", "InOutBytes", "ExternalAddress"]
+    static let foreignLengthTypes: Set<String> = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "InOutBytes"]
 
     mutating func compile(_ m: MethodNode) throws(CompileError) -> CompiledSource {
         let foreign = try foreignForm(m)

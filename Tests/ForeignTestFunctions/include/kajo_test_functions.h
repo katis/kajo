@@ -112,6 +112,13 @@ uint64_t kt_hold_fill_pointer(void);
 /// Two buffers in one call (part 2: the second may not fit the stack arena):
 /// each checked against `seed + i` and written `seed + 1 + i`; answers the
 /// bytes found wrong in both.
+/// Calling C, part 2, part 4 (lengths): each counts its call (kt_count_now)
+/// and answers the sum of the bytes it was told the buffer holds; the
+/// cells are C's own integer of 4 and 8 bytes, written back unchanged.
+uint64_t kt_count_sum(const uint8_t *b, int64_t n);
+uint64_t kt_count_cell32(const uint8_t *b, uint32_t *n);
+uint64_t kt_count_cell64(const uint8_t *b, uint64_t *n);
+uint64_t kt_count_two(const uint8_t *a, uint32_t na, const uint8_t *b, uint32_t nb);
 /// A ByteArray argument (read only): the bytes not `seed + i`.
 uint32_t kt_fill_check_in(const uint8_t *b, uint32_t n, uint8_t seed);
 uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_t nb, uint8_t sb);

@@ -553,3 +553,63 @@ first, and it is the next part's question. The held tests here allocate
 nothing in the Process that releases C, and the host's own thread takes no
 turn and asks no Process's state while C holds: each of those would park in
 a stop that waits for the call.
+
+### Part 4: the length
+
+A binding says which argument is the length of which buffer:
+`<length: #n of: #buf>`, one for each buffer that has one, the names those
+of the pattern. Both compilers state the rule in the same words and order
+(`Compiler.foreignForm` in `Sources/KajoCompiler/Compiler.swift`,
+`Compiler>>foreignForm:` in `kernel/Compiler/Compiler.class.st`):
+
+1. any method: a pragma that begins with `cfunction:` and is not
+   `cfunction:` is refused, "cfunction: is a pragma of its own" (so
+   `<cfunction: 'f' length: ...>`, which part 1 compiled as an ordinary
+   empty method, and a written `<cfunction:types: ...>` or
+   `<cfunction:lengths: ...>`);
+2. a method that is not a binding: `length:of:` is refused, "length:of:
+   belongs to a binding";
+3. in a binding, after part 1's checks, each `length:of:` in order: "length:of:
+   takes two argument names as Symbols", "length:of: names arguments of the
+   binding", "length:of: names two arguments" (the same one twice),
+   "length:of:'s buffer is a ByteArray, an InOutBytes or an
+   ExternalAddress", "length:of:'s length is an integer type or an
+   InOutBytes", "a buffer has one length" (one length may serve two
+   buffers, as `memcpy`'s `n`).
+
+The compiled method keeps `cfunction:types:` as before and, when there are
+lengths, `cfunction:lengths:` with the C name and an Array of pairs by
+argument index from 1 (buffer, length); `length:of:` itself is not kept.
+`Foreign class>>consumesPragmas` names the new pragma. The VM reads the
+pairs again as the compilers' rule states them (`foreignLengths`): a pragma
+that does not fit is a refusal of the binding, never trusted, since a
+method's literals are not verified when it is made.
+
+The primitive (173 and 176), after every argument's own check and before
+the call (`foreignLengthRefusal`): 0 <= n <= the buffer's bytes, where n is
+the length argument's value or the C integer an `InOutBytes` cell holds (4
+or 8 bytes by its size, little-endian; another size is refused); a
+`ByteArray` or `InOutBytes` buffer's bytes are its size. An
+`ExternalAddress` buffer is not checked in this part (part 6 adds the bytes
+left in an `ExternalBytes`). A refusal counts in `foreignRefused`, calls
+nothing, and the body raises a ForeignError that says "argument 3 of crc32
+(the length of argument 2): 100 bytes where the buffer holds 3".
+
+The kernel's bindings declare theirs: `LibC copyInto:from:size:` and
+`copyTo:from:size:` (`n` of both buffers), `LibZ crc32:bytes:length:`,
+`compress:length:from:size:` and `uncompress:...` (the cell of `dst`, `n` of
+`src`). `ForeignTest>>testALengthPastItsBufferIsRefused` is the example at
+the top of this file.
+
+Tests: `ForeignLengthTests` (one past, equal, zero, negative, a LargeInteger
+of 8 bytes, one past 8 bytes; a cell of 4 and of 8 bytes and of 5; an
+`InOutBytes` buffer; two buffers with two lengths, each refused by its own
+argument; through 176 and through super (an override in `FTSub`): each
+answer right and each refusal's words, with the C calls counted, 0 for
+every refusal), and the rule's nine refusals compiled by both compilers,
+the words the same. The corpus has 16 entries more (four accepted forms,
+twelve refused), both compilers agree on all 220; the syntax fuzzer has
+the seed `LibZ-length.class.st`. The type checker reads a binding with
+lengths as before (`TypeCheckerTest>>testABindingReadsItsCTypes` over
+LibZ's `crc32:`, which now declares its length; the tools' 379 tests pass).
+The address in an `ExternalBytes` is part 6's test.

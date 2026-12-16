@@ -6,9 +6,9 @@ Class {
 
 { #category : #accessing }
 Foreign class >> consumesPragmas [
-	<consumesPragmas: #(#cfunction:types: #library: #library:macOS:linux:)>
+	<consumesPragmas: #(#cfunction:types: #cfunction:lengths: #library: #library:macOS:linux:)>
 	"A binding's pragma as the compilers keep it, and a binding class's library: declared here so the compiler does not warn."
-	^ #(#cfunction:types: #library: #library:macOS:linux:)
+	^ #(#cfunction:types: #cfunction:lengths: #library: #library:macOS:linux:)
 ]
 
 { #category : #accessing }

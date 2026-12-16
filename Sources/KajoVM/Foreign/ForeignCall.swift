@@ -244,9 +244,86 @@ func foreignBinding(_ m: Machine, _ method: Oop) -> Result<(name: String, types:
             if k == n && !t.isResult { return .failure(.init(reason: "the result cannot be \(t.name)")) }
             types.append(t)
         }
-        return .success((name, ForeignSignature(arguments: Array(types.dropLast()), result: types[n]), n))
+        switch foreignLengths(m, lits, Array(types.dropLast())) {
+        case .success(let lengths):
+            return .success((name, ForeignSignature(arguments: Array(types.dropLast()), result: types[n], lengths: lengths), n))
+        case .failure(let r): return .failure(r)
+        }
     }
     return .failure(.init(reason: "a binding with no cfunction:types: pragma"))
+}
+
+/// Calling C, part 2, part 4: the `cfunction:lengths:` pragma the compilers
+/// keep (the C name, then an Array of argument indexes from 1, a buffer's
+/// then its length's), read again as the compilers' rule states it: the method came
+/// through the make primitive, and a pragma's contents are not verified
+/// there, so a pair that does not fit is a refusal, never trusted.
+func foreignLengths(_ m: Machine, _ lits: Oop, _ args: [ForeignType]) -> Result<[ForeignLength], ForeignRefusal> {
+    let om = m.om
+    for i in 0..<Int(om.count(of: lits)) {
+        let p = om.load(lits, i)
+        guard p.isObject, m.classIndex(of: p) == WellKnown.pragma, m.text(om.load(p, PragmaLayout.selector)) == "cfunction:lengths:" else { continue }
+        let no = Result<[ForeignLength], ForeignRefusal>.failure(.init(reason: "a cfunction:lengths: pragma that does not fit the binding"))
+        let pargs = om.load(p, PragmaLayout.arguments)
+        guard pargs.isObject, m.classIndex(of: pargs) == WellKnown.array, om.count(of: pargs) == 2 else { return no }
+        let pairs = om.load(pargs, 1)
+        guard pairs.isObject, m.classIndex(of: pairs) == WellKnown.array, om.count(of: pairs) % 2 == 0 else { return no }
+        var out: [ForeignLength] = []
+        var k = 0
+        while k < Int(om.count(of: pairs)) {
+            let b = om.load(pairs, k), l = om.load(pairs, k + 1)
+            guard b.isSmallInteger, l.isSmallInteger, b.smallIntegerValue >= 1, l.smallIntegerValue >= 1,
+                  b.smallIntegerValue <= Int64(args.count), l.smallIntegerValue <= Int64(args.count), b != l else { return no }
+            let bi = Int(b.smallIntegerValue) - 1, li = Int(l.smallIntegerValue) - 1
+            guard [.byteArray, .inOutBytes, .address].contains(args[bi]),
+                  args[li].range != nil || args[li] == .uint64 || args[li] == .inOutBytes,
+                  !out.contains(where: { $0.buffer == bi }) else { return no }
+            out.append(ForeignLength(buffer: bi, length: li))
+            k += 2
+        }
+        return .success(out)
+    }
+    return .success([])
+}
+
+/// Calling C, part 2, part 4: each declared length checked before the
+/// call, every argument already checked: 0 <= n <= the buffer's bytes. n
+/// is the length argument's value, or the C integer of 4 or 8 bytes an
+/// `InOutBytes` cell holds (its size decides which; little-endian, as C
+/// reads it on both systems). A buffer that is an `ExternalAddress` is not
+/// checked here (part 6: one made from an `ExternalBytes`). The reason, or
+/// nil when every length fits.
+func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, value: (Int) -> Oop) -> String? {
+    let om = m.om
+    for l in e.types.lengths {
+        let lt = e.types.arguments[l.length], lv = value(l.length), bv = value(l.buffer)
+        func no(_ why: String) -> String { "argument \(l.length + 1) of \(e.name) (the length of argument \(l.buffer + 1)): \(why)" }
+        var n: UInt64
+        if lt == .inOutBytes {
+            guard lv.isObject, om.isBytes(lv) else { return no("not a ByteArray") }
+            let size = om.count(of: lv)
+            guard size == 4 || size == 8 else { return no("a cell of \(size) bytes, where C's length is 4 or 8") }
+            n = 0
+            for k in 0..<Int(size) { n |= UInt64(om.loadByte(lv, k)) << (8 * UInt64(k)) }
+            if size == 4 { n &= 0xFFFF_FFFF }
+            if size == 8 && n > UInt64(Int64.max) { return no("\(n) bytes, more than any buffer holds") }
+        } else {
+            guard let (mag, neg, big) = m.foreignInteger(lv) else { return no("not an Integer") }
+            if neg && mag != 0 { return no("a negative length") }
+            if big { return no("more bytes than any buffer holds") }
+            n = mag
+        }
+        let room: UInt64
+        switch e.types.arguments[l.buffer] {
+        case .byteArray, .inOutBytes:
+            guard bv.isObject, om.isBytes(bv) else { continue }
+            room = om.count(of: bv)
+        default:
+            continue
+        }
+        if n > room { return no("\(n) bytes where the buffer holds \(room)") }
+    }
+    return nil
 }
 
 /// The library name for this system from a `library:macOS:linux:`
@@ -563,7 +640,7 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop
     for i in 0..<n {
         if case .failure(let r) = foreignArgument(m, fs, e, i, m.om.load(args, i), arena: nil) { return r.reason }
     }
-    return nil
+    return foreignLengthRefusal(m, e) { m.om.load(args, $0) }
 }
 
 // MARK: - the call
@@ -632,6 +709,10 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 unsafe vm.count(.foreignRefused)
                 return .none
             }
+        }
+        if !e.types.lengths.isEmpty, foreignLengthRefusal(m, e, value: value) != nil {
+            unsafe vm.count(.foreignRefused)
+            return .none
         }
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }

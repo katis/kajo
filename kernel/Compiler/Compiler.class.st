@@ -329,9 +329,13 @@ Compiler >> compile: aString [
 
 { #category : #compiling }
 Compiler >> foreignForm: tree [
-	"Calling C, part 1 (docs/modules/ffi-call.md): a method with a <cfunction: 'name'> pragma is a binding. The bootstrap's rule (Compiler.swift, foreignForm) in the same words: nil for a method that is not one, else {statements. pragmas}: the body `^ thisContext foreignCall: {each argument}` and the pragmas with cfunction: replaced by cfunction:types:, the name and an Array of Symbols (each argument's type and the result's)."
-	| p n types line send |
-	p := tree pragmas detect: [:x | x first == #cfunction:] ifNone: [^ nil].
+	"Calling C, part 1 (docs/modules/ffi-call.md): a method with a <cfunction: 'name'> pragma is a binding. The bootstrap's rule (Compiler.swift, foreignForm) in the same words: nil for a method that is not one, else {statements. pragmas}: the body `^ thisContext foreignCall: {each argument}` and the pragmas with cfunction: replaced by cfunction:types:, the name and an Array of Symbols (each argument's type and the result's). Calling C, part 2, part 4: <length: #n of: #buf> pairs, checked in the bootstrap's words and order, kept by argument index from 1 in cfunction:lengths:; a pragma that begins with cfunction: and is not cfunction: is refused in any method, and length:of: outside a binding."
+	| p n types line send lengths buffers |
+	tree pragmas do: [:x | ((x first beginsWith: 'cfunction:') and: [x first ~~ #cfunction:])
+		ifTrue: [^ self fail: 'cfunction: is a pragma of its own' line: (x at: 3)]].
+	p := tree pragmas detect: [:x | x first == #cfunction:] ifNone: [
+		tree pragmas do: [:x | x first == #length:of: ifTrue: [^ self fail: 'length:of: belongs to a binding' line: (x at: 3)]].
+		^ nil].
 	((tree pragmas anySatisfy: [:x | x first == #primitive:]) or: [(tree pragmas select: [:x | x first == #cfunction:]) size > 1])
 		ifTrue: [^ self fail: 'a binding has no other primitive' line: (p at: 3)].
 	((p at: 2) size = 1 and: [(p at: 2) first class == String and: [(p at: 2) first notEmpty]])
@@ -349,6 +353,23 @@ Compiler >> foreignForm: tree [
 				line: (p at: 3)].
 		(t kind == #name and: [t parts isEmpty]) ifFalse: [^ self fail: 'a binding''s types are plain names' line: (p at: 3)].
 		types add: t name asSymbol].
+	lengths := OrderedCollection new.
+	buffers := Set new.
+	tree pragmas do: [:l | | li bi |
+		l first == #length:of: ifTrue: [
+			((l at: 2) size = 2 and: [(l at: 2) first isSymbol and: [(l at: 2) last isSymbol]])
+				ifFalse: [^ self fail: 'length:of: takes two argument names as Symbols' line: (l at: 3)].
+			li := (1 to: n) detect: [:k | (tree arguments at: k) first = (l at: 2) first asString] ifNone: [nil].
+			bi := (1 to: n) detect: [:k | (tree arguments at: k) first = (l at: 2) last asString] ifNone: [nil].
+			(li isNil or: [bi isNil]) ifTrue: [^ self fail: 'length:of: names arguments of the binding' line: (l at: 3)].
+			li = bi ifTrue: [^ self fail: 'length:of: names two arguments' line: (l at: 3)].
+			(#(#ByteArray #InOutBytes #ExternalAddress) includes: (types at: bi))
+				ifFalse: [^ self fail: 'length:of:''s buffer is a ByteArray, an InOutBytes or an ExternalAddress' line: (l at: 3)].
+			(#(#Int8 #Int16 #Int32 #Int64 #UInt8 #UInt16 #UInt32 #UInt64 #InOutBytes) includes: (types at: li))
+				ifFalse: [^ self fail: 'length:of:''s length is an integer type or an InOutBytes' line: (l at: 3)].
+			(buffers includes: bi) ifTrue: [^ self fail: 'a buffer has one length' line: (l at: 3)].
+			buffers add: bi.
+			lengths add: bi; add: li]].
 	line := tree line.
 	send := MessageNode
 		receiver: ((VariableNode named: 'thisContext' line: line) sourceStart: 0 end: 0; yourself)
@@ -357,7 +378,9 @@ Compiler >> foreignForm: tree [
 		line: line.
 	send sourceStart: 0 end: 0.
 	^ {{(ReturnNode value: send line: line) sourceStart: 0 end: 0; yourself}.
-	   (tree pragmas reject: [:x | x first == #cfunction:]) asArray , {{#cfunction:types:. {(p at: 2) first. types asArray}. p at: 3}}}
+	   (tree pragmas reject: [:x | x first == #cfunction: or: [x first == #length:of:]]) asArray
+		, {{#cfunction:types:. {(p at: 2) first. types asArray}. p at: 3}}
+		, (lengths isEmpty ifTrue: [#()] ifFalse: [{{#cfunction:lengths:. {(p at: 2) first. lengths asArray}. p at: 3}}])}
 ]
 
 { #category : #generation }

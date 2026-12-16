@@ -38,6 +38,13 @@ FTSub class >> u64echo: v [
 ]
 
 { #category : #a }
+FTSub class >> lsum: b n: n [
+	"Calling C, part 2, part 4: a length checked through super."
+	times := self times + 1.
+	^ super lsum: b n: n
+]
+
+{ #category : #a }
 FTSub class >> i64: v [
 \t| x |
 \tx := self i32: 5.
@@ -143,7 +150,7 @@ let countingLibC: [String: UInt] = {
     return t
 }()
 
-private func followupShell(workers: Int = 2, engine: ForeignEngine = KajoForeign.engine, keep: Int? = nil,
+func followupShell(workers: Int = 2, engine: ForeignEngine = KajoForeign.engine, keep: Int? = nil,
                            image: [UInt8] = followupImage) throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256

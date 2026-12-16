@@ -85,10 +85,17 @@ FT class >> box [
     "holding ^<Int32>|kt_holding",
     "release ^<Void>|kt_release",
     "addEachRO: b <ByteArray> n: n <UInt32> d: d <UInt8> ^<Void>|kt_add_each",
+    "lsum: b <ByteArray> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
+    "lsumInOut: b <InOutBytes> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
+    "lsumAt: b <ExternalAddress> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
+    "lcell32: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell32|<length: #n of: #b>",
+    "lcell64: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell64|<length: #n of: #b>",
+    "ltwo: a <ByteArray> na: na <UInt32> b: b <ByteArray> nb: nb <UInt32> ^<UInt64>|kt_count_two|<length: #na of: #a> <length: #nb of: #b>",
     "missing ^<Void>|kt_no_such_function",
 ].map { line -> String in
     let parts = line.split(separator: "|")
-    return "{ #category : #calls }\nFT class >> \(parts[0]) [\n\t<cfunction: '\(parts[1])'>\n]\n\n"
+    let more = parts.count > 2 ? "\n\t\(parts[2])" : ""
+    return "{ #category : #calls }\nFT class >> \(parts[0]) [\n\t<cfunction: '\(parts[1])'>\(more)\n]\n\n"
 }.joined()
 
 /// The kernel image with `FT`, one build per test process.

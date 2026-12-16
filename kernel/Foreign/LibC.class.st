@@ -12,11 +12,15 @@ LibC class >> library [
 { #category : #memory }
 LibC class >> copyInto: dst <InOutBytes> from: src <ExternalAddress> size: n <UInt64> ^<ExternalAddress> [
 	<cfunction: 'memcpy'>
+	<length: #n of: #dst>
+	<length: #n of: #src>
 ]
 
 { #category : #memory }
 LibC class >> copyTo: dst <ExternalAddress> from: src <ByteArray> size: n <UInt64> ^<ExternalAddress> [
 	<cfunction: 'memcpy'>
+	<length: #n of: #dst>
+	<length: #n of: #src>
 ]
 
 { #category : #memory }

@@ -37,6 +37,19 @@ ForeignTest >> testAHeadlessHostCallsC [
 ]
 
 { #category : #tests }
+ForeignTest >> testALengthPastItsBufferIsRefused [
+	"Calling C, part 2, part 4: the example at the top of docs/modules/ffi-buffers.md. LibZ's crc32 declares <length: #n of: #buf>, so 100 bytes of a 3-byte String is a ForeignError and C is not called; 3 is the sum."
+	| e |
+	self calls ifFalse: [^ self].
+	e := [LibZ crc32: 0 bytes: 'abc' length: 100. nil] on: ForeignError do: [:x | x].
+	self assert: e notNil.
+	self assert: e function equals: 'crc32'.
+	self assert: (e messageText includesSubstring: '100 bytes where the buffer holds 3').
+	self assert: (LibZ crc32: 0 bytes: 'abc' length: 3) equals: 891568578.
+	self assert: (LibZ crc32: 0 bytes: 'abc' length: 0) equals: 0
+]
+
+{ #category : #tests }
 ForeignTest >> testCompressAndUncompress [
 	| src bound dst len out olen |
 	self calls ifFalse: [^ self].

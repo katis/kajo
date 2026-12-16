@@ -99,6 +99,16 @@ let foreignMaxArguments = 16
 struct ForeignSignature: Sendable, Equatable {
     let arguments: [ForeignType]
     let result: ForeignType
+    /// Calling C, part 2, part 4: the binding's declared lengths, each a
+    /// buffer's argument index and its length's (from 0).
+    var lengths: [ForeignLength] = []
+}
+
+/// A buffer's declared length (`<length: #n of: #buf>`): argument indexes
+/// from 0.
+struct ForeignLength: Sendable, Equatable {
+    let buffer: Int
+    let length: Int
 }
 
 /// One argument made ready for C: the 8 bytes its slot holds and, for a
