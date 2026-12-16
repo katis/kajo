@@ -111,7 +111,7 @@ int kt_holding(void) { return atomic_load(&holding); }
 void kt_release(void) { atomic_store(&released, 1); }
 
 static _Atomic uint64_t hold_fill_pointer;
-static _Atomic uint32_t hold_fill_found;
+static _Atomic uint32_t hold_fill_found, hold_fill_found_after;
 void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
     atomic_store(&hold_fill_pointer, (uint64_t)(uintptr_t)b);
     uint32_t found = 0;
@@ -125,6 +125,9 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
         do clock_gettime(CLOCK_MONOTONIC, &t);
         while (!atomic_load(&released) && t.tv_sec - t0.tv_sec < 600);
     }
+    found = 0;
+    for (uint32_t i = 0; i < n; i++) if (b[i] == (uint8_t)(seed - 1 + i)) found++;
+    atomic_store(&hold_fill_found_after, found);
     for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)(seed + i);
     atomic_store(&holding, 0);
 }
@@ -138,6 +141,7 @@ uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_
 }
 uint64_t kt_hold_fill_pointer(void) { return atomic_load(&hold_fill_pointer); }
 uint32_t kt_hold_fill_found(void) { return atomic_load(&hold_fill_found); }
+uint32_t kt_hold_fill_found_after(void) { return atomic_load(&hold_fill_found_after); }
 
 #include <pthread.h>
 #define KT_CTABLE 8192
@@ -182,7 +186,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_echo_u64), F(kt_echo_f32), F(kt_echo_f64), F(kt_echo_bool), F(kt_echo_str), F(kt_echo_ptr), F(kt_strlen),
     F(kt_sum), F(kt_add_each), F(kt_sixteen), F(kt_count), F(kt_count_now), F(kt_count_reset), F(kt_count_large),
     F(kt_count_str), F(kt_fill_check), F(kt_static_str), F(kt_bad_utf8), F(kt_null_str), F(kt_long_str), F(kt_free),
-    F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_fill_check2), F(kt_fill_check_in),
+    F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_hold_fill_found), F(kt_hold_fill_found_after), F(kt_holding), F(kt_release), F(kt_fill_check2), F(kt_fill_check_in),
     { 0, 0 }
 };
 

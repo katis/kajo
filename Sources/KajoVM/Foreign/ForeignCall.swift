@@ -423,8 +423,13 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
     case .byteArray:
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray || m.classIndex(of: v) == WellKnown.string
                 || m.classIndex(of: v) == WellKnown.symbol else { return no("not a ByteArray or a String") }
-        if om.header(v).isLongBytes { return no("a byte object past \(Header.longBytesFrom) bytes") }
+        let h = om.header(v)
+        let direct = (h.isLarge || fs.switches.directForAny) && !om.isReadOnly(v)
+        if !direct && h.isLongBytes {
+            return no("a read-only byte object past \(Header.longBytesFrom) bytes (one is copied, and past that refused)")
+        }
         guard let a = unsafe arena else { return .success(ForeignArgument()) }
+        if direct { return .success(foreignDirect(om, v)) }
         if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
         }
@@ -432,8 +437,8 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
     case .inOutBytes:
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray else { return no("not a ByteArray") }
         if om.isReadOnly(v) { return no("a read-only ByteArray") }
-        if om.header(v).isLongBytes { return no("a ByteArray past \(Header.longBytesFrom) bytes") }
         guard let a = unsafe arena else { return .success(ForeignArgument()) }
+        if om.header(v).isLarge || fs.switches.directForAny { return .success(foreignDirect(om, v)) }
         if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
         }
@@ -474,6 +479,18 @@ func foreignCopyIn(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, _ a: Forei
     }
     if nul { unsafe p.storeBytes(of: 0, toByteOffset: n, as: UInt8.self) }
     return unsafe ForeignArgument(word: UInt64(UInt(bitPattern: p)), buffer: p, count: n, owned: owned)
+}
+
+/// Calling C, part 2, part 3: a byte object that is a run, passed where it
+/// lies: its body's address, nothing copied in or back. A run is never
+/// young, never relocated, compacted or exchanged but in a stop, and freed
+/// only in a stop; every stop waits for a call; the object is held for the
+/// call by the sender's stack (173) or a pending root (176). The doc's
+/// table ("Part 3", docs/modules/ffi-buffers.md) has each mechanism.
+func foreignDirect(_ om: ObjectMemory, _ v: Oop) -> ForeignArgument {
+    var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v))))
+    a.direct = true
+    return a
 }
 
 /// Whether the `n` bytes at `p` hold a 0.
@@ -579,7 +596,11 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
     for i in 0..<n { values.append(m.om.load(array, i)) }
     var handles: [Int] = Array(repeating: -1, count: n)
     defer { for h in handles where h >= 0 { unsafe unregisterPending(vm, h) } }
-    for i in 0..<n where e.types.arguments[i] == .inOutBytes {
+    // An InOutBytes is held for its copy back (part 1), and a byte object
+    // passed where it lies for the call (part 3): another Process may
+    // overwrite the Array's slot during the call.
+    for i in 0..<n where e.types.arguments[i] == .inOutBytes
+        || e.types.arguments[i] == .byteArray && values[i].isObject && m.om.isBytes(values[i]) && m.om.header(values[i]).isLarge {
         let h = unsafe registerPending(vm, values[i])
         if h < 0 { return .none }
         handles[i] = h
@@ -623,6 +644,9 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             unsafe blockingEnd(vm, w)
             unsafe vm.count(.foreignCalls)
             // From here nothing fails the primitive.
+            for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
+                unsafe vm.count(args[i].direct ? .foreignDirect : .foreignCopied)
+            }
             for i in 0..<argc where e.types.arguments[i] == .inOutBytes {
                 let o = value(i)
                 // The object read before the call, as its root names it now

@@ -110,6 +110,8 @@ struct ForeignSignature: Sendable, Equatable {
     var buffer: UnsafeMutableRawPointer? = nil
     var count = 0
     var owned = false
+    /// Passed where it lies (part 3): `word` is the body's address.
+    var direct = false
 
     init(word: UInt64 = 0) { self.word = word }
     init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {

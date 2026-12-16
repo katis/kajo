@@ -95,6 +95,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.keyNotRooted": .test("ForeignCallTests.swift", "withTheKeyNotKeptAliveANewBindingFindsTheOldFunction"),
     // Calling C, part 2, step 0 b: held in the suite (C's writes lost).
     "ForeignTestSwitches.heapPointerPassed": .test("ForeignCopyNeededTests.swift", "heldCall"),
+    // Calling C, part 2, part 3: a short object passed where it lies.
+    "ForeignTestSwitches.directForAny": .test("ForeignCopyNeededTests.swift", "heldCall"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),

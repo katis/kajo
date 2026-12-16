@@ -145,9 +145,10 @@ enum HeldMove: String, CaseIterable, Sendable { case relocated, collected }
 
 /// One held call whose buffer moves while C holds it: the bytes C wrote
 /// that the object has after the call, and whether the body moved.
-private func heldCall(_ move: HeldMove, broken: Bool) throws -> (wrong: Int64?, moved: Bool, line: String) {
+private func heldCall(_ move: HeldMove, broken: Bool, directForAny: Bool = false) throws -> (wrong: Int64?, moved: Bool, line: String) {
     var sw = ForeignTestSwitches()
     sw.heapPointerPassed = broken
+    sw.directForAny = directForAny
     let t = try HeldCall(sw)
     defer { t.end() }
     #expect(try t.answer("warm") == 0)
@@ -207,7 +208,7 @@ private func heldCall(_ move: HeldMove, broken: Bool) throws -> (wrong: Int64?, 
     let found = kt_hold_fill_found()
     let wrong = try t.answer("wrong", worker: 2)
     t.vm.release(holder)
-    let line = "foreign copy-needed move=\(move) broken=\(broken) size=\(size) moved=\(after != before) cFound=\(found) wrong=\(wrong.map(String.init) ?? "nil")"
+    let line = "foreign copy-needed move=\(move) broken=\(broken) directForAny=\(directForAny) size=\(size) moved=\(after != before) cFound=\(found) wrong=\(wrong.map(String.init) ?? "nil")"
     print(line)
     return (wrong, after != before, line)
 }
@@ -227,6 +228,15 @@ private func heldCall(_ move: HeldMove, broken: Bool) throws -> (wrong: Int64?, 
     @Test(arguments: HeldMove.allCases)
     func withTheHeapPointerPassedCsWritesAreLost(_ move: HeldMove) throws {
         let r = try heldCall(move, broken: true)
+        #expect(r.moved, Comment(rawValue: r.line))
+        #expect((r.wrong ?? 0) > 0, "the broken variant lost nothing: \(r.line)")
+    }
+
+    /// Part 3's rule broken (`directForAny`): a short object passed where it
+    /// lies, as only a run may be, loses C's writes the same way.
+    @Test(arguments: HeldMove.allCases)
+    func withAShortObjectPassedWhereItLiesCsWritesAreLost(_ move: HeldMove) throws {
+        let r = try heldCall(move, broken: false, directForAny: true)
         #expect(r.moved, Comment(rawValue: r.line))
         #expect((r.wrong ?? 0) > 0, "the broken variant lost nothing: \(r.line)")
     }

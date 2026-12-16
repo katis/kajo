@@ -46,6 +46,10 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// address of its body in the heap (no copy), which a young collection
     /// or a relocation can move during the call.
     public var heapPointerPassed = false
+    /// The broken variant of part 3's rule (calling C, part 2): every byte
+    /// object that is not read-only is passed where it lies, a short one
+    /// too, which the relocator and the young collectors can move.
+    public var directForAny = false
     public init() {}
 }
 

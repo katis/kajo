@@ -374,21 +374,25 @@ entry's copy.
 
 `crc32` by size, from Kajo against zlib called from Swift in the same run
 (the bytes copied in byte by byte, one relaxed atomic load each, into a
-Swift Array, then into malloc'd memory):
+Swift Array, then into malloc'd memory). The bench program fills its
+buffer once, interpreted, before its loop; that fill's time, measured on
+its own (`fill-raw.txt`, `fill-read.txt`), is taken out of every row
+(part 3's measurement found it: it was 69 µs a call of the 1 MiB row, and
+the first reading of this table had it in):
 
 | bytes | Kajo ns | zlib from Swift ns | Kajo's extra, ns a byte |
 |---:|---:|---:|---:|
 | 1 | 230.9 | 2.8 | 228 |
 | 16 | 238.8 | 11.1 | 14.2 |
 | 128 | 290.2 | 16.2 | 2.14 |
-| 1024 | 660.9 | 46.2 | 0.600 |
-| 8192 | 3 821 | 247 | 0.436 |
-| 32 768 | 14 519 | 939 | 0.414 |
-| 262 144 | 115 601 | 7 414 | 0.413 |
-| 1 048 576 | 515 985 | 29 264 | 0.464 |
+| 1024 | 660.6 | 46.2 | 0.600 |
+| 8192 | 3 815 | 247 | 0.435 |
+| 32 768 | 14 445 | 939 | 0.412 |
+| 262 144 | 110 808 | 7 414 | 0.394 |
+| 1 048 576 | 440 132 | 29 264 | 0.392 |
 
 A byte argument costs about 130 ns more than an integer one before any
-byte is copied (the Array and the malloc), then 0.41 to 0.46 ns a byte;
+byte is copied (the Array and the malloc), then 0.39 to 0.44 ns a byte;
 zlib's own `crc32` takes 0.028 ns a byte. The order of the parts stands:
 the copy (part 2) and the direct buffer (part 3) are where a buffer's
 time is, the cache of part 7 can take the table and the entry's copy, and
@@ -422,10 +426,12 @@ Measured as part 1 (`~/kajo-scratch/ffi/buffers/part2/`, `raw.txt`,
 |---:|---:|---:|---:|
 | 1 | 230.9 | 134.9 | 2.6 |
 | 128 | 290.2 | 136.2 | 15.9 |
-| 1024 | 660.9 | 168.3 | 45.3 |
-| 8192 | 3 821 | 569 | 243 |
-| 32 768 | 14 519 | 1 815 | 919 |
-| 1 048 576 | 515 985 | 134 620 | 29 181 |
+| 1024 | 660.6 | 167.9 | 45.3 |
+| 8192 | 3 815 | 563 | 243 |
+| 32 768 | 14 445 | 1 741 | 919 |
+| 1 048 576 | 440 132 | 58 767 | 29 181 |
+
+(The fill of the bench's buffer taken out, as in part 1's table.)
 
 A call of `labs` is unchanged (99.0 ns, 1547 instructions).
 
@@ -484,3 +490,66 @@ So the address C holds stays the object's body for the whole call, and C's
 plain reads and writes meet no access of the VM's own. This is a new plain
 access to byte bodies, and `HeapAtomics.swift`'s rule names it in the same
 commit as the code.
+
+### Part 3 as built
+
+`foreignArgument` (`Foreign/ForeignCall.swift`): a `ByteArray`, `String` or
+`Symbol` for a `ByteArray` and a `ByteArray` for an `InOutBytes` that is a
+run and not read-only is passed where it lies (`foreignDirect`: the body's
+address; nothing copied, nothing written back), with no size limit (a long
+byte object past 16 MiB too); a read-only run is copied, and past the
+copy's limit refused: "a read-only byte object past 16777208 bytes (one is
+copied, and past that refused)" (open question 2's recommended answer). For
+176 every argument passed where it lies is held by a pending root for the
+call, as an `InOutBytes` is; by the table above the root is a second net
+(only a stop frees a run, and no stop runs during a call). The run line
+counts `foreignDirect` and `foreignCopied` (byte arguments in calls made).
+`HeapAtomics.swift`'s rule names the plain access.
+
+Measured as part 2 (`~/kajo-scratch/ffi/buffers/part3/raw.txt`,
+`read.txt`): `crc32` of 1 MiB from Kajo 30.2 µs where zlib from Swift takes
+29.2 to 30.6 (1.03 of its fastest run; part 1 440 µs); of 256 KiB 7.66 µs
+(7.26); of 32 KiB 1.09 µs (0.92); 1 KiB 177 ns (part 1 661); a call of `labs`
+101.4 ns.
+
+Tests (`ForeignDirectTests`): runs of 32 761, 40 000 bytes, 1 MiB and 16 MiB
++ 17 (and 32 760, copied) read and written by C, every byte compared, the
+run line counting 8 passed directly and 2 copied; a read-only run copied
+and unchanged by a C function that writes into its copy (a binding that
+declares `ByteArray`), refused as an `InOutBytes`, refused past 16 MiB; a
+direct buffer of 40 000 bytes held in C (`kt_hold_fill`) while six Processes
+allocate and a stop is asked for from another thread: the stop does not
+return while the call is held and returns after, C found the bytes whole
+before and after its hold (`kt_hold_fill_found_after`), and C's bytes are
+in the object; the same buffer held by nothing but the call, through 173
+(an expression's value) and through 176 (an Array whose slot another
+Process overwrites while C holds it), with three Processes allocating:
+whole before and after the hold, C's bytes in it after (`tests-6.txt`,
+`tests-8.txt`). The broken variant `directForAny` (every non-read-only byte
+object passed where it lies, a short one too) loses C's writes in part 0 b's
+two held states (16 000 of 16 000, 1000 of 1000; `broken-1.txt`).
+
+Narrower than the brief's line: no marking cycle or relocation runs beside
+the held call in these tests. A marking cycle's final mark and every stop
+wait for the call; with the stresses on, none began while the call was held
+(`cyclesBegunWhileHeld=0`); the young collections that do run beside it
+copy and then wait (below). The relocator never selects a run, so a
+relocation beside a direct buffer cannot touch it by construction; that is
+argued in the table, not tested.
+
+Found here, not this module's to change (the blocking region's protocol):
+a young collection that runs while any worker is inside a C call copies
+its survivors and then waits for that worker's epoch word before it reuses
+its eden, and the blocking region keeps the word for the call's length (it
+"may hold a body pointer"; `waitEpoch` in `YoungCollection/Collect.swift`).
+So while one Process stands in a C call, every other Process that fills its
+nursery waits for the call to return, and a Process that would end the call
+(a C function that waits for something another Process does through C)
+can deadlock with it once its own nursery is full. With this part no
+argument of a call is a body pointer the epoch protects (copies are in C
+memory, runs never move), so the call's blocking region could leave the
+epoch alone; that is a change to a concurrent protocol, with a model
+first, and it is the next part's question. The held tests here allocate
+nothing in the Process that releases C, and the host's own thread takes no
+turn and asks no Process's state while C holds: each of those would park in
+a stop that waits for the call.

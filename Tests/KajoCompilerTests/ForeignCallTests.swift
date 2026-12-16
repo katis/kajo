@@ -20,12 +20,21 @@ let foreignBindingSource = """
 "The tests' bindings of Tests/ForeignTestFunctions (library kajo-test)."
 Class {
 \t#name : #FT,
-\t#superclass : #Object
+\t#superclass : #Object,
+\t#classVars : [
+\t\t'Box'
+\t]
 }
 
 { #category : #lib }
 FT class >> library [
 \t<library: 'kajo-test'>
+]
+
+{ #category : #lib }
+FT class >> box [
+\t"Four slots the tests keep objects in between expressions."
+\t^ Box ifNil: [Box := Array new: 4]
 ]
 
 """ + [
@@ -69,6 +78,13 @@ FT class >> library [
     "nullStr ^<CString>|kt_null_str",
     "spin: ms <UInt32> ^<UInt64>|kt_spin_ms",
     "hold ^<Void>|kt_hold",
+    "holdFill: b <InOutBytes> n: n <UInt32> seed: s <UInt8> hold: h <UInt32> ^<Void>|kt_hold_fill",
+    "holdFillIn: b <ByteArray> n: n <UInt32> seed: s <UInt8> hold: h <UInt32> ^<Void>|kt_hold_fill",
+    "holdFound ^<UInt32>|kt_hold_fill_found",
+    "holdFoundAfter ^<UInt32>|kt_hold_fill_found_after",
+    "holding ^<Int32>|kt_holding",
+    "release ^<Void>|kt_release",
+    "addEachRO: b <ByteArray> n: n <UInt32> d: d <UInt8> ^<Void>|kt_add_each",
     "missing ^<Void>|kt_no_such_function",
 ].map { line -> String in
     let parts = line.split(separator: "|")

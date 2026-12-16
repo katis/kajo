@@ -76,6 +76,13 @@ import Synchronization
 //    - byte bodies (`LongBytes.swift`'s polled fill and move, the String
 //      primitives through `bytesBase`): no collector reads a byte body's
 //      contents, and large objects never move.
+//    - a run's byte body handed to C for a call's length (calling C, part
+//      2, part 3, `foreignDirect`): C reads and writes it plainly; the
+//      object is held by the call's root, a run is never young, relocated
+//      or compacted, is freed and exchanged only in a stop, and every stop
+//      waits for a call (docs/modules/ffi-buffers.md, the table of part 3).
+//      Another Process that writes the same object meanwhile races with C
+//      as two threads of a C program do.
 //    - the native method-to-native table's lines (the native tier's core,
 //      part 2): plain stores at a bind at start, before any worker runs
 //      (`bindNative`); everywhere else they are atomics (the publisher's

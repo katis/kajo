@@ -577,6 +577,7 @@ public enum Headless {
             ("savesDropped", v[.savesDropped]),
             // Calling C, part 1: C functions called, and calls refused for a value.
             ("foreignCalls", v[.foreignCalls]), ("foreignRefused", v[.foreignRefused]),
+            ("foreignDirect", v[.foreignDirect]), ("foreignCopied", v[.foreignCopied]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),

@@ -116,5 +116,8 @@ uint64_t kt_hold_fill_pointer(void);
 uint32_t kt_fill_check_in(const uint8_t *b, uint32_t n, uint8_t seed);
 uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_t nb, uint8_t sb);
 uint32_t kt_hold_fill_found(void);
+/// The same count read again after the hold, before writing: the buffer
+/// stayed whole while C held it.
+uint32_t kt_hold_fill_found_after(void);
 
 #endif

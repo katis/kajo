@@ -489,6 +489,9 @@ enum Counter: Int, CaseIterable {
     /// Calling C, part 1 (Foreign/ForeignCall.swift): C functions called,
     /// and calls primitive 173 refused for a value (the body then says why).
     case foreignCalls, foreignRefused
+    /// Calling C, part 2, part 3: byte arguments passed where they lie (a
+    /// run) and copied, in the calls made.
+    case foreignDirect, foreignCopied
 }
 
 /// A snapshot of the counters.
