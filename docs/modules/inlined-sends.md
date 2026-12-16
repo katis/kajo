@@ -4770,3 +4770,72 @@ a marking test this part does not touch; read once, not run again. The
 tier's A/B (`check-2/ab.txt`, interpreted): every row's instructions
 1.000 or 1.001, times 0.977 to 1.031 (`storeheavy` at 8 workers 1.031,
 cycles 1.009), the loop at 32 mod 64 on both sides.
+
+## The main session's check of part 4
+
+2026-12-15 and 16, under a rule written before the agent started
+(`~/kajo-scratch/inlining/v4/verify/rule.txt`, with its time). The files
+are under `~/kajo-scratch/inlining/v4/verify/`.
+
+- **The allocation beside the VM's.** `F::alloc_young` read whole beside
+  `placeYoungIfRoom`, `placeYoung` and `initializeObject`: the same three
+  tests, unsigned and in the same order; a nil `young` pointer is the
+  VM's call; every load lies before the first store; the stores are the
+  nursery's top, the stash's next, the back reference, the body, the
+  header and last the state word, with no call and no poll between.
+- **The words' readers and writers.** A grep of the main session's own
+  over every writer of `top`, `end`, `fastLimit`, the stash and `young`,
+  and of the class formats: each is in the agent's two tables and none
+  runs beside a running owner.
+- **The closure's values.** The form's test is the insertion barrier's
+  own; for an immediate, an old object and one young in this nursery the
+  barrier functions do nothing to a fresh young holder.
+- **`basicNew` and `basicNew:`** beside `primBasicNew`: every check in its
+  order, every refusal to `k_prim`.
+- **The fault's siblings.** Every literal the lowering folds, listed: a
+  `push_lit`, a send's selector, and an inlined callee's `push_lit`, whose
+  hash is a dependency of the group. Each is covered by the hash.
+- **Read against the brief's Tests list**, the items built narrower are
+  all said in "What is not met".
+- **Runs of its own** (`w4.sh`, `w4-log.txt`): `just model-check` 98 tests;
+  the part's suites and their neighbours in a debug build, 83 tests in 18
+  suites and 1 in the compiler bundle (`v7-suites.txt`); the lowering of
+  8780f9f, with the block literal folded, under the head's test: fails,
+  `second=83` (`v7-old-form.txt`); the kernel's 272 tests under `--jit hot`
+  and `--jit all` with `--verify-level all`, `verifies=2152` each; the
+  lowering's tests 35 of 35; `scripts/check-tier-test.sh` 281 checks.
+- **The disassembly diff** (`z8/out/list.txt`, 45d468b against 9b52647):
+  430 functions compared, 426 the same, `interpret` among them; the same
+  four differ and the same two are unpaired as the agent has it.
+- **The rule.** The file's hash is the one noted before the agent started;
+  `just ios-check` and `just apps` ran before the second block. A reader
+  of the main session's own (`rd4.py`, `pool4.py`) gives the agent's ratios
+  to four digits in the three blocks and the pooled comparison. Found
+  there: the bound is half the launches' range, so pooling widened it from
+  0.0163 to 0.0326; the fault is the rule's, which the main session wrote.
+- **Launches of its own** (`z4.py`, `z4.txt`; the head's release `kajo`
+  built by `w4.sh`, the start's from the agent's `rule/S`; K, three
+  launches an arm, rotated): the default with nothing set says
+  `jitAllocForms=1 jitAllocPrims=1 jitBlocks=0` and reads 0.977 of the
+  start's wall clock and 0.989 of its CPU; with the blocks 0.959 and
+  0.987; the switches off 1.002 and 1.000. Step 1's prices repeated on the
+  start's code: a closure 395.3 and 394.8 instructions an iteration over
+  the base (the agent's 394.5), `basicNew` 446.1 and 445.6 (445.7); on the
+  head 97 and 228.
+- **A number of the hand-back that does not hold**: 6.7 million calls into
+  the VM left on K. The agent's own tally (`step4/tally-K-AN.err`) adds up
+  to 11.1 million, 16.5 with the switches off (`tally-K-off.err`).
+- **The tier from its files** (`check-2/`): `failed=0` on 9b52647, every
+  gate `leftover=0`, Xcode 27.3/27C47 at its start and end; `test-release`
+  168 s against 253 because its build took 53 s where the run before took
+  158; one THIN margin (`marker.cycleDone`, 2.4 of 3.0 s) and no PAST; the
+  A/B's 1-worker rows 0.997 to 1.005, the loop at 32 mod 64 on both sides.
+- **The doc and the tree.** The agent's hunks are in part 4's own
+  sections; the brief above them is unchanged; no process and no container
+  of the agent's alive; the tree clean; no token and no environment dump
+  in a kept file.
+
+Not verified: the agent's sanitizer, Linux and seeded runs by hand (read,
+not repeated); the development tests by launches of the main session's
+own; why the new code with its switches off read 0.8 percent more CPU than
+the start in the rule's blocks; `ivars`' extra instructions under the JIT.
