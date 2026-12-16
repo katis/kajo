@@ -343,6 +343,9 @@ commit is 26d55d9 (a comment and two `unsafe` markers after
   call in C), and `native-cc`'s size ceiling (the product module grew 2.9
   percent with the kernel's new classes; the ceiling moved with it); the
   third (`check-3/`, 2889c59) `failed=0` in 11 648 s.
+- **The A/B past its control after the follow-up**: at 1 worker
+  `st-closures` 1.026 and `arith` 1.015 at equal instructions (check-4),
+  `interpret` the same; placement read, not established.
 - **The A/B past its control**: at 1 worker `st-closures` 1.007 (the
   start against itself 0.996 to 1.004) at equal instructions, the loop
   moved from 32 to 0 mod 64; at 8 workers `st-closures` 1.063 (control at
@@ -458,6 +461,17 @@ The follow-up's checks by hand (`~/kajo-scratch/ffi/call/followup/gates/`,
 - The Linux pieces on 26d55d9 (`followup/gates/linux.txt`): build,
   kernel-test (279 of 279, `verify=all`), vm-tests and vm-tests-load (780
   tests, 0 failed, 12 of 12 loops alive).
+- The core tier on 827e8a7 (the doc commit after 26d55d9; the two differ
+  in this doc only), `~/kajo-scratch/ffi/call/check-4/gates.log`:
+  `failed=0` in 11 757 s, 31 gates. No THIN or PAST margin; the compiler
+  bundle 277 tests (266 before the follow-up), the VM bundle 764; both
+  matrices 159 rows with no fallback. The A/B against 843ea98, with the
+  loop moved from 32 to 0 mod 64: at 1 worker `st-closures` 1.026 and
+  `arith` 1.015 at equal instructions, past the start's own spread (0.996
+  to 1.004; part 1's third tier read `st-closures` 1.007), and at 8 workers
+  1.098 at most (`st-sends`, instructions 1.002); `interpret` is the same
+  instruction for instruction, so read as where the code lies, not
+  established.
 
 ### The C types: each check, its place in the argument buffer, its way back
 
