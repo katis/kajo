@@ -6,6 +6,7 @@
 import Foundation
 import Synchronization
 import Testing
+import KajoForeign
 @testable import KajoCompiler
 @testable import KajoVM
 
@@ -41,6 +42,10 @@ func runKernelTests(_ image: [UInt8], _ arguments: [String] = []) -> (Result<Int
     // `all` (the heap verifiers and, since then, the stop verifiers too),
     // the checked build's the build's level without the heap verifiers.
     o.verify = checkedBuild ? .withoutHeap : .all
+    // Calling C, part 1 (docs/modules/ffi-call.md): a headless host hands
+    // the engine, as `kajo test` does (the kernel's ForeignTest asserts
+    // that a headless host calls C).
+    o.foreign = ForeignConfig(engine: KajoForeign.engine)
     let r = Headless.test(image: image, arguments: arguments, options: o) { lines.add($0) }
     return (r, lines.all)
 }

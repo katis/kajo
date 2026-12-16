@@ -40,7 +40,8 @@ let typesWait: Double = compilerTestsUnderThreadSanitizer ? 3600 : 600
             print("types-tests \(name) total=\(report.total) passed=\(report.passed) body_s=\(String(format: "%.1f", Date().timeIntervalSince(t0)))")
             total += report.total
         }
-        #expect(total == 34)
+        // Calling C, part 1: TypeCheckerTest>>testABindingReadsItsCTypes.
+        #expect(total == 35)
     }
 
     /// Check time: under the sanitizer in the weekly run only (its

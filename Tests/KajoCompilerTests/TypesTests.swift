@@ -105,6 +105,9 @@ func typedMethods(_ directories: [String]) throws -> [(name: String, source: [UI
             var p = try Parser(m.source, file: c.file)
             _ = try p.parsePattern()
             guard !p.typeSpans.isEmpty else { continue }
+            // Calling C, part 1 (docs/modules/ffi-call.md): a binding's types
+            // are its C types, so they compile to something; left out.
+            if String(decoding: m.source, as: UTF8.self).contains("<cfunction:") { continue }
             let ctx = ClassContext(className: c.name, classSide: m.classSide,
                                    instanceVariables: m.classSide ? plan.classInstanceVariables[c.name] ?? [] : plan.instanceVariables[c.name] ?? [],
                                    firstSlot: m.classSide ? Image.classLayoutSize : 0, isClassName: { known.contains($0) },
