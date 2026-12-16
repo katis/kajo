@@ -133,7 +133,7 @@ struct ForeignTable {
     }
 
     /// Primitive 177's lock: one taker of a stamp at a time.
-    private let takeLock = LockedState.make(0)
+    private let takeLock = unsafe LockedState.make(0)
     func take(_ body: () -> Oop) -> Oop { unsafe takeLock.withLock { _ in body() } }
 
     var entryCount: Int { unsafe table.withLock { $0.entries.count } }
@@ -313,7 +313,7 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         unsafe blockingBegin(vm, w)
         let found = unsafe NativeLoading.librarySymbol(lib, b.name)
         unsafe blockingEnd(vm, w)
-        switch found {
+        switch unsafe found {
         case .success(let f): unsafe fn = f
         case .failure(.cannotOpen(let why)): return .failure(.init(reason: "no library '\(lib)': \(why)"))
         case .failure(.noSymbol): return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
