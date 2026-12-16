@@ -277,8 +277,10 @@ Compiler >> resolve: aNode in: aScope [
 { #category : #compiling }
 Compiler >> compile: aString [
 	"The CompiledCode of a method's source in theClass."
-	| tree scope primitive flags pragmas e returned r code |
+	| tree scope primitive flags pragmas e returned r code foreign statements |
 	tree := Parser parse: aString.
+	foreign := self foreignForm: tree.
+	statements := foreign ifNil: [tree statements] ifNotNil: [:f | f first].
 	scope := CompilerScope parent: nil real: true seq: self nextSeq.
 	tree arguments do: [:a |
 		(instVarNames includes: a first) ifTrue: [^ self fail: 'argument ''' , a first , ''' shadows an instance variable' line: (a at: 2)].
@@ -287,12 +289,12 @@ Compiler >> compile: aString [
 	tree temporaries do: [:t |
 		(instVarNames includes: t first) ifTrue: [^ self fail: 'temporary ''' , t first , ''' shadows an instance variable' line: (t at: 2)].
 		self declare: t first kind: #temporary in: scope line: (t at: 2)].
-	self analyzeStatements: tree statements in: scope.
+	self analyzeStatements: statements in: scope.
 	scope layout.
-	primitive := 0.
+	primitive := foreign ifNil: [0] ifNotNil: [173].
 	flags := 0.
 	pragmas := OrderedCollection new.
-	tree pragmas do: [:p |
+	(foreign ifNil: [tree pragmas] ifNotNil: [:f | f last]) do: [:p |
 		p first == #primitive: ifTrue: [ | n |
 			"The bootstrap's rule (Compiler.swift): a SmallInteger 1...255, once (the review fixes, part 2, item 6)."
 			n := (p at: 2) first.
@@ -307,11 +309,11 @@ Compiler >> compile: aString [
 		self emit: e op: #pushNewArray a: scope vectorVariables size.
 		self emit: e op: #storeTemp a: scope vectorTemp].
 	returned := false.
-	tree statements doWithIndex: [:st :k |
+	statements doWithIndex: [:st :k |
 		st class == ReturnNode
 			ifTrue: [self genReturn: st value in: scope on: e. returned := true]
 			ifFalse: [
-				(doit and: [k = tree statements size])
+				(doit and: [k = statements size])
 					ifTrue: [self genReturn: st in: scope on: e. returned := true]
 					ifFalse: [self gen: st in: scope on: e value: false]]].
 	(doit and: [returned not]) ifTrue: [self emit: e op: #pushNil. self emit: e op: #returnTop. returned := true].
@@ -323,6 +325,39 @@ Compiler >> compile: aString [
 		numTemps: scope tempCount maxStack: (r at: 3) primitive: primitive flags: flags numCopied: 0.
 	scopes ifNotNil: [:d | d at: code put: scope].
 	^ code
+]
+
+{ #category : #compiling }
+Compiler >> foreignForm: tree [
+	"Calling C, part 1 (docs/modules/ffi-call.md): a method with a <cfunction: 'name'> pragma is a binding. The bootstrap's rule (Compiler.swift, foreignForm) in the same words: nil for a method that is not one, else {statements. pragmas}: the body `^ thisContext foreignCall: {each argument}` and the pragmas with cfunction: replaced by cfunction:types:, the name and an Array of Symbols (each argument's type and the result's)."
+	| p n types line send |
+	p := tree pragmas detect: [:x | x first == #cfunction:] ifNone: [^ nil].
+	((tree pragmas anySatisfy: [:x | x first == #primitive:]) or: [(tree pragmas select: [:x | x first == #cfunction:]) size > 1])
+		ifTrue: [^ self fail: 'a binding has no other primitive' line: (p at: 3)].
+	((p at: 2) size = 1 and: [(p at: 2) first class == String and: [(p at: 2) first notEmpty]])
+		ifFalse: [^ self fail: 'cfunction: takes a non-empty String' line: (p at: 3)].
+	(tree statements isEmpty and: [tree temporaries isEmpty]) ifFalse: [^ self fail: 'a binding''s body is empty' line: (p at: 3)].
+	n := tree arguments size.
+	n > 16 ifTrue: [^ self fail: 'a binding takes at most 16 arguments' line: (p at: 3)].
+	types := OrderedCollection new.
+	0 to: n do: [:k | | t |
+		t := k < n
+			ifTrue: [k < tree argumentTypes size ifTrue: [tree argumentTypes at: k + 1] ifFalse: [nil]]
+			ifFalse: [tree resultType].
+		t ifNil: [
+			^ self fail: (k < n ifTrue: ['argument ' , (k + 1) printString , ' of a binding has no type'] ifFalse: ['a binding''s result has no type'])
+				line: (p at: 3)].
+		(t kind == #name and: [t parts isEmpty]) ifFalse: [^ self fail: 'a binding''s types are plain names' line: (p at: 3)].
+		types add: t name asSymbol].
+	line := tree line.
+	send := MessageNode
+		receiver: ((VariableNode named: 'thisContext' line: line) sourceStart: 0 end: 0; yourself)
+		selector: #foreignCall:
+		arguments: {(BraceNode elements: (tree arguments collect: [:a | (VariableNode named: a first line: line) sourceStart: 0 end: 0; yourself]) asArray line: line) sourceStart: 0 end: 0; yourself}
+		line: line.
+	send sourceStart: 0 end: 0.
+	^ {{(ReturnNode value: send line: line) sourceStart: 0 end: 0; yourself}.
+	   (tree pragmas reject: [:x | x first == #cfunction:]) asArray , {{#cfunction:types:. {(p at: 2) first. types asArray}. p at: 3}}}
 ]
 
 { #category : #generation }

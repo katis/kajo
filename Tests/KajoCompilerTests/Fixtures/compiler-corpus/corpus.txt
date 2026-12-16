@@ -130,6 +130,43 @@ f <foo> <bar: 'x'> ^ 1
 
 f <foo: x> ^ 1
 
+crc: c <UInt32> bytes: b <ByteArray> n: n <UInt32> ^<UInt32> <cfunction: 'crc32'>
+
+f ^<Void> <cfunction: 'abort'>
+
+f: x <Int8> ^<Int8> <cfunction: 'f'> <foo: 1>
+
+f: x <Int8> ^<Int8>
+	<cfunction: 'f'>
+
+a0: x0 <Int8> a1: x1 <Int8> a2: x2 <Int8> a3: x3 <Int8> a4: x4 <Int8> a5: x5 <Int8> a6: x6 <Int8> a7: x7 <Int8> a8: x8 <Int8> a9: x9 <Int8> a10: x10 <Int8> a11: x11 <Int8> a12: x12 <Int8> a13: x13 <Int8> a14: x14 <Int8> a15: x15 <Int8> ^<Int8> <cfunction: 'sixteen'>
+
+a0: x0 <Int8> a1: x1 <Int8> a2: x2 <Int8> a3: x3 <Int8> a4: x4 <Int8> a5: x5 <Int8> a6: x6 <Int8> a7: x7 <Int8> a8: x8 <Int8> a9: x9 <Int8> a10: x10 <Int8> a11: x11 <Int8> a12: x12 <Int8> a13: x13 <Int8> a14: x14 <Int8> a15: x15 <Int8> a16: x16 <Int8> ^<Int8> <cfunction: 'seventeen'>
+
+f: x <Int8> ^<Int8> <cfunction: 'f'> ^ x
+
+f: x <Int8> ^<Int8> | t | <cfunction: 'f'>
+
+f ^<Void> <cfunction: 'f'> <primitive: 60>
+
+f ^<Void> <cfunction: 'f'> <cfunction: 'g'>
+
+f: x ^<Int8> <cfunction: 'f'>
+
+f: x <Int8> <cfunction: 'f'>
+
+f: x <Array[Int8]> ^<Void> <cfunction: 'f'>
+
+f: x <Int8 | Nil> ^<Void> <cfunction: 'f'>
+
+f: x <Int8 class> ^<Void> <cfunction: 'f'>
+
+f ^<Void> <cfunction: #f>
+
+f ^<Void> <cfunction: ''>
+
+f ^<Void> <cfunction: 3>
+
 f ^ self
 
 f ^ super printString

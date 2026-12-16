@@ -836,7 +836,44 @@ struct Compiler {
 
     // MARK: a method
 
+    /// Calling C, part 1 (docs/modules/ffi-call.md): a method with a
+    /// `<cfunction: 'name'>` pragma is a binding. Its primitive is 173, the
+    /// pragma it keeps is `cfunction:types:` (the name and an Array of
+    /// Symbols, each argument's type and the result's), and its body, which
+    /// the author leaves empty, is `^ thisContext foreignCall: {each
+    /// argument}`, the code that runs when the primitive does not answer.
+    /// The kernel's `Compiler>>foreignForm:` states the same rule in the
+    /// same words. nil: not a binding.
+    func foreignForm(_ m: MethodNode) throws(CompileError) -> (statements: [Statement], pragmas: [PragmaNode])? {
+        guard let p = m.pragmas.first(where: { $0.selector == "cfunction:" }) else { return nil }
+        if m.pragmas.contains(where: { $0.selector == "primitive:" }) || m.pragmas.filter({ $0.selector == "cfunction:" }).count > 1 {
+            throw fail("a binding has no other primitive", p.line)
+        }
+        guard p.arguments.count == 1, case .string(let name) = p.arguments[0], !name.isEmpty else {
+            throw fail("cfunction: takes a non-empty String", p.line)
+        }
+        if !m.statements.isEmpty || !m.temporaries.isEmpty { throw fail("a binding's body is empty", p.line) }
+        if m.arguments.count > 16 { throw fail("a binding takes at most 16 arguments", p.line) }
+        var types: [Literal] = []
+        for k in 0...m.arguments.count {
+            let t = k < m.arguments.count ? (k < m.argumentTypes.count ? m.argumentTypes[k] : nil) : m.resultType
+            guard let t else {
+                throw fail(k < m.arguments.count ? "argument \(k + 1) of a binding has no type" : "a binding's result has no type", p.line)
+            }
+            guard case .name(let n, let args) = t.kind, args.isEmpty else { throw fail("a binding's types are plain names", p.line) }
+            types.append(.symbol(n))
+        }
+        let line = m.line
+        let send = SendNode(VariableNode("thisContext", line: line), "foreignCall:",
+                            [ArrayNode(m.arguments.map { VariableNode($0.name, line: line) }, line: line)], line: line)
+        var pragmas = m.pragmas.filter { $0.selector != "cfunction:" }
+        pragmas.append(PragmaNode(selector: "cfunction:types:", arguments: [.string(name), .array(types)], line: p.line))
+        return ([.ret(send, line: line)], pragmas)
+    }
+
     mutating func compile(_ m: MethodNode) throws(CompileError) -> CompiledSource {
+        let foreign = try foreignForm(m)
+        let statements = foreign?.statements ?? m.statements
         let scope = Scope(parent: nil, isReal: true, seq: nextSeq())
         m.scope = scope
         for (name, line) in m.arguments {
@@ -848,12 +885,12 @@ struct Compiler {
             if context.instanceVariables.contains(name) { throw fail("temporary '\(name)' shadows an instance variable", line) }
             _ = try declare(name, .temporary, in: scope, line: line)
         }
-        try analyzeStatements(m.statements, scope)
+        try analyzeStatements(statements, scope)
         layout(scope)
 
-        var primitive = 0, unwind = false, handler = false
+        var primitive = foreign == nil ? 0 : 173, unwind = false, handler = false
         var pragmas: [PragmaNode] = []
-        for p in m.pragmas {
+        for p in foreign?.pragmas ?? m.pragmas {
             switch p.selector {
             case "primitive:":
                 guard case .integer(let n) = p.arguments[0], n >= 1, n <= 255 else { throw fail("primitive: takes 1...255", p.line) }
@@ -870,7 +907,7 @@ struct Compiler {
             e.op(.storeTemp, scope.vectorTemp, 0, m.line)
         }
         var returned = false
-        for st in m.statements {
+        for st in statements {
             switch st {
             case .expression(let x): try gen(x, scope, e, value: false)
             case .ret(let x, let line):

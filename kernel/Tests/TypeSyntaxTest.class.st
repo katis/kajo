@@ -82,7 +82,7 @@ TypeSyntaxTest >> testTheTreeKeepsTheTypes [
 
 { #category : #tests }
 TypeSyntaxTest >> testTypesCompileToNothing [
-	"Starting position 4 in the kernel's compiler: every method of the image whose pattern holds a type compiles to the same code as its source with the types blanked (same offsets, so the same source map too)."
+	"Starting position 4 in the kernel's compiler: every method of the image whose pattern holds a type compiles to the same code as its source with the types blanked (same offsets, so the same source map too). Calling C (docs/modules/ffi-call.md): a binding (primitive 173) is the one exception, its types being its C types, so it is left out."
 	<slow>
 	| checked failures |
 	checked := 0.
@@ -91,7 +91,7 @@ TypeSyntaxTest >> testTypesCompileToNothing [
 		c methodsDo: [:m | | src spans |
 			src := Smalltalk sourceOf: m.
 			spans := (Parser patternOf: src) typeSpans.
-			spans isEmpty ifFalse: [ | d |
+			(spans isEmpty or: [m primitive = 173]) ifFalse: [ | d |
 				d := (Compiler compile: src in: c) sameCodeAs: (Compiler compile: (self blank: src spans: spans) in: c).
 				d ifNotNil: [:x | failures add: m printString , ': ' , x].
 				checked := checked + 1]]].
