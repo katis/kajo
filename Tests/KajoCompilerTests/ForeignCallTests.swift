@@ -66,6 +66,7 @@ FT class >> library [
     "badUtf8 ^<CString>|kt_bad_utf8",
     "nullStr ^<CString>|kt_null_str",
     "spin: ms <UInt32> ^<UInt64>|kt_spin_ms",
+    "hold ^<Void>|kt_hold",
     "missing ^<Void>|kt_no_such_function",
 ].map { line -> String in
     let parts = line.split(separator: "|")
@@ -289,25 +290,35 @@ struct ForeignCallTests {
         }
     }
 
-    /// A stop waits for a call, and the stop's record names the worker.
+    /// A stop waits for a call, and the stop's record names the worker. The
+    /// call is held in C (kt_hold) until the test releases it: a host stop
+    /// requested meanwhile from another thread has not returned after the
+    /// test saw the call held and waited 200 ms; once released it returns,
+    /// and its record names the calling worker as the last to park.
     @Test func aStopWaitsForACallAndNamesItsWorker() throws {
         let vm = try foreignShell(workers: 2)
         defer { _ = vm.close() }
-        let p = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT spin: 400")]))
-        // The call is in C once the counter of calls has not moved and the
-        // Process runs: wait for it to be running, then a little.
-        #expect(drive(vm) { vm.state(of: p) == .running })
-        usleep(100_000)
+        let p = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT hold")]))
+        let bound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
+        let t0 = Date()
+        while kt_holding() == 0 && Date().timeIntervalSince(t0) < bound {
+            if vm.runTurn(budgetNs: 2_000_000).slices == 0 { usleep(500) }
+        }
+        printLargestMargin("foreign.stop.held", .deadline, value: Date().timeIntervalSince(t0), bound: bound)
+        try #require(kt_holding() == 1, "the call was not held within \(bound) s")
         let before = vm.vm.stops.count
-        let t0 = ShellVM.now()
-        vm.vm.inspect { _ in () }
-        let ms = Double(ShellVM.now() &- t0) / 1e6
+        let done = DispatchSemaphore(value: 0)
+        let th = Thread { vm.vm.inspect { _ in () }; done.signal() }
+        th.start()
+        let returnedWhileHeld = done.wait(timeout: .now() + 0.2) == .success
+        kt_release()
+        let returned = done.wait(timeout: .now() + bound) == .success
         #expect(drive(vm) { vm.state(of: p) == .terminated })
         vm.release(p)
         let stop = vm.vm.stops.dropFirst(before).max { $0.timeToSafepointNs < $1.timeToSafepointNs }
-        print("foreign stop-waits ms=\(ms) slowest=\(stop?.slowest ?? -9) toSafepointMs=\(Double(stop?.timeToSafepointNs ?? 0) / 1e6)")
-        #expect(ms > 150, "the stop took \(ms) ms")
-        #expect(stop.map { $0.slowest >= 1 } ?? false)
+        print("foreign stop-waits returnedWhileHeld=\(returnedWhileHeld) returned=\(returned) slowest=\(stop?.slowest ?? -9) toSafepointMs=\(Double(stop?.timeToSafepointNs ?? 0) / 1e6)")
+        #expect(!returnedWhileHeld && returned, "the stop returned while the call was held: \(returnedWhileHeld)")
+        #expect(stop.map { $0.slowest >= 1 && $0.timeToSafepointNs >= 200_000_000 } ?? false)
     }
 
     /// The table: a binding replaced by another C name calls the new one.

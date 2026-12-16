@@ -81,4 +81,10 @@ uint64_t kt_frees(void);
 /// Spins about `ms` milliseconds (a call a stop waits for).
 uint64_t kt_spin_ms(uint32_t ms);
 
+/// A call held until the test releases it (at most 600 s): the state a
+/// stop must wait for, held rather than timed.
+void kt_hold(void);
+int kt_holding(void);
+void kt_release(void);
+
 #endif

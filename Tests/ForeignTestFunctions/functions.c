@@ -97,6 +97,19 @@ uint64_t kt_spin_ms(uint32_t ms) {
     return n;
 }
 
+static _Atomic int holding, released;
+void kt_hold(void) {
+    atomic_store(&released, 0);
+    atomic_store(&holding, 1);
+    struct timespec t0, t;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    do clock_gettime(CLOCK_MONOTONIC, &t);
+    while (!atomic_load(&released) && t.tv_sec - t0.tv_sec < 600);
+    atomic_store(&holding, 0);
+}
+int kt_holding(void) { return atomic_load(&holding); }
+void kt_release(void) { atomic_store(&released, 1); }
+
 #define F(n) { #n, (void *)n }
 static const kajo_test_function kajo_test_functions[] = {
     F(kt_add3), F(kt_mix), F(kt_f32), F(kt_nine), F(kt_u64), F(kt_neg8), F(kt_max8), F(kt_str), F(kt_ptr), F(kt_not),
@@ -104,7 +117,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_echo_u64), F(kt_echo_f32), F(kt_echo_f64), F(kt_echo_bool), F(kt_echo_str), F(kt_echo_ptr), F(kt_strlen),
     F(kt_sum), F(kt_add_each), F(kt_sixteen), F(kt_count), F(kt_count_now), F(kt_count_reset), F(kt_count_large),
     F(kt_count_str), F(kt_fill_check), F(kt_static_str), F(kt_bad_utf8), F(kt_null_str), F(kt_long_str), F(kt_free),
-    F(kt_frees), F(kt_spin_ms),
+    F(kt_frees), F(kt_spin_ms), F(kt_hold),
     { 0, 0 }
 };
 

@@ -465,9 +465,13 @@ cc)
     # 2): the lowering's product module may not grow past a ceiling, the
     # text measured on 2026-12-08 (3 460 428 and 3 460 600 bytes) and 2
     # percent. A change that makes it larger moves the ceiling in the
-    # same commit and says why.
+    # same commit and says why. Calling C, part 1 (docs/modules/ffi-call.md):
+    # the kernel gained kernel/Foreign and the compilers' binding rule
+    # (Compiler>>foreignForm:) and their tests, and the module's text grew
+    # to 3 591 608 and 3 591 556 bytes (2.9 percent; check-2/native-cc.txt):
+    # the ceilings are those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-3529637} cs=${KAJO_SIZE_CEILING_SAMPLE:-3529812}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-3663440} cs=${KAJO_SIZE_CEILING_SAMPLE:-3663387}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
