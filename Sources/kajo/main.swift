@@ -27,6 +27,7 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo run|test ... --compile all|product [--compile-verify]
        kajo run|test ... --jit all|product|hot|off [--native <unit 0.dylib>]
+       kajo run|test ... --foreign on|off
        kajo version
 \(clientUsage)
 
@@ -41,6 +42,12 @@ the checksum is the sum of what those that ended answered. --sources dir
 opens a directory to Smalltalk's file primitives (Smalltalk writeTonel:,
 readTonelFile:): they read and write under it and nowhere else; without
 it they fail.
+
+foreign (run, test, run --protocol): a method with a <cfunction: 'name'>
+pragma calls that C function (docs/modules/ffi-call.md). kajo run and
+kajo test allow it on a development image; a serving kajo (--protocol)
+only with --foreign on; --foreign off refuses it anywhere; a release image
+never calls C.
 
 saves (run, test, run --protocol): a program saves its image with
 Smalltalk snapshot: 'name', where name is a file name and never a path
@@ -183,6 +190,7 @@ case "run":
     var options = Headless.Options()
     var compile = CompileRequest()
     var jit = JitRequest()
+    var foreign = ForeignRequest()
     var paths: [String] = []
     var protocolSocket: String? = nil
     var savesArgument: String? = nil
@@ -251,6 +259,7 @@ case "run":
         case "--compile-verify": compile.verify = true
         // The native tier, compiling in the process, part 2c.
         case "--jit": jit.take(value())
+        case "--foreign": foreign.take(value())
         case let a where a.hasPrefix("--"): fail("unknown option \(a)\n\(usage)")
         default: paths.append(args[i])
         }
@@ -258,6 +267,7 @@ case "run":
     }
     if paths.isEmpty { fail(usage) }
     refuseJitOff(jit, compile: compile, options: options)
+    options.foreign = foreign.config(serving: protocolSocket != nil)
     options.saves = commandLineSaves(savesArgument)
     if let socket = protocolSocket {
         // Serving under the JIT, step 0d (docs/modules/jit-serving.md): a

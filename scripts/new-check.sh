@@ -106,6 +106,9 @@ strs() {
   print -n "lower_entries=$(nm -gU $1 2>/dev/null | grep -c ' _kajo_lower_') "
 }
 plistkeys() { plutil -p $1 | grep -cE "NSBonjourServices|NSLocalNetworkUsageDescription" }
+# Calling C, part 1 (docs/modules/ffi-call.md): no app calls C yet, so no
+# product holds libffi's or KajoForeign's symbols.
+foreign() { print -n "ffi=$(nm $1 2>/dev/null | grep -c -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z]+)$') KajoForeign=$(nm $1 2>/dev/null | grep -c '[0-9]KajoForeign') " }
 # Types 2 (docs/modules/types-2.md): the type checker's classes and the
 # kernel's signatures without a method (the type table's text) in an
 # image's bytes: none in a Release image, both in a Debug one.
@@ -129,9 +132,10 @@ refuses() {
 
 check() {
   local tag=$1 bin=$2 plist=$3 img=$4 want=$5
-  local sy=$(symbols $bin) st=$(strs $bin) pk=$(plistkeys $plist) rf=$(refuses $img) ty=$(types $img)
+  local sy=$(symbols $bin) st=$(strs $bin) pk=$(plistkeys $plist) rf=$(refuses $img) ty=$(types $img) fo=$(foreign $bin)
   local bytes=$(stat -f %z $bin) imgbytes=$(stat -f %z $img)
-  print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
+  print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}${fo}plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
+  [[ $fo == "ffi=0 KajoForeign=0 " ]] || { print "$tag: FAILED the foreign check (an app holds libffi or KajoForeign)"; fail=1; }
   if [[ $want == release ]]; then
     [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 KajoAppJit=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 lower_entries=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
       || { print "$tag: FAILED the release checks"; fail=1; }

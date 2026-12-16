@@ -35,11 +35,18 @@ compiler() {
   print -n "lowering=$(strings -a $b | grep -c -E 'kajo_lower_(abi|object|memory|region)') lower_entries=$(nm -gU $b 2>/dev/null | grep -c ' _kajo_lower_') "
   print -n "KajoVM=$(nm $b 2>/dev/null | grep -c '[0-9]KajoVM')"
 }
+# Calling C, part 1 (docs/modules/ffi-call.md): no shell calls C, so
+# neither holds libffi's or KajoForeign's symbols.
+foreign() { print -n "ffi=$(nm $1 2>/dev/null | grep -c -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z]+)$') KajoForeign=$(nm $1 2>/dev/null | grep -c '[0-9]KajoForeign')" }
 mac=$DD-macos/Build/Products/Release/Kajo.app/Contents/MacOS/Kajo
 ios=$DD-ios/Build/Products/Release-iphoneos/KajoShell.app/KajoShell
 cm=$(compiler $mac) ci=$(compiler $ios)
 print "compiler macos: $cm"
 print "compiler ios: $ci"
+fm=$(foreign $mac) fi_=$(foreign $ios)
+print "foreign macos: $fm"
+print "foreign ios: $fi_"
+[[ $fm == "ffi=0 KajoForeign=0" && $fi_ == "ffi=0 KajoForeign=0" ]] || { print "foreign: FAILED a shell holds libffi or KajoForeign"; fail=1; }
 [[ $cm != *"KajoAOT=0 "* && $cm != *"KajoAppJit=0 "* && $cm == *" lower_entries=8 "* && $cm != *"KajoVM=0" ]] \
   || { print "compiler macos: FAILED the Mac shell does not carry the compiler"; fail=1; }
 [[ $ci == "KajoAOT=0 KajoAppJit=0 lowering=0 lower_entries=0 KajoVM="* && $ci != *"KajoVM=0" ]] \

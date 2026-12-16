@@ -14,6 +14,7 @@ func runTests(_ args: [String]) -> Never {
     var options = Headless.Options()
     var compile = CompileRequest()
     var jit = JitRequest()
+    var foreign = ForeignRequest()
     var i = 0
     func value() -> String {
         i += 1
@@ -50,6 +51,7 @@ func runTests(_ args: [String]) -> Never {
         // interpreter; with none of --jit, --compile, --native and
         // --bind-late the hot JIT is the default on macOS.
         case "--jit": jit.take(value())
+        case "--foreign": foreign.take(value())
         // The third review's small fixes, item 1: the heap verifiers at
         // every pause (off by default here, above).
         case "--verify": options.verify = .all
@@ -78,6 +80,7 @@ func runTests(_ args: [String]) -> Never {
     }
     refuseJitOff(jit, compile: compile, options: options)
     options.saves = commandLineSaves(savesArgument)
+    options.foreign = foreign.config(serving: false)
     if jit.mode != nil { jitBeforeStart(jit, compile: compile, files: [], image: bytes, options: &options) }
     // Step 3 of docs/modules/loop-pin-hot-default.md: with no engine named,
     // the hot JIT on macOS when it can be had, else the interpreter (a

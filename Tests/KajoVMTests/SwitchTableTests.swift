@@ -32,6 +32,8 @@ let switchStructs: [(file: String, name: String)] = [
     ("Workers/VMConfig.swift", "NativeCompileTestSwitches"),
     // Inlined sends, part 1a: its own struct behind NativeTierConfig.
     ("Workers/VMConfig.swift", "NativeDepTestSwitches"),
+    // Calling C, part 1: its own struct behind NativeTierConfig's foreign.
+    ("Foreign/ForeignEngine.swift", "ForeignTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -88,6 +90,11 @@ let switchTable: [String: SwitchRow] = [
     "NativeCompileTestSwitches.jitNoFlushAfterPublication": .test("HotTests.swift", "withoutTheFlushABoundMethodInTheCacheIsNeverEntered"),
     "NativeCompileTestSwitches.jitEntryIgnoresStepping": .test("HotTests.swift", "theBrokenEntryWhileSteppingIsCounted"),
     "NativeCompileTestSwitches.jitEntryInsideNative": .test("HotTests.swift", "theBrokenEntryInsideNativeCodeIsCounted"),
+    "ForeignTestSwitches.answerFails": .test("ForeignCallTests.swift", "anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall"),
+    "ForeignTestSwitches.answerFailsSoftly": .test("ForeignCallTests.swift", "anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall"),
+    "ForeignTestSwitches.keyNotRooted": .test("ForeignCallTests.swift", "withTheKeyNotKeptAliveANewBindingFindsTheOldFunction"),
+    "ForeignTestSwitches.heapPointerPassed": .byHand("docs/modules/ffi-call.md",
+                                                     "theCopiesSurviveCollectionsDuringTheCall under KAJO_FOREIGN_BROKEN=heapPointerPassed: bytes wrong or memory damaged"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),
