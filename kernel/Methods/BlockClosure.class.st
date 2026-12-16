@@ -121,14 +121,16 @@ BlockClosure >> cannotReturn: aValue [
 
 { #category : #exceptions }
 BlockClosure >> ensure: aBlock <[^Dynamic]> ^<Dynamic> [
-	"aBlock runs after the receiver, however the receiver is left. The unwind mark makes the unwinder find this frame: temp 1 the block, temp 2 its complete flag: nil while the receiver runs, true while aBlock runs here (begun), another value once an unwinder took the block. A termination that lands while aBlock runs here lets it run to its end and marks the flag #terminate (Process>>terminateUnwinding; calling C, part 2, step 0 a), and the termination goes on from here once it ended: no send and so no poll lies between aBlock's return and that test."
+	"aBlock runs after the receiver, however the receiver is left. The unwind mark makes the unwinder find this frame: temp 1 the block, temp 2 its complete flag: nil while the receiver runs, true while aBlock runs here (begun), another value once an unwinder took the block. A termination that lands while aBlock runs here lets it run to its end and marks the flag #terminate (Process>>terminateUnwinding; calling C, part 2, step 0 a), and the termination goes on from here once it ended, the flag first set to false (ended): no send and so no poll lies between aBlock's return and that test."
 	<unwind>
 	| complete result |
 	result := self value.
 	complete ifNil: [
 		complete := true.
 		aBlock value.
-		complete == true ifFalse: [ProcessorScheduler activeProcess terminateUnwinding]].
+		complete == true ifFalse: [
+			complete := false.
+			ProcessorScheduler activeProcess terminateUnwinding]].
 	^ result
 ]
 

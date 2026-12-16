@@ -112,11 +112,11 @@ Process >> terminateReporting [
 
 { #category : #terminating }
 Process >> terminateUnwinding [
-	"Run by an interrupted Process (primitive 155: another Process terminates it), and from an exit that a termination waited for, once that exit ended. An exit block that has begun and not ended (its frame's flag true: ensure:'s own block, or one Context>>runExit: runs) is finished first (calling C, part 2, step 0 a): its flag is marked #terminate and this answers, so the interrupted Process goes on where it stood until that block ends, and the termination goes on from there. A wait it stood in is sent again (the VM rewinds a waiting Process's pc to its wait), so the exit waits as it did. A block that never ends is cut off by the terminator's bound (awaitUnwinding). Otherwise unwindToEnd."
+	"Run by an interrupted Process (primitive 155: another Process terminates it), and from an exit that a termination waited for, once that exit ended. An exit block that has begun and not ended (its frame's flag true: ensure:'s own block, or one Context>>runExit: runs; or #terminate: a termination already waits for it, and a second one waits too) is finished first (calling C, part 2, step 0 a): its flag is marked #terminate and this answers, so the interrupted Process goes on where it stood until that block ends, and the termination goes on from there. A wait it stood in is sent again (the VM rewinds a waiting Process's pc to its wait), so the exit waits as it did. A block that never ends is cut off by the terminator's bound (awaitUnwinding). Otherwise unwindToEnd."
 	| ctx |
 	ctx := thisContext findNextUnwindContextUpTo: nil.
 	[ctx isNil] whileFalse: [
-		(ctx tempAt: 2) == true ifTrue: [
+		((ctx tempAt: 2) == true or: [(ctx tempAt: 2) == #terminate]) ifTrue: [
 			ctx tempAt: 2 put: #terminate.
 			Unwinding note: (ctx tempAt: 1) for: self.
 			^ self].

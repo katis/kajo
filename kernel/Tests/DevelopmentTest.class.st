@@ -357,6 +357,26 @@ DevelopmentTest >> testTerminateLetsAnExitBlockThatHasBegunRunToItsEnd [
 ]
 
 { #category : #tests }
+DevelopmentTest >> testTerminateLetsAnExitBlockThatRaisesAndHandlesRunToItsEnd [
+	"Calling C, part 2, step 0 a: an error inside an exit block a termination waits for is handled as anywhere else (here by the block's own handler), and the block goes on to its end; then the Process ends."
+	| inExit handled done n p |
+	inExit := false.
+	handled := false.
+	done := false.
+	n := 0.
+	p := [[nil] ensure: [
+		inExit := true.
+		[n < 200000] whileTrue: [n := n + 1].
+		[self error: 'raised in an exit block'] on: Error do: [:e | handled := true].
+		done := true]] fork.
+	[inExit] whileFalse: [ProcessorScheduler yield].
+	self assert: p terminate.
+	self assert: p isTerminated.
+	self assert: handled.
+	self assert: done
+]
+
+{ #category : #tests }
 DevelopmentTest >> testTerminateRunsTheUnwindBlocksOfARunningProcess [
 	| log started p n |
 	log := OrderedCollection new.

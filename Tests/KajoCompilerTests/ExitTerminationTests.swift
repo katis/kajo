@@ -134,4 +134,50 @@ private let exitCases: [ExitCase] = [
         #expect(bad.isEmpty, "\(c.run): \(bad.count) of \(landed) polls: \(bad.prefix(8))")
         t.end()
     }
+
+    /// A second termination while the first waits for an exit block to
+    /// end (`j` slices after the first, so it lands inside the block the
+    /// first let run): it waits for the same block, which still runs once
+    /// and whole, and the Process ends.
+    @Test(arguments: exitCases.filter { ["mutexRun", "ensureRun", "returnRun", "curtailReturnRun"].contains($0.run) })
+    fileprivate func aSecondTerminationWaitsForTheSameExit(_ c: ExitCase) throws {
+        let t = try ExitStepped()
+        var ended = false
+        var landed = 0
+        var bad: [String] = []
+        for k in 1...800 where !ended {
+            for j in [1, 2] {
+                #expect(try t.answer("setUp") == 0)
+                let p = try t.spawn(c.run)
+                var steps = 0
+                while steps < k, t.vm.state(of: p) == .ready, t.vm.runOneSlice(worker: 1) { steps += 1 }
+                if t.vm.state(of: p) == .terminated { ended = true; t.vm.release(p); break }
+                landed += 1
+                #expect(t.vm.interruptProcess(p, kind: 1))
+                var more = 0
+                while more < j, t.vm.state(of: p) == .ready, t.vm.runOneSlice(worker: 1) { more += 1 }
+                if t.vm.state(of: p) != .terminated { _ = t.vm.interruptProcess(p, kind: 1) }
+                t.settle()
+                var why: [String] = []
+                if t.vm.state(of: p) != .terminated { why.append("not ended: \(t.vm.state(of: p))") }
+                for probe in c.free {
+                    let v = try t.answer(probe)
+                    if v != 1 { why.append("\(probe) \(v.map(String.init) ?? "did not end")") }
+                }
+                if c.counted {
+                    let a = try t.answer("ranA"), b = try t.answer("ranB"), r = try t.answer("ranR")
+                    if a != b || (a ?? 9) > 1 || (c.always && r == 1 && a != 1) {
+                        why.append("exit block ran \(a.map(String.init) ?? "?") begun, \(b.map(String.init) ?? "?") whole")
+                    }
+                }
+                if !why.isEmpty { bad.append("k \(k) j \(j): \(why.joined(separator: ", "))") }
+                t.vm.release(p)
+                if !why.isEmpty && !c.free.isEmpty { ended = true; break }
+            }
+        }
+        print("exit-twice run=\(c.run) landed=\(landed) bad=\(bad.count) \(bad.prefix(6))")
+        #expect(landed > 5, "terminations landed at \(landed) polls")
+        #expect(bad.isEmpty, "\(c.run): \(bad.count) of \(landed): \(bad.prefix(8))")
+        t.end()
+    }
 }

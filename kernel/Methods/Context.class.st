@@ -84,7 +84,9 @@ Context >> resume: value through: firstUnwindContext [
 	| ctx unwindBlock |
 	ctx := firstUnwindContext.
 	[ctx isNil] whileFalse: [
-		(ctx tempAt: 2) == #terminate ifTrue: [^ ProcessorScheduler activeProcess terminateUnwinding].
+		(ctx tempAt: 2) == #terminate ifTrue: [
+			ctx tempAt: 2 put: false.
+			^ ProcessorScheduler activeProcess terminateUnwinding].
 		(ctx tempAt: 2) isNil ifTrue: [
 			unwindBlock := ctx tempAt: 1.
 			thisContext terminateTo: ctx.
@@ -108,7 +110,9 @@ Context >> runExit: aBlock [
 	complete := true.
 	self tempAt: 2 put: false.
 	aBlock value.
-	complete == true ifFalse: [ProcessorScheduler activeProcess terminateUnwinding].
+	complete == true ifFalse: [
+		complete := false.
+		ProcessorScheduler activeProcess terminateUnwinding].
 	^ nil
 ]
 
@@ -171,7 +175,9 @@ Context >> restartSendWith: anArray afterUnwinding: aBlockOrNil [
 	me := ProcessorScheduler activeProcess.
 	ctx := thisContext findNextUnwindContextUpTo: self.
 	[ctx isNil] whileFalse: [
-		(ctx tempAt: 2) == #terminate ifTrue: [^ me terminateUnwinding].
+		(ctx tempAt: 2) == #terminate ifTrue: [
+			ctx tempAt: 2 put: false.
+			^ me terminateUnwinding].
 		(ctx tempAt: 2) isNil ifTrue: [
 			unwindBlock := ctx tempAt: 1.
 			thisContext terminateTo: ctx.
