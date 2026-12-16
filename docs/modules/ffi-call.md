@@ -568,3 +568,64 @@ A call costs about ten primitive sends: the table's lock and lookup, the
 checks, the copies, two temporary allocations and the engine's closures.
 A byte argument is copied in byte by byte (one relaxed atomic load each),
 which is most of a 1 MiB call's 448 µs against zlib's own 33 to 45.
+
+### Tried from the page alone
+
+`~/kajo-scratch/ffi/call/page/`: two classes written from the page above
+and nothing else, run by `kajo run` on the Mac: the C library's `getpid`
+(27038) and `strlen: 'hello'` (5), and SQLite's `sqlite3_libversion`
+(`'3.54.0'`), with no library the tests use.
+
+### An image saved with addresses in it
+
+By hand (`~/kajo-scratch/ffi/call/part4/saved/`): a program made an
+`ExternalBytes` of 16 bytes and an address from `LibC malloc:`, saved its
+image by name, and the saved image was run in a new `kajo`: it ran, and
+each use was a ForeignError ("argument 2 of memcpy (ExternalAddress): an
+address of another launch, or freed", and the same for `free`); the
+`ExternalBytes` was then dropped and collected. Narrower than the brief's
+line: no test holds it, and that the finalizer freed nothing is argued (it
+calls `LibC free:` with the stale cell and the refusal is caught), not
+counted on the C side. Found on the way, not this module's: a `kajo run` of
+an image never ends once any Ephemeron exists (the finalization Process
+waits for ever); `Ephemeron key: Object new value: 1 finalizer: [...]`
+alone shows it (`part4/hang/`, gtimeout 20 s), so a `kajo run` of a program
+that makes an `ExternalBytes` does not end.
+
+### The checks of the bar
+
+- The disassembly diff, 843ea98 against 8158828
+  (`~/kajo-scratch/ffi/call/disasm/final.txt`): 432 functions compared,
+  401 the same, `interpret` among them. `primitive(_:_:_:)` differs by its
+  new case (173 to 175 go to `foreignPrimitive`). `stopWorld` and its 29
+  specializations differ: in the final build one of its two calls of
+  `parkLocked(_:_:via:)` is inlined (calls of `parkLocked` 2 to 1,
+  `flushNativeCache` and `participateInScavenge` now called from it,
+  `disasm/calls-*.txt`). The change comes with 40f5729 (a build of the
+  start with only the counters' two cases differs nowhere,
+  `disasm/counter-only.txt`; one at 8f4eb05 nowhere, `disasm/part0b.txt`;
+  one at 40f5729 the same 30, `disasm/part1.txt`): the commit that gives
+  `NativeTierConfig` its `foreign` field (and `KajoVM` its first
+  `Foreign/` files); why the optimizer's decision moved with it was not
+  read further. An inlining decision at a stop, not an instruction of the
+  interpreter's or the send's path.
+- `kajo aot`'s objects of six golden kernels (fib, sends, alloc, arith,
+  ivars, storeheavy) and their `excluded.txt`: the start's and the head's
+  byte for byte (`gates/aot-compare.txt`); no version moved.
+- The Linux pieces before the tier (`gates/linux.txt`, on 030689e, the
+  doc commit after 8158828): build, kernel-test (279 of 279 at
+  `verify=all`, zlib from Kajo among them), vm-tests (780 tests, 0 failed)
+  and vm-tests-load (780, 0 failed, 12 of 12 loops alive); the engine calls
+  its ten functions on Linux too.
+- The start against itself under `scripts/ab.sh` (`ab-control/ab/table.md`):
+  every ratio at 1 worker 0.996 to 1.004; at 8 workers 0.967 to 1.039.
+- By hand before the tier, on 030689e (the code of 8158828;
+  `~/kajo-scratch/ffi/call/gates/byhand.log` with each step's time):
+  `just new-check` ok (every product `ffi=0 KajoForeign=0`), `just seeded`
+  ok (17 tests), `just model-check` (98 tests), `native-late` and
+  `native-memory` ok, the new suites under ThreadSanitizer beside twelve
+  loops (22 tests, 0 reports, 12 of 12 loops alive at the end) and in a
+  release build (22 tests), the kernel-mode syntax fuzzer for 600 s with
+  the new seed (`INITED` at run 3096, 40 579 runs, 574 new units, no
+  crash), and the kernel's tests under `--jit hot` and `--jit all` with
+  `--verify-level all` (279 of 279 each, 2158 verifier runs).
