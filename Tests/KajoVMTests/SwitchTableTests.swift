@@ -99,6 +99,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.directForAny": .test("ForeignCopyNeededTests.swift", "heldCall"),
     // Calling C, part 2, part 6: a free that does not wait for the uses.
     "ForeignTestSwitches.usesNotCounted": .test("ForeignMemoryTests.swift", "freeWhileHeld"),
+    // Calling C, part 2, part 7: a line used at any generation.
+    "ForeignTestSwitches.cacheIgnoresGeneration": .test("ForeignCacheTests.swift", "staleLine"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),

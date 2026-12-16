@@ -1,3 +1,5 @@
+import Synchronization
+
 // Calling C, part 1 (docs/modules/ffi-call.md, ADR 0017): the three
 // primitives, the table of resolved functions and the launch's stamp.
 //
@@ -30,8 +32,11 @@
 
 /// A resolved function: the method it was resolved for, the pending root
 /// that keeps that method alive while the entry holds it, the function,
-/// its prepared signature and its types.
-@safe struct ForeignEntry {
+/// its prepared signature and its types. Calling C, part 2, part 7: an
+/// object, so a worker's line (`Worker.foreignCache`) can name it with no
+/// copy and no count; the table and its retired list hold every entry it
+/// ever published until the VM's end, so a line never names a freed one.
+@safe final class ForeignEntry {
     let method: UInt64
     /// The method's pending root (`registerPending`); -1 under the broken
     /// variant `keyNotRooted`.
@@ -42,6 +47,30 @@
     /// The class an `ExternalAddress` result is made of.
     let addressClass: UInt64
     let name: String
+
+    init(method: UInt64, handle: Int, function: UnsafeRawPointer, signature: UnsafeMutableRawPointer, types: ForeignSignature,
+         addressClass: UInt64, name: String) {
+        self.method = method
+        self.handle = handle
+        unsafe self.function = function
+        unsafe self.signature = signature
+        self.types = types
+        self.addressClass = addressClass
+        self.name = name
+    }
+}
+
+/// Calling C, part 2, part 7: a worker's line of the last binding it called
+/// (its last field), written by its own thread only: the method, the
+/// table's generation when the line was filled, and the entry (unretained:
+/// the table keeps every entry it published until the VM's end).
+@safe struct ForeignCacheLine {
+    var method: UInt64 = 0
+    var generation: UInt64 = 0
+    var entry: UnsafeMutableRawPointer? = nil
+    /// Calls that used the line, and look-ups that filled it.
+    var hits: UInt64 = 0
+    var fills: UInt64 = 0
 }
 
 /// The table and the entries it let go of (the follow-up's item 2).
@@ -75,9 +104,18 @@ struct ForeignTable {
     let config: ForeignConfig?
     let stamp: Int64
     private let table: LockedState<ForeignTable>
+    /// Calling C, part 2, part 7: bumped by every insert (under the table's
+    /// lock) and every forwarding stop (`forwardPendingRoots`, world
+    /// stopped); a worker's line filled at another generation is stale.
+    /// Relaxed: a forward's bump is seen by every worker after the stop
+    /// releases it; an insert's needs no order (a line for another method
+    /// stays right).
+    let generation = Atomic<UInt64>(1)
 
     init(_ config: ForeignConfig?) {
         self.config = config
+        self.switches = config?.switches ?? ForeignTestSwitches()
+        self.checking = config?.checking == true
         // 61 bits, never 0 (0 is the stamp a freed `ExternalBytes` keeps).
         self.stamp = config?.stamp ?? Int64(PlatformFiles.randomWord() >> 3 | 1)
         unsafe table = LockedState.make(ForeignTable())
@@ -95,10 +133,10 @@ struct ForeignTable {
         unsafe takeLock.free()
     }
 
-    var switches: ForeignTestSwitches { config?.switches ?? ForeignTestSwitches() }
-
-    /// The checking mode (part 5), read once at the VM's start.
-    var checking: Bool { config?.checking == true }
+    /// The host's test switches and the checking mode (part 5), read once
+    /// at the VM's start (part 7: a call reads them several times).
+    let switches: ForeignTestSwitches
+    let checking: Bool
 
     /// The entry for `method`, if its root still names it.
     func entry(_ vm: VMPointer, _ method: UInt64) -> ForeignEntry? {
@@ -115,6 +153,7 @@ struct ForeignTable {
     /// given back, their signatures kept until the VM's end.
     func insert(_ vm: VMPointer, _ e: ForeignEntry) {
         var gone: [ForeignEntry] = []
+        generation.wrappingAdd(1, ordering: .relaxed)
         let won = unsafe table.withLock { t -> Bool in
             if let old = t.entries[e.method], old.handle < 0 || (unsafe vm.pointee.pendingSlots[old.handle]) == e.method {
                 return false
@@ -800,7 +839,21 @@ func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreig
     guard foreignUnavailable(m, fs) == nil, let engine = fs.config?.engine else { return .none }
     // The method the worker runs the primitive of (`primitiveSend`'s word).
     let method = unsafe w.pointee.primitiveMethod
-    guard let e = unsafe fs.entry(vm, method), e.types.arguments.count == c.argc else { return .none }
+    // Part 7: the worker's line, when it names this method at the table's
+    // generation (the generation read before a look-up fills the line).
+    let gen = fs.generation.load(ordering: .relaxed)
+    let line = unsafe w.pointee.foreignCache
+    let e: ForeignEntry
+    if line.method == method, line.generation == gen || fs.switches.cacheIgnoresGeneration, let p = unsafe line.entry {
+        e = unsafe Unmanaged<ForeignEntry>.fromOpaque(p).takeUnretainedValue()
+        unsafe w.pointee.foreignCache.hits &+= 1
+    } else {
+        guard let x = unsafe fs.entry(vm, method) else { return .none }
+        unsafe w.pointee.foreignCache = ForeignCacheLine(method: method, generation: gen, entry: Unmanaged.passUnretained(x).toOpaque(),
+                                                         hits: line.hits, fills: line.fills &+ 1)
+        e = x
+    }
+    guard e.types.arguments.count == c.argc else { return .none }
     // The arguments are on the sender's stack, a root of every stop, read
     // before the call and, for the copies back, after it.
     return unsafe foreignCallMade(m, vm, w, fs, engine, e, value: { m.argument($0, of: c) })

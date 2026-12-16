@@ -338,6 +338,10 @@ func forwardPendingRoots(_ vm: VMPointer, from: [Oop], to: [Oop]) -> Int {
     // list is a place that names an entry too (the model's
     // `forwardRewritesRequest`).
     n += unsafe nativeForwardRequests(vm, map)
+    // Calling C, part 2, part 7: a forwarded method's oop may be given to
+    // another method after this stop, so every worker's line of the last
+    // binding it called is stale from now on.
+    unsafe vm.pointee.life.foreign.generation.wrappingAdd(1, ordering: .relaxed)
     // What a stop inside a primitive does not see (docs/modules/
     // primitive-stops.md, item 2): a worker's held primitive method follows
     // the forward too (the worker is parked in this stop; it reads the word

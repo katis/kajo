@@ -135,6 +135,11 @@ let coreWordTable: [String: CoreWordRow] = [
     "NativeUnitLife.state": .point,
     "NativeBinding.codeEpochNow": .point, "NativeBinding.codeEpochWords": .point,
     "NativeTierWorker.codeEpoch": .point, "NativeTierWorker.codeEpochNow": .point,
+    // Calling C, part 2, part 7: the table's generation, which a worker's
+    // line of its last binding compares (relaxed: bumped under the table's
+    // lock or in a stop; the broken variant `cacheIgnoresGeneration` reads
+    // it not at all).
+    "ForeignState.generation": .notPoint("relaxed only"),
     // not taken
     "VMState.externalHead": .notPoint("no model, no switch"),
     "VMState.counters": .notPoint("counters"),

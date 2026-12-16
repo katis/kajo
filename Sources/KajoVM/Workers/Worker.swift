@@ -124,6 +124,10 @@ enum LeaveReason: UInt8, Sendable {
     /// allocation forms bump (`W_NALLOC_*`). Last, so no offset the
     /// interpreter or a native module reads moves.
     var part4 = NativePart4Words()
+    /// Calling C, part 2, part 7 (Foreign/ForeignCall.swift): the line of
+    /// the last binding this worker called. Last, so no offset the
+    /// interpreter or a native module reads moves.
+    var foreignCache = ForeignCacheLine()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

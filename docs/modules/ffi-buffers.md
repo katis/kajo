@@ -731,3 +731,60 @@ The broken variant `cacheIgnoresGeneration` uses the line whenever its
 method matches. Its test holds the state a forward leaves: a line that
 names a method oop with another binding's entry, as an entry freed by a
 forward and given to a new binding would.
+
+### Part 7 as built: the price
+
+`foreignCall` reads the worker's line (`Worker.foreignCache`, its last
+field; `ForeignCacheLine`: the method, the generation, the entry unretained,
+two counters) and uses it when its method is the one the worker runs and
+its generation is the table's (`ForeignState.generation`, a relaxed
+`Atomic`, bumped by every `insert` and by `forwardPendingRoots` in every
+forwarding stop); otherwise it looks up as before and fills the line with
+the generation read before the look-up. `ForeignEntry` is now an object, so
+the line names it with no copy and no count; the table and its retired list
+hold every entry it published until the VM's end. `ForeignState` reads the
+host's switches and the checking mode once, at the VM's start. Primitive
+176 (a binding's body) looks up as before. The blocking region's two
+`safepointLock` pairs are not changed (a protocol with a model); they are
+the dearest part left.
+
+Measured (`~/kajo-scratch/ffi/buffers/part7/`, `raw.txt`, `read.txt`,
+`arms-raw.txt`, `arms-read.txt`; as part 1):
+
+| a call of `labs` | ns | instructions |
+|---|---:|---:|
+| part 1 of calling C, interpreted (its `part7/read.txt`) | 100.9 | 1577 |
+| part 1 of calling C, `--jit hot` | 99.1 | 1613 |
+| the start of this part, interpreted (`part1/read.txt`) | 99.9 | 1541 |
+| now, interpreted | 83.3 | 1423 |
+| now, `--jit hot` | 80.9 | 1465 |
+
+Part 1's table measured again on this code with a cheating build
+(`part7/cheat.diff`, never committed; its own reads of the arm cost 14 ns,
+so the arms are read against its "nothing left out"): nothing left out 97.2
+ns and 1506 instructions; without the blocking region 78.0 (19 ns, 239
+instructions); without the argument's check 87.5 (10 ns, 87); without the
+counter or the check of who may call, within 2 ns; without all four 69.4.
+The table's lock and look-up are gone from the call (the line). What is
+left besides the blocking region: the primitive send, the stack arena and
+the two temporary allocations, the engine's closures and libffi.
+
+`crc32` from Kajo against zlib from Swift in the same run, the fill taken
+out: 1 byte 126.9 ns (part 1 230.9), 1 KiB 170.7 (660.6), 32 KiB 1 077
+(14 445; zlib 953), 256 KiB 7 656 (110 808; zlib 7 542), 1 MiB 29.9 µs
+(440.1 µs; zlib 30.3 µs in this run, 29.2 to 30.6 in the others): the bar's 10 percent is met (0.99 of zlib's time in this run, 1.03
+in part 3's).
+
+Tests (`ForeignCacheTests`, a VM driven by hand so each call runs on the
+worker the test names): a forward of the echo binding (the seam
+`VM.forwardMethods`, as a reshape forwards) moves the generation (3 to 4);
+worker 1's line is then planted to name the xor binding's method with the
+echo's entry, as the forwarded method's freed oop given to a new binding
+would: the xor call is looked up again and calls `kt_u64` (one fill); the
+broken variant `cacheIgnoresGeneration` calls `kt_echo_u64`, the old
+function (no fill). Another worker's resolution makes worker 1's line stale
+and it is filled again with the same entry. A binding compiled again and a
+binding removed are part 1's `aBindingReplacedCallsItsNewFunction` and
+`ForeignSuperTests`' removal, which pass with the line (a new method is
+another oop; a removed one stays the binding it was while the table holds
+it).
