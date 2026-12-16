@@ -121,23 +121,24 @@ BlockClosure >> cannotReturn: aValue [
 
 { #category : #exceptions }
 BlockClosure >> ensure: aBlock <[^Dynamic]> ^<Dynamic> [
-	"aBlock runs after the receiver, however the receiver is left. The unwind mark makes the unwinder find this frame: temp 1 the block, temp 2 its complete flag."
+	"aBlock runs after the receiver, however the receiver is left. The unwind mark makes the unwinder find this frame: temp 1 the block, temp 2 its complete flag: nil while the receiver runs, true while aBlock runs here (begun), another value once an unwinder took the block. A termination that lands while aBlock runs here lets it run to its end and marks the flag #terminate (Process>>terminateUnwinding; calling C, part 2, step 0 a), and the termination goes on from here once it ended: no send and so no poll lies between aBlock's return and that test."
 	<unwind>
 	| complete result |
 	result := self value.
 	complete ifNil: [
 		complete := true.
-		aBlock value].
+		aBlock value.
+		complete == true ifFalse: [ProcessorScheduler activeProcess terminateUnwinding]].
 	^ result
 ]
 
 { #category : #exceptions }
 BlockClosure >> ifCurtailed: aBlock <[^Dynamic]> ^<Dynamic> [
-	"aBlock runs only if the receiver is left by an unwind (a non-local return, an exception's return)."
+	"aBlock runs only if the receiver is left by an unwind (a non-local return, an exception's return, a termination). temp 2 is set to false (done) once the receiver returned; an unwinder runs aBlock through Context>>runExit:, as an exit that has begun."
 	<unwind>
 	| complete result |
 	result := self value.
-	complete := true.
+	complete := false.
 	^ result
 ]
 

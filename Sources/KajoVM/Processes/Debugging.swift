@@ -182,15 +182,18 @@ func interrupt(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, kind: Int) -> Bool
         // argument, and `suspendAfterPrimitiveLocked` left the Semaphore
         // (the primitive's result is its receiver) in the receiver's slot,
         // which is the send's operand at its start. Without a recorded
-        // send (none was) it stops after the send as before. Terminate
-        // (kind 1) unwinds from after the wait, where no `ensure:` of
-        // `critical:` was entered yet.
+        // send (none was) it stops after the send as before. Calling C,
+        // part 2, step 0 a: a terminate (kind 1) rewinds the same way, so
+        // when the wait stood inside an exit block that has begun and
+        // `terminateUnwinding` lets that block run to its end, the block
+        // sends `wait` again and waits as it did (the stack is cut otherwise,
+        // and where the pc stands then does not matter).
         let len = unsafe r.pointee.waitSendLength
-        if kind == InterruptKind.debugStop {
+        if kind == InterruptKind.debugStop || kind == InterruptKind.terminate {
             let pc = intSlot(om, p, ProcessLayout.pc)
             if len > 0 && pc >= len {
                 unsafe setIntSlot(w, p, ProcessLayout.pc, pc - len)
-            } else {
+            } else if kind == InterruptKind.debugStop {
                 unsafe r.pointee.interrupt = InterruptKind.debugStopAfterSend
             }
         }

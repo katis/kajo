@@ -80,15 +80,15 @@ Context >> receiver [
 
 { #category : #accessing }
 Context >> resume: value through: firstUnwindContext [
-	"Unwind thisContext to the receiver, running each pending unwind block from firstUnwindContext on, then answer value as the receiver's last send's result."
+	"Unwind thisContext to the receiver, running each pending unwind block from firstUnwindContext on (Context>>runExit:), then answer value as the receiver's last send's result. An exit a termination waits for (its flag #terminate: the block did a non-local return or an exception's return left it) is passed by a termination, never by this return: the Process goes on terminating."
 	| ctx unwindBlock |
 	ctx := firstUnwindContext.
 	[ctx isNil] whileFalse: [
+		(ctx tempAt: 2) == #terminate ifTrue: [^ ProcessorScheduler activeProcess terminateUnwinding].
 		(ctx tempAt: 2) isNil ifTrue: [
-			ctx tempAt: 2 put: true.
 			unwindBlock := ctx tempAt: 1.
 			thisContext terminateTo: ctx.
-			unwindBlock value].
+			ctx runExit: unwindBlock].
 		ctx := ctx findNextUnwindContextUpTo: self].
 	thisContext terminateTo: self.
 	^ value
@@ -98,6 +98,18 @@ Context >> resume: value through: firstUnwindContext [
 Context >> return: value [
 	"Return value from the receiver's frame to its sender, unwinding."
 	^ self sender resume: value through: (thisContext findNextUnwindContextUpTo: self)
+]
+
+{ #category : #accessing }
+Context >> runExit: aBlock [
+	"Run aBlock, the receiver's exit block (an ensure: or ifCurtailed: frame an unwinder found pending), as an exit that has begun (calling C, part 2, step 0 a): this frame is marked as ensure:'s own is (temp 1 the block, temp 2 true while it runs), so a termination that lands inside lets the block run to its end and goes on from here. The receiver is marked done (false) only after this frame is marked, so a termination before that finds it pending and runs the block itself: once either way."
+	<unwind>
+	| complete |
+	complete := true.
+	self tempAt: 2 put: false.
+	aBlock value.
+	complete == true ifFalse: [ProcessorScheduler activeProcess terminateUnwinding].
+	^ nil
 ]
 
 { #category : #accessing }
@@ -159,12 +171,12 @@ Context >> restartSendWith: anArray afterUnwinding: aBlockOrNil [
 	me := ProcessorScheduler activeProcess.
 	ctx := thisContext findNextUnwindContextUpTo: self.
 	[ctx isNil] whileFalse: [
+		(ctx tempAt: 2) == #terminate ifTrue: [^ me terminateUnwinding].
 		(ctx tempAt: 2) isNil ifTrue: [
-			ctx tempAt: 2 put: true.
 			unwindBlock := ctx tempAt: 1.
 			thisContext terminateTo: ctx.
 			Unwinding note: unwindBlock for: me.
-			unwindBlock value].
+			ctx runExit: unwindBlock].
 		ctx := ctx findNextUnwindContextUpTo: self].
 	Unwinding forget: me.
 	thisContext terminateTo: self.

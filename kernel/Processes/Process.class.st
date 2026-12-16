@@ -104,7 +104,7 @@ Process >> primTerminate [
 { #category : #terminating }
 Process >> terminateReporting [
 	"terminate, answering true when the unwinding ran to its end and otherwise the cut-off's description (the Transcript's line without the count): what the development protocol's process.terminate answers."
-	self == ProcessorScheduler activeProcess ifTrue: [^ self terminateUnwinding].
+	self == ProcessorScheduler activeProcess ifTrue: [^ self unwindToEnd].
 	self isTerminated ifTrue: [^ true].
 	(self primInterrupt: 1) ifFalse: [self primTerminate. ^ true].
 	^ self awaitUnwinding
@@ -112,16 +112,29 @@ Process >> terminateReporting [
 
 { #category : #terminating }
 Process >> terminateUnwinding [
-	"Run by the Process itself (the active one, or an interrupted one: primitive 155): every pending ensure: and ifCurtailed: block from here down, innermost first, then the end. An error in an unwind block is reported and the unwinding goes on. Each block is noted (Unwinding note:for:) so a Process waiting for this one can say where it stood if the bound cuts it off."
+	"Run by an interrupted Process (primitive 155: another Process terminates it), and from an exit that a termination waited for, once that exit ended. An exit block that has begun and not ended (its frame's flag true: ensure:'s own block, or one Context>>runExit: runs) is finished first (calling C, part 2, step 0 a): its flag is marked #terminate and this answers, so the interrupted Process goes on where it stood until that block ends, and the termination goes on from there. A wait it stood in is sent again (the VM rewinds a waiting Process's pc to its wait), so the exit waits as it did. A block that never ends is cut off by the terminator's bound (awaitUnwinding). Otherwise unwindToEnd."
+	| ctx |
+	ctx := thisContext findNextUnwindContextUpTo: nil.
+	[ctx isNil] whileFalse: [
+		(ctx tempAt: 2) == true ifTrue: [
+			ctx tempAt: 2 put: #terminate.
+			Unwinding note: (ctx tempAt: 1) for: self.
+			^ self].
+		ctx := ctx findNextUnwindContextUpTo: nil].
+	^ self unwindToEnd
+]
+
+{ #category : #terminating }
+Process >> unwindToEnd [
+	"Run by the Process itself: every pending ensure: and ifCurtailed: block from here down, innermost first (each through Context>>runExit:), then the end. An exit block that has begun is not waited for here (the active Process's own terminate, the debugger's): it is cut off. An error in an unwind block is reported and the unwinding goes on. Each block is noted (Unwinding note:for:) so a Process waiting for this one can say where it stood if the bound cuts it off."
 	| ctx unwindBlock |
 	ctx := thisContext findNextUnwindContextUpTo: nil.
 	[ctx isNil] whileFalse: [
 		(ctx tempAt: 2) isNil ifTrue: [
-			ctx tempAt: 2 put: true.
 			unwindBlock := ctx tempAt: 1.
 			thisContext terminateTo: ctx.
 			Unwinding note: unwindBlock for: self.
-			[unwindBlock value] on: Error do: [:e | Transcript showLine: 'Error in an unwind block while terminating: ' , e printString]].
+			[ctx runExit: unwindBlock] on: Error do: [:e | Transcript showLine: 'Error in an unwind block while terminating: ' , e printString]].
 		ctx := ctx findNextUnwindContextUpTo: nil].
 	Unwinding forget: self.
 	self primTerminate

@@ -312,6 +312,20 @@ DevelopmentTest >> testSendBeforePcAndTheSourceMap [
 ]
 
 { #category : #tests }
+DevelopmentTest >> testTerminateCutsOffAnExitBlockThatHasBegunAndNeverEnds [
+	"Calling C, part 2, step 0 a: the bound stays for an exit that has begun: one that waits for ever is ended at Process unwindBudgetMs, counted and reported."
+	<slow>
+	| p before inExit |
+	before := Unwinding cutOffCount.
+	inExit := false.
+	p := [[nil] ensure: [inExit := true. Semaphore new wait]] fork.
+	[inExit and: [p state == #waiting]] whileFalse: [ProcessorScheduler yield].
+	self deny: p terminate.
+	self assert: p isTerminated.
+	self assert: Unwinding cutOffCount equals: before + 1
+]
+
+{ #category : #tests }
 DevelopmentTest >> testTerminateEndsAProcessWhoseUnwindBlockHangs [
 	"The bound stays, and a cut-off is never silent (the development answers): terminate answers false, the cut-off is counted, and the Transcript names the Process and the block it stood in."
 	<slow>
@@ -325,6 +339,21 @@ DevelopmentTest >> testTerminateEndsAProcessWhoseUnwindBlockHangs [
 	self assert: Unwinding cutOffCount equals: before + 1.
 	self assert: (Unwinding blockOf: p) isNil.
 	self assert: (Unwinding describe: hang) equals: '[] in DevelopmentTest>>testTerminateEndsAProcessWhoseUnwindBlockHangs'
+]
+
+{ #category : #tests }
+DevelopmentTest >> testTerminateLetsAnExitBlockThatHasBegunRunToItsEnd [
+	"Calling C, part 2, step 0 a: a Process terminated while its ensure: block runs finishes that block, then ends; terminate answers true (within the bound). On the starting commit the rest of the block was cut off."
+	| inExit done n p |
+	inExit := false.
+	done := false.
+	n := 0.
+	p := [[nil] ensure: [inExit := true. [n < 200000] whileTrue: [n := n + 1]. done := true]] fork.
+	[inExit] whileFalse: [ProcessorScheduler yield].
+	self assert: p terminate.
+	self assert: p isTerminated.
+	self assert: done.
+	self assert: n equals: 200000
 ]
 
 { #category : #tests }

@@ -1,0 +1,137 @@
+// Calling C, part 2, step 0 a (docs/modules/ffi-buffers.md, starting
+// position 1): an exit block that has begun is finished. A Process in each
+// exit the kernel has is terminated at each poll in turn, from before the
+// protected block to after the exit, driven slice by slice on one worker
+// with every poll but a slice's first preempting (as decision 50's Monitor
+// test): afterwards the lock is free with its one signal, the exit block
+// ran once and whole, and the Process ended. On the starting commit a
+// termination at a poll inside an exit block (after `ensure:` marked itself
+// complete) cut the rest of the block off: a Mutex, a Semaphore, a Monitor
+// and `Smalltalk registry:` stayed taken for good.
+
+import Foundation
+import Testing
+@testable import KajoCompiler
+@testable import KajoVM
+
+private let exitsDirectory: String = {
+    var url = URL(fileURLWithPath: #filePath)
+    url.deleteLastPathComponent()
+    return url.appendingPathComponent("Fixtures/exits").path
+}()
+
+private let exitsImage: [UInt8] = {
+    try! KernelBuild.build(KernelBuild.sources(in: [kernelDirectory, exitsDirectory])).image
+}()
+
+private final class ExitStepped {
+    let img: Image
+    let vm: VM
+    let cls: Oop
+
+    init() throws {
+        var o = Headless.Options()
+        o.heapMiB = 256
+        o.workers = 2
+        let (c0, c) = try Headless.configs(o).get()
+        var vc = c0
+        vc.stress = .preemptEveryPoll
+        var oc = c
+        oc.onVerifyFailure = .record
+        img = try Image.load(image: exitsImage, config: oc)
+        vm = VM(image: img, config: vc)
+        cls = img.om.classOop(img.classIndex(named: "ExitProbe")!)
+    }
+
+    func spawn(_ selector: String) throws -> Oop { try #require(vm.spawn(receiver: cls, selector: selector)) }
+
+    /// Run slices on worker 1 until nothing is ready (bounded).
+    func settle() {
+        for _ in 0..<20_000 where vm.runOneSlice(worker: 1) {}
+    }
+
+    /// `ExitProbe selector` run to its end: its SmallInteger answer, or nil
+    /// when it did not end (a lock still taken) or answered something else.
+    func answer(_ selector: String) throws -> Int64? {
+        let p = try spawn(selector)
+        settle()
+        defer { vm.release(p) }
+        guard vm.state(of: p) == .terminated else { return nil }
+        let v = vm.result(of: p)
+        return v.isSmallInteger ? v.smallIntegerValue : nil
+    }
+
+    func end() {
+        vm.terminateAll()
+        settle()
+        #expect(img.om.counters.verifierFailures == 0)
+        vm.destroy()
+        img.destroy()
+    }
+}
+
+/// What one exit's run must leave: the probes that read it.
+private struct ExitCase: Sendable, CustomStringConvertible {
+    let run: String
+    /// Each must answer 1 after the termination (the lock's one signal, a
+    /// fresh entry that gets in).
+    let free: [String]
+    /// The exit block's two counts (before and after its own polls): equal,
+    /// at most 1, and exactly 1 when `always` and the protected block began
+    /// (`ranR`).
+    let counted: Bool
+    let always: Bool
+    var description: String { run }
+}
+
+private let exitCases: [ExitCase] = [
+    ExitCase(run: "mutexRun", free: ["mutexExcess", "enterMutex", "mutexExcess"], counted: false, always: false),
+    ExitCase(run: "semaphoreRun", free: ["semaphoreExcess", "enterSemaphore", "semaphoreExcess"], counted: false, always: false),
+    ExitCase(run: "monitorRun", free: ["monitorExcess", "enterMonitor", "monitorExcess"], counted: false, always: false),
+    ExitCase(run: "registryRun", free: ["enterRegistry"], counted: false, always: false),
+    ExitCase(run: "ensureRun", free: [], counted: true, always: true),
+    ExitCase(run: "curtailRun", free: [], counted: true, always: false),
+    ExitCase(run: "returnRun", free: [], counted: true, always: true),
+    ExitCase(run: "curtailReturnRun", free: [], counted: true, always: true),
+]
+
+@Suite(.serialized) struct ExitTerminationTests {
+    @Test(arguments: exitCases)
+    fileprivate func aTerminationAtEveryPollLeavesTheExitWhole(_ c: ExitCase) throws {
+        let t = try ExitStepped()
+        var ended = false
+        var landed = 0
+        var bad: [String] = []
+        for k in 1...800 where !ended {
+            #expect(try t.answer("setUp") == 0)
+            let p = try t.spawn(c.run)
+            var steps = 0
+            while steps < k, t.vm.state(of: p) == .ready, t.vm.runOneSlice(worker: 1) { steps += 1 }
+            if t.vm.state(of: p) == .terminated { ended = true; t.vm.release(p); break }
+            landed += 1
+            #expect(t.vm.interruptProcess(p, kind: 1))
+            t.settle()
+            var why: [String] = []
+            if t.vm.state(of: p) != .terminated { why.append("not ended: \(t.vm.state(of: p))") }
+            for probe in c.free {
+                let v = try t.answer(probe)
+                if v != 1 { why.append("\(probe) \(v.map(String.init) ?? "did not end")") }
+            }
+            if c.counted {
+                let a = try t.answer("ranA"), b = try t.answer("ranB"), r = try t.answer("ranR")
+                if a != b || (a ?? 9) > 1 || (c.always && r == 1 && a != 1) {
+                    why.append("exit block ran \(a.map(String.init) ?? "?") begun, \(b.map(String.init) ?? "?") whole")
+                }
+            }
+            if !why.isEmpty { bad.append("k \(k): \(why.joined(separator: ", "))") }
+            t.vm.release(p)
+            // A lock left taken blocks every later run: the first is the finding.
+            if !why.isEmpty && !c.free.isEmpty { break }
+        }
+        print("exit-every-poll run=\(c.run) polls=\(landed) ended=\(ended) bad=\(bad.count) \(bad.prefix(6))")
+        #expect(ended, "\(c.run) never ran to its end in 800 polls")
+        #expect(landed > 5, "terminations landed at \(landed) polls")
+        #expect(bad.isEmpty, "\(c.run): \(bad.count) of \(landed) polls: \(bad.prefix(8))")
+        t.end()
+    }
+}

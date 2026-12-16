@@ -196,7 +196,7 @@ DebugStop >> terminate [
 DebugStop >> terminateReplyTo: aReplyTo session: aSession [
 	"The stopped Process ends after its unwind blocks; the request's Process that queued this waits for it (terminate)."
 	self leave.
-	process terminateUnwinding
+	process unwindToEnd
 ]
 
 { #category : #frames }

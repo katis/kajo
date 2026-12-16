@@ -253,3 +253,74 @@ brought up to date, ADR 0017's "Built" note, the files under
    Recommended: no; the author's page says to declare it.
 4. Does the checking mode stop the program at a finding? Recommended: no,
    a line and a count; a program that wants to fail reads the count.
+
+## As built
+
+Built by a build agent from a6c44ab (2026-12-16 onward). What is not met
+comes first and is written last; the parts follow in their order.
+
+### Part 0 a: an exit block that has begun is finished
+
+One fix in the unwinding, in the kernel (`kernel/Methods/BlockClosure.class.st`,
+`Context.class.st`, `kernel/Processes/Process.class.st`), and one line in
+the VM (`Processes/Debugging.swift`):
+
+- **The flag.** An unwind-marked frame's temp 2 is nil while its protected
+  block runs, `true` while its exit block runs and has not ended (begun),
+  `#terminate` once a termination waits for that block, and `false` once
+  an unwinder took the block or `ifCurtailed:`'s receiver returned (done).
+  `ensure:` runs its own block with the flag `true`; every unwinder
+  (`Context>>resume:through:`, `restartSendWith:afterUnwinding:`,
+  `Process>>unwindToEnd`) runs a pending block through the new
+  `Context>>runExit:`, itself unwind-marked: its own flag is `true` from
+  its first instruction, and only then does it mark the frame it serves
+  done, so a termination before that finds the frame pending and runs the
+  block itself, once either way.
+- **The termination.** `Process>>terminateUnwinding`, the VM's interrupt,
+  first looks for a frame whose flag is `true`. If one is there it marks it
+  `#terminate` and answers: the interrupted Process goes on where it stood,
+  the block runs to its end, and the frame's own code (`ensure:`'s and
+  `runExit:`'s last test, which no send precedes after the block returns,
+  so no poll) sends `terminateUnwinding` again, which unwinds the rest.
+  Otherwise it unwinds as before (`Process>>unwindToEnd`, the old body).
+  A Process that terminates itself, and the debugger's terminate of a
+  stopped Process (`DebugStop>>terminateReplyTo:session:`), call
+  `unwindToEnd`, which does not wait: the termination is the block's own act.
+- **A wait inside such a block.** The VM rewinds a waiting Process's pc to
+  its `wait` send for a terminate too, as it did for a debug stop
+  (`interrupt` in `Processes/Debugging.swift`), so a block that was
+  waiting when the termination came waits again rather than passing a lock
+  it does not hold. A block that never ends is cut off by the terminator's
+  bound (`Process>>awaitUnwinding`, `unwindBudgetMs`), counted and
+  reported as before.
+- **An error and a non-local return inside such a block.** An error is
+  handled as anywhere else; the termination still waits for the block. A
+  non-local return or an exception's return that leaves a block a
+  termination waits for meets the frame's `#terminate` in the unwinder,
+  which then terminates the Process instead of returning (before this part
+  that termination was lost with the rest of the block).
+- **What it costs an `ensure:`.** The test after the block (push the flag,
+  push true, one compare-and-jump): an interpreted `ensure:` 26.9 ns and 295
+  instructions on the start, 31.4 ns and 364 here; under `--jit hot` 6.1 and
+  6.0 ns, 159 and 164 instructions (a release `kajo`, one worker, ten
+  million `[..] ensure: [..]` against ten million `[..] value`, medians of
+  five interleaved runs; `~/kajo-scratch/ffi/buffers/part0/ensure-cost/raw.txt`).
+- **Frames it changes.** A stack being unwound now shows a `Context>>runExit:`
+  frame between the unwinder and the exit block's frames.
+- **Tests.** `ExitTerminationTests` terminates a Process at each poll in
+  turn, from before the block to after the exit, for `Mutex`, `Semaphore`
+  and `Monitor` `critical:`, `Smalltalk registry:`, a bare `ensure:` and
+  `ifCurtailed:`, and an `ensure:` and an `ifCurtailed:` left by a non-local
+  return (their blocks run by the unwinder): the lock is free with its one
+  signal and a new entry gets in, the exit block ran once and whole, the
+  Process ended. On the starting commit seven of eight fail
+  (`~/kajo-scratch/ffi/buffers/part0/exits-before-final.txt`: the four locks
+  stay taken at the first poll inside their exit, and the three counted
+  exits lose their block 33 to 35 times); the bare `ifCurtailed:`, whose
+  block only an unwinder runs, passes on both. `DevelopmentTest` has
+  `testTerminateLetsAnExitBlockThatHasBegunRunToItsEnd` (fails on the start)
+  and `testTerminateCutsOffAnExitBlockThatHasBegunAndNeverEnds`.
+  `DevelopmentAnswersTests.aCutOffUnwindingIsReportedThroughTheProtocol`
+  changes its last step: a waiting Process terminated inside a block a
+  debugger's restart began now waits for that block, which never ends, and
+  is cut off (it answered unwound before).

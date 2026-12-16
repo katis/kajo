@@ -541,11 +541,15 @@ final class TargetStandings: @unchecked Sendable {
         #expect(r4["cutOff"]?.string?.contains("[] in AnswersSample>>guarded") == true)
         // Restart's unwinding is not a cut-off: the Process still runs it.
         #expect(Int(try count()) == before + 2)
-        // Terminated there, it leaves the block it waits in and finds
-        // nothing more to run: the block was already marked as run.
-        let r5 = try s.request("process.terminate", [("process", p)])
-        #expect(r5["unwound"] == .bool(true))
-        #expect(Int(try count()) == before + 2)
+        // Terminated there, it stands in an exit block that has begun:
+        // since calling C, part 2, step 0 a a termination lets such a block
+        // run to its end (on 0f26feb it left the block where it waited and
+        // answered unwound). This one waits for ever, so the bound cuts it
+        // off, counted, where it stood.
+        let r5 = try s.request("process.terminate", [("process", p)], margin: #function)
+        #expect(r5["unwound"] == .bool(false))
+        #expect(r5["cutOff"]?.string?.contains("[] in AnswersSample>>guarded") == true)
+        #expect(Int(try count()) == before + 3)
     }
 
     /// The development answers' measurement (`KAJO_MEASURE=1`, release
