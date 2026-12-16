@@ -215,7 +215,12 @@ private func finishLocked(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, _ resul
     let watched = unsafe vm.pointee.sched.pointee.watchedId >= 0
         && om.load(p, ProcessLayout.id) == Oop(smallInteger: vm.pointee.sched.pointee.watchedId)
     if watched { unsafe vm.pointee.sched.pointee.watchedDone = true }
-    if unsafe vm.pointee.sched.pointee.liveProcesses == 0 || watched { unsafe vm.pointee.doneCond.broadcast() }
+    // Calling C's follow-up (item 4): at one Process left too, which may be
+    // the finalization Process waiting (`waitUntilOnlyFinalizationWaits`).
+    if unsafe vm.pointee.sched.pointee.liveProcesses <= 1 || watched {
+        unsafe vm.pointee.sched.pointee.doneGeneration &+= 1
+        unsafe vm.pointee.doneCond.broadcast()
+    }
     let sem = om.load(p, ProcessLayout.exitSemaphore)
     let needMain = unsafe sem != nilObject ? signalLocked(vm, w, sem) : false
     return unsafe (base, needMain)
@@ -418,6 +423,12 @@ func waitSemaphore(_ vm: VMPointer, _ w: WorkerPointer, _ sem: Oop, argc: Int) -
         unsafe barrierStore(w, last, ProcessLayout.next, p, .waiterLink)
     }
     unsafe barrierStore(w, sem, SemaphoreLayout.lastWaiter, p, .lastWaiterOnWait)
+    // Calling C's follow-up (item 4): the one Process left now waits; a host
+    // waiting for "only the finalization Process" looks again.
+    if unsafe vm.pointee.sched.pointee.liveProcesses == 1 {
+        unsafe vm.pointee.sched.pointee.doneGeneration &+= 1
+        unsafe vm.pointee.doneCond.broadcast()
+    }
     unsafe schedUnlock(vm)
     unsafe finishSuspend(vm, w, .suspended)
     unsafe vm.count(.waits)

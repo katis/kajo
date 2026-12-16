@@ -591,6 +591,44 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe state.pointee.schedLock.unlock()
     }
 
+    /// Calling C's follow-up (item 4): block until no Process is alive, or the
+    /// one left waits on the finalization Semaphore the VM knows (primitive
+    /// 36): a run whose program made an Ephemeron ends when its program
+    /// does. Untimed: the done condition is broadcast when a Process ends
+    /// with at most one left and when the one left waits; each time the
+    /// host looks once in a stop.
+    func waitUntilOnlyFinalizationWaits() {
+        var seen = -1
+        while true {
+            unsafe state.pointee.schedLock.lock()
+            while unsafe state.pointee.sched.pointee.liveProcesses > 1
+                    || (state.pointee.sched.pointee.liveProcesses == 1 && state.pointee.sched.pointee.doneGeneration == seen) {
+                unsafe state.pointee.doneCond.wait(state.pointee.schedLock)
+            }
+            let live = unsafe state.pointee.sched.pointee.liveProcesses
+            seen = unsafe state.pointee.sched.pointee.doneGeneration
+            unsafe state.pointee.schedLock.unlock()
+            if live == 0 || onlyFinalizationWaits { return }
+        }
+    }
+
+    /// Whether the one Process alive is the finalization Process, waiting on
+    /// its Semaphore (read in a stop).
+    var onlyFinalizationWaits: Bool {
+        unsafe state.pointee.pendingLock.lock()
+        let h = unsafe state.pointee.finalization.pointee.handle
+        unsafe state.pointee.pendingLock.unlock()
+        guard h >= 0 else { return false }
+        let oneWaiter = inspect { om -> Bool in
+            let sem = Oop(raw: unsafe state.pointee.pendingSlots[h])
+            guard sem.isObject else { return false }
+            let first = om.load(sem, SemaphoreLayout.firstWaiter)
+            return first != image.nilObject && first == om.load(sem, SemaphoreLayout.lastWaiter)
+        }
+        // A waiter is alive; with one alive, it is the one.
+        return oneWaiter && liveProcessCount == 1
+    }
+
     /// Block until Process `p` has terminated (an untimed wait on the
     /// condition its termination broadcasts). One watcher at a time.
     func waitUntilTerminated(_ p: Oop) {

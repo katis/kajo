@@ -475,7 +475,7 @@ public enum Headless {
         // start at nil.
         let entry = image.entryPoint == image.nilObject ? image.nilObject : image.entryPoint
         if let s = vm.spawn(receiver: entry, selector: "setup:", arguments: [Oop(smallInteger: Int64(n))]) {
-            vm.waitUntilAllTerminated()
+            vm.waitUntilOnlyFinalizationWaits()
             vm.release(s)
         }
         let counts0 = vm.workerInstructionsAndCycles()
@@ -495,15 +495,18 @@ public enum Headless {
             if main == nil { return failed(.unsupported("--main-ms needs mainload.kasm (UndefinedObject>>mainTick:work:)")) }
         }
         if options.sampleMs > 0 {
-            while vm.liveProcessCount > 0 {
+            while vm.liveProcessCount > 1 || (vm.liveProcessCount == 1 && !vm.onlyFinalizationWaits) {
                 Sleep.microseconds(UInt32(options.sampleMs * 1000))
                 let t = Double(Clock.uptimeNs() - start) / 1e6
                 samples.append((t, Double(vm.inspect { $0.blocksInUse } * BlockHeap.blockBytes) / 1e6))
             }
         }
-        vm.waitUntilAllTerminated()
+        // Calling C's follow-up (item 4): the run ends when its Processes
+        // have, the finalization Process waiting on its Semaphore aside.
+        vm.waitUntilOnlyFinalizationWaits()
         let ms = Double(Clock.uptimeNs() - start) / 1e6
         let counts1 = vm.workerInstructionsAndCycles()
+        if vm.liveProcessCount > 0 { vm.endAllProcesses("the run") }
         vm.shutdown()
         if let path = options.snapshotTo {
             guard let b = vm.takeSavedImages().first else { return failed(.unsupported("--snapshot-at \(options.snapshotAt): the run ended first")) }

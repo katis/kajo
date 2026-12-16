@@ -286,6 +286,11 @@ struct SchedulerState {
     /// Module 8c: a save is in progress: no Process is dequeued, and a
     /// running one leaves its worker at its next poll.
     var saveHold = false
+    /// Calling C's follow-up (item 4): bumped at every broadcast of the
+    /// done condition, so a host that waits for "nothing but the
+    /// finalization Process is left" waits for the next change and not for
+    /// a timer.
+    var doneGeneration = 0
 }
 
 /// A Process's native record (fixed table, free list under the scheduler
