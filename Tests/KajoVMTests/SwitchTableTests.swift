@@ -93,8 +93,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.answerFails": .test("ForeignCallTests.swift", "anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall"),
     "ForeignTestSwitches.answerFailsSoftly": .test("ForeignCallTests.swift", "anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall"),
     "ForeignTestSwitches.keyNotRooted": .test("ForeignCallTests.swift", "withTheKeyNotKeptAliveANewBindingFindsTheOldFunction"),
-    "ForeignTestSwitches.heapPointerPassed": .byHand("docs/modules/ffi-call.md",
-                                                     "theCopiesSurviveCollectionsDuringTheCall under KAJO_FOREIGN_BROKEN=heapPointerPassed: bytes wrong or memory damaged"),
+    // Calling C, part 2, step 0 b: held in the suite (C's writes lost).
+    "ForeignTestSwitches.heapPointerPassed": .test("ForeignCopyNeededTests.swift", "heldCall"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),
