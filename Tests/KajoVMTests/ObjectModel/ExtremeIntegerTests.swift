@@ -101,6 +101,9 @@ private let cases: [PrimitiveCase] = {
     c.append(PrimitiveCase(prim: 176, receiver: "  push_nil\n", args: [nil, nil], count: 0))
     // and the stamp's take (177), an integer where it takes an address.
     c.append(PrimitiveCase(prim: 177, receiver: "  push_nil\n", args: [nil], count: 0))
+    // Calling C, part 2, part 6: the uses of a cell (178), an integer
+    // where it takes the cell (it answers 0: a read of the VM's table).
+    c.append(PrimitiveCase(prim: 178, receiver: "  push_nil\n", args: [nil], count: 0))
     return c
 }()
 

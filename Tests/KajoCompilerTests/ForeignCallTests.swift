@@ -91,6 +91,7 @@ FT class >> box [
     "writeRO: b <ByteArray> ^<Void>|kt_write_ro",
     "writeROString: s <CString> ^<Void>|kt_write_ro",
     "lsumInOut: b <InOutBytes> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
+    "holdAt: p <ExternalAddress> n: n <UInt32> seed: s <UInt8> hold: h <UInt32> ^<Void>|kt_hold_fill|<length: #n of: #p>",
     "lsumAt: b <ExternalAddress> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b>",
     "lcell32: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell32|<length: #n of: #b>",
     "lcell64: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell64|<length: #n of: #b>",
@@ -145,6 +146,15 @@ func fev(_ vm: ShellVM, _ expr: String) throws -> String {
     return s
 }
 
+/// Calling C, part 2: the suites that use the tests' C library's globals
+/// (its call count, its hold, its counted frees) run one at a time, as one
+/// serialized parent ("tests that take a resource of the whole process are
+/// one serialized suite"): `ForeignCallTests`, `ExternalBytesFreeTests`
+/// and part 2's `ForeignCopyNeededTests`, `ForeignDirectTests`,
+/// `ForeignLengthTests`, `ForeignCheckTests` and `ForeignMemoryTests`.
+@Suite(.serialized) enum ForeignCSuites {}
+
+extension ForeignCSuites {
 @Suite(.serialized)
 struct ForeignCallTests {
     /// Part 1: the ten functions, from Kajo.
@@ -428,6 +438,7 @@ struct ForeignCallTests {
         print("foreign copies bad=\(got)")
         #expect(got == "0", "\(got)")
     }
+}
 }
 
 /// Serving (ADR 0017, 8): a serving `kajo` calls no C unless started with

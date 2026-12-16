@@ -79,6 +79,13 @@ Foreign class >> primTake: anAddress [
 ]
 
 { #category : #primitives }
+Foreign class >> primUses: aCell [
+	"Calling C, part 2, part 6: how many calls are in progress on the memory whose cell is aCell (an ExternalBytes' own, whose stamp free takes)."
+	<primitive: 178>
+	^ self primitiveFailed
+]
+
+{ #category : #primitives }
 Foreign class >> primWhy: aMethod arguments: anArray [
 	"Nil, or what is wrong with calling aMethod with anArray (a String); with a nil method, why this VM calls no C, or nil."
 	<primitive: 175>

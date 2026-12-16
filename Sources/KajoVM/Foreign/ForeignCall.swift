@@ -135,9 +135,38 @@ struct ForeignTable {
         }
     }
 
-    /// Primitive 177's lock: one taker of a stamp at a time.
-    private let takeLock = unsafe LockedState.make(0)
+    /// Primitive 177's lock: one taker of a stamp at a time. Calling C,
+    /// part 2, part 6: it also guards the calls in progress on each
+    /// `ExternalBytes`' memory, keyed by the cell whose stamp `free` takes,
+    /// so a use begins only while the stamp is there and a free that took
+    /// it waits until no use is left.
+    private let takeLock = unsafe LockedState.make([UInt64: Int]())
     func take(_ body: () -> Oop) -> Oop { unsafe takeLock.withLock { _ in body() } }
+
+    /// Begin a use of each cell's memory (part 6): false, and none begun,
+    /// when any cell's stamp was taken.
+    func beginUses(_ m: Machine, _ cells: [Oop]) -> Bool {
+        unsafe takeLock.withLock { uses in
+            for c in cells {
+                let s = m.om.load(c, 1)
+                guard s.isSmallInteger, s.smallIntegerValue != 0 else { return false }
+            }
+            for c in cells { uses[c.raw, default: 0] += 1 }
+            return true
+        }
+    }
+
+    func endUses(_ cells: [Oop]) {
+        unsafe takeLock.withLock { uses in
+            for c in cells {
+                let n = (uses[c.raw] ?? 1) - 1
+                uses[c.raw] = n > 0 ? n : nil
+            }
+        }
+    }
+
+    /// Primitive 178: the calls in progress on a cell's memory.
+    func uses(of cell: Oop) -> Int { unsafe takeLock.withLock { $0[cell.raw] ?? 0 } }
 
     var entryCount: Int { unsafe table.withLock { $0.entries.count } }
 
@@ -154,7 +183,7 @@ enum ForeignPrimitives {
     static let table: [(number: Int, selector: String, argc: Int)] = [
         (173, "a binding (<cfunction:>)", -1), (174, "Foreign class primResolve:library:addressClass:", 3),
         (175, "Foreign class primWhy:arguments:", 2), (176, "Foreign class primCall:arguments:", 2),
-        (177, "Foreign class primTake:", 1),
+        (177, "Foreign class primTake:", 1), (178, "Foreign class primUses:", 1),
     ]
 }
 
@@ -183,6 +212,10 @@ func foreignPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
             m.store(a, 1, Oop(smallInteger: 0), .atPut)
             return s
         }
+    case 178:
+        guard c.argc == 1 else { return .none }
+        // A read of the VM's table: any object, an integer too, answers.
+        return Oop(smallInteger: Int64(fs.uses(of: c.arg0)))
     case 174:
         guard c.argc == 3 else { return .none }
         if let why = foreignUnavailable(m, fs) { return m.newString(Array(why.utf8)) }
@@ -296,7 +329,7 @@ func foreignLengths(_ m: Machine, _ lits: Oop, _ args: [ForeignType]) -> Result<
 /// reads it on both systems). A buffer that is an `ExternalAddress` is not
 /// checked here (part 6: one made from an `ExternalBytes`). The reason, or
 /// nil when every length fits.
-func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, value: (Int) -> Oop) -> String? {
+func foreignLengthRefusal(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, value: (Int) -> Oop) -> String? {
     let om = m.om
     for l in e.types.lengths {
         let lt = e.types.arguments[l.length], lv = value(l.length), bv = value(l.buffer)
@@ -322,7 +355,11 @@ func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, value: (Int) -> Oop) 
             guard bv.isObject, om.isBytes(bv) else { continue }
             room = om.count(of: bv)
         default:
-            continue
+            // Part 6: an address made from an ExternalBytes, the bytes left
+            // in it; another address, nothing known, nothing checked.
+            guard bv.isObject, !om.isBytes(bv), om.count(of: bv) >= 2, let (a, neg, big) = m.foreignInteger(om.load(bv, 0)), !neg, !big,
+                  case .success(let mem?) = foreignMemory(m, fs, e, bv, a) else { continue }
+            room = mem.left
         }
         if n > room { return no("\(n) bytes where the buffer holds \(room)") }
     }
@@ -532,7 +569,16 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         let a = om.load(v, 0), s = om.load(v, 1)
         guard s.isSmallInteger, s.smallIntegerValue == fs.stamp else { return no("an address of another launch, or freed") }
         guard let (mag, neg, big) = m.foreignInteger(a), !neg, !big else { return no("an ExternalAddress with no address") }
-        return .success(ForeignArgument(word: mag))
+        var arg = ForeignArgument(word: mag)
+        switch foreignMemory(m, fs, e, v, mag) {
+        case .failure(let r): return no(r.reason)
+        case .success(let mem):
+            if let mem {
+                arg.cell = mem.cell
+                arg.left = mem.left
+            }
+        }
+        return .success(arg)
     case .void:
         return no("Void is not an argument")
     }
@@ -574,6 +620,34 @@ func foreignDirect(_ om: ObjectMemory, _ v: Oop) -> ForeignArgument {
     var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v))))
     a.direct = true
     return a
+}
+
+/// Calling C, part 2, part 6: an address knows its memory. Slot 2 of an
+/// `ExternalAddress` is the `ExternalBytes` it was made from, or nil for
+/// one C gave. For one made from an `ExternalBytes` (its slots: address,
+/// stamp, memory, size, cell), answers that memory's cell (whose stamp
+/// `free` takes) and the bytes left from the address to its end; refused
+/// when the memory was freed or the address lies outside it. nil for an
+/// address with no memory: nothing is known of it.
+func foreignMemory(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ v: Oop, _ address: UInt64)
+    -> Result<(cell: Oop, left: UInt64)?, ForeignRefusal> {
+    let om = m.om
+    guard om.count(of: v) >= 3 else { return .success(nil) }
+    let mem = om.load(v, 2)
+    if mem == m.nilObject { return .success(nil) }
+    let bad = Result<(cell: Oop, left: UInt64)?, ForeignRefusal>.failure(.init(reason: "an ExternalAddress whose memory is not an ExternalBytes"))
+    guard foreignIsKind(m, mem, of: e.addressClass), !om.isBytes(mem), om.count(of: mem) >= 5 else { return bad }
+    let cell = om.load(mem, 4)
+    guard foreignIsKind(m, cell, of: e.addressClass), !om.isBytes(cell), om.count(of: cell) >= 2 else { return bad }
+    let ms = om.load(mem, 1), cs = om.load(cell, 1)
+    guard ms.isSmallInteger, ms.smallIntegerValue == fs.stamp, cs.isSmallInteger, cs.smallIntegerValue == fs.stamp else {
+        return .failure(.init(reason: "an address of freed memory"))
+    }
+    guard let (base, bneg, bbig) = m.foreignInteger(om.load(mem, 0)), !bneg, !bbig,
+          let (size, sneg, sbig) = m.foreignInteger(om.load(mem, 3)), !sneg, !sbig,
+          base <= UInt64.max - size else { return bad }
+    guard address >= base, address - base <= size else { return .failure(.init(reason: "an address outside its ExternalBytes")) }
+    return .success((cell, size - (address - base)))
 }
 
 /// The checking mode's guards (part 5): this many bytes of a known pattern
@@ -717,7 +791,7 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop
     for i in 0..<n {
         if case .failure(let r) = foreignArgument(m, fs, e, i, m.om.load(args, i), arena: nil) { return r.reason }
     }
-    return foreignLengthRefusal(m, e) { m.om.load(args, $0) }
+    return foreignLengthRefusal(m, fs, e) { m.om.load(args, $0) }
 }
 
 // MARK: - the call
@@ -787,10 +861,19 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 return .none
             }
         }
-        if !e.types.lengths.isEmpty, foreignLengthRefusal(m, e, value: value) != nil {
+        if !e.types.lengths.isEmpty, foreignLengthRefusal(m, fs, e, value: value) != nil {
             unsafe vm.count(.foreignRefused)
             return .none
         }
+        // Part 6: a use of each ExternalBytes' memory begins, under the lock
+        // that takes its stamp, or nothing is called (a free took it).
+        var cells: [Oop] = []
+        for i in 0..<argc where !fs.switches.usesNotCounted { if let c = unsafe args[i].cell { cells.append(c) } }
+        if !cells.isEmpty && !fs.beginUses(m, cells) {
+            unsafe vm.count(.foreignRefused)
+            return .none
+        }
+        defer { if !cells.isEmpty { fs.endUses(cells) } }
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }
             var result: UInt64 = 0

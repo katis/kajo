@@ -54,17 +54,19 @@ ExternalBytes >> replaceFrom: start <Integer> to: stop <Integer> with: aByteArra
 
 { #category : #freeing }
 ExternalBytes >> free [
-	"Free the memory now; any use after this, a second free among them, is a ForeignError. The cell's stamp is taken (set to 0, its old value answered) in one step by Foreign class>>primTake:, which the finalizer takes too, before C's free runs: of two senders, or a sender and the finalizer, exactly one frees, and a termination between the take and the free leaks the memory rather than freeing it twice."
+	"Free the memory now; any use after this, a second free among them, is a ForeignError. The cell's stamp is taken (set to 0, its old value answered) in one step by Foreign class>>primTake:, which the finalizer takes too, before C's free runs: of two senders, or a sender and the finalizer, exactly one frees, and a termination between the take and the free leaks the memory rather than freeing it twice. Calling C, part 2, part 6: no call may begin on the memory once the stamp is taken (the VM counts the calls in progress under the lock that takes it), and the free waits until none is left (Foreign class>>primUses:), so the memory is whole for every call that began."
 	| s |
 	s := Foreign primTake: cell.
 	stamp := 0.
 	s = 0 ifTrue: [^ ForeignError new function: 'free'; signal: 'ExternalBytes used after free'].
+	[(Foreign primUses: cell) > 0] whileTrue: [(Delay forMilliseconds: 1) wait].
 	LibC free: (ExternalAddress basicNew setAddress: address stamp: s)
 ]
 
 { #category : #initialization }
 ExternalBytes >> setAddress: anInteger stamp: aStamp size: n [
-	self setAddress: anInteger stamp: aStamp.
+	"Its own memory is itself: passed as an address, its bytes are its size."
+	self setAddress: anInteger stamp: aStamp memory: self.
 	size := n.
 	cell := ExternalAddress basicNew setAddress: anInteger stamp: aStamp
 ]

@@ -213,6 +213,7 @@ private func heldCall(_ move: HeldMove, broken: Bool, directForAny: Bool = false
     return (wrong, after != before, line)
 }
 
+extension ForeignCSuites {
 @Suite(.serialized) struct ForeignCopyNeededTests {
     /// The product: C's bytes are in the object after the call, though the
     /// object moved while C held its copy; C found the bytes Kajo had put.
@@ -240,4 +241,5 @@ private func heldCall(_ move: HeldMove, broken: Bool, directForAny: Bool = false
         #expect(r.moved, Comment(rawValue: r.line))
         #expect((r.wrong ?? 0) > 0, "the broken variant lost nothing: \(r.line)")
     }
+}
 }

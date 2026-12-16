@@ -55,13 +55,26 @@ FTSub class >> i64: v [
 
 let freeProbeSource = """
 "One ExternalBytes at a time, its address, and the ways to free it (the follow-up's item 3)."
-Class { #name : #FreeProbe, #superclass : #Object, #classInstVars : [ 'b', 'a' ] }
+Class { #name : #FreeProbe, #superclass : #Object, #classInstVars : [ 'b', 'a', 'd' ] }
 
 { #category : #a }
 FreeProbe class >> make [
 \tb := ExternalBytes new: 16.
 \ta := b address.
 \t^ 0
+]
+
+{ #category : #a }
+FreeProbe class >> derive [
+	"Calling C, part 2, part 6: an address made from the ExternalBytes, which keeps it alive."
+	d := b + 4.
+	^ 0
+]
+
+{ #category : #a }
+FreeProbe class >> dropDerived [
+	d := nil.
+	^ 0
 ]
 
 { #category : #a }
@@ -151,11 +164,13 @@ let countingLibC: [String: UInt] = {
 }()
 
 func followupShell(workers: Int = 2, engine: ForeignEngine = KajoForeign.engine, keep: Int? = nil,
-                           image: [UInt8] = followupImage) throws -> ShellVM {
+                           image: [UInt8] = followupImage, gc: String = "cm",
+                           switches: ForeignTestSwitches = ForeignTestSwitches()) throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
-    o.foreign = ForeignConfig(engine: engine, libraries: ["kajo-test": foreignTestLibrary, "": countingLibC])
+    o.gc = gc
+    o.foreign = ForeignConfig(engine: engine, libraries: ["kajo-test": foreignTestLibrary, "": countingLibC], switches: switches)
     o.keepSavedImages = keep
     let vm = try ShellVM(image: image, options: o, callbacks: TestShell().callbacks)
     vm.start()
@@ -336,6 +351,7 @@ private final class FreeStepped {
     }
 }
 
+extension ForeignCSuites {
 @Suite(.serialized) struct ExternalBytesFreeTests {
     /// `free` is stopped at each poll in turn and terminated there, then
     /// freed again by another sender: each address reaches C's free at most
@@ -452,6 +468,7 @@ private final class FreeStepped {
         #expect(mourned, "the finalizer did not run")
         #expect(kt_cfrees() == frees0, "frees \(kt_cfrees() - frees0)")
     }
+}
 }
 
 // MARK: - 4: a run with an Ephemeron ends

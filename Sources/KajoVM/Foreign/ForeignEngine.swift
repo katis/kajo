@@ -50,6 +50,9 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// object that is not read-only is passed where it lies, a short one
     /// too, which the relocator and the young collectors can move.
     public var directForAny = false
+    /// The broken variant of part 6's rule: a call on an `ExternalBytes`'
+    /// memory is not counted as a use, so a free does not wait for it.
+    public var usesNotCounted = false
     public init() {}
 }
 

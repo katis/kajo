@@ -22,6 +22,7 @@ private func lengthCall(_ vm: ShellVM, _ expr: String) throws -> (String, UInt64
     return (r, kt_count_now())
 }
 
+extension ForeignCSuites {
 @Suite(.serialized) struct ForeignLengthTests {
     @Test func aLengthIsCheckedBeforeTheCallAndARefusalCallsNothing() throws {
         let vm = try followupShell()
@@ -93,4 +94,5 @@ private func lengthCall(_ vm: ShellVM, _ expr: String) throws -> (String, UInt64
         }
         #expect(bad.isEmpty, "\(bad)")
     }
+}
 }

@@ -97,6 +97,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.heapPointerPassed": .test("ForeignCopyNeededTests.swift", "heldCall"),
     // Calling C, part 2, part 3: a short object passed where it lies.
     "ForeignTestSwitches.directForAny": .test("ForeignCopyNeededTests.swift", "heldCall"),
+    // Calling C, part 2, part 6: a free that does not wait for the uses.
+    "ForeignTestSwitches.usesNotCounted": .test("ForeignMemoryTests.swift", "freeWhileHeld"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),

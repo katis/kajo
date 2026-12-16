@@ -648,3 +648,59 @@ and a run of 40 000), `kt_under` (one before) and `kt_write_ro` into a
 the function called once (counted in C), the answer standing; part 2's copies
 at every size of the stress list and a run under the mode: nothing found;
 outside the mode no line and a run passed where it lies.
+
+### Part 6: `ExternalBytes`
+
+**An address knows its memory.** `ExternalAddress` has a third slot,
+`memory`: the `ExternalBytes` it was made from, or nil for one C gave (an
+`ExternalAddress` answer is made with the slot nil; an `ExternalBytes`' own
+is itself). `+` and `asExternalAddress` keep it; `+` refuses an Integer it
+is not, and an address made from an `ExternalBytes` may not leave it (from
+its first byte to just past its last: "an address outside its ExternalBytes
+(65 of 64 bytes)"). The VM (`foreignMemory`) reads the slot of every
+address argument: an `ExternalBytes`-shaped memory (slots address, stamp,
+memory, size, cell) whose stamp or whose cell's stamp is no longer this
+launch's is "an address of freed memory", an address outside it is
+refused, anything else in the slot is refused; and a declared length of
+such an address is checked against the bytes left from it to the
+memory's end (part 4's rule, completed here). A derived address holds its
+`ExternalBytes`, so the finalizer (an Ephemeron keyed by it) never runs
+while one is left.
+
+**A free waits for the uses.** The VM counts the calls in progress on each
+`ExternalBytes`' memory, keyed by its cell, under the lock that takes the
+cell's stamp (`ForeignState.beginUses`, `endUses`; primitive 178, `Foreign
+primUses: aCell`, answers the count). A call begins its uses after every
+check and before the call, and is refused (nothing called) when any cell's
+stamp is gone. `ExternalBytes>>free` takes the stamp first (primitive 177:
+no new use begins), then waits, with 1 ms Delays, until no call uses the
+memory, then frees. A termination anywhere in `free` still leaks rather
+than frees twice (part 1's every-poll test passes as it did).
+
+Tests (`ForeignMemoryTests`): `free` while a call (`kt_hold_fill` on the
+address `b + 0`) holds the memory in C: no free is counted in C while it is
+held (the tests' counting C library keeps every block, so a free under the
+call would be a count, not a crash), one after; C finds its 64 bytes whole
+before and after its hold; a use begun after the free took the stamp is
+refused. The broken variant `usesNotCounted` (the uses not counted): the
+free runs under the call (counted 1 while held). `+` past either end, `+`
+inside, `asExternalAddress` keeping the memory, a length of 60 and of 61
+from `b + 4` in 64 bytes, a derived address after the free (refused, plain
+and through `asExternalAddress`); the finalizer not running while a derived
+address is left and freeing once after it goes (counted in C). Primitive
+178 is in `ExtremeIntegerTests`; `ForeignTest>>testTheForeignPrimitivesThatWriteRefuseTheVMsOwnObjects`
+is the list the brief asks for: each primitive of calling C that writes a
+slot (now 177) refuses a Process, a Semaphore, a class, a method and a
+Context, which stay as they were, and 178 answers 0 for each.
+
+Found while writing these tests, and said for the binding's author: while
+one Process stands in a C call, a stop asked for meanwhile (a marking
+cycle's final mark, a host's inspection, a host entering the VM to spawn
+or to read a Process's state) waits for the call and parks every other
+Process at its next poll. So a C function that waits for something
+another Process does can wait for ever once any stop is asked for; the
+tests here release C from Swift and enter the VM for nothing while C holds.
+The suites that use the tests' C library's globals (its call count, its
+hold, its counted frees) run one at a time, nested in one serialized parent
+suite, `ForeignCSuites`, part 1's `ForeignCallTests` and
+`ExternalBytesFreeTests` among them.

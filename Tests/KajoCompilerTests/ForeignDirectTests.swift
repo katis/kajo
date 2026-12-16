@@ -20,6 +20,7 @@ private func patterned(_ n: Int, _ seed: Int) -> String {
     "([:n | | b | b := ByteArray new: n. 1 to: n do: [:i | b at: i put: (\(seed) - 1 + i - 1) \\\\ 256]. b] value: \(n))"
 }
 
+extension ForeignCSuites {
 @Suite(.serialized) struct ForeignDirectTests {
     /// Runs and their edges, past 16 MiB too: C reads what Kajo put and
     /// Kajo reads what C wrote, each passed where it lies (counted), a
@@ -143,7 +144,10 @@ private func patterned(_ n: Int, _ seed: Int) -> String {
     /// allocator keeps its worker, and the releaser needs one.
     @Test(arguments: [173, 176])
     func aBufferHeldOnlyByTheCallStaysWhole(_ primitive: Int) throws {
-        let vm = try foreignShell(workers: 8, markingStress: "cycle")
+        // No marking stress: a stop asked for while C holds parks every
+        // other worker, the releasing Process's too, and the call is then
+        // never released (found here; the doc says it).
+        let vm = try foreignShell(workers: 8)
         defer { _ = vm.close() }
         let n = 40_000
         let call = primitive == 173
@@ -174,4 +178,5 @@ private func patterned(_ n: Int, _ seed: Int) -> String {
         print("foreign direct only-the-call primitive=\(primitive) got=\(got)")
         #expect(got == "#(\(n) \(n) 0 false)" || got == "#(\(n) \(n) 0 true)", Comment(rawValue: got))
     }
+}
 }

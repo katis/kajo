@@ -21,6 +21,7 @@ private final class Lines2: Sendable {
     var all: [String] { lines.withLock { $0 } }
 }
 
+extension ForeignCSuites {
 @Suite(.serialized) struct ForeignCheckTests {
     @Test func aWriteOutsideABufferOrIntoAReadOnlyOneIsFoundNamedAndCountedOnce() throws {
         let lines = Lines2()
@@ -72,4 +73,5 @@ private final class Lines2: Sendable {
         let got = try fev(vm, "| b | b := ByteArray new: 40000. FT fill: b n: 40000 seed: 0 spin: 0")
         #expect(lines.all.isEmpty && vm.vm.counters[.foreignFindings] == 0 && vm.vm.counters[.foreignDirect] == 1, "\(got)")
     }
+}
 }

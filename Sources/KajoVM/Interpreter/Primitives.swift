@@ -57,7 +57,7 @@ func primitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     case 155...158, 162: return debuggingPrimitive(n, m, c)  // module 9b, Processes/Debugging.swift
     case 167...170: return instancePrimitive(n, m, c)  // discoverability and pointersTo:, ObjectModel/InstancePrimitives.swift
     case 171: return identifierPrimitive(c)  // the review fixes, part 2, ObjectModel/IdentifierRule.swift
-    case 173...177: return foreignPrimitive(n, m, c)  // calling C, part 1, Foreign/ForeignCall.swift
+    case 173...178: return foreignPrimitive(n, m, c)  // calling C, parts 1 and 2, Foreign/ForeignCall.swift
     case 40...79, 90...136: return objectModelPrimitive(n, m, c)  // module 8, ObjectModel/
     default: return .none
     }

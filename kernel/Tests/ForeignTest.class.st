@@ -127,6 +127,23 @@ ForeignTest >> testRefusalsAreForeignErrorsThatNameTheFunction [
 ]
 
 { #category : #tests }
+ForeignTest >> testTheForeignPrimitivesThatWriteRefuseTheVMsOwnObjects [
+	"Calling C, part 2: the list every later primitive of calling C that writes a slot joins (now 177, the take of a stamp): the VM's own objects (a Process, a Semaphore, a class, a method, a Context) are refused as instVarAt:put: refuses them, and each is as it was. 178, which reads, answers 0 for each."
+	| s p writers objects before |
+	s := Semaphore new.
+	p := [s wait] fork.
+	(Delay forMilliseconds: 20) wait.
+	writers := {[:x | Foreign primTake: x]}.
+	objects := {p. s. ExternalAddress. ForeignTest >> #calls. thisContext}.
+	objects do: [:x |
+		before := x isContext ifTrue: [nil] ifFalse: [x slotAt: 2].
+		writers do: [:w | self should: [w value: x] raise: Error].
+		x isContext ifFalse: [self assert: (x slotAt: 2) == before].
+		self assert: (Foreign primUses: x) equals: 0].
+	s signal
+]
+
+{ #category : #tests }
 ForeignTest >> testTheTakeOfAStampRefusesTheVMsOwnObjects [
 	"Primitive 177 writes a slot: a Process, whose second slot is its state, a Semaphore, a class and a read-only object refuse it, as they refuse instVarAt:put:."
 	| a s p |

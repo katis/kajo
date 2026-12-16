@@ -127,6 +127,10 @@ struct ForeignLength: Sendable, Equatable {
     /// went in follows the second guard (a `ByteArray` or `CString`).
     var guardBase: UnsafeMutableRawPointer? = nil
     var pristine = false
+    /// Part 6: an address made from an `ExternalBytes`, its memory's cell
+    /// (a use of it lasts the call) and the bytes left from the address.
+    var cell: Oop? = nil
+    var left: UInt64 = 0
 
     init(word: UInt64 = 0) { self.word = word }
     init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {
