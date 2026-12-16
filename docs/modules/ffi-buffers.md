@@ -344,3 +344,52 @@ body is not reused until the calling worker's epoch passes), so it runs in
 the suite as `withTheHeapPointerPassedCsWritesAreLost`. Part 1's sentence
 that "a young object is not moved during the call" is wrong, as the brief
 said: here a young one is.
+
+### Part 1: the call's parts priced, the copies by size
+
+`~/kajo-scratch/ffi/buffers/part1/` (`run.sh`, `raw.txt`, `read.py`,
+`read.txt`; a release `kajo`, one worker, interpreted, five runs each
+interleaved, medians, the loop around the call subtracted; Spotlight's
+indexer ran beside it at 84 to 100 percent of a core). A cheating build
+(`cheat.diff`, never committed) leaves one part of the call out per arm:
+
+| a call of `labs`, interpreted | ns | instructions |
+|---|---:|---:|
+| the product (the start of this part) | 99.9 | 1541 |
+| the cheating build, nothing left out | 92.6 | 1538 |
+| without the table's lock and look-up (an unlocked cache) | 89.7 | 1362 |
+| without the blocking region (its two `safepointLock` pairs) | 81.1 | 1300 |
+| without the call counter | 92.9 | 1534 |
+| without the check of who may call | 92.2 | 1529 |
+| without the argument's check (the word taken as it is) | 89.7 | 1477 |
+| without all five | 73.6 | 1051 |
+
+So the blocking region is the dearest of the parts named (12 ns, 238
+instructions), the table's lock and look-up 3 ns and 176 instructions
+(the arm still copies the entry, whose `String` and two arrays are retained
+and released), the rest under 3 ns each; 74 ns remain with all five gone:
+the primitive send, the two temporary allocations, the engine's closures,
+libffi (11 to 13 ns in decision 101's experiment), the answer and the
+entry's copy.
+
+`crc32` by size, from Kajo against zlib called from Swift in the same run
+(the bytes copied in byte by byte, one relaxed atomic load each, into a
+Swift Array, then into malloc'd memory):
+
+| bytes | Kajo ns | zlib from Swift ns | Kajo's extra, ns a byte |
+|---:|---:|---:|---:|
+| 1 | 230.9 | 2.8 | 228 |
+| 16 | 238.8 | 11.1 | 14.2 |
+| 128 | 290.2 | 16.2 | 2.14 |
+| 1024 | 660.9 | 46.2 | 0.600 |
+| 8192 | 3 821 | 247 | 0.436 |
+| 32 768 | 14 519 | 939 | 0.414 |
+| 262 144 | 115 601 | 7 414 | 0.413 |
+| 1 048 576 | 515 985 | 29 264 | 0.464 |
+
+A byte argument costs about 130 ns more than an integer one before any
+byte is copied (the Array and the malloc), then 0.41 to 0.46 ns a byte;
+zlib's own `crc32` takes 0.028 ns a byte. The order of the parts stands:
+the copy (part 2) and the direct buffer (part 3) are where a buffer's
+time is, the cache of part 7 can take the table and the entry's copy, and
+the blocking region's locks are a protocol this module does not change.
