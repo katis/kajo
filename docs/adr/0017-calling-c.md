@@ -55,3 +55,17 @@ the call.
 - Both compilers learn one pragma.
 - A C function that does not return keeps a worker for good, and every
   stop with it.
+
+## Built
+
+Calling C, part 1 (`docs/modules/ffi-call.md`, "As built"; 2026-12-16).
+Decisions 1 to 6 and 8 are built as written: a binding is a method with
+`<cfunction: 'name'>` and a typed pattern (both compilers make its
+primitive 173 and keep `cfunction:types:`); calls go through libffi 3.8.3
+built from its source in the package (the target `CFFI`, its files
+unchanged); a call runs on the calling worker inside the blocking region;
+C never holds a Kajo object (every value copied into C memory and back);
+an `ExternalAddress` is a number with this launch's stamp; the VM core
+holds no C code (`KajoForeign`, handed over by `kajo`; no app hands it);
+a serving `kajo` calls C only with `--foreign on`. Decision 7 is the next
+part's: nothing in an app or a release image calls C.

@@ -402,3 +402,169 @@ Nothing else: no C, no Swift.
 - **What no check catches.** A wrong declaration (a type that is not the
   C function's) corrupts memory or ends the process. A binding is as
   powerful as C.
+
+### Part 0
+
+- **a. The blocks compiled with their method.** One confirming block under
+  `~/kajo-scratch/ffi/call/rule-blocks.txt` (its hash as given) on 843ea98:
+  a plain release `kajo` of the start, arms D1, D2 (nothing set) and B
+  (`KAJO_JIT_BLOCKS=1`), rows K, T, C1x, C2x, C3x, eighteen launches each,
+  rotated (`blocks/run1.txt`, the reader `blocks/read.py`,
+  `blocks/read.txt`). G 0.9838 of the twins on K's wall clock (at most
+  0.995 asked); C at most 1.0013 over every row's wall clock and CPU (at most
+  1.010); F 0.9993 on K and 0.9982 on T (at most 1.05); R every launch right,
+  80 blocks added on K (median); Q the twins within 0.0078 on every row (at
+  most 0.010). All hold: `NativeJitConfig.blocksWithMethodByDefault` is true
+  (eedf8d5), its test reads true and `jit-default`'s check asks each summary
+  for `jitBlocks` 1 and a block added (a new case in `check-tier-test.sh`).
+  Spotlight's indexer ran beside the block's start (99 percent of a core at
+  the reference launches) and its end (125 percent); the twins agreed.
+- **b. `primBasicNew`'s refusals through the compiled form**
+  (`Tests/KajoVMTests/Native/AllocRefusalsTests.swift`, 8f4eb05): a byte
+  class, a sealed class (by `basicNew:` and by `basicNew`), a negative size,
+  a size past the count field, a size other than 0 for a fixed class. For
+  each the form answers nothing itself, the VM's primitive runs once through
+  the helper and the answer is the interpreter's (the byte class is the
+  VM's answer, an object: the form does not make byte objects, which is no
+  refusal). The broken variant `LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE` (1 << 47)
+  fails the fixed class's row.
+
+### Part 1: libffi in the package
+
+- `Sources/CFFI`: libffi 3.8.3's thirteen files under `libffi/`, each byte
+  for byte the archive's (`~/kajo-scratch/ffi/call/part1/cmp-files.txt`
+  empty; the scratch source equal to the archive,
+  `part1/src-vs-archive.txt` empty), the made headers under `made/apple`
+  (the experiment's, the three Apple platforms' equal) and `made/linux`
+  (made by libffi's `configure --disable-dependency-tracking` in the
+  `swift:6.4.2` container, `--network none`), Kajo's `kajo_ffi.c` and its
+  header, and a README naming each file and why each one left out is not
+  needed. Apple's and Linux's made headers differ in
+  `FFI_EXEC_TRAMPOLINE_TABLE` against `FFI_EXEC_STATIC_TRAMP`,
+  `SYMBOL_UNDERSCORE`, `HAVE_MEMFD_CREATE` and the size of `long double`
+  (`part1/linux-headers/diff.txt`).
+- `Sources/KajoForeign`: `KajoForeign.engine`, the `ForeignEngine` a host
+  hands the VM. `kajo` and the two test targets depend on it; KajoVM, the
+  shells and the apps do not.
+- `Tests/ForeignTestFunctions`: the tests' C functions, a table by name.
+- Built with no warning in the files added: the Mac's debug, ThreadSanitizer,
+  seeded and aligned A/B builds, `just apps` (both shells, 0 warnings) and
+  the Linux container's build (`part1/builds/summary.txt`); `just
+  ios-check` 0 warnings (it typechecks KajoVM, which imports no C). The
+  release build of the tests needs `-enable-testing`, as `test-release`
+  gives it; the plain `swift build -c release --build-tests` tried first
+  fails on `@testable import` for every test target, not on these.
+- Size: the release `kajo` is 4 600 440 bytes against the start's
+  4 463 704 (+136 736; `__TEXT` +98 304), the whole module's code with it;
+  CFFI's object is 53 798 bytes (`__text` 51 672), most of it `sysv.S`'s
+  trampoline table page (`part1/size.txt`).
+- `ForeignEngineTests` (KajoVMTests, on the Mac and on Linux) calls ten
+  functions through the engine from Swift with no VM, and a signature past
+  sixteen arguments or of no kind is not prepared. The experiment's
+  structures and its variadic `snprintf` are not among the ten: neither is
+  in this module.
+
+### Part 2: the compilers
+
+Both compilers state the rule of starting position 4 in the same words
+(`Compiler.foreignForm` in `Sources/KajoCompiler/Compiler.swift`,
+`Compiler>>foreignForm:` in `kernel/Compiler/Compiler.class.st`), checked
+in this order: a second primitive or a second `cfunction:` ("a binding has
+no other primitive"), the name ("cfunction: takes a non-empty String"),
+the body ("a binding's body is empty"), more than 16 arguments ("a binding
+takes at most 16 arguments"), each type in order ("argument N of a binding
+has no type", "a binding's result has no type", "a binding's types are
+plain names"). The synthesized body's nodes carry the source range 0 to 0
+in both. Eighteen corpus entries (three accepted, fifteen refused) after
+the pragma entries; both compilers agree on all. A syntax fuzz seed
+(`LibZ-cfunction.class.st`). `TypeSyntaxTest>>testTypesCompileToNothing`
+leaves bindings out: their types are not nothing.
+
+### Part 3: the core
+
+The two tables above. `Sources/KajoVM/Foreign/ForeignCall.swift`:
+
+- **Exactly once.** Every check and copy before the call can fail the
+  primitive, which has then called nothing; after the call nothing can.
+  An answer the heap cannot hold records out of memory, which ends the
+  Process (a VM error terminates it; nothing resumes the send). The body
+  of a binding runs only when the primitive failed before a call, and
+  `Foreign class>>call:receiver:arguments:` refuses to send a second time
+  for the same send (`ForeignRetry`), a second net. Held by
+  `eachSendCallsOnce` (2000 sends, 2000 calls, under no flag, `stop`,
+  `preempt` and `scavenge`) and `anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall`
+  (the switch `answerFails` holds the state; its broken variant
+  `answerFailsSoftly` calls twice).
+- **No heap address reaches C.** Each byte argument is copied into malloc'd
+  memory; `InOutBytes` is copied back into the object read again from the
+  stack after the call.
+- **The table.** `ForeignState` (one per VM, in `VMLife`): an entry per
+  method, keyed by the method's oop and holding a pending root
+  (`registerPending`) that keeps the method alive while the entry holds it
+  and that a forwarding stop rewrites; a lookup checks that the root still
+  names the key, so a forwarded method misses and is resolved again, and an
+  entry a forward left behind is let go at the next insert. Signatures are
+  freed with the table. The stamp is the host's or 61 random bits drawn at
+  the VM's start, never 0.
+- Primitives 173 (the call), 174 (`Foreign primResolve:library:addressClass:`)
+  and 175 (`Foreign primWhy:arguments:`), all in `ExtremeIntegerTests`.
+  Libraries are opened by `NativeLoading.librarySymbol` (the platform
+  module; `''` is every image the process has loaded), or found in a table
+  the host provides by name (the tests' `kajo-test`). The run line counts
+  `foreignCalls` and `foreignRefused`.
+
+### Part 4: the kernel
+
+`kernel/Foreign/`: the type classes `Int8` to `Int64`, `UInt8` to
+`UInt64`, `Float32`, `Double`, `CBool`, `CString`, `InOutBytes`, `Void`
+(each with a class-side `foreignTakes` and `foreignGives`; `ByteArray` and
+`ExternalAddress` have them too); `Foreign` (`isAvailable`, `whyNot`,
+`call:receiver:arguments:`, `libraryOf:`, the two primitives);
+`ForeignError` (with `function`); `ForeignRetry`; `ExternalAddress`
+(`address`, `stamp`, `+`); `ExternalBytes` (`new:`, `at:`, `at:put:`,
+`copyFrom:to:`, `replaceFrom:to:with:startingAt:`, `free`, `isFreed`; a
+finalizer through an Ephemeron whose value is a cell the instance shares);
+`LibC` (`malloc:`, `free:`, `copyInto:from:size:`, `copyTo:from:size:`,
+all of the process's C library). `Context>>foreignCall:`. The tests'
+binding `LibZ` and `ForeignTest` (crc32 against two known sums, compress
+and uncompress of 1 KiB, `ExternalBytes`' bounds, double free and use after
+free, the refusals' messages, and that a headless host calls C).
+
+### Part 5: the hosts
+
+`kajo run` and `kajo test` hand the engine (`Sources/kajo/Foreign.swift`);
+`--foreign on|off`; a serving `kajo run --protocol` hands it refused unless
+`--foreign on`. The shells and the generated apps hand nothing:
+`apps-check.sh` and `new-check.sh` print and require `ffi=0
+KajoForeign=0` for every product. `ForeignServeTests`: `evaluate` of a
+call in a serving target says why without the flag and answers 891568578
+with it.
+
+### Part 6: the type checker
+
+`TypeTable>>foreign:node:side:`: in a binding (primitive 173) each declared
+C type reads as its class's `foreignTakes` (an argument) or `foreignGives`
+(the result). Over a development image (two binding classes, LibC and
+LibZ): 113 diagnostics before the change, 78 after; `argType` 50 and 15;
+known sends 13 666 and 13 679; known results 9168 and 9175
+(`~/kajo-scratch/ffi/call/part6/before.txt`, `after.txt`).
+`TypeCheckerTest>>testABindingReadsItsCTypes`.
+
+### Part 7: measured
+
+`~/kajo-scratch/ffi/call/part7/` (`raw.txt`, `read.txt`; a release `kajo`,
+one worker, five runs each interleaved, medians, the base loop subtracted):
+
+| | interpreted | `--jit hot` |
+|---|---:|---:|
+| a call of `labs` (one Int64) | 100.9 ns, 1577 instructions | 99.1 ns, 1613 instructions |
+| a primitive send of two arguments (`at:put:`) | 9.2 ns, 150 instructions | 1.1 ns, 29 instructions |
+| `crc32` of 1 KiB from Kajo | 665 ns | 670 ns |
+| `crc32` of 1 MiB from Kajo | 448 µs | 460 µs |
+| `crc32` of 1 KiB from Swift (zlib directly) | 53 to 82 ns | |
+| `crc32` of 1 MiB from Swift | 33 to 45 µs | |
+
+A call costs about ten primitive sends: the table's lock and lookup, the
+checks, the copies, two temporary allocations and the engine's closures.
+A byte argument is copied in byte by byte (one relaxed atomic load each),
+which is most of a 1 MiB call's 448 µs against zlib's own 33 to 45.
