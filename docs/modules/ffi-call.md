@@ -281,3 +281,124 @@ under `~/kajo-scratch/ffi/call/`, the hand-back's map.
    work and a Homebrew library does not. Letting it load others is one
    more entitlement, and signing is the owner's. Recommended: ask when
    someone needs it.
+
+## As built
+
+Built by a build agent from 843ea98 (2026-12-16). What is not met is
+said first in "What is not met" below, which is written last; the two
+tables come first because the core was built after them.
+
+### The C types: each check, its place in the argument buffer, its way back
+
+`Sources/KajoVM/Foreign/ForeignTypes.swift` and `ForeignCall.swift`
+(`foreignArgument`, `foreignAnswer`). Every argument has one 8-byte slot;
+libffi is handed a pointer to each slot (`kajo_ffi_call`). A check reads the
+heap and allocates nothing in it; a refusal names the argument, the
+function, the type and the reason, and nothing is called. The result is an
+8-byte buffer: libffi widens an integral result narrower than a register to
+8 bytes, and the VM reads only the declared width and extends it itself.
+
+| type | takes (every check, in order) | slot holds | gives (from the 8-byte result) |
+|---|---|---|---|
+| `Int8` `Int16` `Int32` `Int64` | a SmallInteger, or a LargeInteger of at most 8 bytes (read as a magnitude and a sign before any arithmetic); its value in the type's range | the value, two's complement (libffi reads the declared width, the low bytes) | the declared width, sign-extended; a SmallInteger, or for `Int64` past SmallInteger's range an 8-byte LargeInteger |
+| `UInt8` `UInt16` `UInt32` | as above, 0 to the type's maximum | the value | the declared width, zero-extended; a SmallInteger |
+| `UInt64` | as above; a negative Integer refused as negative; up to 2^64 - 1 | the value | a SmallInteger, or an 8-byte LargePositiveInteger past 2^62 - 1 |
+| `Float32` | a Float (SmallFloat or boxed), rounded to 32 bits, refused when a finite value rounds to infinity; or an Integer that converts exactly to a Double and to a Float32 | the Float32's bits | widened to a Double; a Float |
+| `Double` | a Float; or an Integer that converts exactly (`Double(exactly:)` and back) | the Double's bits | a Float (a SmallFloat when it fits, else boxed) |
+| `CBool` | true or false | 1 or 0 (libffi's `uint8`) | the low byte not 0: true, else false |
+| `CString` | nil (NULL); or a String or Symbol that is short (not past `Header.longBytesFrom`) with no NUL inside | NULL, or a pointer to a malloc'd copy with a NUL added | NULL: nil; else the bytes up to the NUL copied into a new String, bytes that are not UTF-8 repaired with U+FFFD (as primitive 131) |
+| `ByteArray` | a ByteArray, String or Symbol, short | a pointer to a malloc'd copy (one byte at least, so an empty one is a valid pointer) | not a result |
+| `InOutBytes` | a ByteArray, short, not read-only | a pointer to a malloc'd copy | not a result; after the call the copy is stored back into the same object (read again from the stack, `checkedStoreByte`), unless it became read-only during the call |
+| `ExternalAddress` | nil (NULL); or an object whose class is the binding's address class (resolved with it: `ExternalAddress`) or a subclass, with slot 2 a SmallInteger equal to this launch's stamp, and slot 1 a non-negative Integer of at most 8 bytes | NULL, or the address | NULL: nil; else a new instance of the address class with the address (a SmallInteger, or a LargeInteger) and this launch's stamp |
+| `Void` | not an argument | | nil |
+
+Up to 16 arguments (both compilers refuse a seventeenth; primitive 174
+refuses a method past 16 too). A byte object past the short limit is refused
+by name. Copies live in C memory (malloc) from before the call to after the
+answer is made, and are freed by the primitive.
+
+### A call's steps, from the send to the answer
+
+`primitiveSend` (`Interpreter/Send.swift`) saves the registers, stores the
+method in the worker's word `primitiveMethod` and calls primitive 173
+(`foreignCall`).
+
+| step | what can happen there | fails the primitive? | why the function runs once |
+|---|---|---|---|
+| 1. who may call (`foreignUnavailable`: a release image, no engine, the host's refusal) | nothing | yes, before any call | nothing called yet |
+| 2. the table: the entry for the worker's `primitiveMethod`, whose pending root still names that method (`ForeignState.entry`, a lock) | nothing (no allocation, no stop) | yes: the body resolves (primitive 174) and sends again | nothing called yet |
+| 3. each argument checked and copied into C memory (`foreignArgument`) | reads the heap; no allocation in it, no poll, no stop | yes: the body asks why (primitive 175) and raises a ForeignError | nothing called yet; the copies are freed |
+| 4. `blockingBegin`: owed young rounds serviced first | a young round this worker owes runs here; no stop can be requested of this worker inside a primitive but at its own allocations (none here) | no | nothing called yet |
+| 5. the call (`engine.call`, libffi) | C runs; young rounds opened by others are acknowledged by proxy and scan this worker's flushed stack; every stop waits for the call's end (`stopWorld` waits for every active worker to park); a terminate or an interrupt waits for the next poll | no | the one call |
+| 6. `blockingEnd`, the count `foreignCalls` | nothing | no | |
+| 7. `InOutBytes` copied back into the object read again from the stack | a store with the post-store check (a relocation in progress); no allocation | no (a buffer made read-only during the call is not written) | |
+| 8. the answer made (`foreignAnswer`) | an allocation (a LargeInteger, a boxed Float, a String, an ExternalAddress): it may collect, stall or park for another worker's stop | never with no error: an answer the heap cannot hold records out of memory, which ends the Process (`Workers/Run.swift`: a VM error terminates it); the send is never made again | the body never runs after a call; with the broken variant `answerFailsSoftly` it does, and the function runs twice |
+| 9. `primitiveSend` writes the answer over the receiver | | | |
+
+A rewound send (`m.failed`) leaves the Process to its error and the
+Process ends: nothing in the VM resumes it.
+
+### Broken variants
+
+Each is a field of `ForeignTestSwitches` (`Foreign/ForeignEngine.swift`),
+with its row in `SwitchTableTests`:
+
+- `answerFails`: every answer is made as if the heap had no room for it
+  (the exactly-once test holds the state rather than filling a heap).
+- `answerFailsSoftly`: the broken variant of "nothing after the call fails
+  the primitive": the primitive fails with no error, the body runs and the
+  function is called twice (`anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall`).
+- `keyNotRooted`: the table does not keep its methods alive; after a binding
+  is removed and collected the table names a freed entry
+  (`withTheKeyNotKeptAliveANewBindingFindsTheOldFunction`).
+- `heapPointerPassed`, by hand only: a byte argument is passed as its body's
+  address in the heap, which a young collection during the call moves; it
+  damages memory, so no gate runs it:
+  `KAJO_FOREIGN_BROKEN=heapPointerPassed swift test --filter theCopiesSurviveCollectionsDuringTheCall`.
+- `LOWER_BROKEN_ALLOC_FIXED_ANY_SIZE` (part 0 b): `basicNew:`'s form with no
+  test that a fixed class takes size 0
+  (`withoutTheFixedClassTestTheFormAnswersWhereTheVMRefuses`).
+
+### Binding a C function: the page for the person who writes one
+
+You write one class per library and one class-side method per C function.
+Nothing else: no C, no Swift.
+
+    MyLib class >> library [
+        <library: 'mylib' macOS: 'libmylib.dylib' linux: 'libmylib.so.1'>
+    ]
+
+    MyLib class >> add: a <Int32> to: b <Int32> ^<Int32> [
+        <cfunction: 'add'>
+    ]
+
+- **The library.** A class-side method `library` with a `<library:>`
+  pragma: the library's base name, and optionally its file name on the Mac
+  and on Linux. A name with a `/` is a path; `''` is the process itself
+  (the C library is always there: `<library: ''>`).
+- **The function.** A method whose body is only `<cfunction: 'name'>`, the
+  C name. Every argument and the result carry a C type; a function that
+  answers nothing says `^<Void>`. At most 16 arguments. Both compilers
+  refuse a body, a temporary, a missing type, a type that is not one plain
+  name and a second primitive.
+- **The types.** `Int8` `Int16` `Int32` `Int64`, `UInt8` to `UInt64`
+  (Integers in range), `Float32` and `Double` (Floats, or Integers that
+  convert exactly), `CBool` (true or false), `CString` (a String with no
+  NUL, or nil; a String back, or nil for NULL), `ByteArray` (bytes copied
+  in), `InOutBytes` (a ByteArray copied in and back), `ExternalAddress` (a C
+  pointer, or nil for NULL), `Void` (nothing). Structures, callbacks and
+  variadic functions are not in this part.
+- **Errors.** A wrong value is a `ForeignError` before anything is called;
+  its `function` is the C name and its `messageText` says which argument
+  and why. So is a library or a function that does not exist.
+- **C memory.** `ExternalBytes new: n` is C memory of `n` bytes (`malloc`),
+  read with `copyFrom:to:` and `at:`, written with
+  `replaceFrom:to:with:startingAt:` and `at:put:`, freed with `free` or by
+  the collector when forgotten. A second free or a use after it is an error.
+- **Where it runs.** `kajo run` and `kajo test` call C on a development
+  image; a serving `kajo` only when started with `--foreign on`; nothing
+  calls C in an app or a release image yet. `Foreign isAvailable` and
+  `Foreign whyNot` say whether and why not.
+- **What no check catches.** A wrong declaration (a type that is not the
+  C function's) corrupts memory or ends the process. A binding is as
+  powerful as C.
