@@ -805,12 +805,19 @@ Nothing else: no C, no Swift.
         <cfunction: 'add'>
     ]
 
+    MyLib class >> sum: buf <ByteArray> length: n <UInt32> ^<UInt64> [
+        <cfunction: 'sum'>
+        <length: #n of: #buf>
+    ]
+
 - **The library.** A class-side method `library` with a `<library:>`
   pragma: the library's base name, and optionally its file name on the Mac
   and on Linux. A name with a `/` is a path; `''` is the process itself
   (the C library is always there: `<library: ''>`).
 - **The function.** A method whose body is only `<cfunction: 'name'>`, the
-  C name. Every argument and the result carry a C type; a function that
+  C name. The pattern's arguments are C's, in C's order (`memchr(p, c, n)`
+  is `in: p <ExternalAddress> find: c <Int32> size: n <UInt64>`). Every
+  argument and the result carry a C type; a function that
   answers nothing says `^<Void>`. At most 16 arguments. Both compilers
   refuse a body, a temporary, a missing type, a type that is not one plain
   name and a second primitive.
@@ -824,10 +831,48 @@ Nothing else: no C, no Swift.
 - **Errors.** A wrong value is a `ForeignError` before anything is called;
   its `function` is the C name and its `messageText` says which argument
   and why. So is a library or a function that does not exist.
+- **Lengths** (calling C, part 2). When an argument is the number of
+  bytes in a buffer, say so: `<length: #n of: #buf>` after the
+  `cfunction:` pragma, one for each buffer that has a length, both names
+  those of the pattern. The buffer is a `ByteArray`, an `InOutBytes` or an
+  `ExternalAddress`; the length an integer type, or an `InOutBytes` that
+  holds the length as C's own integer of 4 or 8 bytes (zlib's `compress`
+  takes its length so). Before the call Kajo checks 0 <= n <= the bytes the
+  buffer holds (for an address into an `ExternalBytes`, the bytes left in
+  it; for an address C gave, nothing), and a length past it is a
+  `ForeignError` with C not called. Declare it: without it nothing stops
+  `crc32: 0 bytes: 'abc' length: 100` from reading 97 bytes past.
+  `<cfunction: 'f' length: ...>` is refused: `cfunction:` is a pragma of
+  its own.
+- **What is copied and what is not.** A buffer of 32 761 bytes or more that
+  is not read-only (a `ByteArray`, `String` or `Symbol` for `ByteArray`, a
+  `ByteArray` for `InOutBytes`) is passed where it lies: C reads and writes
+  Kajo's own bytes, with no copy, for as long as the call lasts and not a
+  moment longer (C must not keep the pointer). A smaller one, a read-only
+  one and every `CString` are copied in, and an `InOutBytes` copied back.
+  A Process that writes the same buffer while C uses it gets mixed bytes,
+  as two threads of a C program would.
+- **The checking mode.** `kajo run --foreign check` (and `kajo test`, and a
+  serving `kajo`) copies every buffer whatever its size between guards of
+  known bytes and compares a `ByteArray`'s copy after the call: a byte C
+  wrote past or before a buffer, or into one it may only read, is one line
+  on standard error naming the function and the argument, and the run
+  line's `foreignFindings` counts it. The answer stands; nothing else
+  changes. Run a new binding's tests under it.
 - **C memory.** `ExternalBytes new: n` is C memory of `n` bytes (`malloc`),
   read with `copyFrom:to:` and `at:`, written with
   `replaceFrom:to:with:startingAt:` and `at:put:`, freed with `free` or by
   the collector when forgotten. A second free or a use after it is an error.
+  An address made from it (`+`, `asExternalAddress`) knows it: `+` may not
+  leave it, a declared length is checked against the bytes left, the
+  address keeps the memory from being collected, and once `free` began any
+  use of it is an error. `free` waits for the calls already using the
+  memory to return.
+- **A call that waits.** While a Process stands in a C call, every stop of
+  the VM waits for it, and the other Processes stop at their next poll
+  while a stop is asked for. So a C function that waits for something
+  another Kajo Process does (a pipe it writes, a flag it sets through C)
+  can wait for ever. Calls on other threads are a later part.
 - **Where it runs.** `kajo run` and `kajo test` call C on a development
   image; a serving `kajo` only when started with `--foreign on`; nothing
   calls C in an app or a release image yet. `Foreign isAvailable` and

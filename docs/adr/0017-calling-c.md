@@ -75,3 +75,17 @@ itself (primitive 176), so a binding reached through super is called once;
 the memory of an `ExternalBytes` is freed by whoever takes its stamp first
 (primitive 177). Both came after the first hand-back, from faults the main
 session found (`docs/decisions/121-calling-c-part-1.md`).
+
+Calling C, part 2 (`docs/modules/ffi-buffers.md`, "As built"; 2026-12-16
+and 17): decision 4 ("C never holds a Kajo object") is narrowed to what
+moves. A byte object that is a run (32 761 bytes or more, never young,
+never moved, freed only in a stop) and is not read-only reaches C where it
+lies, held by the call's root for the call's length; every other buffer is
+still copied, once and by words. A binding may declare a buffer's length
+(`<length: #n of: #buf>`), checked before the call. An `ExternalAddress`
+knows the `ExternalBytes` it was made from, and a free waits for the calls
+in progress on its memory. `--foreign check` copies every buffer between
+guards and reports what C wrote outside them. A worker keeps the last
+binding it called. Found there and left to the next part: while one
+Process stands in a C call a young collection waits for it before reusing
+its eden, and a stop waits for it while parking every other Process.
