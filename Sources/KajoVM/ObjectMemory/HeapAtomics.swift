@@ -48,6 +48,13 @@ import Synchronization
 //      store); `storeSlot` and `storeByte(atState:)`, the slow path's
 //      redo and the hazard primitive's stores, are seq_cst because a
 //      barrier's seq_cst load follows them (the young-collection model).
+//    - Calling C's copies of a byte argument (calling C, part 2, part 2;
+//      `foreignCopyIn`, `foreignCopyBack`): in, relaxed word loads through
+//      the state word just loaded (a body that moves is read whole from the
+//      copy it left, kept until this worker's epoch passes); back, relaxed
+//      word stores and seq_cst byte stores under a hazard slot held for the
+//      loop, which keeps the relocator and the young collectors from moving
+//      the body (no post-store check, as primitive 38's copy).
 //    - The compare-exchanges on a state word (RELOCATING, the switch) and
 //      on a header word (a young collector's claim) take the orderings
 //      their protocols' models state, at their call sites.

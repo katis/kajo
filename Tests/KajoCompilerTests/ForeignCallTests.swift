@@ -62,6 +62,8 @@ FT class >> library [
     "countLarge ^<UInt64>|kt_count_large",
     "countStr ^<CString>|kt_count_str",
     "fill: b <InOutBytes> n: n <UInt32> seed: s <UInt8> spin: k <UInt32> ^<UInt32>|kt_fill_check",
+    "fill: a <InOutBytes> n: na <UInt32> seed: sa <UInt8> and: b <InOutBytes> n: nb <UInt32> seed: sb <UInt8> ^<UInt32>|kt_fill_check2",
+    "check: b <ByteArray> n: n <UInt32> seed: s <UInt8> ^<UInt32>|kt_fill_check_in",
     "staticStr ^<CString>|kt_static_str",
     "badUtf8 ^<CString>|kt_bad_utf8",
     "nullStr ^<CString>|kt_null_str",
@@ -93,11 +95,13 @@ let foreignTestLibrary: [String: UInt] = {
 
 /// A shell over the foreign image with the engine and the test library.
 func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engine: Bool = true, refusal: String? = nil,
-                  workers: Int = 2, stress: String = "") throws -> ShellVM {
+                  workers: Int = 2, stress: String = "", relocationStress: String = "", markingStress: String = "") throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
     o.stress = stress
+    o.relocationStress = relocationStress
+    o.markingStress = markingStress
     o.foreign = ForeignConfig(engine: engine ? KajoForeign.engine : nil, refusal: refusal, libraries: ["kajo-test": foreignTestLibrary],
                               switches: switches)
     let vm = try ShellVM(image: foreignImage, options: o, callbacks: TestShell().callbacks)

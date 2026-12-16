@@ -109,6 +109,12 @@ void kt_creset(void);
 /// before writing (what the Kajo side put there).
 void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold);
 uint64_t kt_hold_fill_pointer(void);
+/// Two buffers in one call (part 2: the second may not fit the stack arena):
+/// each checked against `seed + i` and written `seed + 1 + i`; answers the
+/// bytes found wrong in both.
+/// A ByteArray argument (read only): the bytes not `seed + i`.
+uint32_t kt_fill_check_in(const uint8_t *b, uint32_t n, uint8_t seed);
+uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_t nb, uint8_t sb);
 uint32_t kt_hold_fill_found(void);
 
 #endif

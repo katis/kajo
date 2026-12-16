@@ -128,6 +128,14 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
     for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)(seed + i);
     atomic_store(&holding, 0);
 }
+uint32_t kt_fill_check_in(const uint8_t *b, uint32_t n, uint8_t seed) {
+    uint32_t bad = 0;
+    for (uint32_t i = 0; i < n; i++) if (b[i] != (uint8_t)(seed + i)) bad++;
+    return bad;
+}
+uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_t nb, uint8_t sb) {
+    return kt_fill_check(a, na, sa, 0) + kt_fill_check(b, nb, sb, 0);
+}
 uint64_t kt_hold_fill_pointer(void) { return atomic_load(&hold_fill_pointer); }
 uint32_t kt_hold_fill_found(void) { return atomic_load(&hold_fill_found); }
 
@@ -174,7 +182,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_echo_u64), F(kt_echo_f32), F(kt_echo_f64), F(kt_echo_bool), F(kt_echo_str), F(kt_echo_ptr), F(kt_strlen),
     F(kt_sum), F(kt_add_each), F(kt_sixteen), F(kt_count), F(kt_count_now), F(kt_count_reset), F(kt_count_large),
     F(kt_count_str), F(kt_fill_check), F(kt_static_str), F(kt_bad_utf8), F(kt_null_str), F(kt_long_str), F(kt_free),
-    F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill),
+    F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_fill_check2), F(kt_fill_check_in),
     { 0, 0 }
 };
 

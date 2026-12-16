@@ -102,18 +102,26 @@ struct ForeignSignature: Sendable, Equatable {
 }
 
 /// One argument made ready for C: the 8 bytes its slot holds and, for a
-/// byte argument, the buffer the slot points at (C memory, malloc'd, freed
-/// after the call) and, for `InOutBytes`, the argument's index to copy back.
+/// copied byte argument, the buffer the slot points at (C memory: the
+/// call's stack arena, or malloc'd when `owned`, freed after the call) and
+/// its byte count.
 @safe struct ForeignArgument {
     var word: UInt64 = 0
     var buffer: UnsafeMutableRawPointer? = nil
     var count = 0
+    var owned = false
 
     init(word: UInt64 = 0) { self.word = word }
-    init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int) {
+    init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {
         self.word = word
         unsafe self.buffer = buffer
         self.count = count
+        self.owned = owned
+    }
+
+    /// Free the copy if it was malloc'd.
+    func release() {
+        if owned { unsafe buffer?.deallocate() }
     }
 }
 

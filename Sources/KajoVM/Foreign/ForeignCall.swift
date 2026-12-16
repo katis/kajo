@@ -355,7 +355,7 @@ func foreignIsKind(_ m: Machine, _ o: Oop, of ci: UInt64) -> Bool {
 /// Check one argument against its type and make it ready for C, or say
 /// why it does not fit. Reads the heap; allocates nothing in it.
 func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: Int, _ v: Oop,
-                     copy: Bool) -> Result<ForeignArgument, ForeignRefusal> {
+                     arena: ForeignArenaPointer?) -> Result<ForeignArgument, ForeignRefusal> {
     let t = e.types.arguments[i]
     let om = m.om
     func no(_ why: String) -> Result<ForeignArgument, ForeignRefusal> {
@@ -408,25 +408,36 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.string || m.classIndex(of: v) == WellKnown.symbol else {
             return no("not a String")
         }
-        guard let b = om.bytesIfShort(of: v) else { return no("a String past \(Header.longBytesFrom) bytes") }
-        if b.contains(0) { return no("a String with a NUL inside") }
-        return foreignBuffer(b, nul: true, copy: copy)
+        if om.header(v).isLongBytes { return no("a String past \(Header.longBytesFrom) bytes") }
+        let n = Int(om.count(of: v))
+        guard let a = unsafe arena else {
+            for k in 0..<n where om.loadByte(v, k) == 0 { return no("a String with a NUL inside") }
+            return .success(ForeignArgument())
+        }
+        let arg = unsafe foreignCopyIn(om, v, n, nul: true, a)
+        if unsafe foreignHasNul(arg.buffer!, n) {
+            arg.release()
+            return no("a String with a NUL inside")
+        }
+        return .success(arg)
     case .byteArray:
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray || m.classIndex(of: v) == WellKnown.string
                 || m.classIndex(of: v) == WellKnown.symbol else { return no("not a ByteArray or a String") }
-        guard let b = om.bytesIfShort(of: v) else { return no("a byte object past \(Header.longBytesFrom) bytes") }
-        if copy && fs.switches.heapPointerPassed {
+        if om.header(v).isLongBytes { return no("a byte object past \(Header.longBytesFrom) bytes") }
+        guard let a = unsafe arena else { return .success(ForeignArgument()) }
+        if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
         }
-        return foreignBuffer(b, nul: false, copy: copy)
+        return unsafe .success(foreignCopyIn(om, v, Int(om.count(of: v)), nul: false, a))
     case .inOutBytes:
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray else { return no("not a ByteArray") }
         if om.isReadOnly(v) { return no("a read-only ByteArray") }
-        guard let b = om.bytesIfShort(of: v) else { return no("a ByteArray past \(Header.longBytesFrom) bytes") }
-        if copy && fs.switches.heapPointerPassed {
+        if om.header(v).isLongBytes { return no("a ByteArray past \(Header.longBytesFrom) bytes") }
+        guard let a = unsafe arena else { return .success(ForeignArgument()) }
+        if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
         }
-        return foreignBuffer(b, nul: false, copy: copy)
+        return unsafe .success(foreignCopyIn(om, v, Int(om.count(of: v)), nul: false, a))
     case .address:
         if v == m.nilObject { return .success(ForeignArgument(word: 0)) }
         guard foreignIsKind(m, v, of: e.addressClass), !om.isBytes(v), om.count(of: v) >= 2 else { return no("not an ExternalAddress") }
@@ -439,18 +450,91 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
     }
 }
 
-/// A copy of `b` in C memory (one byte more for a C string's NUL; never
-/// empty, so an empty ByteArray is a valid pointer), or no copy for a check.
-private func foreignBuffer(_ b: [UInt8], nul: Bool, copy: Bool) -> Result<ForeignArgument, ForeignRefusal> {
-    guard copy else { return .success(ForeignArgument()) }
-    let n = b.count + (nul ? 1 : 0)
-    let p = UnsafeMutableRawPointer.allocate(byteCount: max(n, 1), alignment: 16)
-    b.withUnsafeBytes { src in
-        if let base = src.baseAddress { unsafe p.copyMemory(from: base, byteCount: b.count) }
+/// Calling C, part 2, part 2: the small copy. `n` bytes of the byte object
+/// `o` copied once, heap to C memory, by words: the body read through the
+/// state word just loaded, each word a relaxed atomic load as the
+/// relocator's and the young collectors' copies read it (a body that moves
+/// meanwhile is read whole from the copy it left: the old body stays until
+/// this worker's epoch word passes, and this primitive does not poll). The
+/// last word is read whole (a body is whole words) and stored whole into
+/// the copy, whose room is rounded up to words. The room is the call's
+/// stack arena while it lasts, else malloc'd (`ForeignArena`); one byte more
+/// for a C string's NUL, and never empty, so an empty ByteArray is a valid
+/// pointer.
+func foreignCopyIn(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, _ a: ForeignArenaPointer) -> ForeignArgument {
+    let room = (n &+ (nul ? 1 : 0) &+ 7) & ~7
+    let (p, owned) = unsafe a.pointee.take(room == 0 ? 8 : room)
+    let words = (n &+ 7) &>> 3
+    let base = om.stateWord(o.raw) &+ 8
+    let d = unsafe p.assumingMemoryBound(to: UInt64.self)
+    var k = 0
+    while k < words {
+        unsafe d[k] = om.wordAtomic(atOffset: base &+ UInt64(k &<< 3))
+        k &+= 1
     }
-    if nul { unsafe p.storeBytes(of: 0, toByteOffset: b.count, as: UInt8.self) }
-    return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: p)), buffer: p, count: b.count))
+    if nul { unsafe p.storeBytes(of: 0, toByteOffset: n, as: UInt8.self) }
+    return unsafe ForeignArgument(word: UInt64(UInt(bitPattern: p)), buffer: p, count: n, owned: owned)
 }
+
+/// Whether the `n` bytes at `p` hold a 0.
+func foreignHasNul(_ p: UnsafeMutableRawPointer, _ n: Int) -> Bool {
+    let b = unsafe p.assumingMemoryBound(to: UInt8.self)
+    var k = 0
+    while k < n {
+        if unsafe b[k] == 0 { return true }
+        k &+= 1
+    }
+    return false
+}
+
+/// The copy back of an `InOutBytes` (part 2): `n` bytes from C memory into
+/// the byte object `o`, by words, under hazard slot 0 held for this loop
+/// only. Under the hazard neither the relocator nor a young collector moves
+/// the body (both check the slots after their CAS and wait), so no
+/// post-store check is needed (as primitive 38's copy); whole words first,
+/// each a relaxed atomic store, then the last bytes one by one, so the
+/// padding past the object's last byte is never written. The hazard's
+/// releasing store orders them before any collector's copy that follows.
+func foreignCopyBack(_ vm: VMPointer, _ w: WorkerPointer, _ om: ObjectMemory, _ o: Oop, _ p: UnsafeMutableRawPointer, _ n: Int) {
+    let sw = unsafe hazardAcquire(vm, w, 0, o)
+    let base = sw &+ 8
+    let s = unsafe p.assumingMemoryBound(to: UInt64.self)
+    let words = n &>> 3
+    var k = 0
+    while k < words {
+        unsafe om.setWordAtomic(atOffset: base &+ UInt64(k &<< 3), s[k])
+        k &+= 1
+    }
+    var b = words &<< 3
+    while b < n {
+        unsafe om.storeByte(atState: sw, b, p.load(fromByteOffset: b, as: UInt8.self))
+        b &+= 1
+    }
+    unsafe hazardRelease(vm, w, 0)
+}
+
+/// The C memory a call's copies live in (part 2): the call's own stack
+/// arena of `foreignArenaBytes` while it lasts (Swift keeps a temporary
+/// allocation of 1024 bytes or less on the stack, more it mallocs:
+/// `~/kajo-scratch/ffi/buffers/part2/stack2.txt`), then malloc for each
+/// copy that does not fit, freed after the call.
+@safe struct ForeignArena {
+    let base: UnsafeMutableRawPointer
+    var used = 0
+
+    mutating func take(_ bytes: Int) -> (UnsafeMutableRawPointer, owned: Bool) {
+        if used &+ bytes <= foreignArenaBytes {
+            let p = unsafe base + used
+            used &+= bytes
+            return unsafe (p, false)
+        }
+        return (UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 16), true)
+    }
+}
+typealias ForeignArenaPointer = UnsafeMutablePointer<ForeignArena>
+
+/// The stack arena's size: Swift's own bound for a temporary on the stack.
+let foreignArenaBytes = 1024
 
 /// What is wrong with calling `method` with `args` (an Array), or nil.
 func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop, _ args: Oop) -> String? {
@@ -460,7 +544,7 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop
     let n = Int(m.om.count(of: args))
     guard n == e.types.arguments.count else { return "\(n) arguments where \(e.name) takes \(e.types.arguments.count)" }
     for i in 0..<n {
-        if case .failure(let r) = foreignArgument(m, fs, e, i, m.om.load(args, i), copy: false) { return r.reason }
+        if case .failure(let r) = foreignArgument(m, fs, e, i, m.om.load(args, i), arena: nil) { return r.reason }
     }
     return nil
 }
@@ -513,11 +597,13 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
 private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ engine: ForeignEngine,
                              _ e: ForeignEntry, value: (Int) -> Oop) -> Oop {
     let argc = e.types.arguments.count
+    return withUnsafeTemporaryAllocation(byteCount: foreignArenaBytes, alignment: 16) { arenaBytes in
+    var arena = unsafe ForeignArena(base: arenaBytes.baseAddress!)
     return withUnsafeTemporaryAllocation(of: ForeignArgument.self, capacity: max(argc, 1)) { args in
         var made = 0
-        defer { for k in 0..<made { unsafe args[k].buffer?.deallocate() } }
+        defer { for k in 0..<made { unsafe args[k].release() } }
         for i in 0..<argc {
-            switch foreignArgument(m, fs, e, i, value(i), copy: true) {
+            switch unsafe foreignArgument(m, fs, e, i, value(i), arena: &arena) {
             case .success(let a):
                 unsafe (args.baseAddress! + i).initialize(to: a)
                 made += 1
@@ -540,14 +626,12 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             for i in 0..<argc where e.types.arguments[i] == .inOutBytes {
                 let o = value(i)
                 // The object read before the call, as its root names it now
-                // (a byte object still, short, writable: a `become:` during
-                // the call may have changed it, and then nothing is written).
+                // (a byte object still, short, writable: no stop runs during
+                // a call, so nothing exchanged it, but it may have been made
+                // read-only meanwhile, and then nothing is written).
                 guard let p = unsafe args[i].buffer, o.isObject, m.om.isBytes(o), !m.om.isReadOnly(o),
-                      let now = m.om.bytesIfShort(of: o) else { continue }
-                let room = now.count
-                for k in 0..<min(unsafe args[i].count, room) {
-                    unsafe checkedStoreByte(m.state, o, k, p.load(fromByteOffset: k, as: UInt8.self))
-                }
+                      !m.om.header(o).isLongBytes else { continue }
+                unsafe foreignCopyBack(vm, w, m.om, o, p, min(unsafe args[i].count, Int(m.om.count(of: o))))
             }
             var answer = fs.switches.answerFails ? Oop.none : foreignAnswer(m, fs, e, result)
             if answer == .none && !m.failed {
@@ -557,6 +641,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             }
             return answer
         }
+    }
     }
 }
 

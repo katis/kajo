@@ -393,3 +393,50 @@ zlib's own `crc32` takes 0.028 ns a byte. The order of the parts stands:
 the copy (part 2) and the direct buffer (part 3) are where a buffer's
 time is, the cache of part 7 can take the table and the entry's copy, and
 the blocking region's locks are a protocol this module does not change.
+
+### Part 2: the small copy
+
+`Sources/KajoVM/Foreign/ForeignCall.swift`: a byte argument (`ByteArray`,
+`InOutBytes`, `CString`) is copied once, heap to C memory, by words
+(`foreignCopyIn`): the body is read through the state word just loaded,
+each word a relaxed atomic load as the relocator and the young collectors
+read it, the last word whole (a body is whole words), into room rounded up
+to words. No Swift Array. A `CString`'s NUL is looked for in the copy. The
+room is the call's stack arena (`ForeignArena`, 1024 bytes, used by the
+arguments in order) while it lasts, else malloc'd for that argument and
+freed after the call. The bound is Swift's: a temporary of 1024 bytes or
+less is on the stack (2 to 7 ns for 8 to 256 bytes), one of 1025 bytes or
+more is malloc'd (21 to 22 ns for 8 bytes either way), so a larger arena
+buys nothing (`~/kajo-scratch/ffi/buffers/part2/stack2.txt`). The copy back
+of an `InOutBytes` (`foreignCopyBack`) is by words, relaxed atomic stores,
+then the last bytes one by one, under hazard slot 0 held for the loop only:
+under the hazard neither the relocator nor a young collector moves the
+body (both check the slots after their CAS and wait), so no post-store
+check is needed, as for primitive 38's copy; the padding past the object's
+last byte is never written. `HeapAtomics.swift`'s rule names both.
+
+Measured as part 1 (`~/kajo-scratch/ffi/buffers/part2/`, `raw.txt`,
+`read.txt`; the same images and Swift reference):
+
+| bytes | Kajo ns before (part 1) | Kajo ns now | zlib from Swift |
+|---:|---:|---:|---:|
+| 1 | 230.9 | 134.9 | 2.6 |
+| 128 | 290.2 | 136.2 | 15.9 |
+| 1024 | 660.9 | 168.3 | 45.3 |
+| 8192 | 3 821 | 569 | 243 |
+| 32 768 | 14 519 | 1 815 | 919 |
+| 1 048 576 | 515 985 | 134 620 | 29 181 |
+
+A call of `labs` is unchanged (99.0 ns, 1547 instructions).
+
+Tests (`ForeignCopyTests`): every size from 0 to 130, 1000 to 1040 (the
+arena's bound), 8184 to 8200, 32 750 to 32 770, 65 536, 262 136 to 262 152
+(one chunk) and 1 MiB: a `ByteArray` read by C byte by byte (`kt_fill_check_in`),
+an `InOutBytes` read and written by C (`kt_fill_check`) and every byte read
+back, a `CString`'s length, and two buffers in one call, the second past the
+arena (`kt_fill_check2`); plain on one Process, and on eight Processes of
+eight workers under the `scavenge` stress and under a marking cycle at every
+scavenge with relocation at every cycle (12 129 objects relocated in the
+run of `tests-3.txt`), a shorter list of sizes each. 0 bytes wrong in each.
+No broken variant of the copy loop itself was built: the copy's need is
+held by part 0 b's test and its variant.
