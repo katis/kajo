@@ -440,3 +440,47 @@ scavenge with relocation at every cycle (12 129 objects relocated in the
 run of `tests-3.txt`), a shorter list of sizes each. 0 bytes wrong in each.
 No broken variant of the copy loop itself was built: the copy's need is
 held by part 0 b's test and its variant.
+
+### Part 3: the direct buffer: why the address stays right (written before the code)
+
+What is passed where it lies: a `ByteArray`, `String` or `Symbol` (type
+`ByteArray`) or a `ByteArray` (type `InOutBytes`) that is a run
+(`Header.isLarge`: 32 761 bytes or more) and is not read-only. Its
+address (`bytesBase`) goes into the argument's slot; nothing is copied in
+or back. A read-only one is copied (C could write it) and past the copy's
+limit (`Header.longBytesFrom`, 16 777 208 bytes) refused with a line that
+says why. A `CString` is always copied (it needs its NUL).
+
+Who holds the object for the whole call: for primitive 173, the sender's
+stack, where the arguments are (a root of every stop, rewritten by a
+forward); for 176 (the body of a binding, its arguments in an Array that
+another Process may write during the call), a pending root registered for
+each argument passed directly before the call and given back after it
+(as part 1 did for an `InOutBytes`).
+
+Every mechanism of the VM that moves, frees, exchanges or reads a body,
+and why it cannot meet a direct buffer while C holds its address (the
+code read at a6c44ab; facts A4 to A12 of `~/kajo-scratch/ffi/buffers/facts.md`):
+
+| mechanism | what it does to a body | why it cannot meet the call |
+|---|---|---|
+| module 4's scavenge (stop-the-world) | copies young bodies | a stop: `stopWorld` waits for every worker inside the VM, and a worker inside a call is inside a primitive; and a run is old at birth, never young (`LargeObjects.swift`) |
+| a full collection, the oracle's mark-sweep | frees dead bodies, frees whole runs (`freeBlockWithoutLiveBody`, `freeRun`) | a stop; and the object is held by a root |
+| compaction | moves bodies | a stop; and it pins every live run's blocks (`Compaction.swift`: a live run is never a source or a destination) |
+| `become:` both ways, a one-way `become:`, a reshape, a forward | exchange or redirect entries | a stop (`InterpreterState`, `Become.swift`); after the call an oop read again may name another body, and the copies back read the object again from its root |
+| the save (snapshot) | reads every body (a memcpy of blocks) | a stop, the save's hold first |
+| the final mark, the stop verifiers, the heap verifier | read headers and slots | at a stop |
+| the relocator (module 6, concurrent) | moves old bodies of selected blocks | never selects a run (`Relocator.swift`: `if heap.isRun(b) ... continue`) |
+| the young collectors (module 7, concurrent: an owner's own, the main worker's offloaded half, another worker's nursery) | copy young bodies | a run is never young |
+| the epoch frees of evacuated blocks | free blocks the relocator emptied | a run is never evacuated |
+| the lazy sweep and its apply | free dead entries; free empty blocks and dead runs | entries only of objects unmarked at the cycle's snapshot (the object is reachable from the call's root, or was allocated during the cycle, which is marked); blocks and runs only in the apply's stop (`freeDeadBlocks`, "World stopped") |
+| the concurrent marker | reads pointer slots | a byte object has none; its body's bytes are never read |
+| the young barrier, the SATB barrier, the post-store check | read and redo slot stores of pointer objects and of objects RELOCATING | a run is never RELOCATING; byte stores run no barrier |
+| the VM's end (`VM.destroy`) | unmaps the heap | joins every worker first, and a worker inside a call is joined after it returns (decision 121, D18) |
+| another Process that reads or writes the same object during the call (`at:`, `at:put:`, primitive 38, the long byte primitives) | relaxed atomic byte loads and seq_cst byte stores on the body | not a mechanism of the VM: it races with C as two threads of a C program would, and gets mixed bytes; the doc for the binding's author says so |
+| `beReadOnly` from another Process during the call | sets the read-only bit | C's writes into a direct `InOutBytes` still land (C does not ask); a copied one is not written back (part 1's rule, unchanged) |
+
+So the address C holds stays the object's body for the whole call, and C's
+plain reads and writes meet no access of the VM's own. This is a new plain
+access to byte bodies, and `HeapAtomics.swift`'s rule names it in the same
+commit as the code.
