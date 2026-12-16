@@ -114,6 +114,24 @@ ForeignTest >> testRefusalsAreForeignErrorsThatNameTheFunction [
 ]
 
 { #category : #tests }
+ForeignTest >> testTheTakeOfAStampRefusesTheVMsOwnObjects [
+	"Primitive 177 writes a slot: a Process, whose second slot is its state, a Semaphore, a class and a read-only object refuse it, as they refuse instVarAt:put:."
+	| a s p |
+	a := ExternalAddress basicNew setAddress: 4096 stamp: 5.
+	self assert: (Foreign primTake: a) equals: 5.
+	self assert: (Foreign primTake: a) equals: 0.
+	a setAddress: 4096 stamp: 5.
+	a beReadOnly.
+	self should: [Foreign primTake: a] raise: Error.
+	self assert: a stamp equals: 5.
+	s := Semaphore new.
+	p := [s wait] fork.
+	(Delay forMilliseconds: 20) wait.
+	{p. s. ExternalAddress. 'abc'. 3. nil} do: [:x | self should: [Foreign primTake: x] raise: Error].
+	s signal
+]
+
+{ #category : #tests }
 ForeignTest >> testWithNoCallingAMessageSaysWhy [
 	| e |
 	self calls ifTrue: [^ self].

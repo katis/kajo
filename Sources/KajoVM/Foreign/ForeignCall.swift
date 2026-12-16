@@ -172,7 +172,8 @@ func foreignPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     case 177:
         guard c.argc == 1 else { return .none }
         let a = c.arg0
-        guard a.isObject, !m.om.isBytes(a), m.om.count(of: a) >= 2, !m.om.isReadOnly(a) else { return .none }
+        // Not a sealed class's instance, as `instVarAt:put:`: slot 1 of a Process is its state.
+        guard a.isObject, !m.om.isSealed(m.classIndex(of: a)), !m.om.isBytes(a), m.om.count(of: a) >= 2, !m.om.isReadOnly(a) else { return .none }
         return fs.take { () -> Oop in
             let s = m.om.load(a, 1)
             guard s.isSmallInteger, s.smallIntegerValue != 0 else { return Oop(smallInteger: 0) }
@@ -307,9 +308,9 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         unsafe fn = p
     } else {
         // The follow-up's item 5: a library can be slow to open, so the
-        // opening is a blocking region (stops and young rounds go on
-        // without this worker); nothing of the heap is read or held across
-        // it (the names are Swift strings by now).
+        // opening is a blocking region: young rounds go on without this
+        // worker. A stop still waits for it, so `method`, held across it,
+        // names the same method after (the names are Swift strings by now).
         unsafe blockingBegin(vm, w)
         let found = unsafe NativeLoading.librarySymbol(lib, b.name)
         unsafe blockingEnd(vm, w)
