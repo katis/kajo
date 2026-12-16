@@ -69,3 +69,9 @@ an `ExternalAddress` is a number with this launch's stamp; the VM core
 holds no C code (`KajoForeign`, handed over by `kajo`; no app hands it);
 a serving `kajo` calls C only with `--foreign on`. Decision 7 is the next
 part's: nothing in an app or a release image calls C.
+
+The body of a binding whose primitive does not answer calls the method
+itself (primitive 176), so a binding reached through super is called once;
+the memory of an `ExternalBytes` is freed by whoever takes its stamp first
+(primitive 177). Both came after the first hand-back, from faults the main
+session found (`docs/decisions/121-calling-c-part-1.md`).

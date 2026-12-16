@@ -7,7 +7,8 @@ owner's words: "I would like for it to be very easy to distribute modules
 binding native code as Kajo, not with a C/Swift layer" (2026-12-07),
 "Yes, start design" (2026-12-10), "libffi" (2026-12-11). The design is
 `docs/modules/ffi.md`, the decisions `docs/adr/0017-calling-c.md`. Built
-by a build agent after decision 120; nothing is built yet.
+by a build agent after decision 120 ("As built", "The main session's
+check" and `docs/decisions/121-calling-c-part-1.md`).
 
 ## What it is
 
@@ -288,7 +289,8 @@ Built by a build agent from 843ea98 (2026-12-16). The final code commit
 was 2889c59; after the main session found four faults that no gate met,
 the follow-up (below, "The follow-up") fixed them, and its final code
 commit is 26d55d9 (a comment and two `unsafe` markers after
-67fab27). What follows says the state after the follow-up.
+67fab27); the main session then fixed a fifth fault in cbb94b0, the
+final code commit ("The main session's check"). What follows says the state after the follow-up.
 
 ### What is not met, said first
 
@@ -835,3 +837,44 @@ Nothing else: no C, no Swift.
 - **What no check catches.** A wrong declaration (a type that is not the
   C function's) corrupts memory or ends the process. A binding is as
   powerful as C.
+
+## The main session's check
+
+Two rules written before each hand-back (`~/kajo-scratch/ffi/call/verify/rule.txt`
+and `rule-followup.txt`), everything run by the main session while the
+owner was away. The record is `docs/decisions/121-calling-c-part-1.md`.
+
+- **The first hand-back** (7b8c6f4, its tier `failed=0`): libffi's files
+  equal to the archive's, the blocks' block read again with the same
+  numbers, the models and the kernel's tests at `--verify-level all`
+  right; and four faults, two shown by a program written from the page
+  above and a program that forgets its buffers, one by a race test through
+  the engine's closures, one by reading. They went back to the agent
+  ("The follow-up").
+- **The follow-up** (13f2e38, its tier `failed=0`): the same programs give
+  the right answers on the first call, interpreted and under the hot JIT;
+  the program that never ended ends; the race test, taken into the suite,
+  reads `releasedInCall=0` with both resolutions made. Bindings compiled in
+  a running image work, and one compiled again to another C function calls
+  the new one.
+- **A fifth fault, in the follow-up's own fix, found by reading the diff
+  and then shown**: primitive 177 (`Foreign primTake:`) wrote slot 1 of any
+  pointer object. `Foreign primTake: aProcess` set the Process's state to 0
+  and a `terminate` after it ended the VM with exit status 133
+  (`verify/followup/take/`). cbb94b0 refuses a sealed class's instance, as
+  `instVarAt:put:` does; `ForeignTest>>testTheTakeOfAStampRefusesTheVMsOwnObjects`
+  fails before it (a Process, a Semaphore, a class, a String, an integer,
+  nil and a read-only address are refused). The comment at the library's
+  opening is corrected in the same commit: a stop does wait for it, which
+  is why the method held across it is still the same one after.
+- **The disassembly** of 843ea98 against cbb94b0
+  (`verify/followup/disasm/`): 432 functions compared, 401 the same, `interpret` and `primitiveSend` among them; the 31 that differ are the ones the agent named (`primitive` for its new case and `stopWorld` with its specializations for one inlining).
+- **The core tier on cbb94b0** (`~/kajo-scratch/ffi/call/check-5/gates.log`):
+  `failed=0` in 12 140 s, 31 gates, nothing left running after any; every line names cbb94b0 and Xcode 27C47. The kernel 280 tests, the compiler bundle 277, the VM bundle 764, the Linux VM pieces 780 each with 12 of 12 loops alive in the loaded one; no margin THIN or PAST; the loaded sanitizer gate 4044 s (3873 and 3777 s in the two tiers before). The A/B's 18 rows read 0.980 to 1.012 at instructions within 0.5 percent, and the two rows the follow-up's tier read slower, `st-closures` and `arith` at 1 worker, read 1.001 and 1.000 here. The Mac's matrix missed 13 frames of 25 200 in the scenarios and the iPhone's 9, with 3 in one load row, every one under the stop-the-world oracle; no fallback in either. The Mac shell and the iOS shell built by the gate hold no symbol of libffi or `KajoForeign` by the main session's own `nm` (`verify/app-nm/`; `kajo` as the control holds 88).
+- **One sentence of "What is not met" is wrong**, found by the reader for
+  the next part and read in the code by the main session: a young object
+  can be moved during a call (the main worker's offloaded half,
+  `YoungCollection/Owner.swift:9-16`, and an object of another worker's
+  nursery, whose owner collects it while the caller stands in C). The
+  copies are what makes both harmless; nothing in the product passes a
+  heap address.
