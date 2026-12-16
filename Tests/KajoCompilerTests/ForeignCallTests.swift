@@ -295,10 +295,14 @@ struct ForeignCallTests {
     /// requested meanwhile from another thread has not returned after the
     /// test saw the call held and waited 200 ms; once released it returns,
     /// and its record names the calling worker as the last to park.
+    /// (The follow-up: the expression goes on after the call, so its worker
+    /// parks at a poll and is the stop's last parker; a Process that ended
+    /// right after the call would leave the worker idle and the record name
+    /// none.)
     @Test func aStopWaitsForACallAndNamesItsWorker() throws {
         let vm = try foreignShell(workers: 2)
         defer { _ = vm.close() }
-        let p = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT hold")]))
+        let p = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT hold. (1 to: 2000) inject: 0 into: [:a :b | a + b]")]))
         let bound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
         let t0 = Date()
         while kt_holding() == 0 && Date().timeIntervalSince(t0) < bound {

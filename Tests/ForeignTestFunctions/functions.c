@@ -110,6 +110,42 @@ void kt_hold(void) {
 int kt_holding(void) { return atomic_load(&holding); }
 void kt_release(void) { atomic_store(&released, 1); }
 
+#include <pthread.h>
+#define KT_CTABLE 8192
+static pthread_mutex_t ct_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t ct_addr[KT_CTABLE], ct_count[KT_CTABLE];
+static uint64_t ct_frees, ct_doubles;
+void *kt_cmalloc(uint64_t n) { return malloc(n); }
+void *kt_cmemcpy(void *d, const void *s, uint64_t n) { return memcpy(d, s, n); }
+void kt_cfree(void *p) {
+    uint64_t a = (uint64_t)p;
+    int first = 1;
+    pthread_mutex_lock(&ct_lock);
+    ct_frees++;
+    for (int i = 0; i < KT_CTABLE; i++) {
+        if (ct_addr[i] == a) { ct_count[i]++; first = 0; ct_doubles++; break; }
+        if (ct_addr[i] == 0) { ct_addr[i] = a; ct_count[i] = 1; break; }
+    }
+    pthread_mutex_unlock(&ct_lock);
+    // A freed block is kept (never given back), so no later malloc gets
+    // the address again and a count per address means one block.
+    (void)first;
+}
+uint64_t kt_cfrees_of(uint64_t p) {
+    uint64_t n = 0;
+    pthread_mutex_lock(&ct_lock);
+    for (int i = 0; i < KT_CTABLE && ct_addr[i]; i++) if (ct_addr[i] == p) { n = ct_count[i]; break; }
+    pthread_mutex_unlock(&ct_lock);
+    return n;
+}
+uint64_t kt_cfrees(void) { pthread_mutex_lock(&ct_lock); uint64_t n = ct_frees; pthread_mutex_unlock(&ct_lock); return n; }
+uint64_t kt_cdouble_frees(void) { pthread_mutex_lock(&ct_lock); uint64_t n = ct_doubles; pthread_mutex_unlock(&ct_lock); return n; }
+void kt_creset(void) {
+    pthread_mutex_lock(&ct_lock);
+    memset(ct_addr, 0, sizeof ct_addr); memset(ct_count, 0, sizeof ct_count); ct_frees = 0; ct_doubles = 0;
+    pthread_mutex_unlock(&ct_lock);
+}
+
 #define F(n) { #n, (void *)n }
 static const kajo_test_function kajo_test_functions[] = {
     F(kt_add3), F(kt_mix), F(kt_f32), F(kt_nine), F(kt_u64), F(kt_neg8), F(kt_max8), F(kt_str), F(kt_ptr), F(kt_not),

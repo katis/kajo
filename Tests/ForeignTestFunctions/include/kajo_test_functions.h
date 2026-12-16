@@ -87,4 +87,18 @@ void kt_hold(void);
 int kt_holding(void);
 void kt_release(void);
 
+/// The follow-up's C library for `LibC` (the library ''): malloc and
+/// memcpy as the system's, and free counted per address. A second free of
+/// one address is counted and not passed to the system, so a test reads
+/// it as a number instead of a crash.
+void *kt_cmalloc(uint64_t n);
+void kt_cfree(void *p);
+void *kt_cmemcpy(void *d, const void *s, uint64_t n);
+/// How often `p` was handed to kt_cfree; the frees in all; the addresses
+/// freed more than once.
+uint64_t kt_cfrees_of(uint64_t p);
+uint64_t kt_cfrees(void);
+uint64_t kt_cdouble_frees(void);
+void kt_creset(void);
+
 #endif
