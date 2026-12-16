@@ -639,8 +639,7 @@ that makes an `ExternalBytes` does not end.
   loops and the test processes it left killed by pid): the kernel's tests
   in Swift ran headless with no engine; the Swift twin of
   `typesCompileToNothing` compiled the bindings with their types blanked;
-  the types package now has 35 tests. Fixed in the commit after 3d895c9's
-  successors (three test files), then the tier ran again into `check-2/`.
+  the types package now has 35 tests. Fixed in 7ed29e7 (three test files), then the tier ran again into `check-2/`.
 - The core tier on 2889c59 (`~/kajo-scratch/ffi/call/check-3/gates.log`):
   `failed=0` in 11 648 s, 31 gates with `native-late` and `native-memory`
   (owed by the changed `scripts/native-check.sh`); against part 4's
