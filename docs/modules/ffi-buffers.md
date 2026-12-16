@@ -324,3 +324,23 @@ the VM (`Processes/Debugging.swift`):
   changes its last step: a waiting Process terminated inside a block a
   debugger's restart began now waits for that block, which never ends, and
   is cut off (it answered unwound before).
+
+### Part 0 b: the state that needs the copy, held
+
+`ForeignCopyNeededTests` (KajoCompilerTests) drives a VM by hand: a call
+holds a buffer in C (`kt_hold_fill`, a new function of the tests' library:
+held until the test releases it, then `seed + i` written into every byte)
+while the buffer moves. Two moves: an old ByteArray of 16 000 bytes (old
+at birth, in an ordinary block) moved by the relocation's steps
+(`stepBegin`, `stepCopy`, `stepSwitch`) from the test's thread, and a young
+one of 1000 bytes in worker 2's nursery, copied by worker 2's own
+collection while worker 1 holds the call (the collection copies, then waits
+for worker 1's epoch word, which the blocking region keeps; a watcher
+thread releases C once the entry names the new body). The product passes
+both: the object has C's bytes after the call. The broken variant
+`heapPointerPassed` loses them all (16 000 of 16 000 and 1000 of 1000,
+`~/kajo-scratch/ffi/buffers/part0/run2.txt`). It damages nothing (the old
+body is not reused until the calling worker's epoch passes), so it runs in
+the suite as `withTheHeapPointerPassedCsWritesAreLost`. Part 1's sentence
+that "a young object is not moved during the call" is wrong, as the brief
+said: here a young one is.

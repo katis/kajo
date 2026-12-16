@@ -101,4 +101,14 @@ uint64_t kt_cfrees(void);
 uint64_t kt_cdouble_frees(void);
 void kt_creset(void);
 
+/// Calling C, part 2 (docs/modules/ffi-buffers.md): a call with a buffer
+/// held until the test releases it (at most 600 s), then `n` bytes written
+/// (`seed + i`): the state in which a collection or a relocation moves the
+/// buffer while C holds a pointer to it. `hold` 0: written at once. The
+/// pointer the last call got and the bytes it found equal to `seed - 1 + i`
+/// before writing (what the Kajo side put there).
+void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold);
+uint64_t kt_hold_fill_pointer(void);
+uint32_t kt_hold_fill_found(void);
+
 #endif
