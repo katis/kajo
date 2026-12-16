@@ -87,6 +87,18 @@ ForeignTest >> testExternalBytes [
 ]
 
 { #category : #tests }
+ForeignTest >> testNoSuchLibraryOrFunctionIsAForeignError [
+	| e |
+	self calls ifFalse: [^ self].
+	e := [LibZ noSuchFunction] on: ForeignError do: [:x | x].
+	self assert: e function equals: 'kajo_no_such_function'.
+	self assert: (e messageText beginsWith: 'no function ''kajo_no_such_function'' in the library ''libz.').
+	e := [ForeignNoLibrary f] on: ForeignError do: [:x | x].
+	self assert: e function equals: 'f'.
+	self assert: (e messageText beginsWith: 'no library ''libkajo-no-such-library.')
+]
+
+{ #category : #tests }
 ForeignTest >> testRefusalsAreForeignErrorsThatNameTheFunction [
 	| e |
 	self calls ifFalse: [^ self].

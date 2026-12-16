@@ -25,6 +25,11 @@ LibZ class >> crc32: crc <UInt64> bytes: buf <ByteArray> length: n <UInt32> ^<UI
 ]
 
 { #category : #zlib }
+LibZ class >> noSuchFunction ^<Void> [
+	<cfunction: 'kajo_no_such_function'>
+]
+
+{ #category : #zlib }
 LibZ class >> uncompress: dst <InOutBytes> length: lengthCell <InOutBytes> from: src <ByteArray> size: n <UInt64> ^<Int32> [
 	<cfunction: 'uncompress'>
 ]
