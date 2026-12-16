@@ -1,0 +1,255 @@
+# Calling C, part 2: buffers
+
+## Status
+
+Briefed 2026-12-16 by the main session while the owner was away, after
+part 1 (`docs/modules/ffi-call.md`, decision 121). It follows from three
+questions of the owner the same day: "Is copying buffers mandatory when
+passing them?", "Would the C# "pin" work better than the Java approach?",
+"Are the buffers on Kajo side memory unsafe?", and from what the main
+session answered: big buffers can go to C with no copy, small ones are
+better copied, a declared length would catch the commonest mistake, and a
+mode that always copies and checks helps while developing. Built by a
+build agent; nothing is built yet.
+
+## What it is
+
+    LibZ class >> crc32: crc <UInt32> bytes: buf <ByteArray> length: n <UInt32> ^<UInt32> [
+        <cfunction: 'crc32'>
+        <length: #n of: #buf>
+    ]
+
+`LibZ crc32: 0 bytes: 'abc' length: 100` is a ForeignError and C is not
+called. A buffer of 32 KB or more is read and written by C where it lies,
+with no copy. A smaller one is copied, faster than now. A C memory buffer
+(`ExternalBytes`) cannot be freed under another Process's use.
+
+## What is known
+
+From the reader's facts (`~/kajo-scratch/ffi/buffers/facts.md`, read at
+cbb94b0; letters and numbers are its own; check one before building on
+it):
+
+- A byte object of 32 761 bytes or more is a run of blocks: old at birth,
+  never relocated or compacted (A4, A5). One of 8 KiB to 32 760 bytes is
+  old in an ordinary block and can be relocated (A6). Part 1 refuses past
+  about 16 MiB (A7).
+- Every stop waits for a call, so no scavenge, compaction, `become:`,
+  save or final mark runs during one (A8 a). The relocator and the young
+  collections do run during one, and a young object can move during a
+  call: the main worker's offloaded half, and an object of another
+  worker's nursery (A8 b to e). Part 1's doc said a young object does not
+  move; that is wrong, and its copies are what makes it harmless.
+- **A11 is wrong in one point**, read by the main session: the young
+  collectors do check the hazard slots, and wait, spinning, until the
+  object is let go (`YoungCollection/Collect.swift:459`). So a hazard
+  slot may guard a copy loop, and must not be held across a C call: the
+  collector would spin for as long as C runs.
+- A byte argument is copied twice, one atomic load a byte, with a Swift
+  Array and a malloc for each; an `InOutBytes` is copied out a third time
+  to learn its length (B4, C3). A call takes three VM-wide mutex pairs
+  (C3). 100 ns and 1577 instructions a call; `crc32` of 1 MiB 448 µs
+  where zlib takes 33 to 45 from Swift (C6).
+- Both compilers know a binding by a pragma named exactly `cfunction:`;
+  one spelled `<cfunction: 'f' length: ...>` is silently an ordinary
+  empty method (D2). The VM asks for exactly two arguments of
+  `cfunction:types:` (D5).
+- `free` can land between an access's check and its C call, and a derived
+  address outlives the free (F5, F6). A third slot in `ExternalAddress`
+  passes every check of the VM (F7).
+- `ensure:` marks itself complete before its block runs, so a termination
+  that lands at a poll inside the block skips the rest of it (G1, G2).
+  `Mutex>>critical:`, `Semaphore>>critical:`, `Monitor>>critical:` and all
+  that use them can so leave a lock taken for good (G4).
+- `KajoCompilerTests` can join a binding, the engine and the relocation's
+  steps (H4); the tests' holding C function takes no buffer (H5).
+
+## Starting positions (say where one was wrong)
+
+1. **An exit block that has begun is finished.** One fix in the unwinding,
+   not one in each class: a termination that finds a frame of `ensure:` or
+   `ifCurtailed:` whose block has begun and not ended lets the block run to
+   its end (within the unwind budget that exists) and then goes on
+   unwinding. `ensure:`'s block still runs once. If the kernel's walk
+   cannot do it without a cost on every `ensure:`, the exits that release
+   a lock are made safe one by one, as `Monitor>>wait` was (decision 50),
+   and the doc says why. What an error or a non-local return inside such
+   a block does is not changed, and the doc says what it does.
+2. **What is passed where it lies**: a byte object that is a run
+   (`Header.isLarge`) and is not read-only, for `ByteArray` and
+   `InOutBytes` both. A read-only one is copied, because C could write it.
+   No size limit on this path but C's own.
+3. **What keeps a direct buffer right**: the object is held for the whole
+   call by something a root of every stop (the sender's stack for 173; a
+   pending root for 176, whose Array another Process may write), it never
+   moves, its run is freed only in a stop, and a stop waits. The doc has
+   this as a table: each mechanism that moves, frees, exchanges or reads a
+   body, and why it cannot meet the call. What another Process that writes
+   the same ByteArray during the call gets is said: mixed bytes, as in C.
+4. **The small copy** goes once, heap to C memory, by words, into memory
+   that needs no malloc when it is small (a bound on the stack the agent
+   measures), and back by words under a hazard slot held for the copy loop
+   only. No Swift Array.
+5. **The length.** A second pragma, `<length: #n of: #buf>`, one for each
+   buffer that has one, the names those of the pattern. Both compilers
+   check it in the same words: both names are arguments, `buf` is a
+   `ByteArray`, an `InOutBytes` or an `ExternalAddress`, `n` is an integer type,
+   or an `InOutBytes` that holds the length as C's own integer (zlib's
+   `compress` and `uncompress` take it so; 4 or 8 bytes by its size). The
+   compiled method carries the pairs by index. The primitive checks before
+   the call that 0 <= n <= the buffer's bytes; for an address made from an
+   `ExternalBytes`, the bytes left in it; for another address nothing is
+   known and nothing is checked. A length that counts something wider than
+   a byte is not in this part.
+6. **A pragma that begins with `cfunction:` and is not `cfunction:` is
+   refused** by both compilers, and so is `length:of:` outside a binding.
+7. **`--foreign check`** (`kajo run`, `kajo test`, a serving `kajo`): calls
+   are allowed as with `on`, every byte argument is copied whatever its
+   size, with a guard of known bytes before and after it, and a
+   `ByteArray` argument's copy is compared after the call with what went
+   in. A finding after a call cannot fail the primitive, because the
+   function has run: the answer is given, one line names the function, the
+   argument and what was written where, and the run line counts it. The
+   kernel's tests run under it clean.
+8. **An address knows its memory.** `ExternalAddress` gains a third slot,
+   the `ExternalBytes` it was made from, or nil for one C gave. `+` and
+   `asExternalAddress` keep it, `+` refuses to leave it, and the VM refuses
+   an address whose memory was freed. A derived address keeps the
+   `ExternalBytes` alive, so the finalizer never runs under one.
+9. **A free waits for the uses.** The VM counts the calls in progress on
+   an `ExternalBytes`' memory, under the lock that takes its stamp. `free`
+   takes the stamp first (no new use begins), then waits until no call
+   uses the memory, then frees. A termination still leaks rather than
+   frees twice.
+10. **The price of a call.** Found once a method and kept beside the
+    worker (its last field, never `VMConfig` or `VMState`'s hot part):
+    what the table answers, with a word that says when it is stale. The
+    blocking region's own two locks are not changed here: that is a
+    protocol with a model. They are priced and named.
+
+## Parts, in order
+
+**0. Two steps that are not buffers, each its own commit.**
+a. The exits (position 1), with its test first.
+b. The state that needs the copy (the test switch `heapPointerPassed`):
+   an old small ByteArray held by a call that waits in C while the
+   relocation's steps move it, and a young one collected meanwhile. The
+   product passes; the broken variant loses C's writes.
+
+**1. Measured**: the call's parts priced (the table, each lock, the
+checks, the temporaries, libffi), the copies by size from 1 byte to 1
+MiB. What follows may change its order by it; nothing is dropped by it.
+
+**2. The small copy** (position 4).
+
+**3. The direct buffer** (positions 2 and 3; the table before the code).
+
+**4. The length** (positions 5 and 6), the corpus first; the kernel's own
+bindings (`LibC`) and the tests' (`LibZ`) declare theirs.
+
+**5. The checking mode** (position 7).
+
+**6. `ExternalBytes`** (positions 8 and 9).
+
+**7. The price** (position 10), then part 1's table measured again.
+
+## Tests (before the code where possible)
+
+- **The exits.** For `Mutex>>critical:`, `Semaphore>>critical:`,
+  `Monitor>>critical:`, `Smalltalk registry:`, a bare `ensure:` and
+  `ifCurtailed:`: a Process terminated at each poll in turn, from before
+  the block to after the exit; the lock is free after, the exit block ran
+  once, whole, and the termination ended within its budget. An exit block
+  that never ends is still cut off by the budget. They fail on the
+  starting commit.
+- **The copy is needed**: part 0 b's two, with the broken variant in the
+  suite if it can damage nothing, by hand if it can.
+- **The copies**: every size from 0 to 130 and around each threshold
+  (the stack's bound, 8 KiB, 32 760, 32 761, one chunk), in and back,
+  every byte compared; under `scavenge`, relocation at every cycle and
+  eight workers.
+- **The direct buffer**: C writes into it during a call held while a
+  young collection, a marking cycle and a relocation run beside it; the
+  bytes are there after. A stop asked for meanwhile waits. Held with no
+  other reference than the call's, through 173 and through 176 with the
+  Array's slot overwritten during the call. A read-only large object is
+  copied and unchanged. An object past 16 MiB. Counted: direct passes and
+  copies on the run line.
+- **The length**: one past, equal, zero, negative, a LargeInteger; the
+  cell of 4 and of 8 bytes; `InOutBytes`; an address inside an
+  `ExternalBytes`; two buffers with two lengths; through super and 176;
+  the example at the top of this file. The function is not called when it
+  is refused (counted in C).
+- **Both compilers** agree on each new refusal and on the form; the fuzz
+  seed has the pragma; the type checker reads such a binding as before.
+- **The checking mode**: a C function that writes one byte past, one
+  before, and one that writes into a `ByteArray` argument: each found,
+  named and counted, called once; a clean program finds nothing.
+- **`ExternalBytes`**: `free` while another Process's call is held in C
+  waits for it, and the memory is whole until then (counted in C); a use
+  after the free began is refused; `+` past either end; a derived address
+  after the free; the finalizer while only a derived address is left;
+  `free` terminated at each of its polls.
+- **The cached entry**: a binding compiled again, removed, forwarded, and
+  resolved by another worker while one holds it cached: the old function
+  is never called. A broken variant with no staleness word.
+- New primitives take every integer of `ExtremeIntegerTests`, and the VM's
+  own objects (a Process, a Semaphore, a class, a method, a Context): a
+  list in one test that every later primitive that writes joins.
+- Each broken variant is named with the check it fails. A test built
+  narrower than its line here is said as narrower.
+
+## The bar
+
+- `crc32` of 1 MiB from Kajo within 10 percent of zlib's own time from
+  Swift in the same run; of 1 KiB and a call of `labs` faster than part
+  1's, the numbers said.
+- `interpret` and every checked function of the hot path the same, or each
+  difference named with its reason; `kajo aot`'s objects the start's.
+- The A/B beside its control.
+- Both kernel test runs at `--verify-level all` right, interpreted and
+  under `--jit all`, and one under `--foreign check`.
+- The page for the binding's author (`docs/modules/ffi-call.md`'s last
+  section) says lengths, what is copied, what is not, and the checking
+  mode, and is tried on a function no test uses.
+- The core tier `failed=0` on the final code commit.
+
+## Rules of the house that bind here
+
+`docs/PROCESS.md`'s constraints. And from part 1: the first use of a
+binding is a path of its own, so each shape is tested on its first call
+and its second; a primitive that writes a slot refuses what
+`instVarAt:put:` refuses; a thing is marked before it is released; nothing
+after a call can fail the primitive.
+
+## Not in this module
+
+errno, calls on another thread or on the main thread, structures,
+callbacks, variadic functions, apps and the iPhone, the blocking region's
+protocol, a faster `ExternalBytes>>at:`, lengths in wider units, a view
+of a part of a buffer.
+
+The view comes later (the owner, 2026-12-16: "What about C# style Spans,
+would they help in any way, or would they need structs?"): an ordinary
+object that names a ByteArray or an `ExternalBytes`, a start and a length,
+accepted where a buffer is, its address computed at the call. This module
+leaves room for it: what checks, copies or passes a buffer works on an
+object, an offset and a count, not on a whole object.
+
+## Deliverables
+
+The code and its tests, "As built" at this file's end, the author's page
+brought up to date, ADR 0017's "Built" note, the files under
+`~/kajo-scratch/ffi/buffers/`, the hand-back's map.
+
+## Open questions (build the recommended option)
+
+1. Does a termination wait for an exit block that has begun? Recommended:
+   yes, within the budget that exists.
+2. Does a large read-only buffer go to C directly when the binding says
+   `ByteArray`? Recommended: no, it is copied; past the copy's limit it is
+   refused with a line that says so.
+3. Is a buffer with no declared length worth a warning from the compiler?
+   Recommended: no; the author's page says to declare it.
+4. Does the checking mode stop the program at a finding? Recommended: no,
+   a line and a count; a program that wants to fail reads the count.
