@@ -285,7 +285,10 @@ under `~/kajo-scratch/ffi/call/`, the hand-back's map.
 ## As built
 
 Built by a build agent from 843ea98 (2026-12-16). The final code commit
-is 2889c59.
+was 2889c59; after the main session found four faults that no gate met,
+the follow-up (below, "The follow-up") fixed them, and its final code
+commit is 26d55d9 (a comment and two `unsafe` markers after
+67fab27). What follows says the state after the follow-up.
 
 ### What is not met, said first
 
@@ -296,6 +299,12 @@ is 2889c59.
   448 µs where zlib takes 33 to 45 µs from Swift. Reported, refusing
   nothing (the brief's part 7); the copy and the table's lock are the
   first levers.
+- **Four faults no gate met, found by the main session after the
+  hand-back** and fixed in the follow-up: a binding called through super
+  ran the override twice on its first call and answered wrong; two workers
+  resolving one binding freed a signature in use; `ExternalBytes>>free`
+  freed before it marked; `kajo run` never ended once an Ephemeron existed.
+  Each has a test that fails on 7b8c6f4 (see "The follow-up").
 - **The copies' test does not hold the state.** `theCopiesSurviveCollectionsDuringTheCall`
   calls with collections around the call (the `scavenge` flag, eight
   workers) but nothing makes a collection or a relocation move the buffer
@@ -304,23 +313,29 @@ is 2889c59.
   during the call (its own nursery is collected only by its owner or in a
   stop, and every stop waits for the call); an old one can be moved by the
   relocator, and that is what a holding test needs. Narrower than the
-  brief's line.
+  brief's line. Not built in the follow-up either (what was weighed is
+  there).
 - **The table's broken variant shows the state, not the wrong call.**
   With `keyNotRooted` the table names a freed entry after the binding is
   removed and collected; no new binding took that entry in 200 tries, so
   the old function being called through it was not seen.
-- **Not tested**: the `ExternalBytes` finalizer counted on the C side
-  (argued: the finalizer calls `LibC free:`), and the whole of
-  `ExternalBytes` under the sanitizer (only the Swift-level suites ran
-  there); the image saved with addresses in it is by hand, not a test.
+- **Tested since the follow-up**: the `ExternalBytes` finalizer counted on
+  the C side, the saved image's finalizer freeing nothing, both under the
+  sanitizer beside twelve loops with the new suites.
 - **The `every` stress flag is left out of the exactly-once test**: a
   collection at every allocation made the expression's own compile outlast
   the drive's bound. The allocation that fails is held by the switch
   `answerFails` instead.
 - **`stopWorld` differs** in the disassembly diff (an inlining of
   `parkLocked` that moved with 40f5729), named but its cause not read.
-- **A `kajo run` of a program that makes an `ExternalBytes` does not end**:
-  an existing fault of any Ephemeron under `kajo run`, found here.
+- **A `kajo run` of a program that made an Ephemeron** ended only since the
+  follow-up; the fault was older than the module.
+- **A termination inside `Mutex>>critical:`'s exit can lose the lock**
+  (found in the follow-up, not this module's, not fixed): `ensure:` sets
+  its complete flag before it runs its block, so a termination at the poll
+  of `semaphore signal` in that block leaves the Mutex taken for good.
+  `ExternalBytes>>free` first used `Smalltalk registry:` and the
+  every-poll test hung on it; it takes the stamp with a primitive instead.
 - **The core tier ran three times.** The first (`check/`, a3c044a) was
   stopped after `swift-test-load` failed four tests of the module's own; the
   second (`check-2/`, 41d79f8) read `failed=2`: the stop test timed its
@@ -335,6 +350,114 @@ is 2889c59.
   spread, cause not established.
 - The part 3 code was written before the two tables, which were committed
   before it.
+
+### The follow-up: four faults the main session found
+
+The main session read the hand-back on 7b8c6f4 and found four faults
+that every gate had passed. Each fix has its test first, run on 7b8c6f4's
+code (`~/kajo-scratch/ffi/call/followup/before-7b8c6f4.txt`, eight tests
+failing), then the fix (tests 5ff5c61, fixes 0924e8d and 67fab27).
+
+1. **A binding called through super ran the override twice.** The body
+   (`Foreign class>>call:receiver:arguments:`) made the call again with
+   `perform: aMethod selector`, which found the receiver's own method: an
+   override that calls super ran twice on the first call (`FTSub
+   u64echo: 9` answered 11 with the override counted twice, where 10 and
+   once are right; the main session's `ceil: 2.5` 13.0 for 8.0). Now the
+   body calls the method itself: primitive 176, `Foreign primCall:
+   aMethod arguments: anArray`, the same checks, copies and call as 173
+   (one function, `foreignCallMade`, with two ways of reading the
+   arguments). Each slot of the Array is read once before any check; an
+   `InOutBytes` value is held by a pending root (a root of every stop,
+   rewritten by a forward) for the call and its bytes copied back into
+   the object that root names. Exactly once on this path: 176 fails only
+   before the call (and its body then asks why and raises a ForeignError,
+   never calling); after the call only an answer the heap cannot hold
+   fails, and that ends the Process. `ForeignRetry` has no use and is
+   gone. Tests: `ForeignSuperTests` (the override, first and second call,
+   value and count; an override that calls another unresolved binding
+   first; `perform:` of a binding; a binding removed while its body runs,
+   at each poll of three bindings' first calls: the call is made once with
+   the method it was, and a later send finds no method). A removal cannot
+   land while C runs: it is a stop, and every stop waits for a call.
+2. **Two workers resolving one binding freed a signature in use.**
+   `foreignResolve` looked, resolved, then inserted, and `insert` let go of
+   the entry it replaced and freed its signature, with which the first
+   worker could be calling (the main session's test, through the engine's
+   own closures: `releasedInCall=1`). Now an entry whose root still names
+   its method is never replaced: the loser gives back its own root and
+   signature, which nobody else has read. An entry whose method was
+   forwarded is retired: its root given back, its signature kept until the
+   VM's end. That is a second net: a forward is a stop, a stop waits for a
+   worker inside a primitive to leave it, and a worker reads its entry and
+   calls inside one primitive, so no call can still be using an entry
+   whose method a forward has moved; keeping the signature costs a few
+   hundred bytes a redefined binding. Where a signature is freed, then: the
+   loser's own (never published), and `ForeignState.deinit` at the VM's
+   end (no worker runs). Test: `ForeignResolveRaceTests`.
+3. **`ExternalBytes>>free` freed before it marked.** C's free ran, then the
+   stamps were set to 0: a termination between the two, or two senders at
+   once, or a sender and the finalizer, freed twice. Now the cell's stamp
+   is taken first by primitive 177 (`Foreign primTake:`: the stamp set to
+   0 and its old value answered, under the state's lock that every taker
+   takes, with no poll inside), and only the taker with a stamp frees; a
+   termination after the take leaks, the safe side. The finalizer
+   (`ExternalBytes class>>release:`) takes the same way. Tests
+   (`ExternalBytesFreeTests`, with a counting C library handed as `''`
+   through `ForeignConfig.libraries`): `free` terminated at each of its
+   polls and then sent again (each address freed at most once, none twice
+   after the finalizer ran for all); two senders at once, the second
+   started 0 to 59 polls after the first (one frees, one is told); the
+   finalizer counted in C (once); a saved image (each use and `free` a
+   ForeignError, the finalizer frees nothing, counted).
+4. **`kajo run` never ended once an Ephemeron existed.** The finalization
+   Process waits on its Semaphore for ever, and the run waited for every
+   Process. Now `kajo run` (and its setup step) waits with
+   `VM.waitUntilOnlyFinalizationWaits`: no Process alive, or the one alive
+   waits on the finalization Semaphore (primitive 36's, read in a stop).
+   No timed wait: the done condition is also broadcast when a Process ends
+   with one left and when the one left starts to wait, with a generation
+   word so the host looks once per change. A resumed image's run already
+   ended at quiescence (the finalization Process waiting is quiescent).
+   Tests: `RunWithAnEphemeronTests` (interpreted and under the hot JIT,
+   bounded; a program whose forked Process still works runs its 400 ms).
+5. **Two smaller things.** A library is opened inside a blocking region
+   (`NativeLoading.librarySymbol` between `blockingBegin` and `blockingEnd`;
+   the names are Swift strings by then). `heapPointerPassed` is still not
+   held: a holding test needs an old ByteArray moved by the relocator while
+   a call is held in C, and the relocation steps (`stepBegin`, `stepCopy`,
+   `stepSwitch`) are VM test seams in `KajoVMTests`, which has no compiler
+   for a binding; joining them (a kasm binding with primitive 173 and its
+   pragma, or the steps reached from the compiler's tests) was weighed and
+   not built in this follow-up.
+
+Also changed: the stop test's expression goes on after its call (with
+primitive 176 the Process ended right after the call, its worker went
+idle, and the stop's record named no last parker); 176 and 177 are in
+`ExtremeIntegerTests`.
+
+The follow-up's checks by hand (`~/kajo-scratch/ffi/call/followup/gates/`,
+`byhand.log` with each step's time and commit):
+
+- The main session's own programs on the fixed code: `page/` answers 8.0
+  for `MyMathSub ceil: 2.5` and runs `floor:`'s override once a call
+  (`followup/page-after.txt`); `part4/hang/` ends (`hang-after.txt`);
+  `fin/` ends with the freed addresses taken again (`fin-after.txt`).
+- `just ios-check` and `just apps`, 0 warnings, on 26d55d9 (their first
+  run on 67fab27 found two `unsafe` markers Xcode's compiler asks for,
+  added in 26d55d9); `just new-check` ok on 26d55d9.
+- The new suites with the foreign ones under ThreadSanitizer beside
+  twelve loops (30 tests, 0 reports, 12 of 12 loops alive; the margin
+  `foreign.runEnds` 7.6 to 8.8 s of 600) and in a release build.
+- The kernel's tests at `--verify-level all`, interpreted and under
+  `--jit all`: 279 of 279 each, 2158 verifier runs.
+- The disassembly diff of 843ea98 against 26d55d9
+  (`followup/disasm/final.txt`): 432 compared, 401 the same, the same 31
+  differing as at 8158828 (`primitive` and `stopWorld`'s 30), `interpret`
+  and `primitiveSend` the same.
+- The Linux pieces on 26d55d9 (`followup/gates/linux.txt`): build,
+  kernel-test (279 of 279, `verify=all`), vm-tests and vm-tests-load (780
+  tests, 0 failed, 12 of 12 loops alive).
 
 ### The C types: each check, its place in the argument buffer, its way back
 
@@ -493,8 +616,8 @@ The two tables above. `Sources/KajoVM/Foreign/ForeignCall.swift`:
   An answer the heap cannot hold records out of memory, which ends the
   Process (a VM error terminates it; nothing resumes the send). The body
   of a binding runs only when the primitive failed before a call, and
-  `Foreign class>>call:receiver:arguments:` refuses to send a second time
-  for the same send (`ForeignRetry`), a second net. Held by
+  calls the method itself through primitive 176 (the follow-up), which
+  fails only before its call. Held by
   `eachSendCallsOnce` (2000 sends, 2000 calls, under no flag, `stop`,
   `preempt` and `scavenge`) and `anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall`
   (the switch `answerFails` holds the state; its broken variant
@@ -507,8 +630,10 @@ The two tables above. `Sources/KajoVM/Foreign/ForeignCall.swift`:
   (`registerPending`) that keeps the method alive while the entry holds it
   and that a forwarding stop rewrites; a lookup checks that the root still
   names the key, so a forwarded method misses and is resolved again, and an
-  entry a forward left behind is let go at the next insert. Signatures are
-  freed with the table. The stamp is the host's or 61 random bits drawn at
+  entry a forward left behind is retired at the next insert (its root given
+  back, its signature kept until the VM's end); of two resolutions of one
+  method the first to insert wins and the loser frees its own signature
+  (the follow-up). The stamp is the host's or 61 random bits drawn at
   the VM's start, never 0.
 - Primitives 173 (the call), 174 (`Foreign primResolve:library:addressClass:`)
   and 175 (`Foreign primWhy:arguments:`), all in `ExtremeIntegerTests`.
@@ -524,7 +649,7 @@ The two tables above. `Sources/KajoVM/Foreign/ForeignCall.swift`:
 (each with a class-side `foreignTakes` and `foreignGives`; `ByteArray` and
 `ExternalAddress` have them too); `Foreign` (`isAvailable`, `whyNot`,
 `call:receiver:arguments:`, `libraryOf:`, the two primitives);
-`ForeignError` (with `function`); `ForeignRetry`; `ExternalAddress`
+`ForeignError` (with `function`); `ExternalAddress`
 (`address`, `stamp`, `+`); `ExternalBytes` (`new:`, `at:`, `at:put:`,
 `copyFrom:to:`, `replaceFrom:to:with:startingAt:`, `free`, `isFreed`; a
 finalizer through an Ephemeron whose value is a cell the instance shares);
@@ -691,6 +816,8 @@ Nothing else: no C, no Swift.
   image; a serving `kajo` only when started with `--foreign on`; nothing
   calls C in an app or a release image yet. `Foreign isAvailable` and
   `Foreign whyNot` say whether and why not.
+- **Overriding.** A binding may be overridden in a subclass and called
+  through super; the call is the method's own, made once.
 - **What no check catches.** A wrong declaration (a type that is not the
   C function's) corrupts memory or ends the process. A binding is as
   powerful as C.
