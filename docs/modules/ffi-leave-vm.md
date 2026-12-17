@@ -277,3 +277,104 @@ where the model says the brief's picture was wrong:
   `theAwayCallsReturnNeedsTheZero`). The code keeps the 0.
 - the token is not modelled apart: it is bumped by the same `noteEpoch`
   as the flush, and its broken variant is the code's (`goOnIgnoresStops`).
+
+### Part 2: the table (written before part 3's code)
+
+Read at 33beb05 (the code is 091593e's). "Away" is the state of a worker in
+a C call after this part: not counted in `active`, marked blocking for the
+young rounds, `inside` still set, its epoch word quiescent, its Process
+still its own (`runningOn`, `current`), its registers flushed by
+`primitiveSend`'s `save` before the primitive. While away, its thread
+touches nothing of the VM: only its own C stack (the arena, the argument
+array, Swift locals: the `ForeignEntry`, the closures), the C memory of the
+copies, and the bodies of the direct buffers. It comes back through the
+door (part 3) before it reads anything else.
+
+**Stops.**
+
+| mechanism | what it reads or writes of an away worker or its call | why it is right while away |
+|---|---|---|
+| `stopWorld`'s count (`parked + 1 < active`) | `active` | not counted: the stop does not wait. `awayBegin` broadcasts the safepoint condition, so a stopper already waiting sees it go. |
+| `gatherRoots` | the Process's stack through `runningOn` and the worker's flushed `sp`, `receiver`, `method`; `regs.result`; `primitiveMethod` | flushed before the primitive and not written while away; the door orders the thread's later writes after the stop (the mutex). The stack holds the arguments of 173 and the binding's sender. |
+| `forwardPendingRoots` (every forwarding stop) | writes `primitiveMethod`; rewrites 176's pending roots and the binding's entry root; bumps `ForeignState.generation` | the thread reads `primitiveMethod` back only after the door (`primitiveSend`); the copy back reads its object through the pending root after the door; the entry in use is a Swift reference the table's retired list keeps to the VM's end, and the line is stale from then on (looked up again next call). |
+| `becomeForward` (redefine's methods, the host seam) | rewrites slots, registry, class table, the stop's root copies; frees the sources' entries | stack words are not rewritten (copies), as for a parked Process; a forwarded method a frame runs is refused (the running-frame rule reads the away Process's stack through its flushed registers). New: a source or target that is a body C holds directly is refused (position 5, below). |
+| `becomeExchange` (`become:`) | swaps two entries | new: refused when either is a body C holds directly. A copied argument's object read again after the call (173's stack, 176's root) names whatever the exchange made it, as for a parked Process; the copy back re-checks bytes, read-only and long bytes. |
+| a reshape (`commitReshape`) | instances in place, replaced methods forwarded | new: refused when a body C holds is an instance of a class it reshapes (no direct buffer is a user class's instance, so this is a second net); the binding's method forwarded while its call is out follows into `primitiveMethod`. |
+| full collection, mark-sweep, the apply's frees | frees unreachable bodies and runs | the call's objects are held by roots: 173's by the sender's stack, 176's by pending roots (now every argument that is an object, an address among them, position 4), the method by `primitiveMethod` and the entry's pending root. |
+| compaction | moves bodies | pins every live run (a direct buffer is a run); copies are in C memory. |
+| promote-all, the stop-the-world scavenge | copies young bodies of every nursery, the away worker's too; resets its `NurseryAlloc` | the parallel phase's tasks are shared (an away worker does not join, as one outside does not); its stack is a root; the thread reads its allocation words only after the door, as a parker does. |
+| the relocation selection stop (`pinFrames`) | frame-pins the words of every running frame, the away worker's current frame too | flushed registers; the pins end with the cycle. |
+| the marker's initial and final marks | each worker's SATB buffer; roots | the buffer was last written before `awayBegin` (the mutex orders); roots as above. |
+| the install and remove primitives (97, 98) | method dictionaries; the stop's roots | a binding replaced while its call is out keeps its method through `primitiveMethod` and its entry through the table; a new method is another oop and is resolved again. |
+| redefine and remove (146, 147): the running-frame rule | the away Process's stack through its flushed registers | as for a parked Process: refused while a frame runs a method of the class. |
+| the save | waits until no other running worker is `inside`; refuses a running record in its stop | `inside` stays set while away: a save waits for the call (position 6; the save-hold model). |
+| host inspection (`inspect`, `withWorldStopped`, the tools' stops) | the heap | returns at once; the away Process reads as running (no frames reply: it is not stopped). |
+| the stop verifiers | `verifySchedule` (current and record), parkers' wake-ups, the barrier word, `verifyNativeAtStop` (markers, units) | `current` and the record name each other while away; a door is not a park, so no wake-up is counted during the work; a native marker on the away Process's stack names a live unit (the code epoch, below). |
+| the heap verifier | headers and pointer slots | a byte body's bytes are not read; C's writes into a direct buffer meet nothing. |
+| a stop's parallel scavenge phase | parked workers join | an away worker does not: fewer helpers, the same work. |
+
+**Young collection without stopping the world.**
+
+| mechanism | what | why |
+|---|---|---|
+| `runRound` | proxies a worker outside or blocking | away is marked blocking: acknowledged by proxy with `scanOwnStack` over its flushed stack, `current`, `receiver`, `method` and `youngHeld` (0 in a call). Rounds owed at `awayBegin` are serviced first. A round opened while away is acknowledged by proxy, so the door owes none (as `blockingEnd`). |
+| `claimAndScanParked` | skips records with `runningOn >= 0` | the proxy's scan stores the record's scan word. |
+| `waitEpoch` (eden reuse) | every epoch word | quiescent while away: no wait for the call (the brief's "a young collection waits for the calling worker's epoch word" is gone; the model's `awayIsQuiescent`). |
+| the main worker's flips | only the main worker flips its nursery | a main worker in C flips nothing; a collection already queued runs with main by proxy. |
+| an owner's own collection | only its owner | an away background worker collects nothing; it allocated nothing during the call. |
+
+**Epochs, hazards and native code.**
+
+| mechanism | what | why |
+|---|---|---|
+| the relocator's epoch frees (`tryFreePending`) | every epoch word | quiescent while away; the door stores 0 (seq_cst), loads E (seq_cst), stores E (release) before any heap read (the relocation model's finding 1; part 1). |
+| the relocator's hazard scan, hazard spins | hazard slots | none held across a call (`foreignCopyBack` takes slot 0 after the door). |
+| a call's arguments | copies in C memory; direct buffers | a copy is not the heap; a direct buffer is a run, never relocated, young or evacuated. Nothing protected by the epoch is held across: why quiescence is sound (part 2's S3). |
+| the native code epoch | a call made from compiled code keeps its word non-quiescent (native frames are on the thread's C stack) | correct and kept: a retired range is not reused under the call. Its cost: a reuse waits for the call, and the compile thread waits timed (100 µs) while `codeEpochWanted` is set (the facts' J1); said in "Not met" if a test shows it. |
+| the go-on token (`goOn.stops`) | native code goes on inline after a VT_PRIM call while no stop came | the door runs `noteEpoch`, which bumps it when a stop ran meanwhile. |
+| the lookup caches | oops | the door runs `noteEpoch`, which flushes them when a stop ran meanwhile (the model's `awayFlushesCaches`). |
+| `primitiveMethod` read back | after the primitive | after the door. |
+
+**The scheduler.**
+
+| mechanism | what | why |
+|---|---|---|
+| ready queues | global | the away Process is not in them: it stays its worker's (`runningOn`). |
+| terminate, interrupt (the attention word) | set on the worker | honoured at its first budget check after the door. `terminate` (kernel) waits its bound and then, for a Process in C, answers false naming the function instead of cutting it off (position 10). |
+| suspend (the debugger) | the attention word | the same: at the first poll after the door. |
+| allocation stalls | per worker | an away worker is not stalled. |
+| external signals, Delays | drained at any budget check | by the other workers. |
+| the main worker | its turn | a C call on it holds its turn (position 9); main-affine Processes wait. |
+| run slots, spare workers, the watcher | part 4 | below in part 4. |
+
+**What the call holds across C (position 4), and who keeps each right.**
+
+| held | kept by |
+|---|---|
+| 173's arguments | the sender's stack, a root of every stop; read again after the door for the copies back |
+| 176's arguments | a pending root for every argument that is an object (part 2 rooted only buffers; an address too now, so that an `ExternalAddress` and the `ExternalBytes` its slot 2 names stay alive); read through the roots after the door |
+| the binding's method | `primitiveMethod`, a root of every stop, rewritten by a forward |
+| the entry (`ForeignEntry`) and its signature | a Swift reference; the table and its retired list keep every entry and signature to the VM's end |
+| the uses counted on an `ExternalBytes` | `ForeignState`'s use table under its lock, keyed by the cell's oop: new: the cell's object is held by the argument's root and a `become:` of a held body is refused; a `become:` of the cell itself (not a byte body) would leave the key naming the other cell, so the key is taken from the root again at `endUses` |
+| the C memory of the copies | the call's own stack arena and malloc'd blocks, freed after the door |
+| the bodies of direct buffers | the object's root; refused to `become:`, forward and reshape (a counted list per worker, `ForeignState.held`, written before `awayBegin` and cleared after the door, read in a stop) |
+
+Everything else the primitive used before the call is read again after the
+door.
+
+**The other blocking regions** (position 1) keep today's region and its
+reasons, and a stop still waits for each: a library's opening during
+resolution (it holds `method` across, and a stop that waits keeps it the
+same method), the save's host write (no heap, after the hold), the shell
+call and the view call (primitives 29 and 150, the main worker only: the
+user interface's own calls, short by design), the client transport
+(primitive 164), the test primitive `slowPeek` (it holds a body pointer:
+the model's `blockingLoad`). Making any of them away is a later part.
+
+**Part 2's table of the direct buffer** (`docs/modules/ffi-buffers.md`)
+rested its rows for full collections, compaction, `become:`, reshape,
+forward, the save, the stop verifiers and the VM's end on "a stop, and every
+stop waits for a call". The rows above replace those reasons: a root keeps
+the object; compaction pins runs; `become:`, forward and reshape refuse a
+held body; the save waits for calls; verifiers read no byte body; the VM's
+end gives up and leaves the VM alive (part 5).

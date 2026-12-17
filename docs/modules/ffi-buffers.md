@@ -579,6 +579,13 @@ code read at a6c44ab; facts A4 to A12 of `~/kajo-scratch/ffi/buffers/facts.md`):
 | another Process that reads or writes the same object during the call (`at:`, `at:put:`, primitive 38, the long byte primitives) | relaxed atomic byte loads and seq_cst byte stores on the body | not a mechanism of the VM: it races with C as two threads of a C program would, and gets mixed bytes; the doc for the binding's author says so |
 | `beReadOnly` from another Process during the call | sets the read-only bit | C's writes into a direct `InOutBytes` still land (C does not ask); a copied one is not written back (part 1's rule, unchanged) |
 
+Since calling C, part 3 (`docs/modules/ffi-leave-vm.md`, "Part 2: the
+table") no stop waits for a call: the rows above whose reason is "a stop"
+(the scavenge, a full collection, compaction, `become:`, reshape, forward,
+the save, the verifiers, the VM's end) have their new reasons there (a root,
+the pins of runs, a refusal of a held body, the save's wait for calls, the
+close that gives up).
+
 So the address C holds stays the object's body for the whole call, and C's
 plain reads and writes meet no access of the VM's own. This is a new plain
 access to byte bodies, and `HeapAtomics.swift`'s rule names it in the same
