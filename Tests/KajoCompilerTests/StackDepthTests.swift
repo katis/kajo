@@ -110,8 +110,10 @@ func stackPerLevelOfNesting(_ c: NestedConstruct) {
     }
     // The limit fits the smallest stack: in an optimized build with a
     // margin of four, in a debug build (frames several times larger) with
-    // a quarter of it to spare.
-    let margin = _isDebugAssertConfiguration() ? 1.25 : 4
+    // a quarter of it to spare. ThreadSanitizer's frames are larger still
+    // and nobody ships them: there the claim is that the deepest input
+    // fits, which the next test runs.
+    let margin = compilerTestsUnderThreadSanitizer ? 1 : _isDebugAssertConfiguration() ? 1.25 : 4
     #expect(Double(b) * margin <= Double(512 << 10), "\(c): \(b) bytes at depth \(hi)")
 }
 

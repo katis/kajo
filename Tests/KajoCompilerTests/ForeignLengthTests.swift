@@ -73,16 +73,19 @@ extension ForeignCSuites {
         defer { _ = vm.close() }
         kt_cell_limit(10)
         // Until both answers were seen this often, so the writers ran
-        // beside the calls however the cores are shared.
-        let each = compilerTestsUnderThreadSanitizer ? 2_000 : 20_000
-        let r = try fev(vm, """
+        // beside the calls however the cores are shared. The time is not
+        // part of it: a refusal is about 1 ms in a debug build (20 000 of
+        // them were 21 s alone and past a 30 s clock beside twelve loops),
+        // and the wait's bound is for a hang.
+        let each = 2_000
+        let r = try fevLong(vm, """
         | b c stop refused called sem calls | b := ByteArray new: 10. 1 to: 10 do: [:i | b at: i put: i]. c := ByteArray new: 4. c at: 1 put: 10.
         FT lcell32: b n: c. stop := false. refused := 0. called := 0. sem := Semaphore new. calls := 0.
         1 to: 2 do: [:k | [[stop] whileFalse: [c at: 1 put: 11. c at: 1 put: 10]. sem signal] fork].
         [(called < \(each) or: [refused < \(each)]) and: [calls < \(each * 200)]] whileTrue: [calls := calls + 1.
             [FT lcell32: b n: c. called := called + 1] on: ForeignError do: [:e | refused := refused + 1]].
         stop := true. sem wait. sem wait. called printString , ' ' , refused printString
-        """)
+        """, margin: "foreign.lengthRace")
         let past = kt_cell_past()
         print("foreign length race called-refused=\(r) past=\(past)")
         #expect(past == 0, "C was called \(past) times with a length past the buffer (\(r))")
