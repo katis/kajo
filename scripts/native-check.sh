@@ -469,9 +469,14 @@ cc)
     # the kernel gained kernel/Foreign and the compilers' binding rule
     # (Compiler>>foreignForm:) and their tests, and the module's text grew
     # to 3 591 608 and 3 591 556 bytes (2.9 percent; check-2/native-cc.txt):
-    # the ceilings are those and 2 percent.
+    # the ceilings are those and 2 percent. Calling C, part 2
+    # (docs/modules/ffi-buffers.md): the compilers' length rule, the exits'
+    # runExit: and terminateUnwinding, ExternalAddress's memory and the new
+    # tests' classes took the product module from 1241 to 1270 methods and
+    # its text to 3 684 508 and 3 684 124 bytes (2.6 percent; the tier's
+    # check/native-cc.txt): the ceilings are those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-3663440} cs=${KAJO_SIZE_CEILING_SAMPLE:-3663387}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-3758198} cs=${KAJO_SIZE_CEILING_SAMPLE:-3757806}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
