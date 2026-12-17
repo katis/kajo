@@ -489,3 +489,66 @@ start's rule is `awayStillCounted` with `awayKeepsEpoch`):
 | `RandomForeignPrograms` (every configuration, interpreted and under the hot JIT) | ten seeds each with calls that return at once, sleep, yield or fill a copied or direct buffer: every answer the model's | |
 
 Part 2's tests that worked around "a stop waits": `ForeignCallTests.aStopWaitsForACallAndNamesItsWorker` turned round (`aStopDoesNotWaitForACall`); `ForeignDirectTests.aHeldDirectBufferStaysWholeWhileCollectionsRunAndAStopReturns` takes turns while C holds and asserts the stop returns; `aBufferHeldOnlyByTheCallStaysWhole` and `ForeignMemoryTests`' free run with the concurrent marker (they ran with `gc: "stw"`), the latter with a host stop and a state read while C holds.
+
+### Part 6: the random programs, the seeded scenarios, the price
+
+**Not met: a call's price.** A call of `labs` takes 111.4 ns on the head
+against 83.8 on the start (release `kajo`, interpreted, one worker, seven
+rounds interleaved; `~/kajo-scratch/ffi/leave-vm/part6/read.txt`), where
+the bar allows 86.3; 1809 instructions a call against 1450. One KiB of
+`crc32` reads 61.3 ms against 53.7 for its 280 898 calls (the same 27 ns
+a call); one MiB is level (41.6 against 41.7 ms). A cheating build that
+leaves out `awayBegin` and `awayEnd` (the call made with neither) runs the
+same call in 76 ns: going away and coming back cost 37 ns and 517
+instructions, where the start's blocking region cost about 11 ns (part 2's
+arm B). Two cheap things were taken first (no broadcast when nobody waits,
+the call's start in `ticks()`: 116.7 to 111.4 ns). What is left is two
+safepoint mutex pairs, the seq_cst stores of the epoch word at the door,
+the round check and the call's record. A fast path that takes no mutex
+when no stop is requested and no round is owed (a Dekker pair: the away
+word stored, then the worker's attention word read, both seq_cst, with
+every stopper and round opener storing attention then reading the away
+words) is the lever; it changes how a stop counts its workers, so it is a
+protocol and needs the model first, and the brief lists "a lock-free
+region" as not in this module. Not built.
+
+**The random programs calling C** (`Tests/KajoVMTests/Workers/
+RandomForeignPrograms.swift`). An engine written in Swift stands for C
+(`rp_now` answers x + 1, `rp_sleep` sleeps, `rp_yield` yields, `rp_fill`
+fills a buffer); a foreign step (12 percent a step, a stream of its own)
+calls one of them, with a buffer of 16 bytes (copied) or 40 000 (passed
+where it lies). Every configuration, ten seeds each, interpreted and under
+the hot JIT: every answer the model's; 167 calls a configuration
+interpreted and 334 under the JIT (its warm run and the checked run), door
+waits from 0 (`plainBytecodes`, `perturbed`) to 270 (`stopEveryPoll` hot),
+a spare started in 13 configurations of 23 interpreted and 16 under the JIT (`~/kajo-scratch/ffi/leave-vm/runs/rf-3.txt`). The bindings are kasm methods
+with primitive 173 and the `cfunction:types:` pragma, whose type list is a
+literal Array the assembler now reads (`#(#UInt32,#Void)`), resolved by a
+test seam (`VM.resolveForeignForTest`). Under the sanitizer three seeds a
+configuration, one in the three slow ones.
+
+**The seeded scenarios** (`SeededVariant.awayNoDoor`, `awayNotScanned`).
+Worker 1 runs forty C calls (a sleep, then an answer) while the host stops
+three times; with `awayNoDoor` the stop verifier fails at seed 4 (13 hits
+in 40 seeds, replayed); the gate holds it at seeds 4 to 6. `awayNotScanned`
+is not found in 40 seeds and has no gate row: the young Array lies in the
+away worker's own nursery, which no other collects there;
+`ForeignAwayHoldTests.aStackHeldOnlyByAnAwayWorkerIsScannedByProxy` makes
+it another worker's and, run by hand with `KAJO_AWAY_BROKEN=notScanned`,
+traps at `KajoVM/ObjectMemory.swift:206` (an assertion of the object
+memory). The scheduler's own engine sleeps and yields through the
+platform's `Sleep`, so a C call is a point of the seeded build.
+
+**Time to safepoint with a call held.** No stop waits for it: an inspect
+stop, a full collection, a marking cycle's final mark, an install and a
+redefinition each return in 0.000 to 0.097 s while C holds a call
+(`aStopDuringAHeldCallReturnsAtOnce`; under the start's rule none returns
+within 1 s), and a stop's time to safepoint with one worker in C reads
+4.1e-05 ms (`aStopDoesNotWaitForACall`).
+
+**The stop verifier** (in every stop): "a worker came back from C while
+the stop's work ran" (`awayCount` fell between the stop's start of work
+and its release). With `awayNoDoor` and the verifier on it traps
+(`KAJO_AWAY_DOOR_VERIFY=1`: `KajoVM/Safepoint.swift:540: Fatal error: kajo
+verify: a worker came back from C while the stop's work ran`); the door
+test runs that variant with the verifiers off so that its own check fails.

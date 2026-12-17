@@ -868,11 +868,25 @@ Nothing else: no C, no Swift.
   address keeps the memory from being collected, and once `free` began any
   use of it is an error. `free` waits for the calls already using the
   memory to return.
-- **A call that waits.** While a Process stands in a C call, every stop of
-  the VM waits for it, and the other Processes stop at their next poll
-  while a stop is asked for. So a C function that waits for something
-  another Kajo Process does (a pipe it writes, a flag it sets through C)
-  can wait for ever. Calls on other threads are a later part.
+- **A call that waits** (calling C, part 3, `docs/modules/ffi-leave-vm.md`).
+  A Process in a C call holds its worker's thread and nothing else: the
+  rest of the VM goes on (collections, stops, saves, the other Processes),
+  and when every worker is in C beside work ready, a spare thread takes
+  the work (8 spares by default). So a C function may wait for something
+  another Kajo Process does: a pipe it writes, a flag it sets through C.
+  What C is given stays where it is for the call: an object passed as an
+  argument is not collected, a buffer passed where it lies does not move,
+  and `become:` of it is refused while C holds it (the refusal says so).
+  A save waits for every call to return; so does a stop that would change
+  a class or a method C's caller runs, which is a stop's ordinary wait.
+- **Ending a Process in C.** `terminate` of a Process in C does not cut it
+  off: it answers false, and `Process>>terminate` says on the Transcript
+  which C function it waits for; the Process unwinds (its `ensure:` blocks
+  run) the moment C returns. A C function that never returns keeps its
+  Process: a close of the VM (an app's, `kajo`'s end) waits a few seconds,
+  then names the function on standard error and leaves the thread and the
+  VM's memory to the process. Make long waits in C end on a signal you
+  control (a pipe, a timeout).
 - **Where it runs.** `kajo run` and `kajo test` call C on a development
   image; a serving `kajo` only when started with `--foreign on`; nothing
   calls C in an app or a release image yet. `Foreign isAvailable` and

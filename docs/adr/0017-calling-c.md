@@ -89,3 +89,17 @@ guards and reports what C wrote outside them. A worker keeps the last
 binding it called. Found there and left to the next part: while one
 Process stands in a C call a young collection waits for it before reusing
 its eden, and a stop waits for it while parking every other Process.
+
+Calling C, part 3 (`docs/modules/ffi-leave-vm.md`, "As built"; 2026-12-17
+and 18): decision 3 ("a call runs on the calling worker inside the
+blocking region") is replaced. A worker in C is away: no stop, collection,
+save hold or round waits for it but the save, which waits for every call;
+its stack is scanned by proxy, its epoch word is quiescent, and it comes
+back through a door that waits out a stop, stores 0 then E and flushes its
+caches. What C holds stays: every object argument is a root for the call,
+and a direct buffer is refused to `become:`, forward and reshape. A VM
+that may call C has spare workers and a watcher thread that starts one
+when every runner is in C beside ready work; no more than the asked number
+run Kajo code. A Process in C is not cut off by `terminate`, and a close
+with a call left in C gives up after its bound and leaves the VM to the
+process.
