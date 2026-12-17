@@ -365,40 +365,48 @@ func foreignLengths(_ m: Machine, _ lits: Oop, _ args: [ForeignType]) -> Result<
 /// call, every argument already checked: 0 <= n <= the buffer's bytes. n
 /// is the length argument's value, or the C integer of 4 or 8 bytes an
 /// `InOutBytes` cell holds (its size decides which; little-endian, as C
-/// reads it on both systems). A buffer that is an `ExternalAddress` is not
-/// checked here (part 6: one made from an `ExternalBytes`). The reason, or
-/// nil when every length fits.
-func foreignLengthRefusal(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, value: (Int) -> Oop) -> String? {
+/// reads it on both systems). What is checked is what C gets, the argument
+/// already made ready (`argument`): an integer's word, the copy of a cell
+/// and the bytes left that its address was checked with, never the heap
+/// read a second time, where another Process may have written since. (With
+/// no copy made, `foreignWhy`'s, the cell is read from `value`.) A buffer
+/// that is an `ExternalAddress` is checked when it was made from an
+/// `ExternalBytes` (part 6). The reason, or nil when every length fits.
+func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, argument: (Int) -> ForeignArgument, value: (Int) -> Oop) -> String? {
     let om = m.om
     for l in e.types.lengths {
-        let lt = e.types.arguments[l.length], lv = value(l.length), bv = value(l.buffer)
+        let la = argument(l.length), ba = argument(l.buffer)
         func no(_ why: String) -> String { "argument \(l.length + 1) of \(e.name) (the length of argument \(l.buffer + 1)): \(why)" }
-        var n: UInt64
-        if lt == .inOutBytes {
+        var n: UInt64 = 0
+        switch e.types.arguments[l.length] {
+        case .inOutBytes:
+            let lv = value(l.length)
             guard lv.isObject, om.isBytes(lv) else { return no("not a ByteArray") }
             let size = om.count(of: lv)
             guard size == 4 || size == 8 else { return no("a cell of \(size) bytes, where C's length is 4 or 8") }
-            n = 0
-            for k in 0..<Int(size) { n |= UInt64(om.loadByte(lv, k)) << (8 * UInt64(k)) }
-            if size == 4 { n &= 0xFFFF_FFFF }
-            if size == 8 && n > UInt64(Int64.max) { return no("\(n) bytes, more than any buffer holds") }
-        } else {
-            guard let (mag, neg, big) = m.foreignInteger(lv) else { return no("not an Integer") }
-            if neg && mag != 0 { return no("a negative length") }
-            if big { return no("more bytes than any buffer holds") }
-            n = mag
+            let copy = unsafe la.buffer
+            for k in 0..<Int(size) {
+                let byte = unsafe copy?.load(fromByteOffset: k, as: UInt8.self) ?? om.loadByte(lv, k)
+                n |= UInt64(byte) << (8 * UInt64(k))
+            }
+            if n > UInt64(Int64.max) { return no("\(n) bytes, more than any buffer holds") }
+        case .uint64:
+            n = la.word
+        default:
+            if Int64(bitPattern: la.word) < 0 { return no("a negative length") }
+            n = la.word
         }
         let room: UInt64
         switch e.types.arguments[l.buffer] {
         case .byteArray, .inOutBytes:
+            let bv = value(l.buffer)
             guard bv.isObject, om.isBytes(bv) else { continue }
             room = om.count(of: bv)
         default:
             // Part 6: an address made from an ExternalBytes, the bytes left
             // in it; another address, nothing known, nothing checked.
-            guard bv.isObject, !om.isBytes(bv), om.count(of: bv) >= 2, let (a, neg, big) = m.foreignInteger(om.load(bv, 0)), !neg, !big,
-                  case .success(let mem?) = foreignMemory(m, fs, e, bv, a) else { continue }
-            room = mem.left
+            guard ba.cell != nil else { continue }
+            room = ba.left
         }
         if n > room { return no("\(n) bytes where the buffer holds \(room)") }
     }
@@ -827,10 +835,14 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop
     guard args.isObject, m.classIndex(of: args) == WellKnown.array else { return "the arguments are not an Array" }
     let n = Int(m.om.count(of: args))
     guard n == e.types.arguments.count else { return "\(n) arguments where \(e.name) takes \(e.types.arguments.count)" }
+    var made: [ForeignArgument] = []
     for i in 0..<n {
-        if case .failure(let r) = foreignArgument(m, fs, e, i, m.om.load(args, i), arena: nil) { return r.reason }
+        switch foreignArgument(m, fs, e, i, m.om.load(args, i), arena: nil) {
+        case .success(let a): made.append(a)
+        case .failure(let r): return r.reason
+        }
     }
-    return foreignLengthRefusal(m, fs, e) { m.om.load(args, $0) }
+    return foreignLengthRefusal(m, e, argument: { made[$0] }, value: { m.om.load(args, $0) })
 }
 
 // MARK: - the call
@@ -914,7 +926,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 return .none
             }
         }
-        if !e.types.lengths.isEmpty, !fs.switches.lengthsNotChecked, foreignLengthRefusal(m, fs, e, value: value) != nil {
+        if !e.types.lengths.isEmpty, !fs.switches.lengthsNotChecked, foreignLengthRefusal(m, e, argument: { unsafe args[$0] }, value: value) != nil {
             unsafe vm.count(.foreignRefused)
             return .none
         }

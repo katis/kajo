@@ -62,6 +62,34 @@ extension ForeignCSuites {
         #expect(bad.isEmpty, "\(bad)")
     }
 
+    /// The length C reads is the length that was checked: a cell that other
+    /// Processes write while it is passed (10, and 11 for a buffer of 10)
+    /// reaches C with 10 or not at all. Before the main session's fix the
+    /// cell was copied for C and then read again from the heap for the
+    /// check, so C was called with 11 (the count is C's own, `kt_cell_past`,
+    /// and it reads nothing then).
+    @Test func theLengthThatIsCheckedIsTheOneCReads() throws {
+        let vm = try followupShell(workers: 4)
+        defer { _ = vm.close() }
+        kt_cell_limit(10)
+        // Until both answers were seen this often, so the writers ran
+        // beside the calls however the cores are shared.
+        let each = compilerTestsUnderThreadSanitizer ? 2_000 : 20_000
+        let r = try fev(vm, """
+        | b c stop refused called sem calls | b := ByteArray new: 10. 1 to: 10 do: [:i | b at: i put: i]. c := ByteArray new: 4. c at: 1 put: 10.
+        FT lcell32: b n: c. stop := false. refused := 0. called := 0. sem := Semaphore new. calls := 0.
+        1 to: 2 do: [:k | [[stop] whileFalse: [c at: 1 put: 11. c at: 1 put: 10]. sem signal] fork].
+        [(called < \(each) or: [refused < \(each)]) and: [calls < \(each * 200)]] whileTrue: [calls := calls + 1.
+            [FT lcell32: b n: c. called := called + 1] on: ForeignError do: [:e | refused := refused + 1]].
+        stop := true. sem wait. sem wait. called printString , ' ' , refused printString
+        """)
+        let past = kt_cell_past()
+        print("foreign length race called-refused=\(r) past=\(past)")
+        #expect(past == 0, "C was called \(past) times with a length past the buffer (\(r))")
+        let parts = r.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        #expect(parts.count == 2 && parts[0] >= each && parts[1] >= each, "the writers were not seen: \(r)")
+    }
+
     /// The broken variant `lengthsNotChecked`: a length past its buffer
     /// reaches C (counted there; the test's C function reads a copy with
     /// room past the bytes, so nothing is damaged at these sizes).

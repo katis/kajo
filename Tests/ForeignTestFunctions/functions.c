@@ -143,7 +143,16 @@ uint64_t kt_count_sum(const uint8_t *b, int64_t n) {
     for (int64_t i = 0; i < n; i++) s += b[i];
     return s;
 }
-uint64_t kt_count_cell32(const uint8_t *b, uint32_t *n) { return kt_count_sum(b, *n); }
+// What C read in a cell beyond the limit a test set (0: none set).
+static _Atomic uint32_t cell_limit;
+static _Atomic uint64_t cell_past;
+void kt_cell_limit(uint32_t n) { atomic_store(&cell_past, 0); atomic_store(&cell_limit, n); }
+uint64_t kt_cell_past(void) { atomic_store(&cell_limit, 0); return atomic_load(&cell_past); }
+uint64_t kt_count_cell32(const uint8_t *b, uint32_t *n) {
+    uint32_t limit = atomic_load(&cell_limit);
+    if (limit && *n > limit) { atomic_fetch_add(&cell_past, 1); return 0; }
+    return kt_count_sum(b, *n);
+}
 uint64_t kt_count_cell64(const uint8_t *b, uint64_t *n) { return kt_count_sum(b, (int64_t)*n); }
 uint64_t kt_count_two(const uint8_t *a, uint32_t na, const uint8_t *b, uint32_t nb) {
     atomic_fetch_sub(&counted, 1);

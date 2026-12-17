@@ -116,6 +116,10 @@ uint64_t kt_hold_fill_pointer(void);
 /// and answers the sum of the bytes it was told the buffer holds; the
 /// cells are C's own integer of 4 and 8 bytes, written back unchanged.
 uint64_t kt_count_sum(const uint8_t *b, int64_t n);
+/// A limit for what kt_count_cell32 may read in its cell, and how many
+/// calls read more since it was set (which clears it).
+void kt_cell_limit(uint32_t n);
+uint64_t kt_cell_past(void);
 uint64_t kt_count_cell32(const uint8_t *b, uint32_t *n);
 uint64_t kt_count_cell64(const uint8_t *b, uint64_t *n);
 uint64_t kt_count_two(const uint8_t *a, uint32_t na, const uint8_t *b, uint32_t nb);
