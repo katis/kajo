@@ -49,6 +49,14 @@ public struct Configuration: Sendable {
     public var broadcastOnRelease = true
     /// Dequeue refuses while the scheduler is held.
     public var dequeueRespectsHold = true
+    /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): Process 0's first
+    /// instruction is a C call that goes away. Away, its worker is not
+    /// counted by a stop and stays inside for the save's wait; it comes
+    /// back through a door that waits while a stop is requested.
+    public var call = false
+    /// The save's wait counts an away worker as inside (it waits for the
+    /// call). Off: it sees it as outside.
+    public var saveWaitsForCalls = true
 
     public init(workers: Int, processes: Int, instructions: Int) {
         self.workers = workers
@@ -58,6 +66,12 @@ public struct Configuration: Sendable {
 
     public static let standard = Configuration(workers: 2, processes: 2, instructions: 2)
     public static let three = Configuration(workers: 3, processes: 3, instructions: 1)
+    /// Calling C, part 3: the standard configuration with a call.
+    public static var withACall: Configuration {
+        var c = Configuration(workers: 2, processes: 2, instructions: 2)
+        c.call = true
+        return c
+    }
 }
 
 /// A worker's place.
@@ -70,6 +84,9 @@ enum Place: UInt8, Hashable {
     case running
     /// Inside, at a poll, parked in a stop.
     case parked
+    /// Calling C, part 3: in a C call that went away, its Process still on
+    /// it (mid-slice, registers flushed).
+    case away
 }
 
 struct Worker: Hashable {
@@ -89,6 +106,8 @@ public struct State: Hashable {
     var workers: [Worker]
     /// Instructions left per Process; -1 finished.
     var left: [Int8]
+    /// Calling C, part 3: Process 0 has made its call.
+    var called = false
     /// Process -> running on a worker.
     var running: [Bool]
     var ready: [Int8]
@@ -153,8 +172,30 @@ struct Model: ExplorableModel {
                     n.workers[i].place = (s.hold || s.ready.isEmpty) && !allDone(s) ? .asleep : .outside
                     add("W\(i) leaves", n)
                 }
+            case .away:
+                // C returns; the door waits while a stop is requested. The
+                // call counts as the Process's instruction.
+                if !s.requested {
+                    let p = Int(w.process)
+                    var n = s
+                    n.workers[i].place = .running
+                    n.left[p] -= 1
+                    if n.left[p] <= 0 {
+                        n.left[p] = -1
+                        n.running[p] = false
+                        n.workers[i].process = -1
+                        n.workers[i].place = .idle
+                    }
+                    add("W\(i) P\(p)'s call returns: at the door, counted again", n)
+                }
             case .running:
                 let p = Int(w.process)
+                if c.call && p == 0 && !s.called && !s.requested {
+                    var n = s
+                    n.called = true
+                    n.workers[i].place = .away
+                    add("W\(i) P\(p) calls C: away, not counted by a stop", n)
+                }
                 if s.requested {
                     // A poll parks (registers flushed).
                     var n = s
@@ -210,7 +251,9 @@ struct Model: ExplorableModel {
             n.saver = .waiting
             add("S sets the mirror and the flag", n)
         case .waiting:
-            let othersInside = s.workers.contains { $0.place == .idle || $0.place == .running || $0.place == .parked }
+            let othersInside = s.workers.contains {
+                $0.place == .idle || $0.place == .running || $0.place == .parked || $0.place == .away && c.saveWaitsForCalls
+            }
             if !c.waitOutside || !othersInside {
                 var n = s
                 n.saver = .waited
@@ -225,7 +268,7 @@ struct Model: ExplorableModel {
             add("S requests the stop", n)
         case .requested:
             // The stop: every worker inside parked.
-            let allParked = s.workers.allSatisfy { $0.place == .outside || $0.place == .asleep || $0.place == .parked }
+            let allParked = s.workers.allSatisfy { $0.place == .outside || $0.place == .asleep || $0.place == .parked || $0.place == .away }
             if allParked {
                 let anyRunning = s.running.contains(true)
                 if anyRunning && c.checkInStop {

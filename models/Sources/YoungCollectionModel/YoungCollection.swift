@@ -14,6 +14,8 @@ public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertibl
     case noPrematureReuse = 4
     case oneOwnerPerEntry = 5
     case noDeadlock = 8
+    /// Calling C, part 3: no worker runs while a stop runs.
+    case nothingRunsDuringAStop = 9
 
     public var description: String {
         switch self {
@@ -22,6 +24,7 @@ public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertibl
         case .noPrematureReuse: "4 no premature reuse"
         case .oneOwnerPerEntry: "5 one owner per entry"
         case .noDeadlock: "no deadlock"
+        case .nothingRunsDuringAStop: "9 nothing runs during a stop"
         }
     }
 }
@@ -146,6 +149,12 @@ struct WorkerState: Hashable {
     var inside = true
     var blocking = false
     var waiting = false
+    /// Calling C, part 3: in a C call that went away.
+    var away = false
+    /// The lookup cache line (an object, or -1) and the stop epoch it was
+    /// last flushed at (`noteEpoch`).
+    var cache = -1
+    var seenStop = 0
     var rem: [[Int]]
     var del: [[Int]]
     /// Local: the collection this worker runs inside `collect`.
@@ -167,6 +176,10 @@ public struct State: Hashable {
     var mainOpenedWhileWanted = false
     var oldSpacePc = 0
     var oldSpaceStep = 0
+    /// Calling C, part 3: a stepped stop is between its stop and its
+    /// release; the stops released so far.
+    var stopped = false
+    var stopEpoch = 0
 }
 
 // MARK: - the model
@@ -250,6 +263,14 @@ struct Model {
         case let .blockingLoad(r, f, s): return "slowPeek r\(r) := \(ref(f)).s\(s)"
         case .leave: return "leaveVM"
         case .enter: return "enterVM"
+        case let .call(r):
+            switch r {
+            case .any: return "C call"
+            case .stop: return "C call (returns after a stop)"
+            case let .collectionDone(k): return "C call (returns after nursery \(k)'s collection)"
+            }
+        case let .cacheFill(f, s): return "cache := \(ref(f)).s\(s)"
+        case .cacheUse: return "send through the cache"
         }
     }
 
@@ -381,7 +402,7 @@ struct Model {
     /// The nursery whose open round worker `w` owes, if any.
     func owedRound(_ s: State, _ w: Int) -> Int? {
         let ws = s.workers[w]
-        guard ws.inside, !ws.blocking else { return nil }
+        guard ws.inside, !ws.blocking, !ws.away else { return nil }
         for k in 0..<config.nurseries {
             let ns = s.nurseries[k]
             if ns.active && ns.need > 0 && ns.acked[w] != ns.round { return k }
@@ -504,6 +525,12 @@ struct Model {
         let who = workerName(w)
         let tag = "\(who) \(instructionName(w, instruction)):"
         var n = s
+        // Calling C, part 3: while a stepped stop runs every worker is
+        // parked, outside or away; only an away worker's return moves (and
+        // waits at the door unless that rule is off).
+        if s.stopped {
+            guard ws.away, case .call = instruction, ws.step == 1 else { return }
+        }
 
         switch instruction {
         case let .load(r, from, slot):
@@ -680,6 +707,10 @@ struct Model {
                 guard s.memory.isDrained(w) else { return }
                 n.workers[w].inside = true
                 n.workers[w].step = 1
+                if ws.seenStop != s.stopEpoch {
+                    n.workers[w].cache = -1
+                    n.workers[w].seenStop = s.stopEpoch
+                }
                 emit("\(tag) enters the VM", n, nil)
             case 1:
                 n.memory.store(w, L.epoch(w), 0, .seqCst)
@@ -691,6 +722,92 @@ struct Model {
                 complete(&n, w)
                 emit("\(tag) E (seq_cst) -> \(e), epoch[\(who)] := \(e) (release)", n, nil)
             }
+
+        case let .call(returnsAfter):
+            callSteps(s, w, returnsAfter, tag, emit)
+
+        case let .cacheFill(from, slot):
+            let o = resolve(s, w, from)
+            if o < 0 {
+                n.workers[w].cache = -1
+                complete(&n, w)
+                emit("\(tag) source is nil", n, nil)
+                return
+            }
+            let v = s.memory.load(w, L.slot(o, slot), .relaxed)!
+            n.workers[w].cache = v
+            complete(&n, w)
+            emit("\(tag) \(name(o)).s\(slot) (relaxed) -> \(name(v)) into the cache line", n, useAfterFree(s, who, o))
+
+        case .cacheUse:
+            let v = ws.cache
+            complete(&n, w)
+            if v < 0 {
+                emit("\(tag) the line is empty: a lookup", n, nil)
+            } else {
+                let violation = isFree(s, v)
+                    ? Violation(claim: .noLostObject, message: "\(who) sends through its cache line, which names \(name(v)), whose entry is free")
+                    : nil
+                emit("\(tag) the line names \(name(v))", n, violation)
+            }
+        }
+    }
+
+    /// Calling C, part 3: when C returns.
+    func callReturns(_ s: State, _ r: CallReturn) -> Bool {
+        switch r {
+        case .any: return true
+        case .stop: return s.stopped || s.stopEpoch > 0
+        case let .collectionDone(k): return s.nurseries[k].done && s.nurseries[k].round > 0
+        }
+    }
+
+    /// Calling C, part 3: a call that goes away (`awayBegin`, the door,
+    /// `epochEnter`).
+    func callSteps(_ s: State, _ w: Int, _ r: CallReturn, _ tag: String, _ emit: Emit) {
+        let ws = s.workers[w]
+        let L = layout
+        let who = workerName(w)
+        var n = s
+        switch ws.step {
+        case 0: // leaving: owed rounds first, then away (mutex)
+            if let k = owedRound(s, w) {
+                serviceRound(s, w, k, tag, emit)
+                return
+            }
+            guard s.memory.isDrained(w) else { return }
+            n.workers[w].away = true
+            n.workers[w].step = 1
+            if config.awayIsQuiescent {
+                n.memory.words[L.epoch(w)] = Layout.quiescent
+                emit("\(tag) goes away: epoch[\(who)] := quiescent, not counted by a stop, its stack kept (under the mutex)", n, nil)
+            } else {
+                emit("\(tag) goes away: epoch[\(who)] kept (no quiescence while away), not counted by a stop (under the mutex)", n, nil)
+            }
+        case 1: // C returns; the door (mutex)
+            guard callReturns(s, r), s.memory.isDrained(w) else { return }
+            if config.awayWaitsAtDoor && s.stopped { return }
+            n.workers[w].away = false
+            n.workers[w].step = config.awayZeroBeforeE ? 2 : 3
+            var did = ""
+            if ws.seenStop != s.stopEpoch && config.awayFlushesCaches {
+                n.workers[w].cache = -1
+                n.workers[w].seenStop = s.stopEpoch
+                did = "; a stop ran: its cache line is flushed"
+            }
+            let violation = s.stopped
+                ? Violation(claim: .nothingRunsDuringAStop, message: "\(who) comes back while O's stop runs and goes on")
+                : nil
+            emit("\(tag) C returns; at the door: counted again\(did) (under the mutex)", n, violation)
+        case 2:
+            n.memory.store(w, L.epoch(w), 0, .seqCst)
+            n.workers[w].step = 3
+            emit("\(tag) epoch[\(who)] := 0 (seq_cst)", n, nil)
+        default:
+            guard let e = s.memory.load(w, L.globalEpoch, .seqCst) else { return }
+            n.memory.store(w, L.epoch(w), e, .release)
+            complete(&n, w)
+            emit("\(tag) E (seq_cst) -> \(e), epoch[\(who)] := \(e) (release)", n, nil)
         }
     }
 
@@ -859,10 +976,10 @@ struct Model {
             var proxies: [String] = []
             for w in 0..<config.workers {
                 let ws = n.workers[w]
-                if ws.inside && !ws.blocking {
+                if ws.inside && !ws.blocking && !ws.away {
                     need += 1
                 } else {
-                    let did = roundWork(&n, w, k, scan: ws.blocking)
+                    let did = roundWork(&n, w, k, scan: ws.blocking || ws.away && config.awayScannedByProxy)
                     proxies.append(workerName(w) + " by proxy" + did)
                 }
             }
@@ -1284,9 +1401,56 @@ struct Model {
             let ws = s.workers[w]
             guard s.memory.isDrained(w) else { return false }
             if ws.pc == config.programs[w].count || !ws.inside || ws.waiting || ws.blocking { continue }
+            if ws.away && config.awayNotCounted { continue }
             if ws.step != 0 || ws.collection != nil { return false }
         }
         return true
+    }
+
+    /// A stop's work, world stopped: answers what it did.
+    func stopWork(_ s: State, _ n: inout State, _ step: OldSpaceStep) -> String {
+        let rule = config.deferredEntriesBelongToTheirNursery
+        func isDeferred(_ o: Int) -> Bool {
+            if case .deferred = s.objects[o].entry { return true }
+            return false
+        }
+        let reach = reachable(s)
+        for o in 0..<N where isDeferred(o) { n.objects[o].deferredAcrossPause = true }
+        switch step {
+        case .snapshot:
+            var snap: [Int] = []
+            for o in 0..<N {
+                let counts = s.objects[o].entry == .old || (!rule && isDeferred(o))
+                n.objects[o].inSnapshot = counts
+                n.objects[o].oldSpaceMarked = counts && reach[o]
+                if counts { snap.append(o) }
+            }
+            return "initial mark: snapshot \(names(snap))\(rule ? " (deferred entries excluded)" : ""), marks the reachable ones"
+        case .fullCollection:
+            var freed: [Int] = []
+            for o in 0..<N where !reach[o] && (s.objects[o].entry == .old || (!rule && isDeferred(o))) {
+                n.objects[o].entry = .free
+                freed.append(o)
+            }
+            return "full collection: frees \(names(freed))\(rule ? " (deferred entries left to their nursery)" : "")"
+        case .promoteAll:
+            var moved: [Int] = []
+            for o in 0..<N where youngIn(s, o) != nil {
+                n.objects[o].entry = .old
+                n.objects[o].inY = false
+                moved.append(o)
+            }
+            return "promote-all: \(names(moved)) old"
+        case let .forward(from, to):
+            for a in 0..<(N * layout.slots) where n.memory.words[a] == from { n.memory.words[a] = to }
+            for w in 0..<config.workers {
+                n.workers[w].regs = n.workers[w].regs.map { $0 == from ? to : $0 }
+            }
+            n.objects[from].entry = .free
+            return "forward \(name(from)) to \(name(to)): every slot and register rewritten, \(name(from)) freed"
+        case .sweep:
+            preconditionFailure("a sweep is no stop")
+        }
     }
 
     func oldSpaceSteps(_ s: State, _ emit: Emit) {
@@ -1303,35 +1467,46 @@ struct Model {
             return false
         }
         switch step {
-        case .snapshot, .fullCollection:
+        case .snapshot, .fullCollection, .promoteAll, .forward:
             if s.oldSpaceStep == 0 {
                 n.stwWanted = true
                 n.oldSpaceStep = 1
                 emit("O requests a stop (stwWanted): no collection opens", n, nil)
                 return
             }
-            guard worldCanStop(s) else { return }
-            let reach = reachable(s)
-            for o in 0..<N where isDeferred(o) { n.objects[o].deferredAcrossPause = true }
-            n.stwWanted = false
-            n.mainOpenedWhileWanted = false
-            next(&n)
-            if step == .snapshot {
-                var snap: [Int] = []
-                for o in 0..<N {
-                    let counts = s.objects[o].entry == .old || (!rule && isDeferred(o))
-                    n.objects[o].inSnapshot = counts
-                    n.objects[o].oldSpaceMarked = counts && reach[o]
-                    if counts { snap.append(o) }
+            if !config.steppedStops {
+                guard worldCanStop(s) else { return }
+                n.stwWanted = false
+                n.mainOpenedWhileWanted = false
+                next(&n)
+                let did = stopWork(s, &n, step)
+                emit("O \(did) (world stopped)", n, nil)
+                return
+            }
+            // Calling C, part 3: the stop in steps.
+            switch s.oldSpaceStep {
+            case 1:
+                guard worldCanStop(s) else { return }
+                n.stopped = true
+                n.oldSpaceStep = 2
+                emit("O stops the world", n, nil)
+            case 2:
+                n.oldSpaceStep = 3
+                let did = stopWork(s, &n, step)
+                emit("O \(did)", n, nil)
+            default:
+                n.stopped = false
+                n.stwWanted = false
+                n.mainOpenedWhileWanted = false
+                n.stopEpoch += 1
+                // The parked workers see the new stop epoch when they wake
+                // (`parkLocked`'s `noteEpoch`): their cache lines go.
+                for w in 0..<config.workers where s.workers[w].inside && !s.workers[w].away {
+                    n.workers[w].cache = -1
+                    n.workers[w].seenStop = n.stopEpoch
                 }
-                emit("O initial mark (world stopped): snapshot \(names(snap))\(rule ? " (deferred entries excluded)" : ""), marks the reachable ones", n, nil)
-            } else {
-                var freed: [Int] = []
-                for o in 0..<N where !reach[o] && (s.objects[o].entry == .old || (!rule && isDeferred(o))) {
-                    n.objects[o].entry = .free
-                    freed.append(o)
-                }
-                emit("O full collection (world stopped): frees \(names(freed))\(rule ? " (deferred entries left to their nursery)" : "")", n, nil)
+                next(&n)
+                emit("O releases the world (stop epoch \(n.stopEpoch))", n, nil)
             }
         case .sweep:
             // One step per unmarked snapshot entry.

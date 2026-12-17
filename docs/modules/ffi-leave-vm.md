@@ -244,3 +244,36 @@ hand-back's map.
    rest waits, and a counter says it happened.
 4. May a buffer C holds be exchanged with `become:`? Recommended: no, it is
    refused with its reason.
+
+## As built
+
+Built by a build agent from 2026-12-17, on 091593e. What is not met is said
+first in each part and gathered at the end ("Not met").
+
+### Part 1: the models
+
+The young-collection model has a call that goes away, stops in four steps
+(request, stop, work, release), a promote-all and a forward among a stop's
+works, a lookup cache line and a ninth claim, nothing runs during a stop
+(`docs/models/young-collection.md`, "Calling C, part 3"). The save-hold
+model has a worker away with its Process (`docs/models/save-hold.md`). The
+earlier configurations keep their state counts. `just model-check`: 110
+tests, every one passing (`~/kajo-scratch/ffi/leave-vm/part1/model-check.txt`).
+
+Each rule of position 3 switched off finds its violation, with one place
+where the model says the brief's picture was wrong:
+
+- not scanned by proxy: claim 1 (70 steps);
+- still counted as active: deadlock (the call waits for a stop);
+- no wait at the door: claim 9;
+- no flush of the cache line: claim 1;
+- the epoch word kept while away (today's region): deadlock with a
+  collection the call waits for;
+- **no 0 before E: holds in the young model.** Its rounds order a return
+  (a drain round follows the copy and counts the returned worker), so the
+  0 is the relocator's rule, not young collection's. The relocation
+  model's `enterVM` is the door's epoch steps exactly, and without the 0
+  it frees a block under the returning worker's pointer (42 steps;
+  `theAwayCallsReturnNeedsTheZero`). The code keeps the 0.
+- the token is not modelled apart: it is bumped by the same `noteEpoch`
+  as the flush, and its broken variant is the code's (`goOnIgnoresStops`).

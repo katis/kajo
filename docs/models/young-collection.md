@@ -532,3 +532,95 @@ nine of the Results table with the ownership pair's worker 0 as the main
 worker; after: the same nine with no main worker in `local`, and the two
 offloaded ones.
 
+
+## 2026-12-17: calling C, part 3: a call that goes away
+
+Calling C, part 3 (`docs/modules/ffi-leave-vm.md`) makes a worker in a C
+call count as stopped: away. The model was given the call before any code
+(`models/Tests/YoungCollectionModelTests/AwayCallTests.swift`,
+`~/kajo-scratch/ffi/leave-vm/part1/model-check.txt`).
+
+**New steps.** `call(returnsAfter:)` is three to four steps of the worker:
+
+- *goes away* (one mutex step, its buffer drained): owed rounds first, as
+  `blockingBegin`; then away. An away worker is acknowledged by proxy with
+  its stack scanned (`scan` is `blocking || away`), owes no round, is not
+  counted by a stop (`worldCanStop` skips it) and its epoch word is
+  quiescent. Its registers stay: they are its Process's stack, which the
+  proxy scans and a stop's roots read. It holds no body pointer.
+- *C returns; the door* (one mutex step): enabled when C returns
+  (`returnsAfter`: at any time, once a stop has begun, or once a nursery's
+  collection is done) and no stop runs; it is counted again and its cache
+  line is flushed when the stop epoch moved (`noteEpoch`).
+- *epoch 0 (seq_cst)*, then *E (seq_cst), epoch E (release)*: `enterVM`'s.
+
+Two instructions stand for the interpreter's lookup cache: `cacheFill`
+puts an object in the worker's line (no root: a line is an oop no stop
+scans) and `cacheUse` sends through it (claim 1 if it names a free entry).
+
+**Stops in steps.** A configuration with `steppedStops` stops the world in
+four steps (request, stop once `worldCanStop`, the work, the release) so
+that a worker can come back while a stop runs; every worker but an away
+one's return is still while it runs (they are parked, outside or away). The
+release bumps a stop epoch and flushes the parked workers' lines, as
+`parkLocked`'s `noteEpoch` does. Two stop works were added beside the
+snapshot and the full collection: a promote-all (every young entry old)
+and a one-way forward (every slot and every register naming `from` names
+`to`, `from` freed; the registers stand for what a stop owns of a worker:
+its Process's stack and its held words, `primitiveMethod` among them). The
+configurations before this part keep their one-step stops and their state
+counts (`theEarlierConfigurationsKeepTheirStateCounts`: `epochs` 9,120,
+`local` 94,718).
+
+**Claim 9, new: nothing runs during a stop.** The door step taken while a
+stop runs is the violation ("M comes back while O's stop runs and goes
+on").
+
+**Configurations.**
+
+| configuration | what | states | transitions | longest trace |
+|---|---|--:|--:|--:|
+| away | offload, body pointers: M takes Q (young, in Y) from G, cuts G so only its stack holds Q, goes to C, comes back and reads Q through a body pointer; W flips and waits | 5,887 | 16,111 | 66 |
+| away, returns after the collection | the same, C returns only once nursery 0's collection is done | 1,521 | 3,611 | 66 |
+| away across stops | M fills its line with K and cuts G (K unreachable), holds X and Z in registers, goes to C, which returns only after a stop; O promotes all, forwards X to Y, runs a full collection, each a stepped stop; M sends through its line and reads through its register | 304 | 429 | 27 |
+| away, sequentially consistent | | 1,744 | 3,799 | 60 |
+| away across stops, sequentially consistent | | 248 | 330 | 24 |
+
+Every claim holds in each, with no deadlock.
+
+**Each rule off** (the traces are in `model-check.txt`):
+
+| switch | configuration | claim broken | how |
+|---|---|---|---|
+| `awayScannedByProxy` off (acknowledged by proxy as if outside) | away | 1 | M goes away holding Q in its stack only; C opens H0, H1 and a drain round with M by proxy and no scan; nothing copies Q; C's sweep frees Q while M's register names it. 70 steps. |
+| `awayIsQuiescent` off (the word kept, as a blocking region keeps it) | away, returns after the collection | deadlock | C's epoch wait needs M's word past the collection's epoch; M, away, keeps an older one; C returns only after the collection. The present code's "a young collection waits for the calling worker's epoch word". |
+| `awayNotCounted` off (still counted as active) | away across stops | deadlock | M goes away (step 8) and no step can follow: O's stop waits for M, and C returns only after a stop. The two Processes that meet in C. |
+| `awayWaitsAtDoor` off | away across stops | 9 | O stops the world (step 9) and M comes back at once (step 10). |
+| `awayFlushesCaches` off | away across stops | 1 | M's line still names K after the full collection freed it; M sends through it. |
+| `awayZeroBeforeE` off | away | holds (probe) | see the finding below |
+
+**What the model found that the brief had not.**
+
+1. **The 0 before E is not the young protocol's rule; it is the
+   relocator's.** With `awayZeroBeforeE` off the `away` configuration
+   holds (5,289 states), with store buffers and without. M can take a
+   pointer into Q's old body only before C's copy at T1; a drain round
+   always follows T1, and M, back inside, is counted in it, so C waits for
+   M's acknowledgement (at its leave, after its read) before it sweeps and
+   reuses. Coming back after the last drain round opened, M reads the copy:
+   C's switch is visible before that round opens (a mutex step). The
+   relocator takes no round; its epoch frees are where the 0 is
+   load-bearing, and the relocation model's `enterPublishesZeroFirst` off
+   is exactly the door without it (the relocator frees a block under the
+   returning worker's pointer, 42 steps; `theAwayCallsReturnNeedsTheZero`
+   in `RelocationModelTests` names it). The code keeps the 0 for the
+   relocator; the brief's "each rule off finds its violation" holds across
+   the two models.
+2. **The token rests on the flush.** The native go-on token (`goOn.stops`)
+   is bumped by the same `noteEpoch` that flushes the line; the model has
+   the line, and the token's broken variant (`goOnIgnoresStops`) is the
+   code's own test (decision 92).
+3. Not modelled: the scheduler's run slots and the spare workers (part 4
+   of the module; a call does not change who may scan or free what), the
+   save (the save-hold model has the call), and the relocator (its model
+   has `leaveVM`/`enterVM`, which are the away call's epoch steps).

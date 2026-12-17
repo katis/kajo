@@ -62,3 +62,24 @@ verifier (`snapshotRetries` counts it). The model's Processes are finite,
 so "the saver waits only until each running Process reaches a poll" is a
 liveness argument, not a checked claim: every Process polls at its next
 send or backward jump.
+
+## 2026-12-17: calling C, part 3: a worker away with a Process
+
+Calling C, part 3 (`docs/modules/ffi-leave-vm.md`): Process 0's first
+instruction is a C call that goes away (`Configuration.withACall`). Away,
+its worker keeps the Process (mid-slice, registers flushed), is not counted
+by a stop (`allParked` takes `away`) and stays inside for the save's wait
+(`saveWaitsForCalls`); C returns through a door that waits while a stop is
+requested, and the call counts as the Process's instruction.
+
+| configuration | states | longest trace | result |
+|---|--:|--:|---|
+| with a call (2 workers, 2 Processes of 2 instructions) | 2,298 | 24 | both claims hold |
+| with a call, no check in the stop | 2,298 | 24 | both claims hold: the wait alone keeps the save clean |
+| `saveWaitsForCalls` off, no check in the stop | 2,801 | 24 | claim 1: the save ran while P0 was in C |
+
+A save waits for a call, as the brief's position 6 has it: a Process in C
+is mid-primitive and cannot be saved (the loader resumes a saved Process
+only at a poll's pc). The stop's own check (`checkInStop`) would turn a
+missed wait into a retry, not into a dirty save; the model shows the wait
+is what keeps it clean.

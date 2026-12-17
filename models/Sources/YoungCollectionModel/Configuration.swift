@@ -43,6 +43,32 @@ public enum Instruction: Hashable, Sendable {
     case blockingLoad(reg: Int, from: Ref, slot: Int)
     /// `leaveVM` and `enterVM`.
     case leave, enter
+    /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): a C call that goes
+    /// away. Leaving (one mutex step): owed rounds first, then away (not
+    /// counted by a stop, acknowledged by proxy with its stack scanned),
+    /// epoch word quiescent; the registers (its Process's stack) stay. The
+    /// call holds no body pointer. Coming back (the door, one mutex step):
+    /// waits while a stop runs, then counted again, its lookup cache
+    /// flushed if a stop ran meanwhile; then epoch 0 (seq_cst), E
+    /// (seq_cst), epoch E (release). `returnsAfter` says when C returns.
+    case call(returnsAfter: CallReturn)
+    /// A lookup cache line filled from a slot: `cache := from.slot`. The
+    /// cache is no root (the interpreter's lines are oops no stop scans).
+    case cacheFill(from: Ref, slot: Int)
+    /// A send that hits the cache line: uses the object the line names.
+    case cacheUse
+}
+
+/// When a C call returns (`Instruction.call`).
+public enum CallReturn: Hashable, Sendable {
+    /// At any time.
+    case any
+    /// Only once the old-space collector has stopped the world at least
+    /// once: C waits for something another Process does after a stop (two
+    /// Processes that meet in C).
+    case stop
+    /// Only once nursery `k`'s collection is done.
+    case collectionDone(Int)
 }
 
 /// The abstract old-space collector's steps (claim 5).
@@ -55,6 +81,14 @@ public enum OldSpaceStep: Hashable, Sendable {
     /// A full stop-the-world collection: every used, unreachable entry that
     /// is not young is freed.
     case fullCollection
+    /// Calling C, part 3: a promote-all (every young entry becomes old) in
+    /// a stop.
+    case promoteAll
+    /// Calling C, part 3: a one-way forward in a stop: every slot and every
+    /// word the stop owns (the registers: a parked or away worker's stack
+    /// and its held words, `primitiveMethod` among them) that names `from`
+    /// names `to`; `from`'s entry is freed.
+    case forward(from: Int, to: Int)
 }
 
 public enum Generation: Hashable, Sendable {
@@ -164,6 +198,30 @@ public struct Configuration: Sendable {
     /// rule, every opener waits while a stop is wanted. Liveness only: O
     /// still stops only once no collection is open.
     public var mainOpensWhileWanted = true
+
+    // Calling C, part 3 (docs/modules/ffi-leave-vm.md): a call that goes
+    // away. The stop is a request, a stop, its work and its release, each a
+    // step, so that a worker can come back while it runs (`stepped`; the
+    // configurations before this part keep the one-step stop).
+    public var steppedStops = false
+    /// A worker away in C is not counted by a stop. Off: a stop waits for
+    /// it, as before this part. No deadlock or claim 9.
+    public var awayNotCounted = true
+    /// A round acknowledges an away worker by proxy with its stack scanned
+    /// (the blocking mark). Off: by proxy as if it were outside, no scan.
+    /// Claim 1.
+    public var awayScannedByProxy = true
+    /// An away worker's epoch word is quiescent. Off: it keeps the word it
+    /// had (as a blocking region does). Deadlock with a collection C waits
+    /// for.
+    public var awayIsQuiescent = true
+    /// Coming back waits at the door while a stop runs. Claim 9.
+    public var awayWaitsAtDoor = true
+    /// Coming back stores 0 (seq_cst) before it loads E. Claim 4.
+    public var awayZeroBeforeE = true
+    /// Coming back flushes the lookup cache when a stop ran meanwhile, as a
+    /// park does (`noteEpoch`). Claim 1.
+    public var awayFlushesCaches = true
 
     public init(name: String, mode: Mode, nurseries: Int, objects: [ObjectSpec], workerNames: [String],
                 registers: [[Int?]], programs: [[Instruction]], oldSpace: [OldSpaceStep] = []) {
@@ -348,6 +406,62 @@ extension Configuration {
                 [.collect],
             ],
             oldSpace: oldSpace)
+    }
+
+    /// Calling C, part 3: M takes Q (young in nursery 0, in Y) from the
+    /// global G, cuts G's slot so that only its own stack holds Q, goes to
+    /// C, comes back and reads Q through a body pointer; W flips nursery 0
+    /// (C collects it) and waits for it. While M is away its stack is
+    /// scanned by proxy (claim 1); it comes back during the collection and
+    /// its epoch word is quiescent across the call (claim 4).
+    /// `returnsAfter: .collectionDone(0)`: C returns only once the
+    /// collection is done (the call waits for something the collection
+    /// lets happen).
+    public static func away(returnsAfter: CallReturn = .any) -> Configuration {
+        var c = Configuration(
+            name: returnsAfter == .any ? "away" : "away, returns after the collection", mode: .offload, nurseries: 1,
+            objects: [
+                ObjectSpec("G", .old, slots: [1], root: true, rememberedFor: [0]),
+                ObjectSpec("Q", .young(0), slots: [nil]),
+            ],
+            workerNames: ["W", "M"],
+            registers: [[], [nil, nil]],
+            programs: [
+                [.flip, .waitDone],
+                [.load(reg: 0, from: .root(0), slot: 0), .store(into: .root(0), slot: 0, value: nil),
+                 .call(returnsAfter: returnsAfter), .load(reg: 1, from: .reg(0), slot: 0)],
+            ])
+        c.bodyPointers = true
+        return c
+    }
+
+    /// Calling C, part 3: M fills its lookup cache with K from the global
+    /// G and cuts G's slot (K is then unreachable: a cache is no root),
+    /// holds X in a register (its stack, or the word a primitive holds its
+    /// method in), and goes to C, which returns only once O has stopped the
+    /// world. O promotes all, forwards X to Y and runs a full collection,
+    /// each in a stop of four steps. After it comes back M uses its cache
+    /// line and reads through its register. Claims 1 and 9, and no
+    /// deadlock.
+    public static var awayAcrossStops: Configuration {
+        var c = Configuration(
+            name: "away across stops", mode: .local, nurseries: 1,
+            objects: [
+                ObjectSpec("G", .old, slots: [1], root: true),
+                ObjectSpec("K", .old),
+                ObjectSpec("X", .old, slots: [nil]),
+                ObjectSpec("Y", .old, slots: [nil], root: true),
+                ObjectSpec("Z", .young(0)),
+            ],
+            workerNames: ["M"],
+            registers: [[2, 4]],
+            programs: [
+                [.cacheFill(from: .root(0), slot: 0), .store(into: .root(0), slot: 0, value: nil),
+                 .call(returnsAfter: .stop), .cacheUse, .load(reg: 0, from: .reg(0), slot: 0)],
+            ],
+            oldSpace: [.promoteAll, .forward(from: 2, to: 3), .fullCollection])
+        c.steppedStops = true
+        return c
     }
 
     /// `ownership` with nursery 0 the main worker's, offloaded: W0 flips

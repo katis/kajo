@@ -208,6 +208,20 @@ func expectViolation(_ name: String, _ config: Configuration, _ claim: Claim) {
         expectViolation("enterPublishesZeroFirst off", c, .noPrematureFree)
     }
 
+    /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): a worker away in a
+    /// C call is, to the relocator, M1 between its `leaveVM` and its
+    /// `enterVM`: its epoch word is quiescent, its registers hold oops and
+    /// no body pointer, and the door's epoch steps are `enterVM`'s (0
+    /// seq_cst, E seq_cst, E release). The young-collection model cannot
+    /// show the 0 (its rounds order a return, `withoutTheZeroTheRoundsStill
+    /// OrderTheReturn`); here the relocator, which takes no round, frees a
+    /// block under the returning worker's pointer without it.
+    @Test func theAwayCallsReturnNeedsTheZero() {
+        var c = Configuration.standard
+        c.enterPublishesZeroFirst = false
+        expectViolation("the away call's return with no 0", c, .noPrematureFree)
+    }
+
     // Found by the explorer (shortest interleaving, breadth-first):
     //
     // claim 2 no stale read violated: M0 reads uninitialised to-space at new(o0).s0
