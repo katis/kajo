@@ -90,6 +90,15 @@ func pollSlow(_ s: StatePointer, rewind: Int) -> Bool {
         unsafe vm.count(.preemptions)
         return true
     }
+    // Calling C, part 3, part 4: a call came back and more runners run Kajo
+    // code than asked for: this one leaves its Process here (a preemption)
+    // and goes idle at its dequeue.
+    if unsafe w.pointee.runs != nil && overCap(vm, w) {
+        let r = unsafe s.pointee.regs
+        unsafe requeueCurrent(vm, w, sp: r.sp, pc: r.pc &- rewind, reason: .preempted)
+        unsafe vm.count(.overCapLeaves)
+        return true
+    }
     // AOT 1: a budget check leaves for native code (rule 8); part 3a: ticks.
     if unsafe w.pointee.native.table != nil && interpreterLeavesForNative(s, rewind: rewind) { return true }
     if let j = unsafe w.pointee.jit { unsafe jitBudgetCheck(s, j) }

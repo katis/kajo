@@ -23,9 +23,12 @@ public struct ShellLiveProcess: Sendable, Equatable, CustomStringConvertible {
     public let waitingOn: String?
     /// Its frames, innermost first, as `Class>>selector`, at most eight.
     public let frames: [String]
+    /// Calling C, part 3: the C function it is inside a call of, or nil.
+    public var inC: String? = nil
 
     public var description: String {
         "process \(id) \(state) priority=\(priority)\(mainAffine ? " main" : "") runningOn=\(runningOn)"
+            + (inC.map { " inC=\($0)" } ?? "")
             + (terminateRequested ? " terminateRequested" : "") + (waitingOn.map { " waitingOn=\($0)" } ?? "")
             + " frames=[\(frames.joined(separator: " < "))]"
     }
@@ -42,6 +45,13 @@ extension VM {
     func liveProcesses(frames depth: Int = 8) -> [ShellLiveProcess] {
         unsafe host { _ in
             let om = image.om
+            // Calling C, part 3: the calls in C now, by record (read before
+            // the scheduler lock: a collection takes it under the safepoint
+            // mutex).
+            var inC: [Int: String] = [:]
+            for (_, c) in unsafe awayCallsNow(state) {
+                inC[unsafe c.record] = unsafe c.entry.map { unsafe Unmanaged<ForeignEntry>.fromOpaque($0).takeUnretainedValue().name } ?? "?"
+            }
             unsafe schedLock(state)
             defer { unsafe schedUnlock(state) }
             var out: [ShellLiveProcess] = []
@@ -79,7 +89,7 @@ extension VM {
                     priority: intSlot(om, p, ProcessLayout.priority),
                     mainAffine: intSlot(om, p, ProcessLayout.affinity) == Affinity.main,
                     runningOn: r.pointee.runningOn, terminateRequested: r.pointee.terminateRequested,
-                    waitingOn: waitingOn, frames: fs))
+                    waitingOn: waitingOn, frames: fs, inC: inC[ri]))
             }
             return out
         }

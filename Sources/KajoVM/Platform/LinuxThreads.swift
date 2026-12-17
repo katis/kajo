@@ -103,6 +103,13 @@ private func threadTrampoline(_ p: UnsafeMutableRawPointer?) -> UnsafeMutableRaw
         unsafe ThreadTable.joined(raw)
     }
 
+    /// Calling C, part 3, part 5: let the thread end on its own, never
+    /// joined (a worker still inside a C call when its VM is closed).
+    func detach() {
+        unsafe pthread_detach(raw)
+        unsafe ThreadTable.joined(raw)
+    }
+
     /// The thread's port (0 is none).
     var port: UInt32 { unsafe ThreadTable.port(of: raw, verify: false) }
 

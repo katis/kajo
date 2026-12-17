@@ -96,6 +96,12 @@ FT class >> box [
     "lcell32: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell32|<length: #n of: #b>",
     "lcell64: b <ByteArray> n: n <InOutBytes> ^<UInt64>|kt_count_cell64|<length: #n of: #b>",
     "ltwo: a <ByteArray> na: na <UInt32> b: b <ByteArray> nb: nb <UInt32> ^<UInt64>|kt_count_two|<length: #na of: #a> <length: #nb of: #b>",
+    "pipeOpen ^<Int32>|kt_pipe_open",
+    "pipeRead ^<Int32>|kt_pipe_read",
+    "pipeWrite: b <UInt8> ^<Int32>|kt_pipe_write",
+    "pipeReaders ^<Int32>|kt_pipe_readers",
+    "pipeClose ^<Void>|kt_pipe_close",
+    "sleepUs: us <UInt32> ^<Void>|kt_sleep_us",
     "missing ^<Void>|kt_no_such_function",
 ].map { line -> String in
     let parts = line.split(separator: "|")
@@ -124,8 +130,11 @@ let foreignTestLibrary: [String: UInt] = {
 /// A shell over the foreign image with the engine and the test library.
 func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engine: Bool = true, refusal: String? = nil,
                   workers: Int = 2, stress: String = "", relocationStress: String = "", markingStress: String = "",
-                  checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, gc: String = "cm") throws -> ShellVM {
+                  checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, gc: String = "cm",
+                  spareWorkers: Int = 8, keep: Int? = nil, verify: VerificationLevel? = nil) throws -> ShellVM {
     var o = Headless.Options()
+    o.keepSavedImages = keep
+    if let verify { o.verify = verify }
     o.heapMiB = 256
     o.workers = workers
     o.stress = stress
@@ -133,7 +142,7 @@ func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engin
     o.markingStress = markingStress
     o.gc = gc
     o.foreign = ForeignConfig(engine: engine ? KajoForeign.engine : nil, refusal: refusal, libraries: ["kajo-test": foreignTestLibrary],
-                              switches: switches, checking: checking, report: report)
+                              switches: switches, checking: checking, report: report, spareWorkers: spareWorkers)
     let vm = try ShellVM(image: foreignImage, options: o, callbacks: TestShell().callbacks)
     vm.start()
     return vm
@@ -333,16 +342,13 @@ struct ForeignCallTests {
         }
     }
 
-    /// A stop waits for a call, and the stop's record names the worker. The
-    /// call is held in C (kt_hold) until the test releases it: a host stop
-    /// requested meanwhile from another thread has not returned after the
-    /// test saw the call held and waited 200 ms; once released it returns,
-    /// and its record names the calling worker as the last to park.
-    /// (The follow-up: the expression goes on after the call, so its worker
-    /// parks at a poll and is the stop's last parker; a Process that ended
-    /// right after the call would leave the worker idle and the record name
-    /// none.)
-    @Test func aStopWaitsForACallAndNamesItsWorker() throws {
+    /// Calling C, part 3 turned this round: a stop does not wait for a
+    /// call. The call is held in C (kt_hold) until the test releases it: a
+    /// host stop requested meanwhile from another thread returns within
+    /// 200 ms, and its record's time to safepoint is short (part 2's form,
+    /// `aStopWaitsForACallAndNamesItsWorker`, asserted it did not return,
+    /// and that its record named the calling worker with 200 ms or more).
+    @Test func aStopDoesNotWaitForACall() throws {
         let vm = try foreignShell(workers: 2)
         defer { _ = vm.close() }
         let p = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT hold. (1 to: 2000) inject: 0 into: [:a :b | a + b]")]))
@@ -359,13 +365,13 @@ struct ForeignCallTests {
         th.start()
         let returnedWhileHeld = done.wait(timeout: .now() + 0.2) == .success
         kt_release()
-        let returned = done.wait(timeout: .now() + bound) == .success
+        let returned = returnedWhileHeld || done.wait(timeout: .now() + bound) == .success
         #expect(drive(vm) { vm.state(of: p) == .terminated })
         vm.release(p)
         let stop = vm.vm.stops.dropFirst(before).max { $0.timeToSafepointNs < $1.timeToSafepointNs }
         print("foreign stop-waits returnedWhileHeld=\(returnedWhileHeld) returned=\(returned) slowest=\(stop?.slowest ?? -9) toSafepointMs=\(Double(stop?.timeToSafepointNs ?? 0) / 1e6)")
-        #expect(!returnedWhileHeld && returned, "the stop returned while the call was held: \(returnedWhileHeld)")
-        #expect(stop.map { $0.slowest >= 1 && $0.timeToSafepointNs >= 200_000_000 } ?? false)
+        #expect(returnedWhileHeld && returned, "the stop did not return while the call was held")
+        #expect(stop.map { $0.timeToSafepointNs < 200_000_000 } ?? false)
     }
 
     /// The table: a binding replaced by another C name calls the new one.

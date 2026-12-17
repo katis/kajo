@@ -198,6 +198,8 @@ Object >> initialize ^<Self> [
 { #category : #'message handling' }
 Object >> become: anObject <Object> ^<Self> [
 	<primitive: 8>
+	((Foreign primHeld: self) or: [Foreign primHeld: anObject])
+		ifTrue: [^ self error: 'become: refused: C holds the body of one of them in a call (try again when it has returned)'].
 	^ self error: 'become: refused'
 ]
 

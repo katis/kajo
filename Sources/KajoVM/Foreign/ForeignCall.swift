@@ -115,6 +115,9 @@ struct ForeignTable {
     init(_ config: ForeignConfig?) {
         self.config = config
         self.switches = config?.switches ?? ForeignTestSwitches()
+        self.awayRules = switches.awayRules
+        self.afterAway = switches.afterAway
+        self.beforeDoor = switches.beforeDoor
         self.checking = config?.checking == true
         // 61 bits, never 0 (0 is the stamp a freed `ExternalBytes` keeps).
         self.stamp = config?.stamp ?? Int64(PlatformFiles.randomWord() >> 3 | 1)
@@ -131,7 +134,27 @@ struct ForeignTable {
         }
         unsafe table.free()
         unsafe takeLock.free()
+        unsafe heldLock.free()
     }
+
+    /// Calling C, part 3: the away protocol's rules (the broken variants
+    /// off by default) and the tests' two hooks, read once at the VM's
+    /// start (a call reads them; a copy of `switches` would retain its
+    /// closures on every call).
+    let awayRules: AwayRules
+    let afterAway: (@Sendable (Int) -> Void)?
+    let beforeDoor: (@Sendable (Int) -> Void)?
+
+    /// Calling C, part 3, position 5: the bodies C holds directly, by
+    /// worker, listed before the call goes away and given back after the
+    /// door; a stop reads them (`become:`, a forward and a reshape refuse
+    /// a held body). Under its own lock: only calls with a direct buffer
+    /// take it.
+    private let heldLock = unsafe LockedState.make([Int: [UInt64]]())
+    func hold(_ worker: Int, _ bodies: [UInt64]) { unsafe heldLock.withLock { $0[worker] = bodies } }
+    func unhold(_ worker: Int) { unsafe heldLock.withLock { $0[worker] = nil } }
+    /// Every body C holds now (a stop asks, with the world stopped).
+    func heldBodies() -> Set<UInt64> { unsafe heldLock.withLock { Set($0.values.joined()) } }
 
     /// The host's test switches and the checking mode (part 5), read once
     /// at the VM's start (part 7: a call reads them several times).
@@ -223,6 +246,7 @@ enum ForeignPrimitives {
         (173, "a binding (<cfunction:>)", -1), (174, "Foreign class primResolve:library:addressClass:", 3),
         (175, "Foreign class primWhy:arguments:", 2), (176, "Foreign class primCall:arguments:", 2),
         (177, "Foreign class primTake:", 1), (178, "Foreign class primUses:", 1),
+        (179, "Foreign class primCallOf:", 1), (180, "Foreign class primHeld:", 1),
     ]
 }
 
@@ -251,6 +275,16 @@ func foreignPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
             m.store(a, 1, Oop(smallInteger: 0), .atPut)
             return s
         }
+    case 179:
+        // Calling C, part 3: the C function a Process is in a call of now
+        // (a String), or nil. Any object answers (nil for a non-Process).
+        guard c.argc == 1 else { return .none }
+        guard let name = unsafe foreignCallOf(m, vm, c.arg0) else { return m.nilObject }
+        return m.newString(Array(name.utf8))
+    case 180:
+        // Calling C, part 3: whether C holds the object's body in a call now.
+        guard c.argc == 1 else { return .none }
+        return m.boolean(unsafe foreignHolds(vm, c.arg0))
     case 178:
         guard c.argc == 1 else { return .none }
         // A read of the VM's table: any object, an integer too, answers.
@@ -659,10 +693,13 @@ func foreignCopyIn(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, _ a: Forei
 
 /// Calling C, part 2, part 3: a byte object that is a run, passed where it
 /// lies: its body's address, nothing copied in or back. A run is never
-/// young, never relocated, compacted or exchanged but in a stop, and freed
-/// only in a stop; every stop waits for a call; the object is held for the
-/// call by the sender's stack (173) or a pending root (176). The doc's
-/// table ("Part 3", docs/modules/ffi-buffers.md) has each mechanism.
+/// young, never relocated, and never compacted (compaction pins live
+/// runs); it is freed only in a stop, and the object is held for the call
+/// by the sender's stack (173) or a pending root (176). Since calling C,
+/// part 3, stops run during a call: the body is listed as held for the
+/// call, and `become:`, a forward and a reshape that name it are refused
+/// (`foreignHeldRefusal`). The tables: docs/modules/ffi-buffers.md "Part
+/// 3" and docs/modules/ffi-leave-vm.md "Part 2".
 func foreignDirect(_ om: ObjectMemory, _ v: Oop) -> ForeignArgument {
     var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v))))
     a.direct = true
@@ -889,11 +926,13 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
     for i in 0..<n { values.append(m.om.load(array, i)) }
     var handles: [Int] = Array(repeating: -1, count: n)
     defer { for h in handles where h >= 0 { unsafe unregisterPending(vm, h) } }
-    // An InOutBytes is held for its copy back (part 1), and a byte object
-    // passed where it lies for the call (part 3): another Process may
-    // overwrite the Array's slot during the call.
-    for i in 0..<n where e.types.arguments[i] == .inOutBytes
-        || e.types.arguments[i] == .byteArray && values[i].isObject && m.om.isBytes(values[i]) && m.om.header(values[i]).isLarge {
+    // Every argument that is an object is held for the call (calling C,
+    // part 3, position 4: an InOutBytes for its copy back, a byte object
+    // passed where it lies, an ExternalAddress and the ExternalBytes it
+    // names): another Process may overwrite the Array's slot during the
+    // call, and no stop waits for the call any more.
+    for i in 0..<n where values[i].isObject && (!fs.switches.rootOnlyBuffers || e.types.arguments[i] == .inOutBytes
+        || e.types.arguments[i] == .byteArray && m.om.isBytes(values[i]) && m.om.header(values[i]).isLarge) {
         let h = unsafe registerPending(vm, values[i])
         if h < 0 { return .none }
         handles[i] = h
@@ -942,12 +981,24 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }
             var result: UInt64 = 0
-            // The call: every stop waits for it (D3); young rounds run by
-            // proxy over this worker's flushed stack. Nothing here touches
-            // the heap and no address into it is in `args`.
-            unsafe blockingBegin(vm, w)
+            // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the call goes
+            // away. No stop waits for it; young rounds acknowledge it by
+            // proxy over its flushed stack; its epoch word is quiescent.
+            // Nothing here touches the heap and no address into it is in
+            // `args` but a run's (a direct buffer: listed as held, so that a
+            // stop refuses to exchange, forward or reshape it). The door
+            // (`awayEnd`) waits out a stop and stores 0, E, E before the
+            // copies back read the heap again.
+            let me = unsafe w.pointee.index
+            var held: [UInt64] = []
+            for i in 0..<argc where unsafe args[i].direct { held.append(value(i).raw) }
+            if !held.isEmpty { fs.hold(me, held) }
+            unsafe awayBegin(vm, w, Unmanaged.passUnretained(e).toOpaque(), fs.awayRules)
+            if let h = fs.afterAway { h(me) }
             unsafe engine.call(e.signature, e.function, &result, ptrs.baseAddress!)
-            unsafe blockingEnd(vm, w)
+            if let h = fs.beforeDoor { h(me) }
+            unsafe awayEnd(vm, w, fs.awayRules)
+            if !held.isEmpty { fs.unhold(me) }
             unsafe vm.count(.foreignCalls)
             // From here nothing fails the primitive.
             for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
@@ -957,9 +1008,11 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             for i in 0..<argc where e.types.arguments[i] == .inOutBytes {
                 let o = value(i)
                 // The object read before the call, as its root names it now
-                // (a byte object still, short, writable: no stop runs during
-                // a call, so nothing exchanged it, but it may have been made
-                // read-only meanwhile, and then nothing is written).
+                // (calling C, part 3: a stop may have run during the call; a
+                // `become:` swaps bodies under oops, so the root's oop may
+                // name another body now: it is checked again here, a byte
+                // object still, short, writable, and nothing is written when
+                // it is not).
                 guard let p = unsafe args[i].buffer, o.isObject, m.om.isBytes(o), !m.om.isReadOnly(o),
                       !m.om.header(o).isLongBytes else { continue }
                 unsafe foreignCopyBack(vm, w, m.om, o, p, min(unsafe args[i].count, Int(m.om.count(of: o))))
@@ -1019,4 +1072,78 @@ private func strlenBounded(_ p: UnsafePointer<CChar>) -> UInt {
     var n: UInt = 0
     while unsafe p[Int(n)] != 0 && n < UInt(Header.maxByteLength) { n += 1 }
     return n
+}
+
+// MARK: - calling C, part 3: bodies C holds
+
+/// Calling C, part 3, position 5, world stopped: why a stop that exchanges
+/// or forwards `objects`, or reshapes the instances of `classes`, is
+/// refused because C holds one of the bodies directly (nil: it is not).
+/// Counted (`foreignHeldRefused`).
+func foreignHeldRefusal(_ vm: VMPointer, _ om: ObjectMemory, objects: [Oop], classes: [UInt64] = []) -> String? {
+    let fs = unsafe vm.pointee.life.foreign
+    if fs.switches.heldNotRefused { return nil }
+    let held = fs.heldBodies()
+    if held.isEmpty { return nil }
+    for o in objects where held.contains(o.raw) {
+        unsafe vm.count(.foreignHeldRefused)
+        return "C holds the body of \(o) in a call (calling C: try again when the call has returned)"
+    }
+    if !classes.isEmpty {
+        for b in held where classes.contains(om.classIndex(of: Oop(raw: b))) {
+            unsafe vm.count(.foreignHeldRefused)
+            return "C holds the body of an instance (\(Oop(raw: b))) in a call (calling C: try again when the call has returned)"
+        }
+    }
+    return nil
+}
+
+/// Primitive 180, `Foreign primHeld: anObject`: whether C holds its body
+/// in a call now (the reason a `become:` gives when it is refused).
+func foreignHolds(_ vm: VMPointer, _ o: Oop) -> Bool {
+    unsafe vm.pointee.life.foreign.heldBodies().contains(o.raw)
+}
+
+/// Primitive 179: the name of the C function `p` (a Process) is in a call
+/// of now, or nil (not a Process, not running, not in a call). Read under
+/// the safepoint mutex, where the call's worker wrote it.
+func foreignCallOf(_ m: Machine, _ vm: VMPointer, _ p: Oop) -> String? {
+    guard p.isObject, m.classIndex(of: p) == WellKnown.process else { return nil }
+    let r = m.om.load(p, ProcessLayout.record)
+    guard r.isSmallInteger else { return nil }
+    let ri = Int(truncatingIfNeeded: r.smallIntegerValue)
+    for (_, call) in unsafe awayCallsNow(vm) where call.record == ri {
+        guard let e = call.entry else { return "?" }
+        return unsafe Unmanaged<ForeignEntry>.fromOpaque(e).takeUnretainedValue().name
+    }
+    return nil
+}
+
+extension VM {
+    /// Calling C, part 3, tests (the random programs' bindings, which kasm
+    /// cannot resolve itself): resolve each class-side binding `selector`
+    /// of class `className` in the host's `library`, with `addressClass`
+    /// the class of an address result, as primitive 174 does. Answers the
+    /// refusals (none: every one resolved). Before any Process runs.
+    func resolveForeignForTest(className: String, selectors: [String], library: String, addressClass: String) -> [String] {
+        guard let ci = image.classIndex(named: className), let aci = image.classIndex(named: addressClass) else {
+            return ["no class \(className) or \(addressClass)"]
+        }
+        return unsafe host { w -> [String] in
+            let m = unsafe machine(w)
+            let fs = unsafe state.pointee.life.foreign
+            var out: [String] = []
+            for s in selectors {
+                guard let sel = try? image.intern(s), let method = image.lookup(image.metaclassIndex(of: ci), sel) else {
+                    out.append("no method \(className) class>>\(s)")
+                    continue
+                }
+                let names = m.newString(Array(library.utf8))
+                if case .failure(let r) = unsafe foreignResolve(m, state, w, fs, method, names, image.om.classOop(aci)) {
+                    out.append("\(s): \(r.reason)")
+                }
+            }
+            return out
+        }
+    }
 }

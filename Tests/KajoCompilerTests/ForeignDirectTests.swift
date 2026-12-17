@@ -86,10 +86,11 @@ extension ForeignCSuites {
 
     /// C holds a direct buffer while eight Processes churn (young
     /// collections; a marking cycle at every scavenge, relocation at every
-    /// cycle) and a stop is asked for from another thread: the stop has not
-    /// returned while the call is held, the buffer stayed whole while C held
-    /// it, and C's bytes are in it after.
-    @Test func aHeldDirectBufferStaysWholeWhileCollectionsRunAndAStopWaits() throws {
+    /// cycle) and a stop is asked for from another thread: since calling C,
+    /// part 3, the stop returns while the call is held (part 2's form
+    /// asserted it did not, a stop waiting for every call), the buffer
+    /// stayed whole while C held it, and C's bytes are in it after.
+    @Test func aHeldDirectBufferStaysWholeWhileCollectionsRunAndAStopReturns() throws {
         let vm = try foreignShell(workers: 8)
         defer { _ = vm.close() }
         let n = 40_000
@@ -123,25 +124,20 @@ extension ForeignCSuites {
         }
         try #require(kt_holding() == 1, "the call was not held within \(bound) s")
         // The churn runs on the background workers beside the held call for
-        // a while (its allocations may stall: a cycle's final mark is a
-        // stop, which waits for the call). This thread, the main worker,
-        // takes no turn meanwhile: a turn would park it in such a stop, and
-        // the call would never be released. Then a stop is asked for from
-        // another thread.
+        // a while. Calling C, part 3: this thread, the main worker, takes
+        // turns meanwhile (a stop no longer waits for the call, so a turn
+        // parked in one comes back), and the young collections reuse their
+        // edens (the calling worker's epoch word is quiescent while away).
         let cycles0 = vm.vm.markingCycleNow
-        usleep(1_500_000)
-        // A young collection copies while the call is held and then waits
-        // for the calling worker's epoch word, which the blocking region
-        // keeps, before its eden is reused: so the churn does not end while
-        // the call is held (found here; the doc says it). Nothing here asks
-        // the VM for a Process's state meanwhile: that is a stop.
+        let t1 = Date()
+        while Date().timeIntervalSince(t1) < 1.5 { if vm.runTurn(budgetNs: 2_000_000).slices == 0 { usleep(500) } }
         let cyclesHeld = vm.vm.markingCycleNow - cycles0
         let done = DispatchSemaphore(value: 0)
         let th = Thread { vm.vm.inspect { _ in () }; done.signal() }
         th.start()
         let returnedWhileHeld = done.wait(timeout: .now() + 0.2) == .success
         kt_release()
-        let returned = done.wait(timeout: .now() + bound) == .success
+        let returned = returnedWhileHeld || done.wait(timeout: .now() + bound) == .success
         #expect(drive(vm, seconds: 600, margin: "foreign.direct.churn") { vm.state(of: coordinator) == .terminated })
         #expect(vm.result(of: coordinator) == .int(0))
         vm.release(coordinator)
@@ -152,27 +148,22 @@ extension ForeignCSuites {
         """)
         let found = kt_hold_fill_found(), foundAfter = kt_hold_fill_found_after()
         print("foreign direct held returnedWhileHeld=\(returnedWhileHeld) returned=\(returned) found=\(found) foundAfter=\(foundAfter) wrongAfter=\(after) cyclesBegunWhileHeld=\(cyclesHeld)")
-        #expect(!returnedWhileHeld && returned)
+        #expect(returnedWhileHeld && returned)
         #expect(found == UInt32(n) && foundAfter == UInt32(n))
         #expect(after == "0", Comment(rawValue: after))
     }
 
     /// The buffer held by nothing but the call: through 173 an expression's
     /// value, through 176 an Array whose slot another Process overwrites
-    /// while C holds the buffer; three Processes allocate meanwhile (and
-    /// stall: their collections wait for the call). C finds the bytes whole
-    /// before and after its hold; a weak slot shows the object afterwards,
-    /// if no cycle took it yet. Between the hold and the release the
-    /// releasing Process allocates nothing: an allocation could wait for a
-    /// collection that waits for the call. Eight workers: a stalled
-    /// allocator keeps its worker, and the releaser needs one.
+    /// while C holds the buffer; three Processes allocate meanwhile. C finds
+    /// the bytes whole before and after its hold; a weak slot shows the
+    /// object afterwards, if no cycle took it yet. Calling C, part 3: with
+    /// the concurrent marker (part 2's form ran with `gc: "stw"`, since a
+    /// cycle's final mark asked for while C held parked every other worker,
+    /// the releasing Process's too).
     @Test(arguments: [173, 176])
     func aBufferHeldOnlyByTheCallStaysWhole(_ primitive: Int) throws {
-        // No concurrent marker: a stop asked for while C holds (a cycle's
-        // final mark) parks every other worker, the releasing Process's
-        // too, and the call is then never released (found here; the doc
-        // says it).
-        let vm = try foreignShell(workers: 8, gc: "stw")
+        let vm = try foreignShell(workers: 8)
         defer { _ = vm.close() }
         let n = 40_000
         let call = primitive == 173

@@ -29,6 +29,10 @@ typealias ThreadEntry = @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutabl
 
     /// Wait for the thread to end.
     func join() { unsafe pthread_join(raw, nil) }
+
+    /// Calling C, part 3, part 5: let the thread end on its own, never
+    /// joined (a worker still inside a C call when its VM is closed).
+    func detach() { unsafe pthread_detach(raw) }
 #endif
     /// The thread's port: the number other threads use to read its CPU
     /// time and ids (Darwin's Mach thread port; 0 is none).

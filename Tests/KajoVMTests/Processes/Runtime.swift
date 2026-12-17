@@ -37,8 +37,10 @@ final class Runtime {
         vc.young.verify = false
         configure(&vc)
         c.heapBytes = heapBlocks * BlockHeap.blockBytes
-        c.reserveBytes = reserveBlocks.map { $0 * BlockHeap.blockBytes } ?? vc.nursery.reserveBytes(workers: background + 2)
-        c.nurseryRegionBytes = vc.nursery.regionBytes(workers: background + 2)
+        // Calling C, part 3, part 4: a VM that may call C has spare workers,
+        // each with a nursery (`VMConfig.workerSlots`).
+        c.reserveBytes = reserveBlocks.map { $0 * BlockHeap.blockBytes } ?? vc.nursery.reserveBytes(workers: vc.workerSlots)
+        c.nurseryRegionBytes = vc.nursery.regionBytes(workers: vc.workerSlots)
         c.entryCapacity = entries
         c.entryChunk = 256
         c.stress = stress

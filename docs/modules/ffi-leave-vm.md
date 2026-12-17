@@ -355,7 +355,7 @@ door (part 3) before it reads anything else.
 | 176's arguments | a pending root for every argument that is an object (part 2 rooted only buffers; an address too now, so that an `ExternalAddress` and the `ExternalBytes` its slot 2 names stay alive); read through the roots after the door |
 | the binding's method | `primitiveMethod`, a root of every stop, rewritten by a forward |
 | the entry (`ForeignEntry`) and its signature | a Swift reference; the table and its retired list keep every entry and signature to the VM's end |
-| the uses counted on an `ExternalBytes` | `ForeignState`'s use table under its lock, keyed by the cell's oop: new: the cell's object is held by the argument's root and a `become:` of a held body is refused; a `become:` of the cell itself (not a byte body) would leave the key naming the other cell, so the key is taken from the root again at `endUses` |
+| the uses counted on an `ExternalBytes` | `ForeignState`'s use table under its lock, keyed by the cell's oop; a `become:` swaps bodies under oops, so the key still names the oop that `ExternalBytes>>free` reads; the cell's object is held by the argument's root |
 | the C memory of the copies | the call's own stack arena and malloc'd blocks, freed after the door |
 | the bodies of direct buffers | the object's root; refused to `become:`, forward and reshape (a counted list per worker, `ForeignState.held`, written before `awayBegin` and cleared after the door, read in a stop) |
 
@@ -378,3 +378,114 @@ stop waits for a call". The rows above replace those reasons: a root keeps
 the object; compaction pins runs; `become:`, forward and reshape refuse a
 held body; the save waits for calls; verifiers read no byte body; the VM's
 end gives up and leaves the VM alive (part 5).
+
+### Parts 3 to 5: leaving, coming back, the spares and the watcher, ending
+
+One commit: the three parts change the same functions (`awayBegin`,
+`awayEnd`, the background loop), and their tests drive each other's paths.
+
+**Leaving** (`awayBegin`, `Workers/Safepoint.swift`), called by
+`foreignCallMade` in place of the blocking region, after every check and
+copy into C memory and after the direct buffers are listed as held
+(`ForeignState.hold`, a lock taken only by a call with a direct buffer):
+
+1. take the safepoint mutex;
+2. every round the worker owes is done by itself, its flushed stack
+   scanned (`youngAwayLocked`; rounds opened later are acknowledged by
+   proxy with the scan: `runRound` reads `away[]`);
+3. its epoch word quiescent (release);
+4. `active -= 1`, `away[i] = true`, `awayCount += 1`, the call named in
+   `awayCalls[i]` (the entry unretained, the call's number, since when, the
+   record);
+5. a runner (a background or spare worker) adds one to the run slots'
+   `away` (a relaxed store: the mutex is held);
+6. broadcast the safepoint condition (a stopper waiting for it), unlock;
+7. a runner with work ready and the watcher asleep wakes it (the scheduler
+   lock, only then).
+
+`inside[i]` stays set: a save waits for the call.
+
+**Coming back** (`awayEnd`, the door), after C returned and before anything
+of the heap is read:
+
+1. take the safepoint mutex; wait on the safepoint condition while a stop
+   is requested (from the request to the release);
+2. `active += 1`, `away[i] = false`, `awayCount -= 1`, the call's name
+   cleared, a runner's `away` less one; read the stop epoch; unlock;
+3. the epoch word: 0 (seq_cst), E (seq_cst), E (release) (`epochEnter`);
+4. `noteEpoch` with the stop epoch read under the mutex: the lookup caches
+   flushed and the go-on token bumped when a stop ran meanwhile;
+5. a terminate or an interrupt asked for meanwhile sets the countdown to 1,
+   so it is taken at the first poll after the call (part 5);
+6. the door's wait counted (`foreignDoorWaits`, `foreignDoorWaitNs`).
+
+Then the held bodies are given back and the copies back and the answer are
+made, as before. A stop verifier checks that `awayCount` did not fall while
+a stop's work ran ("a worker came back from C while the stop's work ran").
+
+**Position 5**: `become:` (primitive 8, both ways), the host's forward seam
+and a redefinition (reshape and the forward of replaced methods) are
+refused in their stop when C holds a body they name
+(`foreignHeldRefusal`, counted `foreignHeldRefused`); `Object>>become:`'s
+failure says why (primitive 180, `Foreign primHeld:`).
+
+**Position 4**: 176 holds every argument that is an object by a pending
+root for the call (part 2 rooted only buffers: the broken variant
+`rootOnlyBuffers`).
+
+**The spares and the watcher** (`Workers/Spares.swift`). A VM that may call
+C (`VMConfig.spareWorkers`: a host handed it the engine and allows it) is
+made with `ForeignConfig.spareWorkers` spares, 8 by default, between the
+background workers and the host's, at most `Header.maxNurseries` workers in
+all (so 6 with eight background workers); their worker structs, nurseries
+and tables are made with the VM (the nursery region and the promotion
+reserve count them: `VMConfig.workerSlots`, used by `Headless.configs` and
+the tests' `Runtime`), their threads are not. Run slots: a runner holds one
+while it runs a slice, its C call included; a dequeue takes one while
+`holders - away < cap` (the asked number of background workers); a holder
+over the cap gives it back at its next dequeue, and a budget check that
+sees `holders - away > cap` leaves its Process there as a preemption
+(`overCapLeaves`). The idle wait waits while no slot is free. The watcher
+waits untimed while no runner is away beside ready work and a free slot;
+woken (at most once until it sleeps), it looks every 0.5 ms, and a call it
+has seen at two looks gets a runner: an idle one signalled, else a spare's
+thread started (`sparesStarted`), else counted (`sparesExhausted`). Its QoS
+is user-initiated, read back (`watcherQoS`, 25 in the tests' lines), and
+`VM.shutdown` joins it; spares' threads are joined as the background
+workers' are. The main worker is never replaced.
+
+**Ending** (part 5). `Process>>awaitUnwinding` asks primitive 179 (`Foreign
+primCallOf:`) when its bound runs out: a Process in C is not cut off, the
+answer names the function (`Unwinding inC:function:after:`, on the
+Transcript), and the Process runs its unwinding when C returns (the door's
+countdown); `terminateReporting` does the same when the interrupt cannot be
+asked. `VM.shutdown(awayBoundNs:)` waits for a worker still in C at most
+its bound (the close's quiet bound, 5 s), then detaches its thread and
+names the call (`abandonedCalls`); `VM.destroy` then frees nothing and
+keeps the VM for the process's life (`VM.kept`); `ShellVM.close` says so on
+stderr and answers `destroyed: false` with `callsLeftInC`; a live Process
+in C is said with `inC=<function>`.
+
+The tests, each with the rule it holds and the variant that fails it (the
+start's rule is `awayStillCounted` with `awayKeepsEpoch`):
+
+| test | holds | fails it |
+|---|---|---|
+| `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` (inspect, full collection, a marking cycle to its final mark, an install, a redefinition) | each stop returns within 0.1 s while C holds; the answer and the buffer right after | the start's rule: no stop returns within 1 s |
+| `aCallThatComesBackDuringAStopWaitsAtTheDoor` | released inside a host stop, the worker waits at the door: nothing after the call runs during the stop; the door counted a wait | `awayNoDoor`: the call is counted and copied back during the stop; with the stop verifier on it traps (by hand) |
+| `collectionsGoOnWhileACallIsHeld` | 360 000 allocations of two Processes end in 0.4 s while C holds, 92 young collections | the start's rule: none in 20 s |
+| `twoProcessesMeetInC` (1 worker and 1 reader, 8 and 1, 8 and 8) | readers in read(2), the writer runs (on a spare when every worker reads) | the start's rule with no spares: the readers get no byte in 3 s |
+| `everyWorkerInCThenTheAskedNumberRunAndAnIdleVMWakesNothing` | spares run the work; after the calls return no more than two run (sampled), `overCapLeaves` 3; then no idle, watcher or spare wake-up in a second | (none: a count) |
+| `ForeignAwayHoldTests.anAddressNamedOnlyBy176sArrayKeepsItsMemory` | the memory is not freed under the call | `rootOnlyBuffers`: freed under the call (counted in C) |
+| `aBindingCompiledAgainAndRemovedWhileItsCallIsOut` | the Process goes on right; the new binding calls its new function | (none) |
+| `becomeOfAHeldBufferIsRefusedBothWays` | both refused, saying why; C's bytes in the program's buffer | `heldNotRefused`: exchanged; 39 844 of 40 000 bytes wrong in the program's buffer |
+| `aSendAfterACallRunsAMethodInstalledDuringIt` | the send after the call runs the method installed during it (12) | `awayNoFlush`: the old method (11) |
+| `aStackHeldOnlyByAnAwayWorkerIsScannedByProxy` | 51 collections of another nursery; the object whole (42) | `awayNotScanned`: by hand (it damages memory) |
+| `RelocationTests.theDoorStoresEpochZeroFirst` | the relocator keeps the block under the returning worker | `awayNoZero` (`withoutTheZeroAtTheDoorTheBlockIsFreedUnderTheReturningWorker`): freed |
+| `ForeignAwayEndTests.terminateTwiceWhileCHolds` | two terminates answer false within 3.5 s naming `kt_hold`; the ensure block runs when C returns, the statement after the call does not | the start's kernel methods: the ensure block never runs |
+| `aCloseWhileCHoldsGivesItsReportAndDoesNotHang` | the close returns, `destroyed: false`, `callsLeftInC: ["kt_hold"]` | the start's untimed join (`closeAwayBoundSeconds = .infinity`): no return while held |
+| `aCloseAfterCReturnedIsAsBefore` | freed, no call named | |
+| `aSaveWhileCHoldsWaitsAndIsRightAfter` | the save does not finish in 2 s while held; the saved image loads and holds the value stored after the call | |
+| `RandomForeignPrograms` (every configuration, interpreted and under the hot JIT) | ten seeds each with calls that return at once, sleep, yield or fill a copied or direct buffer: every answer the model's | |
+
+Part 2's tests that worked around "a stop waits": `ForeignCallTests.aStopWaitsForACallAndNamesItsWorker` turned round (`aStopDoesNotWaitForACall`); `ForeignDirectTests.aHeldDirectBufferStaysWholeWhileCollectionsRunAndAStopReturns` takes turns while C holds and asserts the stop returns; `aBufferHeldOnlyByTheCallStaysWhole` and `ForeignMemoryTests`' free run with the concurrent marker (they ran with `gc: "stw"`), the latter with a host stop and a state read while C holds.

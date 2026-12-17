@@ -76,13 +76,15 @@ Process >> stopForDebuggerAfterSend [
 
 { #category : #terminating }
 Process >> awaitUnwinding [
-	"The receiver is unwinding itself (terminateUnwinding) to its end: wait for that at most about Process unwindBudgetMs of 1 ms Delays, then end it where it stands. Answers true when it ended by itself, else the cut-off's description; a cut-off is counted and reported (Unwinding cutOff:after:)."
-	| waited |
+	"The receiver is unwinding itself (terminateUnwinding) to its end: wait for that at most about Process unwindBudgetMs of 1 ms Delays, then end it where it stands. Answers true when it ended by itself, else the cut-off's description; a cut-off is counted and reported (Unwinding cutOff:after:). Calling C, part 3: a Process inside a C call is not cut off, since nobody can stop C: this answers a description that names the function, and the Process runs its unwinding and ends when the call returns (Unwinding inC:function:after:)."
+	| waited name |
 	waited := 0.
 	[self isTerminated or: [waited >= Process unwindBudgetMs]] whileFalse: [
 		(Delay forMilliseconds: 1) wait.
 		waited := waited + 1].
 	self isTerminated ifTrue: [Unwinding forget: self. ^ true].
+	name := Foreign primCallOf: self.
+	name ifNotNil: [^ Unwinding inC: self function: name after: waited].
 	self primTerminate.
 	^ Unwinding cutOff: self after: waited
 ]
@@ -106,7 +108,10 @@ Process >> terminateReporting [
 	"terminate, answering true when the unwinding ran to its end and otherwise the cut-off's description (the Transcript's line without the count): what the development protocol's process.terminate answers."
 	self == ProcessorScheduler activeProcess ifTrue: [^ self unwindToEnd].
 	self isTerminated ifTrue: [^ true].
-	(self primInterrupt: 1) ifFalse: [self primTerminate. ^ true].
+	(self primInterrupt: 1) ifFalse: [
+		(Foreign primCallOf: self) ifNotNil: [:name | ^ Unwinding inC: self function: name after: 0].
+		self primTerminate.
+		^ true].
 	^ self awaitUnwinding
 ]
 

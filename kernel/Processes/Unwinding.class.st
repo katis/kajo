@@ -64,6 +64,16 @@ Unwinding class >> forget: aProcess [
 ]
 
 { #category : #noting }
+Unwinding class >> inC: aProcess function: aName after: aMilliseconds [
+	"Calling C, part 3: aProcess was asked to terminate and is inside a call of the C function aName, which nothing can stop: it is not cut off; it runs its unwinding and ends when the call returns. Written on the Transcript; answers the description."
+	| text |
+	text := 'Process ' , aProcess id printString , ' is inside the C function ' , aName printString , ' after '
+		, aMilliseconds printString , ' ms: it runs its unwinding and ends when the call returns'.
+	Transcript showLine: text.
+	^ text
+]
+
+{ #category : #noting }
 Unwinding class >> note: aBlock for: aProcess [
 	"aProcess is about to run aBlock while it unwinds."
 	lock isNil ifTrue: [self initialize].

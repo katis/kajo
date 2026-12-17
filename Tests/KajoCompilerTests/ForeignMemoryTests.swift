@@ -19,12 +19,12 @@ import KajoForeign
 /// after its hold, the late use's answer.
 private func freeWhileHeld(usesNotCounted: Bool) throws -> (whileHeld: UInt64, after: UInt64, found: UInt32, foundAfter: UInt32, late: String) {
         kt_creset()
-        // No concurrent marker: a cycle's final mark is a stop, and a stop
-        // asked for while C holds parks the freeing Process, which would
-        // then free only after the call returns.
+        // Calling C, part 3: with the concurrent marker (a cycle's final
+        // mark, a stop, no longer waits for the call; part 2 ran this with
+        // `gc: "stw"` because it did).
         var sw = ForeignTestSwitches()
         sw.usesNotCounted = usesNotCounted
-        let vm = try followupShell(workers: 8, gc: "stw", switches: sw)
+        let vm = try followupShell(workers: 8, switches: sw)
         defer { _ = vm.close() }
         let setup = try fev(vm, """
         | b | b := ExternalBytes new: 64.
@@ -35,9 +35,10 @@ private func freeWhileHeld(usesNotCounted: Bool) throws -> (whileHeld: UInt64, a
         let address = try #require(UInt64(setup))
         // One Process forks the call, waits until C holds it, forks the late
         // use (which waits until the free has taken the stamp) and frees.
-        // This thread enters the VM for no spawn, state or turn while C
-        // holds: an entry would wait for any stop asked for meanwhile, and
-        // the stop for the call.
+        // Calling C, part 3: this thread enters the VM while C holds (a
+        // host stop and the coordinator's state, below): part 2 could not,
+        // since an entry waited for any stop asked for meanwhile, and the
+        // stop for the call.
         let coordinator = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("""
         | sem late |
         sem := Semaphore new.
@@ -56,6 +57,8 @@ private func freeWhileHeld(usesNotCounted: Bool) throws -> (whileHeld: UInt64, a
         printLargestMargin("foreign.memory.held", .deadline, value: Date().timeIntervalSince(t0), bound: bound)
         try #require(kt_holding() == 1, "the call was not held within \(bound) s")
         usleep(600_000)
+        vm.vm.inspect { _ in () }
+        _ = vm.state(of: coordinator)
         let freesWhileHeld = kt_cfrees_of(address)
         kt_release()
         #expect(drive(vm, seconds: 600, margin: "foreign.memory.free") { vm.state(of: coordinator) == .terminated })

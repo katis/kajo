@@ -168,6 +168,10 @@ extension PlatformThread {
         return unsafe (t.map { unsafe PlatformThread(raw: $0) }, rc)
     }
 
+    /// Calling C, part 3, part 5: in the seeded build a detach joins (no
+    /// seeded scenario closes a VM with a call left in C).
+    func detach(_ file: StaticString = #fileID, _ line: UInt = #line) { unsafe join(file, line) }
+
     /// A scheduled join waits in the schedule for the thread's end, then
     /// reaps it.
     func join(_ file: StaticString = #fileID, _ line: UInt = #line) {

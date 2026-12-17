@@ -68,6 +68,10 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
     // in the special suite's programs only.
     var specials = SeededRandom(seed ^ 0x5350_4543_4941_4C53)
     let specialsOn = NativeTest.jitSpecial && randomSpecialPercent > 0
+    // Calling C, part 3: the foreign steps, from a stream of their own, in
+    // the calling-C suites' programs only (`RandomForeign.on`).
+    var foreigns = SeededRandom(seed ^ 0x464F_5245_4947_4E43)
+    let foreignOn = RandomForeign.on && randomForeignPercent > 0
     let k = 2 + rng.below(5)
     var objects: [[ModelValue]] = []
     var published: [Int?] = Array(repeating: nil, count: k)
@@ -100,6 +104,11 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
         var waitsLeft = waits
         var current = currents[i]
         for _ in 0..<n {
+            if foreignOn && foreigns.chance(randomForeignPercent) {
+                let f = randomForeignStep(&foreigns)
+                acc &+= f.add
+                out += f.lines
+            }
             if stores.chance(randomStorePercent) {
                 // The value: an integer, the current object, or a new Array
                 // (young, its holder made by the root or promoted).
@@ -342,6 +351,7 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
     }
     root += ["push_temp 0", "return_top"]
     src += "method UndefinedObject root temps=1\n" + root.map { "  \($0)" }.joined(separator: "\n") + "\nend\n"
+    if foreignOn { src += randomForeignSource }
     if specialsOn {
         src += "method Object = temps=0\n  push_self\n  push_temp 0\n  identical\n  return_top\nend\n"
         src += "method Object value temps=0\n  push_self\n  return_top\nend\n"
@@ -547,6 +557,11 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
                                // symbol-table verifier at every stop that
                                // follows inserts.
                                c.verifySymbols = true
+                               // Calling C, part 3: the engine in Swift and
+                               // its library (`RandomForeignPrograms.swift`).
+                               if RandomForeign.on {
+                                   c.foreign = ForeignConfig(engine: randomForeignEngine, libraries: ["rp": randomForeignLibrary])
+                               }
                                // The native tier's core, part 2: late binding,
                                // the publisher thread with no pause between two.
                                if native && NativeTest.lateBinding {

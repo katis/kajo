@@ -592,6 +592,11 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
     if let problem = namesProblemAfter(m, parts.count > 4 ? parts[4] : m.nilObject, shapes: shapes, pools: newPools) {
         return .failure(Refusal(problem))
     }
+    // Calling C, part 3: no body C holds in a call is reshaped or forwarded.
+    if let vm = unsafe workerOf(m.state).pointee.vm,
+       let why = unsafe foreignHeldRefusal(vm, om, objects: forwardFrom + forwardTo, classes: shapes.map { $0.index }) {
+        return .failure(Refusal(why))
+    }
     // --- allocate: dictionaries, pools, then the bodies
     let ctx = unsafe m.state.pointee.context
     var dictObjects: [Oop] = []

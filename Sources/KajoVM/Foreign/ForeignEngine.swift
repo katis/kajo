@@ -59,7 +59,51 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// The broken variant of part 4's rule: a declared length is not
     /// checked before the call.
     public var lengthsNotChecked = false
+    /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): the broken
+    /// variants of the away protocol, each one rule of the door or of
+    /// leaving off (the young model's switches of the same names). Still
+    /// counted in `active`: every stop waits for the call (the start's
+    /// behaviour).
+    public var awayStillCounted = false
+    /// No wait at the door while a stop runs.
+    public var awayNoDoor = false
+    /// No 0 before E at the door.
+    public var awayNoZero = false
+    /// No flush of the lookup caches and the go-on token at the door.
+    public var awayNoFlush = false
+    /// The epoch word kept while away (the start's blocking region): with
+    /// `awayStillCounted` the start's rule whole.
+    public var awayKeepsEpoch = false
+    /// A round acknowledges an away worker by proxy with no scan of its
+    /// stack.
+    public var awayNotScanned = false
+    /// The held bodies are not refused to `become:`, forward and reshape.
+    public var heldNotRefused = false
+    /// Part 2's rule for 176: only an `InOutBytes` and a byte object passed
+    /// where it lies are held by a pending root for the call, an address
+    /// not (a stop during the call may then free it and what it names).
+    public var rootOnlyBuffers = false
+    /// Tests: called on the worker's own thread right after it went away
+    /// and before C is called, with the worker's index (a test holds the
+    /// state there).
+    public var afterAway: (@Sendable (Int) -> Void)? = nil
+    /// Tests: called on the worker's own thread after C returned and
+    /// before the door.
+    public var beforeDoor: (@Sendable (Int) -> Void)? = nil
     public init() {}
+    public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
+        a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
+            && a.heapPointerPassed == b.heapPointerPassed && a.directForAny == b.directForAny && a.usesNotCounted == b.usesNotCounted
+            && a.cacheIgnoresGeneration == b.cacheIgnoresGeneration && a.lengthsNotChecked == b.lengthsNotChecked
+            && a.awayStillCounted == b.awayStillCounted && a.awayNoDoor == b.awayNoDoor && a.awayNoZero == b.awayNoZero
+            && a.awayNoFlush == b.awayNoFlush && a.awayNotScanned == b.awayNotScanned && a.heldNotRefused == b.heldNotRefused
+            && a.awayKeepsEpoch == b.awayKeepsEpoch && a.rootOnlyBuffers == b.rootOnlyBuffers
+            && (a.afterAway == nil) == (b.afterAway == nil) && (a.beforeDoor == nil) == (b.beforeDoor == nil)
+    }
+    /// The away rules these switches turn off.
+    var awayRules: AwayRules {
+        AwayRules(counted: awayStillCounted, noDoor: awayNoDoor, noZero: awayNoZero, noFlush: awayNoFlush, keepsEpoch: awayKeepsEpoch)
+    }
 }
 
 /// What a host hands the VM for calling C (one reference in
@@ -87,9 +131,19 @@ public final class ForeignConfig: Sendable {
     public let checking: Bool
     public let report: (@Sendable (String) -> Void)?
 
+    /// Calling C, part 3, part 4 (docs/modules/ffi-leave-vm.md): spare
+    /// workers made with the VM, their tables reserved and no thread or
+    /// nursery memory used until one is wanted: when every background
+    /// worker that could run Kajo code is in C and Processes are ready, a
+    /// spare runs them. At most `Header.maxNurseries` workers in all have a
+    /// nursery, so fewer when the background workers are many
+    /// (`VMConfig.spareWorkers`).
+    public let spareWorkers: Int
+
     public init(engine: ForeignEngine?, refusal: String? = nil, stamp: Int64? = nil,
                 libraries: [String: [String: UInt]] = [:], switches: ForeignTestSwitches = ForeignTestSwitches(),
-                checking: Bool = false, report: (@Sendable (String) -> Void)? = nil) {
+                checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, spareWorkers: Int = 8) {
+        self.spareWorkers = max(0, spareWorkers)
         self.engine = engine
         self.refusal = refusal
         self.stamp = stamp
@@ -101,6 +155,20 @@ public final class ForeignConfig: Sendable {
 }
 
 extension VMConfig {
+    /// Calling C, part 3, part 4: the spare workers this VM is made with:
+    /// none unless it may call C (a host handed it the engine and allows
+    /// it); with a nursery, no more than `Header.maxNurseries` workers in
+    /// all (the main, background, spare and host workers).
+    var spareWorkers: Int {
+        guard let f = foreign, f.engine != nil, f.refusal == nil else { return 0 }
+        if nursery.enabled { return Swift.max(0, Swift.min(f.spareWorkers, Header.maxNurseries - (backgroundWorkers + 2))) }
+        return f.spareWorkers
+    }
+
+    /// The worker table's size: the main worker, the background workers,
+    /// the spare workers and the host's.
+    var workerSlots: Int { backgroundWorkers + spareWorkers + 2 }
+
     /// Calling C (`ForeignConfig`), behind `nativeTier`'s one reference.
     var foreign: ForeignConfig? {
         get { nativeTier?.foreign }

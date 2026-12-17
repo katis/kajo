@@ -65,6 +65,20 @@ Foreign class >> primCall: aMethod arguments: anArray [
 ]
 
 { #category : #primitives }
+Foreign class >> primCallOf: aProcess [
+	"Calling C, part 3: the name of the C function aProcess is in a call of now, or nil."
+	<primitive: 179>
+	^ nil
+]
+
+{ #category : #primitives }
+Foreign class >> primHeld: anObject [
+	"Calling C, part 3: whether C holds anObject's body in a call now (a become: of it is refused)."
+	<primitive: 180>
+	^ false
+]
+
+{ #category : #primitives }
 Foreign class >> primResolve: aMethod library: names addressClass: aClass [
 	"True, or why the binding's function was not resolved (a String)."
 	<primitive: 174>

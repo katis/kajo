@@ -137,5 +137,17 @@ uint32_t kt_hold_fill_found(void);
 /// The same count read again after the hold, before writing: the buffer
 /// stayed whole while C held it.
 uint32_t kt_hold_fill_found_after(void);
+/// Calling C, part 3 (docs/modules/ffi-leave-vm.md): a pipe Processes meet
+/// in. `kt_pipe_open` makes it (closing an earlier one); `kt_pipe_read`
+/// blocks in read(2) for one byte and answers it (-1 at the end);
+/// `kt_pipe_write` writes one byte; `kt_pipe_readers` is how many readers
+/// are inside read(2) now; `kt_pipe_close` closes both ends.
+int32_t kt_pipe_open(void);
+int32_t kt_pipe_read(void);
+int32_t kt_pipe_write(uint8_t b);
+int32_t kt_pipe_readers(void);
+void kt_pipe_close(void);
+/// Sleep in C for `us` microseconds (nanosleep).
+void kt_sleep_us(uint32_t us);
 
 #endif

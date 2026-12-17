@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "kajo_test_functions.h"
 
 int64_t kt_add3(int64_t a, int32_t b, uint8_t c) { return a + b + c; }
@@ -206,6 +207,30 @@ void kt_creset(void) {
     pthread_mutex_unlock(&ct_lock);
 }
 
+// Calling C, part 3: the pipe.
+static int kt_fds[2] = {-1, -1};
+static _Atomic int32_t kt_readers;
+int32_t kt_pipe_open(void) {
+    if (kt_fds[0] >= 0) { close(kt_fds[0]); close(kt_fds[1]); kt_fds[0] = kt_fds[1] = -1; }
+    return pipe(kt_fds);
+}
+int32_t kt_pipe_read(void) {
+    uint8_t b = 0;
+    atomic_fetch_add(&kt_readers, 1);
+    ssize_t n = read(kt_fds[0], &b, 1);
+    atomic_fetch_sub(&kt_readers, 1);
+    return n == 1 ? b : -1;
+}
+int32_t kt_pipe_write(uint8_t b) { return (int32_t)write(kt_fds[1], &b, 1); }
+int32_t kt_pipe_readers(void) { return atomic_load(&kt_readers); }
+void kt_pipe_close(void) {
+    if (kt_fds[0] >= 0) { close(kt_fds[0]); close(kt_fds[1]); kt_fds[0] = kt_fds[1] = -1; }
+}
+void kt_sleep_us(uint32_t us) {
+    struct timespec t = { us / 1000000, (long)(us % 1000000) * 1000 };
+    while (nanosleep(&t, &t) != 0) {}
+}
+
 #define F(n) { #n, (void *)n }
 static const kajo_test_function kajo_test_functions[] = {
     F(kt_add3), F(kt_mix), F(kt_f32), F(kt_nine), F(kt_u64), F(kt_neg8), F(kt_max8), F(kt_str), F(kt_ptr), F(kt_not),
@@ -216,6 +241,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_hold_fill_found), F(kt_hold_fill_found_after), F(kt_holding), F(kt_release), F(kt_fill_check2), F(kt_fill_check_in),
     F(kt_count_sum), F(kt_count_cell32), F(kt_count_cell64), F(kt_count_two),
     F(kt_over), F(kt_under), F(kt_write_ro),
+    F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us),
     { 0, 0 }
 };
 

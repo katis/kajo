@@ -103,6 +103,18 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.cacheIgnoresGeneration": .test("ForeignCacheTests.swift", "staleLine"),
     // Calling C, part 2, part 4: a length not checked.
     "ForeignTestSwitches.lengthsNotChecked": .test("ForeignLengthTests.swift", "withTheLengthsNotCheckedCIsCalledPastTheBuffer"),
+    // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the away protocol's
+    // broken variants and the tests' hooks.
+    "ForeignTestSwitches.awayStillCounted": .test("ForeignAwayTests.swift", "aStopDuringAHeldCallReturnsAtOnce"),
+    "ForeignTestSwitches.awayKeepsEpoch": .test("ForeignAwayTests.swift", "collectionsGoOnWhileACallIsHeld"),
+    "ForeignTestSwitches.awayNoDoor": .test("ForeignAwayTests.swift", "aCallThatComesBackDuringAStopWaitsAtTheDoor"),
+    "ForeignTestSwitches.beforeDoor": .test("ForeignAwayTests.swift", "aCallThatComesBackDuringAStopWaitsAtTheDoor"),
+    "ForeignTestSwitches.awayNoZero": .test("RelocationTests.swift", "doorWindow"),
+    "ForeignTestSwitches.awayNoFlush": .test("ForeignAwayHoldTests.swift", "aSendAfterACallRunsAMethodInstalledDuringIt"),
+    "ForeignTestSwitches.awayNotScanned": .test("ForeignAwayHoldTests.swift", "aStackHeldOnlyByAnAwayWorkerIsScannedByProxy"),
+    "ForeignTestSwitches.heldNotRefused": .test("ForeignAwayHoldTests.swift", "becomeOfAHeldBufferIsRefusedBothWays"),
+    "ForeignTestSwitches.rootOnlyBuffers": .test("ForeignAwayHoldTests.swift", "anAddressNamedOnlyBy176sArrayKeepsItsMemory"),
+    "ForeignTestSwitches.afterAway": .test("ForeignAwayTests.swift", "aCallThatComesBackDuringAStopWaitsAtTheDoor"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),

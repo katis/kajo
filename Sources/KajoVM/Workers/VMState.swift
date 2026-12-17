@@ -190,6 +190,19 @@ struct WorkerShared: ~Copyable {
     /// region (acknowledged by proxy, its stack scanned by the opener).
     var inside: UnsafeMutablePointer<Bool>
     var blocking: UnsafeMutablePointer<Bool>
+    /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): per participant,
+    /// in a C call that went away (not counted in `active`, acknowledged by
+    /// proxy with its stack scanned, its epoch word quiescent, `inside`
+    /// still set); the call each is in; how many are away; the calls made
+    /// away so far (each call's number).
+    var away: UnsafeMutablePointer<Bool>
+    var awayCalls: UnsafeMutablePointer<AwayCall>
+    var awayCount = 0
+    var awaySeq: UInt64 = 0
+    /// The broken variant `awayNotScanned` (`ForeignTestSwitches`): a round
+    /// acknowledges an away worker by proxy as if it were outside, with no
+    /// scan of its stack. Set before any worker runs.
+    var awayNoScan = false
     /// Module 7: stop requesters waiting for every young collection to end
     /// (no collection opens while nonzero), and the collections open.
     var stwWanted = 0
@@ -205,6 +218,18 @@ struct WorkerShared: ~Copyable {
     /// The `pointersTo:` follow-up: slots the current stop's walk compared
     /// (primitives 169 and 170), for its record.
     var words: UInt64 = 0
+}
+
+/// Calling C, part 3: the call a worker is away in (safepoint mutex). The
+/// entry is the `ForeignEntry` unretained (the table keeps every entry it
+/// published until the VM's end).
+@unsafe struct AwayCall {
+    var entry: UnsafeMutableRawPointer? = nil
+    /// The call's number (`awaySeq` when it went away), 0 when none.
+    var seq: UInt64 = 0
+    var sinceNs: UInt64 = 0
+    /// The Process's record.
+    var record = -1
 }
 
 /// The final mark on the devices: where a parker was when the stop found it.
@@ -495,6 +520,16 @@ enum Counter: Int, CaseIterable {
     /// Calling C, part 2, part 5: what the checking mode found after calls
     /// (a guard byte written, a ByteArray argument written), one each.
     case foreignFindings
+    /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): calls that came
+    /// back while a stop ran and waited at the door, and how long; a
+    /// `become:`, forward or reshape refused because C held a body it
+    /// named.
+    case foreignDoorWaits, foreignDoorWaitNs, foreignHeldRefused
+    /// Calling C, part 3, part 4: spare workers' threads started, times a
+    /// spare was wanted and none was left, the watcher's wake-ups and looks,
+    /// and slices that left a worker because more than the asked number of
+    /// background workers ran Kajo code (a call had come back).
+    case sparesStarted, sparesExhausted, watcherWakes, watcherLooks, overCapLeaves
 }
 
 /// A snapshot of the counters.

@@ -436,11 +436,12 @@ public enum Headless {
         guard options.logCapacity >= 1 else { return .failure(.unsupported("log capacity: at least 1")) }
         vc.logCapacity = options.logCapacity
 
-        if let problem = vc.nursery.validate(workers: options.workers + 2) { return .failure(.unsupported("nursery: \(problem)")) }
+        // Calling C, part 3, part 4: the spare workers have nurseries too.
+        if let problem = vc.nursery.validate(workers: vc.workerSlots) { return .failure(.unsupported("nursery: \(problem)")) }
         var config = ObjectMemoryConfig()
         config.heapBytes = options.heapMiB << 20
-        config.reserveBytes = vc.nursery.reserveBytes(workers: options.workers + 2)
-        config.nurseryRegionBytes = vc.nursery.regionBytes(workers: options.workers + 2)
+        config.reserveBytes = vc.nursery.reserveBytes(workers: vc.workerSlots)
+        config.nurseryRegionBytes = vc.nursery.regionBytes(workers: vc.workerSlots)
         config.entryCapacity = options.entries
         config.stress = StressFlags(parsing: options.stress)
         options.level.apply(&vc, &config)
@@ -578,6 +579,11 @@ public enum Headless {
             // Calling C, part 1: C functions called, and calls refused for a value.
             ("foreignCalls", v[.foreignCalls]), ("foreignRefused", v[.foreignRefused]),
             ("foreignDirect", v[.foreignDirect]), ("foreignCopied", v[.foreignCopied]), ("foreignFindings", v[.foreignFindings]),
+            // Calling C, part 3: the door, the held bodies, the spares and the watcher.
+            ("foreignDoorWaits", v[.foreignDoorWaits]), ("foreignDoorWaitNs", v[.foreignDoorWaitNs]),
+            ("foreignHeldRefused", v[.foreignHeldRefused]), ("sparesStarted", v[.sparesStarted]),
+            ("sparesExhausted", v[.sparesExhausted]), ("watcherWakes", v[.watcherWakes]), ("watcherLooks", v[.watcherLooks]),
+            ("overCapLeaves", v[.overCapLeaves]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),
@@ -852,7 +858,7 @@ func markingReport(_ vm: VM, stops: [StopRecord]) -> [(String, String)] {
         ("markerSlowdown", "\(vm.markerSlowdown)"), ("markerSlowSpins", "\(c.markerSlowSpins)"),
         ("markerSlowSpinMs", ms(c.markerSlowSpinNs)),
         ("qosRaisedCycles", "\(log.filter { $0.completed && $0.markerQoS == ThreadPriority.userInitiated.rawValue }.count)"),
-    ] + stallReport(vm) + finalMarkReport(stops: stops, log: log, workerCount: vm.config.backgroundWorkers + 2) + [
+    ] + stallReport(vm) + finalMarkReport(stops: stops, log: log, workerCount: vm.workerCount) + [
         ("finalGiveUps", "\(c.finalGiveUps)"), ("finalOverruns", "\(c.finalOverruns)"),
         ("finalUnitsMax", log.map(\.finalWorkUnitsMax).max().map { "\($0)" } ?? "-"),
     ] + rootScanReport(vm.rootScanStats)
@@ -1240,7 +1246,7 @@ func youngReport(_ vm: VM, ms: Double) -> [(String, String)] {
     let off = log.filter(\.offloaded).map(\.totalNs)
     let lat = rounds.map(\.latencyNs)
     var edenWaits: UInt64 = 0, edenNs: UInt64 = 0, edenMax: UInt64 = 0, del: UInt64 = 0
-    for i in 0..<(vm.config.backgroundWorkers + 2) {
+    for i in 0..<vm.workerCount {
         let w = vm.youngWorkerCounters(i)
         edenWaits &+= w.edenWaits
         edenNs &+= w.edenWaitNs

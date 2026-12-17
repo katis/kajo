@@ -375,6 +375,10 @@ extension NurseryShared {
 struct VMEndReport: Sendable {
     /// The VM had nurseries: the final collection ran.
     var ran = false
+    /// Calling C, part 3, part 5: the calls `shutdown` left in C. When there
+    /// are any the VM was not ended: nothing was freed (the thread comes
+    /// back to it when C returns), and `VM.kept` keeps it.
+    var callsLeftInC: [String] = []
     /// Young objects (and their bytes) the final collection promoted.
     var promotedObjects: UInt64 = 0
     var promotedBytes: UInt64 = 0

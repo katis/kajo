@@ -394,6 +394,8 @@ struct CacheEntry {
         if let vm = unsafe workerOf(state).pointee.vm {
             var ok = false
             unsafe stopWorld(vm, workerOf(state), retry: true) { _ in
+                // Calling C, part 3: a body C holds in a call is not exchanged.
+                if unsafe foreignHeldRefusal(vm, om, objects: [a, b]) != nil { return }
                 do { try om.becomeExchange(a, b); ok = true } catch {}
             }
             return ok

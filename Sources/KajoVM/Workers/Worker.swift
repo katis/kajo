@@ -128,6 +128,11 @@ enum LeaveReason: UInt8, Sendable {
     /// the last binding this worker called. Last, so no offset the
     /// interpreter or a native module reads moves.
     var foreignCache = ForeignCacheLine()
+    /// Calling C, part 3, part 4 (`Workers/Spares.swift`): the VM's run
+    /// slots and watcher, nil in a VM with no spare workers. Written once
+    /// before any worker runs. Last, so no offset the interpreter or a
+    /// native module reads moves.
+    var runs: UnsafeMutablePointer<RunSlots>? = nil
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

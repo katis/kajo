@@ -53,6 +53,119 @@ func leaveVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 
     return waited
 }
 
+// MARK: - calling C, part 3: away
+
+/// The broken variants of the away protocol (`ForeignTestSwitches`; the
+/// young model's switches): each turns one rule off.
+struct AwayRules {
+    /// Still counted in `active`: a stop waits for the call (as before
+    /// part 3).
+    var counted = false
+    /// No wait at the door while a stop runs.
+    var noDoor = false
+    /// No 0 before E at the door (the relocator's rule).
+    var noZero = false
+    /// No `noteEpoch` at the door: lookup caches and the go-on token as
+    /// they were before the call.
+    var noFlush = false
+    /// The epoch word kept while away (as a blocking region keeps it): a
+    /// young collection's eden waits for the call (the start's rule).
+    var keepsEpoch = false
+}
+
+/// A C call goes away (docs/modules/ffi-leave-vm.md, part 3): `w`'s
+/// registers are saved (`primitiveSend`) and it holds no body pointer and
+/// no hazard slot. Under the safepoint mutex: every round it owes is done
+/// by itself, its stack scanned; then it is away (not counted in `active`,
+/// acknowledged by proxy with its stack scanned, `inside` still set so a
+/// save waits for it), its epoch word quiescent, its call named for the
+/// watcher, `terminate` and the close; a stopper waiting for it is woken.
+/// From here until `awayEnd` its thread touches nothing of the VM.
+func awayBegin(_ vm: VMPointer, _ w: WorkerPointer, _ entry: UnsafeMutableRawPointer?, _ rules: AwayRules) {
+    let sp = unsafe vm.pointee.safepoint
+    let i = unsafe w.pointee.index
+    unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
+    unsafe youngAwayLocked(vm, w)
+    // No body pointer from here on (rounds done above advanced the word).
+    if !rules.keepsEpoch { unsafe epochQuiesce(vm, w) }
+    if !rules.counted { unsafe sp.pointee.active -= 1 }
+    unsafe sp.pointee.away[i] = true
+    unsafe sp.pointee.awayCount += 1
+    unsafe sp.pointee.awaySeq &+= 1
+    unsafe sp.pointee.awayCalls[i] = AwayCall(entry: entry, seq: sp.pointee.awaySeq, sinceNs: nanoseconds(), record: w.pointee.record)
+    // Part 4: a runner away gives its slot's running place back.
+    let runs = unsafe w.pointee.runs
+    let runner = unsafe runs != nil && isRunner(vm, w)
+    if runner, let r = unsafe runs { unsafe r.pointee.away.store(r.pointee.away.load(ordering: .relaxed) &+ 1, ordering: .relaxed) }
+    unsafe vm.pointee.safepointCond.broadcast()
+    unsafe vm.pointee.safepointLock.unlock()
+    // Part 4: work is ready beside this call: the watcher looks (once until
+    // it sleeps again).
+    if runner, let r = unsafe runs, unsafe r.pointee.readyAny.load(ordering: .relaxed) != 0,
+       unsafe !r.pointee.watcherAwake.load(ordering: .relaxed) {
+        unsafe schedLock(vm)
+        unsafe wakeWatcherLocked(vm, r)
+        unsafe schedUnlock(vm)
+    }
+}
+
+/// C returned: the door. Under the safepoint mutex: wait while a stop is
+/// requested or runs, count in `active` again, no longer away; then the
+/// epoch word as `enterVM` stores it (0, E, E) and the lookup caches and
+/// the go-on token as a park leaves them (`noteEpoch`). Nothing of the
+/// heap is read before it. Answers the nanoseconds it waited at the door.
+@discardableResult
+func awayEnd(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) -> UInt64 {
+    let sp = unsafe vm.pointee.safepoint
+    let i = unsafe w.pointee.index
+    unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
+    var waited: UInt64 = 0
+    // Still counted (the start's rule), a stop waits for this worker to
+    // park at its next poll: it must not wait for the stop here.
+    if unsafe sp.pointee.requested && !rules.noDoor && !rules.counted {
+        let t0 = nanoseconds()
+        while unsafe sp.pointee.requested { unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock) }
+        waited = nanoseconds() &- t0
+    }
+    if !rules.counted { unsafe sp.pointee.active += 1 }
+    unsafe sp.pointee.away[i] = false
+    unsafe sp.pointee.awayCount -= 1
+    unsafe sp.pointee.awayCalls[i] = AwayCall()
+    if let r = unsafe w.pointee.runs, unsafe isRunner(vm, w) {
+        unsafe r.pointee.away.store(r.pointee.away.load(ordering: .relaxed) &- 1, ordering: .relaxed)
+    }
+    let epoch = unsafe sp.pointee.epoch
+    unsafe vm.pointee.safepointLock.unlock()
+    if rules.noZero {
+        unsafe epochWake(vm, w, zero: false)
+    } else {
+        unsafe epochEnter(vm, w)
+    }
+    if !rules.noFlush { unsafe noteEpoch(w, epoch) }
+    // Part 5: a terminate or an interrupt asked for while C held the call
+    // is taken at the first poll after it (`terminate`'s exit blocks run as
+    // soon as C returns), not at the budget check up to `pollEvery` polls
+    // later.
+    if unsafe vm.shared(i).pointee.attention.load(ordering: .relaxed) != 0 { unsafe w.pointee.interp.countdown = 1 }
+    if waited > 0 {
+        unsafe vm.count(.foreignDoorWaits)
+        unsafe vm.count(.foreignDoorWaitNs, waited)
+    }
+    return waited
+}
+
+/// Calling C, part 3: the calls in C now, by worker (safepoint mutex):
+/// worker, the call's number, since when, the record and the entry.
+func awayCallsNow(_ vm: VMPointer) -> [(worker: Int, call: AwayCall)] {
+    var out: [(Int, AwayCall)] = []
+    unsafe vm.pointee.safepointLock.lock()
+    for i in unsafe 0..<vm.pointee.workerCount where unsafe vm.pointee.safepoint.pointee.away[i] {
+        unsafe out.append((i, vm.pointee.safepoint.pointee.awayCalls[i]))
+    }
+    unsafe vm.pointee.safepointLock.unlock()
+    return out
+}
+
 /// At a poll that found the flag set. The registers are saved.
 @inline(never)
 func park(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) {
@@ -195,6 +308,9 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     }
     let t1 = nanoseconds()
     let wakeups = unsafe sp.pointee.wakeups
+    // Calling C, part 3: no worker comes back from C while a stop runs
+    // (the door); the count away is read again at the release.
+    let awayAtStop = unsafe sp.pointee.awayCount
     let slowest = unsafe sp.pointee.lastParker
     let slowestVia = unsafe sp.pointee.lastParkerVia
     let fromWaits = unsafe sp.pointee.parkedFromWaits
@@ -221,6 +337,9 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
     if unsafe vm.pointee.config.verifyStops && sp.pointee.wakeups != wakeups {
         unsafe verifierFailed(vm, .stopVerifierFailures, "a parked worker left its park while the stop's work ran")
+    }
+    if unsafe vm.pointee.config.verifyStops && sp.pointee.awayCount < awayAtStop {
+        unsafe verifierFailed(vm, .stopVerifierFailures, "a worker came back from C while the stop's work ran")
     }
     if unsafe vm.pointee.config.verifyStops { unsafe verifyBarrierWordLocked(vm) }
     // Module 4: a full collection a scavenge requested keeps every poll on

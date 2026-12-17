@@ -57,6 +57,14 @@ func makeReadyLocked(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, fromBlocked:
     unsafe vm.pointee.queues[queueCount + q] = p.raw
     if main { return true }
     if unsafe vm.pointee.sched.pointee.idleWorkers > 0 { unsafe vm.pointee.schedCond.signal() }
+    // Calling C, part 3, part 4: work is ready; with a runner away in C and
+    // no idle worker, the watcher looks.
+    if let r = unsafe w.pointee.runs {
+        unsafe r.pointee.readyAny.store(1, ordering: .relaxed)
+        if unsafe r.pointee.away.load(ordering: .relaxed) > 0 && vm.pointee.sched.pointee.idleWorkers == 0 {
+            unsafe wakeWatcherLocked(vm, r)
+        }
+    }
     return false
 }
 
@@ -99,6 +107,11 @@ func dequeueLocked(_ vm: VMPointer, main: Bool, minPriority: Int, for w: WorkerP
             // Module 9b: an interrupt goes with the Process to its worker.
             unsafe w.pointee.interrupt = r.pointee.interrupt
             unsafe r.pointee.interrupt = 0
+            // Calling C, part 3, part 4: the watcher's hint, cleared when
+            // no "any" Process is left.
+            if !main, let runs = unsafe w.pointee.runs, unsafe !anyReadyLocked(vm, main: false) {
+                unsafe runs.pointee.readyAny.store(0, ordering: .relaxed)
+            }
             return head
         }
         prio -= 1

@@ -1,5 +1,12 @@
 import Synchronization
 
+/// Calling C, part 3: no call for `n` participants.
+private func awayCalls(_ n: Int) -> UnsafeMutablePointer<AwayCall> {
+    let p = UnsafeMutablePointer<AwayCall>.allocate(capacity: n)
+    unsafe p.initialize(repeating: AwayCall(), count: n)
+    return unsafe p
+}
+
 /// False flags for `n` participants.
 private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     let p = UnsafeMutablePointer<Bool>.allocate(capacity: n)
@@ -27,7 +34,9 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         var config = config
         if !config.stress.isEmpty { config.pollEvery = 1 }
         let om = image.om
-        let workerCount = config.backgroundWorkers + 2
+        // Calling C, part 3, part 4: the spare workers sit between the
+        // background workers and the host's (always the last).
+        let workerCount = config.workerSlots
         // Module 8c: room for every saved Process the image holds.
         if image.hasSavedProcesses { config.recordCapacity = max(config.recordCapacity, savedProcessCount(image) + 1024) }
         // The safepoint flag and (word 2) module 5's barrier word, one line.
@@ -62,7 +71,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe state.initialize(to: VMState(
             om: om, image: image, config: config, nilObject: image.nilObject, workers: workers, workerCount: workerCount,
             flag: flag, safepoint: lined(SafepointState(stops: stops, parts: .allocate(capacity: workerCount + 3),
-                                                        inside: flags(workerCount + 3), blocking: flags(workerCount + 3))),
+                                                        inside: flags(workerCount + 3), blocking: flags(workerCount + 3),
+                                                        away: flags(workerCount + 3), awayCalls: awayCalls(workerCount + 3))),
             safepointLock: makeMutex(), safepointCond: makeCond(),
             sched: lined(SchedulerState(hopLatencies: RecordRing(capacity: config.logCapacity))), queues: queues, records: records, schedLock: makeMutex(), schedCond: makeCond(),
             doneCond: makeCond(), externalHead: lined(Atomic<UInt>(0)), pending: lined(PendingState()),
@@ -71,10 +81,18 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             finalization: lined(FinalizationState()), epoch: lined(VMWord<UInt64>(1)), hazardsHeld: lined(VMWord<Int>(0)),
             enterWindow: lined(EnterWindowHook()), saveHold: lined(Atomic<Bool>(false)), slowPolls: lined(Atomic<Int>(0)),
             savedImages: SavedImages(), intern: lined(InternState()), internLock: makeMutex(), life: life))
+        // Calling C, part 3: the broken variant of the proxy's scan.
+        unsafe state.pointee.safepoint.pointee.awayNoScan = config.foreign?.switches.awayNotScanned ?? false
         let seed = config.perturb?.seed ?? 0x9E37_79B9_7F4A_7C15
         for i in 0..<workerCount {
             unsafe workers[i] = Worker.make(image: image, vm: state, index: i, isMain: i == 0, flag: flag,
                                             pollEvery: config.pollEvery, seed: seed &+ UInt64(i) &* 0x9E37_79B9)
+        }
+        // Calling C, part 3, part 4: the run slots and the watcher's state.
+        if config.spareWorkers > 0 {
+            let runs = unsafe lined(RunSlots(cap: config.backgroundWorkers, firstSpare: config.backgroundWorkers + 1,
+                                             spares: config.spareWorkers))
+            for i in 0..<workerCount { unsafe workers[i].pointee.runs = runs }
         }
         // AOT 1: bind the native module before anything runs or allocates
         // (the image is as loaded: nothing young).
@@ -311,6 +329,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     func takeSavedImages() -> [[UInt8]] { unsafe state.pointee.savedImages.take() }
 
     var config: VMConfig { unsafe state.pointee.config }
+    /// The worker table's size: main, background, spare and host workers.
+    var workerCount: Int { unsafe state.pointee.workerCount }
     var ref: VMRef { unsafe VMRef(vm: state, life: life) }
 
     /// Signals and roots refused because the VM had ended, a late Delay's
@@ -345,36 +365,87 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         // the collector it waits for (`stallsEnabled`) from its first slice.
         unsafe startMarkerThread(state)
         for i in 1...max(1, config.backgroundWorkers) where i <= config.backgroundWorkers {
-            let w = unsafe state.worker(i)
-            let (t, rc) = unsafe PlatformThread.create(priority: .userInitiated, arg: UnsafeMutableRawPointer(w)) { arg in
-                let w = unsafe arg.assumingMemoryBound(to: Worker.self)
-                unsafe backgroundLoop(w.pointee.vm.unsafelyUnwrapped, w)
-                return nil
-            }
-            precondition(rc == 0, "pthread_create failed: \(rc)")
-            unsafe w.pointee.thread = t
+            unsafe startRunnerThread(state, state.worker(i))
         }
+        // Calling C, part 3, part 4: the spares start when the watcher wants
+        // one.
+        unsafe startWatcher(state)
         unsafe startYoungCollector(state)
         if config.nativeBindLate && config.nativePublisherThread { unsafe startPublisherThread(state) } else if config.nativeJit != nil && config.nativePublisherThread { unsafe startCompileThread(state) }
     }
 
     /// Stop and join the background workers (each finishes its slice).
     /// Processes stay as they are.
-    func shutdown() {
+    /// Calling C, part 3, part 5: a worker still inside a C call is waited
+    /// for at most `awayBoundNs`; one still away then is not joined (its
+    /// thread is detached) and its call is named in the answer and in
+    /// `abandonedCalls`: the VM must then not be destroyed, since that
+    /// thread comes back to it when C returns (`ShellVM.close` keeps it).
+    @discardableResult
+    func shutdown(awayBoundNs: UInt64 = 5_000_000_000) -> [String] {
         unsafe stopPublisherThread(state)
+        unsafe stopWatcher(state)
         unsafe state.pointee.schedLock.lock()
         unsafe state.pointee.sched.pointee.shutdown = true
         unsafe state.pointee.schedCond.broadcast()
         unsafe state.pointee.schedLock.unlock()
+        var abandoned: [String] = []
+        let deadline = awayBoundNs == .max ? .max : nanoseconds() &+ awayBoundNs
         for i in unsafe 0..<state.pointee.workerCount {
             if let t = unsafe state.worker(i).pointee.thread {
-                unsafe t.join()
+                while let _ = awayCall(i), nanoseconds() < deadline { Sleep.microseconds(1_000) }
+                if let name = awayCall(i) {
+                    abandoned.append(name)
+                    unsafe t.detach()
+                } else {
+                    unsafe t.join()
+                }
                 unsafe state.worker(i).pointee.thread = nil
             }
         }
         unsafe stopYoungCollector(state)
         unsafe stopMarkerThread(state)
+        abandonedCalls = abandoned
+        return abandoned
     }
+
+    /// Calling C, part 3, part 5: the C function worker `i` is in a call of
+    /// now, nil when it is not away.
+    func awayCall(_ i: Int) -> String? {
+        for (k, c) in unsafe awayCallsNow(state) where k == i {
+            guard let e = unsafe c.entry else { return "?" }
+            return unsafe Unmanaged<ForeignEntry>.fromOpaque(e).takeUnretainedValue().name
+        }
+        return nil
+    }
+
+    /// The calls `shutdown` left in C (their threads detached).
+    private(set) var abandonedCalls: [String] = []
+
+    /// Calling C, part 3, part 4: the run slots now (relaxed reads; nil in a
+    /// VM with no spares): runners holding a slot, those away in C, the
+    /// most that ran at one dequeue, spares started, the watcher awake and
+    /// its QoS.
+    var runSlotsNow: (holders: Int, away: Int, maxRunning: Int, startedSpares: Int, spares: Int, watcherAwake: Bool, watcherQoS: UInt32)? {
+        guard let r = unsafe state.pointee.workers[0].pointee.runs else { return nil }
+        unsafe schedLock(state)
+        let started = unsafe r.pointee.startedSpares
+        unsafe schedUnlock(state)
+        return unsafe (r.pointee.holders.load(ordering: .relaxed), r.pointee.away.load(ordering: .relaxed),
+                       r.pointee.maxRunning.load(ordering: .relaxed), started, r.pointee.spares,
+                       r.pointee.watcherAwake.load(ordering: .relaxed), r.pointee.watcherQoS.load(ordering: .relaxed))
+    }
+
+    /// Calling C, part 3, tests: worker `i` (inside the VM, driven by the
+    /// test's thread) goes away as a C call does, and comes back through
+    /// the door, with `rules` (the broken variants).
+    func awayForTest(worker i: Int, rules: AwayRules = AwayRules()) { unsafe awayBegin(state, state.worker(i), nil, rules) }
+    @discardableResult
+    func backForTest(worker i: Int, rules: AwayRules = AwayRules()) -> UInt64 { unsafe awayEnd(state, state.worker(i), rules) }
+
+    /// Calling C, part 3, part 5: the VMs a close left alive because a
+    /// worker was still inside a C call (never freed).
+    static let kept = Mutex<[VM]>([])
 
     /// Release the VM (after `shutdown`). Stacks of live Processes are
     /// freed; the image is the caller's. Delays may still be pending: after
@@ -387,6 +458,13 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// a free list, so `Image.saveImage` and another VM over it work.
     @discardableResult
     func destroy() -> VMEndReport {
+        // Calling C, part 3, part 5: a worker still in C comes back to this
+        // VM when C returns; nothing it may touch is freed. The VM is kept
+        // for the process's life (and its image, which it holds).
+        if !abandonedCalls.isEmpty {
+            VM.kept.withLock { $0.append(self) }
+            return VMEndReport(callsLeftInC: abandonedCalls)
+        }
         var end = unsafe host { w in unsafe endYoungGeneration(state, w) }
         // The end: from here no thread the VM does not join touches it. A
         // signal that holds the lock now finishes first; its node is freed
@@ -415,6 +493,10 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe RelocationShared.uninstall(state)
         unsafe MarkingShared.uninstall(state)
         unsafe NurseryShared.uninstall(state)
+        if let runs = unsafe s.workers[0].pointee.runs {
+            unsafe freeCond(runs.pointee.watchCond)
+            unsafe unlined(runs)
+        }
         for i in unsafe 0..<s.workerCount { unsafe Worker.destroy(s.workers[i]) }
         unsafe s.workers.deallocate()
         for i in unsafe 0..<(s.workerCount + 3) {
@@ -426,6 +508,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe s.safepoint.pointee.parts.deallocate()
         unsafe s.safepoint.pointee.inside.deallocate()
         unsafe s.safepoint.pointee.blocking.deallocate()
+        unsafe s.safepoint.pointee.away.deallocate()
+        unsafe s.safepoint.pointee.awayCalls.deallocate()
         unsafe unlined(s.epoch)
         unsafe unlined(s.saveHold)
         unsafe unlined(s.slowPolls)
@@ -769,6 +853,10 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             _ = unsafe stopWorld(state, w, retry: true) { stop in
                 if let (process, meth) = unsafe processRunning(machine(w), from) {
                     refusal = "\(process) runs \(image.methodName(meth) ?? "a method"): try again when it has left"
+                    return
+                }
+                if let why = unsafe foreignHeldRefusal(state, image.om, objects: from + to) {
+                    refusal = why
                     return
                 }
                 do {

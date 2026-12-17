@@ -367,6 +367,59 @@ private func enterWindow(zero: Bool) throws -> (heldBlockFreed: Bool, inUseAfter
     #expect(freed)
 }
 
+/// Calling C, part 3 (docs/modules/ffi-leave-vm.md): a worker away in a C
+/// call (its epoch word quiescent) comes back through the door, whose epoch
+/// steps are `enterVM`'s. In the door's window (between its load of E and
+/// its store) the hook loads `a`'s body offset, as a load that overtakes
+/// the buffered epoch store would, and lets the relocator run. With the 0
+/// the relocator sees the worker's word at 0 and keeps the block; the
+/// broken variant (`AwayRules.noZero`, `ForeignTestSwitches.awayNoZero`)
+/// leaves it quiescent and the block is freed under the offset.
+private func doorWindow(zero: Bool) throws -> Bool {
+    let rt = try relocRuntime()
+    rt.sparseCycle()
+    let a = rt.kept(0)
+    let window = EnterWindow(vm: rt.vm, a: a)
+    rt.vm.setEnterWindow({ ctx, worker in
+        let w = Unmanaged<EnterWindow>.fromOpaque(ctx!).takeUnretainedValue()
+        guard worker == 1, w.armed.exchange(false, ordering: .acquiringAndReleasing) else { return }
+        w.offset.store(w.vm.stateWord(of: w.a), ordering: .relaxed)
+        w.inWindow.set()
+        while !w.relocated.isSet { usleep(100) }
+    }, context: Unmanaged.passUnretained(window).toOpaque())
+    let block = rt.vm.block(of: a)
+    let vm = rt.vm
+    vm.enter(worker: 1)
+    vm.awayForTest(worker: 1)
+    window.armed.store(true, ordering: .releasing)
+    var sw = ForeignTestSwitches()
+    sw.awayNoZero = !zero
+    let rules = sw.awayRules
+    let t = TestThread {
+        vm.backForTest(worker: 1, rules: rules)  // stops in the window until the relocator ran
+        vm.leave(worker: 1)
+    }
+    #expect(eventually { window.inWindow.isSet })
+    rt.vm.relocate()
+    let freed = !rt.vm.isBlockInUseNow(block)
+    window.relocated.set()
+    t.join()
+    #expect(BlockHeap.block(ofOffset: window.offset.load(ordering: .relaxed)) == block)
+    rt.vm.setEnterWindow(nil, context: nil)
+    print("foreign away door window zero=\(zero) freedUnderTheWorker=\(freed)")
+    rt.noFailures()
+    rt.stop()
+    return freed
+}
+
+@Test func theDoorStoresEpochZeroFirst() throws {
+    #expect(try !doorWindow(zero: true))
+}
+
+@Test func withoutTheZeroAtTheDoorTheBlockIsFreedUnderTheReturningWorker() throws {
+    #expect(try doorWindow(zero: false))
+}
+
 // MARK: - verifier
 
 @Test func theVerifierCatchesABodyInAFreedBlock() throws {

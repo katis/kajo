@@ -514,12 +514,26 @@ package func assemble(_ m: AsmMethod, limits: LoaderLimits = LoaderLimits()) thr
 
 /// Integers (SmallInteger, else Large), floats, `$c` and `$U+hex`
 /// characters, `'strings'`, `#selector`, `@ClassName`, nil, true, false.
+/// Calling C, part 3: a literal Array of such tokens, one token with no
+/// space and no nesting, its elements separated by commas: `#(#UInt32,#Void)`
+/// (a binding's `cfunction:types:` pragma in a kasm method).
 func parseLiteral(_ s: String) -> Literal? {
     switch s {
     case "nil": return .nilObject
     case "true": return .trueObject
     case "false": return .falseObject
     default: break
+    }
+    if s.hasPrefix("#("), s.hasSuffix(")"), s.count >= 3 {
+        let inner = s.dropFirst(2).dropLast()
+        if inner.isEmpty { return .array([]) }
+        var out: [Literal] = []
+        for part in inner.split(separator: ",", omittingEmptySubsequences: false) {
+            let e = String(part)
+            guard !e.hasPrefix("#("), !e.hasPrefix("'"), let l = parseLiteral(e) else { return nil }
+            out.append(l)
+        }
+        return .array(out)
     }
     if s.hasPrefix("#") {
         let sel = String(s.dropFirst())

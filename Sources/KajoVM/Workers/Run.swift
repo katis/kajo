@@ -112,10 +112,17 @@ func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe line.pointee.machThread.store(ThisThread.port(), ordering: .relaxed)
     unsafe line.pointee.started.store(true, ordering: .releasing)
     unsafe enterVM(vm, w)
+    // Calling C, part 3, part 4: a runner holds a run slot while it runs a
+    // slice (`Workers/Spares.swift`; a VM with no spares has no slots).
+    var holding = false
     while true {
         if unsafe externalPending(vm) { unsafe drainExternal(vm, w) }
         unsafe schedLock(vm)
-        let p = unsafe dequeueLocked(vm, main: false, minPriority: 0, for: w)
+        var p = Oop.none
+        if unsafe runSlotTake(vm, w, holding: &holding) {
+            p = unsafe dequeueLocked(vm, main: false, minPriority: 0, for: w)
+        }
+        if p == .none { unsafe runSlotRelease(vm, w, holding: &holding) }
         if p != .none {
             unsafe schedUnlock(vm)
             let slice = unsafe vm.pointee.config.sliceNs
@@ -133,9 +140,11 @@ func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
         let t0 = nanoseconds()
         unsafe schedLock(vm)
         // Module 8c: while a save holds the scheduler, ready Processes are
-        // not work (its release broadcasts).
+        // not work (its release broadcasts). Calling C, part 3, part 4: nor
+        // while no run slot is free (the watcher signals when a call has
+        // held one long enough).
         while unsafe !vm.pointee.sched.pointee.shutdown
-            && (vm.pointee.sched.pointee.saveHold || !anyReadyLocked(vm, main: false)) && !externalPending(vm) {
+            && (vm.pointee.sched.pointee.saveHold || !anyReadyLocked(vm, main: false) || !runSlotFree(vm)) && !externalPending(vm) {
             unsafe vm.count(.idleWaits)
             unsafe vm.pointee.schedCond.wait(vm.pointee.schedLock)
             unsafe vm.count(.idleWakeups)

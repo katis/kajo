@@ -284,10 +284,13 @@ func runRound(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: Int, 
     var need = 0
     for i in unsafe 0..<y.pointee.participants {
         if unsafe i == vm.pointee.workerCount { continue }  // the marker's slot
-        if unsafe sp.pointee.inside[i] && !sp.pointee.blocking[i] {
+        // Calling C, part 3: a worker away in a C call is acknowledged by
+        // proxy with its flushed stack scanned, as a blocking one is.
+        if unsafe sp.pointee.inside[i] && !sp.pointee.blocking[i] && !sp.pointee.away[i] {
             need += 1
         } else {
-            unsafe roundWork(vm, y, i, k, kind, scan: sp.pointee.blocking[i], &roots, &pubs)
+            let scan = unsafe sp.pointee.blocking[i] || sp.pointee.away[i] && !sp.pointee.awayNoScan
+            unsafe roundWork(vm, y, i, k, kind, scan: scan, &roots, &pubs)
             for j in 0..<roots.count { unsafe h.pointee.roots.append(roots[j]) }
             for j in unsafe 0..<pubs.count { unsafe h.pointee.pubs.append(pubs[j]) }
             roots.removeAll()
@@ -357,6 +360,23 @@ func blockingBegin(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe vm.pointee.safepoint.pointee.blocking[w.pointee.index] = true
     unsafe vm.pointee.safepointLock.unlock()
     unsafe y.counters(w.pointee.index).pointee.blockingRegions &+= 1
+}
+
+/// Calling C, part 3: `awayBegin`, mutex held. Every round `w` owes is done
+/// by itself here, its flushed stack scanned (as `youngLeaveLocked` does by
+/// proxy, but with the scan: its Process stays on it); rounds opened while
+/// it is away are acknowledged by proxy with the scan (`runRound`).
+func youngAwayLocked(_ vm: VMPointer, _ w: WorkerPointer) {
+    let i = unsafe w.pointee.index
+    guard let y = unsafe vm.pointee.young, unsafe isRoundParticipant(vm, w) else { return }
+    var roots = RawArray<UInt64>()
+    var pubs = unsafe RawArray<PublishedBuffer>()
+    while let (k, round, kind) = unsafe owedLocked(y, i) {
+        unsafe roundWork(vm, y, i, k, kind, scan: true, &roots, &pubs)
+        unsafe acknowledgedLocked(vm, y, k, i, round, &roots, &pubs)
+    }
+    roots.free()
+    unsafe pubs.free()
 }
 
 /// The end of a blocking region. Rounds opened meanwhile were acknowledged

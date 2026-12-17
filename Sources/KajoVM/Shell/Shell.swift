@@ -349,9 +349,16 @@ public struct ShellCloseReport: Sendable, Equatable, CustomStringConvertible {
     /// `name=value`, read after the VM's threads were joined and before it
     /// was freed; empty with no native code.
     public let nativeFields: [String]
+    /// Calling C, part 3, part 5 (docs/modules/ffi-leave-vm.md): the C
+    /// functions workers were still inside when the close gave up on them.
+    /// When there are any the VM and its image were not freed (a thread
+    /// comes back to them when C returns): `destroyed` is false.
+    public let callsLeftInC: [String]
 
     public init(destroyed: Bool, pendingRoots: Int = 0, timersPending: Int = 0, undeliveredSignals: Int = 0,
-                liveProcesses: [ShellLiveProcess] = [], lateProcesses: Int = 0, nativeFields: [String] = []) {
+                liveProcesses: [ShellLiveProcess] = [], lateProcesses: Int = 0, nativeFields: [String] = [],
+                callsLeftInC: [String] = []) {
+        self.callsLeftInC = callsLeftInC
         self.destroyed = destroyed
         self.pendingRoots = pendingRoots
         self.timersPending = timersPending
@@ -555,6 +562,10 @@ public final class ShellVM: @unchecked Sendable {
     /// ending after which it gives up waiting, names the Processes still
     /// alive and destroys anyway. Tests make it shorter.
     var closeQuietSeconds: Double = 5
+    /// Calling C, part 3, part 5: how long the close waits for a worker
+    /// still inside a C call before it gives up on it (nil: the quiet
+    /// bound). The start's rule, an untimed join, is `.infinity` (tests).
+    var closeAwayBoundSeconds: Double? = nil
     /// Gate reliability: the broken variant, the untimed wait of the
     /// starting code put back (`KAJO_BROKEN_CLOSE_WAIT=1`, by hand only).
     var brokenUntimedWait = false
@@ -590,7 +601,20 @@ public final class ShellVM: @unchecked Sendable {
                     FileHandle.standardError.write(Data(text.utf8))
                 }
             }
-            vm.shutdown()
+            let bound = closeAwayBoundSeconds ?? closeQuietSeconds
+            let left = vm.shutdown(awayBoundNs: bound.isFinite ? UInt64(bound * 1e9) : .max)
+            if !left.isEmpty {
+                // Calling C, part 3, part 5: nobody can stop C. The VM and
+                // the image stay alive for the process's life (`VM.kept`),
+                // and the close says so.
+                let text = "kajo: close gave up on \(left.count) call\(left.count == 1 ? "" : "s") still in C (\(left.joined(separator: ", "))); "
+                    + "the VM is not freed, its threads end when C returns\n"
+                FileHandle.standardError.write(Data(text.utf8))
+                _ = vm.destroy()
+                let report = ShellCloseReport(destroyed: false, liveProcesses: live, lateProcesses: late, callsLeftInC: left)
+                if !live.isEmpty, !expectsLiveAtClose, let hook = ShellVM.liveAtCloseHook.withLock({ $0 }) { hook(report) }
+                return report
+            }
         }
         // Serving under the JIT: the native fields, the compile thread's
         // among them, once every thread of the VM was joined.
