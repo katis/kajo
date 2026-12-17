@@ -10,7 +10,9 @@ Class {
 		'B',
 		'Sink',
 		'Entered',
-		'R'
+		'R',
+		'V',
+		'W'
 	]
 }
 
@@ -23,6 +25,8 @@ ExitProbe class >> setUp [
 	B := 0.
 	Entered := 0.
 	R := 0.
+	V := 0.
+	W := 0.
 	^ 0
 ]
 
@@ -148,4 +152,71 @@ ExitProbe class >> ranR [
 { #category : #probing }
 ExitProbe class >> ranB [
 	^ B
+]
+
+{ #category : #probing }
+ExitProbe class >> nestedReturnRun [
+	"An exit block that calls a method whose own exit block returns (^ 2): the method answers 2 to the outer block, which runs to its end, whatever terminated the Process meanwhile."
+	[R := 1. self work] ensure: [A := A + 1. V := self returnFromExit. self work. B := B + 1].
+	W := 1.
+	^ 1
+]
+
+{ #category : #probing }
+ExitProbe class >> returnFromExit [
+	[self work] ensure: [self work. ^ 2].
+	^ 3
+]
+
+{ #category : #probing }
+ExitProbe class >> nestedHandledRun [
+	"As nestedReturnRun, the inner exit block left by an exception's return."
+	[R := 1. self work] ensure: [A := A + 1. V := self handledFromExit. self work. B := B + 1].
+	W := 1.
+	^ 1
+]
+
+{ #category : #probing }
+ExitProbe class >> handledFromExit [
+	^ [[self work] ensure: [self work. Error signal: 'x'. 3]] on: Error do: [:e | e return: 2]
+]
+
+{ #category : #probing }
+ExitProbe class >> leaveRun [
+	"An exit block that returns, under a pending one: a termination while it returns is not lost."
+	self leaveFromExit.
+	self work.
+	W := 1.
+	^ 1
+]
+
+{ #category : #probing }
+ExitProbe class >> leaveFromExit [
+	[[self work] ensure: [self work. ^ 2]] ensure: [R := 1. A := A + 1. self work. B := B + 1].
+	^ 3
+]
+
+{ #category : #probing }
+ExitProbe class >> ranV [
+	^ V
+]
+
+{ #category : #probing }
+ExitProbe class >> wentOn [
+	"1 once the Process went on past everything: never after a termination."
+	^ W
+]
+
+{ #category : #probing }
+ExitProbe class >> notesRun [
+	"The unwinding's own notes take a lock: a Process terminated while it gives that lock back notes its own block."
+	Unwinding note: [] for: self.
+	Unwinding forget: self.
+	^ 1
+]
+
+{ #category : #probing }
+ExitProbe class >> enterNotes [
+	Unwinding blockOf: self.
+	^ 1
 ]

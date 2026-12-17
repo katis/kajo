@@ -5,7 +5,8 @@ Class {
 	#classInstVars : [
 		'lock',
 		'standing',
-		'cutOffs'
+		'cutOffs',
+		'leftMarker'
 	]
 }
 
@@ -34,7 +35,14 @@ Unwinding class >> describe: aBlockOrNil [
 Unwinding class >> initialize [
 	lock := Mutex new.
 	standing := IdentityDictionary new.
-	cutOffs := 0
+	cutOffs := 0.
+	leftMarker := Object new
+]
+
+{ #category : #accessing }
+Unwinding class >> leftMarker [
+	"What Context>>leaveExit puts in an exit frame's third temp: an object no block answers."
+	^ leftMarker
 ]
 
 { #category : #noting }
@@ -60,4 +68,11 @@ Unwinding class >> note: aBlock for: aProcess [
 	"aProcess is about to run aBlock while it unwinds."
 	lock isNil ifTrue: [self initialize].
 	^ lock critical: [standing at: aProcess put: aBlock]
+]
+
+{ #category : #noting }
+Unwinding class >> noteWaiting: aBlock for: aProcess [
+	"As note:for:, for a Process interrupted inside an exit block that it will finish first (Process>>terminateUnwinding). That exit may be the one of this very lock: entering it then would wait for the Process itself, the lock would stay taken and no Process could be terminated any more. So no note is made while the lock is between two owners; a cut-off then says less."
+	(lock isNil or: [lock isHandedOver]) ifTrue: [^ nil].
+	^ self note: aBlock for: aProcess
 ]

@@ -19,6 +19,12 @@ Mutex >> critical: aBlock [
 ]
 
 { #category : #accessing }
+Mutex >> isHandedOver [
+	"Whether the receiver is between two owners: taken, and owned by nobody. Always true for a Process interrupted inside critical:'s exit between its two steps (only it can end that state), so a Process that asks before it enters never waits for itself; for a moment true of another's exit too."
+	^ owner isNil and: [semaphore excessSignals = 0]
+]
+
+{ #category : #accessing }
 Mutex >> isOwned [
 	^ owner notNil
 ]

@@ -89,6 +89,8 @@ private let exitCases: [ExitCase] = [
     ExitCase(run: "semaphoreRun", free: ["semaphoreExcess", "enterSemaphore", "semaphoreExcess"], counted: false, always: false),
     ExitCase(run: "monitorRun", free: ["monitorExcess", "enterMonitor", "monitorExcess"], counted: false, always: false),
     ExitCase(run: "registryRun", free: ["enterRegistry"], counted: false, always: false),
+    // The lock `Process>>terminateUnwinding` itself takes (`Unwinding note:for:`).
+    ExitCase(run: "notesRun", free: ["enterNotes"], counted: false, always: false),
     ExitCase(run: "ensureRun", free: [], counted: true, always: true),
     ExitCase(run: "curtailRun", free: [], counted: true, always: false),
     ExitCase(run: "returnRun", free: [], counted: true, always: true),
@@ -139,7 +141,7 @@ private let exitCases: [ExitCase] = [
     /// end (`j` slices after the first, so it lands inside the block the
     /// first let run): it waits for the same block, which still runs once
     /// and whole, and the Process ends.
-    @Test(arguments: exitCases.filter { ["mutexRun", "ensureRun", "returnRun", "curtailReturnRun"].contains($0.run) })
+    @Test(arguments: exitCases.filter { ["mutexRun", "ensureRun", "returnRun", "curtailReturnRun", "notesRun"].contains($0.run) })
     fileprivate func aSecondTerminationWaitsForTheSameExit(_ c: ExitCase) throws {
         let t = try ExitStepped()
         var ended = false
@@ -178,6 +180,50 @@ private let exitCases: [ExitCase] = [
         print("exit-twice run=\(c.run) landed=\(landed) bad=\(bad.count) \(bad.prefix(6))")
         #expect(landed > 5, "terminations landed at \(landed) polls")
         #expect(bad.isEmpty, "\(c.run): \(bad.count) of \(landed): \(bad.prefix(8))")
+        t.end()
+    }
+
+    /// An exit block inside another, left by a return or an exception's
+    /// return (the main session's check of part 2): terminated at each
+    /// poll, the outer block runs once and whole with the value the inner
+    /// method answered (2), and the Process never goes on past it. Before
+    /// the fix the unwinder took the termination for done while the outer
+    /// block still had to run, dropped the return (the method went on past
+    /// its `^` and answered 3, or the Error), and a termination that landed
+    /// while the unwinder was leaving an exit was lost.
+    @Test(arguments: ["nestedReturnRun", "nestedHandledRun", "leaveRun"], [0, 1, 2])
+    func anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination(_ run: String, _ second: Int) throws {
+        let t = try ExitStepped()
+        var ended = false
+        var landed = 0
+        var bad: [String] = []
+        for k in 1...1500 where !ended {
+            #expect(try t.answer("setUp") == 0)
+            let p = try t.spawn(run)
+            var steps = 0
+            while steps < k, t.vm.state(of: p) == .ready, t.vm.runOneSlice(worker: 1) { steps += 1 }
+            if t.vm.state(of: p) == .terminated { ended = true; t.vm.release(p); break }
+            landed += 1
+            #expect(t.vm.interruptProcess(p, kind: 1))
+            if second > 0 {
+                var more = 0
+                while more < second, t.vm.state(of: p) == .ready, t.vm.runOneSlice(worker: 1) { more += 1 }
+                if t.vm.state(of: p) != .terminated { _ = t.vm.interruptProcess(p, kind: 1) }
+            }
+            t.settle()
+            var why: [String] = []
+            if t.vm.state(of: p) != .terminated { why.append("not ended: \(t.vm.state(of: p))") }
+            let a = try t.answer("ranA"), b = try t.answer("ranB"), r = try t.answer("ranR"), v = try t.answer("ranV"), w = try t.answer("wentOn")
+            if a != b || (a ?? 9) > 1 || (r == 1 && a != 1) { why.append("outer exit \(a ?? -1) begun, \(b ?? -1) whole") }
+            if run != "leaveRun", b == 1, v != 2 { why.append("the inner method answered \(v ?? -1)") }
+            // No poll lies between W's store and the Process's end.
+            if w == 1 { why.append("went on after the termination") }
+            if !why.isEmpty { bad.append("k \(k): \(why.joined(separator: ", "))") }
+            t.vm.release(p)
+        }
+        print("exit-nested run=\(run) second=\(second) polls=\(landed) ended=\(ended) bad=\(bad.count) \(bad.prefix(6))")
+        #expect(ended && landed > 5, "terminations landed at \(landed) polls")
+        #expect(bad.isEmpty, "\(run): \(bad.count) of \(landed) polls: \(bad.prefix(8))")
         t.end()
     }
 }
