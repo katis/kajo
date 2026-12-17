@@ -95,19 +95,32 @@ extension ForeignCSuites {
         let n = 40_000
         let setup = try fev(vm, "FT box at: 1 put: \(patterned(n, 3)). FT holdFill: (ByteArray new: 4) n: 4 seed: 1 hold: 0. 0")
         #expect(setup == "0", Comment(rawValue: setup))
-        let caller = try #require(vm.spawn("evaluate:", receiver: "Compiler",
-                                           arguments: [.string("FT holdFill: (FT box at: 1) n: \(n) seed: 3 hold: 1. 0")], main: false))
-        let churn = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("""
-        | s | s := Semaphore new.
+        // One Process forks the call, waits until C holds it, then forks
+        // the churn and waits for all of it (the shape the memory test
+        // has: this thread spawns nothing and takes no turn meanwhile). The
+        // first form spawned the caller and the churn from here and drove
+        // turns; once, in a loaded tier, the call was not held in 120 s and
+        // nothing said where the Processes stood (0 of 30 alone after).
+        let coordinator = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("""
+        | s c |
+        s := Semaphore new. c := Semaphore new.
+        [FT holdFill: (FT box at: 1) n: \(n) seed: 3 hold: 1. c signal] fork.
+        [FT holding = 0] whileTrue: [ProcessorScheduler yield].
         1 to: 6 do: [:k | [1 to: 20000 do: [:i | Array new: 200]. s signal] fork].
-        6 timesRepeat: [s wait]. 0
+        6 timesRepeat: [s wait]. c wait. 0
         """)], main: false))
         let bound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
         let t0 = Date()
-        while kt_holding() == 0 && Date().timeIntervalSince(t0) < bound {
-            if vm.runTurn(budgetNs: 2_000_000).slices == 0 { usleep(500) }
-        }
+        while kt_holding() == 0 && Date().timeIntervalSince(t0) < bound { usleep(500) }
         printLargestMargin("foreign.direct.held", .deadline, value: Date().timeIntervalSince(t0), bound: bound)
+        if kt_holding() != 1 {
+            // Where it stood: a stop asked for and not ended is said and
+            // nothing enters the VM; otherwise every live Process with its
+            // frames.
+            let stop = vm.vm.stopRequestedNow
+            let where_ = stop ? "a stop is asked for" : vm.vm.liveProcesses(frames: 6).map(\.description).joined(separator: "; ")
+            print("foreign direct held: not held in \(bound) s stopRequested=\(stop) idleWorkers=\(stop ? -1 : vm.vm.idleWorkerCount) markingCycle=\(vm.vm.markingCycleNow) processes: \(where_)")
+        }
         try #require(kt_holding() == 1, "the call was not held within \(bound) s")
         // The churn runs on the background workers beside the held call for
         // a while (its allocations may stall: a cycle's final mark is a
@@ -129,11 +142,9 @@ extension ForeignCSuites {
         let returnedWhileHeld = done.wait(timeout: .now() + 0.2) == .success
         kt_release()
         let returned = done.wait(timeout: .now() + bound) == .success
-        #expect(drive(vm, seconds: 600, margin: "foreign.direct.churn") {
-            vm.state(of: caller) == .terminated && vm.state(of: churn) == .terminated
-        })
-        vm.release(caller)
-        vm.release(churn)
+        #expect(drive(vm, seconds: 600, margin: "foreign.direct.churn") { vm.state(of: coordinator) == .terminated })
+        #expect(vm.result(of: coordinator) == .int(0))
+        vm.release(coordinator)
         let after = try fev(vm, """
         | b bad | b := FT box at: 1. bad := 0.
         1 to: \(n) do: [:i | (b at: i) = ((3 + i - 1) \\\\ 256) ifFalse: [bad := bad + 1]].
