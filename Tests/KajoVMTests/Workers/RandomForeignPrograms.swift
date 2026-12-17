@@ -33,8 +33,10 @@ let randomForeignEngine = ForeignEngine(prepare: { _, _ in
     func arg(_ i: Int) -> UInt64 { unsafe args[i]!.load(as: UInt64.self) }
     switch UInt(bitPattern: function) {
     case 1: unsafe result.storeBytes(of: arg(0) &+ 1, as: UInt64.self)
-    case 2: usleep(UInt32(truncatingIfNeeded: arg(0)))
-    case 3: sched_yield()
+    // The platform's sleep and yield: a point of the seeded scheduler in its
+    // build (SeededVariant's `away...` scenarios), the system's otherwise.
+    case 2: Sleep.microseconds(UInt32(truncatingIfNeeded: arg(0)))
+    case 3: Sleep.yield()
     case 4:
         guard let p = unsafe UnsafeMutableRawPointer(bitPattern: UInt(arg(0))) else { return }
         let n = Int(arg(1)), seed = UInt8(truncatingIfNeeded: arg(2))
@@ -70,6 +72,42 @@ method RPC class rpFill:n:seed: temps=0 prim=173
 end
 
 """
+
+/// The seeded scenarios' loop (SeededVariant `awayNoDoor`, `awayNotScanned`):
+/// `nil cLoop: n` calls `rpSleep: 100` then `rpNow: 5` n times and answers
+/// 6n; `nil churn: n` allocates n Arrays (another worker's nursery).
+let awayScenarioSource = randomForeignSource + """
+method UndefinedObject cLoop: temps=2
+  push_int 0
+  store_temp 1
+  push_int 0
+  store_temp 2
+loop:
+  push_temp 1
+  push_temp 0
+  lt
+  jump_if_false done
+  push_lit @RPC
+  push_int 100
+  send rpSleep: 1
+  pop
+  push_temp 2
+  push_lit @RPC
+  push_int 5
+  send rpNow: 1
+  add
+  store_temp 2
+  push_temp 1
+  push_int 1
+  add
+  store_temp 1
+  jump loop
+done:
+  push_temp 2
+  return_top
+end
+
+""" + churnSrc
 
 /// One foreign step of task `i` (`randomProgram`'s `ops`): its kasm lines,
 /// and what it adds to the task's answer. t1 is the answer, t3 scratch.
@@ -178,3 +216,29 @@ func randomProgramsAgreeWithTheirModelCallingCUnderTheHotJit(_ config: RandomCon
         }
     }
 }
+
+/// `awayNotScanned`'s loop: `nil cHold: n` makes a young Array holding 42
+/// that only its own frame names, makes the calls of `cLoop:` and answers
+/// their sum plus the Array's slot.
+let awayHoldSource = """
+method UndefinedObject cHold: temps=1
+  push_lit @Array
+  push_int 4
+  send new: 1
+  store_temp 1
+  push_temp 1
+  push_int 1
+  push_int 42
+  send at:put: 2
+  pop
+  push_nil
+  push_temp 0
+  send cLoop: 1
+  push_temp 1
+  push_int 1
+  send at: 1
+  add
+  return_top
+end
+
+"""

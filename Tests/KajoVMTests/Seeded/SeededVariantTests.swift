@@ -60,6 +60,15 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // code it was in at that stop is the check (the verifier at the next
     // stop).
     case republishBeforeCodeEpoch
+    // Calling C, part 3 (docs/modules/ffi-leave-vm.md): a worker in C goes
+    // away. Worker 1 runs `cLoop:` (a C call that sleeps, then one that
+    // answers, forty times) while the host stops the world three times
+    // (`awayNoDoor`: the stop verifier's "came back from C while the stop's
+    // work ran" is the check), or while worker 2 allocates through its own
+    // nursery's collections with the loop's answer in a young Array only
+    // worker 1's stack holds (`awayNotScanned`: the answer and the heap
+    // verifier are the check).
+    case awayNoDoor, awayNotScanned
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -488,6 +497,34 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["failed"] = f > 0 ? 1 : 0
             r.numbers["deferred"] = rt.counter(.nativeRebindDeferred)
             seededStop(rt, verifyHeap: f == 0, &r)
+        case .awayNoDoor, .awayNotScanned:
+            var sw = ForeignTestSwitches()
+            if self == .awayNoDoor { sw.awayNoDoor = broken } else { sw.awayNotScanned = broken }
+            let rt = try Runtime(awayScenarioSource + awayHoldSource, background: 2, heapBlocks: 256,
+                                 configure: { c in
+                c.foreign = ForeignConfig(engine: randomForeignEngine, libraries: ["rp": randomForeignLibrary],
+                                          switches: sw, spareWorkers: 0)
+                c.nursery.bytes = 24 << 10
+                c.nursery.survivorBytes = 2 << 10
+            }, native: false)
+            let refused = rt.vm.resolveForeignForTest(className: "RPC", selectors: ["rpNow:", "rpSleep:"], library: "rp",
+                                                      addressClass: "RPAddr")
+            if !refused.isEmpty { r.failures.append("resolve: \(refused)") }
+            let p = rt.spawn(self == .awayNoDoor ? "cLoop:" : "cHold:", [int(40)])
+            let c = self == .awayNotScanned ? rt.spawn("churn:", [int(4000)]) : .none
+            if self == .awayNoDoor {
+                let host = toySpawn { for _ in 0..<3 { rt.vm.withWorldStopped {} } }
+                host.join()
+            }
+            if !seededWait({ rt.vm.liveProcessCount == 0 }) { r.failures.append("Processes still live") }
+            let want = self == .awayNoDoor ? Int64(240) : 240 + 42
+            let v = rt.vm.result(of: p)
+            let wrong = !v.isSmallInteger || v.smallIntegerValue != want
+            let fails = rt.vm.counters.stopVerifierFailures + rt.image.om.counters.verifierFailures
+            r.numbers["failed"] = wrong || fails > 0 ? 1 : 0
+            r.numbers["doorWaits"] = rt.vm.counters[.foreignDoorWaits]
+            _ = c
+            seededStop(rt, verifyHeap: !broken, &r)
         case .pollIgnoresUnbinding:
             let rt = try depRuntime(start: false) { c in c.nativeDepSwitches.pollIgnoresUnbinding = broken }
             let m = rt.method("depSpin:"), d = rt.method("f5:")
@@ -654,6 +691,12 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // 20 of 200, first at seed 1 (inlining/v1/part1b/runs/
     // seeded-search-republishBeforeCodeEpoch.txt).
     .republishBeforeCodeEpoch: [1, 2, 3],
+    // Calling C, part 3 (docs/modules/ffi-leave-vm.md): awayNoDoor hits 13
+    // of 40, first at seed 4 (leave-vm/runs/seeded-search-awayNoDoor.txt).
+    // awayNotScanned is not found in 1...40 and has no row: the young Array
+    // lies in the away worker's own nursery, which only its owner collects
+    // here; ForeignAwayHoldTests forces a collection of it by hand.
+    .awayNoDoor: [4, 5, 6],
 ]
 
 @Suite struct SeededVariantTests {
