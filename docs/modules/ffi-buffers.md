@@ -256,8 +256,86 @@ brought up to date, ADR 0017's "Built" note, the files under
 
 ## As built
 
-Built by a build agent from a6c44ab (2026-12-16 onward). What is not met
-comes first and is written last; the parts follow in their order.
+Built by a build agent from a6c44ab (2026-12-16 and 17). What is not met
+comes first and is written last; the parts follow in their order, then the
+checks by hand.
+
+### What is not met, said first
+
+- **The core tier reads `failed=2`** on the final code commit 1df9c15
+  (`~/kajo-scratch/ffi/buffers/check-4/gates.log`, 11 948 s against check-5's
+  12 140), on two gates whose failures are older than this part or not
+  reproduced, each counted on both commits under a rule written first:
+  `fuzz` (the syntax target found a stack overflow in the
+  bootstrap compiler's `genClosure` under nested inlined `ifNil:` and
+  `ifNotNil:`; the 1820-byte input crashes the start's fuzz build too, 3 of 3
+  on each commit; `fuzz-crash/rule.txt`, `count.txt`), and `linux` (the
+  loaded VM piece's random shard ended in glibc's "free(): chunks in smallbin
+  corrupted", no test failed; 0 of 3 on the head and 0 of 3 on the start
+  after, `linux-abort/rule.txt`, `count.log`; the random programs make no
+  foreign call; the abort's log is kept, `tier4-random.log`). Neither is
+  fixed here. Before it: the first run (4774837, `check/`) failed
+  `native-cc`, this part's (the product module grew from 1241 to 1270 methods
+  and 2.6 percent of text, past the size ceiling; moved in f916332 with its
+  reason, as part 1 moved it), and `tsan-load` on a test the module did not
+  write (`TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest`, no
+  reply to `protocol.describe` in 60 s; alone 0 of 3 on each commit,
+  `thin-rule.txt`); the second (f916332, `check-2/`) failed this part's held
+  direct-buffer test in the plain loaded gate (the call not held in 120 s,
+  once; 0 of 30 alone after; reshaped in c436413) and was stopped; the third
+  (c436413, `check-3/`) failed `tsan-load` on another no-reply to
+  `protocol.describe` (`DevProtocolTests.noSessionWithoutTheToken`) and was
+  stopped. The two no-replies are taken as this part's load
+  (`describe-rule.txt`, written before the fourth run): the copy test's
+  interpreted loop took 1949 s in that shard; 1df9c15 makes the copies
+  lighter under the sanitizer and a held fill sleep between its looks, and
+  the fourth run had no no-reply. One run; the cause is the load as read,
+  not shown.
+- **A C call holds up the VM.** Found while writing the held-call tests and
+  not this part's to fix: while one Process stands in a C call, a young
+  collection that needs that worker's epoch waits for the call to return, so
+  other Processes that allocate stall; a stop asked for meanwhile (a marking
+  cycle's final mark, a host's inspection) waits for the call and parks every
+  other Process at its next poll; a host that enters the VM then (spawn,
+  a state read, a turn) waits too. A C function that waits for something
+  another Kajo Process does can therefore wait for ever. The tests release C
+  from Swift and run with no concurrent marker; the binding author's page
+  says it. The next part (calls that block, calls on other threads) owns it.
+- **Part 7's price.** A call of `labs` takes 83.3 ns interpreted (99.9 at the
+  start, 100.9 in part 1); the bar's "faster than part 1" is met. The
+  blocking region's two lock pairs (19 ns, 239 instructions of the 97 the
+  cheating build measures) are a protocol with a model and were not changed.
+- **The exits cost.** `ensure:` costs 4.5 ns and 69 instructions more
+  interpreted (26.9 to 31.4 ns), the same under the JIT (6.0 ns).
+- **The second termination.** The first form of part 0 a (09abb12 to
+  0fccab7) let a second termination cut the exit block the first waited for;
+  found by trying the work after the parts were committed, fixed in f0cbc2d
+  with a test that fails on the first form.
+- **The A/B.** The fourth tier's (`check-4/ab.txt`, the loop moved from 32 to
+  0 mod 64) reads inside the start against itself
+  (`~/kajo-scratch/ffi/buffers/ab-control/ab/table.md`: 0.997 to 1.010 at 1
+  worker, 0.946 to 1.053 at 8) on every row but two at 1 worker that read
+  faster (`st-closures` 0.992, `sends` 0.994), instructions within 0.1
+  percent. The first tier's had `st-closures` at 8 workers 1.065, at 1.013 in
+  cycles and 1.001 in instructions; not seen again.
+- **Tests narrower than the brief's words.** The stale-line test plants the
+  state a forward leaves (a line naming another method's oop) through a seam;
+  no run reused a freed method's oop for a new binding. The free-while-held
+  test counts frees in the test's C library, which keeps every block, so a
+  free under the call is a count, not a crash. The checking mode's findings
+  are tried on the test library's functions and by hand, on no system
+  library. Parts 5 to 7 add features the start has not, so their evidence is
+  the broken variants (`usesNotCounted`, `cacheIgnoresGeneration`,
+  `lengthsNotChecked`), not a run on the start; part 4's: the start's
+  bootstrap compiler built an image with three wrong length pragmas, a
+  warning each (`part4/start-accepts/`).
+- **A free waits with a timer.** `ExternalBytes>>free` waits for the uses
+  with 1 ms Delays, a timed wait only while a call holds the memory.
+- **The sanitizer's copies.** Under the sanitizer the copy tests check every
+  edge with its neighbours and not the long runs between edges (1df9c15):
+  205 s alone where the full list took 434 s, and 1949 s inside the loaded
+  shard. The plain gates keep the full list.
+
 
 ### Part 0 a: an exit block that has begun is finished
 
@@ -568,7 +646,13 @@ epoch alone; that is a change to a concurrent protocol, with a model
 first, and it is the next part's question. The held tests here allocate
 nothing in the Process that releases C, and the host's own thread takes no
 turn and asks no Process's state while C holds: each of those would park in
-a stop that waits for the call.
+a stop that waits for the call. Since c436413 the held test's call and its
+churn are forked by one Process (the memory test's shape) and its failure
+prints every live Process with its frames: in the second tier's loaded plain
+gate the first form's call was not held in 120 s, once, with nothing said
+of where it stood, and 0 of 30 runs beside twelve loops failed after
+(`~/kajo-scratch/ffi/buffers/thin2/`); the new shape passed 30 of 30 there
+and the third and fourth tiers' plain gates.
 
 ### Part 4: the length
 
@@ -624,7 +708,9 @@ argument; through 176 and through super (an override in `FTSub`): each
 answer right and each refusal's words, with the C calls counted, 0 for
 every refusal; the broken variant `lengthsNotChecked` calls C with 11 of 10
 bytes), and the rule's nine refusals compiled by both compilers, the words
-the same (on a6c44ab both compilers accepted each of them). The corpus has 16 entries more (four accepted forms,
+the same (on a6c44ab the bootstrap compiler built an image with three of
+them, each a warning that no class consumes the pragma;
+`~/kajo-scratch/ffi/buffers/part4/start-accepts/`). The corpus has 16 entries more (four accepted forms,
 twelve refused), both compilers agree on all 220; the syntax fuzzer has
 the seed `LibZ-length.class.st`. The type checker reads a binding with
 lengths as before (`TypeCheckerTest>>testABindingReadsItsCTypes` over
@@ -805,3 +891,41 @@ binding removed are part 1's `aBindingReplacedCallsItsNewFunction` and
 `ForeignSuperTests`' removal, which pass with the line (a new method is
 another oop; a removed one stays the binding it was while the table holds
 it).
+
+### The checks by hand on the final code commit
+
+The product's code is the same from 088e259 to 1df9c15 (4774837, c436413
+and 1df9c15 change tests and the tests' C library only, f916332 a gate
+script); the checks ran on 088e259 unless said
+(`~/kajo-scratch/ffi/buffers/gates/byhand.log`, each line with its commit and
+time). The new suites in a release build ran again on 1df9c15
+(`release-new-3.txt`, rc 0); under the loaded sanitizer they ran in the
+fourth tier's `tsan-load` on it.
+
+- The disassembly diff (`disasm/final-out/list.txt`, 01:58 to 02:00): 432
+  functions compared, 430 the same, `interpret` among them. Two differ, each
+  for a named reason: `primitive(_:_:_:)`, whose range of the foreign
+  primitives' case is 173...178 (one compare, 4 to 5); `Interpreter.init`,
+  which zeroes the worker's new last field, `foreignCache`. After part 3: 432
+  of 432 the same.
+- `kajo aot`'s objects (`gates/aot-compare.txt`): six kernels, each object and
+  its excluded list the start's byte for byte.
+- The kernel's tests at `--verify-level all` (`gates/kernel-verify.log`, on
+  088e259, 01:24 to 01:43): 285 of 285 interpreted (`verifies=2161`), under
+  `--jit all`, and interpreted under `--foreign check` (`foreignFindings=0`);
+  the tools' tests 381 of 381.
+- `just ios-check`, `just apps`, `just new-check`: rc 0 (Xcode 27.3).
+- `just seeded` (stdin `/dev/null`): rc 0, the default `kajo` holds none of
+  the scheduler. `just model-check`: rc 0.
+- The new suites under the sanitizer beside twelve loops: 55 tests and 7 in
+  2354 s on 088e259 and 1481 s on 4774837, 12 loops alive at the end, no
+  report; the largest margins `foreign.copies.plain` 899 and 434 of 3000 s.
+  In a release build: rc 0 on both.
+- The Linux pieces (`gates/linux.txt`, on 4774837): build, kernel-test (285
+  of 285 at `verify=all`), vm-tests and vm-tests-load (780 tests, 12 of 12
+  loops alive), rc 0; `KajoVM` 39 warnings, as before the part.
+- The kernel-mode syntax fuzzer for 600 s with the new seed
+  (`gates/fuzz-syntax-kernel.txt`): libFuzzer build ok, `INITED` at run 3673,
+  38 952 runs, 452 new units, no crash.
+- The A/B's control (`ab-control/ab/table.md`, the start against itself) and
+  the tier's A/B, read above.
