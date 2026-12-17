@@ -508,89 +508,119 @@ struct Compiler {
 
     func pushInteger(_ v: Int64, _ e: Emitter, _ line: Int) { pushLiteral(.integer(v), e, line) }
 
+    /// Each kind of node has a function of its own, never inlined back: a
+    /// level of nesting costs the stack of its own branch only, where one
+    /// function held every branch's (21 KB a level of inlined blocks in a
+    /// debug build, past a 512 KB thread at the nesting limit:
+    /// `StackDepthTests`' `inlinedBlocks`).
     mutating func gen(_ n: Node, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
         switch n {
         case let l as LiteralNode:
             if value { pushLiteral(l.value, e, l.line) }
         case let v as VariableNode:
-            guard value else { return }
-            switch v.binding {
-            case .selfVariable, .superVariable: e.op(.pushSelf, 0, 0, v.line)
-            case .thisContext: e.op(.pushThisContext, 0, 0, v.line)
-            case .local(let x): pushVariable(x, r, e, v.line)
-            case .instanceVariable(let i): e.op(.pushIvar, i, 0, v.line)
-            case .classVariable(let owner, let name):
-                // The Binding, then its value (module 8d: no new bytecode;
-                // `value` is the special send, which a Binding answers).
-                e.emit(.pushLiteral(.binding(owner: owner, name: name)), v.line)
-                send("value", 0, e, v.line)
-            case .global(let name): e.emit(.pushLiteral(.classRef(name)), v.line)
-            case .unresolved: throw fail("unresolved '\(v.name)'", v.line)
-            }
+            try genVariable(v, r, e, value: value)
         case let a as AssignNode:
-            if case .classVariable(let owner, let name) = a.variable.binding {
-                // `value:` answers its argument: the assignment's value.
-                e.emit(.pushLiteral(.binding(owner: owner, name: name)), a.line)
-                try gen(a.value, r, e, value: true)
-                send("value:", 1, e, a.line)
-                if !value { e.op(.pop, 0, 0, a.line) }
-                return
-            }
-            try gen(a.value, r, e, value: true)
-            if value { e.op(.dup, 0, 0, a.line) }
-            switch a.variable.binding {
-            case .local(let x): storeVariable(x, r, e, a.line)
-            case .instanceVariable(let i): e.op(.storeIvar, i, 0, a.line)
-            default: throw fail("cannot assign to '\(a.variable.name)'", a.line)
-            }
+            try genAssign(a, r, e, value: value)
         case let s as SendNode:
-            if s.inlined {
-                try genInlined(s, r, e, value: value)
-                return
-            }
-            if s.isSuper {
-                e.op(.pushSelf, 0, 0, s.line)
-                for a in s.arguments { try gen(a, r, e, value: true) }
-                e.emit(.source(s.start, s.end), s.line)
-                e.emit(.send(.sendSuper, s.selector, s.arguments.count), s.line)
-            } else {
-                let (start, sends) = Compiler.chain(s)
-                try gen(start, r, e, value: true)
-                for t in sends {
-                    for a in t.arguments { try gen(a, r, e, value: true) }
-                    e.emit(.source(t.start, t.end), t.line)
-                    send(t.selector, t.arguments.count, e, t.line)
-                }
-            }
-            if !value { e.op(.pop, 0, 0, s.line) }
+            try genSend(s, r, e, value: value)
         case let c as CascadeNode:
-            let isSuper = (c.receiver as? VariableNode)?.name == "super"
-            try gen(c.receiver, r, e, value: true)
-            for (k, m) in c.messages.enumerated() {
-                let last = k == c.messages.count - 1
-                if !last { e.op(.dup, 0, 0, m.line) }
-                for a in m.arguments { try gen(a, r, e, value: true) }
-                e.emit(.source(m.start, m.end), m.line)
-                if isSuper { e.emit(.send(.sendSuper, m.selector, m.arguments.count), m.line) }
-                else { send(m.selector, m.arguments.count, e, m.line) }
-                if !last { e.op(.pop, 0, 0, m.line) }
-            }
-            if !value { e.op(.pop, 0, 0, c.line) }
+            try genCascade(c, r, e, value: value)
         case let a as ArrayNode:
-            e.op(.pushNewArray, a.elements.count, 0, a.line)
-            for (i, x) in a.elements.enumerated() {
-                e.op(.dup, 0, 0, x.line)
-                pushInteger(Int64(i + 1), e, x.line)
-                try gen(x, r, e, value: true)
-                e.op(.atPut, 0, 0, x.line)
-                e.op(.pop, 0, 0, x.line)
-            }
-            if !value { e.op(.pop, 0, 0, a.line) }
+            try genArray(a, r, e, value: value)
         case let b as BlockNode:
             if value { try genClosure(b, r, e) }
         default:
             throw fail("unknown node", n.line)
         }
+    }
+
+    @inline(never)
+    mutating func genVariable(_ v: VariableNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        guard value else { return }
+        switch v.binding {
+        case .selfVariable, .superVariable: e.op(.pushSelf, 0, 0, v.line)
+        case .thisContext: e.op(.pushThisContext, 0, 0, v.line)
+        case .local(let x): pushVariable(x, r, e, v.line)
+        case .instanceVariable(let i): e.op(.pushIvar, i, 0, v.line)
+        case .classVariable(let owner, let name):
+            // The Binding, then its value (module 8d: no new bytecode;
+            // `value` is the special send, which a Binding answers).
+            e.emit(.pushLiteral(.binding(owner: owner, name: name)), v.line)
+            send("value", 0, e, v.line)
+        case .global(let name): e.emit(.pushLiteral(.classRef(name)), v.line)
+        case .unresolved: throw fail("unresolved '\(v.name)'", v.line)
+        }
+    }
+
+    @inline(never)
+    mutating func genAssign(_ a: AssignNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        if case .classVariable(let owner, let name) = a.variable.binding {
+            // `value:` answers its argument: the assignment's value.
+            e.emit(.pushLiteral(.binding(owner: owner, name: name)), a.line)
+            try gen(a.value, r, e, value: true)
+            send("value:", 1, e, a.line)
+            if !value { e.op(.pop, 0, 0, a.line) }
+            return
+        }
+        try gen(a.value, r, e, value: true)
+        if value { e.op(.dup, 0, 0, a.line) }
+        switch a.variable.binding {
+        case .local(let x): storeVariable(x, r, e, a.line)
+        case .instanceVariable(let i): e.op(.storeIvar, i, 0, a.line)
+        default: throw fail("cannot assign to '\(a.variable.name)'", a.line)
+        }
+    }
+
+    @inline(never)
+    mutating func genSend(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        if s.inlined {
+            try genInlined(s, r, e, value: value)
+            return
+        }
+        if s.isSuper {
+            e.op(.pushSelf, 0, 0, s.line)
+            for a in s.arguments { try gen(a, r, e, value: true) }
+            e.emit(.source(s.start, s.end), s.line)
+            e.emit(.send(.sendSuper, s.selector, s.arguments.count), s.line)
+        } else {
+            let (start, sends) = Compiler.chain(s)
+            try gen(start, r, e, value: true)
+            for t in sends {
+                for a in t.arguments { try gen(a, r, e, value: true) }
+                e.emit(.source(t.start, t.end), t.line)
+                send(t.selector, t.arguments.count, e, t.line)
+            }
+        }
+        if !value { e.op(.pop, 0, 0, s.line) }
+    }
+
+    @inline(never)
+    mutating func genCascade(_ c: CascadeNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let isSuper = (c.receiver as? VariableNode)?.name == "super"
+        try gen(c.receiver, r, e, value: true)
+        for (k, m) in c.messages.enumerated() {
+            let last = k == c.messages.count - 1
+            if !last { e.op(.dup, 0, 0, m.line) }
+            for a in m.arguments { try gen(a, r, e, value: true) }
+            e.emit(.source(m.start, m.end), m.line)
+            if isSuper { e.emit(.send(.sendSuper, m.selector, m.arguments.count), m.line) }
+            else { send(m.selector, m.arguments.count, e, m.line) }
+            if !last { e.op(.pop, 0, 0, m.line) }
+        }
+        if !value { e.op(.pop, 0, 0, c.line) }
+    }
+
+    @inline(never)
+    mutating func genArray(_ a: ArrayNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        e.op(.pushNewArray, a.elements.count, 0, a.line)
+        for (i, x) in a.elements.enumerated() {
+            e.op(.dup, 0, 0, x.line)
+            pushInteger(Int64(i + 1), e, x.line)
+            try gen(x, r, e, value: true)
+            e.op(.atPut, 0, 0, x.line)
+            e.op(.pop, 0, 0, x.line)
+        }
+        if !value { e.op(.pop, 0, 0, a.line) }
     }
 
     func send(_ selector: String, _ argc: Int, _ e: Emitter, _ line: Int) {
@@ -683,155 +713,204 @@ struct Compiler {
         else { e.op(.pop, 0, 0, b.line) }
     }
 
+    /// Each shape has a function of its own, as `gen`'s kinds have.
     mutating func genInlined(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
-        let a = s.arguments
-        let line = s.line
         switch s.selector {
-        case "ifTrue:", "ifFalse:":
-            try gen(s.receiver, r, e, value: true)
-            let jump: Opcode = s.selector == "ifTrue:" ? .jumpIfFalse : .jumpIfTrue
-            let end = label()
-            if value {
-                let other = label()
-                e.emit(.jump(jump, other), line)
-                try genInlinedBody(a[0], r, e, value: true)
-                e.emit(.jump(.jump, end), line)
-                e.emit(.label(other), line)
-                e.op(.pushNil, 0, 0, line)
-            } else {
-                e.emit(.jump(jump, end), line)
-                try genInlinedBody(a[0], r, e, value: false)
-            }
-            e.emit(.label(end), line)
-        case "ifTrue:ifFalse:", "ifFalse:ifTrue:":
-            try gen(s.receiver, r, e, value: true)
-            let jump: Opcode = s.selector == "ifTrue:ifFalse:" ? .jumpIfFalse : .jumpIfTrue
-            let other = label(), end = label()
+        case "ifTrue:", "ifFalse:": try genIf(s, r, e, value: value)
+        case "ifTrue:ifFalse:", "ifFalse:ifTrue:": try genIfElse(s, r, e, value: value)
+        case "and:", "or:": try genAndOr(s, r, e, value: value)
+        case "ifNil:", "ifNotNil:": try genIfNil(s, r, e, value: value)
+        case "ifNil:ifNotNil:", "ifNotNil:ifNil:": try genIfNilElse(s, r, e, value: value)
+        case "whileTrue:", "whileFalse:": try genWhileDo(s, r, e, value: value)
+        case "whileTrue", "whileFalse": try genWhile(s, r, e, value: value)
+        case "repeat": try genRepeat(s, r, e, value: value)
+        case "to:do:", "to:by:do:": try genToDo(s, r, e, value: value)
+        case "timesRepeat:": try genTimesRepeat(s, r, e, value: value)
+        default:
+            throw fail("not inlinable: \(s.selector)", s.line)
+        }
+    }
+
+    @inline(never)
+    mutating func genIf(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        try gen(s.receiver, r, e, value: true)
+        let jump: Opcode = s.selector == "ifTrue:" ? .jumpIfFalse : .jumpIfTrue
+        let end = label()
+        if value {
+            let other = label()
             e.emit(.jump(jump, other), line)
-            try genInlinedBody(a[0], r, e, value: value)
+            try genInlinedBody(a[0], r, e, value: true)
             e.emit(.jump(.jump, end), line)
             e.emit(.label(other), line)
-            try genInlinedBody(a[1], r, e, value: value)
-            e.emit(.label(end), line)
-        case "and:", "or:":
-            try gen(s.receiver, r, e, value: true)
-            let short = label(), end = label()
-            e.emit(.jump(s.selector == "and:" ? .jumpIfFalse : .jumpIfTrue, short), line)
+            e.op(.pushNil, 0, 0, line)
+        } else {
+            e.emit(.jump(jump, end), line)
+            try genInlinedBody(a[0], r, e, value: false)
+        }
+        e.emit(.label(end), line)
+    }
+
+    @inline(never)
+    mutating func genIfElse(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        try gen(s.receiver, r, e, value: true)
+        let jump: Opcode = s.selector == "ifTrue:ifFalse:" ? .jumpIfFalse : .jumpIfTrue
+        let other = label(), end = label()
+        e.emit(.jump(jump, other), line)
+        try genInlinedBody(a[0], r, e, value: value)
+        e.emit(.jump(.jump, end), line)
+        e.emit(.label(other), line)
+        try genInlinedBody(a[1], r, e, value: value)
+        e.emit(.label(end), line)
+    }
+
+    @inline(never)
+    mutating func genAndOr(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        try gen(s.receiver, r, e, value: true)
+        let short = label(), end = label()
+        e.emit(.jump(s.selector == "and:" ? .jumpIfFalse : .jumpIfTrue, short), line)
+        try genInlinedBody(a[0], r, e, value: true)
+        e.emit(.jump(.jump, end), line)
+        e.emit(.label(short), line)
+        e.op(s.selector == "and:" ? .pushFalse : .pushTrue, 0, 0, line)
+        e.emit(.label(end), line)
+        if !value { e.op(.pop, 0, 0, line) }
+    }
+
+    @inline(never)
+    mutating func genIfNil(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        try gen(s.receiver, r, e, value: true)
+        let end = label()
+        e.op(.dup, 0, 0, line)
+        e.op(.isNil, 0, 0, line)
+        if s.selector == "ifNil:" {
+            e.emit(.jump(.jumpIfFalse, end), line)
+            e.op(.pop, 0, 0, line)
+        } else {
+            e.emit(.jump(.jumpIfTrue, end), line)
+            bindInlinedArgument(a[0], r, e)
+        }
+        try genInlinedBody(a[0], r, e, value: true)
+        e.emit(.label(end), line)
+        if !value { e.op(.pop, 0, 0, line) }
+    }
+
+    @inline(never)
+    mutating func genIfNilElse(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        try gen(s.receiver, r, e, value: true)
+        let other = label(), end = label()
+        e.op(.dup, 0, 0, line)
+        e.op(.isNil, 0, 0, line)
+        if s.selector == "ifNil:ifNotNil:" {
+            e.emit(.jump(.jumpIfFalse, other), line)
+            e.op(.pop, 0, 0, line)
             try genInlinedBody(a[0], r, e, value: true)
             e.emit(.jump(.jump, end), line)
-            e.emit(.label(short), line)
-            e.op(s.selector == "and:" ? .pushFalse : .pushTrue, 0, 0, line)
-            e.emit(.label(end), line)
-            if !value { e.op(.pop, 0, 0, line) }
-        case "ifNil:", "ifNotNil:":
-            try gen(s.receiver, r, e, value: true)
-            let end = label()
-            e.op(.dup, 0, 0, line)
-            e.op(.isNil, 0, 0, line)
-            if s.selector == "ifNil:" {
-                e.emit(.jump(.jumpIfFalse, end), line)
-                e.op(.pop, 0, 0, line)
-            } else {
-                e.emit(.jump(.jumpIfTrue, end), line)
-                bindInlinedArgument(a[0], r, e)
-            }
+            e.emit(.label(other), line)
+            bindInlinedArgument(a[1], r, e)
+            try genInlinedBody(a[1], r, e, value: true)
+        } else {
+            e.emit(.jump(.jumpIfTrue, other), line)
+            bindInlinedArgument(a[0], r, e)
             try genInlinedBody(a[0], r, e, value: true)
-            e.emit(.label(end), line)
-            if !value { e.op(.pop, 0, 0, line) }
-        case "ifNil:ifNotNil:", "ifNotNil:ifNil:":
-            try gen(s.receiver, r, e, value: true)
-            let other = label(), end = label()
-            e.op(.dup, 0, 0, line)
-            e.op(.isNil, 0, 0, line)
-            if s.selector == "ifNil:ifNotNil:" {
-                e.emit(.jump(.jumpIfFalse, other), line)
-                e.op(.pop, 0, 0, line)
-                try genInlinedBody(a[0], r, e, value: true)
-                e.emit(.jump(.jump, end), line)
-                e.emit(.label(other), line)
-                bindInlinedArgument(a[1], r, e)
-                try genInlinedBody(a[1], r, e, value: true)
-            } else {
-                e.emit(.jump(.jumpIfTrue, other), line)
-                bindInlinedArgument(a[0], r, e)
-                try genInlinedBody(a[0], r, e, value: true)
-                e.emit(.jump(.jump, end), line)
-                e.emit(.label(other), line)
-                e.op(.pop, 0, 0, line)
-                try genInlinedBody(a[1], r, e, value: true)
-            }
-            e.emit(.label(end), line)
-            if !value { e.op(.pop, 0, 0, line) }
-        case "whileTrue:", "whileFalse:":
-            let loop = label(), end = label()
-            e.emit(.label(loop), line)
-            try genInlinedBody(s.receiver, r, e, value: true)
-            e.emit(.jump(s.selector == "whileTrue:" ? .jumpIfFalse : .jumpIfTrue, end), line)
-            try genInlinedBody(a[0], r, e, value: false)
-            e.emit(.jump(.jump, loop), line)
-            e.emit(.label(end), line)
-            if value { e.op(.pushNil, 0, 0, line) }
-        case "whileTrue", "whileFalse":
-            let loop = label()
-            e.emit(.label(loop), line)
-            try genInlinedBody(s.receiver, r, e, value: true)
-            e.emit(.jump(s.selector == "whileTrue" ? .jumpIfTrue : .jumpIfFalse, loop), line)
-            if value { e.op(.pushNil, 0, 0, line) }
-        case "repeat":
-            let loop = label()
-            e.emit(.label(loop), line)
-            try genInlinedBody(s.receiver, r, e, value: false)
-            e.emit(.jump(.jump, loop), line)
-        case "to:do:", "to:by:do:":
-            let block = a.last! as! BlockNode
-            let counter = block.scope.declared[0]
-            var step: Int64 = 1
-            if s.selector == "to:by:do:", let l = a[1] as? LiteralNode, case .integer(let v) = l.value { step = v }
-            try gen(s.receiver, r, e, value: true)
-            storeVariable(counter, r, e, line)
-            if let limit = s.hidden.first {
-                try gen(a[0], r, e, value: true)
-                storeVariable(limit, r, e, line)
-            }
-            let loop = label(), end = label()
-            e.emit(.label(loop), line)
-            pushVariable(counter, r, e, line)
-            if let limit = s.hidden.first { pushVariable(limit, r, e, line) } else { try gen(a[0], r, e, value: true) }
-            e.op(step > 0 ? .le : .ge, 0, 0, line)
-            e.emit(.jump(.jumpIfFalse, end), line)
-            try genInlinedBody(block, r, e, value: false)
-            pushVariable(counter, r, e, line)
-            pushInteger(step, e, line)
-            e.op(.add, 0, 0, line)
-            storeVariable(counter, r, e, line)
-            e.emit(.jump(.jump, loop), line)
-            e.emit(.label(end), line)
-            if value { e.op(.pushNil, 0, 0, line) }
-        case "timesRepeat:":
-            let counter = s.hidden[0]
-            pushInteger(1, e, line)
-            storeVariable(counter, r, e, line)
-            if s.hidden.count > 1 {
-                try gen(s.receiver, r, e, value: true)
-                storeVariable(s.hidden[1], r, e, line)
-            }
-            let loop = label(), end = label()
-            e.emit(.label(loop), line)
-            pushVariable(counter, r, e, line)
-            if s.hidden.count > 1 { pushVariable(s.hidden[1], r, e, line) } else { try gen(s.receiver, r, e, value: true) }
-            e.op(.le, 0, 0, line)
-            e.emit(.jump(.jumpIfFalse, end), line)
-            try genInlinedBody(a[0], r, e, value: false)
-            pushVariable(counter, r, e, line)
-            pushInteger(1, e, line)
-            e.op(.add, 0, 0, line)
-            storeVariable(counter, r, e, line)
-            e.emit(.jump(.jump, loop), line)
-            e.emit(.label(end), line)
-            if value { e.op(.pushNil, 0, 0, line) }
-        default:
-            throw fail("not inlinable: \(s.selector)", line)
+            e.emit(.jump(.jump, end), line)
+            e.emit(.label(other), line)
+            e.op(.pop, 0, 0, line)
+            try genInlinedBody(a[1], r, e, value: true)
         }
+        e.emit(.label(end), line)
+        if !value { e.op(.pop, 0, 0, line) }
+    }
+
+    @inline(never)
+    mutating func genWhileDo(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        let loop = label(), end = label()
+        e.emit(.label(loop), line)
+        try genInlinedBody(s.receiver, r, e, value: true)
+        e.emit(.jump(s.selector == "whileTrue:" ? .jumpIfFalse : .jumpIfTrue, end), line)
+        try genInlinedBody(a[0], r, e, value: false)
+        e.emit(.jump(.jump, loop), line)
+        e.emit(.label(end), line)
+        if value { e.op(.pushNil, 0, 0, line) }
+    }
+
+    @inline(never)
+    mutating func genWhile(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let line = s.line
+        let loop = label()
+        e.emit(.label(loop), line)
+        try genInlinedBody(s.receiver, r, e, value: true)
+        e.emit(.jump(s.selector == "whileTrue" ? .jumpIfTrue : .jumpIfFalse, loop), line)
+        if value { e.op(.pushNil, 0, 0, line) }
+    }
+
+    @inline(never)
+    mutating func genRepeat(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let line = s.line
+        let loop = label()
+        e.emit(.label(loop), line)
+        try genInlinedBody(s.receiver, r, e, value: false)
+        e.emit(.jump(.jump, loop), line)
+    }
+
+    @inline(never)
+    mutating func genToDo(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        let block = a.last! as! BlockNode
+        let counter = block.scope.declared[0]
+        var step: Int64 = 1
+        if s.selector == "to:by:do:", let l = a[1] as? LiteralNode, case .integer(let v) = l.value { step = v }
+        try gen(s.receiver, r, e, value: true)
+        storeVariable(counter, r, e, line)
+        if let limit = s.hidden.first {
+            try gen(a[0], r, e, value: true)
+            storeVariable(limit, r, e, line)
+        }
+        let loop = label(), end = label()
+        e.emit(.label(loop), line)
+        pushVariable(counter, r, e, line)
+        if let limit = s.hidden.first { pushVariable(limit, r, e, line) } else { try gen(a[0], r, e, value: true) }
+        e.op(step > 0 ? .le : .ge, 0, 0, line)
+        e.emit(.jump(.jumpIfFalse, end), line)
+        try genInlinedBody(block, r, e, value: false)
+        pushVariable(counter, r, e, line)
+        pushInteger(step, e, line)
+        e.op(.add, 0, 0, line)
+        storeVariable(counter, r, e, line)
+        e.emit(.jump(.jump, loop), line)
+        e.emit(.label(end), line)
+        if value { e.op(.pushNil, 0, 0, line) }
+    }
+
+    @inline(never)
+    mutating func genTimesRepeat(_ s: SendNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        let a = s.arguments, line = s.line
+        let counter = s.hidden[0]
+        pushInteger(1, e, line)
+        storeVariable(counter, r, e, line)
+        if s.hidden.count > 1 {
+            try gen(s.receiver, r, e, value: true)
+            storeVariable(s.hidden[1], r, e, line)
+        }
+        let loop = label(), end = label()
+        e.emit(.label(loop), line)
+        pushVariable(counter, r, e, line)
+        if s.hidden.count > 1 { pushVariable(s.hidden[1], r, e, line) } else { try gen(s.receiver, r, e, value: true) }
+        e.op(.le, 0, 0, line)
+        e.emit(.jump(.jumpIfFalse, end), line)
+        try genInlinedBody(a[0], r, e, value: false)
+        pushVariable(counter, r, e, line)
+        pushInteger(1, e, line)
+        e.op(.add, 0, 0, line)
+        storeVariable(counter, r, e, line)
+        e.emit(.jump(.jump, loop), line)
+        e.emit(.label(end), line)
+        if value { e.op(.pushNil, 0, 0, line) }
     }
 
     // MARK: a method

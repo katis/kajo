@@ -945,6 +945,25 @@ struct Parser {
         return n
     }
 
+    /// A brace array, its `{` the current token. A function of its own,
+    /// never inlined back, so a block or a parenthesis does not pay its
+    /// stack (`StackDepthTests`).
+    @inline(never)
+    mutating func parseBraceArray(_ line: Int) throws(CompileError) -> Node {
+        try advance()
+        try enter()
+        defer { depth -= 1 }
+        var elements: [Node] = []
+        while token.kind != .rightBrace {
+            if token.kind == .period { try advance(); continue }
+            elements.append(try parseExpression())
+            if token.kind == .period { try advance(); continue }
+            guard token.kind == .rightBrace else { throw fail("expected . or } in a brace array") }
+        }
+        try advance()
+        return ArrayNode(elements, line: line)
+    }
+
     mutating func parsePrimaryNode() throws(CompileError) -> Node {
         let line = token.line
         switch token.kind {
@@ -966,18 +985,7 @@ struct Parser {
         case .leftBracket:
             return try parseBlock()
         case .leftBrace:
-            try advance()
-            try enter()
-            defer { depth -= 1 }
-            var elements: [Node] = []
-            while token.kind != .rightBrace {
-                if token.kind == .period { try advance(); continue }
-                elements.append(try parseExpression())
-                if token.kind == .period { try advance(); continue }
-                guard token.kind == .rightBrace else { throw fail("expected . or } in a brace array") }
-            }
-            try advance()
-            return ArrayNode(elements, line: line)
+            return try parseBraceArray(line)
         default:
             guard let l = try parseLiteralToken(allowNegative: true) else { throw fail("expected an expression") }
             return LiteralNode(l, line: line)

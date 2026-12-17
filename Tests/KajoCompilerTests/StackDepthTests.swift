@@ -18,6 +18,10 @@ enum NestedConstruct: String, CaseIterable, CustomTestStringConvertible {
     /// Types 1: a type's generic arguments, block types and parentheses,
     /// each level one of the parser's (`Array[Array[...]]` d deep).
     case typeArguments, blockTypes, typeParentheses
+    /// Blocks whose send is inlined, alone, and between blocks that are
+    /// closures (the syntax fuzzer's input of 2026-12-17: each closure's
+    /// code generation holds an inlined body's, with a return in both).
+    case inlinedBlocks, inlinedInClosures
 
     var testDescription: String { rawValue }
 
@@ -37,6 +41,10 @@ enum NestedConstruct: String, CaseIterable, CustomTestStringConvertible {
         case .keywordChain: return "f: x ^ " + rep("(", d) + "x" + rep(" k: 1)", d)
         case .typeArguments: return "f: x <" + rep("A[", d - 1) + "A" + rep("]", d - 1) + "> ^ x"
         case .blockTypes: return "f ^<" + rep("[^", d - 1) + "A" + rep("]", d - 1) + "> ^ 1"
+        case .inlinedBlocks: return "f: x ^ " + rep("x ifNil: [^ ", d) + "1" + rep("]", d)
+        case .inlinedInClosures:
+            let open = (0..<d).map { $0 % 2 == 0 ? "x k: [^ " : "x ifNil: [^ " }.joined()
+            return "f: x ^ " + open + "1" + rep("]", d)
         case .typeParentheses: return "f: x <" + rep("(", d - 1) + "A" + rep(")", d - 1) + "> ^ x"
         }
     }
