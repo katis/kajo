@@ -227,7 +227,9 @@ struct WorkerShared: ~Copyable {
     var entry: UnsafeMutableRawPointer? = nil
     /// The call's number (`awaySeq` when it went away), 0 when none.
     var seq: UInt64 = 0
-    var sinceNs: UInt64 = 0
+    /// When it went away, in `ticks()` (mach_absolute_time: a call's own
+    /// clock read costs a few nanoseconds where `nanoseconds()` cost 20).
+    var sinceTicks: UInt64 = 0
     /// The Process's record.
     var record = -1
 }

@@ -136,12 +136,13 @@ func runRandomForeign(_ p: RandomProgram, _ config: RandomConfig, hot: Bool) thr
     return (v.isSmallInteger ? v.smallIntegerValue : nil, c[.foreignCalls], c[.foreignDoorWaits], c[.sparesStarted], c[.nativeGroupsPublished])
 }
 
-/// Every configuration's seeds with foreign calls (ten a configuration, two
-/// under the sanitizer's slow ones; `KAJO_FOREIGN_SEEDS` overrides).
+/// Every configuration's seeds with foreign calls (ten a configuration;
+/// under the sanitizer three, one in its slow ones: both suites took 52 s
+/// alone in a plain build; `KAJO_FOREIGN_SEEDS` overrides).
 func randomForeignPrograms(_ config: RandomConfig, hot: Bool) throws {
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     let n = Int(ProcessInfo.processInfo.environment["KAJO_FOREIGN_SEEDS"] ?? "")
-        ?? (underThreadSanitizer && [.stopEveryPoll, .scavengeEveryAllocation, .collectEveryAllocation].contains(config) ? 2 : 10)
+        ?? (underThreadSanitizer ? ([.stopEveryPoll, .scavengeEveryAllocation, .collectEveryAllocation].contains(config) ? 1 : 3) : 10)
     var failed: [UInt64] = [], calls: UInt64 = 0, doorWaits: UInt64 = 0, spares: UInt64 = 0, published: UInt64 = 0
     try RandomForeign.$on.withValue(true) {
         for k in 0..<n {

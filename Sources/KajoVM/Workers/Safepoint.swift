@@ -92,12 +92,15 @@ func awayBegin(_ vm: VMPointer, _ w: WorkerPointer, _ entry: UnsafeMutableRawPoi
     unsafe sp.pointee.away[i] = true
     unsafe sp.pointee.awayCount += 1
     unsafe sp.pointee.awaySeq &+= 1
-    unsafe sp.pointee.awayCalls[i] = AwayCall(entry: entry, seq: sp.pointee.awaySeq, sinceNs: nanoseconds(), record: w.pointee.record)
+    unsafe sp.pointee.awayCalls[i] = AwayCall(entry: entry, seq: sp.pointee.awaySeq, sinceTicks: ticks(), record: w.pointee.record)
     // Part 4: a runner away gives its slot's running place back.
     let runs = unsafe w.pointee.runs
     let runner = unsafe runs != nil && isRunner(vm, w)
     if runner, let r = unsafe runs { unsafe r.pointee.away.store(r.pointee.away.load(ordering: .relaxed) &+ 1, ordering: .relaxed) }
-    unsafe vm.pointee.safepointCond.broadcast()
+    // Only a stopper waits for `active` to fall (a requested stop) and only
+    // a requester waits beside `stwWanted`; with neither, nobody waits for
+    // this change (part 6, the price: a broadcast at every call).
+    if unsafe sp.pointee.requested || sp.pointee.stwWanted > 0 { unsafe vm.pointee.safepointCond.broadcast() }
     unsafe vm.pointee.safepointLock.unlock()
     // Part 4: work is ready beside this call: the watcher looks (once until
     // it sleeps again).
