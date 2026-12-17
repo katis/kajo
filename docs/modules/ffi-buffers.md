@@ -10,7 +10,8 @@ passing them?", "Would the C# "pin" work better than the Java approach?",
 session answered: big buffers can go to C with no copy, small ones are
 better copied, a declared length would catch the commonest mistake, and a
 mode that always copies and checks helps while developing. Built by a
-build agent; nothing is built yet.
+build agent ("As built", "The main session's check" and
+`docs/decisions/122-calling-c-part-2.md`).
 
 ## What it is
 
@@ -929,3 +930,69 @@ fourth tier's `tsan-load` on it.
   38 952 runs, 452 new units, no crash.
 - The A/B's control (`ab-control/ab/table.md`, the start against itself) and
   the tier's A/B, read above.
+
+## The main session's check
+
+Under a rule written before the build agent began
+(`~/kajo-scratch/ffi/buffers/verify/rule.txt`), with programs of its own
+(`verify/<name>/src`, `verify/run.sh`). The record is
+`docs/decisions/122-calling-c-part-2.md`. Where a sentence of "As built"
+above and one here differ, this one is later.
+
+- **The length that is checked is the one C reads** (8ba0fcd). The check
+  read a length cell from the heap after it had been copied for C;
+  `verify/cell` has one Process pass a cell that others write, to a
+  function that says whether it was given more than the buffer holds: it
+  was, 53 to 604 times in 300 000 calls of each of four Processes.
+  `foreignLengthRefusal` now reads the arguments as they were made ready:
+  an integer's word, the cell's copy, the bytes left that the address was
+  checked with. `theLengthThatIsCheckedIsTheOneCReads` read 34 636 calls
+  past the buffer before and 0 after.
+- **The exits** (4282f01), four faults, each with a Process terminated at
+  every poll (`anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination`,
+  three programs with no, one and two slices before a second termination,
+  and `notesRun`):
+  - an unwinder that met an exit a termination waited for answered the
+    termination in place of its return, so when an exit further out had to
+    end first the method went on past its `^` (35 of 131 polls, and 57 of
+    157 for an exception's return);
+  - an exit block run by `unwindToEnd` could return out of it, and the
+    Process lived on (35 of 137 polls; on the start too);
+  - a termination between an unwinder's passing a begun exit and its
+    cutting the stack waited for a block that would never end
+    (shown with the fix taken out: the stopped Process went on in 9 cases of 9, 3 runs of 3);
+  - `terminateUnwinding` noted the block it waits for under a Mutex, and a
+    Process interrupted between the two steps of that Mutex's own exit
+    waited for itself (1 of 14 polls; every later termination then hung).
+
+  As built now: `Context>>leaveExit` marks an exit frame left for good
+  (temp 3) and only then asks whether a termination waits for it;
+  `terminateUnwinding` passes marked frames; the return goes on when the
+  termination now waits further out; `unwindToEnd` runs exits through
+  `Context>>runExitTerminating:`, marked from the start as one a
+  termination waits for; `Unwinding class>>noteWaiting:for:` makes no note
+  while its lock is between two owners (`Mutex>>isHandedOver`).
+- **The fuzzer's crash** (8ec77e0): `StackDepthTests` gained the shape it
+  lacked (`inlinedBlocks`, `inlinedInClosures`): 715 KB at the nesting
+  limit in a debug build before, 389 KB after; each branch of the code
+  generator's two large functions is a function of its own. The input no
+  longer crashes the fuzz build (3 of 3), and 301 s of fuzzing found
+  nothing. The images built before and after differ only in the few bytes
+  in which two builds by one compiler differ (a dead object's stale bytes,
+  on the Mac too, where decision 63 had seen none).
+- **The main session's own two tests** failed the tier and were sized again
+  (fa3645a): the length race makes 2000 refusals and not 20 000 (21 s alone
+  under a 30 s clock), and with the old check put back it reads 2991 to 3391
+  calls past the buffer, 10 runs of 10, with the fix 0 of 10; the stack
+  table asks of ThreadSanitizer's frames only that the deepest input fits
+  (494 272 of 524 288 bytes; 388 840 in a debug build).
+- **What held**: 67 sizes copied both ways with the bytes after the end
+  untouched, a 12 MB buffer held by nothing but its call while four
+  Processes allocate (60 hashes right), C memory used by three Processes
+  and freed by two at once (40 rounds), a binding compiled again 1500
+  times while eight Processes call it (no old function called), every
+  primitive given a Process, a Semaphore, a class, a method and a Context.
+- **The disassembly** of a6c44ab against 8ec77e0: 432 functions compared,
+  430 the same, `interpret` among them. 4282f01 changes the kernel only.
+- **The core tier on 4282f01** (`~/kajo-scratch/ffi/buffers/check-5/gates.log`):
+  `failed=2` in 14 048 s on 4282f01, both failures in tests the main session had added that day: the length test's fixed amount of work ran out a 30 s clock in `swift-test-load`, and the nesting table asked the sanitizer's stack frames for a margin meant for a debug build in `tsan-load`; no product code failed. Both tests were resized in fa3645a, and `swift-test-load` (775 s), `tsan-load` (6005 s) and `test-release` (170 s) ran whole again on it, `failed=0`; the other 22 gates were not run again, because fa3645a changes two test files only.

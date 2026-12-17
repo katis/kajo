@@ -185,7 +185,10 @@ bindings are shared, versioned and kept from clashing is the package manager's q
 1. **The first version's threading**: plain calls hold up stops for their length;
    `blocking` and `main` are declared by the binding author. Recommended: yes, and the
    real out-of-the-VM state later as its own module.
-2. **Callbacks** (C calling Kajo). The iPhone cannot make a C function at run time, and
+2. **Callbacks** (C calling Kajo). (Corrected 2026-12-17: the sentence that follows was too
+   strong. Apple's systems do not let an app write new machine code, but libffi's ready-made
+   trampoline pages, switched on in the sources we build, and Objective-C classes made at run
+   time give a C function without it; not tried on a phone yet.) The iPhone cannot make a C function at run time, and
    running Kajo code inside a C call re-enters the VM. Recommended: none in the first
    version; then asynchronous ones (the C side's call signals a Semaphore, which works
    from any thread today); synchronous ones last, as their own design.
@@ -275,3 +278,14 @@ tried: the lowering's object writer writing that request; frameworks.
 
 Not run: the iPhone; libffi through SwiftPM or the frameworks spec;
 Linux; the stub from Cranelift.
+
+## The owner's word of 2026-12-17: Go's way for calls that block
+
+Asked whether Go has a thread of its own for system calls, and told how it
+does it (the call stays on its thread, the thread counts as stopped for the
+collector, another thread runs the rest), the owner: "The Go approach does
+sound good." So the kind "blocking, on a helper thread" above is not built:
+every call is made where it is sent, and the VM does not wait for it
+(`docs/modules/ffi-leave-vm.md`). And a Process that is terminated while it
+is in C does not have its result dropped: it ends properly when C returns.
+Calls on the main thread stay a kind of their own.
