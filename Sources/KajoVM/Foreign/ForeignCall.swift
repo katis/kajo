@@ -1113,7 +1113,7 @@ func foreignCallOf(_ m: Machine, _ vm: VMPointer, _ p: Oop) -> String? {
     guard r.isSmallInteger else { return nil }
     let ri = Int(truncatingIfNeeded: r.smallIntegerValue)
     for (_, call) in unsafe awayCallsNow(vm) where call.record == ri {
-        guard let e = call.entry else { return "?" }
+        guard let e = unsafe call.entry else { return "?" }
         return unsafe Unmanaged<ForeignEntry>.fromOpaque(e).takeUnretainedValue().name
     }
     return nil

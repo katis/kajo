@@ -223,7 +223,7 @@ struct WorkerShared: ~Copyable {
 /// Calling C, part 3: the call a worker is away in (safepoint mutex). The
 /// entry is the `ForeignEntry` unretained (the table keeps every entry it
 /// published until the VM's end).
-@unsafe struct AwayCall {
+@safe struct AwayCall {
     var entry: UnsafeMutableRawPointer? = nil
     /// The call's number (`awaySeq` when it went away), 0 when none.
     var seq: UInt64 = 0

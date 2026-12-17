@@ -50,7 +50,7 @@ extension VM {
             // mutex).
             var inC: [Int: String] = [:]
             for (_, c) in unsafe awayCallsNow(state) {
-                inC[unsafe c.record] = unsafe c.entry.map { unsafe Unmanaged<ForeignEntry>.fromOpaque($0).takeUnretainedValue().name } ?? "?"
+                inC[c.record] = unsafe c.entry.map { unsafe Unmanaged<ForeignEntry>.fromOpaque($0).takeUnretainedValue().name } ?? "?"
             }
             unsafe schedLock(state)
             defer { unsafe schedUnlock(state) }

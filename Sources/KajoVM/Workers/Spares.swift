@@ -26,7 +26,7 @@ import Synchronization
 
 /// The run slots and the watcher's state, one per VM that has spares;
 /// every worker's `runs` points here.
-struct RunSlots: ~Copyable {
+@safe struct RunSlots: ~Copyable {
     /// At most this many runners hold a slot and are not away.
     let cap: Int
     /// The first spare's index and the number of spares.
