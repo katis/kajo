@@ -20,8 +20,17 @@ import KajoForeign
 /// (Past 32 760 bytes a buffer that is not read-only is a run and passed
 /// where it lies, part 3's test; the sizes past it here are the edge, one
 /// of 64 KiB and the edges of one chunk.)
-let foreignCopySizes: [Int] = Array(0...130) + Array(1000...1040) + Array(8184...8200) + Array(32750...32770)
-    + [65_536, 262_143, 262_144, 262_145]
+/// Under the sanitizer each edge keeps its neighbours and the long runs
+/// between edges go: in the loaded sanitizer gate the full list took 1949 s
+/// of an interpreted loop's CPU beside the shard's protocol tests, two of
+/// which then got no reply in 60 s (the second and third tiers of this
+/// part). Every edge the copies have (0, the stack arena's 1024, a block's
+/// 8192, the run threshold 32 760, a chunk's 262 144) is still crossed.
+let foreignCopySizes: [Int] = compilerTestsUnderThreadSanitizer
+    ? Array(0...20) + [63, 64, 65, 127, 128, 129] + Array(1020...1028) + Array(8188...8196) + Array(32756...32765)
+        + [65_536, 262_143, 262_144, 262_145]
+    : Array(0...130) + Array(1000...1040) + Array(8184...8200) + Array(32750...32770)
+        + [65_536, 262_143, 262_144, 262_145]
 
 /// The Kajo loop over `sizes`: the bytes found wrong, in and back.
 func foreignCopyExpression(_ sizes: [Int]) -> String {

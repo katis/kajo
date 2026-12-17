@@ -122,7 +122,10 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
         atomic_store(&holding, 1);
         struct timespec t0, t;
         clock_gettime(CLOCK_MONOTONIC, &t0);
-        do clock_gettime(CLOCK_MONOTONIC, &t);
+        // A hold sleeps between its looks (100 microseconds), so a held
+        // call takes no core from the tests beside it.
+        struct timespec nap = { 0, 100000 };
+        do { nanosleep(&nap, 0); clock_gettime(CLOCK_MONOTONIC, &t); }
         while (!atomic_load(&released) && t.tv_sec - t0.tv_sec < 600);
     }
     found = 0;
