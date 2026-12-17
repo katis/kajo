@@ -157,10 +157,11 @@ extension ForeignCSuites {
     /// allocator keeps its worker, and the releaser needs one.
     @Test(arguments: [173, 176])
     func aBufferHeldOnlyByTheCallStaysWhole(_ primitive: Int) throws {
-        // No marking stress: a stop asked for while C holds parks every
-        // other worker, the releasing Process's too, and the call is then
-        // never released (found here; the doc says it).
-        let vm = try foreignShell(workers: 8)
+        // No concurrent marker: a stop asked for while C holds (a cycle's
+        // final mark) parks every other worker, the releasing Process's
+        // too, and the call is then never released (found here; the doc
+        // says it).
+        let vm = try foreignShell(workers: 8, gc: "stw")
         defer { _ = vm.close() }
         let n = 40_000
         let call = primitive == 173

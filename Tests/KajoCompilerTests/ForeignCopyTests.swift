@@ -1,7 +1,7 @@
 // Calling C, part 2, part 2 (docs/modules/ffi-buffers.md): the copies. Every
 // size from 0 to 130 and around each threshold (the stack arena's 1024
 // bytes, 8 KiB where a ByteArray is old at birth, 32 760 and 32 761 where it
-// becomes a run, one chunk of 256 KiB), in and back, every byte compared:
+// becomes a run, the edges of one chunk of 256 KiB), in and back, every byte compared:
 // `FT check:` reads a ByteArray argument (in), `FT fill:` an InOutBytes
 // (in, then C writes every byte and Kajo reads each back), `FT strlen:` a
 // CString, and two buffers in one call (the second past the arena). Plain,
@@ -17,8 +17,11 @@ import KajoForeign
 @testable import KajoVM
 
 /// The sizes the copies are checked at.
+/// (Past 32 760 bytes a buffer that is not read-only is a run and passed
+/// where it lies, part 3's test; the sizes past it here are the edge, one
+/// of 64 KiB and the edges of one chunk.)
 let foreignCopySizes: [Int] = Array(0...130) + Array(1000...1040) + Array(8184...8200) + Array(32750...32770)
-    + [65_536, 262_136, 262_143, 262_144, 262_145, 262_152, 1_048_576]
+    + [65_536, 262_143, 262_144, 262_145]
 
 /// The Kajo loop over `sizes`: the bytes found wrong, in and back.
 func foreignCopyExpression(_ sizes: [Int]) -> String {
@@ -44,7 +47,7 @@ func foreignCopyExpression(_ sizes: [Int]) -> String {
 
 /// The sizes each of eight Processes checks under a stress: every
 /// threshold's edges, fewer of the small ones.
-let foreignStressSizes: [Int] = Array(0...40) + Array(1016...1032) + Array(8190...8194) + Array(32758...32763) + [65_536]
+let foreignStressSizes: [Int] = Array(0...40) + Array(1016...1032) + Array(8190...8194) + [32_760, 32_761]
 
 /// `fev` with a longer bound and a margin (the stress runs).
 func fevLong(_ vm: ShellVM, _ expr: String, margin: String) throws -> String {

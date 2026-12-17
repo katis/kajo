@@ -124,13 +124,14 @@ let foreignTestLibrary: [String: UInt] = {
 /// A shell over the foreign image with the engine and the test library.
 func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engine: Bool = true, refusal: String? = nil,
                   workers: Int = 2, stress: String = "", relocationStress: String = "", markingStress: String = "",
-                  checking: Bool = false, report: (@Sendable (String) -> Void)? = nil) throws -> ShellVM {
+                  checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, gc: String = "cm") throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
     o.stress = stress
     o.relocationStress = relocationStress
     o.markingStress = markingStress
+    o.gc = gc
     o.foreign = ForeignConfig(engine: engine ? KajoForeign.engine : nil, refusal: refusal, libraries: ["kajo-test": foreignTestLibrary],
                               switches: switches, checking: checking, report: report)
     let vm = try ShellVM(image: foreignImage, options: o, callbacks: TestShell().callbacks)
