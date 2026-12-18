@@ -26,6 +26,21 @@ import Testing
         }
     }
 
+    /// The follow-up's F7: leaving with rounds owed and not serviced. What it
+    /// finds is printed; the test asserts that some claim breaks in one of the
+    /// three configurations.
+    @Test func leavingWithoutServicingOwedRounds() {
+        var found: [String] = []
+        for var c in [Configuration.away(), .away(returnsAfter: .collectionDone(0)), .awayAcrossStops] {
+            c.awayServicesOwedRounds = false
+            c.terminationCheck = false
+            let r = check(c.name + ", owed rounds not serviced", c)
+            print("owed-rounds-off \(c.name): violations=\(r.violations.keys.map { "\($0)" }.sorted())")
+            for (k, t) in r.violations { found.append("\(c.name): \(k)"); print(t) }
+        }
+        #expect(!found.isEmpty, "no claim broke with owed rounds not serviced")
+    }
+
     /// Not scanned by proxy: Q is held only by M's stack while M is away;
     /// the proxy acknowledges H1 for M with no scan; nothing copies Q and
     /// the sweep frees it while M's register names it.

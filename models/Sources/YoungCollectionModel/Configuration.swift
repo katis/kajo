@@ -222,6 +222,9 @@ public struct Configuration: Sendable {
     /// Coming back flushes the lookup cache when a stop ran meanwhile, as a
     /// park does (`noteEpoch`). Claim 1.
     public var awayFlushesCaches = true
+    /// Leaving services the rounds the worker owes first (`youngAwayLocked`).
+    /// Off: it goes away owing them (the follow-up's F7).
+    public var awayServicesOwedRounds = true
 
     public init(name: String, mode: Mode, nurseries: Int, objects: [ObjectSpec], workerNames: [String],
                 registers: [[Int?]], programs: [[Instruction]], oldSpace: [OldSpaceStep] = []) {

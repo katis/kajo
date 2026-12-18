@@ -771,7 +771,7 @@ struct Model {
         var n = s
         switch ws.step {
         case 0: // leaving: owed rounds first, then away (mutex)
-            if let k = owedRound(s, w) {
+            if config.awayServicesOwedRounds, let k = owedRound(s, w) {
                 serviceRound(s, w, k, tag, emit)
                 return
             }
