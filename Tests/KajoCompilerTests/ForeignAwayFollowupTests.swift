@@ -120,7 +120,7 @@ extension ForeignCSuites {
             #expect(until("foreign.followup.window.end") { vm.state(of: p) == .terminated })
             vm.release(p)
             let inHook = heldInHook.load(ordering: .relaxed)
-            print("foreign followup window broken=\(broken) fired=\(fired.load(ordering: .relaxed)) heldInHook=\(inHook) ranWhileHeld=\(ran) sparesStarted=\(vm.vm.counters[.sparesStarted])")
+            print("foreign followup window broken=\(broken) fired=\(fired.load(ordering: .relaxed)) heldInHook=\(inHook) ranWhileHeld=\(ran) sparesStarted=\(vm.vm.counters[.sparesStarted]) watcherWakes=\(vm.vm.counters[.watcherWakes])")
             #expect(inHook, "the long call was not made inside the watcher's window")
             if broken {
                 #expect(!ran, "with no second look the ready Process ran while C held")
@@ -184,7 +184,11 @@ extension ForeignCSuites {
             defer { kt_pipe_close() }
             kt_count_reset()
             kt_gate_reset()
-            _ = try spawnRaw(vm, "[FT gate = 0] whileTrue. FT count. FT pipeRead. 0")
+            // Kajo code between the gate's polls: a loop that is mostly in C
+            // keeps the broken check's re-reads finding it away until the
+            // bound, and the broken variant then gives up as the fix does
+            // (the first form, 1 run of 3 beside twelve loops).
+            _ = try spawnRaw(vm, "| t | t := 0. [FT gate = 0] whileTrue: [1 to: 200000 do: [:i | t := t + 1]]. FT count. FT pipeRead. 0")
             #expect(until("foreign.followup.shutdown.polls") { kt_gate_polls() >= 3 })
             let shut = onAnotherThread { _ = vm.vm.shutdown(awayBoundNs: 1_000_000_000) }
             usleep(300_000)

@@ -97,6 +97,8 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// The follow-up's broken variants. The watcher sleeps on its first
     /// reading (no store of its sleep before a second look): a call that
     /// goes away between the two finds it awake and does not wake it (F2).
+    /// The whole of 8fca07b's watcher: an outside signal does not wake it
+    /// either (F1's wake would otherwise wake it during the test's hold).
     public var watcherNoRecheck = false
     /// An outside signal pushed while no worker is idle wakes nobody, the
     /// watcher included (F1).

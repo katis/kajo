@@ -268,7 +268,7 @@ func pushExternal(_ vm: VMPointer, _ sem: Oop, handle: Int?) {
     // it at the top of its loop). The push above is seq_cst and so is the
     // load of `away` in `watcherWantLocked`: one half of the pair whose
     // other half is `awayBegin`'s store of `away` and load of the head.
-    if !idle, let r = unsafe vm.pointee.workers[0].pointee.runs, unsafe r.pointee.signalsWatched {
+    if !idle, let r = unsafe vm.pointee.workers[0].pointee.runs, unsafe r.pointee.signalsWatched && !r.pointee.noRecheck {
         unsafe wakeWatcherIfWantedLocked(vm)
     }
     unsafe vm.pointee.schedLock.unlock()

@@ -35,7 +35,10 @@ func holdCall(_ vm: ShellVM, _ expr: String, margin: String) throws -> ShellProc
     let t0 = Date()
     while kt_holding() == 0 && Date().timeIntervalSince(t0) < awayBound { usleep(500) }
     printLargestMargin(margin, .deadline, value: Date().timeIntervalSince(t0), bound: awayBound)
-    try #require(kt_holding() == 1, "the call was not held within \(awayBound) s")
+    // Where the Process stood when C never held the call (the follow-up:
+    // check-4's swift-test-load had this case run out with no other word).
+    let why = kt_holding() == 1 ? "" : " (the Process: \(String(describing: vm.state(of: p))), answer \(String(describing: vm.result(of: p))), the call worker 1 is in \(vm.vm.awayCall(1) ?? "none"), worker 2 \(vm.vm.awayCall(2) ?? "none"))"
+    try #require(kt_holding() == 1, "the call was not held within \(awayBound) s\(why)")
     return p
 }
 
