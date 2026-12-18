@@ -129,8 +129,24 @@ extension ForeignCSuites {
         /// is a stop) is what the send after the call runs. The broken
         /// variant (`awayNoFlush`) keeps the line, and the send runs the old
         /// method.
+        /// The broken case shows its fault only when no other stop lands
+        /// between the door and the send (a park flushes the cache too): it
+        /// takes fresh VMs, up to five, until one shows it (the follow-up:
+        /// 1 run of 54 kept answered 12 under the loaded sanitizer).
         @Test(arguments: [false, true])
         func aSendAfterACallRunsAMethodInstalledDuringIt(noFlush: Bool) throws {
+            var rounds = 0
+            var last: (installed: String, answer: ShellValue?) = ("", nil)
+            repeat {
+                rounds += 1
+                last = try flushRound(noFlush: noFlush)
+            } while noFlush && last.answer != .int(11) && rounds < 5
+            print("foreign away flush noFlush=\(noFlush) installed=\(last.installed) answer=\(String(describing: last.answer)) rounds=\(rounds)")
+            #expect(last.installed == "2")
+            #expect(last.answer == .int(noFlush ? 11 : 12), "\(String(describing: last.answer)) after \(rounds) rounds")
+        }
+
+        func flushRound(noFlush: Bool) throws -> (installed: String, answer: ShellValue?) {
             var sw = ForeignTestSwitches()
             sw.awayNoFlush = noFlush
             let vm = try foreignShell(sw, workers: 3)
@@ -146,9 +162,7 @@ extension ForeignCSuites {
             #expect(drive(vm, seconds: awayBound, margin: "foreign.away.flush.end") { vm.state(of: p) == .terminated })
             let answer = vm.result(of: p)
             vm.release(p)
-            print("foreign away flush noFlush=\(noFlush) installed=\(installed) answer=\(String(describing: answer))")
-            #expect(installed == "2")
-            #expect(answer == .int(noFlush ? 11 : 12), "\(String(describing: answer))")
+            return (installed, answer)
         }
 
         /// A young object of another worker's nursery held only by the away
