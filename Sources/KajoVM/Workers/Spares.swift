@@ -214,7 +214,7 @@ func watcherLoop(_ vm: VMPointer) {
             }
         } else {
             var w = unsafe watcherWantLocked(vm, r)
-            if w.exhausted && r.pointee.timedWhenExhausted { w.want = true }
+            if unsafe w.exhausted && r.pointee.timedWhenExhausted { w.want = true }
             if !w.want {
                 if let hook { hook() }
                 unsafe r.pointee.watcherAwake.store(false, ordering: .sequentiallyConsistent)
