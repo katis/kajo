@@ -227,9 +227,11 @@ void kt_pipe_close(void) {
     if (kt_fds[0] >= 0) { close(kt_fds[0]); close(kt_fds[1]); kt_fds[0] = kt_fds[1] = -1; }
 }
 static _Atomic int32_t kt_gate_word = 0;
-int32_t kt_gate(void) { return kt_gate_word; }
+static _Atomic uint64_t kt_gate_calls = 0;
+int32_t kt_gate(void) { kt_gate_calls++; return kt_gate_word; }
 void kt_gate_open(void) { kt_gate_word = 1; }
-void kt_gate_reset(void) { kt_gate_word = 0; }
+void kt_gate_reset(void) { kt_gate_word = 0; kt_gate_calls = 0; }
+uint64_t kt_gate_polls(void) { return kt_gate_calls; }
 
 void kt_sleep_us(uint32_t us) {
     struct timespec t = { us / 1000000, (long)(us % 1000000) * 1000 };

@@ -647,9 +647,17 @@ The main session sent the part back on 8fca07b with seven findings
 (`~/kajo-scratch/ffi/leave-vm/verify/`). Each fault has a test that
 failed on 8fca07b before its fix, F2's with its seam alone added
 (`~/kajo-scratch/ffi/leave-vm/followup/f2-seam-only.diff`; the seams and
-the tests before any fix: `seams-and-tests-before-fix.diff`). The runs
-before and after are `followup/before-1.txt`, `before-2.txt`,
-`after-1.txt` and `after-2.txt`.
+the tests before any fix: `seams-and-tests-before-fix.diff`). The final
+tests were run on a tree of 8fca07b with that diff and the tests copied in
+(`followup/before-3.txt`: each fails in its fixed case, 7 issues) and on
+the head in debug and release (`after-3-debug.txt`, `after-3-release.txt`,
+the release one all four). The earlier forms' runs are `before-1.txt`,
+`before-2.txt`, `after-1.txt` and `after-2.txt`. The first release run of
+the tests (`gates/release-new.txt` of the first pass) found two faults of
+the tests' own: F4's busy loop ended before the shutdown looked in a
+release build, and F2's hook took the watcher's first sleep at its start,
+before the Process ran, holding the scheduler lock. Both now wait on a C
+gate the Process polls (`kt_gate`, `kt_gate_polls`).
 
 **F1, a fault: an outside signal was not delivered while every started
 runner was in C.** `pushExternal` signalled only an idle worker. With every
@@ -797,9 +805,9 @@ leaves its loop. `shutdown` joins it once that is set. It gives up on it
 from the shutdown's start. A worker in Kajo code is still waited for, as
 before: it ends at its next dequeue.
 
-*Test.* `aCallEnteredAfterShutdownLookedIsBounded`: a Process in a busy
-loop of about half a second and then in `pipeRead`; `shutdown` with a 1 s
-bound, asked while the loop runs.
+*Test.* `aCallEnteredAfterShutdownLookedIsBounded`: a Process polls a C
+gate in a loop and then reads a pipe; `shutdown` with a 1 s bound is asked
+while it polls, and the test opens the gate 0.3 s later.
 
 | | ended within 8 s | `abandoned` |
 |---|---|---|

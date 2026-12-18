@@ -90,7 +90,12 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.watcherNoRecheck = broken
             sw.watcherBeforeSleep = {
-                guard armed.load(ordering: .relaxed), fired.wrappingAdd(1, ordering: .relaxed).oldValue == 0 else { return }
+                // Only once the Process polls the gate (each poll is a short
+                // call that wakes the watcher): the watcher's first sleep at
+                // its start must not take the window, since the hook holds
+                // the scheduler lock and the Process could not be dequeued.
+                guard armed.load(ordering: .relaxed), kt_gate_polls() >= 3,
+                      fired.wrappingAdd(1, ordering: .relaxed).oldValue == 0 else { return }
                 // Open the Process's gate and hold the watcher in its window
                 // until the long call is in C.
                 kt_gate_open()
@@ -164,6 +169,10 @@ extension ForeignCSuites {
         /// worker and enters C after: the shutdown gives up on it within
         /// its bound and names the call, where 8fca07b joined it with no
         /// bound (the test then releases the pipe and the shutdown ends).
+        /// The Process polls a C gate (short calls) until the test opens it,
+        /// 0.3 s after the shutdown began, and then reads the pipe: a fixed
+        /// loop is a clock at the build's speed and ended before the
+        /// shutdown looked in a release build.
         @Test(arguments: [false, true])
         func aCallEnteredAfterShutdownLookedIsBounded(broken: Bool) throws {
             var sw = ForeignTestSwitches()
@@ -172,12 +181,13 @@ extension ForeignCSuites {
             _ = try fev(vm, "FT pipeOpen")
             defer { kt_pipe_close() }
             kt_count_reset()
-            // Busy for about half a second, then into C.
-            _ = try spawnRaw(vm, "| t | t := 0. 1 to: 4000000 do: [:i | t := t + 1]. FT count. FT pipeRead. 0")
-            // The Process is in its loop (not in C) when the shutdown looks.
-            usleep(50_000)
-            let busyAtCheck = kt_count_now() == 0
+            kt_gate_reset()
+            _ = try spawnRaw(vm, "[FT gate = 0] whileTrue. FT count. FT pipeRead. 0")
+            #expect(until("foreign.followup.shutdown.polls") { kt_gate_polls() >= 3 })
             let shut = onAnotherThread { _ = vm.vm.shutdown(awayBoundNs: 1_000_000_000) }
+            usleep(300_000)
+            let busyAtCheck = kt_count_now() == 0
+            kt_gate_open()
             let within = shut.within(compilerTestsUnderThreadSanitizer ? 60 : 8)
             let readers = kt_pipe_readers()
             _ = kt_pipe_write(7)

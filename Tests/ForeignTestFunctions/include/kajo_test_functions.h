@@ -154,5 +154,7 @@ void kt_sleep_us(uint32_t us);
 int32_t kt_gate(void);
 void kt_gate_open(void);
 void kt_gate_reset(void);
+/* How many times kt_gate was called since the last reset. */
+uint64_t kt_gate_polls(void);
 
 #endif
