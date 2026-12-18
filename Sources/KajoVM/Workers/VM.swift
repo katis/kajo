@@ -429,7 +429,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     var runSlotsNow: (holders: Int, away: Int, maxRunning: Int, startedSpares: Int, spares: Int, watcherAwake: Bool, watcherQoS: UInt32)? {
         guard let r = unsafe state.pointee.workers[0].pointee.runs else { return nil }
         unsafe schedLock(state)
-        let started = unsafe r.pointee.startedSpares
+        let started = unsafe r.pointee.locked.pointee.startedSpares
         unsafe schedUnlock(state)
         return unsafe (r.pointee.holders.load(ordering: .relaxed), r.pointee.away.load(ordering: .relaxed),
                        r.pointee.maxRunning.load(ordering: .relaxed), started, r.pointee.spares,
@@ -495,6 +495,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe NurseryShared.uninstall(state)
         if let runs = unsafe s.workers[0].pointee.runs {
             unsafe freeCond(runs.pointee.watchCond)
+            unsafe unlined(runs.pointee.locked)
             unsafe unlined(runs)
         }
         for i in unsafe 0..<s.workerCount { unsafe Worker.destroy(s.workers[i]) }
