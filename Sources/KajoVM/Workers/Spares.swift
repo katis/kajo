@@ -13,16 +13,19 @@ import Synchronization
 // budget check sees it (`overCap`) leaves its Process at that poll, as a
 // preemption, and goes idle at its dequeue (`overCapLeaves`).
 //
-// The watcher. One thread, asleep untimed while no runner is away beside
-// ready work and a free slot. It is woken when a runner goes to C while work
-// is ready (`awayBegin`), or work becomes ready while a runner is away and no
-// worker is idle (`makeReadyLocked`), at most once until it sleeps again
-// (`watcherAwake`). Awake, it looks every half millisecond: a call it has
-// seen at two looks (one that has lasted that long) gets a runner in its
-// place: an idle one signalled, else a spare's thread started, else nothing
-// and `sparesExhausted` counts it. An idle VM wakes nothing: no runner is
-// away, the watcher waits untimed, and a started spare waits untimed as
-// every idle worker does.
+// The watcher. One thread, asleep untimed while it has nothing to do (no
+// runner away beside waiting work, a free slot and someone to take it;
+// `watcherWantLocked`). It is woken when a runner goes to C while work waits
+// (`awayBegin`), work becomes ready (`makeReadyLocked`) or an outside signal
+// is pushed (`pushExternal`, the follow-up's F1) while a runner is away and
+// no worker is idle, or a save's hold ends (`savePrimitive`), at most once
+// until it sleeps again (`watcherAwake`). Awake, it looks every half
+// millisecond: a call it has seen at two looks (one that has lasted that
+// long) gets a runner in its place: an idle one signalled, else a spare's
+// thread started. With the spares used up it sleeps untimed, and
+// `sparesExhausted` counts each such sleep (F3). An idle VM wakes nothing:
+// no runner is away, the watcher waits untimed, and a started spare waits
+// untimed as every idle worker does.
 
 /// The run slots and the watcher's state, one per VM that has spares;
 /// every worker's `runs` points here.
@@ -55,11 +58,18 @@ import Synchronization
     /// thread reads a field beside it with none is a Swift exclusivity race
     /// to ThreadSanitizer (AGENTS.md: one sub-state per lock).
     let locked: UnsafeMutablePointer<RunSlotsLocked>
+    /// The follow-up's broken variants (`ForeignTestSwitches`), read once.
+    let noRecheck: Bool
+    let signalsWatched: Bool
+    let timedWhenExhausted: Bool
 
-    init(cap: Int, firstSpare: Int, spares: Int) {
+    init(cap: Int, firstSpare: Int, spares: Int, switches: ForeignTestSwitches = ForeignTestSwitches()) {
         self.cap = cap
         self.firstSpare = firstSpare
         self.spares = spares
+        noRecheck = switches.watcherNoRecheck
+        signalsWatched = !switches.signalsNotWatched
+        timedWhenExhausted = switches.watcherTimedWhenExhausted
         unsafe watchCond = makeCond()
         unsafe locked = lined(RunSlotsLocked())
     }
@@ -93,7 +103,9 @@ func isRunner(_ vm: VMPointer, _ w: WorkerPointer) -> Bool {
 func runSlotTake(_ vm: VMPointer, _ w: WorkerPointer, holding: inout Bool) -> Bool {
     guard let r = unsafe w.pointee.runs else { return true }
     let holders = unsafe r.pointee.holders.load(ordering: .relaxed)
-    let away = unsafe r.pointee.away.load(ordering: .relaxed)
+    // seq_cst: a runner that goes idle here reads `away` after the
+    // watcher's last look in the scheduler lock's order (the follow-up's F2).
+    let away = unsafe r.pointee.away.load(ordering: .sequentiallyConsistent)
     if holding {
         if unsafe holders &- away > r.pointee.cap {
             unsafe r.pointee.holders.store(holders &- 1, ordering: .relaxed)
@@ -120,7 +132,7 @@ func runSlotRelease(_ vm: VMPointer, _ w: WorkerPointer, holding: inout Bool) {
 /// Scheduler lock held: a runner could take a slot now.
 func runSlotFree(_ vm: VMPointer) -> Bool {
     guard let r = unsafe vm.pointee.workers[0].pointee.runs else { return true }
-    return unsafe r.pointee.holders.load(ordering: .relaxed) &- r.pointee.away.load(ordering: .relaxed) < r.pointee.cap
+    return unsafe r.pointee.holders.load(ordering: .relaxed) &- r.pointee.away.load(ordering: .sequentiallyConsistent) < r.pointee.cap
 }
 
 /// At a budget check: more runners hold a slot and are not away than the
@@ -131,18 +143,57 @@ func overCap(_ vm: VMPointer, _ w: WorkerPointer) -> Bool {
     return unsafe r.pointee.holders.load(ordering: .relaxed) &- r.pointee.away.load(ordering: .relaxed) > r.pointee.cap
 }
 
-/// Scheduler lock held: wake the watcher, once until it sleeps again.
+/// Scheduler lock held: wake the watcher, once until it sleeps again. A
+/// watcher that is awake looks again before it sleeps (`watcherLoop`).
 func wakeWatcherLocked(_ vm: VMPointer, _ r: RunSlotsPointer) {
-    if unsafe r.pointee.watcherAwake.load(ordering: .relaxed) { return }
-    unsafe r.pointee.watcherAwake.store(true, ordering: .relaxed)
+    if unsafe r.pointee.watcherAwake.load(ordering: .sequentiallyConsistent) { return }
+    unsafe r.pointee.watcherAwake.store(true, ordering: .sequentiallyConsistent)
     unsafe r.pointee.watchCond.signal()
     unsafe vm.count(.watcherWakes)
 }
 
-/// The watcher's thread.
+/// Scheduler lock held: what the watcher would do now. `want`: a runner
+/// is away, a slot is free, work is waiting (a ready "any" Process, or an
+/// outside signal nobody drains), and someone can take it (an idle runner,
+/// or a spare not yet started). `exhausted`: all of that but the last.
+/// The loads of `away` and of the outside signals' head are seq_cst, each
+/// one half of a pair with the store on the other side (`awayBegin`,
+/// `makeReadyLocked`, `pushExternal`).
+func watcherWantLocked(_ vm: VMPointer, _ r: RunSlotsPointer) -> (want: Bool, exhausted: Bool) {
+    let away = unsafe r.pointee.away.load(ordering: .sequentiallyConsistent)
+    guard away > 0, unsafe r.pointee.holders.load(ordering: .relaxed) &- away < r.pointee.cap else { return (false, false) }
+    let signals = unsafe r.pointee.signalsWatched
+        && vm.pointee.externalHead.pointee.load(ordering: .sequentiallyConsistent) != 0
+    guard unsafe signals || anyReadyLocked(vm, main: false) else { return (false, false) }
+    if unsafe vm.pointee.sched.pointee.idleWorkers > 0 || r.pointee.locked.pointee.startedSpares < r.pointee.spares {
+        return (true, false)
+    }
+    return (false, true)
+}
+
+/// Scheduler lock held: wake the watcher when it has something to do.
+func wakeWatcherIfWantedLocked(_ vm: VMPointer) {
+    guard let r = unsafe vm.pointee.workers[0].pointee.runs else { return }
+    if unsafe watcherWantLocked(vm, r).want { unsafe wakeWatcherLocked(vm, r) }
+}
+
+/// The watcher's thread (the follow-up's table of its states and wake
+/// paths is in docs/modules/ffi-leave-vm.md, "The follow-up").
+///
+/// Asleep (`watcherAwake` false, waiting untimed on `watchCond`), or awake
+/// (true, looking every half millisecond). It goes to sleep only after it
+/// stored false (seq_cst) and found, looking again, nothing to do: a call
+/// that goes away between its first look and its sleep either is seen by
+/// the second look or sees the watcher asleep and wakes it (`away` and
+/// `watcherAwake`, each stored and then the other loaded, seq_cst). With
+/// the spares used up and no idle runner it sleeps untimed as well
+/// (`sparesExhausted` counts each such sleep): nothing it could do then;
+/// a runner that comes back takes the work itself, and a runner that goes
+/// idle looks at the work before it waits.
 func watcherLoop(_ vm: VMPointer) {
     guard let r = unsafe vm.pointee.workers[0].pointee.runs else { return }
     unsafe r.pointee.watcherQoS.store(ThreadPriority.currentRaw(), ordering: .relaxed)
+    let hook = unsafe vm.pointee.life.foreign.switches.watcherBeforeSleep
     var seen = Set<UInt64>()
     // The locked state through its own pointer: a modification reached
     // through `r.pointee` reads to ThreadSanitizer as a write of the run
@@ -150,14 +201,33 @@ func watcherLoop(_ vm: VMPointer) {
     let l = unsafe r.pointee.locked
     unsafe schedLock(vm)
     while unsafe !l.pointee.watcherStop {
-        let want = unsafe r.pointee.away.load(ordering: .relaxed) > 0 && anyReadyLocked(vm, main: false) && runSlotFree(vm)
-        if !want {
-            unsafe r.pointee.watcherAwake.store(false, ordering: .relaxed)
-            seen.removeAll()
-            unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
-            continue
+        if unsafe r.pointee.noRecheck {
+            // The broken variant (F2): 8fca07b's watcher, which sleeps on
+            // its first reading with relaxed words.
+            let want = unsafe r.pointee.away.load(ordering: .relaxed) > 0 && anyReadyLocked(vm, main: false) && runSlotFree(vm)
+            if !want {
+                if let hook { hook() }
+                unsafe r.pointee.watcherAwake.store(false, ordering: .relaxed)
+                seen.removeAll()
+                unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
+                continue
+            }
+        } else {
+            var w = unsafe watcherWantLocked(vm, r)
+            if w.exhausted && r.pointee.timedWhenExhausted { w.want = true }
+            if !w.want {
+                if let hook { hook() }
+                unsafe r.pointee.watcherAwake.store(false, ordering: .sequentiallyConsistent)
+                let again = unsafe watcherWantLocked(vm, r)
+                if !again.want {
+                    if again.exhausted { unsafe vm.count(.sparesExhausted) }
+                    seen.removeAll()
+                    unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
+                    continue
+                }
+            }
         }
-        unsafe r.pointee.watcherAwake.store(true, ordering: .relaxed)
+        unsafe r.pointee.watcherAwake.store(true, ordering: .sequentiallyConsistent)
         // The calls in C now, read under the safepoint mutex (never taken
         // while holding the scheduler lock: a collection takes the
         // scheduler lock under the safepoint mutex).
@@ -167,7 +237,9 @@ func watcherLoop(_ vm: VMPointer) {
         let twice = calls.contains { seen.contains($0.call.seq) }
         seen = Set(calls.map { $0.call.seq })
         unsafe schedLock(vm)
-        if unsafe twice && anyReadyLocked(vm, main: false) && runSlotFree(vm) {
+        let work = unsafe anyReadyLocked(vm, main: false)
+            || (r.pointee.signalsWatched && !r.pointee.noRecheck && externalPending(vm))
+        if unsafe twice && work && runSlotFree(vm) {
             if unsafe vm.pointee.sched.pointee.idleWorkers > 0 {
                 unsafe vm.pointee.schedCond.signal()
             } else if unsafe l.pointee.startedSpares < r.pointee.spares {

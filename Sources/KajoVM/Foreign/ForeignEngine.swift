@@ -90,6 +90,23 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// Tests: called on the worker's own thread after C returned and
     /// before the door.
     public var beforeDoor: (@Sendable (Int) -> Void)? = nil
+    /// Tests (the follow-up's F2): called on the watcher's thread, the
+    /// scheduler lock held, after it decided that it has nothing to look at
+    /// and before it sleeps.
+    public var watcherBeforeSleep: (@Sendable () -> Void)? = nil
+    /// The follow-up's broken variants. The watcher sleeps on its first
+    /// reading (no store of its sleep before a second look): a call that
+    /// goes away between the two finds it awake and does not wake it (F2).
+    public var watcherNoRecheck = false
+    /// An outside signal pushed while no worker is idle wakes nobody, the
+    /// watcher included (F1).
+    public var signalsNotWatched = false
+    /// With the spares used up the watcher looks every half millisecond as
+    /// long as the calls last (F3).
+    public var watcherTimedWhenExhausted = false
+    /// `VM.shutdown` joins a worker that was not away when it looked with
+    /// no bound (F4).
+    public var shutdownJoinsUntimed = false
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
         a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
@@ -99,6 +116,9 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.awayNoFlush == b.awayNoFlush && a.awayNotScanned == b.awayNotScanned && a.heldNotRefused == b.heldNotRefused
             && a.awayKeepsEpoch == b.awayKeepsEpoch && a.rootOnlyBuffers == b.rootOnlyBuffers
             && (a.afterAway == nil) == (b.afterAway == nil) && (a.beforeDoor == nil) == (b.beforeDoor == nil)
+            && (a.watcherBeforeSleep == nil) == (b.watcherBeforeSleep == nil) && a.watcherNoRecheck == b.watcherNoRecheck
+            && a.signalsNotWatched == b.signalsNotWatched && a.watcherTimedWhenExhausted == b.watcherTimedWhenExhausted
+            && a.shutdownJoinsUntimed == b.shutdownJoinsUntimed
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {

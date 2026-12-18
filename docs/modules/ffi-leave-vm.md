@@ -343,7 +343,7 @@ door (part 3) before it reads anything else.
 | terminate, interrupt (the attention word) | set on the worker | honoured at its first budget check after the door. `terminate` (kernel) waits its bound and then, for a Process in C, answers false naming the function instead of cutting it off (position 10). |
 | suspend (the debugger) | the attention word | the same: at the first poll after the door. |
 | allocation stalls | per worker | an away worker is not stalled. |
-| external signals, Delays | drained at any budget check | by the other workers. |
+| external signals, Delays | drained at any budget check | by the other workers; when every started runner is away and none is idle, by a spare the watcher starts (the follow-up's F1: this row said only "by the other workers", and there were none). |
 | the main worker | its turn | a C call on it holds its turn (position 9); main-affine Processes wait. |
 | run slots, spare workers, the watcher | part 4 | below in part 4. |
 
@@ -482,7 +482,7 @@ start's rule is `awayStillCounted` with `awayKeepsEpoch`):
 | `aSendAfterACallRunsAMethodInstalledDuringIt` | the send after the call runs the method installed during it (12) | `awayNoFlush`: the old method (11) |
 | `aStackHeldOnlyByAnAwayWorkerIsScannedByProxy` | 51 collections of another nursery; the object whole (42) | `awayNotScanned`: by hand (it damages memory) |
 | `RelocationTests.theDoorStoresEpochZeroFirst` | the relocator keeps the block under the returning worker | `awayNoZero` (`withoutTheZeroAtTheDoorTheBlockIsFreedUnderTheReturningWorker`): freed |
-| `ForeignAwayEndTests.terminateTwiceWhileCHolds` | two terminates answer false within 3.5 s naming `kt_hold`; the ensure block runs when C returns, the statement after the call does not | the start's kernel methods: the ensure block never runs |
+| `ForeignAwayEndTests.terminateTwiceWhileCHolds` | two terminates answer false within 3.5 s naming `kt_hold`; the ensure block runs when C returns, the send after the call does not (a statement with no send after it does: the follow-up's F6) | the start's kernel methods: the ensure block never runs |
 | `aCloseWhileCHoldsGivesItsReportAndDoesNotHang` | the close returns, `destroyed: false`, `callsLeftInC: ["kt_hold"]` | the start's untimed join (`closeAwayBoundSeconds = .infinity`): no return while held |
 | `aCloseAfterCReturnedIsAsBefore` | freed, no call named | |
 | `aSaveWhileCHoldsWaitsAndIsRightAfter` | the save does not finish in 2 s while held; the saved image loads and holds the value stored after the call | |
@@ -640,3 +640,216 @@ suites, tools 43, kernel 285, the Linux gate's VM pieces 784.
   the door's flush is held by its own test interpreted); a bound on how
   long `terminate`'s Transcript line waits.
 - The tier read `failed=1`, on a test the module does not reach.
+
+## The follow-up
+
+The main session sent the part back on 8fca07b with seven findings
+(`~/kajo-scratch/ffi/leave-vm/verify/`). Each fault has a test that
+failed on 8fca07b before its fix, F2's with its seam alone added
+(`~/kajo-scratch/ffi/leave-vm/followup/f2-seam-only.diff`; the seams and
+the tests before any fix: `seams-and-tests-before-fix.diff`). The runs
+before and after are `followup/before-1.txt`, `before-2.txt`,
+`after-1.txt` and `after-2.txt`.
+
+**F1, a fault: an outside signal was not delivered while every started
+runner was in C.** `pushExternal` signalled only an idle worker. With every
+runner away nobody drained the queue until a call returned, so a Delay of
+30 ms took as long as the calls took, and a C call that waited for what a
+delayed Process does never returned.
+
+*Fixed.* An outside signal pushed while no worker is idle is work for the
+watcher:
+- `pushExternal` wakes it when it has something to do
+  (`wakeWatcherIfWantedLocked`).
+- Its `want` counts a pending signal as waiting work.
+- A spare drains the queue at the top of its loop.
+- The push is seq_cst, and so is each load of the queue's head that
+  decides a wake.
+
+*Test.* `ForeignAwayFollowupTests.aDelayFiresWhileEveryRunnerIsInC`, at 1
+and 2 workers: every runner reads a pipe in C (the background workers and
+the spare started for the reader past them), and a forked Process waits on
+a Delay of 300 ms and then writes the bytes.
+
+| | met | time |
+|---|---|---|
+| 8fca07b | no | ran out at 10 s, both cases |
+| after | yes | 0.32 s and 0.31 s |
+| broken variant `signalsNotWatched` | no | ran out at 10 s |
+
+**Who now takes each thing an idle worker was woken for, when none is
+idle and every runner is away** (`schedCond`):
+- *A Process made ready* (`makeReadyLocked`: a resumed or signalled
+  Process, finalization's Process): the watcher. This was so before.
+- *An outside signal* (`pushExternal`: a Delay's timer, the host's
+  `signalFromOutside` from the shell bridge's events and the protocol's
+  posts, the finalization Semaphore's signal from a collector or the
+  save's resume): the watcher. This is F1.
+- *A save's release* (the hold's broadcast): the watcher
+  (`wakeWatcherIfWantedLocked` after the broadcast). A runner cannot be
+  away during the hold itself, since the save waits for every call; a call
+  made after the hold ends is covered by its own wake.
+- *Shutdown*: nobody has work to do; the watcher is stopped first and
+  joined.
+
+The collector threads (young collector, marker) and a stop's release wake
+parked workers through the safepoint condition, not `schedCond`. An away
+worker is not parked, and comes back through the door, which waits on that
+condition.
+
+**F2: the watcher could sleep through a wake-up.**
+
+*(a) An interleaving.* The watcher read `away` == 0 and then stored its
+sleep. A call that went away between the two found it awake and did not
+wake it.
+
+*Fixed.* The watcher stores `watcherAwake = false` (seq_cst), then looks
+again (`watcherWantLocked`, seq_cst loads), and sleeps only if it still
+has nothing to do. `awayBegin` stores `away` (seq_cst) and then loads
+`watcherAwake` (seq_cst). Of the two, at least one sees the other: either
+the watcher's second look sees the call, or the call sees the watcher
+asleep and wakes it under the scheduler lock, which the watcher holds from
+its second look to its wait.
+
+*Test.*
+`ForeignAwayFollowupTests.aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen`.
+One worker. The Process forks a Process that counts in C, polls a C gate
+with short calls (each goes away and wakes the watcher), and then makes a
+long call. The seam `watcherBeforeSleep` opens the gate at the watcher's
+first "nothing to do" and holds it there until the long call is in C.
+
+| | the forked Process ran while C held | spares started |
+|---|---|---|
+| 8fca07b with the seam alone | no | 0 |
+| after | yes | 1 |
+| broken variant `watcherNoRecheck` (8fca07b's sleep as a switch) | no | 0 |
+
+*(b) Store buffering.* `makeReadyLocked` stored `readyAny` and loaded
+`away`; `awayBegin` stored `away` and loaded `readyAny`; all four were
+relaxed.
+
+*Fixed.* All four are seq_cst now. The same goes for `pushExternal`'s push
+against `awayBegin`'s load of the queue's head, and for the loads of
+`away` in `runSlotTake` and `runSlotFree`. The latter make a runner going
+idle read `away` after the watcher's last look in the scheduler lock's
+order. Not shown by a test: no schedule on this machine is known to show
+it.
+
+*The seeded scheduler.* Not tried.
+- (b) is out of its reach, as for `enterZero`: it runs one thread at a
+  time, so its memory is sequentially consistent.
+- For (a) it would need points on `away`, `readyAny` and `watcherAwake`.
+  These are `Atomic`, not `VMWord`, so they are not points. A scenario with
+  the watcher and a spare in the seeded build was not written.
+
+**The watcher's states and wake paths.**
+
+| state | where | leaves by |
+|---|---|---|
+| asleep | `watcherAwake` false, an untimed wait on `watchCond` | a wake path below, or shutdown (`stopWatcher` signals) |
+| deciding | the scheduler lock held, between its first look and its wait | the second look: nothing, so asleep; something, so looking |
+| looking | `watcherAwake` true, a wait of 0.5 ms between looks | nothing to do, so deciding; a call seen at two looks, so it signals an idle runner or starts a spare |
+
+| wake path | does | removed by |
+|---|---|---|
+| `awayBegin` | stores `away` (seq_cst); with a ready Process or a pending signal and the watcher asleep, takes the scheduler lock and wakes it if it has something to do | `watcherNoRecheck` (the watcher's half of this pair) |
+| `makeReadyLocked` | stores `readyAny` (seq_cst), loads `away` (seq_cst); a runner away and no idle worker: wakes it | (none) |
+| `pushExternal` | pushes (seq_cst); no idle worker: wakes it if it has something to do | `signalsNotWatched` |
+| the save's release | wakes it if it has something to do | (none) |
+
+**F3: with the spares used up, the watcher looked every half
+millisecond.** It did so for as long as the calls lasted (the main
+session: 1214 looks and 574 counts in about 1.5 s).
+
+*Fixed.* "Exhausted" (a runner away, work waiting, a slot free, no idle
+runner and no spare left) is not something to do: the watcher counts
+`sparesExhausted` once and sleeps untimed. Each later wake counts once
+more and sleeps again, so the count follows events, never time.
+
+What wakes it:
+- a call that goes away;
+- work made ready, or a signal pushed, while a runner is away.
+
+Nothing is lost while it sleeps:
+- A runner that comes back from C takes the work itself at its next
+  dequeue.
+- A runner that goes idle looks at the work and at a free slot before it
+  waits, reading `away` seq_cst.
+- A slot freed later by another call wakes the watcher again, and the
+  watcher then signals the idle runner.
+
+*Test.* `withTheSparesUsedUpTheWatcherSleeps`: one background worker and
+one spare, three readers in C; looks in one second while the calls last.
+
+| | looks in a second | `sparesExhausted` |
+|---|---|---|
+| 8fca07b | 1294 | 785 |
+| after | 0 | 1 |
+| broken variant `watcherTimedWhenExhausted` | 1290 | 778 |
+
+**F4: `VM.shutdown` could join a worker with no bound.** It looked once
+for a call. A worker that ran Kajo code at that moment and entered C
+afterwards was joined untimed: its slice goes on past `shutdown`.
+
+*Fixed.* A worker's thread sets `exited` (`WorkerShared`, release) when it
+leaves its loop. `shutdown` joins it once that is set. It gives up on it
+(detaches it and names its call) when it is in C past the bound, counted
+from the shutdown's start. A worker in Kajo code is still waited for, as
+before: it ends at its next dequeue.
+
+*Test.* `aCallEnteredAfterShutdownLookedIsBounded`: a Process in a busy
+loop of about half a second and then in `pipeRead`; `shutdown` with a 1 s
+bound, asked while the loop runs.
+
+| | ended within 8 s | `abandoned` |
+|---|---|---|
+| 8fca07b | no | `[]` (the join waited until the test wrote the pipe) |
+| after | yes | `["kt_pipe_read"]` |
+| broken variant `shutdownJoinsUntimed` | no | |
+
+**F5: comments that still said "a stop waits for a call".** Corrected:
+- `ObjectMemory/HeapAtomics.swift`: a direct buffer is safe because the
+  call's root holds it and `become:`, forward and reshape refuse it, no
+  longer because a stop waits.
+- `Foreign/ForeignCall.swift`: the retired entries. A call may use one
+  across a forward; it holds the entry itself, and the signature lives
+  until the VM's end.
+- `Tests/KajoCompilerTests/ForeignFollowupTests.swift` (a removal can land
+  during a call, and the call goes on with its function).
+- `Tests/KajoCompilerTests/ForeignCallTests.swift` (the header).
+- `Tests/ForeignTestFunctions/include/kajo_test_functions.h` (`kt_spin_ms`).
+- `ForeignEngine.swift` and `Safepoint.swift` keep the phrase, correctly:
+  they describe the start's rule, which the broken variant restores.
+- The author's page's "a stop that would change a class C's caller runs
+  waits" was wrong; such a redefinition is refused.
+- The records of parts 1 and 2 in `ffi-call.md` and `ffi-buffers.md`
+  describe those parts as they were built and are not edited.
+
+**F6: what runs after a terminated call.** The interrupt is taken at the
+first poll after the door: the next send or backward jump.
+
+The call's answer is stored, and a statement with no send after it runs
+too. The main session's `after := true` ran; the send after it did not.
+The author's page now says so, with `fd := Lib open: ...`: `fd` holds the
+answer when the `ensure:` block runs. The hand-back's "the statement after
+the call does not run" was wrong for a statement with no send.
+
+**F7: the model.** The young-collection model's
+`awayServicesOwedRounds` turns off the servicing of owed rounds at
+leaving. Test: `ACallThatGoesAway.leavingWithoutServicingOwedRounds`.
+
+| configuration | with it off |
+|---|---|
+| `away` | holds |
+| `awayAcrossStops` | holds |
+| `away(returnsAfter: .collectionDone(0))` | deadlock |
+
+The deadlock in 14 steps (`followup/f7-model.txt`): W flips and C opens
+H0, which counts M; M goes away owing H0; C waits for M's
+acknowledgement, and M's call returns only after the collection. A round
+proxies away workers only when it opens, so a round already owed when a
+worker leaves is acknowledged by nobody.
+
+In `away`, the call returns on its own, M acknowledges after the door,
+and nothing is lost: the round was opened before M left. M still ran in
+the VM then, and its stack had not changed since.

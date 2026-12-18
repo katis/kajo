@@ -226,6 +226,11 @@ int32_t kt_pipe_readers(void) { return atomic_load(&kt_readers); }
 void kt_pipe_close(void) {
     if (kt_fds[0] >= 0) { close(kt_fds[0]); close(kt_fds[1]); kt_fds[0] = kt_fds[1] = -1; }
 }
+static _Atomic int32_t kt_gate_word = 0;
+int32_t kt_gate(void) { return kt_gate_word; }
+void kt_gate_open(void) { kt_gate_word = 1; }
+void kt_gate_reset(void) { kt_gate_word = 0; }
+
 void kt_sleep_us(uint32_t us) {
     struct timespec t = { us / 1000000, (long)(us % 1000000) * 1000 };
     while (nanosleep(&t, &t) != 0) {}
@@ -241,7 +246,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_frees), F(kt_spin_ms), F(kt_hold), F(kt_hold_fill), F(kt_hold_fill_found), F(kt_hold_fill_found_after), F(kt_holding), F(kt_release), F(kt_fill_check2), F(kt_fill_check_in),
     F(kt_count_sum), F(kt_count_cell32), F(kt_count_cell64), F(kt_count_two),
     F(kt_over), F(kt_under), F(kt_write_ro),
-    F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us),
+    F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us), F(kt_gate),
     { 0, 0 }
 };
 

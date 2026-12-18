@@ -78,9 +78,11 @@ struct ForeignTable {
     var entries: [UInt64: ForeignEntry] = [:]
     /// Entries let go of because their method was forwarded: their roots
     /// are given back at once, their signatures only at the VM's end. A
-    /// second net: a forward is a stop, a stop waits for a worker inside a
-    /// primitive to leave it, and a worker reads its entry and calls inside
-    /// one primitive, so no call still uses such an entry.
+    /// call may still use such an entry (calling C, part 3: a forward is a
+    /// stop, and no stop waits for a call in C): the call holds its entry
+    /// itself (a strong local for the call's length), and the entry's
+    /// signature and function stay until the VM's end, so the call goes on
+    /// with the function it was given.
     var retired: [ForeignEntry] = []
 }
 

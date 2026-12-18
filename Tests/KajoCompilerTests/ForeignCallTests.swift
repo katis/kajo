@@ -2,7 +2,7 @@
 // the tests' own C target (Tests/ForeignTestFunctions), handed to the VM as
 // the library `kajo-test`, through the kernel image with a binding class
 // `FT`. The values at their edges, the narrow results, sixteen arguments,
-// exactly once, the copies, a stop that waits for a call, the table, every
+// exactly once, the copies, a stop that does not wait for a call (part 3), the table, every
 // refusal's message. Broken variants are the switches of
 // `ForeignTestSwitches`; the ones that damage memory run by hand
 // (`KAJO_FOREIGN_BROKEN=heapPointerPassed`).
@@ -102,6 +102,7 @@ FT class >> box [
     "pipeReaders ^<Int32>|kt_pipe_readers",
     "pipeClose ^<Void>|kt_pipe_close",
     "sleepUs: us <UInt32> ^<Void>|kt_sleep_us",
+    "gate ^<Int32>|kt_gate",
     "missing ^<Void>|kt_no_such_function",
 ].map { line -> String in
     let parts = line.split(separator: "|")

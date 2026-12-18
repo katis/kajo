@@ -256,13 +256,21 @@ func pushExternal(_ vm: VMPointer, _ sem: Oop, handle: Int?) {
     while true {
         unsafe node.pointee.next = old
         let (done, cur) = unsafe head.pointee.compareExchange(
-            expected: old, desired: UInt(bitPattern: node), successOrdering: .releasing, failureOrdering: .relaxed)
+            expected: old, desired: UInt(bitPattern: node), successOrdering: .sequentiallyConsistent, failureOrdering: .relaxed)
         if done { break }
         old = cur
     }
     unsafe vm.pointee.schedLock.lock()
     let idle = unsafe vm.pointee.sched.pointee.idleWorkers > 0
     if idle { unsafe vm.pointee.schedCond.signal() }
+    // Calling C, part 3, the follow-up's F1: with no idle worker and a
+    // runner away in C, the signal is work for the watcher (a spare drains
+    // it at the top of its loop). The push above is seq_cst and so is the
+    // load of `away` in `watcherWantLocked`: one half of the pair whose
+    // other half is `awayBegin`'s store of `away` and load of the head.
+    if !idle, let r = unsafe vm.pointee.workers[0].pointee.runs, unsafe r.pointee.signalsWatched {
+        unsafe wakeWatcherIfWantedLocked(vm)
+    }
     unsafe vm.pointee.schedLock.unlock()
     // With no background worker to drain it, the main worker must.
     if unsafe !idle && vm.pointee.config.backgroundWorkers == 0, let h = unsafe vm.pointee.hooks.wakeMain {

@@ -115,6 +115,12 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.heldNotRefused": .test("ForeignAwayHoldTests.swift", "becomeOfAHeldBufferIsRefusedBothWays"),
     "ForeignTestSwitches.rootOnlyBuffers": .test("ForeignAwayHoldTests.swift", "anAddressNamedOnlyBy176sArrayKeepsItsMemory"),
     "ForeignTestSwitches.afterAway": .test("ForeignAwayTests.swift", "aCallThatComesBackDuringAStopWaitsAtTheDoor"),
+    // The follow-up (docs/modules/ffi-leave-vm.md, "The follow-up").
+    "ForeignTestSwitches.watcherBeforeSleep": .test("ForeignAwayFollowupTests.swift", "aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen"),
+    "ForeignTestSwitches.watcherNoRecheck": .test("ForeignAwayFollowupTests.swift", "aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen"),
+    "ForeignTestSwitches.signalsNotWatched": .test("ForeignAwayFollowupTests.swift", "aDelayFiresWhileEveryRunnerIsInC"),
+    "ForeignTestSwitches.watcherTimedWhenExhausted": .test("ForeignAwayFollowupTests.swift", "withTheSparesUsedUpTheWatcherSleeps"),
+    "ForeignTestSwitches.shutdownJoinsUntimed": .test("ForeignAwayFollowupTests.swift", "aCallEnteredAfterShutdownLookedIsBounded"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),

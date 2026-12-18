@@ -78,7 +78,8 @@ const char *kt_long_str(uint32_t n);
 void kt_free(void *p);
 uint64_t kt_frees(void);
 
-/// Spins about `ms` milliseconds (a call a stop waits for).
+/// Spins about `ms` milliseconds (a long call; since calling C, part 3 no
+/// stop waits for it).
 uint64_t kt_spin_ms(uint32_t ms);
 
 /// A call held until the test releases it (at most 600 s): the state a
@@ -149,5 +150,9 @@ int32_t kt_pipe_readers(void);
 void kt_pipe_close(void);
 /// Sleep in C for `us` microseconds (nanosleep).
 void kt_sleep_us(uint32_t us);
+/* The follow-up's F2: a gate a test opens from Swift while a Process polls it. */
+int32_t kt_gate(void);
+void kt_gate_open(void);
+void kt_gate_reset(void);
 
 #endif

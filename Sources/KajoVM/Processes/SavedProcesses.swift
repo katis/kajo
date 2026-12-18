@@ -147,6 +147,9 @@ func saveImageWithProcesses(_ vm: VMPointer, _ w: WorkerPointer, _ form: SaverFo
     // transition they wait on, signalled under the scheduler lock.
     unsafe schedLock(vm)
     unsafe vm.pointee.schedCond.broadcast()
+    // Calling C, part 3, the follow-up: with every runner away in C the
+    // ready Processes the hold kept are the watcher's.
+    unsafe wakeWatcherIfWantedLocked(vm)
     let main = unsafe anyReadyLocked(vm, main: true)
     unsafe schedUnlock(vm)
     unsafe wake(vm, w, main)

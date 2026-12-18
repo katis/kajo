@@ -877,12 +877,18 @@ Nothing else: no C, no Swift.
   What C is given stays where it is for the call: an object passed as an
   argument is not collected, a buffer passed where it lies does not move,
   and `become:` of it is refused while C holds it (the refusal says so).
-  A save waits for every call to return; so does a stop that would change
-  a class or a method C's caller runs, which is a stop's ordinary wait.
+  A save waits for every call to return. Redefining the class of a method
+  that a Process in C is running is refused, as for any running method.
 - **Ending a Process in C.** `terminate` of a Process in C does not cut it
   off: it answers false, and `Process>>terminate` says on the Transcript
   which C function it waits for; the Process unwinds (its `ensure:` blocks
-  run) the moment C returns. A C function that never returns keeps its
+  run) at its first poll after C returns (the next send or backward jump).
+  So what the method does before that poll still runs: the call's answer is
+  stored and a statement with no send after it runs too. In
+  `fd := Lib open: path. self use: fd` the answer is stored in `fd`, then
+  the termination is taken at the send of `use:`, and the `ensure:` block
+  that closes `fd` sees it: write the cleanup to read the variable, not to
+  assume the call never answered. A C function that never returns keeps its
   Process: a close of the VM (an app's, `kajo`'s end) waits a few seconds,
   then names the function on standard error and leaves the thread and the
   VM's memory to the process. Make long waits in C end on a signal you

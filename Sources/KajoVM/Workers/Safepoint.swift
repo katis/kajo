@@ -96,19 +96,27 @@ func awayBegin(_ vm: VMPointer, _ w: WorkerPointer, _ entry: UnsafeMutableRawPoi
     // Part 4: a runner away gives its slot's running place back.
     let runs = unsafe w.pointee.runs
     let runner = unsafe runs != nil && isRunner(vm, w)
-    if runner, let r = unsafe runs { unsafe r.pointee.away.store(r.pointee.away.load(ordering: .relaxed) &+ 1, ordering: .relaxed) }
+    // seq_cst (the follow-up's F2): the store of one pair whose other side
+    // reads it after its own store (the watcher's sleep, `makeReadyLocked`,
+    // `pushExternal`); the loads after the unlock are this side's.
+    if runner, let r = unsafe runs { unsafe r.pointee.away.wrappingAdd(1, ordering: .sequentiallyConsistent) }
     // Only a stopper waits for `active` to fall (a requested stop) and only
     // a requester waits beside `stwWanted`; with neither, nobody waits for
     // this change (part 6, the price: a broadcast at every call).
     if unsafe sp.pointee.requested || sp.pointee.stwWanted > 0 { unsafe vm.pointee.safepointCond.broadcast() }
     unsafe vm.pointee.safepointLock.unlock()
-    // Part 4: work is ready beside this call: the watcher looks (once until
-    // it sleeps again).
-    if runner, let r = unsafe runs, unsafe r.pointee.readyAny.load(ordering: .relaxed) != 0,
-       unsafe !r.pointee.watcherAwake.load(ordering: .relaxed) {
-        unsafe schedLock(vm)
-        unsafe wakeWatcherLocked(vm, r)
-        unsafe schedUnlock(vm)
+    // Part 4: work is waiting beside this call (a ready "any" Process, an
+    // outside signal nobody drains): the watcher looks, unless it is awake,
+    // in which case it looks again before it sleeps (the follow-up's F2).
+    if runner, let r = unsafe runs {
+        let noRecheck = unsafe r.pointee.noRecheck
+        let work = unsafe r.pointee.readyAny.load(ordering: .sequentiallyConsistent) != 0
+            || (!noRecheck && r.pointee.signalsWatched && vm.pointee.externalHead.pointee.load(ordering: .sequentiallyConsistent) != 0)
+        if work, unsafe !r.pointee.watcherAwake.load(ordering: .sequentiallyConsistent) {
+            unsafe schedLock(vm)
+            if noRecheck { unsafe wakeWatcherLocked(vm, r) } else { unsafe wakeWatcherIfWantedLocked(vm) }
+            unsafe schedUnlock(vm)
+        }
     }
 }
 
@@ -135,7 +143,7 @@ func awayEnd(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) -> UInt64 
     unsafe sp.pointee.awayCount -= 1
     unsafe sp.pointee.awayCalls[i] = AwayCall()
     if let r = unsafe w.pointee.runs, unsafe isRunner(vm, w) {
-        unsafe r.pointee.away.store(r.pointee.away.load(ordering: .relaxed) &- 1, ordering: .relaxed)
+        unsafe r.pointee.away.wrappingSubtract(1, ordering: .sequentiallyConsistent)
     }
     let epoch = unsafe sp.pointee.epoch
     unsafe vm.pointee.safepointLock.unlock()

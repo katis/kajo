@@ -186,6 +186,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
     "NativeUnitsShared.unbinds": .notPoint("inlined sends, part 1a: relaxed only, bumped in a stop and read by a worker's poll after it lived through the stop (the stop's mutex orders them)"),
     // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the run slots.
+    "WorkerShared.exited": .notPoint("calling C, part 3, the follow-up: stored once (release) when a worker's thread leaves its loop, read (acquire) by shutdown before it joins"),
     "RunSlots.holders": .notPoint("calling C, part 3: written under the scheduler lock only; read relaxed at a budget check as a hint (a late leave costs one slice)"),
     "RunSlots.away": .notPoint("calling C, part 3: written under the safepoint mutex only; read relaxed as a hint by the dequeue and the budget check"),
     "RunSlots.readyAny": .notPoint("calling C, part 3: written under the scheduler lock; read relaxed by awayBegin as a hint to wake the watcher, which reads it again under the lock"),

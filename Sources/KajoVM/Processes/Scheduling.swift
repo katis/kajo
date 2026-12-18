@@ -59,9 +59,11 @@ func makeReadyLocked(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, fromBlocked:
     if unsafe vm.pointee.sched.pointee.idleWorkers > 0 { unsafe vm.pointee.schedCond.signal() }
     // Calling C, part 3, part 4: work is ready; with a runner away in C and
     // no idle worker, the watcher looks.
+    // seq_cst both (the follow-up's F2): `awayBegin` stores `away` and
+    // then loads `readyAny`; this stores `readyAny` and then loads `away`.
     if let r = unsafe w.pointee.runs {
-        unsafe r.pointee.readyAny.store(1, ordering: .relaxed)
-        if unsafe r.pointee.away.load(ordering: .relaxed) > 0 && vm.pointee.sched.pointee.idleWorkers == 0 {
+        unsafe r.pointee.readyAny.store(1, ordering: .sequentiallyConsistent)
+        if unsafe r.pointee.away.load(ordering: .sequentiallyConsistent) > 0 && vm.pointee.sched.pointee.idleWorkers == 0 {
             unsafe wakeWatcherLocked(vm, r)
         }
     }

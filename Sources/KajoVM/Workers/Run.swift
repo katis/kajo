@@ -105,7 +105,9 @@ private func recordError(_ vm: VMPointer, _ w: WorkerPointer) {
 /// nothing ready, leave the VM and wait untimed on the scheduler condition.
 /// Every transition that makes work for it signals that condition under
 /// the scheduler mutex: a Process made ready (`makeReadyLocked`), an
-/// external signal (`signalFromOutside`), shutdown.
+/// external signal (`signalFromOutside`), shutdown. Calling C, part 3: with
+/// no worker idle and a runner away in C the watcher takes each of these
+/// (`Workers/Spares.swift`).
 func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
     let line = unsafe vm.shared(w.pointee.index)
     unsafe line.pointee.qos.store(ThreadPriority.currentRaw(), ordering: .relaxed)
@@ -155,6 +157,7 @@ func backgroundLoop(_ vm: VMPointer, _ w: WorkerPointer) {
         unsafe enterVM(vm, w)
     }
     unsafe leaveVM(vm, w)
+    unsafe line.pointee.exited.store(true, ordering: .releasing)
 }
 
 // MARK: - the main worker

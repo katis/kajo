@@ -221,8 +221,10 @@ private func spawnExpr(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
     /// A binding removed while its body runs (its first call, before the
     /// call is made: the resolution in Kajo), at each poll in turn: the
     /// sender's call is made once with the method it was, and a later send
-    /// finds no method. (A removal cannot land while C runs: it is a stop,
-    /// and every stop waits for a call.)
+    /// finds no method. (A removal can land while C runs since calling C,
+    /// part 3: no stop waits for a call. The call goes on with the function
+    /// it was given; `ForeignAwayHoldTests.aBindingCompiledAgainAndRemoved
+    /// WhileItsCallIsOut` holds that case.)
     @Test func aBindingRemovedWhileItsBodyRunsCallsTheMethodItWas() throws {
         let t = try FreeStepped(preemptEveryPoll: true, probe: "RemoveProbe")
         var bad: [String] = [], landed = 0

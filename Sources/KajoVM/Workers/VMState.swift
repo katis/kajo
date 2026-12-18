@@ -148,6 +148,9 @@ struct WorkerShared: ~Copyable {
     let hazard0 = VMWord<UInt64>(0)
     let hazard1 = VMWord<UInt64>(0)
     let epoch = VMWord<UInt64>(quiescentEpoch)
+    /// Calling C, part 3, the follow-up's F4: the worker's thread has left
+    /// its loop (`backgroundLoop`'s end); `VM.shutdown` joins it then.
+    let exited = Atomic<Bool>(false)
 }
 
 /// Guarded by the safepoint mutex.

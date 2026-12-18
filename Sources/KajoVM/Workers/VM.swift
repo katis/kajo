@@ -91,7 +91,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         // Calling C, part 3, part 4: the run slots and the watcher's state.
         if config.spareWorkers > 0 {
             let runs = unsafe lined(RunSlots(cap: config.backgroundWorkers, firstSpare: config.backgroundWorkers + 1,
-                                             spares: config.spareWorkers))
+                                             spares: config.spareWorkers, switches: config.foreign?.switches ?? ForeignTestSwitches()))
             for i in 0..<workerCount { unsafe workers[i].pointee.runs = UnsafePointer(runs) }
         }
         // AOT 1: bind the native module before anything runs or allocates
@@ -393,12 +393,37 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         let deadline = awayBoundNs == .max ? .max : nanoseconds() &+ awayBoundNs
         for i in unsafe 0..<state.pointee.workerCount {
             if let t = unsafe state.worker(i).pointee.thread {
-                while let _ = awayCall(i), nanoseconds() < deadline { Sleep.microseconds(1_000) }
-                if let name = awayCall(i) {
-                    abandoned.append(name)
-                    unsafe t.detach()
-                } else {
-                    unsafe t.join()
+                if unsafe state.pointee.life.foreign.switches.shutdownJoinsUntimed {
+                    // The broken variant (the follow-up's F4): 8fca07b's
+                    // check, once, and an untimed join.
+                    while let _ = awayCall(i), nanoseconds() < deadline { Sleep.microseconds(1_000) }
+                    if let name = awayCall(i) {
+                        abandoned.append(name)
+                        unsafe t.detach()
+                    } else {
+                        unsafe t.join()
+                    }
+                    unsafe state.worker(i).pointee.thread = nil
+                    continue
+                }
+                // The follow-up's F4: a worker that runs Kajo code when it
+                // is looked at may enter C afterwards (its slice goes on
+                // past `shutdown`); it is joined once its thread has left
+                // its loop, and given up on when it is in C past the bound.
+                // A worker in Kajo code is waited for as before (it ends at
+                // its next dequeue).
+                let line = unsafe state.shared(i)
+                while true {
+                    if unsafe line.pointee.exited.load(ordering: .acquiring) {
+                        unsafe t.join()
+                        break
+                    }
+                    if nanoseconds() >= deadline, let name = awayCall(i) {
+                        abandoned.append(name)
+                        unsafe t.detach()
+                        break
+                    }
+                    Sleep.microseconds(1_000)
                 }
                 unsafe state.worker(i).pointee.thread = nil
             }
