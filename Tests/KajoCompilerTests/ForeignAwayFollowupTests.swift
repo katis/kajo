@@ -44,9 +44,10 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.signalsNotWatched = broken
             let vm = try foreignShell(sw, workers: workers)
-            defer { _ = vm.close() }
+            // The VM first: a Process the test did not wait for (the
+            // Delay's, in the broken case) may still write to the pipe.
+            defer { _ = vm.close(); kt_pipe_close() }
             _ = try fev(vm, "FT pipeOpen")
-            defer { kt_pipe_close() }
             kt_count_reset()
             let n = workers + 1
             let p = try spawnRaw(vm, """
@@ -137,9 +138,10 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.watcherTimedWhenExhausted = broken
             let vm = try foreignShell(sw, workers: 1, spareWorkers: 1)
-            defer { _ = vm.close() }
+            // The VM first: a Process the test did not wait for (the
+            // Delay's, in the broken case) may still write to the pipe.
+            defer { _ = vm.close(); kt_pipe_close() }
             _ = try fev(vm, "FT pipeOpen")
-            defer { kt_pipe_close() }
             kt_count_reset()
             let p = try spawnRaw(vm, """
             | s | s := Semaphore new.

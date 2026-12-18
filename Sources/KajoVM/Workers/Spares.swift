@@ -80,6 +80,10 @@ import Synchronization
     var startedSpares = 0
     var watcher: PlatformThread? = nil
     var watcherStop = false
+    /// The follow-up's F3: this episode of "exhausted" (work waits beside a
+    /// call, a slot is free, no runner can take it) is counted; cleared when
+    /// an evaluation finds anything else.
+    var exhaustedNoted = false
 }
 
 /// Every access to the run slots is through a read-only pointer: its
@@ -158,8 +162,26 @@ func wakeWatcherLocked(_ vm: VMPointer, _ r: RunSlotsPointer) {
 /// or a spare not yet started). `exhausted`: all of that but the last.
 /// The loads of `away` and of the outside signals' head are seq_cst, each
 /// one half of a pair with the store on the other side (`awayBegin`,
-/// `makeReadyLocked`, `pushExternal`).
+/// `makeReadyLocked`, `pushExternal`). Whoever evaluates notes an episode of
+/// "exhausted": `sparesExhausted` counts each episode once, whether the
+/// watcher or a waker saw it (the follow-up's F3; a count made only by the
+/// watcher read 0 when the last call went away after its last look).
 func watcherWantLocked(_ vm: VMPointer, _ r: RunSlotsPointer) -> (want: Bool, exhausted: Bool) {
+    let w = unsafe watcherState(vm, r)
+    let l = unsafe r.pointee.locked
+    if w.exhausted {
+        if unsafe !l.pointee.exhaustedNoted {
+            unsafe l.pointee.exhaustedNoted = true
+            unsafe vm.count(.sparesExhausted)
+        }
+    } else {
+        unsafe l.pointee.exhaustedNoted = false
+    }
+    return w
+}
+
+/// `watcherWantLocked`'s reading, with nothing noted.
+func watcherState(_ vm: VMPointer, _ r: RunSlotsPointer) -> (want: Bool, exhausted: Bool) {
     let away = unsafe r.pointee.away.load(ordering: .sequentiallyConsistent)
     guard away > 0, unsafe r.pointee.holders.load(ordering: .relaxed) &- away < r.pointee.cap else { return (false, false) }
     let signals = unsafe r.pointee.signalsWatched
@@ -220,7 +242,6 @@ func watcherLoop(_ vm: VMPointer) {
                 unsafe r.pointee.watcherAwake.store(false, ordering: .sequentiallyConsistent)
                 let again = unsafe watcherWantLocked(vm, r)
                 if !again.want {
-                    if again.exhausted { unsafe vm.count(.sparesExhausted) }
                     seen.removeAll()
                     unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
                     continue
@@ -247,7 +268,9 @@ func watcherLoop(_ vm: VMPointer) {
                 unsafe l.pointee.startedSpares &+= 1
                 unsafe startRunnerThread(vm, vm.worker(i))
                 unsafe vm.count(.sparesStarted)
-            } else {
+            } else if unsafe r.pointee.timedWhenExhausted || r.pointee.noRecheck {
+                // The broken variants count at every look, as 8fca07b did;
+                // otherwise the evaluation above counted the episode.
                 unsafe vm.count(.sparesExhausted)
             }
             seen.removeAll()
