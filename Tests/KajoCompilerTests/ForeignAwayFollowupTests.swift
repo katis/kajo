@@ -112,7 +112,10 @@ extension ForeignCSuites {
             // One worker: the forked Process is ready while this one polls
             // the gate with short calls (each goes away and wakes the
             // watcher), then goes into a long call.
-            let p = try spawnRaw(vm, "[FT count] fork. [FT gate = 0] whileTrue. FT hold. 0")
+            // The fork below the spawned Process's priority (1): a slice
+            // that ends while this one polls must not run it before the hold
+            // (beside twelve loops it did, 1 run of 5, with no spare started).
+            let p = try spawnRaw(vm, "[FT count] forkAt: 0. [FT gate = 0] whileTrue. FT hold. 0")
             #expect(until("foreign.followup.window.held") { kt_holding() == 1 })
             let bound: Double = compilerTestsUnderThreadSanitizer ? 30 : 5
             let ran = until("foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
