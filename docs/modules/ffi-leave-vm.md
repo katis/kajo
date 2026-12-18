@@ -566,3 +566,77 @@ once (50dc4bb); the new suites then read no report beside twelve loops.
 **Xcode's compiler asked for `unsafe` markers** that PATH's toolchain did
 not (`just ios-check` and `just apps`, 12 warnings each): `AwayCall` and
 `RunSlots` are `@safe` (32feab2).
+
+### The checks by hand and the tier
+
+On the final code commit 50dc4bb (by hand, files in
+`~/kajo-scratch/ffi/leave-vm/gates/` with their start lines and times):
+
+- The disassembly diff against 091593e (`disasm/run.log`, `disasm/out/`):
+  422 functions compared, 385 the same, 37 differ, 49 unpaired (the new
+  functions). `interpret` is the same. Those that differ: `pollSlow` (the
+  over-cap check after the deadline), `stopWorld` and its 28
+  specializations (the away workers, the door verifier), `parkLocked`,
+  `noteStopWork` and `verifyBarrierWordLocked` (the safepoint state's new
+  fields move its offsets), `primitive` (cases 173 to 180),
+  `Interpreter.init` (`become:`'s refusal), `backgroundLoop` and
+  `runMainTurn` (the run slots). The same set read on 2dc435c.
+- `kajo aot`'s objects for six kernels: the start's byte for byte (12
+  files of 12).
+- The kernel's 285 tests at `--verify-level all`, interpreted, under
+  `--jit all` and under `--foreign check`: 285 passed each,
+  `foreignFindings=0`.
+- `just seeded` (rc 0, `awayNoDoor` found at seed 4 and replayed),
+  `just model-check` (rc 0), `just ios-check` (0 warnings after 32feab2),
+  `just apps` and `just new-check` (rc 0, `ffi=0 KajoForeign=0` in every
+  product), the Linux pieces `build kernel-test vm-tests vm-tests-load`
+  (rc 0, 784 VM tests, twelve loops of twelve alive).
+- The new suites under the sanitizer beside twelve loops: the first run
+  found the run slots' race (three reports, above); after 50dc4bb the
+  VM-side suites read no report and the Mac's away suites passed in
+  409 s; no margin past 0.2 of its bound. In a release build: 11 and 51
+  tests passed.
+- The A/B (`ab-control/`): the start against itself at 1 worker 0.994 to
+  1.006, at 8 workers 0.951 to 1.029; the head at 1 worker 0.988 to 1.001
+  at equal instructions (the loop moved from 0 to 32 mod 64), at 8
+  workers 0.989 to 1.039 (`fib` 1.039 and `sends` 1.037 with
+  instructions 1.000; the control's own `sends` read 0.951).
+
+The core tier on ca3b1c2 (the doc commit after 50dc4bb; code unchanged):
+`failed=1` in 14 260 s (`~/kajo-scratch/ffi/leave-vm/check/gates.log`).
+The one failure is `swift-test-load` on
+`ProjectDirectoryTests.eachTargetWritesOnlyIntoItsOwnDirectory`, a test
+this module does not reach and counted thin since decision 83 (2 of 40
+on the head and 1 of 40 on the start there); counted again under a rule
+written first (`~/kajo-scratch/ffi/leave-vm/thin/`): 0 of 15 on the
+head and 0 of 15 on the start, beside twelve loops, so it is not shown
+to be this module's. A reading of its failure line: the test's own
+directory held `Planted.class.st`, the reply of the neighbouring test
+`aConnectThatNamesADirectoryIsRefusedAndNothingIsWritten`'s fake target,
+where `A.class.st` was expected; the two run side by side in one
+process and their hosts keep their directories apart by address, so how
+that reply reached this directory is not established. Every other gate
+passed: `tsan-load` 6187 s (6005 on fa3645a), `swift-test-load` 830 s
+(775), `test-release` 152 s (170); the tier's A/B inside its control
+(1 worker 0.992 to 1.003, 8 workers 0.978 to 1.027, instructions 0.991
+to 1.012); the Mac and iPhone matrices with no fallback and no
+unjustified one (the hog rows miss their frames by design). Test counts:
+VM shard 766 in 44 suites, random 17, resume 2, compiler 316 in 69
+suites, tools 43, kernel 285, the Linux gate's VM pieces 784.
+
+### Not met
+
+- A call's price: `labs` 111.4 ns against 83.8 on the start (bar 86.3),
+  1 KiB of `crc32` 14 percent slower; going away and coming back cost 37
+  ns, mostly two safepoint mutex pairs. The lever (a path with no mutex)
+  is a protocol change and not in this module.
+- `awayNotScanned` is not found under seeds (0 of 40); its forcing test
+  is by hand (a trap).
+- The door's broken variant traps with the stop verifier on, so its
+  suite test runs with the verifiers off and the verifier's message is
+  recorded here from the run by hand.
+- Not built: a test from compiled code that replaces a method while a
+  worker is in C (the random programs under the hot JIT make calls, and
+  the door's flush is held by its own test interpreted); a bound on how
+  long `terminate`'s Transcript line waits.
+- The tier read `failed=1`, on a test the module does not reach.
