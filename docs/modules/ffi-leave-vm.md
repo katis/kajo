@@ -552,3 +552,17 @@ and its release). With `awayNoDoor` and the verifier on it traps
 (`KAJO_AWAY_DOOR_VERIFY=1`: `KajoVM/Safepoint.swift:540: Fatal error: kajo
 verify: a worker came back from C while the stop's work ran`); the door
 test runs that variant with the verifiers off so that its own check fails.
+
+**ThreadSanitizer found a race of the part's own** in the loaded run of
+the new suites: the watcher wrote the number of spares started under the
+scheduler lock while a budget check read the slot counts beside it with no
+lock, a Swift exclusivity race on the run slots (three reports). Moving the
+locked fields to an allocation of their own (f7331d3) did not end it: a
+write reached through `r.pointee.locked.pointee` still read as a
+modification of the run slots. Workers now hold a read-only pointer to the
+run slots and the watcher writes its state through the pointer it loads
+once (50dc4bb); the new suites then read no report beside twelve loops.
+
+**Xcode's compiler asked for `unsafe` markers** that PATH's toolchain did
+not (`just ios-check` and `just apps`, 12 warnings each): `AwayCall` and
+`RunSlots` are `@safe` (32feab2).
