@@ -69,6 +69,10 @@ let sizedTests: [String: SizedTest] = [
         claim: "test.run of the whole kernel through one request replies in a serving target (the Mac apps under the hot JIT, step 0b)",
         tier: "the plain gates only (121 s alone in a debug build); under the sanitizer beside twelve loops one kernel test ran 300 s with no event and the quiet bound ended it 589 s in (~/kajo-scratch/mac-apps-jit/step0/0b/tsan-load.txt)",
         full: "the plain gates only, as in a tier: the sanitizer adds nothing to a claim about the protocol's bookkeeping, and the kernel's own sanitizer runs cover its tests"),
+    "ForeignCopyNeededTests.brokenVariants": SizedTest(
+        claim: "a body C writes that a collection moves loses C's writes (heapPointerPassed, directForAny: the copies' need, held)",
+        tier: "the plain gates only: since calling C, part 3 a young collection runs while the worker is in C, so these broken variants race by construction, and the sanitizer reported it once (check-2 of part 3's follow-up, ~/kajo-scratch/ffi/leave-vm/followup/thin/tsan-report.txt); AGENTS.md: such a variant is skipped under the sanitizer only",
+        full: "the plain gates only, as in a tier"),
 ]
 
 /// The ids this target's sources name through the switch, file by file.

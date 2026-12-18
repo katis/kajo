@@ -226,7 +226,7 @@ extension ForeignCSuites {
 
     /// The broken variant `heapPointerPassed`: C writes where the body was,
     /// and the object, moved, has none of it.
-    @Test(arguments: HeldMove.allCases)
+    @Test(.plainGatesOnly("ForeignCopyNeededTests.brokenVariants"), arguments: HeldMove.allCases)
     func withTheHeapPointerPassedCsWritesAreLost(_ move: HeldMove) throws {
         let r = try heldCall(move, broken: true)
         #expect(r.moved, Comment(rawValue: r.line))
@@ -235,7 +235,7 @@ extension ForeignCSuites {
 
     /// Part 3's rule broken (`directForAny`): a short object passed where it
     /// lies, as only a run may be, loses C's writes the same way.
-    @Test(arguments: HeldMove.allCases)
+    @Test(.plainGatesOnly("ForeignCopyNeededTests.brokenVariants"), arguments: HeldMove.allCases)
     func withAShortObjectPassedWhereItLiesCsWritesAreLost(_ move: HeldMove) throws {
         let r = try heldCall(move, broken: false, directForAny: true)
         #expect(r.moved, Comment(rawValue: r.line))

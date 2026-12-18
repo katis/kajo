@@ -135,7 +135,13 @@ extension ForeignCSuites {
             let p = try holdCall(vm, "FT holdFill: (FT box at: 1) n: \(n) seed: 9 hold: 1. FT holdFound",
                                  margin: "foreign.away.held.\(kind.rawValue)")
             let t0 = Date()
-            let asked = ask(vm, kind, within: startsRule ? 1 : awayPrompt, cyclesBefore: cycles0)
+            // A final mark ends a marking cycle, and the cycle is the
+            // marker's CPU (a utility thread under load): its bound is the
+            // long one, and what the case shows is that the cycle ends while
+            // C still holds the call (the follow-up: 10.01 s of 10 in
+            // check-2's swift-test-load).
+            let bound = startsRule ? 1 : (kind == .finalMark ? awayBound : awayPrompt)
+            let asked = ask(vm, kind, within: bound, cyclesBefore: cycles0)
             let tookS = Date().timeIntervalSince(t0)
             let heldAll = kt_holding() == 1
             kt_release()
@@ -146,12 +152,12 @@ extension ForeignCSuites {
             // kt_hold_fill counts the bytes that are what Kajo put (all).
             let want = "\(n)"
             print("foreign away stop=\(kind.rawValue) startsRule=\(startsRule) ended=\(asked.ended) inS=\(String(format: "%.3f", tookS)) heldThroughout=\(heldAll) endedAfter=\(endedAfter) answer=\(String(describing: answer))")
-            if !startsRule { printMargin("foreign.away.stop.\(kind.rawValue)", .deadline, value: tookS, bound: awayPrompt) }
+            if !startsRule { printMargin("foreign.away.stop.\(kind.rawValue)", .deadline, value: tookS, bound: bound) }
             if startsRule {
                 // The clause that ran out: the stop's own return within 1 s.
                 #expect(!asked.ended, "under the start's rule the stop returned while C held the call")
             } else {
-                #expect(asked.ended, "the stop (\(asked.what)) did not return within \(awayPrompt) s while C held the call")
+                #expect(asked.ended && heldAll, "the stop (\(asked.what)) did not return within \(bound) s while C held the call (held throughout: \(heldAll))")
             }
             #expect(endedAfter)
             #expect(answer == .string(want), "\(String(describing: answer)) for \(want)")
