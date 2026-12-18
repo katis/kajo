@@ -132,7 +132,7 @@ enum LeaveReason: UInt8, Sendable {
     /// slots and watcher, nil in a VM with no spare workers. Written once
     /// before any worker runs. Last, so no offset the interpreter or a
     /// native module reads moves.
-    var runs: UnsafeMutablePointer<RunSlots>? = nil
+    var runs: UnsafePointer<RunSlots>? = nil
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

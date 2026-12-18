@@ -72,7 +72,13 @@ import Synchronization
     var watcherStop = false
 }
 
-typealias RunSlotsPointer = UnsafeMutablePointer<RunSlots>
+/// Every access to the run slots is through a read-only pointer: its
+/// fields are atomics, `let`s and the pointer to the locked state, so no
+/// access is a modification of the struct (through a mutable pointer the
+/// watcher's atomic stores read to ThreadSanitizer as modifying accesses of
+/// the whole struct, racing with a budget check's reads; f7331d3 moved the
+/// vars and the reports stayed).
+typealias RunSlotsPointer = UnsafePointer<RunSlots>
 
 /// A worker that runs "any" Processes and holds slots: a background or a
 /// spare worker (not the main worker, not the host's).
@@ -138,8 +144,12 @@ func watcherLoop(_ vm: VMPointer) {
     guard let r = unsafe vm.pointee.workers[0].pointee.runs else { return }
     unsafe r.pointee.watcherQoS.store(ThreadPriority.currentRaw(), ordering: .relaxed)
     var seen = Set<UInt64>()
+    // The locked state through its own pointer: a modification reached
+    // through `r.pointee` reads to ThreadSanitizer as a write of the run
+    // slots themselves (f7331d3's reports stayed until this).
+    let l = unsafe r.pointee.locked
     unsafe schedLock(vm)
-    while unsafe !r.pointee.locked.pointee.watcherStop {
+    while unsafe !l.pointee.watcherStop {
         let want = unsafe r.pointee.away.load(ordering: .relaxed) > 0 && anyReadyLocked(vm, main: false) && runSlotFree(vm)
         if !want {
             unsafe r.pointee.watcherAwake.store(false, ordering: .relaxed)
@@ -160,9 +170,9 @@ func watcherLoop(_ vm: VMPointer) {
         if unsafe twice && anyReadyLocked(vm, main: false) && runSlotFree(vm) {
             if unsafe vm.pointee.sched.pointee.idleWorkers > 0 {
                 unsafe vm.pointee.schedCond.signal()
-            } else if unsafe r.pointee.locked.pointee.startedSpares < r.pointee.spares {
-                let i = unsafe r.pointee.firstSpare &+ r.pointee.locked.pointee.startedSpares
-                unsafe r.pointee.locked.pointee.startedSpares &+= 1
+            } else if unsafe l.pointee.startedSpares < r.pointee.spares {
+                let i = unsafe r.pointee.firstSpare &+ l.pointee.startedSpares
+                unsafe l.pointee.startedSpares &+= 1
                 unsafe startRunnerThread(vm, vm.worker(i))
                 unsafe vm.count(.sparesStarted)
             } else {
@@ -194,19 +204,21 @@ func startWatcher(_ vm: VMPointer) {
         return nil
     }
     precondition(rc == 0, "pthread_create failed: \(rc)")
+    let l = unsafe r.pointee.locked
     unsafe schedLock(vm)
-    unsafe r.pointee.locked.pointee.watcher = t
+    unsafe l.pointee.watcher = t
     unsafe schedUnlock(vm)
 }
 
 /// End and join the watcher (`VM.shutdown`).
 func stopWatcher(_ vm: VMPointer) {
     guard let r = unsafe vm.pointee.workers[0].pointee.runs else { return }
+    let l = unsafe r.pointee.locked
     unsafe schedLock(vm)
-    unsafe r.pointee.locked.pointee.watcherStop = true
+    unsafe l.pointee.watcherStop = true
     unsafe r.pointee.watchCond.signal()
-    let t = unsafe r.pointee.locked.pointee.watcher
-    unsafe r.pointee.locked.pointee.watcher = nil
+    let t = unsafe l.pointee.watcher
+    unsafe l.pointee.watcher = nil
     unsafe schedUnlock(vm)
     unsafe t?.join()
 }

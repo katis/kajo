@@ -92,7 +92,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         if config.spareWorkers > 0 {
             let runs = unsafe lined(RunSlots(cap: config.backgroundWorkers, firstSpare: config.backgroundWorkers + 1,
                                              spares: config.spareWorkers))
-            for i in 0..<workerCount { unsafe workers[i].pointee.runs = runs }
+            for i in 0..<workerCount { unsafe workers[i].pointee.runs = UnsafePointer(runs) }
         }
         // AOT 1: bind the native module before anything runs or allocates
         // (the image is as loaded: nothing young).
@@ -496,7 +496,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         if let runs = unsafe s.workers[0].pointee.runs {
             unsafe freeCond(runs.pointee.watchCond)
             unsafe unlined(runs.pointee.locked)
-            unsafe unlined(runs)
+            unsafe unlined(UnsafeMutablePointer(mutating: runs))
         }
         for i in unsafe 0..<s.workerCount { unsafe Worker.destroy(s.workers[i]) }
         unsafe s.workers.deallocate()
