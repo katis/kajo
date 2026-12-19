@@ -1,0 +1,67 @@
+// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): calls made from
+// several workers at once. Eight Processes on eight workers call one
+// binding, or eight bindings one each, both ways out of the VM (the mutex
+// way and part 4a's fast way): every answer is right and the VM counts
+// every call. Correctness only; no time is asserted (a wall-clock bound
+// under load fails on a loaded machine, and the rows are run by hand).
+
+import Foundation
+import Testing
+import ForeignTestFunctions
+import KajoForeign
+@testable import KajoCompiler
+@testable import KajoVM
+
+/// Eight callers forked at once, each making `calls` calls, the evaluating
+/// Process waiting on their marks; answers the wrong answers' sum. With
+/// `eight` each caller has a binding of its own (eight echo bindings of
+/// `FT`), else all eight call `FT i64:`.
+func parallelCallersExpression(calls: Int, eight: Bool) -> String {
+    let one = "[:k :n | (FT i64: n * 7 + k) = (n * 7 + k)]"
+    let each = """
+    {[:k :n | (FT i8: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT i16: n \\\\ 100) = (n \\\\ 100)].
+     [:k :n | (FT i32: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT i64: n \\\\ 100) = (n \\\\ 100)].
+     [:k :n | (FT u8: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT u16: n \\\\ 100) = (n \\\\ 100)].
+     [:k :n | (FT u32: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT u64echo: n \\\\ 100) = (n \\\\ 100)]}
+    """
+    return """
+    | done wrong checks |
+    checks := \(eight ? each : "Array new: 8 withAll: \(one)").
+    done := Array new: 8 withAll: 0.
+    1 to: 8 do: [:k | | check |
+        check := checks at: k.
+        [| bad | bad := 0.
+         1 to: \(calls) do: [:n | (check value: k value: n) ifFalse: [bad := bad + 1]].
+         done at: k put: bad + 1] fork].
+    [(1 to: 8) allSatisfy: [:i | (done at: i) > 0]] whileFalse: [(Delay forMilliseconds: 1) wait].
+    wrong := 0.
+    1 to: 8 do: [:i | wrong := wrong + (done at: i) - 1].
+    wrong
+    """
+}
+
+extension ForeignCSuites {
+    @Suite(.serialized) struct ForeignParallelTests {
+        /// Eight callers at once on eight workers, one binding or eight, the
+        /// mutex way and the fast way: no wrong answer, and the VM's count of
+        /// calls rose by every call made.
+        @Test(arguments: [true, false], [false, true])
+        func eightCallersAtOnceGetEveryAnswerRight(mutexWay: Bool, eightBindings: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = mutexWay
+            let vm = try foreignShell(sw, workers: 8)
+            defer { _ = vm.close() }
+            // Resolve every binding first, so that the count below is of the
+            // callers' calls only.
+            #expect(try fev(vm, "(FT i8: 1) + (FT i16: 1) + (FT i32: 1) + (FT i64: 1) + (FT u8: 1) + (FT u16: 1) + (FT u32: 1) + (FT u64echo: 1)") == "8")
+            let calls = 5_000
+            let before = vm.vm.counters[.foreignCalls]
+            let t0 = Date()
+            let r = try fev(vm, parallelCallersExpression(calls: calls, eight: eightBindings))
+            let made = vm.vm.counters[.foreignCalls] &- before
+            print("foreign parallel mutexWay=\(mutexWay) eightBindings=\(eightBindings) wrong=\(r) calls=\(made) of \(8 * calls) s=\(String(format: "%.3f", Date().timeIntervalSince(t0)))")
+            #expect(r == "0")
+            #expect(made == UInt64(8 * calls))
+        }
+    }
+}
