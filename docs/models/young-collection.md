@@ -624,3 +624,101 @@ Every claim holds in each, with no deadlock.
    of the module; a call does not change who may scan or free what), the
    save (the save-hold model has the call), and the relocator (its model
    has `leaveVM`/`enterVM`, which are the away call's epoch steps).
+
+## 2026-12-19: calling C, part 4a: the fast way
+
+`docs/modules/ffi-call-price.md`. A call leaves and comes back with no
+mutex while no stop is requested and no round is open. The model gains two
+memory words and one per worker (`Layout.flag`, `awayWord`, `record`), a
+configuration switch `fastAway` (`Configuration.fast()` turns it on in a
+configuration of part 3), ten rules each on by default, two configurations
+(`awayBesideStops`: `awayAcrossStops` with a call that returns at any time,
+so that M can come back before, during and after each stop; `awayRecord`:
+M makes two calls while a reader R, in the old-space thread's slot, reads
+M's call record once) and claim 10 (a reading of a call's record is of one
+call, whole). Tests: `FastAwayTests.swift` (`ACallTheFastWay`, 13 tests).
+
+**The steps.** W is the worker's word: its call's number times four, plus
+0 inside, 1 away, 2 back. The flag word is the code's: bit 0 a stop is
+requested, bits 1.. twice the rounds open.
+
+| thread | steps, in order |
+|---|---|
+| a worker leaving | epoch word quiescent (release); the record (R's configuration only; release); W := away (seq_cst); the flag (seq_cst): 0, it is in C; else the slow way under the mutex: the rounds it owes, serviced with its stack scanned, then in C |
+| a worker coming back | W := back (seq_cst); the flag (seq_cst): 0, the fast door: its cache line flushed when a stop ran, epoch 0 (seq_cst), E (seq_cst), epoch E and W := inside (release); else the door under the mutex: while the flag's bit is set, W := away and wait; then W := inside, the flush, 0, E, E |
+| the stopper O | the mutex and the bit (seq_cst read-modify-write); then each W (seq_cst): away is not counted, back is waited for; at the release the bit cleared (read-modify-write) and the stop epoch bumped in one mutex step |
+| a round's opener C | the mutex and the count (seq_cst read-modify-write); then each W (seq_cst): away is acknowledged by proxy with its stack scanned, back and inside are counted; none counted, the count is taken back; the last acknowledgement takes it back |
+| the reader R | W (seq_cst); away or back: the record (relaxed); W again (relaxed, after an acquire fence): the same call and not inside, the reading is taken |
+
+**Results** (`~/kajo-scratch/ffi/price/step3/model-final.txt`; `just
+model-check`, 124 tests, every one passing, `model-check.txt`):
+
+| configuration | states, store buffers | states, sequentially consistent |
+|---|---|---|
+| away, the fast way | 11,786 | 3,084 |
+| away, returns after the collection, the fast way | 1,790 | 780 |
+| away across stops, the fast way | 850 | 596 |
+| away beside stops, the fast way | 919 | 641 |
+| away record | 424 | 214 |
+
+Every claim holds in each, with no deadlock. The earlier configurations
+keep their state counts (`theEarlierConfigurationsKeepTheirStateCounts`).
+
+**Each rule off** (the shortest trace of each is in `model-final.txt`):
+
+| switch | configuration | claim broken | trace |
+|---|---|---|---|
+| `fastLeaveLoadsFlag` off (no load after "away") | away, returns after the collection | deadlock | 20 steps: C reads W inside and counts M; M goes away owing H0; C waits for M, M's call waits for the collection |
+| `fastBackLoadsFlag` off (no load after "back") | away across stops | 9 | 17 steps: M comes back through the fast door while O's stop runs |
+| `fastStopperLoadsAfterStore` off (O reads W, then stores its bit) | away beside stops | 9 | 19 steps: O reads M away; M stores back and reads the flag 0; O stores its bit and stops on the old reading |
+| `fastOpenerLoadsAfterStore` off (C reads W, then stores its count) | away, returns after the collection | deadlock | 21 steps |
+| `fastBackIsNotAway` off ("back" read as away) | away across stops | 9 (and 1) | 23 steps |
+| `fastWorkerStoreOrder` relaxed | away across stops; away beside stops; away, returns after the collection | 9 (16 and 21 steps), 1, deadlock (20 steps) | the store of "back" sits in M's buffer while its flag load passes it, and O reads away |
+| `fastStopperStoreOrder` relaxed | away beside stops | 9 | 18 steps |
+| `fastOpenerStoreOrder` relaxed | away, returns after the collection | deadlock | 21 steps |
+| `recordSecondLook` off | away record | 10 | 22 steps: R reads W away#1, M comes back and leaves again, R reads record 2 and takes it |
+| `recordStoreOrder` relaxed | away record | 10 | 20 steps: record 2 drains before M's "back" and "inside" of call 1 |
+| part 3's `awayWaitsAtDoor` off, with the fast way | away across stops | 9 | 18 steps |
+| part 3's `awayFlushesCaches` off, with the fast way | away across stops | 1 | 34 steps |
+| part 3's `awayScannedByProxy` off, with the fast way | away | 1 | 48 steps |
+
+Said to hold, with their reasons:
+- `fastLeaveLoadsFlag` off holds in the stop configurations: the model's
+  stopper evaluates its condition at every step, so the lost wake-up the
+  code would have (a stopper asleep on the safepoint condition that read M
+  inside, and M going away with no broadcast) is not in it. In the code the
+  slow way broadcasts when it saw the bit, and the pair says it sees it when
+  the stopper's reading missed the store. This is a limit of the model,
+  said in the code beside the broadcast.
+- `fastOpenerLoadsAfterStore` off, `fastOpenerStoreOrder` relaxed and
+  `fastBackIsNotAway` off hold in `away` (returns at any time): a round C
+  missed or proxied wrongly is acknowledged by M itself after its call,
+  and M's stack does not change between its call and that acknowledgement.
+  Each breaks the configuration whose call waits for the collection.
+
+**What the model found that the brief had not.**
+
+1. **The stopper's bit and the opener's count must be stored before the
+   evaluation, not with it.** The code's opener read `away[]` before it
+   added its count to the flag (part 3's order); with the fast way it adds
+   the count first, under the mutex, then reads each W, and takes the count
+   back when no worker is counted. The stopper's bit was a relaxed store;
+   it is a seq_cst read-modify-write now.
+2. **A worker counted away need not have drained its buffer.** The first
+   form of the model's stopper required every worker's buffer empty, as
+   part 3's does for a worker at a safepoint, and the relaxed-W variant
+   held in the stop configurations for that reason alone. An away thread's
+   stores may still be in its buffer; the stopper now asks it only of the
+   workers it counts as parked.
+3. **"Coming back" read as "away" is a lost object too** (claim 1, 34
+   steps in away across stops), not only claim 9: M passes its fast door
+   (no stop has run since its line was filled), O reads M back, counts it
+   away and runs the forward and the full collection while M is between
+   its door and "inside"; neither stop flushes M's line (M is not parked),
+   and M sends through a line that names the freed K.
+4. Not modelled: the run slots and the watcher (part 3's follow-up's
+   orderings, unchanged); the opener reads every W in one step (the
+   workers' words are independent, and each worker's pair is with the
+   flag word alone); the condition variable's wakes (above); the code's
+   `requested` field beside the flag's bit (the door waits on
+   `requested` under the mutex, which is set and cleared with the bit).

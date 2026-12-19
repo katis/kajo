@@ -16,6 +16,8 @@ public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertibl
     case noDeadlock = 8
     /// Calling C, part 3: no worker runs while a stop runs.
     case nothingRunsDuringAStop = 9
+    /// Calling C, part 4a: a reading of a call's record is of one call.
+    case oneCallWhole = 10
 
     public var description: String {
         switch self {
@@ -25,6 +27,7 @@ public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertibl
         case .oneOwnerPerEntry: "5 one owner per entry"
         case .noDeadlock: "no deadlock"
         case .nothingRunsDuringAStop: "9 nothing runs during a stop"
+        case .oneCallWhole: "10 a call's record is read whole"
         }
     }
 }
@@ -55,7 +58,13 @@ struct Layout {
     func collecting(_ n: Int) -> Int { barrierWord + 1 + n }
     func epoch(_ w: Int) -> Int { barrierWord + 1 + nurseries + w }
     var globalEpoch: Int { barrierWord + 1 + nurseries + workers }
-    var words: Int { globalEpoch + 1 }
+    /// Calling C, part 4a: the flag word (bit 0 a stop, bits 1.. twice the
+    /// rounds open), each worker's word W, each worker's call record.
+    var flag: Int { globalEpoch + 1 }
+    func awayWord(_ w: Int) -> Int { globalEpoch + 2 + w }
+    func record(_ w: Int) -> Int { globalEpoch + 2 + workers + w }
+    var words: Int { globalEpoch + 2 + 2 * workers }
+    static let inside = 0, away = 1, back = 2
 }
 
 // MARK: - state
@@ -138,6 +147,9 @@ struct CollectorState: Hashable {
     var seen: [Int] = []
     /// A participant collector quiesced while waiting.
     var waiting = false
+    /// Calling C, part 4a: W as the opener read it before its store (the
+    /// broken variant `fastOpenerLoadsAfterStore` off).
+    var snapshot: [Int] = []
 }
 
 struct WorkerState: Hashable {
@@ -180,6 +192,13 @@ public struct State: Hashable {
     /// release; the stops released so far.
     var stopped = false
     var stopEpoch = 0
+    /// Calling C, part 4a: W as the stopper read it before its store (the
+    /// broken variant `fastStopperLoadsAfterStore` off); the record
+    /// reader's step, its first look at W and the record it read.
+    var stopSnapshot: [Int] = []
+    var readerStep = 0
+    var readerW1 = 0
+    var readerRec = 0
 }
 
 // MARK: - the model
@@ -294,6 +313,7 @@ struct Model {
         s.workers.indices.allSatisfy { s.workers[$0].pc == config.programs[$0].count }
             && s.collector == nil && s.queue.isEmpty
             && s.oldSpacePc == config.oldSpace.count
+            && (!config.recordReader || s.readerStep == 3)
     }
 
     /// Every object a worker can reach: from registers and global roots,
@@ -349,13 +369,13 @@ struct Model {
             n.collector = CollectorState(k: k, kind: config.barrierOnRound ? .h0 : .h1)
             emit("C takes nursery \(k)'s collection from the queue", n, nil)
         }
-        oldSpaceSteps(s, emit)
+        if config.recordReader { readerSteps(s, emit) } else { oldSpaceSteps(s, emit) }
         drainSteps(s, emit)
         return out
     }
 
     func threadName(_ t: Int) -> String {
-        t < config.workers ? workerName(t) : (t == collectorThread ? "C" : "O")
+        t < config.workers ? workerName(t) : (t == collectorThread ? "C" : config.recordReader ? "R" : "O")
     }
 
     func drainSteps(_ s: State, _ emit: Emit) {
@@ -377,7 +397,10 @@ struct Model {
         if a == L.barrierWord { return "barrierWord" }
         if a < L.epoch(0) { return "collecting[\(a - L.collecting(0))]" }
         if a < L.globalEpoch { return "epoch[\(workerName(a - L.epoch(0)))]" }
-        return "E"
+        if a == L.globalEpoch { return "E" }
+        if a == L.flag { return "flag" }
+        if a < L.record(0) { return "W[\(workerName(a - L.awayWord(0)))]" }
+        return "record[\(workerName(a - L.record(0)))]"
     }
 
     func valueName(_ a: Int, _ v: Int) -> String {
@@ -456,6 +479,9 @@ struct Model {
         let kind = s.nurseries[k].kind
         let did = roundWork(&n, w, k, scan: true)
         n.nurseries[k].need -= 1
+        // Calling C, part 4a: the last acknowledgement lowers the flag's
+        // count (`acknowledgedLocked`, under the mutex).
+        if config.fastAway && n.nurseries[k].need == 0 { n.memory.words[layout.flag] -= 2 }
         var epoch = ""
         if advance {
             let e = n.memory.words[layout.globalEpoch]
@@ -529,7 +555,13 @@ struct Model {
         // parked, outside or away; only an away worker's return moves (and
         // waits at the door unless that rule is off).
         if s.stopped {
-            guard ws.away, case .call = instruction, ws.step == 1 else { return }
+            if config.fastAway {
+                // The fast way: a worker inside a call's steps moves (its
+                // fast door's steps are claim 9's violations).
+                guard case .call = instruction, ws.step != 0 else { return }
+            } else {
+                guard ws.away, case .call = instruction, ws.step == 1 else { return }
+            }
         }
 
         switch instruction {
@@ -765,6 +797,7 @@ struct Model {
     /// Calling C, part 3: a call that goes away (`awayBegin`, the door,
     /// `epochEnter`).
     func callSteps(_ s: State, _ w: Int, _ r: CallReturn, _ tag: String, _ emit: Emit) {
+        if config.fastAway { return fastCallSteps(s, w, r, tag, emit) }
         let ws = s.workers[w]
         let L = layout
         let who = workerName(w)
@@ -808,6 +841,108 @@ struct Model {
             n.memory.store(w, L.epoch(w), e, .release)
             complete(&n, w)
             emit("\(tag) E (seq_cst) -> \(e), epoch[\(who)] := \(e) (release)", n, nil)
+        }
+    }
+
+    /// Calling C, part 4a (docs/modules/ffi-call-price.md): a call the fast
+    /// way. Steps: 0 epoch quiescent (release); 10 the record (when R reads
+    /// it); 11 W := away; 12 the flag (seq_cst): 0, in C (1), else 13 the
+    /// slow way under the mutex (owed rounds serviced with the scan); 1 C
+    /// returns, W := back; 20 the flag: 0, 21 the fast door, else 30 the
+    /// door under the mutex (31 waits as away while a stop is requested);
+    /// 22 epoch 0 (seq_cst); 23 E (seq_cst), epoch E and W := inside
+    /// (release). A fast door step taken while a stop runs is claim 9's
+    /// violation.
+    func fastCallSteps(_ s: State, _ w: Int, _ r: CallReturn, _ tag: String, _ emit: Emit) {
+        let ws = s.workers[w]
+        let L = layout
+        let who = workerName(w)
+        var n = s
+        let own = s.memory.load(w, L.awayWord(w), .relaxed)!
+        let call = own >> 2
+        func flushIfStopped(_ n: inout State) -> String {
+            guard ws.seenStop != s.stopEpoch && config.awayFlushesCaches else { return "" }
+            n.workers[w].cache = -1
+            n.workers[w].seenStop = s.stopEpoch
+            return "; a stop ran: its cache line is flushed"
+        }
+        let duringStop = s.stopped
+            ? Violation(claim: .nothingRunsDuringAStop, message: "\(who) passes the fast door while O's stop runs")
+            : nil
+        switch ws.step {
+        case 0:
+            n.memory.store(w, L.epoch(w), Layout.quiescent, .release)
+            n.workers[w].step = config.recordReader ? 10 : 11
+            emit("\(tag) epoch[\(who)] := quiescent (release)", n, nil)
+        case 10:
+            n.memory.store(w, L.record(w), call + 1, config.recordStoreOrder)
+            n.workers[w].step = 11
+            emit("\(tag) record[\(who)] := \(call + 1) (\(config.recordStoreOrder))", n, nil)
+        case 11:
+            n.memory.store(w, L.awayWord(w), (call + 1) << 2 | Layout.away, config.fastWorkerStoreOrder)
+            n.workers[w].step = 12
+            emit("\(tag) W[\(who)] := away#\(call + 1) (\(config.fastWorkerStoreOrder))", n, nil)
+        case 12:
+            var f = 0
+            if config.fastLeaveLoadsFlag {
+                guard let x = s.memory.load(w, L.flag, .seqCst) else { return }
+                f = x
+            }
+            n.workers[w].step = f == 0 ? 1 : 13
+            emit("\(tag) flag (seq_cst) -> \(f)\(config.fastLeaveLoadsFlag ? "" : " (not loaded)"): \(f == 0 ? "in C, no mutex" : "the slow way")", n, nil)
+        case 13: // the slow way out (mutex): owed rounds with the scan
+            if config.awayServicesOwedRounds, let k = owedRound(s, w) {
+                serviceRound(s, w, k, tag, advance: false, emit)
+                return
+            }
+            guard s.memory.isDrained(w) else { return }
+            n.workers[w].step = 1
+            emit("\(tag) in C, the slow way (under the mutex)", n, nil)
+        case 1:
+            guard callReturns(s, r) else { return }
+            n.memory.store(w, L.awayWord(w), call << 2 | Layout.back, config.fastWorkerStoreOrder)
+            n.workers[w].step = 20
+            emit("\(tag) C returns; W[\(who)] := back#\(call) (\(config.fastWorkerStoreOrder))", n, nil)
+        case 20:
+            var f = 0
+            if config.fastBackLoadsFlag {
+                guard let x = s.memory.load(w, L.flag, .seqCst) else { return }
+                f = x
+            }
+            n.workers[w].step = f == 0 ? 21 : 30
+            emit("\(tag) flag (seq_cst) -> \(f)\(config.fastBackLoadsFlag ? "" : " (not loaded)"): \(f == 0 ? "the fast door" : "the door")", n, nil)
+        case 21:
+            n.workers[w].step = config.awayZeroBeforeE ? 22 : 23
+            let did = flushIfStopped(&n)
+            emit("\(tag) the fast door\(did)", n, duringStop)
+        case 30, 31: // the door (mutex)
+            guard s.memory.isDrained(w) else { return }
+            let requested = s.memory.words[L.flag] & 1 != 0
+            if requested && config.awayWaitsAtDoor {
+                if ws.step == 31 { return }
+                n.memory.words[L.awayWord(w)] = call << 2 | Layout.away
+                n.workers[w].step = 31
+                emit("\(tag) at the door: a stop is requested, W[\(who)] := away#\(call), waits (under the mutex)", n, nil)
+                return
+            }
+            n.memory.words[L.awayWord(w)] = call << 2 | Layout.inside
+            n.workers[w].step = config.awayZeroBeforeE ? 22 : 23
+            let did = flushIfStopped(&n)
+            let violation = s.stopped
+                ? Violation(claim: .nothingRunsDuringAStop, message: "\(who) comes back while O's stop runs and goes on")
+                : nil
+            emit("\(tag) through the door: W[\(who)] := inside#\(call)\(did) (under the mutex)", n, violation)
+        case 22:
+            n.memory.store(w, L.epoch(w), 0, .seqCst)
+            n.workers[w].step = 23
+            emit("\(tag) epoch[\(who)] := 0 (seq_cst)", n, s.stopped && own & 3 == Layout.back ? duringStop : nil)
+        default:
+            guard let e = s.memory.load(w, L.globalEpoch, .seqCst) else { return }
+            n.memory.store(w, L.epoch(w), e, .release)
+            if own & 3 != Layout.inside { n.memory.store(w, L.awayWord(w), call << 2 | Layout.inside, .release) }
+            complete(&n, w)
+            emit("\(tag) E (seq_cst) -> \(e), epoch[\(who)] := \(e), W[\(who)] := inside#\(call) (release)", n,
+                 s.stopped && own & 3 == Layout.back ? duringStop : nil)
         }
     }
 
@@ -968,6 +1103,56 @@ struct Model {
         }
 
         switch c.phase {
+        case .openRound where config.fastAway: // runRound, calling C part 4a
+            if c.sub == 0 {
+                // The mutex taken (a full fence), then the flag's count.
+                guard s.memory.isDrained(t) else { return }
+                var snap = ""
+                if !config.fastOpenerLoadsAfterStore {
+                    c2.snapshot = (0..<config.workers).map { s.memory.load(t, L.awayWord($0), .seqCst)! }
+                    snap = "; read W first: \(c2.snapshot.map(wName))"
+                }
+                if config.fastOpenerStoreOrder == .seqCst {
+                    _ = n.memory.readModifyWrite(t, L.flag) { $0 + 2 }
+                } else {
+                    n.memory.store(t, L.flag, s.memory.load(t, L.flag, .relaxed)! + 2, config.fastOpenerStoreOrder)
+                }
+                c2.sub = 1
+                put(&n, c2, participant: participant)
+                emit("\(tag) takes the mutex; flag += 2 (\(config.fastOpenerStoreOrder))\(snap)", n, nil)
+                return
+            }
+            var ws0: [Int] = []
+            for w in 0..<config.workers {
+                if !config.fastOpenerLoadsAfterStore { ws0.append(c.snapshot[w]); continue }
+                guard let v = s.memory.load(t, L.awayWord(w), .seqCst) else { return }
+                ws0.append(v)
+            }
+            n.nurseries[k].round += 1
+            n.nurseries[k].kind = c.kind
+            var need = 0
+            var proxies: [String] = []
+            for w in 0..<config.workers {
+                let ws = n.workers[w]
+                let st = ws0[w] & 3
+                let away = st == Layout.away || (st == Layout.back && !config.fastBackIsNotAway)
+                if ws.inside && !ws.blocking && !away {
+                    need += 1
+                } else {
+                    let did = roundWork(&n, w, k, scan: ws.blocking || away && config.awayScannedByProxy)
+                    proxies.append(workerName(w) + " by proxy" + did)
+                }
+            }
+            n.nurseries[k].need = need
+            if need == 0 {
+                n.memory.store(t, L.flag, n.memory.load(t, L.flag, .relaxed)! - 2, .release)
+            }
+            if c.kind == .drain { c2.copied = false }
+            c2.snapshot = []
+            advanceTo(&c2, .waitRound)
+            put(&n, c2, participant: participant)
+            emit("\(tag) reads W \(ws0.map(wName)) (seq_cst); opens \(c.kind) (round \(n.nurseries[k].round), need \(need))\(proxies.isEmpty ? "" : "; " + proxies.joined(separator: "; "))", n, nil)
+
         case .openRound: // runRound: under the mutex, proxies for outside and blocking workers
             guard s.memory.isDrained(t) else { return }
             n.nurseries[k].round += 1
@@ -1407,6 +1592,88 @@ struct Model {
         return true
     }
 
+    /// Calling C, part 4a: worker `w` is inside a call's steps (the fast
+    /// way): it flushes its own cache line at its door.
+    func inFastCall(_ s: State, _ w: Int) -> Bool {
+        let ws = s.workers[w]
+        guard config.fastAway, ws.pc < config.programs[w].count, case .call = config.programs[w][ws.pc] else { return false }
+        return ws.step != 0
+    }
+
+    func wName(_ v: Int) -> String {
+        ["inside", "away", "back", "?"][v & 3] + "#\(v >> 2)"
+    }
+
+    /// Calling C, part 4a: `worldCanStop` with each worker's W read by O
+    /// (seq_cst, after its store of the flag's bit): away is not counted,
+    /// back is waited for.
+    func worldCanStopFast(_ s: State) -> Bool {
+        guard s.ycActive == 0, s.collector == nil else { return false }
+        for w in 0..<config.workers {
+            let ws = s.workers[w]
+            // A worker counted away is not at a safepoint and need not have
+            // its buffer drained (an away thread's stores may still be in its
+            // buffer: the relaxed-W variant needs it).
+            if ws.pc == config.programs[w].count || !ws.inside || ws.waiting || ws.blocking {
+                guard s.memory.isDrained(w) else { return false }
+                continue
+            }
+            let v: Int
+            if s.stopSnapshot.isEmpty {
+                guard let x = s.memory.load(oldSpaceThread, layout.awayWord(w), .seqCst) else { return false }
+                v = x
+            } else {
+                v = s.stopSnapshot[w]
+            }
+            let st = v & 3
+            if st == Layout.away || (st == Layout.back && !config.fastBackIsNotAway) { continue }
+            if ws.step != 0 || ws.collection != nil || !s.memory.isDrained(w) { return false }
+        }
+        return true
+    }
+
+    /// Calling C, part 4a: the record reader R (worker 0's call): W
+    /// (seq_cst), the record (relaxed), W again (relaxed, after an acquire
+    /// fence): a reading is taken when both looks name the same call and the
+    /// second is not "inside".
+    func readerSteps(_ s: State, _ emit: Emit) {
+        let L = layout
+        let r = oldSpaceThread
+        var n = s
+        switch s.readerStep {
+        case 0:
+            guard let v = s.memory.load(r, L.awayWord(0), .seqCst) else { return }
+            if v & 3 == Layout.inside {
+                n.readerStep = 3
+                emit("R reads W[M] \(wName(v)): no call to read", n, nil)
+                return
+            }
+            n.readerW1 = v
+            n.readerStep = 1
+            emit("R reads W[M] \(wName(v)) (seq_cst)", n, nil)
+        case 1:
+            let rec = s.memory.load(r, L.record(0), .relaxed)!
+            n.readerRec = rec
+            n.readerStep = config.recordSecondLook ? 2 : 3
+            var violation: Violation?
+            if !config.recordSecondLook && rec != s.readerW1 >> 2 {
+                violation = Violation(claim: .oneCallWhole, message: "R takes record \(rec) for call \(s.readerW1 >> 2)")
+            }
+            emit("R reads record[M] -> \(rec) (relaxed)\(config.recordSecondLook ? "" : "; takes it")", n, violation)
+        case 2:
+            let v = s.memory.load(r, L.awayWord(0), .relaxed)!
+            n.readerStep = 3
+            let same = v >> 2 == s.readerW1 >> 2 && v & 3 != Layout.inside
+            var violation: Violation?
+            if same && s.readerRec != v >> 2 {
+                violation = Violation(claim: .oneCallWhole, message: "R takes record \(s.readerRec) for call \(v >> 2)")
+            }
+            emit("R reads W[M] again \(wName(v)) (acquire fence, relaxed): \(same ? "takes record \(s.readerRec)" : "another call, drops it")", n, violation)
+        default:
+            return
+        }
+    }
+
     /// A stop's work, world stopped: answers what it did.
     func stopWork(_ s: State, _ n: inout State, _ step: OldSpaceStep) -> String {
         let rule = config.deferredEntriesBelongToTheirNursery
@@ -1485,6 +1752,37 @@ struct Model {
             }
             // Calling C, part 3: the stop in steps.
             switch s.oldSpaceStep {
+            case 1 where config.fastAway && !config.fastStopperLoadsAfterStore:
+                // The broken variant: W read first, the bit stored next.
+                guard s.memory.isDrained(oldSpaceThread) else { return }
+                n.stopSnapshot = (0..<config.workers).map { s.memory.load(oldSpaceThread, layout.awayWord($0), .seqCst)! }
+                n.oldSpaceStep = 5
+                emit("O reads W first: \(n.stopSnapshot.map(wName))", n, nil)
+            case 1 where config.fastAway, 5:
+                // Calling C, part 4a: the flag's bit, then W read.
+                guard s.memory.isDrained(oldSpaceThread) else { return }
+                let snap = ""
+                if config.fastStopperStoreOrder == .seqCst {
+                    _ = n.memory.readModifyWrite(oldSpaceThread, layout.flag) { $0 | 1 }
+                } else {
+                    n.memory.store(oldSpaceThread, layout.flag, s.memory.load(oldSpaceThread, layout.flag, .relaxed)! | 1,
+                                   config.fastStopperStoreOrder)
+                }
+                n.oldSpaceStep = 4
+                emit("O requests the stop: flag |= 1 (\(config.fastStopperStoreOrder))\(snap)", n, nil)
+            case 4:
+                // The broken variant: the first evaluation uses W as read
+                // before the store; a failed one waits and reads W again.
+                if !s.stopSnapshot.isEmpty && !worldCanStopFast(s) {
+                    n.stopSnapshot = []
+                    emit("O waits (reads W again at its wake)", n, nil)
+                    return
+                }
+                guard worldCanStopFast(s) else { return }
+                n.stopSnapshot = []
+                n.stopped = true
+                n.oldSpaceStep = 2
+                emit("O reads W \((0..<config.workers).map { wName(s.memory.words[layout.awayWord($0)]) }) and stops the world", n, nil)
             case 1:
                 guard worldCanStop(s) else { return }
                 n.stopped = true
@@ -1495,13 +1793,17 @@ struct Model {
                 let did = stopWork(s, &n, step)
                 emit("O \(did)", n, nil)
             default:
+                if config.fastAway {
+                    guard n.memory.readModifyWrite(oldSpaceThread, layout.flag, { $0 & ~1 }) != nil else { return }
+                    n.stopSnapshot = []
+                }
                 n.stopped = false
                 n.stwWanted = false
                 n.mainOpenedWhileWanted = false
                 n.stopEpoch += 1
                 // The parked workers see the new stop epoch when they wake
                 // (`parkLocked`'s `noteEpoch`): their cache lines go.
-                for w in 0..<config.workers where s.workers[w].inside && !s.workers[w].away {
+                for w in 0..<config.workers where s.workers[w].inside && !s.workers[w].away && !inFastCall(s, w) {
                     n.workers[w].cache = -1
                     n.workers[w].seenStop = n.stopEpoch
                 }

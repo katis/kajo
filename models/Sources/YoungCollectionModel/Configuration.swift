@@ -226,6 +226,44 @@ public struct Configuration: Sendable {
     /// Off: it goes away owing them (the follow-up's F7).
     public var awayServicesOwedRounds = true
 
+    // Calling C, part 4a (docs/modules/ffi-call-price.md): the fast way.
+    // Each worker has a word W (its call's number times 4, plus 0 inside, 1
+    // away, 2 coming back) and the flag word (bit 0 a stop requested, bits
+    // 1.. twice the rounds open) is in memory. Leaving: epoch quiescent
+    // (release), W := away (seq_cst), the flag (seq_cst): 0, it is in C with
+    // no mutex; else the slow way under the mutex (owed rounds serviced).
+    // Coming back: W := back (seq_cst), the flag (seq_cst): 0, the cache
+    // flushed if a stop ran, 0, E, E, W := inside; else the door under the
+    // mutex (W := away while a stop is requested, then inside). A stopper
+    // stores the flag's bit (seq_cst) and then reads W: away is not counted,
+    // back is waited for. A round's opener stores the flag's count (seq_cst)
+    // and then reads W: away is acknowledged by proxy with its stack
+    // scanned, back is counted.
+    public var fastAway = false
+    /// The worker loads the flag after its store of "away" (off: it goes).
+    public var fastLeaveLoadsFlag = true
+    /// The worker loads the flag after its store of "back" (off: it goes).
+    public var fastBackLoadsFlag = true
+    /// The order of the worker's stores of W ("away" and "back").
+    public var fastWorkerStoreOrder = Order.seqCst
+    /// The stopper reads W after its store of the flag (off: before it).
+    public var fastStopperLoadsAfterStore = true
+    /// The order of the stopper's store of the flag's bit.
+    public var fastStopperStoreOrder = Order.seqCst
+    /// The opener reads W after its store of the flag (off: before it).
+    public var fastOpenerLoadsAfterStore = true
+    /// The order of the opener's store of the flag's count.
+    public var fastOpenerStoreOrder = Order.seqCst
+    /// "Back" is not read as "away" by a stopper or an opener (off: it is).
+    public var fastBackIsNotAway = true
+    /// A reader thread R (the old-space thread's slot) reads worker 0's call
+    /// record: W, the record, W again (claim 10).
+    public var recordReader = false
+    /// The reader's second look at W (off: it takes the record as read).
+    public var recordSecondLook = true
+    /// The order of the record's store, before W := away.
+    public var recordStoreOrder = Order.release
+
     public init(name: String, mode: Mode, nurseries: Int, objects: [ObjectSpec], workerNames: [String],
                 registers: [[Int?]], programs: [[Instruction]], oldSpace: [OldSpaceStep] = []) {
         self.name = name
@@ -464,6 +502,39 @@ extension Configuration {
             ],
             oldSpace: [.promoteAll, .forward(from: 2, to: 3), .fullCollection])
         c.steppedStops = true
+        return c
+    }
+
+    /// Calling C, part 4a: M makes two calls the fast way while R reads
+    /// its call's record once, at any moment: a reading R takes is of one
+    /// call, whole (claim 10).
+    public static var awayRecord: Configuration {
+        var c = Configuration(
+            name: "away record", mode: .local, nurseries: 1,
+            objects: [ObjectSpec("G", .old, root: true)],
+            workerNames: ["M"],
+            registers: [[]],
+            programs: [[.call(returnsAfter: .any), .call(returnsAfter: .any)]])
+        c.fastAway = true
+        c.recordReader = true
+        return c
+    }
+
+    /// Calling C, part 4a: a configuration of part 3 with the fast way.
+    public func fast() -> Configuration {
+        var c = self
+        c.name = name + ", the fast way"
+        c.fastAway = true
+        return c
+    }
+
+    /// Calling C, part 4a: `awayAcrossStops` with a call that returns at
+    /// any time, so that M can come back before, during and after each of
+    /// O's three stops (the stopper's pair is reached only so).
+    public static var awayBesideStops: Configuration {
+        var c = awayAcrossStops
+        c.name = "away beside stops"
+        c.programs[0][2] = .call(returnsAfter: .any)
         return c
     }
 
