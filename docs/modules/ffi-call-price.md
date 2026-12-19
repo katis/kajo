@@ -291,3 +291,123 @@ bound gives back 26.7 of the 35.8 ns. What is left over N, 9.1 ns and 165
 instructions, is the two store-then-load pairs, the epoch word's three
 stores and one load, the record's four stores and `ticks()`, and the run
 slots' two read-modify-writes.
+
+### Step 3: the model
+
+The young-collection model has the fast way (`docs/models/young-collection.md`,
+"2026-12-19: calling C, part 4a: the fast way"; `FastAwayTests.swift`).
+R3 reads yes: every claim of part 3 holds in the five configurations (part
+3's three with the fast way, `awayBesideStops`, `awayRecord`) under store
+buffers and under sequential consistency, and each of the ten new rules off
+breaks a claim (claim 9, claim 1, claim 10 or a deadlock) in at least one
+configuration, by its shortest trace. Two hold in some configurations and
+are said with their reasons there: the worker's load after "away" off holds
+in the stop configurations, because the model's stopper re-evaluates at
+every step and so has no lost wake-up (the code's argument is the broadcast
+of the slow way); the opener's two rules and "back" read as away hold where
+the call returns at any time. `just model-check`: 124 tests
+(`~/kajo-scratch/ffi/price/step3/model-check.txt`). The relocation model's
+door (`theAwayCallsReturnNeedsTheZero`) is run again in it and holds; the
+fast door keeps 0, E, E.
+
+Where the model says a starting position was wrong:
+- Position 3 has the order right and the code had it wrong for the opener:
+  part 3's `runRound` read `away[]` and added its count to the flag after
+  (a release add). It now adds the count first (seq_cst) and takes it back
+  when no participant is counted. The stopper's bit was a relaxed or; it is
+  a seq_cst read-modify-write.
+- Position 5: `active` stays, the fast way never touches it, and the
+  stopper subtracts the workers it read away. A worker at the door while a
+  stop is requested stores "away" again under the mutex, so that a stopper
+  that read it "back" counts it (the brief's "stands at the door" is that
+  store).
+- A worker the stopper counts away need not have drained its stores; the
+  model's first stopper asked it of every worker and hid the relaxed-W
+  variant in the stop configurations.
+
+### Step 4: the code
+
+`Workers/Safepoint.swift`. A worker's word is `WorkerShared.away` (a
+`VMWord`, a point of the seeded build): its call's number times four, plus
+0 inside, 1 away, 2 back. The record is two more words of the shared line,
+`callEntry` and `callRecord`; `stopEpoch` is the safepoint epoch a stop's
+release stores for every worker before it clears the bit.
+
+Leaving (`awayBegin`, inlined into the call):
+1. the flag (relaxed): not 0, or the test switch `awayMutexWay`: part 3's
+   code whole, under the mutex (`awayBeginLocked`), and the word stays
+   inside;
+2. the epoch word quiescent (release);
+3. `callEntry`, `callRecord` (release each);
+4. the word := away (seq_cst);
+5. the flag (seq_cst): not 0, `awayAfterFlag` (the mutex: the rounds the
+   worker owes, with its stack scanned; a broadcast when a stop is
+   requested or wanted), the word stays away;
+6. the run slots' count (seq_cst read-modify-write) and the watcher's
+   loads, as part 3's follow-up left them (`awayRunner`).
+
+Coming back (`awayEnd`, inlined):
+1. the word (relaxed): inside means the call went the mutex way: part 3's
+   door (`awayEndLocked`);
+2. the word := back (seq_cst);
+3. the flag (seq_cst): 0, `stopEpoch` (relaxed); not 0, the door
+   (`awayDoor`, the mutex: while a stop is requested the word := away
+   (seq_cst), a broadcast, the wait; then the word := inside (seq_cst), the
+   stop epoch read under the mutex);
+4. the run slots' count less one (seq_cst);
+5. 0, E, E (`epochEnter`); `noteEpoch` with the epoch of 3;
+6. the fast door only: the word := inside (release);
+7. the attention word, the countdown, the door's counters.
+
+The stopper (`stopWorld`): the bit (seq_cst read-modify-write), then in its
+wait loop each worker's word (seq_cst, `awayFastLocked`); away is not
+waited for (`parked + 1 + away >= active`), back is. At the release the
+epoch is bumped first, stored into every worker's `stopEpoch`, and then the
+bit cleared (a releasing read-modify-write). The stop verifier keeps the
+workers it counted away (`AwayFast`: a mask and the sum of their calls'
+numbers) and fails a stop at whose release one of them is inside or on
+another call.
+
+The opener (`runRound`): the count (seq_cst), then each worker's word: away
+is acknowledged by proxy with its stack scanned, back and inside are
+counted; none counted, the count is taken back.
+
+The readers of a call (`awayCallsNow`: the watcher, primitive 179,
+`VM.shutdown`, the close): part 3's list under the mutex, then for each
+worker the word (seq_cst), the record (relaxed), an acquire fence, the word
+again; taken when both name the same call and it is not inside (four
+tries). A fast call's number is `AwayWord.identity` (the high bit, the
+call's number, the worker), so the watcher's set of calls seen keeps one
+per call.
+
+Not written in the fast way: the call's "since" (`ticks()`): nothing in the
+tree reads it (the mutex way still writes it), and the clock read was a
+call of its own (step 4's first form read 95.7 ns, the form without it 88.3;
+`step4/quick.txt`, `quick2.txt`).
+
+Two counters on the run line: `foreignAwaySlow` (a fast call whose store
+met the flag set) and `foreignDoorSlow` (a fast return that met it).
+
+### Step 5: the seeded scenarios
+
+`SeededVariant` has four more cases in part 3's scenario (forty calls on
+worker 1 while the host stops three times). Searched over 2000 seeds each
+(`~/kajo-scratch/ffi/price/step5/search-*.txt`):
+
+| variant | hits of 2000 | first seed | gate seeds |
+|---|---|---|---|
+| `fastNoLoadAfterBack` | 667 | 3 | 3, 4, 5 |
+| `fastStopperLoadsFirst` | 168 | 15 | 15, 16, 17 |
+| `fastBackReadAsAway` | 80 | 9 | 9, 10, 11 |
+| `fastNoLoadAfterAway` | 0 | none | none |
+| `awayNoDoor` (part 3's, with the fast way) | 760 | 4 | 4, 5, 6 (unchanged) |
+
+Each found one replays 10 of 10 and passes 200 seeds unbroken.
+`fastNoLoadAfterAway` cannot be shown this way in this scenario: its fault
+is a stopper asleep that nobody wakes, and the call's return wakes it at
+the door, so the stop is late, never wrong; its forcing test holds the
+worker before its store. The relaxed-order variants (a relaxed store of the
+worker's word, of the bit, of the count; a relaxed record) are not code
+switches: their faults need a store buffer, which a schedule of one thread
+at a time does not have (decision 70) and no held thread can make; the
+model holds them.
