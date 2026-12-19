@@ -6,7 +6,8 @@ Briefed 2026-12-17 by the main session, after part 2
 (`docs/modules/ffi-buffers.md`, decision 122). The owner the same day, on
 the main session's account of how Go makes a system call beside this
 project's earlier plan (a helper thread for calls that block): "The Go
-approach does sound good." Built by a build agent; nothing is built yet.
+approach does sound good." Built by a build agent ("As built", "The follow-up", "The main
+session's check" and `docs/decisions/123-calling-c-part-3.md`).
 
 ## What it is
 
@@ -1067,3 +1068,69 @@ Test counts:
 - the kernel: 285;
 - the Linux gate's VM pieces: 784.
 
+## The main session's check
+
+Under a rule written before the build agent began
+(`~/kajo-scratch/ffi/leave-vm/verify/rule.txt`), with programs of its own
+(`verify/<name>/src`, `verify/run.sh`, bindings in `verify/lib`), in two
+passes: on 8fca07b, after which the part went back with seven findings
+(`verify/notes-first-pass.md`), and on c25ecba. The record is
+`docs/decisions/123-calling-c-part-3.md`. Where a sentence above and one
+here differ, this one is later.
+
+- **The fault of the first pass, again on the head** (`verify/delay`,
+  `verify/holds-a0`): every worker asleep in C for 2000 ms, a Delay of
+  30 ms took 2010 ms at 1, 2 and 4 workers on 8fca07b and takes 35 to 40
+  ms at 1 and 4 now, interpreted and hot; a reader in C whose writer waits on a
+  Delay never ended on one worker (rc 124) and ends now.
+- **The watcher**, read as a race between its sleep and each waker in the
+  fixed code: it stores its sleep and looks again under the scheduler
+  lock; `awayBegin`, `makeReadyLocked` and `pushExternal` each store
+  their change and then read what decides a wake, seq_cst on both sides;
+  an "exhausted" watcher is woken by nobody and needs nobody (a runner
+  that comes back drains the signals at its next poll and takes ready
+  work at its slice's end; a runner that goes idle looks before it
+  waits). Nothing found. `verify/sleepers` on one worker: 61 looks and 3
+  counts of "exhausted" where the first pass read 1214 and 574; an idle
+  VM and one with a single long call read 0 looks.
+- **What held** (both passes unless said): two Processes over two pipes, 3000 rounds,
+  at 1, 4 and 8 workers, interpreted and hot; 150 rounds of a full
+  collection, a compile and a class reshape beside six callers of calls
+  of random length with every verifier on, a terminate and a save in the
+  middle, the saved image resumed (first pass); `become:` of a held
+  buffer refused with its reason and done after the call; an Array given
+  to a call by the method overwritten during it; a `free` and a removed
+  binding during a call; `terminate` on a Process in `usleep` answering
+  false after 2 s with the function's name, twice, the Process ending
+  when the call returned with its `ensure:` run; a serving `kajo` closed
+  with a Process in C ending with status 0 after its bound and saying
+  which call it left (first pass).
+- **The models**, in a copy (`verify/models-second`), with rules of the
+  main session's choice off: the proxy's scan off under sequential
+  consistency loses the object; the door and the flush off together
+  break both of their claims; the door off where no stop runs, and the
+  epoch kept where the call may return at any time, break nothing, each
+  for the reason the agent's tests give (no stop to meet; the deadlock
+  needs a call that returns only after the collection).
+- **The disassembly** of 091593e against the head, the main session's own
+  build of both: 422 functions compared, 385 the same, `interpret` among
+  them, 37 differ (the stop and its 28 specializations, `pollSlow`,
+  `parkLocked`, `noteStopWork`, `verifyBarrierWordLocked`, `primitive`,
+  the interpreter's initializer, `backgroundLoop`, `runMainTurn`), the
+  agent's list.
+- **The price**, the main session's program, five interleaved rounds:
+  63 to 76 ns a call of `labs` on the start and 90 to 97 on the head interpreted, 97 to 102 on the head under the hot JIT (73 to 75 on the start in the first pass), so the follow-up's orderings added nothing a call pays.
+- **The follow-up's suites** once on the head (8 tests, the last test
+  commit among them): passed, and the broken window case prints no
+  margin.
+- **The tier** from its files (`~/kajo-scratch/ffi/leave-vm/check-5/`):
+  every gate rc 0 with no leftover, `swift-test-load` 884 s, `tsan-load`
+  6111 s, `test-release` 250 s; no THIN margin and one PAST, the broken
+  window case's own wait, which the commit after the tier no longer
+  prints; the Mac's and the iPhone's matrices with no fallback (the hog
+  rows miss their frames by design); the Linux pieces 784 tests, twelve
+  loops of twelve.
+- **Read, not found wrong, and worth a line**: `VM.kept` is a
+  `Synchronization.Mutex`, which ThreadSanitizer on Linux does not see
+  (decision 63's open question); `shutdown` still waits with no bound
+  for a worker that never leaves Kajo code, as before.
