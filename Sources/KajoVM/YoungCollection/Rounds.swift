@@ -276,6 +276,15 @@ func runRound(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: Int, 
     var pubs = unsafe RawArray<PublishedBuffer>()
     unsafe vm.pointee.safepointLock.lock()
     let t0 = nanoseconds()
+    // Calling C, part 4a (docs/modules/ffi-call-price.md): the count first
+    // (seq_cst), then each worker's word (seq_cst): a worker that goes away
+    // the fast way after this reading sees the count and does the round
+    // itself (`awayAfterFlag`); one read away is acknowledged by proxy with
+    // its stack scanned; one read back is counted. Taken back below when no
+    // participant is counted.
+    unsafe vm.pointee.flag.pointee.wrappingAdd(2, ordering: .sequentiallyConsistent)
+    let rules = unsafe sp.pointee.fastRules
+    unsafe rules.seam.at(.openerStored, c.pointee.index)
     unsafe h.pointee.round &+= 1
     let round = unsafe h.pointee.round
     unsafe h.pointee.kind = kind
@@ -286,10 +295,15 @@ func runRound(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: Int, 
         if unsafe i == vm.pointee.workerCount { continue }  // the marker's slot
         // Calling C, part 3: a worker away in a C call is acknowledged by
         // proxy with its flushed stack scanned, as a blocking one is.
-        if unsafe sp.pointee.inside[i] && !sp.pointee.blocking[i] && !sp.pointee.away[i] {
+        var away = unsafe sp.pointee.away[i]
+        if unsafe i < vm.pointee.workerCount {
+            let s = unsafe AwayWord.state(vm.shared(i).pointee.away.load(ordering: .sequentiallyConsistent))
+            if s == AwayWord.away || (rules.backReadAsAway && s == AwayWord.back) { away = true }
+        }
+        if unsafe sp.pointee.inside[i] && !sp.pointee.blocking[i] && !away {
             need += 1
         } else {
-            let scan = unsafe sp.pointee.blocking[i] || sp.pointee.away[i] && !sp.pointee.awayNoScan
+            let scan = unsafe sp.pointee.blocking[i] || away && !sp.pointee.awayNoScan
             unsafe roundWork(vm, y, i, k, kind, scan: scan, &roots, &pubs)
             for j in 0..<roots.count { unsafe h.pointee.roots.append(roots[j]) }
             for j in unsafe 0..<pubs.count { unsafe h.pointee.pubs.append(pubs[j]) }
@@ -301,9 +315,10 @@ func runRound(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: Int, 
     unsafe h.pointee.need = need
     if need > 0 {
         unsafe y.pointee.roundSerial.pointee.wrappingAdd(1, ordering: .releasing)
-        unsafe vm.pointee.flag.pointee.wrappingAdd(2, ordering: .releasing)
         unsafe vm.pointee.safepointCond.broadcast()
         unsafe waitServicing(vm, c) { unsafe h.pointee.need > 0 }
+    } else {
+        unsafe vm.pointee.flag.pointee.wrappingSubtract(2, ordering: .releasing)
     }
     let dt = nanoseconds() &- t0
     unsafe logRound(y, RoundRecord(nursery: k, kind: kind, latencyNs: dt, slowest: h.pointee.lastAcker))

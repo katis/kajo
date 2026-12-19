@@ -83,6 +83,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             savedImages: SavedImages(), intern: lined(InternState()), internLock: makeMutex(), life: life))
         // Calling C, part 3: the broken variant of the proxy's scan.
         unsafe state.pointee.safepoint.pointee.awayNoScan = config.foreign?.switches.awayNotScanned ?? false
+        // Calling C, part 4a: the stopper's and the opener's side.
+        unsafe state.pointee.safepoint.pointee.fastRules = config.foreign?.switches.fastStopRules ?? FastStopRules()
         let seed = config.perturb?.seed ?? 0x9E37_79B9_7F4A_7C15
         for i in 0..<workerCount {
             unsafe workers[i] = Worker.make(image: image, vm: state, index: i, isMain: i == 0, flag: flag,
@@ -447,6 +449,29 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         return nil
     }
 
+    /// Calling C, part 4a, tests: worker `i`'s word (its call's number
+    /// times four, plus 0 inside, 1 away, 2 back), read relaxed.
+    func awayWordForTest(_ i: Int) -> UInt64 { unsafe state.shared(i).pointee.away.load(ordering: .relaxed) }
+
+    /// Calling C, part 4a, tests: the function worker `i`'s call record
+    /// names, read relaxed (nil when none was written).
+    func callEntryNameForTest(_ i: Int) -> String? {
+        let e = unsafe state.shared(i).pointee.callEntry.load(ordering: .relaxed)
+        guard let p = unsafe UnsafeMutableRawPointer(bitPattern: e) else { return nil }
+        return unsafe Unmanaged<ForeignEntry>.fromOpaque(p).takeUnretainedValue().name
+    }
+
+    /// Calling C, part 4a, tests: the call worker `i` is in as a reader
+    /// with no mutex reads it: its function's name and the call's number
+    /// (0 for a call made the mutex way), nil when it is in none.
+    func awayCallForTest(_ i: Int) -> (name: String, number: UInt64)? {
+        for (k, c) in unsafe awayCallsNow(state) where k == i {
+            let name = unsafe c.entry.map { unsafe Unmanaged<ForeignEntry>.fromOpaque($0).takeUnretainedValue().name } ?? "?"
+            return (name, c.seq >> 63 == 1 ? (c.seq & ~(1 << 63)) >> 6 : 0)
+        }
+        return nil
+    }
+
     /// The calls `shutdown` left in C (their threads detached).
     private(set) var abandonedCalls: [String] = []
 
@@ -459,7 +484,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe schedLock(state)
         let started = unsafe r.pointee.locked.pointee.startedSpares
         unsafe schedUnlock(state)
-        return unsafe (r.pointee.holders.load(ordering: .relaxed), r.pointee.away.load(ordering: .relaxed),
+        return unsafe (r.pointee.holders.load(ordering: .relaxed), runnersAway(state, r, seqCst: false),
                        r.pointee.maxRunning.load(ordering: .relaxed), started, r.pointee.spares,
                        r.pointee.watcherAwake.load(ordering: .relaxed), r.pointee.watcherQoS.load(ordering: .relaxed))
     }

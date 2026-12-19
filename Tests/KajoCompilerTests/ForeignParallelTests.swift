@@ -1,10 +1,10 @@
 // Calling C, part 4b (docs/modules/ffi-parallel-calls.md): calls made from
 // several workers at once. Eight Processes on eight workers call one
-// binding, or eight bindings one each: every answer is right and the VM
-// counts every call (each worker counts its own). Correctness only; no time
-// is asserted (a wall-clock bound under load fails on a loaded machine, and
-// the rows are run by hand). Part 4a's fast way, which these tests ran both
-// ways while it was in the tree, was taken out by the part's rule.
+// binding, or eight bindings one each, both ways out of the VM (the mutex
+// way and part 4a's lock-free way, the default since part 4b's follow-up):
+// every answer is right and the VM counts every call (each worker counts
+// its own). Correctness only; no time is asserted (a wall-clock bound under
+// load fails on a loaded machine, and the rows are run by hand).
 
 import Foundation
 import Testing
@@ -46,12 +46,15 @@ func parallelCallersExpression(calls: Int, eight: Bool, meanwhile: String = "") 
 
 extension ForeignCSuites {
     @Suite(.serialized) struct ForeignParallelTests {
-        /// Eight callers at once on eight workers, one binding or eight: no
-        /// wrong answer, and the VM's count of calls (the sum of the workers'
-        /// own counts) rose by every call made.
-        @Test(arguments: [false, true])
-        func eightCallersAtOnceGetEveryAnswerRight(eightBindings: Bool) throws {
-            let vm = try foreignShell(ForeignTestSwitches(), workers: 8)
+        /// Eight callers at once on eight workers, one binding or eight, the
+        /// mutex way and the lock-free way: no wrong answer, and the VM's
+        /// count of calls (the sum of the workers' own counts) rose by every
+        /// call made.
+        @Test(arguments: [true, false], [false, true])
+        func eightCallersAtOnceGetEveryAnswerRight(mutexWay: Bool, eightBindings: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = mutexWay
+            let vm = try foreignShell(sw, workers: 8)
             defer { _ = vm.close() }
             // Resolve every binding first, so that the count below is of the
             // callers' calls only.
@@ -61,7 +64,7 @@ extension ForeignCSuites {
             let t0 = Date()
             let r = try fev(vm, parallelCallersExpression(calls: calls, eight: eightBindings))
             let made = vm.vm.counters[.foreignCalls] &- before
-            print("foreign parallel eightBindings=\(eightBindings) wrong=\(r) calls=\(made) of \(8 * calls) s=\(String(format: "%.3f", Date().timeIntervalSince(t0)))")
+            print("foreign parallel mutexWay=\(mutexWay) eightBindings=\(eightBindings) wrong=\(r) calls=\(made) of \(8 * calls) s=\(String(format: "%.3f", Date().timeIntervalSince(t0)))")
             #expect(r == "0")
             #expect(made == UInt64(8 * calls))
         }
@@ -73,8 +76,11 @@ extension ForeignCSuites {
         /// has; the next call of each caller misses its line, runs the
         /// method's body and resolves the new method. Every answer right,
         /// every call counted once, the binding rebound at least once.
-        @Test func aBindingCompiledAgainWhileEightWorkersCallItAnswersRight() throws {
-            let vm = try foreignShell(ForeignTestSwitches(), workers: 8)
+        @Test(arguments: [true, false])
+        func aBindingCompiledAgainWhileEightWorkersCallItAnswersRight(mutexWay: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = mutexWay
+            let vm = try foreignShell(sw, workers: 8)
             defer { _ = vm.close() }
             #expect(try fev(vm, "FT add3: 1 b: 1 c: 1") == "3")
             let calls = 20_000
@@ -84,14 +90,61 @@ extension ForeignCSuites {
             let r = try fev(vm, parallelCallersExpression(calls: calls, eight: false, meanwhile: rebind))
             let made = vm.vm.counters[.foreignCalls] &- before
             let n = Int(r) ?? -1
-            print("foreign parallel rebind answer=\(r) wrong=\(n / 1_000_000) rebinds=\(n % 1_000_000) calls=\(made) of \(8 * calls) entries=\(entries0)->\(vm.vm.life.foreign.entryCount) retired=\(vm.vm.life.foreign.retiredCount)")
+            print("foreign parallel rebind mutexWay=\(mutexWay) answer=\(r) wrong=\(n / 1_000_000) rebinds=\(n % 1_000_000) calls=\(made) of \(8 * calls) entries=\(entries0)->\(vm.vm.life.foreign.entryCount) retired=\(vm.vm.life.foreign.retiredCount)")
             #expect(n >= 0 && n / 1_000_000 == 0, "wrong answers: \(r)")
             #expect(n % 1_000_000 >= 1, "the binding was not compiled again while the callers called")
             #expect(made == UInt64(8 * calls))
         }
 
+        /// Part 4b's run slots (docs/models/run-slots.md): a call made the
+        /// lock-free way does not add to the run slots' count; its runner's
+        /// word says it is away, and the readers read the words. The one
+        /// background runner is held in C (the lock-free way); a Process made
+        /// ready then (`makeReadyLocked` on the host's thread: the producer
+        /// of the pair) must wake the watcher, which gives it a spare. The
+        /// broken variant `awayCountOnly` (the readers read the count alone)
+        /// loses the wake: the Process does not run while the call is held
+        /// (the clause that runs out: it ran within 3 s).
+        @Test(arguments: [false, true])
+        func workMadeReadyBesideAHeldFastCallGetsARunner(broken: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = false
+            sw.awayCountOnly = broken
+            let vm = try foreignShell(sw, workers: 1)
+            defer { _ = vm.close() }
+            _ = try fev(vm, "FT box at: 2 put: 0. 0")
+            let held = try holdCall(vm, "FT hold. 7", margin: "foreign.parallel.beside.held")
+            let ready = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT box at: 2 put: 42. 0")], main: false))
+            let bound: Double = broken ? 3 : awayBound
+            let t0 = Date()
+            var met = false
+            while Date().timeIntervalSince(t0) < bound {
+                if vm.state(of: ready) == .terminated { met = true; break }
+                usleep(1_000)
+            }
+            let s = Date().timeIntervalSince(t0)
+            let word = vm.vm.awayWordForTest(1)
+            let c = vm.vm.counters
+            kt_release()
+            #expect(drive(vm, seconds: awayBound, margin: "foreign.parallel.beside.end") {
+                vm.state(of: held) == .terminated && vm.state(of: ready) == .terminated
+            })
+            vm.release(held)
+            vm.release(ready)
+            print("foreign parallel beside-held broken=\(broken) met=\(met) s=\(String(format: "%.3f", s)) word=\(word) sparesStarted=\(c[.sparesStarted]) watcherWakes=\(c[.watcherWakes]) box=\(try fev(vm, "FT box at: 2"))")
+            #expect(AwayWord.state(word) == AwayWord.away, "the held call did not go the lock-free way (word \(word))")
+            if broken {
+                #expect(!met, "with the readers reading the count alone the ready Process still ran beside the held call")
+            } else {
+                printMargin("foreign.parallel.beside.ran", .deadline, value: s, bound: bound)
+                #expect(met, "the Process made ready beside the held call did not run within \(bound) s")
+                #expect(c[.sparesStarted] >= 1)
+            }
+            #expect(try fev(vm, "FT box at: 2") == "42")
+        }
+
         /// Part 4b, step 5: a worker whose call comes back while a stop is
-        /// requested waits at its door, still listed as away, for the stop's
+        /// requested stands at its door with its word "away" for the stop's
         /// length, and the watcher used to take it for a call in C seen at
         /// two looks and give runners that could not run. Three Processes
         /// call `FT add3:b:c:` back to back on two workers (one always ready), and
@@ -101,6 +154,7 @@ extension ForeignCSuites {
         @Test(.weeklyUnderSanitizer("ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop"), arguments: [false, true])
         func theWatcherCountsNoCallSeenTwiceInAStop(broken: Bool) throws {
             var sw = ForeignTestSwitches()
+            sw.awayMutexWay = false
             sw.watcherActsInStop = broken
             let vm = try foreignShell(sw, workers: 2)
             defer { _ = vm.close() }

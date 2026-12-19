@@ -151,12 +151,43 @@ struct WorkerShared: ~Copyable {
     /// Calling C, part 3, the follow-up's F4: the worker's thread has left
     /// its loop (`backgroundLoop`'s end); `VM.shutdown` joins it then.
     let exited = Atomic<Bool>(false)
+    /// Calling C, part 4a (docs/modules/ffi-call-price.md): where the
+    /// worker stands with respect to C: its call's number times four, plus
+    /// `AwayWord.inside`, `.away` or `.back`. Written by the worker only,
+    /// but at the door under the safepoint mutex; the stopper and a
+    /// round's opener read it after their own store of the flag (seq_cst
+    /// on both sides of each pair). In a call made the mutex way (part 3)
+    /// it stays inside.
+    let away = VMWord<UInt64>(0)
+    /// The call's record, written by the worker before its store of
+    /// "away" (release): the entry (a `ForeignEntry` unretained) and the
+    /// Process's record. Read with no mutex: W, the record, an acquire
+    /// fence, W again (`awayCallsNow`).
+    let callEntry = Atomic<UInt>(0)
+    let callRecord = Atomic<Int>(-1)
+    /// The safepoint epoch as the last stop's release left it, stored for
+    /// every worker before the flag's bit is cleared: the fast door's
+    /// `noteEpoch` reads it after its flag load (no mutex).
+    let stopEpoch = Atomic<UInt64>(0)
     /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): the calls
     /// this worker made, bumped by the worker's own thread (relaxed) on its
-    /// own line; `VM.counters` adds every worker's to the VM's
-    /// `foreignCalls`. The VM's shared word was one more line every caller
-    /// wrote at every call.
+    /// own line, which its call writes anyway (the word above); `VM.counters`
+    /// adds every worker's to the VM's `foreignCalls`. Part 4a's shared word
+    /// was one more line every caller wrote.
     let foreignCalls = Atomic<UInt64>(0)
+}
+
+/// Calling C, part 4a: the states of `WorkerShared.away`.
+enum AwayWord {
+    static let inside: UInt64 = 0
+    static let away: UInt64 = 1
+    static let back: UInt64 = 2
+    @inline(__always) static func state(_ v: UInt64) -> UInt64 { v & 3 }
+    /// A call's identity across workers (the watcher keeps a set of them):
+    /// the high bit, the worker's call number, the worker.
+    @inline(__always) static func identity(_ v: UInt64, worker: Int) -> UInt64 {
+        1 << 63 | (v >> 2) << 6 | UInt64(truncatingIfNeeded: worker) & 63
+    }
 }
 
 /// Guarded by the safepoint mutex.
@@ -227,6 +258,10 @@ struct WorkerShared: ~Copyable {
     /// The `pointersTo:` follow-up: slots the current stop's walk compared
     /// (primitives 169 and 170), for its record.
     var words: UInt64 = 0
+    /// Calling C, part 4a: the stopper's and the opener's broken variants
+    /// and the tests' seam, set before any worker runs (read under the
+    /// mutex). Last, so that no offset of the fields before it moves.
+    var fastRules = FastStopRules()
 }
 
 /// Calling C, part 3: the call a worker is away in (safepoint mutex). The
@@ -541,12 +576,18 @@ enum Counter: Int, CaseIterable {
     /// and slices that left a worker because more than the asked number of
     /// background workers ran Kajo code (a call had come back).
     case sparesStarted, sparesExhausted, watcherWakes, watcherLooks, overCapLeaves
+    /// Calling C, part 4a: fast-way calls whose store of "away" met the
+    /// flag set (they took the mutex to service rounds and wake a stopper),
+    /// and fast-way returns that met it (the door under the mutex).
+    case foreignAwaySlow, foreignDoorSlow
     /// Calling C, part 4b, step 5 (docs/modules/ffi-parallel-calls.md):
     /// what the watcher saw when it found a call it had seen at its look
     /// before (the call it would give a runner): such looks, those taken
-    /// while a stop was requested, and the looks that then gave a runner
-    /// (signalled an idle one or started a spare).
-    case watcherTwice, watcherTwiceInStop, watcherActs
+    /// while a stop was requested, those where every call it saw again
+    /// stood with its word "back" or at the door (a worker coming back, not
+    /// a call in C), and the looks that then gave a runner (signalled an
+    /// idle one or started a spare).
+    case watcherTwice, watcherTwiceInStop, watcherTwiceBack, watcherActs
     /// The watcher's looks taken while a stop was requested (the flag's
     /// stop bit set when it read the calls).
     case watcherLooksInStop
@@ -632,4 +673,16 @@ func lined<T: ~Copyable>(_ v: consuming T) -> UnsafeMutablePointer<T> {
 func unlined<T: ~Copyable>(_ p: UnsafeMutablePointer<T>) {
     unsafe p.deinitialize(count: 1)
     unsafe UnsafeMutableRawPointer(p).deallocate()
+}
+
+/// Calling C, part 4a: the stopper's and the opener's side of the fast
+/// way, as set from `ForeignTestSwitches` (read under the safepoint mutex).
+@safe struct FastStopRules {
+    /// The stopper reads the workers' words before it stores the flag's
+    /// bit (the broken variant `fastStopperLoadsFirst`).
+    var stopperLoadsFirst = false
+    /// "Coming back" read as "away" by the stopper and the opener (the
+    /// broken variant `fastBackReadAsAway`).
+    var backReadAsAway = false
+    var seam = ForeignAwaySeam()
 }
