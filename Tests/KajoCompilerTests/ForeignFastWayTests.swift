@@ -437,8 +437,13 @@ extension ForeignCSuites {
         /// calls, `kt_max8` on even ones) while readers read its call with
         /// no mutex (the watcher's and primitive 179's function) and
         /// another Process asks it to terminate (`terminate` reads the same
-        /// record): every reading is of one call, whole: its function is
-        /// the one its number says.
+        /// record): every reading is of one call, whole: every reading of
+        /// one call's number names the same function. (The number counts
+        /// only the calls made the fast way: a call made the mutex way while
+        /// a young round is open, the Kajo reader's Strings open them, does
+        /// not move it, so the number's parity does not say the function;
+        /// the release build's first run read 5 "wrong" by parity, each a
+        /// flip after such a call.)
         @Test func readingsOfCallsBackToBackAreWhole() throws {
             let first = FastHold(.awayStored, waits: false)
             let seams = FastSeams([first])
@@ -467,13 +472,15 @@ extension ForeignCSuites {
             // The number of kt_hold's call: the loop's calls follow it.
             let base = vm.vm.awayWordForTest(i) >> 2
             var readings = 0, empty = 0, wrong: [String] = []
+            var named: [UInt64: String] = [:]
             let t0 = Date()
             while Date().timeIntervalSince(t0) < 2 {
                 guard let c = vm.vm.awayCallForTest(i) else { empty += 1; continue }
                 readings += 1
                 if c.number <= base { continue }
-                let want = (c.number - base) % 2 == 1 ? "kt_neg8" : "kt_max8"
-                if c.name != want && wrong.count < 5 { wrong.append("\(c.number) \(c.name)") }
+                if c.name != "kt_neg8" && c.name != "kt_max8" && wrong.count < 5 { wrong.append("\(c.number) \(c.name)") }
+                if let was = named[c.number], was != c.name, wrong.count < 5 { wrong.append("\(c.number) \(was) and \(c.name)") }
+                named[c.number] = c.name
             }
             _ = try fev(vm, "FT box at: 3 put: true. 0")
             #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.readings.end") {
@@ -482,7 +489,7 @@ extension ForeignCSuites {
             let bad = try fev(vm, "FT box at: 2")
             vm.release(p)
             vm.release(q)
-            print("foreign fast readings worker=\(i) readings=\(readings) empty=\(empty) wrong=\(wrong) kajoReadings=\(String(describing: kajoReadings)) kajoBad=\(bad)")
+            print("foreign fast readings worker=\(i) readings=\(readings) calls=\(named.count) empty=\(empty) wrong=\(wrong) kajoReadings=\(String(describing: kajoReadings)) kajoBad=\(bad)")
             #expect(readings > 100 && wrong.isEmpty && bad == "0", "\(readings) readings, wrong \(wrong), bad \(bad)")
         }
 
