@@ -73,6 +73,10 @@ let sizedTests: [String: SizedTest] = [
         claim: "a body C writes that a collection moves loses C's writes (heapPointerPassed, directForAny: the copies' need, held)",
         tier: "the plain gates only: since calling C, part 3 a young collection runs while the worker is in C, so these broken variants race by construction, and the sanitizer reported it once (check-2 of part 3's follow-up, ~/kajo-scratch/ffi/leave-vm/followup/thin/tsan-report.txt); AGENTS.md: such a variant is skipped under the sanitizer only",
         full: "the plain gates only, as in a tier"),
+    "ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop": SizedTest(
+        claim: "a look of the watcher taken in a stop counts no call twice, and its broken variant does (calling C, part 4b, step 5)",
+        tier: "the plain gates only (about 30 s a case); under the sanitizer beside twelve loops the watcher looks in a stop about once in 1000 of the host's stops, and the two cases took 218 and 211 s (~/kajo-scratch/ffi/parallel/runs/tsan/run-1.txt)",
+        full: "every gate, the sanitizer's included"),
 ]
 
 /// The ids this target's sources name through the switch, file by file.

@@ -98,7 +98,7 @@ extension ForeignCSuites {
         /// the host asks for stops of 30 ms each. Every look taken in a stop
         /// counts no call twice; the broken variant `watcherActsInStop` (the
         /// code before the part) counts them (`watcherTwiceInStop`).
-        @Test(arguments: [false, true])
+        @Test(.weeklyUnderSanitizer("ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop"), arguments: [false, true])
         func theWatcherCountsNoCallSeenTwiceInAStop(broken: Bool) throws {
             var sw = ForeignTestSwitches()
             sw.watcherActsInStop = broken
@@ -113,13 +113,20 @@ extension ForeignCSuites {
             let c0 = vm.vm.counters
             var stops = 0
             let t0 = Date()
-            // Stops until the watcher has looked in one a few times, or a bound.
+            // Stops until what the case asserts on has happened: the broken
+            // variant has counted a call twice in a stop, or the product has
+            // looked in stops four times; or a bound (a test's time is a cost
+            // in every gate: under the loaded sanitizer the watcher looks in a
+            // stop about once in 300).
             while Date().timeIntervalSince(t0) < awayBound {
                 vm.vm.inspect { _ in usleep(30_000) }
                 stops += 1
                 let c = vm.vm.counters
-                if stops >= 20 && c[.watcherLooksInStop] &- c0[.watcherLooksInStop] >= 12 { break }
+                let looks = c[.watcherLooksInStop] &- c0[.watcherLooksInStop]
+                let twice = c[.watcherTwiceInStop] &- c0[.watcherTwiceInStop]
+                if stops >= 20 && (broken ? twice >= 1 : looks >= 4) { break }
             }
+            printMargin("foreign.parallel.stops.until", .deadline, value: Date().timeIntervalSince(t0), bound: awayBound)
             let c1 = vm.vm.counters
             _ = try fev(vm, "FT box at: 1 put: true. 0")
             #expect(drive(vm, seconds: awayBound, margin: "foreign.parallel.stops.end") { procs.allSatisfy { vm.state(of: $0) == .terminated } })
