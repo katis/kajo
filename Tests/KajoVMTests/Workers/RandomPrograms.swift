@@ -1121,7 +1121,11 @@ final class HelperTally: @unchecked Sendable {
     static func key(_ k: RandomConfig) -> String {
         // Inlined sends, part 1b: the inlining suites have keys of their
         // own (they shared the hot suites' and one took the other's tally).
-        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitPart4 ? "part4" : NativeTest.jitPart3 ? "part3" : NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")"
+        // Calling C, part 4a, step 0: the suite with dependencies has a key
+        // of its own (it shared the replacing suite's `late-replacing`, and
+        // the Linux gate's dependencies suite read the replacing suite's
+        // take as 0; `TallyRuleTests.everySuiteThatCallsTheHelperHasAKeyOfItsOwn`).
+        "\(k.rawValue)-\(NativeTest.hot ? (NativeTest.jitPart4 ? "part4" : NativeTest.jitPart3 ? "part3" : NativeTest.jitSpecial ? "special" : NativeTest.jitInline ? "inline" : "hot") : NativeTest.jit ? "jit" : NativeTest.lateBinding ? "late" : "start")-\(NativeTest.replacing ? "replacing" : "")\(NativeTest.dependencies ? "-dependencies" : "")"
     }
     func add(_ k: String, _ x: NativeGoOn) {
         lock.lock()

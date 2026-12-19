@@ -19,7 +19,7 @@ let tallyRows: [(tally: String, function: String, reason: String)] = [
     ("randomNative", "runRandom", "adds; the native test takes it"),
     ("randomHelper", "runRandom", "adds under HelperTally.key"),
     ("randomHelper", "nativeRandomPrograms",
-     "takes under HelperTally.key, which names the suite (at start, bound late, replacing): the three suites that call the helper never share a key"),
+     "takes under HelperTally.key, which names the suite (at start, bound late, replacing, with dependencies, and each compile thread's): no two suites that call the helper share a key (everySuiteThatCallsTheHelperHasAKeyOfItsOwn)"),
     ("randomLate", "runRandom", "adds; the bound-late test takes it"),
     ("randomLateNative", "runRandom", "adds; the bound-late test takes it"),
     ("randomScavengesLate", "runRandom", "adds; the bound-late test takes it"),
@@ -138,6 +138,29 @@ func tallyRuleProblems(_ files: [(String, String)], rows: [(tally: String, funct
         #expect(r.problems.isEmpty, "\(r.problems)")
     }
 
+    /// Calling C, part 4a, step 0: every suite that calls the primitive
+    /// helper's random programs (`nativeRandomPrograms`) takes the helper's
+    /// tally under a key of its own (`HelperTally.key`). Decision 123: the
+    /// suite with dependencies and the replacing suite both read
+    /// `<config>-late-replacing`, and the Linux gate's dependencies suite read
+    /// a tally of 0 (the replacing suite, beside it, had taken the count).
+    @Test func everySuiteThatCallsTheHelperHasAKeyOfItsOwn() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("RandomPrograms.swift")
+        let src = try String(contentsOf: file, encoding: .utf8)
+        let calls = src.components(separatedBy: "try nativeRandomPrograms(").count - 1
+        var keys: [String: String] = [:]
+        var clashes: [String] = []
+        for s in helperSuites {
+            let k = s.flags.key(.oneWorker)
+            if let other = keys[k] { clashes.append("\(s.name) and \(other) share \(k)") }
+            keys[k] = s.name
+        }
+        print("helper-keys suites=\(helperSuites.count) calls=\(calls) distinct=\(keys.count) clashes=\(clashes)")
+        // `inlineRandom` is one call site for two suites.
+        #expect(calls + 1 == helperSuites.count, "a suite that calls the helper has no row in helperSuites")
+        #expect(clashes.isEmpty, "\(clashes)")
+    }
+
     /// The planted cases: a tally two tests take, and a stale row.
     @Test func thePlantedSharedTallyAndStaleRowAreFound() {
         let src = """
@@ -155,3 +178,46 @@ func tallyRuleProblems(_ files: [(String, String)], rows: [(tally: String, funct
         #expect(r.problems.contains { $0.contains("the row shared in gone") })
     }
 }
+
+/// The suites that call `nativeRandomPrograms`, each with the task-local
+/// flags it runs under (calling C, part 4a, step 0).
+struct HelperSuiteFlags {
+    var late = false, replacing = false, deps = false, jit = false, mode = "all"
+    var inline = false, special = false, part3 = false, part4 = false
+
+    func key(_ c: RandomConfig) -> String {
+        NativeTest.$lateBinding.withValue(late) {
+            NativeTest.$replacing.withValue(replacing) {
+                NativeTest.$dependencies.withValue(deps) {
+                    NativeTest.$jit.withValue(jit) {
+                        NativeTest.$jitMode.withValue(mode) {
+                            NativeTest.$jitInline.withValue(inline) {
+                                NativeTest.$jitSpecial.withValue(special) {
+                                    NativeTest.$jitPart3.withValue(part3) {
+                                        NativeTest.$jitPart4.withValue(part4) { HelperTally.key(c) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+let helperSuites: [(name: String, flags: HelperSuiteFlags)] = [
+    ("native", HelperSuiteFlags()),
+    ("late", HelperSuiteFlags(late: true)),
+    ("replacing", HelperSuiteFlags(late: true, replacing: true)),
+    ("dependencies", HelperSuiteFlags(late: true, replacing: true, deps: true)),
+    ("jit", HelperSuiteFlags(jit: true)),
+    ("jit-replacing", HelperSuiteFlags(replacing: true, jit: true)),
+    ("hot", HelperSuiteFlags(jit: true, mode: "hot")),
+    ("hot-replacing", HelperSuiteFlags(replacing: true, jit: true, mode: "hot")),
+    ("inline", HelperSuiteFlags(jit: true, mode: "hot", inline: true)),
+    ("inline-replacing", HelperSuiteFlags(replacing: true, jit: true, mode: "hot", inline: true)),
+    ("special", HelperSuiteFlags(jit: true, mode: "hot", inline: true, special: true)),
+    ("part3", HelperSuiteFlags(jit: true, mode: "hot", inline: true, special: true, part3: true)),
+    ("part4", HelperSuiteFlags(jit: true, mode: "hot", inline: true, special: true, part3: true, part4: true)),
+]
