@@ -1215,7 +1215,8 @@ comment; files in `~/kajo-scratch/ffi/parallel/followup/`):
   `runs/progs/killstorm-1.txt`): eight callers of `labs` (and `usleep: 0`
   every sixteenth call) on every worker; a killer terminates one caller
   every millisecond and forks its replacement; the main Process asks for a
-  full collection every 3 ms and compiles the binding again every 48th;
+  full collection every 3 ms and compiles the binding again at every
+  sixteenth;
   each caller writes only its own slots and counts its end in an `ensure:`
   block. At 1, 4 and 8 workers, both ways, interpreted and hot, verifiers
   off and all (24 launches): every ensure block ran once per caller made
