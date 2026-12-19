@@ -211,7 +211,54 @@ what is not met first; ADR 0017's "Built"; the hand-back.
 
 Built by a build agent from 2026-12-19, on fd924f7 (step 0's commit
 ccf9d81 changes tests only, so every arm below is the start's code).
-What is not met is said first in each step and gathered at the end.
+What is not met is said first, here, and again in each step.
+
+### Not met, said first
+
+- **The fast way is not the default.** R4's clause d read no on two
+  readings of the aligned A/B (one worker: `fib` 1.029 and 1.015 against
+  the control's 0.997 to 1.004; eight workers: rows to 1.111 and 1.061
+  against 0.967 to 1.030), every instruction ratio within 0.006 and
+  `interpret` identical; the placement controls say the rows follow where
+  the code lies and decide nothing, and the tier's own A/B on the final
+  commit (the mutex way the default) read outside it too (`fib` 1.007 at
+  one worker, `st-closures` 1.039 at eight). A call costs 113.3 ns the default way
+  (2.0 ns more than the start's 111.3) and 87.2 the fast way.
+- **Calls of 0 ns on eight workers at once take twice as long with no
+  mutex**: 3.42 to 3.53 s for 4 M calls the fast way and with the cheat
+  that makes no away at all, 1.61 to 1.65 s the start's way. The mutex
+  serialized a contended path that is not going away; which is not shown
+  (read, not measured: `foreignCall` takes a strong reference to the
+  shared `ForeignEntry` and copies `fs.config?.engine`, three closures, at
+  every call: reference-count read-modify-writes on objects every worker
+  shares). With a stop asked for, eight such callers made half the calls
+  in the same time and a stop took 75 to 83 µs to reach its safepoint
+  against 46 to 54.
+- A stop's time to safepoint with a call held is 0.1 to 0.2 µs longer: the
+  stopper reads every worker's word at each evaluation.
+- The round test asserts "never by neither" (the object is whole after the
+  call) and not "never by both at once"; a double scan leaves nothing a
+  test can see. "A worker that comes back while a proxy scans its stack
+  waits at the door" is held only as the opener's seam before its read: the
+  scan runs under the mutex the door takes, which is argued, not held at
+  the scan itself.
+- The readings test compares the readings of one call with each other;
+  calls are many and readings of the same call few (395 244 readings of
+  393 328 calls in one run), so it can see a torn reading only where two
+  readings of one call fall on both sides of it. The held test is what
+  shows the broken variant.
+- The relaxed-order broken variants (the worker's word, the bit, the
+  count, the record) are the model's only: a store buffer cannot be held
+  by a test or a schedule of one thread at a time.
+- `fastNoLoadAfterAway` is not found under seeds (0 of 2000): in the
+  scenario the call's return wakes the stopper, so the stop is late, never
+  wrong.
+- The model's stopper evaluates its condition at every step, so a lost
+  wake-up of the safepoint condition is not in it; the code's argument is
+  the slow way's broadcast after the worker's load saw the bit.
+- `publishLineBeforeUnit`'s gate seeds moved from 4 to 6 to 14 to 16: the
+  stopper's new seq_cst operations are points of the seeded build.
+- No device row, no app row (no app calls C yet).
 
 ### Step 0: the helper's tally
 
@@ -528,3 +575,107 @@ serialized it. The fast way without the run slots' count reads 3.08 to
 shown; the shared counters and reference counts of the shared entry and its
 type arrays are the candidates. No scheduling counter moved (no
 preemption, no spare, `overCapLeaves` 0; `run1/par8-counters.txt`).
+
+### The checks by hand
+
+On the final code commit a4aae04 (the commits after it change tests and docs
+only: 0116f59 the readings test, c7f44fc a variant's gate seeds; files in
+`~/kajo-scratch/ffi/price/gates/`, `byhand.log` with the time of each):
+
+- The disassembly diff against fd924f7 (`disasm/final/list.txt`, 08:54):
+  454 functions compared, 418 the same, 36 differ, 62 unpaired (the new
+  functions). `interpret` is the same. Those that differ: `stopWorld` and
+  its 29 specializations (the bit seq_cst, the workers' words read, the
+  epoch stored before the bit is cleared, the verifier's mask), `awayBegin`,
+  `awayEnd` and `awayCallsNow` (the fast way), `AwayRules.init` and its two
+  enum tag functions (four more fields). The first diff (`disasm/run1`, on
+  e326ede) had `parkLocked`, `noteStopWork` and `verifyBarrierWordLocked`
+  differing by the offsets of the fields after `awayNoScan`; the stop rules
+  moved to the end of `SafepointState` (c923e8a) and they are the same.
+- `just model-check` (08:58): rc 0, 124 tests.
+- `just seeded`: rc 1 at 09:01 and 09:56, `publishLineBeforeUnit` found on
+  none of its gate seeds 4 to 6; every variant searched again over 200
+  seeds (`step5/search-all-200.txt`): its first failing seed is 14 (5 hits),
+  every other found variant's first seed inside its gate seeds; the gate
+  seeds moved (c7f44fc) and `just seeded` read rc 0 in 220 s
+  (`seeded-3.txt`, on c7f44fc).
+- Part 3's and the follow-up's suites both ways on the final code
+  (09:05 and 09:08; `suites-fast.txt` with `KAJO_AWAY_MUTEX=0`,
+  `suites-default.txt` the mutex way): rc 0 each, 5 and 63 tests.
+- The new suite under ThreadSanitizer beside twelve loops, five runs
+  (`runs/tsan-final/summary.txt`, 09:40 to 09:52): rc 0 each in 108.7 to
+  109.7 s, no report, twelve loops of twelve alive; the largest margin
+  0.0028 of its bound. The first five runs (e326ede, `runs/tsan/`): rc 0
+  each, no report. The first attempt (`runs/tsan-first-stopped/`) was
+  stopped in its first run: the round test's `openerAway` case waited for
+  an opener that never came (an evaluation's compile opened a round while
+  the worker was held, and that round waited for the worker); fixed in
+  e326ede.
+- In a release build (`release-new-2.txt`, on c7f44fc): rc 0. The first
+  release run (`release-new.txt`) failed the readings test on a parity
+  that a call made the mutex way breaks (0116f59).
+- The Linux pieces `build kernel-test vm-tests vm-tests-load` (09:09 to
+  09:40, `linux.txt`): rc 0; 285 of 285 kernel tests, 785 VM tests in each
+  VM piece, twelve loops of twelve alive, `kajovm_warnings=39` (39 in part
+  3's follow-up too, all in `Headless.swift`).
+- `just ios-check` (07:26, on e326ede's code): rc 0, 0 warnings. `just
+  apps` and `just new-check` (07:27 to 07:43): rc 0, `macos` and `ios` 0
+  warnings, `ffi=0 KajoForeign=0` in every product.
+- The kernel's 285 tests at `--verify-level all`, interpreted, under `--jit
+  all` and under `--foreign check`, each the mutex way and the fast way
+  (`ktest-m*.txt`): 285 passed in each of the six, `foreignFindings=0`.
+- The main session's programs (`runs/verify/`; `verify/run.sh` writes its
+  images and build logs to `verify/out/` with no tag, so those are this
+  part's builds now; the files there before are kept in
+  `runs/verify-out-before/`): `delay sleepers pipe holds-a0 term` at one
+  worker the fast way (`TAG=-price`): the Delay of 30 ms took 40 and 33 ms;
+  sleepers' `sparesExhausted` 4 and 4; pipe 3000 of 3000 rounds right in 86
+  and 82 ms; holds-a0 ends; term answers false after 2044 and 2067 ms
+  naming `usleep`, ensure ran, ended at 5.9 s. At four workers with every
+  verifier (`TAG=-price-w4`): churn 150 rounds, wrong 0 (14 706 and 12 627
+  calls, 1873 and 1916 door waits, 752 stops); holds-acdb as part 3 read
+  it; delay 33 and 40 ms; pipe 20 and 19 ms. idle and onecall at two
+  workers: no watcher wake-up, no look.
+- The agent's own program (`runs/mix/`): three Processes making 200 000
+  calls of `labs` each, two Processes over two pipes (500 rounds), twenty
+  Delays of 5 ms, young and full collections, a Process in `usleep`
+  terminated, and a save, at 1, 4 and 8 workers, interpreted and hot, every
+  verifier, both ways (`runs.txt`): every sum right, 500 of 500 pipe rounds,
+  no Delay late past 50 ms (the latest 31 and 32 ms at one worker), the
+  terminate answered with its ensure run, the save made; the saved image
+  resumed both ways and ended right.
+
+### The tier
+
+`just check fd924f7` on c7f44fc, detached
+(`~/kajo-scratch/ffi/price/check/gates.log`): `check-tier done core
+failed=0 14371s`; every gate rc 0 with no leftover. Against part 3's last
+tier (`~/kajo-scratch/ffi/leave-vm/check-5/gates.log`, 14 070 s):
+
+| gate | this part | part 3 |
+|---|---|---|
+| `swift-test-load` | 904 s | 884 s |
+| `tsan-load` | 6184 s | 6111 s |
+| `test-release` | 358 s | 250 s |
+| `seeded` | 56 s | 104 s |
+| `linux` | 1925 s | 1882 s |
+| `ab` | 358 s | 357 s |
+| `matrix-mac` | 871 s | 855 s |
+| `matrix-iphone` | 944 s | 931 s |
+
+`test-release`'s tests took 95.2 and 106.0 s against 91.8 and 97.5; the
+rest is its build. Test counts: the VM shard 767 in 44 suites (766), the
+random shard 17, the resume shard 2, the compiler shard 328 in 71 suites
+(320 in 70: the new suite's 8), the tools phase 43, the Linux gate's VM
+pieces 785 (784); no sanitizer report; no THIN or PAST row in the margins
+table. The four fuzzers built with libFuzzer and ran 2 067 642, 3 041 541,
+732 311 and 1 687 154 inputs. The matrices: no fallback and no unjustified
+one on the Mac or the iPhone; the ring rows under `young=stw` missed 5 to
+10 frames of 1200 on the Mac and 4 to 6 on the iPhone, the hog rows miss
+theirs by design.
+
+The tier's A/B (the third reading, with the mutex way the default; the loop
+landed at 32 mod 64 this time): one worker 0.999 to 1.007 (`fib` 1.007,
+`alloc` 1.005), eight workers 0.937 to 1.039 (`st-closures` 1.039),
+instructions 0.997 to 1.001; again outside the control at both counts.
+
