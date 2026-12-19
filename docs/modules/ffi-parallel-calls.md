@@ -1148,3 +1148,77 @@ in part 2.
 
 **The verdict: yes, by a to f; g is the tier.** The lock-free way stays,
 as the default.
+
+### The disassembly
+
+`~/kajo-scratch/native-tier-core/part3/scripts/disasm-diff.sh`, the start
+(d3144c5) against the head (60bf5a5), `disasm/restore/list.txt`: 454
+functions compared, 415 the same, 39 differ, 62 unpaired. `interpret` is
+the same. Those that differ: `stopWorld` and its 29 specializations,
+`awayBegin`, `awayEnd`, `awayCallsNow`, `AwayRules.init` and its two enum
+tag functions (the lock-free way, as part 4b's removal listed them the other
+way round), and `pollSlow`, `backgroundLoop` and `runMainTurn` (step 4's
+`runnersAway`: the budget check's `overCap` and a dequeue's slot read the
+runners' words beside the count). The 62 unpaired are the lock-free way's
+functions and accessors, which the start lacks. No new field in `VMConfig`
+or `VMState`; the safepoint state's `fastRules` and the worker's
+`away`, `callEntry`, `callRecord` and `stopEpoch` are f0433ca's, last in
+their structs as they were there.
+
+### The checks by hand
+
+On the final code (60bf5a5, its `Sources` the same as 62c5342's but one
+comment; files in `~/kajo-scratch/ffi/parallel/followup/`):
+
+- Both ways, `ForeignCSuites` and the table tests (`part0/suites-M0-2.txt`,
+  `suites-M1-2.txt`, 23:36 to 23:45): 67 tests in 15 suites, rc 0 each.
+- `just seeded` (`gates/seeded-1.txt`, 00:38): rc 0, 17 tests in 5 suites,
+  the default `kajo` names none of the scheduler. The search over 200 seeds
+  is part 0's.
+- `just model-check` (`gates/model-check.txt`, 00:37): rc 0, 130 tests.
+- `just arc-check` (`part0/arc-check-2.txt`, 23:57): rc 0, 162 of 162
+  names found, check 6 the start's numbers.
+- `just ios-check`, `just apps`, `just new-check` (`gates/xcode-checks.log`,
+  Xcode 27.3 27C47, 00:44 to 00:54): rc 0 each, 0 warnings and 0 errors on
+  both platforms, `ffi=0 KajoForeign=0` in every app.
+- The kernel's 285 tests at `--verify-level all` (`gates/ktest-*-M0.txt`
+  and `-M1.txt`, 00:40 to 00:44): interpreted, under `--jit all` and under
+  `--foreign check`, each the lock-free way and the mutex way: 285 passed
+  in all six, `verifies=2162`, `foreignFindings=0`. (`--foreign check`
+  with no engine named fell back to the interpreter: the release `kajo` of
+  the scratch directory finds no lowering beside it.)
+- The Linux pieces `build kernel-test vm-tests vm-tests-load`
+  (`gates/linux.txt`, 00:56 to 01:27): rc 0; 285 of 285 kernel tests at
+  `verify=all`, 785 VM tests in each VM piece, 0 sanitizer reports, twelve
+  loops of twelve alive in the loaded piece, `kajovm_warnings=39`.
+- The restored and new suites (`ForeignFastWayTests`,
+  `ForeignParallelTests`, `SwitchTableTests`, `CoreWordRuleTests`,
+  `SeededRuleTests`) under ThreadSanitizer beside twelve loops, five times
+  (`runs/tsan/summary.txt`, 01:29 to 01:47): rc 0 in 197 to 198 s each, 0
+  reports, twelve loops of twelve alive; the largest margin 0.003 of its
+  bound. The stop test runs under the sanitizer in the weekly run only
+  (part 4b's row of `sizedTests`); its broken cases ran in the plain runs.
+- The same suites in a release build (`gates/new-suites-release.txt`): rc
+  0, the stop test included (72 s).
+- The main session's programs, both ways, interpreted and hot
+  (`runs/progs/progs-1.txt`; its `run.sh` copied as `patches/run.sh`,
+  writing into this directory): the Delay of 30 ms took 32 to 38 ms with
+  every worker asleep in C; sleepers as part 3 read them; pipe 3000 of
+  3000 at 1 and 8 workers; holds-a0 ends; holds-acdb's `become:` of a held
+  buffer refused; term answers false after 2.05 to 2.07 s naming `usleep`;
+  churn at four workers with every verifier wrong 0; zero8 and rebind8 with
+  every verifier wrong 0 (53.6 million calls the lock-free way in zero8,
+  interpreted); par8 at 1, 2, 4 and 8 workers wrong 0; idle and one long
+  call 0 watcher wakes and 0 looks. Every verifier failure count 0 (94
+  lines).
+- The agent's own program, written for this follow-up (`progs/killstorm`,
+  `runs/progs/killstorm-1.txt`): eight callers of `labs` (and `usleep: 0`
+  every sixteenth call) on every worker; a killer terminates one caller
+  every millisecond and forks its replacement; the main Process asks for a
+  full collection every 3 ms and compiles the binding again every 48th;
+  each caller writes only its own slots and counts its end in an `ensure:`
+  block. At 1, 4 and 8 workers, both ways, interpreted and hot, verifiers
+  off and all (24 launches): every ensure block ran once per caller made
+  (26 to 637 callers a launch), wrong 0, no verifier failure. It showed no
+  fault; its terminates never met a caller in C (`usleep: 0` is short), so
+  it does not reach a termination of a Process in C.
