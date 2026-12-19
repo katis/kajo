@@ -63,7 +63,7 @@ func makeReadyLocked(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop, fromBlocked:
     // then loads `readyAny`; this stores `readyAny` and then loads `away`.
     if let r = unsafe w.pointee.runs {
         unsafe r.pointee.readyAny.store(1, ordering: .sequentiallyConsistent)
-        if unsafe runnersAway(vm, r, seqCst: true) > 0 && vm.pointee.sched.pointee.idleWorkers == 0 {
+        if unsafe r.pointee.away.load(ordering: .sequentiallyConsistent) > 0 && vm.pointee.sched.pointee.idleWorkers == 0 {
             unsafe wakeWatcherLocked(vm, r)
         }
     }

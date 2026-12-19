@@ -69,14 +69,6 @@ enum SeededVariant: String, CaseIterable, Sendable {
     // worker 1's stack holds (`awayNotScanned`: the answer and the heap
     // verifier are the check).
     case awayNoDoor, awayNotScanned
-    // Calling C, part 4a (docs/modules/ffi-call-price.md): the fast way's
-    // store-then-load pairs in `awayNoDoor`'s scenario (forty calls on
-    // worker 1, three host stops), each broken: no load after "back", the
-    // stopper's read before its store, "back" read as away (the stop
-    // verifier's "came back from C while the stop's work ran" or the
-    // answer is the check), and no load after "away" (a stopper that read
-    // the worker inside is woken by nobody: the run's end is the check).
-    case fastNoLoadAfterBack, fastStopperLoadsFirst, fastBackReadAsAway, fastNoLoadAfterAway
 
     /// The run's options: the default, or the VM words' points off for a
     /// search that asks whether they were needed (KAJO_SEEDED_WORD_POINTS=off).
@@ -505,17 +497,9 @@ enum SeededVariant: String, CaseIterable, Sendable {
             r.numbers["failed"] = f > 0 ? 1 : 0
             r.numbers["deferred"] = rt.counter(.nativeRebindDeferred)
             seededStop(rt, verifyHeap: f == 0, &r)
-        case .awayNoDoor, .awayNotScanned, .fastNoLoadAfterBack, .fastStopperLoadsFirst, .fastBackReadAsAway, .fastNoLoadAfterAway:
+        case .awayNoDoor, .awayNotScanned:
             var sw = ForeignTestSwitches()
-            sw.awayMutexWay = false
-            switch self {
-            case .awayNoDoor: sw.awayNoDoor = broken
-            case .awayNotScanned: sw.awayNotScanned = broken
-            case .fastNoLoadAfterBack: sw.fastNoLoadAfterBack = broken
-            case .fastStopperLoadsFirst: sw.fastStopperLoadsFirst = broken
-            case .fastBackReadAsAway: sw.fastBackReadAsAway = broken
-            default: sw.fastNoLoadAfterAway = broken
-            }
+            if self == .awayNoDoor { sw.awayNoDoor = broken } else { sw.awayNotScanned = broken }
             let rt = try Runtime(awayScenarioSource + awayHoldSource, background: 2, heapBlocks: 256,
                                  configure: { c in
                 c.foreign = ForeignConfig(engine: randomForeignEngine, libraries: ["rp": randomForeignLibrary],
@@ -526,14 +510,14 @@ enum SeededVariant: String, CaseIterable, Sendable {
             let refused = rt.vm.resolveForeignForTest(className: "RPC", selectors: ["rpNow:", "rpSleep:"], library: "rp",
                                                       addressClass: "RPAddr")
             if !refused.isEmpty { r.failures.append("resolve: \(refused)") }
-            let p = rt.spawn(self == .awayNotScanned ? "cHold:" : "cLoop:", [int(40)])
+            let p = rt.spawn(self == .awayNoDoor ? "cLoop:" : "cHold:", [int(40)])
             let c = self == .awayNotScanned ? rt.spawn("churn:", [int(4000)]) : .none
-            if self != .awayNotScanned {
+            if self == .awayNoDoor {
                 let host = toySpawn { for _ in 0..<3 { rt.vm.withWorldStopped {} } }
                 host.join()
             }
             if !seededWait({ rt.vm.liveProcessCount == 0 }) { r.failures.append("Processes still live") }
-            let want = self != .awayNotScanned ? Int64(240) : 240 + 42
+            let want = self == .awayNoDoor ? Int64(240) : 240 + 42
             let v = rt.vm.result(of: p)
             let wrong = !v.isSmallInteger || v.smallIntegerValue != want
             let fails = rt.vm.counters.stopVerifierFailures + rt.image.om.counters.verifierFailures
@@ -672,11 +656,7 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // new variants' hits of 200: nativeReuseWithoutCodeEpoch 80,
     // nativeReuseOnStopEpoch 22, nativeDeathKeepsLine 200,
     // nativeDeathBeforeBound 108, each first at seed 1.
-    // Calling C, part 4a: the stopper's seq_cst bit and its reads of the
-    // workers' words are points now; publishLineBeforeUnit moved from 4 to
-    // 14 (5 hits of 200; ffi/price/step5/search-all-200.txt, where every
-    // other row's first seed is still inside its gate seeds).
-    .publishLineBeforeUnit: [14, 15, 16],
+    .publishLineBeforeUnit: [4, 5, 6],
     .nativeReuseWithoutCodeEpoch: [1, 2, 3], .nativeReuseOnStopEpoch: [1, 2, 3],
     .nativeDeathKeepsLine: [1, 2, 3], .nativeDeathBeforeBound: [1, 2, 3],
     // Part 3's follow-up: nativeReuseOneReading is not found in 1...200
@@ -717,16 +697,6 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // lies in the away worker's own nursery, which only its owner collects
     // here; ForeignAwayHoldTests forces a collection of it by hand.
     .awayNoDoor: [4, 5, 6],
-    // Calling C, part 4a (docs/modules/ffi-call-price.md), hits of 2000
-    // (ffi/price/step5/search-*.txt): fastNoLoadAfterBack 667, first at seed
-    // 3; fastStopperLoadsFirst 168, first at 15; fastBackReadAsAway 80,
-    // first at 9; awayNoDoor 760 with the fast way, first at 4.
-    // fastNoLoadAfterAway is not found in 1...2000 and has no row: its fault
-    // is a stopper asleep that nobody wakes, and in this scenario the call
-    // returns and its door wakes the stopper, so the stop is late, never
-    // wrong; ForeignFastWayTests.aCallThatGoesAwayUnderAStopperWakesIt holds
-    // the worker before its store and shows the stop waiting for the call.
-    .fastNoLoadAfterBack: [3, 4, 5], .fastStopperLoadsFirst: [15, 16, 17], .fastBackReadAsAway: [9, 10, 11],
 ]
 
 @Suite struct SeededVariantTests {

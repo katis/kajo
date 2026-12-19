@@ -71,13 +71,6 @@ struct AwayRules {
     /// The epoch word kept while away (as a blocking region keeps it): a
     /// young collection's eden waits for the call (the start's rule).
     var keepsEpoch = false
-    /// Calling C, part 4a: every call the mutex way (part 3's code whole);
-    /// `counted` and `keepsEpoch` imply it.
-    var mutexWay = false
-    /// The fast way's worker-side broken variants.
-    var noLoadAfterAway = false
-    var noLoadAfterBack = false
-    var seam = ForeignAwaySeam()
 }
 
 /// A C call goes away (docs/modules/ffi-leave-vm.md, part 3): `w`'s
@@ -88,87 +81,7 @@ struct AwayRules {
 /// save waits for it), its epoch word quiescent, its call named for the
 /// watcher, `terminate` and the close; a stopper waiting for it is woken.
 /// From here until `awayEnd` its thread touches nothing of the VM.
-///
-/// Calling C, part 4a (docs/modules/ffi-call-price.md, docs/models/
-/// young-collection.md "the fast way"): while the flag word is 0 (no stop
-/// requested, no round open) the call goes the fast way, with no mutex: its
-/// epoch word quiescent (release), its record written (release), its word
-/// `away` (seq_cst), then the flag loaded (seq_cst). Every stopper and
-/// round opener stores the flag (seq_cst) before it reads the word
-/// (seq_cst), so of the two at least one sees the other: a stopper that
-/// read "inside" is seen by this load, and this worker then takes the
-/// mutex, services the rounds it owes and wakes the stopper
-/// (`awayAfterFlag`). Not counted in `active`: the stopper subtracts the
-/// workers it reads away. Otherwise the mutex way (`awayBeginLocked`, part
-/// 3's code), and its word stays "inside". Inlined into the call; its slow
-/// parts are one out-of-line call each.
-@inline(__always)
 func awayBegin(_ vm: VMPointer, _ w: WorkerPointer, _ entry: UnsafeMutableRawPointer?, _ rules: AwayRules) {
-    if unsafe rules.mutexWay || vm.pointee.flag.pointee.load(ordering: .relaxed) != 0 {
-        unsafe awayBeginLocked(vm, w, entry, rules)
-        return
-    }
-    let i = unsafe w.pointee.index
-    let line = unsafe vm.shared(i)
-    // No body pointer from here on.
-    unsafe epochQuiesce(vm, w)
-    let call = unsafe line.pointee.away.load(ordering: .relaxed) &>> 2 &+ 1
-    // The record before the word (release each: a reader that reads a new
-    // field after its first look at the old word reads the word changed).
-    // No clock is read: nothing in the tree reads a call's "since" (part 3
-    // wrote it; the mutex way still does), and the read was a call.
-    unsafe line.pointee.callEntry.store(UInt(bitPattern: entry), ordering: .releasing)
-    unsafe line.pointee.callRecord.store(w.pointee.record, ordering: .releasing)
-    unsafe rules.seam.at(.recordWritten, w.pointee.index)
-    // The pair: the word (seq_cst), then the flag (seq_cst).
-    unsafe line.pointee.away.store(call &<< 2 | AwayWord.away, ordering: .sequentiallyConsistent)
-    unsafe rules.seam.at(.awayStored, w.pointee.index)
-    if unsafe !rules.noLoadAfterAway && vm.pointee.flag.pointee.load(ordering: .sequentiallyConsistent) != 0 {
-        unsafe awayAfterFlag(vm, w)
-    }
-    unsafe awayRunner(vm, w, rules)
-}
-
-/// The fast way's store of "away" met a stop requested or a round open:
-/// the rounds the worker owes are done by itself with its stack scanned (a
-/// round opened after its word was read away was acknowledged by proxy and
-/// is not owed), and a stopper waiting on the condition is woken to count
-/// it away. Its word stays "away".
-@inline(never)
-func awayAfterFlag(_ vm: VMPointer, _ w: WorkerPointer) {
-    let sp = unsafe vm.pointee.safepoint
-    unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
-    unsafe youngAwayLocked(vm, w)
-    if unsafe sp.pointee.requested || sp.pointee.stwWanted > 0 { unsafe vm.pointee.safepointCond.broadcast() }
-    unsafe vm.pointee.safepointLock.unlock()
-    unsafe vm.count(.foreignAwaySlow)
-}
-
-/// Part 4 of part 3: a runner away gives its slot's running place back,
-/// and wakes the watcher when work waits beside the call (the follow-up's
-/// F2: seq_cst on both sides). Calling C, part 4b (docs/models/run-slots.md):
-/// on the fast way the store of the pair is the worker's word, stored
-/// "away" seq_cst before this (`awayBegin`); the run slots' count is the
-/// mutex way's only, and its readers read the words too (`runnersAway`).
-/// Its broken variant `awayCountOnly`: the readers read the count alone,
-/// part 4a's readers beside this runner.
-@inline(__always)
-func awayRunner(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) {
-    guard let r = unsafe w.pointee.runs, unsafe isRunner(vm, w) else { return }
-    let noRecheck = unsafe r.pointee.noRecheck
-    let work = unsafe r.pointee.readyAny.load(ordering: .sequentiallyConsistent) != 0
-        || (!noRecheck && r.pointee.signalsWatched && vm.pointee.externalHead.pointee.load(ordering: .sequentiallyConsistent) != 0)
-    if work, unsafe !r.pointee.watcherAwake.load(ordering: .sequentiallyConsistent) {
-        unsafe schedLock(vm)
-        if noRecheck { unsafe wakeWatcherLocked(vm, r) } else { unsafe wakeWatcherIfWantedLocked(vm) }
-        unsafe schedUnlock(vm)
-    }
-}
-
-/// Part 3's way out, under the safepoint mutex (the mutex way: a stop or a
-/// round asked for, or the test switch `awayMutexWay`).
-@inline(never)
-func awayBeginLocked(_ vm: VMPointer, _ w: WorkerPointer, _ entry: UnsafeMutableRawPointer?, _ rules: AwayRules) {
     let sp = unsafe vm.pointee.safepoint
     let i = unsafe w.pointee.index
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
@@ -212,77 +125,8 @@ func awayBeginLocked(_ vm: VMPointer, _ w: WorkerPointer, _ entry: UnsafeMutable
 /// epoch word as `enterVM` stores it (0, E, E) and the lookup caches and
 /// the go-on token as a park leaves them (`noteEpoch`). Nothing of the
 /// heap is read before it. Answers the nanoseconds it waited at the door.
-///
-/// Calling C, part 4a: a call that went the fast way comes back the fast
-/// way while the flag is 0: its word `back` (seq_cst), the flag (seq_cst);
-/// 0: the stop epoch as the last release left it, 0, E, E, the caches, its
-/// word `inside` (release). A stopper that read "back" waits for it to be
-/// inside and park, or to stand at the door. The flag not 0: the door under
-/// the mutex (`awayDoor`), where it is "away" again while a stop is
-/// requested.
-@inline(__always) @discardableResult
+@discardableResult
 func awayEnd(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) -> UInt64 {
-    let i = unsafe w.pointee.index
-    let line = unsafe vm.shared(i)
-    let v = unsafe line.pointee.away.load(ordering: .relaxed)
-    if AwayWord.state(v) == AwayWord.inside { return unsafe awayEndLocked(vm, w, rules) }
-    let call = v &>> 2
-    unsafe line.pointee.away.store(call &<< 2 | AwayWord.back, ordering: .sequentiallyConsistent)
-    unsafe rules.seam.at(.backStored, w.pointee.index)
-    var waited: UInt64 = 0
-    let epoch: UInt64
-    let fast = unsafe rules.noLoadAfterBack || vm.pointee.flag.pointee.load(ordering: .sequentiallyConsistent) == 0
-    if fast {
-        // After the seq_cst load: a stop that ran while the call was out
-        // stored its epoch here before it cleared the bit (release).
-        epoch = unsafe line.pointee.stopEpoch.load(ordering: .relaxed)
-        unsafe rules.seam.at(.fastDoor, w.pointee.index)
-    } else {
-        (epoch, waited) = unsafe awayDoor(vm, w, call, rules)
-    }
-    if rules.noZero {
-        unsafe epochWake(vm, w, zero: false)
-    } else {
-        unsafe epochEnter(vm, w)
-    }
-    if !rules.noFlush { unsafe noteEpoch(w, epoch) }
-    if fast { unsafe line.pointee.away.store(call &<< 2 | AwayWord.inside, ordering: .releasing) }
-    if unsafe line.pointee.attention.load(ordering: .relaxed) != 0 { unsafe w.pointee.interp.countdown = 1 }
-    if waited > 0 {
-        unsafe vm.count(.foreignDoorWaits)
-        unsafe vm.count(.foreignDoorWaitNs, waited)
-    }
-    return waited
-}
-
-/// The fast way's door, under the safepoint mutex: while a stop is
-/// requested the worker is "away" again (a stopper that read "back" waits
-/// for it; the broadcast wakes it to count this one) and waits; then
-/// "inside". Answers the stop epoch and the nanoseconds it waited.
-@inline(never)
-func awayDoor(_ vm: VMPointer, _ w: WorkerPointer, _ call: UInt64, _ rules: AwayRules) -> (UInt64, UInt64) {
-    let sp = unsafe vm.pointee.safepoint
-    let line = unsafe vm.shared(w.pointee.index)
-    unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
-    var waited: UInt64 = 0
-    if unsafe sp.pointee.requested && !rules.noDoor {
-        let t0 = nanoseconds()
-        unsafe line.pointee.away.store(call &<< 2 | AwayWord.away, ordering: .sequentiallyConsistent)
-        unsafe vm.pointee.safepointCond.broadcast()
-        while unsafe sp.pointee.requested { unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock) }
-        waited = nanoseconds() &- t0
-    }
-    unsafe line.pointee.away.store(call &<< 2 | AwayWord.inside, ordering: .sequentiallyConsistent)
-    let epoch = unsafe sp.pointee.epoch
-    unsafe vm.pointee.safepointLock.unlock()
-    unsafe vm.count(.foreignDoorSlow)
-    return (epoch, waited)
-}
-
-/// Part 3's door, under the safepoint mutex (a call that went the mutex
-/// way).
-@inline(never)
-func awayEndLocked(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) -> UInt64 {
     let sp = unsafe vm.pointee.safepoint
     let i = unsafe w.pointee.index
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
@@ -323,46 +167,14 @@ func awayEndLocked(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) -> U
 
 /// Calling C, part 3: the calls in C now, by worker (safepoint mutex):
 /// worker, the call's number, since when, the record and the entry.
-///
-/// Calling C, part 4a: and the calls made the fast way, read with no mutex
-/// from each worker's word and record: the word (seq_cst), the record
-/// (relaxed), an acquire fence, the word again; the reading is taken when
-/// both looks name the same call and it is not back inside (four tries,
-/// then the worker is passed over: it is making calls back to back, and
-/// the next reading finds one). A call's number there is
-/// `AwayWord.identity`.
 func awayCallsNow(_ vm: VMPointer) -> [(worker: Int, call: AwayCall)] {
     var out: [(Int, AwayCall)] = []
     unsafe vm.pointee.safepointLock.lock()
     for i in unsafe 0..<vm.pointee.workerCount where unsafe vm.pointee.safepoint.pointee.away[i] {
         unsafe out.append((i, vm.pointee.safepoint.pointee.awayCalls[i]))
     }
-    let seam = unsafe vm.pointee.safepoint.pointee.fastRules.seam
     unsafe vm.pointee.safepointLock.unlock()
-    let secondLook = unsafe !(vm.pointee.config.foreign?.switches.recordNoSecondLook ?? false)
-    for i in unsafe 0..<vm.pointee.workerCount {
-        if let c = unsafe awayCallFast(vm, i, seam: seam, secondLook: secondLook) { out.append((i, c)) }
-    }
     return out
-}
-
-/// One worker's fast call, read with no mutex (`awayCallsNow`).
-func awayCallFast(_ vm: VMPointer, _ i: Int, seam: ForeignAwaySeam, secondLook: Bool) -> AwayCall? {
-    let line = unsafe vm.shared(i)
-    for _ in 0..<4 {
-        let w1 = unsafe line.pointee.away.load(ordering: .sequentiallyConsistent)
-        if AwayWord.state(w1) == AwayWord.inside { return nil }
-        seam.at(.readerFirstLook, i)
-        let entry = unsafe line.pointee.callEntry.load(ordering: .relaxed)
-        let record = unsafe line.pointee.callRecord.load(ordering: .relaxed)
-        let call = unsafe AwayCall(entry: UnsafeMutableRawPointer(bitPattern: entry), seq: AwayWord.identity(w1, worker: i),
-                                   sinceTicks: 0, record: record)
-        if !secondLook { return call }
-        atomicMemoryFence(ordering: .acquiring)
-        let w2 = unsafe line.pointee.away.load(ordering: .relaxed)
-        if w2 &>> 2 == w1 &>> 2 && AwayWord.state(w2) != AwayWord.inside { return call }
-    }
-    return nil
 }
 
 /// At a poll that found the flag set. The registers are saved.
@@ -438,43 +250,6 @@ private func noteEpoch(_ w: WorkerPointer, _ epoch: UInt64) {
     }
 }
 
-/// Calling C, part 4a: the workers a stopper read away the fast way: how
-/// many, which (a bit each) and the sum of their calls' numbers (a worker
-/// that came back and went away again during the stop changes it).
-struct AwayFast {
-    var count = 0
-    var mask: UInt64 = 0
-    var calls: UInt64 = 0
-}
-
-/// Mutex held, after the bit's store: each worker's word (seq_cst).
-func awayFastLocked(_ vm: VMPointer, backIsAway: Bool) -> AwayFast {
-    var a = AwayFast()
-    for k in unsafe 0..<vm.pointee.workerCount {
-        let v = unsafe vm.shared(k).pointee.away.load(ordering: .sequentiallyConsistent)
-        let s = AwayWord.state(v)
-        if s == AwayWord.away || (backIsAway && s == AwayWord.back) {
-            a.count &+= 1
-            if k < 64 { a.mask |= 1 &<< UInt64(k) }
-            a.calls &+= v &>> 2
-        }
-    }
-    return a
-}
-
-/// The stop verifier: a worker the stop counted away is still in C (away
-/// or back, the same call) at its release.
-func awayFastCameBack(_ vm: VMPointer, _ a: AwayFast) -> Bool {
-    guard a.mask != 0 else { return false }
-    var calls: UInt64 = 0
-    for k in unsafe 0..<min(vm.pointee.workerCount, 64) where a.mask & (1 &<< UInt64(k)) != 0 {
-        let v = unsafe vm.shared(k).pointee.away.load(ordering: .sequentiallyConsistent)
-        if AwayWord.state(v) == AwayWord.inside { return true }
-        calls &+= v &>> 2
-    }
-    return calls != a.calls
-}
-
 /// What a stop's work gets: the roots, gathered on demand.
 @safe struct StopContext {
     let vm: UnsafeMutablePointer<VMState>
@@ -534,28 +309,12 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     unsafe sp.pointee.lastParkerVia = .poll
     unsafe sp.pointee.parkedFromWaits = 0
     unsafe sp.pointee.mainOpenedWhileWanted = false
-    // Calling C, part 4a: the bit (seq_cst), then the workers' words
-    // (seq_cst): a worker that goes away the fast way after this reading
-    // sees the bit and wakes this stopper (`awayAfterFlag`). The broken
-    // variant `fastStopperLoadsFirst` reads the words first.
-    let rules = unsafe sp.pointee.fastRules
-    var first = unsafe rules.stopperLoadsFirst ? awayFastLocked(vm, backIsAway: rules.backReadAsAway) : nil
-    if first != nil { unsafe rules.seam.at(.stopperBetween, w.pointee.index) }
-    unsafe vm.pointee.flag.pointee.bitwiseOr(1, ordering: .sequentiallyConsistent)
-    if first == nil { unsafe rules.seam.at(.stopperBetween, w.pointee.index) }
+    unsafe vm.pointee.flag.pointee.bitwiseOr(1, ordering: .relaxed)
     // Module 7: participants blocked in a wait inside the VM (`waitServicing`:
     // an opener waiting for `stwWanted`, a collector, an eden wait) must wake
     // to park, or the stop waits for them forever.
     unsafe vm.pointee.safepointCond.broadcast()
-    // Calling C, part 4a: a worker away the fast way is counted in `active`
-    // and not parked: the workers read away are not waited for; one read
-    // "back" is (it parks at its next poll, or stands at the door away).
-    var awayFast = AwayFast()
-    while true {
-        awayFast = unsafe first ?? awayFastLocked(vm, backIsAway: rules.backReadAsAway)
-        first = nil
-        if unsafe sp.pointee.parked + 1 + awayFast.count >= sp.pointee.active { break }
-        unsafe rules.seam.at(.stopperWaits, w.pointee.index)
+    while unsafe sp.pointee.parked + 1 < sp.pointee.active {
         unsafe vm.pointee.safepointCond.wait(vm.pointee.safepointLock)
     }
     let t1 = nanoseconds()
@@ -590,7 +349,7 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     if unsafe vm.pointee.config.verifyStops && sp.pointee.wakeups != wakeups {
         unsafe verifierFailed(vm, .stopVerifierFailures, "a parked worker left its park while the stop's work ran")
     }
-    if unsafe vm.pointee.config.verifyStops && (sp.pointee.awayCount < awayAtStop || awayFastCameBack(vm, awayFast)) {
+    if unsafe vm.pointee.config.verifyStops && sp.pointee.awayCount < awayAtStop {
         unsafe verifierFailed(vm, .stopVerifierFailures, "a worker came back from C while the stop's work ran")
     }
     if unsafe vm.pointee.config.verifyStops { unsafe verifyBarrierWordLocked(vm) }
@@ -598,20 +357,14 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
     // its slow path until a worker runs it in a stop of its own.
     // Module 8c: so does a save's hold on the scheduler (every running
     // Process leaves at its next poll).
-    // Calling C, part 4a: the new epoch, for every worker's fast door,
-    // before the bit is cleared (release): a door that reads the flag 0
-    // after this reads the epoch.
-    unsafe sp.pointee.epoch &+= 1
-    for k in unsafe 0..<vm.pointee.workerCount {
-        unsafe vm.shared(k).pointee.stopEpoch.store(sp.pointee.epoch, ordering: .relaxed)
-    }
     if unsafe fullCollectionDue(vm) || vm.pointee.saveHold.pointee.load(ordering: .relaxed) {
-        unsafe vm.pointee.flag.pointee.bitwiseOr(1, ordering: .releasing)
+        unsafe vm.pointee.flag.pointee.bitwiseOr(1, ordering: .relaxed)
     } else {
-        unsafe vm.pointee.flag.pointee.bitwiseAnd(~1, ordering: .releasing)
+        unsafe vm.pointee.flag.pointee.bitwiseAnd(~1, ordering: .relaxed)
     }
     unsafe sp.pointee.requested = false
     unsafe sp.pointee.stopper = -1
+    unsafe sp.pointee.epoch &+= 1
     if unsafe !vm.pointee.config.testSwitches.countReleasedAsParked { unsafe sp.pointee.parked = 0 }
     let t2 = nanoseconds()
     let i = unsafe sp.pointee.stopCount

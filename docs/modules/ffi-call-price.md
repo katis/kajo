@@ -750,3 +750,5 @@ Not verified: the agent's sanitizer, release, seeded and Linux runs by
 hand (read, not repeated); the new tests line by line; the
 time-to-safepoint rows; what parallel callers contend on; why the watcher
 looks more on the fast way.
+
+2026-12-19: the fast way was taken out of the tree by calling C, part 4b's rule (`docs/modules/ffi-parallel-calls.md`, "As built": a stop's time to safepoint beside eight callers read 1.91 times the mutex way's, against at most 1.5); the code is part 3's mutex way again, with part 4b's own changes.

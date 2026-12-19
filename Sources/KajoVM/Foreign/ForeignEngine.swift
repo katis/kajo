@@ -109,61 +109,15 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// `VM.shutdown` joins a worker that was not away when it looked with
     /// no bound (F4).
     public var shutdownJoinsUntimed = false
-    /// Calling C, part 4a (docs/modules/ffi-call-price.md): every call goes
-    /// away and comes back the mutex way, part 3's code whole (the slow
-    /// way). The default is `!ForeignTestSwitches.fastWayByDefault`;
-    /// `KAJO_AWAY_MUTEX=1` in the environment sets it and `=0` clears it in
-    /// every switches made (the suites run both ways). A test switch and an
-    /// environment knob, not an option of `kajo`.
-    public var awayMutexWay = ForeignTestSwitches.mutexWayFromEnvironment
-    /// Calling C, part 4a: the fast way is not the default. The rule's
-    /// clause d (the aligned A/B inside the start against itself) read no on
-    /// two readings, at equal instructions with `interpret` identical
-    /// (docs/modules/ffi-call-price.md, "Step 6"); by the rule the fast way
-    /// stays in the tree, off by default, as a switch.
-    public static let fastWayByDefault = false
-    static var mutexWayFromEnvironment: Bool {
-        switch Environment.value("KAJO_AWAY_MUTEX") {
-        case "1": return true
-        case "0": return false
-        default: return !fastWayByDefault
-        }
-    }
-    /// The fast way's broken variants (the young model's switches of the
-    /// same names). The worker does not load the flag after its store of
-    /// "away" (`fastLeaveLoadsFlag` off): it goes away unseen by a stopper
-    /// that read it inside.
-    public var fastNoLoadAfterAway = false
-    /// No load after "back" (`fastBackLoadsFlag` off): it goes on while a
-    /// stop that counted it away runs.
-    public var fastNoLoadAfterBack = false
-    /// The stopper reads the workers' words before its store of the bit
-    /// (`fastStopperLoadsAfterStore` off).
-    public var fastStopperLoadsFirst = false
-    /// "Back" read as "away" by the stopper and the opener
-    /// (`fastBackIsNotAway` off).
-    public var fastBackReadAsAway = false
-    /// A reading of a call's record takes it with no second look at the
-    /// worker's word (`recordSecondLook` off).
-    public var recordNoSecondLook = false
-    /// Calling C, part 4b (docs/models/run-slots.md): the broken variant of
-    /// the run slots' readers. A call made the fast way no longer adds to
-    /// the run slots' count; with this switch the readers (the watcher,
-    /// `makeReadyLocked`, a dequeue's slot, the budget check's cap) read the
-    /// count alone, so work made ready beside a fast call is not seen.
-    public var awayCountOnly = false
-    /// Calling C, part 4b, step 5's broken variant: the watcher counts a
-    /// call seen at two looks taken while a stop is requested, as before
-    /// the part (a worker standing at its door through the stop reads as a
-    /// call in C, and the watcher gives runners nobody can use).
+    /// Calling C, part 4b, step 5's broken variant (docs/modules/
+    /// ffi-parallel-calls.md): the watcher counts a call seen at two looks
+    /// taken while a stop is requested, as before the part (a worker
+    /// standing at its door through the stop reads as a call in C, and the
+    /// watcher gives runners nobody can use).
     public var watcherActsInStop = false
-    /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
-    /// with its context, the worker's index (or the stopper's) and the
-    /// point; a test holds a thread there.
-    public var awaySeam = ForeignAwaySeam()
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
-        unsafe a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
+        a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
             && a.heapPointerPassed == b.heapPointerPassed && a.directForAny == b.directForAny && a.usesNotCounted == b.usesNotCounted
             && a.cacheIgnoresGeneration == b.cacheIgnoresGeneration && a.lengthsNotChecked == b.lengthsNotChecked
             && a.awayStillCounted == b.awayStillCounted && a.awayNoDoor == b.awayNoDoor && a.awayNoZero == b.awayNoZero
@@ -172,63 +126,11 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && (a.afterAway == nil) == (b.afterAway == nil) && (a.beforeDoor == nil) == (b.beforeDoor == nil)
             && (a.watcherBeforeSleep == nil) == (b.watcherBeforeSleep == nil) && a.watcherNoRecheck == b.watcherNoRecheck
             && a.signalsNotWatched == b.signalsNotWatched && a.watcherTimedWhenExhausted == b.watcherTimedWhenExhausted
-            && a.shutdownJoinsUntimed == b.shutdownJoinsUntimed
-            && a.awayMutexWay == b.awayMutexWay && a.fastNoLoadAfterAway == b.fastNoLoadAfterAway
-            && a.fastNoLoadAfterBack == b.fastNoLoadAfterBack && a.fastStopperLoadsFirst == b.fastStopperLoadsFirst
-            && a.fastBackReadAsAway == b.fastBackReadAsAway && a.recordNoSecondLook == b.recordNoSecondLook
-            && a.awayCountOnly == b.awayCountOnly && a.watcherActsInStop == b.watcherActsInStop
-            && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
+            && a.shutdownJoinsUntimed == b.shutdownJoinsUntimed && a.watcherActsInStop == b.watcherActsInStop
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {
-        AwayRules(counted: awayStillCounted, noDoor: awayNoDoor, noZero: awayNoZero, noFlush: awayNoFlush, keepsEpoch: awayKeepsEpoch,
-                  mutexWay: awayMutexWay || awayStillCounted || awayKeepsEpoch, noLoadAfterAway: fastNoLoadAfterAway,
-                  noLoadAfterBack: fastNoLoadAfterBack, seam: awaySeam)
-    }
-    /// The stopper's and the opener's side (`SafepointState.fastRules`).
-    var fastStopRules: FastStopRules {
-        FastStopRules(stopperLoadsFirst: fastStopperLoadsFirst, backReadAsAway: fastBackReadAsAway, seam: awaySeam)
-    }
-}
-
-/// Calling C, part 4a: where a test may hold a thread on the fast way.
-public enum AwaySeamPoint: Int32, Sendable {
-    /// A worker: after its store of "away", before its flag load.
-    case awayStored = 1
-    /// A worker: after its store of "back", before its flag load.
-    case backStored = 2
-    /// A worker: after the flag load on the way back read 0 (the fast door),
-    /// before its store of "inside".
-    case fastDoor = 3
-    /// A worker: after it wrote its call's record, before "away".
-    case recordWritten = 4
-    /// The stopper (mutex held): between its store of the bit and its read
-    /// of the words (in that order, or the other under
-    /// `fastStopperLoadsFirst`).
-    case stopperBetween = 5
-    /// The stopper (mutex held): before it waits on the safepoint
-    /// condition for the workers it counted.
-    case stopperWaits = 6
-    /// A round's opener (mutex held): after its store of the count, before
-    /// its read of the words.
-    case openerStored = 7
-    /// A reader of the calls in C: after its first look at a worker's
-    /// word, before the record.
-    case readerFirstLook = 8
-}
-
-/// A tests' hook with no ARC (a C function and its context): set before
-/// any worker runs, never changed.
-@safe public struct ForeignAwaySeam: Sendable {
-    public var hook: (@convention(c) (UnsafeRawPointer?, Int, Int32) -> Void)? = nil
-    public nonisolated(unsafe) var context: UnsafeRawPointer? = nil
-    public init() {}
-    public init(hook: @convention(c) (UnsafeRawPointer?, Int, Int32) -> Void, context: UnsafeRawPointer?) {
-        unsafe self.hook = hook
-        unsafe self.context = context
-    }
-    @inline(__always) func at(_ point: AwaySeamPoint, _ who: Int) {
-        if let h = unsafe hook { unsafe h(context, who, point.rawValue) }
+        AwayRules(counted: awayStillCounted, noDoor: awayNoDoor, noZero: awayNoZero, noFlush: awayNoFlush, keepsEpoch: awayKeepsEpoch)
     }
 }
 

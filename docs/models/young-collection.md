@@ -627,6 +627,13 @@ Every claim holds in each, with no deadlock.
 
 ## 2026-12-19: calling C, part 4a: the fast way
 
+**Not built into the product** (2026-12-19, calling C, part 4b,
+`docs/modules/ffi-parallel-calls.md`): the fast way was taken out of the
+tree by that part's rule (a stop's time to safepoint beside eight callers
+of 0 ns read 1.91 times the mutex way's, against at most 1.5). The model's
+configurations, rules and tests below stay as they were, and describe a
+protocol the code no longer has; the code is part 3's mutex way.
+
 `docs/modules/ffi-call-price.md`. A call leaves and comes back with no
 mutex while no stop is requested and no round is open. The model gains two
 memory words and one per worker (`Layout.flag`, `awayWord`, `record`), a

@@ -187,7 +187,9 @@ done
 #    count on an object every caller shares is a write of one line by every
 #    caller (eight callers took three times one caller's time for all their
 #    calls). The call itself (`foreignPrimitive`, `foreignCall`,
-#    `foreignCallMade`) has none; `foreignArgument`'s are its refusals'
+#    `foreignCallMade`) has none; `foreignCallLookingUp`'s are the release
+#    of the reference it takes to the entry the table gives it (a worker's
+#    line filled, once a binding and a generation); `foreignArgument`'s are its refusals'
 #    messages and `foreignAnswer`'s a C string's, neither on the path of a
 #    call whose arguments and result are integers, floats or addresses. The
 #    start of part 4b (ad600f3) read 36 in `foreignPrimitive`, 9 in
@@ -196,7 +198,7 @@ done
 #    Families in this order: the first name a symbol holds decides.
 ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer(')
 typeset -A fmax fgot fsyms
-fmax=('foreignCallLookingUp(' 1 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 7 'foreignAnswer(' 3)
+fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 7 'foreignAnswer(' 3)
 o=$objs/ForeignCall.o
 fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
 fnam=("${(@f)$(print -l -- $fsym | xcrun swift-demangle --simplified --compact)}")

@@ -4,6 +4,13 @@ Calling C, part 4b (`docs/modules/ffi-parallel-calls.md`), 2026-12-19.
 `models/Sources/RunSlotsModel/RunSlots.swift`, its tests in
 `models/Tests/RunSlotsModelTests/`; run in `just model-check`.
 
+**The word configurations are not built into the product** (the same
+day): part 4b's rule took the fast way out of the tree, and with it the
+runner's word that step 4 used as the store of the pair; the code is the
+mutex way's count (`mutexCount` below, the configuration the product has),
+read and written as part 3's follow-up left it. The model and its tests
+stay as they were.
+
 ## What it is
 
 Part 3's follow-up (F2) made the watcher's wakes store-then-load pairs,

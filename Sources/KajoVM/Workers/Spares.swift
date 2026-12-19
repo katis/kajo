@@ -38,11 +38,8 @@ import Synchronization
     /// Runners holding a slot (written under the scheduler lock, read
     /// anywhere, relaxed).
     let holders = Atomic<Int>(0)
-    /// Of the runners, the ones away in C the mutex way (written under the
-    /// safepoint mutex, read anywhere). Calling C, part 4b: a call that goes
-    /// the fast way does not count here (one line every caller wrote twice
-    /// a call); its runner's own word (`WorkerShared.away`) says it is away,
-    /// and every reader reads both (`runnersAway`). docs/models/run-slots.md.
+    /// Of the runners, the ones away in C (written under the safepoint
+    /// mutex, read anywhere, relaxed).
     let away = Atomic<Int>(0)
     /// An "any" Process was made ready since a dequeue found none left: a
     /// hint (a stale 1 costs one look of the watcher; it is never 0 while
@@ -65,9 +62,6 @@ import Synchronization
     let noRecheck: Bool
     let signalsWatched: Bool
     let timedWhenExhausted: Bool
-    /// Calling C, part 4b's broken variant (`awayCountOnly`): the readers
-    /// read the count alone, part 4a's readers beside part 4b's runner.
-    let countOnly: Bool
     /// Calling C, part 4b, step 5's broken variant (`watcherActsInStop`):
     /// the watcher counts a call seen twice across looks taken in a stop.
     let actsInStop: Bool
@@ -79,7 +73,6 @@ import Synchronization
         noRecheck = switches.watcherNoRecheck
         signalsWatched = !switches.signalsNotWatched
         timedWhenExhausted = switches.watcherTimedWhenExhausted
-        countOnly = switches.awayCountOnly
         actsInStop = switches.watcherActsInStop
         unsafe watchCond = makeCond()
         unsafe locked = lined(RunSlotsLocked())
@@ -113,28 +106,6 @@ func isRunner(_ vm: VMPointer, _ w: WorkerPointer) -> Bool {
     return unsafe i >= 1 && i < vm.pointee.workerCount &- 1
 }
 
-/// Calling C, part 4b (docs/models/run-slots.md): the runners away in C:
-/// the count (the calls made the mutex way) and every runner whose word
-/// says "away" or "back" (the calls made the fast way, counted until the
-/// worker is inside again, as the count counted them until after the door).
-/// Each load seq_cst where the reading is one half of a store-then-load
-/// pair (`seqCst`: the runner stores its word seq_cst and then loads the
-/// ready hint and `watcherAwake`), else relaxed.
-@inline(__always)
-func runnersAway(_ vm: VMPointer, _ r: RunSlotsPointer, seqCst: Bool) -> Int {
-    var n = unsafe seqCst ? r.pointee.away.load(ordering: .sequentiallyConsistent) : r.pointee.away.load(ordering: .relaxed)
-    if unsafe r.pointee.countOnly { return n }
-    var i = 1
-    let end = unsafe vm.pointee.workerCount &- 1
-    while i < end {
-        let line = unsafe vm.shared(i)
-        let s = unsafe AwayWord.state(seqCst ? line.pointee.away.load(ordering: .sequentiallyConsistent) : line.pointee.away.load(ordering: .relaxed))
-        if s == AwayWord.away || s == AwayWord.back { n &+= 1 }
-        i &+= 1
-    }
-    return n
-}
-
 /// Scheduler lock held: may runner `w` (holding a slot or not) dequeue? A
 /// holder over the cap gives its slot back here (a call came back).
 func runSlotTake(_ vm: VMPointer, _ w: WorkerPointer, holding: inout Bool) -> Bool {
@@ -142,7 +113,7 @@ func runSlotTake(_ vm: VMPointer, _ w: WorkerPointer, holding: inout Bool) -> Bo
     let holders = unsafe r.pointee.holders.load(ordering: .relaxed)
     // seq_cst: a runner that goes idle here reads `away` after the
     // watcher's last look in the scheduler lock's order (the follow-up's F2).
-    let away = unsafe runnersAway(vm, r, seqCst: true)
+    let away = unsafe r.pointee.away.load(ordering: .sequentiallyConsistent)
     if holding {
         if unsafe holders &- away > r.pointee.cap {
             unsafe r.pointee.holders.store(holders &- 1, ordering: .relaxed)
@@ -169,7 +140,7 @@ func runSlotRelease(_ vm: VMPointer, _ w: WorkerPointer, holding: inout Bool) {
 /// Scheduler lock held: a runner could take a slot now.
 func runSlotFree(_ vm: VMPointer) -> Bool {
     guard let r = unsafe vm.pointee.workers[0].pointee.runs else { return true }
-    return unsafe r.pointee.holders.load(ordering: .relaxed) &- runnersAway(vm, r, seqCst: true) < r.pointee.cap
+    return unsafe r.pointee.holders.load(ordering: .relaxed) &- r.pointee.away.load(ordering: .sequentiallyConsistent) < r.pointee.cap
 }
 
 /// At a budget check: more runners hold a slot and are not away than the
@@ -177,7 +148,7 @@ func runSlotFree(_ vm: VMPointer) -> Bool {
 @inline(__always)
 func overCap(_ vm: VMPointer, _ w: WorkerPointer) -> Bool {
     guard let r = unsafe w.pointee.runs, unsafe isRunner(vm, w) else { return false }
-    return unsafe r.pointee.holders.load(ordering: .relaxed) &- runnersAway(vm, r, seqCst: false) > r.pointee.cap
+    return unsafe r.pointee.holders.load(ordering: .relaxed) &- r.pointee.away.load(ordering: .relaxed) > r.pointee.cap
 }
 
 /// Scheduler lock held: wake the watcher, once until it sleeps again. A
@@ -215,7 +186,7 @@ func watcherWantLocked(_ vm: VMPointer, _ r: RunSlotsPointer) -> (want: Bool, ex
 
 /// `watcherWantLocked`'s reading, with nothing noted.
 func watcherState(_ vm: VMPointer, _ r: RunSlotsPointer) -> (want: Bool, exhausted: Bool) {
-    let away = unsafe runnersAway(vm, r, seqCst: true)
+    let away = unsafe r.pointee.away.load(ordering: .sequentiallyConsistent)
     guard away > 0, unsafe r.pointee.holders.load(ordering: .relaxed) &- away < r.pointee.cap else { return (false, false) }
     let signals = unsafe r.pointee.signalsWatched
         && vm.pointee.externalHead.pointee.load(ordering: .sequentiallyConsistent) != 0
@@ -259,7 +230,7 @@ func watcherLoop(_ vm: VMPointer) {
         if unsafe r.pointee.noRecheck {
             // The broken variant (F2): 8fca07b's watcher, which sleeps on
             // its first reading with relaxed words.
-            let want = unsafe runnersAway(vm, r, seqCst: false) > 0 && anyReadyLocked(vm, main: false) && runSlotFree(vm)
+            let want = unsafe r.pointee.away.load(ordering: .relaxed) > 0 && anyReadyLocked(vm, main: false) && runSlotFree(vm)
             if !want {
                 if let hook { hook() }
                 unsafe r.pointee.watcherAwake.store(false, ordering: .relaxed)
@@ -288,30 +259,25 @@ func watcherLoop(_ vm: VMPointer) {
         unsafe schedUnlock(vm)
         let calls = unsafe awayCallsNow(vm).filter { unsafe isRunner(vm, vm.worker($0.worker)) }
         unsafe vm.count(.watcherLooks)
+        // Calling C, part 4b, step 5 (docs/modules/ffi-parallel-calls.md):
+        // while a stop is requested no runner runs Kajo code, and a worker
+        // whose call came back during the stop waits at its door, still
+        // listed as away, for the stop's length: a call seen at two looks
+        // then is most often no call in C at all, and a runner given in its
+        // place could do nothing before the stop ends. So no call counts as
+        // seen twice across a look taken in a stop, and the next look comes
+        // after 5 ms in place of half a millisecond (a look takes the
+        // safepoint mutex); a call still in C after the stop is seen at the
+        // two looks after it. Beside stops with every verifier on, every
+        // call the watcher saw twice was seen in a stop
+        // (`watcherTwiceInStop`, ~/kajo-scratch/ffi/parallel/step5/).
         let inStop = unsafe vm.pointee.flag.pointee.load(ordering: .relaxed) & 1 != 0
         if inStop { unsafe vm.count(.watcherLooksInStop) }
-        // Part 4b, step 5: while a stop is requested no runner runs Kajo
-        // code, and a worker whose call came back during the stop stands at
-        // its door with its word "away" (and the mutex way's still listed)
-        // for the stop's length: a call seen at two looks then is most often
-        // no call in C at all, and a runner given in its place could do
-        // nothing before the stop ends. So no call counts as seen twice
-        // across a look taken in a stop; a call still in C after the stop is
-        // seen at the two looks after it (counters: `watcherTwiceInStop`
-        // was every one of the fast way's 1197 to 1223 such looks beside
-        // stops with every verifier on, and their spares used up 149 to 150
-        // times; ~/kajo-scratch/ffi/parallel/step5/zero8-2.txt).
         let stopped = unsafe inStop && !r.pointee.actsInStop
         let twice = !stopped && calls.contains { seen.contains($0.call.seq) }
         if twice {
-            // Part 4b, step 5: what a call seen again was (a counter each).
             unsafe vm.count(.watcherTwice)
             if inStop { unsafe vm.count(.watcherTwiceInStop) }
-            let again = calls.filter { seen.contains($0.call.seq) }
-            if again.allSatisfy({ c in unsafe c.call.seq &>> 63 == 1
-                    && AwayWord.state(vm.shared(c.worker).pointee.away.load(ordering: .relaxed)) == AwayWord.back }) {
-                unsafe vm.count(.watcherTwiceBack)
-            }
         }
         seen = stopped ? [] : Set(calls.map { $0.call.seq })
         unsafe schedLock(vm)
@@ -334,7 +300,7 @@ func watcherLoop(_ vm: VMPointer) {
             }
             seen.removeAll()
         }
-        unsafe r.pointee.watchCond.wait(vm.pointee.schedLock, relativeNs: 500_000)
+        unsafe r.pointee.watchCond.wait(vm.pointee.schedLock, relativeNs: stopped ? 5_000_000 : 500_000)
     }
     unsafe schedUnlock(vm)
 }
