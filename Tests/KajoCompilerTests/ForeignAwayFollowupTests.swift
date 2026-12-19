@@ -24,10 +24,12 @@ extension ForeignCSuites {
             try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(expr)], main: false))
         }
 
-        func until(_ margin: String, _ bound: Double = awayBound, _ cond: () -> Bool) -> Bool {
+        /// `margin` nil: no margin line (a broken case whose wait must run
+        /// to its bound would read PAST in the margins table).
+        func until(_ margin: String?, _ bound: Double = awayBound, _ cond: () -> Bool) -> Bool {
             let t0 = Date()
             while !cond() && Date().timeIntervalSince(t0) < bound { usleep(1000) }
-            printLargestMargin(margin, .deadline, value: Date().timeIntervalSince(t0), bound: bound)
+            if let margin { printLargestMargin(margin, .deadline, value: Date().timeIntervalSince(t0), bound: bound) }
             return cond()
         }
 
@@ -118,7 +120,7 @@ extension ForeignCSuites {
             let p = try spawnRaw(vm, "[FT count] forkAt: 0. [FT gate = 0] whileTrue. FT hold. 0")
             #expect(until("foreign.followup.window.held") { kt_holding() == 1 })
             let bound: Double = compilerTestsUnderThreadSanitizer ? 30 : 5
-            let ran = until("foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
+            let ran = until(broken ? nil : "foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
             kt_release()
             #expect(until("foreign.followup.window.end") { vm.state(of: p) == .terminated })
             vm.release(p)
