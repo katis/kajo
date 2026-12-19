@@ -111,9 +111,24 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     public var shutdownJoinsUntimed = false
     /// Calling C, part 4a (docs/modules/ffi-call-price.md): every call goes
     /// away and comes back the mutex way, part 3's code whole (the slow
-    /// way). A test switch, not an option; `KAJO_AWAY_MUTEX=1` in the
-    /// environment sets it in every switches made (the suites run both ways).
-    public var awayMutexWay = Environment.value("KAJO_AWAY_MUTEX") == "1"
+    /// way). The default is `!ForeignTestSwitches.fastWayByDefault`;
+    /// `KAJO_AWAY_MUTEX=1` in the environment sets it and `=0` clears it in
+    /// every switches made (the suites run both ways). A test switch and an
+    /// environment knob, not an option of `kajo`.
+    public var awayMutexWay = ForeignTestSwitches.mutexWayFromEnvironment
+    /// Calling C, part 4a: the fast way is not the default. The rule's
+    /// clause d (the aligned A/B inside the start against itself) read no on
+    /// two readings, at equal instructions with `interpret` identical
+    /// (docs/modules/ffi-call-price.md, "Step 6"); by the rule the fast way
+    /// stays in the tree, off by default, as a switch.
+    public static let fastWayByDefault = false
+    static var mutexWayFromEnvironment: Bool {
+        switch Environment.value("KAJO_AWAY_MUTEX") {
+        case "1": return true
+        case "0": return false
+        default: return !fastWayByDefault
+        }
+    }
     /// The fast way's broken variants (the young model's switches of the
     /// same names). The worker does not load the flag after its store of
     /// "away" (`fastLeaveLoadsFlag` off): it goes away unseen by a stopper
