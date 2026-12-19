@@ -16,7 +16,7 @@ import KajoForeign
 /// Process waiting on their marks; answers the wrong answers' sum. With
 /// `eight` each caller has a binding of its own (eight echo bindings of
 /// `FT`), else all eight call `FT i64:`.
-func parallelCallersExpression(calls: Int, eight: Bool) -> String {
+func parallelCallersExpression(calls: Int, eight: Bool, meanwhile: String = "") -> String {
     let one = "[:k :n | (FT i64: n * 7 + k) = (n * 7 + k)]"
     let each = """
     {[:k :n | (FT i8: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT i16: n \\\\ 100) = (n \\\\ 100)].
@@ -25,7 +25,8 @@ func parallelCallersExpression(calls: Int, eight: Bool) -> String {
      [:k :n | (FT u32: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT u64echo: n \\\\ 100) = (n \\\\ 100)]}
     """
     return """
-    | done wrong checks |
+    | done wrong checks rebinds |
+    rebinds := 0.
     checks := \(eight ? each : "Array new: 8 withAll: \(one)").
     done := Array new: 8 withAll: 0.
     1 to: 8 do: [:k | | check |
@@ -33,10 +34,10 @@ func parallelCallersExpression(calls: Int, eight: Bool) -> String {
         [| bad | bad := 0.
          1 to: \(calls) do: [:n | (check value: k value: n) ifFalse: [bad := bad + 1]].
          done at: k put: bad + 1] fork].
-    [(1 to: 8) allSatisfy: [:i | (done at: i) > 0]] whileFalse: [(Delay forMilliseconds: 1) wait].
+    [(1 to: 8) allSatisfy: [:i | (done at: i) > 0]] whileFalse: [\(meanwhile) (Delay forMilliseconds: 1) wait].
     wrong := 0.
     1 to: 8 do: [:i | wrong := wrong + (done at: i) - 1].
-    wrong
+    wrong * 1000000 + rebinds
     """
 }
 
@@ -61,6 +62,33 @@ extension ForeignCSuites {
             let made = vm.vm.counters[.foreignCalls] &- before
             print("foreign parallel mutexWay=\(mutexWay) eightBindings=\(eightBindings) wrong=\(r) calls=\(made) of \(8 * calls) s=\(String(format: "%.3f", Date().timeIntervalSince(t0)))")
             #expect(r == "0")
+            #expect(made == UInt64(8 * calls))
+        }
+
+        /// Decision 121's lifetime with eight callers (part 4b uses an entry
+        /// unretained: the table keeps every entry it published): the
+        /// binding is compiled again, a new method each time, while eight
+        /// Processes call it. A call in flight goes on with the entry it
+        /// has; the next call of each caller misses its line, runs the
+        /// method's body and resolves the new method. Every answer right,
+        /// every call counted once, the binding rebound at least once.
+        @Test(arguments: [true, false])
+        func aBindingCompiledAgainWhileEightWorkersCallItAnswersRight(mutexWay: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = mutexWay
+            let vm = try foreignShell(sw, workers: 8)
+            defer { _ = vm.close() }
+            #expect(try fev(vm, "FT i64: 1") == "1")
+            let calls = 20_000
+            let before = vm.vm.counters[.foreignCalls]
+            let entries0 = vm.vm.life.foreign.entryCount
+            let rebind = "FT class compile: 'i64: v <Int64> ^<Int64> <cfunction: ''kt_echo_i64''>' classified: #calls. rebinds := rebinds + 1."
+            let r = try fev(vm, parallelCallersExpression(calls: calls, eight: false, meanwhile: rebind))
+            let made = vm.vm.counters[.foreignCalls] &- before
+            let n = Int(r) ?? -1
+            print("foreign parallel rebind mutexWay=\(mutexWay) answer=\(r) wrong=\(n / 1_000_000) rebinds=\(n % 1_000_000) calls=\(made) of \(8 * calls) entries=\(entries0)->\(vm.vm.life.foreign.entryCount) retired=\(vm.vm.life.foreign.retiredCount)")
+            #expect(n >= 0 && n / 1_000_000 == 0, "wrong answers: \(r)")
+            #expect(n % 1_000_000 >= 1, "the binding was not compiled again while the callers called")
             #expect(made == UInt64(8 * calls))
         }
     }

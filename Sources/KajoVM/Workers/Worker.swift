@@ -133,6 +133,18 @@ enum LeaveReason: UInt8, Sendable {
     /// before any worker runs. Last, so no offset the interpreter or a
     /// native module reads moves.
     var runs: UnsafePointer<RunSlots>? = nil
+    /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): the VM's
+    /// calling-C state (`VMLife.foreign`, a `ForeignState`), unretained, so
+    /// that a call reaches it with no reference count on an object every
+    /// worker shares. Written once, before any worker runs (`VM.init`),
+    /// nil in a worker with no VM. Its lifetime: the state is a `let` of
+    /// the VM's `VMLife`, which the VM holds until `destroy` and which
+    /// outlives it in any `VMRef`; every worker's thread is joined (or, a
+    /// call left in C, its worker kept) before `destroy` frees anything,
+    /// and nothing reads this pointer outside a worker's turn, so no
+    /// reader holds it past the state's end. Last, so no offset the
+    /// interpreter or a native module reads moves.
+    var foreign: UnsafeMutableRawPointer? = nil
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

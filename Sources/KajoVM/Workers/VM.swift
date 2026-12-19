@@ -89,6 +89,9 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         for i in 0..<workerCount {
             unsafe workers[i] = Worker.make(image: image, vm: state, index: i, isMain: i == 0, flag: flag,
                                             pollEvery: config.pollEvery, seed: seed &+ UInt64(i) &* 0x9E37_79B9)
+            // Calling C, part 4b: the calling-C state, unretained (its
+            // lifetime is written at `Worker.foreign`).
+            unsafe workers[i].pointee.foreign = Unmanaged.passUnretained(life.foreign).toOpaque()
         }
         // Calling C, part 3, part 4: the run slots and the watcher's state.
         if config.spareWorkers > 0 {
@@ -962,7 +965,14 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     // MARK: - telemetry
 
     var counters: VMCounters {
-        VMCounters((0..<Counter.allCases.count).map { unsafe state.pointee.counters[$0].load(ordering: .relaxed) })
+        var v = (0..<Counter.allCases.count).map { unsafe state.pointee.counters[$0].load(ordering: .relaxed) }
+        // Calling C, part 4b: a worker counts its own calls in its shared
+        // line (`WorkerShared.foreignCalls`), never in a word every worker
+        // writes; the VM's count is their sum.
+        for i in unsafe 0..<state.pointee.workerCount {
+            v[Counter.foreignCalls.rawValue] &+= unsafe state.shared(i).pointee.foreignCalls.load(ordering: .relaxed)
+        }
+        return VMCounters(v)
     }
 
     /// The QoS class worker `i`'s thread got (0 before it started).

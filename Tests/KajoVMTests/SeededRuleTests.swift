@@ -195,6 +195,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "WorkerShared.callEntry": .notPoint("calling C, part 4a: the call's record, release stores before the worker's word, read relaxed between two looks at it"),
     "WorkerShared.callRecord": .notPoint("calling C, part 4a: the call's record, release stores before the worker's word, read relaxed between two looks at it"),
     "WorkerShared.stopEpoch": .notPoint("calling C, part 4a: stored relaxed at a stop's release before the flag's release read-modify-write, read relaxed after the fast door's seq_cst flag load"),
+    "WorkerShared.foreignCalls": .notPoint("calling C, part 4b: a worker's count of its own calls, bumped relaxed by its own thread, summed relaxed by VM.counters; no protocol reads it"),
     "RunSlots.readyAny": .notPoint("calling C, part 3: written under the scheduler lock; read relaxed by awayBegin as a hint to wake the watcher, which reads it again under the lock"),
     "RunSlots.watcherAwake": .notPoint("calling C, part 3: written under the scheduler lock; read relaxed as a hint"),
     "RunSlots.watcherQoS": .notPoint("telemetry"),

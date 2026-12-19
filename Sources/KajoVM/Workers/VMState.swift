@@ -169,6 +169,12 @@ struct WorkerShared: ~Copyable {
     /// every worker before the flag's bit is cleared: the fast door's
     /// `noteEpoch` reads it after its flag load (no mutex).
     let stopEpoch = Atomic<UInt64>(0)
+    /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): the calls
+    /// this worker made, bumped by the worker's own thread (relaxed) on its
+    /// own line, which its call writes anyway (the word above); `VM.counters`
+    /// adds every worker's to the VM's `foreignCalls`. Part 4a's shared word
+    /// was one more line every caller wrote.
+    let foreignCalls = Atomic<UInt64>(0)
 }
 
 /// Calling C, part 4a: the states of `WorkerShared.away`.

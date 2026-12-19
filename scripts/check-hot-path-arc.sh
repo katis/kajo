@@ -32,6 +32,8 @@
 #     names, with no call (below).
 #  5. the loop's place: where `interpret` starts in this build's linked
 #     kajo and in the product's, printed (below; nothing pins it).
+#  6. calling C, part 4b: the retain and release sites of a binding's call,
+#     per family of functions, at most the number written there (below).
 # Every name of the table below is looked up by its exact demangled name,
 # argument labels and count included, in the object file it is listed
 # under. A name that no symbol of that file has is printed (`NOT FOUND`)
@@ -176,6 +178,42 @@ for i in {1..${#psyms}}; do
 done
 for name in ${(ko)shapes}; do
   (( ${+pseen[$name]} )) || missing+=("HeapAtomics $name")
+done
+# 6. calling C, part 4b (docs/modules/ffi-parallel-calls.md): the
+#    retain and release sites of a binding's call, counted per family of
+#    functions in ForeignCall.o (each function, its specializations and its
+#    closures: a symbol whose demangled name holds the family's name), and
+#    the gate fails when a family has more than the number written here. A
+#    count on an object every caller shares is a write of one line by every
+#    caller (eight callers took three times one caller's time for all their
+#    calls). The call itself (`foreignPrimitive`, `foreignCall`,
+#    `foreignCallMade`) has none; `foreignArgument`'s are its refusals'
+#    messages and `foreignAnswer`'s a C string's, neither on the path of a
+#    call whose arguments and result are integers, floats or addresses. The
+#    start of part 4b (ad600f3) read 36 in `foreignPrimitive`, 9 in
+#    `foreignCall` and 14 in `foreignCallMade` here: its broken variant is
+#    that code (~/kajo-scratch/ffi/parallel/step3/arc-check-start.txt).
+#    Families in this order: the first name a symbol holds decides.
+ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer(')
+typeset -A fmax fgot fsyms
+fmax=('foreignCallLookingUp(' 1 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 7 'foreignAnswer(' 3)
+o=$objs/ForeignCall.o
+fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
+fnam=("${(@f)$(print -l -- $fsym | xcrun swift-demangle --simplified --compact)}")
+for i in {1..${#fsym}}; do
+  for f in $ffam; do
+    [[ ${fnam[$i]} == *"$f"* ]] || continue
+    body=$(xcrun objdump -d -r --no-show-raw-insn --disassemble-symbols="${fsym[$i]}" $o)
+    arc=$(print -- "$body" | grep -cE 'swift_(retain|release|bridgeObjectRetain|bridgeObjectRelease|unknownObjectRetain|unknownObjectRelease)')
+    fgot[$f]=$(( ${fgot[$f]:-0} + arc ))
+    fsyms[$f]=$(( ${fsyms[$f]:-0} + 1 ))
+    break
+  done
+done
+for f in $ffam; do
+  if (( ${fsyms[$f]:-0} == 0 )); then missing+=("ForeignCall $f"); continue; fi
+  printf '%-46s %d symbols  ARC %d (at most %d)\n' "  calling C: ${f[1,-2]}" ${fsyms[$f]} ${fgot[$f]:-0} ${fmax[$f]}
+  (( ${fgot[$f]:-0} <= ${fmax[$f]} )) || { print "FAIL: ${f[1,-2]} has ${fgot[$f]} retain and release sites, more than ${fmax[$f]}"; fail=1; }
 done
 # 5. The loop's place (docs/modules/loop-pin-hot-default.md, steps 1 and 2):
 #    where `interpret` starts, in the linked kajo of this build and in the

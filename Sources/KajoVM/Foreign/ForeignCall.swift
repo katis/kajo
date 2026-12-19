@@ -47,6 +47,18 @@ import Synchronization
     /// The class an `ExternalAddress` result is made of.
     let addressClass: UInt64
     let name: String
+    /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): what a call
+    /// reads of `types`, as plain fields, so that a call reads no array of
+    /// the entry (an array read through a class every caller shares was a
+    /// reference count on it at every call): the arguments' count and
+    /// types, whether any length is declared, the result's type. `kinds`
+    /// is this entry's own memory, made here and freed by its deinit; the
+    /// entry lives until the VM's end (the table or its retired list holds
+    /// it), so no call can read it freed.
+    let argc: Int
+    let kinds: UnsafeMutablePointer<ForeignType>
+    let hasLengths: Bool
+    let result: ForeignType
 
     init(method: UInt64, handle: Int, function: UnsafeRawPointer, signature: UnsafeMutableRawPointer, types: ForeignSignature,
          addressClass: UInt64, name: String) {
@@ -57,6 +69,17 @@ import Synchronization
         self.types = types
         self.addressClass = addressClass
         self.name = name
+        argc = types.arguments.count
+        let k = UnsafeMutablePointer<ForeignType>.allocate(capacity: Swift.max(1, types.arguments.count))
+        for (i, t) in types.arguments.enumerated() { unsafe (k + i).initialize(to: t) }
+        unsafe kinds = k
+        hasLengths = !types.lengths.isEmpty
+        result = types.result
+    }
+
+    deinit {
+        unsafe kinds.deinitialize(count: argc)
+        unsafe kinds.deallocate()
     }
 }
 
@@ -114,8 +137,19 @@ struct ForeignTable {
     /// stays right).
     let generation = Atomic<UInt64>(1)
 
+    /// Calling C, part 4b: whether this VM may call C (the host handed an
+    /// engine and no refusal; a release image is checked at the call), and
+    /// the engine's call. A call reads both through this state used
+    /// unretained (`Worker.foreign`), as `let`s of it: no copy of the
+    /// engine (three closures) and no reference count of the host's config.
+    let mayCall: Bool
+    let engineCall: (@Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
+                                UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Void)?
+
     init(_ config: ForeignConfig?) {
         self.config = config
+        self.mayCall = config?.engine != nil && config?.refusal == nil
+        unsafe self.engineCall = config?.engine?.call
         self.switches = config?.switches ?? ForeignTestSwitches()
         self.awayRules = switches.awayRules
         self.afterAway = switches.afterAway
@@ -255,6 +289,22 @@ enum ForeignPrimitives {
 @inline(never)
 func foreignPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     let w = unsafe workerOf(m.state)
+    // Calling C, part 4b (docs/modules/ffi-parallel-calls.md): a binding's
+    // call reaches the VM's calling-C state through the worker, unretained
+    // (`Worker.foreign` says why it lives): no reference count on an object
+    // every worker shares. The other primitives are rare and take it as
+    // before.
+    if n == 173, let vm = unsafe w.pointee.vm, let p = unsafe w.pointee.foreign {
+        return unsafe Unmanaged<ForeignState>.fromOpaque(p)._withUnsafeGuaranteedRef { fs in unsafe foreignCall(m, vm, w, fs, c) }
+    }
+    return unsafe foreignPrimitiveRare(n, m, c, w)
+}
+
+/// The primitives of calling C but a binding's call (174 to 180), and a
+/// call on a worker with no VM state: out of line, so that the call's own
+/// function holds none of their reference counting (`just arc-check`, 6).
+@inline(never)
+func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: WorkerPointer) -> Oop {
     guard let vm = unsafe w.pointee.vm else {
         // A VM with no worker table (a bare interpreter) calls no C.
         if n == 175, c.argc == 2 { return m.newString(Array("this VM calls no C".utf8)) }
@@ -556,7 +606,7 @@ func foreignIsKind(_ m: Machine, _ o: Oop, of ci: UInt64) -> Bool {
 /// why it does not fit. Reads the heap; allocates nothing in it.
 func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: Int, _ v: Oop,
                      arena: ForeignArenaPointer?) -> Result<ForeignArgument, ForeignRefusal> {
-    let t = e.types.arguments[i]
+    let t = unsafe e.kinds[i]
     let om = m.om
     func no(_ why: String) -> Result<ForeignArgument, ForeignRefusal> {
         .failure(.init(reason: "argument \(i + 1) of \(e.name) (\(t.name)): \(why)"))
@@ -887,27 +937,43 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop
 // MARK: - the call
 
 func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ c: PrimitiveCall) -> Oop {
-    guard foreignUnavailable(m, fs) == nil, let engine = fs.config?.engine else { return .none }
+    // As `foreignUnavailable`, from plain fields (part 4b).
+    guard !m.om.isReleaseImage, fs.mayCall else { return .none }
     // The method the worker runs the primitive of (`primitiveSend`'s word).
     let method = unsafe w.pointee.primitiveMethod
     // Part 7: the worker's line, when it names this method at the table's
     // generation (the generation read before a look-up fills the line).
     let gen = fs.generation.load(ordering: .relaxed)
     let line = unsafe w.pointee.foreignCache
-    let e: ForeignEntry
     if line.method == method, line.generation == gen || fs.switches.cacheIgnoresGeneration, let p = unsafe line.entry {
-        e = unsafe Unmanaged<ForeignEntry>.fromOpaque(p).takeUnretainedValue()
         unsafe w.pointee.foreignCache.hits &+= 1
-    } else {
-        guard let x = unsafe fs.entry(vm, method) else { return .none }
-        unsafe w.pointee.foreignCache = ForeignCacheLine(method: method, generation: gen, entry: Unmanaged.passUnretained(x).toOpaque(),
-                                                         hits: line.hits, fills: line.fills &+ 1)
-        e = x
+        // Part 4b: the entry used unretained for the call. The table and its
+        // retired list keep every entry they published until the VM's end,
+        // so the line never names a freed one and no reference of the call's
+        // own is needed (the entry is shared by every caller of the binding:
+        // a count on it was a write of one line by every caller).
+        return unsafe Unmanaged<ForeignEntry>.fromOpaque(p)._withUnsafeGuaranteedRef { e in
+            guard e.argc == c.argc else { return .none }
+            // The arguments are on the sender's stack, a root of every stop,
+            // read before the call and, for the copies back, after it.
+            return unsafe foreignCallMade(m, vm, w, fs, e, value: { m.argument($0, of: c) })
+        }
     }
-    guard e.types.arguments.count == c.argc else { return .none }
-    // The arguments are on the sender's stack, a root of every stop, read
-    // before the call and, for the copies back, after it.
-    return unsafe foreignCallMade(m, vm, w, fs, engine, e, value: { m.argument($0, of: c) })
+    return unsafe foreignCallLookingUp(m, vm, w, fs, c, method: method, generation: gen)
+}
+
+/// A call whose worker's line does not name its binding: the table looked
+/// up (a reference of the call's own to the entry it found), the line
+/// filled, the call made. Out of line (`just arc-check`, 6).
+@inline(never)
+func foreignCallLookingUp(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ c: PrimitiveCall,
+                          method: UInt64, generation gen: UInt64) -> Oop {
+    let line = unsafe w.pointee.foreignCache
+    guard let x = unsafe fs.entry(vm, method) else { return .none }
+    unsafe w.pointee.foreignCache = ForeignCacheLine(method: method, generation: gen, entry: Unmanaged.passUnretained(x).toOpaque(),
+                                                     hits: line.hits, fills: line.fills &+ 1)
+    guard x.argc == c.argc else { return .none }
+    return unsafe foreignCallMade(m, vm, w, fs, x, value: { m.argument($0, of: c) })
 }
 
 /// Primitive 176, `Foreign primCall: aMethod arguments: anArray`: the
@@ -918,7 +984,7 @@ func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreig
 /// back into the object that root names after the call. Fails, having
 /// called nothing, as 173 does.
 func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ array: Oop) -> Oop {
-    guard foreignUnavailable(m, fs) == nil, let engine = fs.config?.engine else { return .none }
+    guard foreignUnavailable(m, fs) == nil else { return .none }
     guard method.isObject, array.isObject, m.classIndex(of: array) == WellKnown.array else { return .none }
     guard let e = unsafe fs.entry(vm, method.raw) else { return .none }
     let n = e.types.arguments.count
@@ -939,7 +1005,7 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
         if h < 0 { return .none }
         handles[i] = h
     }
-    return unsafe foreignCallMade(m, vm, w, fs, engine, e, value: { i in
+    return unsafe foreignCallMade(m, vm, w, fs, e, value: { i in
         handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i]
     })
 }
@@ -949,17 +1015,25 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
 /// `value(i)` is the i-th argument; it is read before the call for the
 /// checks and copies, and again after it, for an `InOutBytes`, to find the
 /// object its bytes go back into.
-private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ engine: ForeignEngine,
+private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState,
                              _ e: ForeignEntry, value: (Int) -> Oop) -> Oop {
-    let argc = e.types.arguments.count
+    // Part 4b: the entry's plain fields (no array of it is read on a call).
+    let argc = e.argc
     return withUnsafeTemporaryAllocation(byteCount: foreignArenaBytes, alignment: 16) { arenaBytes in
     var arena = unsafe ForeignArena(base: arenaBytes.baseAddress!)
     return withUnsafeTemporaryAllocation(of: ForeignArgument.self, capacity: max(argc, 1)) { args in
         var made = 0
         defer { for k in 0..<made { unsafe args[k].release() } }
+        // Part 4b: whether any argument is a buffer C holds where it lies or
+        // an address of an `ExternalBytes`; only such a call takes a lock or
+        // makes a list (`foreignBuffersBegin`), out of line.
+        var direct = false, cell = false, buffers = false
         for i in 0..<argc {
             switch unsafe foreignArgument(m, fs, e, i, value(i), arena: &arena) {
             case .success(let a):
+                if a.direct { direct = true }
+                if a.cell != nil { cell = true }
+                if unsafe a.direct || a.buffer != nil { buffers = true }
                 unsafe (args.baseAddress! + i).initialize(to: a)
                 made += 1
             case .failure:
@@ -967,19 +1041,18 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 return .none
             }
         }
-        if !e.types.lengths.isEmpty, !fs.switches.lengthsNotChecked, foreignLengthRefusal(m, e, argument: { unsafe args[$0] }, value: value) != nil {
+        if e.hasLengths, !fs.switches.lengthsNotChecked, unsafe foreignLengthsRefused(m, e, args, value) {
             unsafe vm.count(.foreignRefused)
             return .none
         }
         // Part 6: a use of each ExternalBytes' memory begins, under the lock
         // that takes its stamp, or nothing is called (a free took it).
-        var cells: [Oop] = []
-        for i in 0..<argc where !fs.switches.usesNotCounted { if let c = unsafe args[i].cell { cells.append(c) } }
-        if !cells.isEmpty && !fs.beginUses(m, cells) {
+        let uses = cell && !fs.switches.usesNotCounted
+        if uses, unsafe !foreignBeginUses(m, fs, args, argc) {
             unsafe vm.count(.foreignRefused)
             return .none
         }
-        defer { if !cells.isEmpty { fs.endUses(cells) } }
+        defer { if uses { unsafe foreignEndUses(fs, args, argc) } }
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }
             var result: UInt64 = 0
@@ -992,22 +1065,25 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             // (`awayEnd`) waits out a stop and stores 0, E, E before the
             // copies back read the heap again.
             let me = unsafe w.pointee.index
-            var held: [UInt64] = []
-            for i in 0..<argc where unsafe args[i].direct { held.append(value(i).raw) }
-            if !held.isEmpty { fs.hold(me, held) }
+            if direct { unsafe foreignHold(fs, me, args, argc, value) }
             unsafe awayBegin(vm, w, Unmanaged.passUnretained(e).toOpaque(), fs.awayRules)
             if let h = fs.afterAway { h(me) }
-            unsafe engine.call(e.signature, e.function, &result, ptrs.baseAddress!)
+            // Part 4b: the engine's call, a `let` of the state (no copy of
+            // the engine).
+            unsafe fs.engineCall?(e.signature, e.function, &result, ptrs.baseAddress!)
             if let h = fs.beforeDoor { h(me) }
             unsafe awayEnd(vm, w, fs.awayRules)
-            if !held.isEmpty { fs.unhold(me) }
-            unsafe vm.count(.foreignCalls)
+            if direct { fs.unhold(me) }
+            // Part 4b: the worker's own count, on its own line.
+            unsafe vm.shared(me).pointee.foreignCalls.wrappingAdd(1, ordering: .relaxed)
             // From here nothing fails the primitive.
-            for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
-                unsafe vm.count(args[i].direct ? .foreignDirect : .foreignCopied)
-                if unsafe args[i].guardBase != nil { unsafe foreignCheckAfter(vm, fs, e, i, args[i]) }
+            if buffers {
+                for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
+                    unsafe vm.count(args[i].direct ? .foreignDirect : .foreignCopied)
+                    if unsafe args[i].guardBase != nil { unsafe foreignCheckAfter(vm, fs, e, i, args[i]) }
+                }
             }
-            for i in 0..<argc where e.types.arguments[i] == .inOutBytes {
+            for i in 0..<argc where unsafe e.kinds[i] == .inOutBytes {
                 let o = value(i)
                 // The object read before the call, as its root names it now
                 // (calling C, part 3: a stop may have run during the call; a
@@ -1031,11 +1107,46 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
     }
 }
 
+/// Part 4 (part 4b: out of line, for a binding with a declared length
+/// only): whether a declared length does not fit (`foreignLengthRefusal`).
+@inline(never)
+private func foreignLengthsRefused(_ m: Machine, _ e: ForeignEntry, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
+                                   _ value: (Int) -> Oop) -> Bool {
+    foreignLengthRefusal(m, e, argument: { unsafe args[$0] }, value: value) != nil
+}
+
+/// Part 6 (part 4b: out of line, for a call with an `ExternalBytes`'
+/// address only): begin a use of each argument's memory cell.
+@inline(never)
+private func foreignBeginUses(_ m: Machine, _ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) -> Bool {
+    var cells: [Oop] = []
+    for i in 0..<argc { if let c = unsafe args[i].cell { cells.append(c) } }
+    return fs.beginUses(m, cells)
+}
+
+/// The uses `foreignBeginUses` began, ended.
+@inline(never)
+private func foreignEndUses(_ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+    var cells: [Oop] = []
+    for i in 0..<argc { if let c = unsafe args[i].cell { cells.append(c) } }
+    fs.endUses(cells)
+}
+
+/// Part 3's held bodies (part 4b: out of line, for a call with a buffer
+/// passed where it lies only).
+@inline(never)
+private func foreignHold(_ fs: ForeignState, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int,
+                         _ value: (Int) -> Oop) {
+    var held: [UInt64] = []
+    for i in 0..<argc where unsafe args[i].direct { held.append(value(i).raw) }
+    fs.hold(me, held)
+}
+
 /// The answer of a call from its 8-byte result (libffi widens an integral
 /// result narrower than a register to 8 bytes; the bits of the declared
 /// width are read and extended here). `.none` when the heap is full.
 func foreignAnswer(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ r: UInt64) -> Oop {
-    switch e.types.result {
+    switch e.result {
     case .void: return m.nilObject
     case .int8: return Oop(smallInteger: Int64(Int8(truncatingIfNeeded: r)))
     case .int16: return Oop(smallInteger: Int64(Int16(truncatingIfNeeded: r)))
