@@ -206,3 +206,88 @@ what is not met first; ADR 0017's "Built"; the hand-back.
    author) skip going away altogether, as the start's blocking region
    did? Recommended: not in this part; it brings back "a stop waits for
    a call" for whoever marks wrongly.
+
+## As built
+
+Built by a build agent from 2026-12-19, on fd924f7 (step 0's commit
+ccf9d81 changes tests only, so every arm below is the start's code).
+What is not met is said first in each step and gathered at the end.
+
+### Step 0: the helper's tally
+
+Decision 123's reading holds: `randomProgramsAgreeWithTheirModelWithDependencies`
+sets `lateBinding`, `replacing` and `dependencies`, and `HelperTally.key`
+read none of `dependencies`, so it and the replacing suite both took
+`<config>-late-replacing`. The key now ends `-dependencies` for that suite.
+`TallyRuleTests.everySuiteThatCallsTheHelperHasAKeyOfItsOwn` names the 13
+suites that reach `nativeRandomPrograms` (12 call sites; `inlineRandom` is
+two suites) with their flags and fails on a shared key: on the old key it
+failed with "dependencies and replacing share oneWorker-late-replacing"
+(`~/kajo-scratch/ffi/price/step0/old-key.txt`), on the new one 13 keys of
+13 (`new-key.txt`). Both suites under `preemptEveryPoll` then read their
+own counts (`suites.txt`: dependencies 2096 primitive calls, replacing
+4469). `TallyRuleTests`' row for `randomHelper` says so.
+
+### Step 1: the price split
+
+Release `kajo`, interpreted, one worker, the loop alone taken away (a call
+is `(call - base) / 1e7`), seven rounds with the arms' order rotated round
+by round, every round printed (`~/kajo-scratch/ffi/price/patches/run.sh`,
+`read.py`). Each arm is the start with one piece left out
+(`patches/split.py`, the diffs `patches/<arm>.diff`, never committed); the
+pieces are not additive, each is read against the start in the same run.
+
+The start against itself first (`step1/control.txt`): 111.5 and 111.3 ns,
+so S = 0.2 ns, used as 1.5 (the rule's floor).
+
+The split (`step1/split.txt`, 06:21 to 06:23, load 2.3):
+
+| arm | what is left out | ns a call (median of 7) | rounds | instructions a call |
+|---|---|---|---|---|
+| S | nothing (the start) | 111.0 | 110.8 112.6 115.9 112.2 109.7 111.0 110.6 | 1818.2 |
+| N | `awayBegin` and `awayEnd` both | 75.2 | 75.2 74.8 74.9 75.9 75.6 74.8 75.6 | 1281.7 |
+| M1 | `awayBegin`'s mutex pair | 104.5 | 108.7 106.0 103.5 103.8 103.4 107.2 104.5 | 1745.8 |
+| M2 | `awayEnd`'s mutex pair | 110.3 | 111.8 112.3 105.5 117.1 106.8 110.3 107.2 | 1742.1 |
+| R | the round check (`youngAwayLocked`) | 100.8 | 101.3 100.1 104.8 99.9 102.2 100.8 100.1 | 1653.2 |
+| C | the call's record (`ticks()`, `AwayCall`, `awaySeq`, its clear) | 107.1 | 108.0 108.5 105.3 107.1 105.2 106.7 117.9 | 1780.1 |
+| W | the run slots' count and the watcher's loads | 110.6 | 111.3 110.0 108.4 111.5 111.7 107.2 110.6 | 1779.3 |
+| E | the epoch word (quiescent; 0, E, E) | 109.6 | 112.6 107.5 117.5 109.6 112.3 108.9 107.7 | 1772.2 |
+| F | `noteEpoch` and the attention load at the door | 111.1 | 117.3 111.1 111.7 110.4 110.1 111.7 110.2 | 1801.3 |
+
+Going away and coming back cost 35.8 ns and 536 instructions (S against
+N). The largest single piece is the round check, 10.2 ns and 165
+instructions: `youngAwayLocked` makes and frees two raw arrays and walks the
+handshakes even when no round is open. Then `awayBegin`'s mutex pair (6.5
+ns), the record (3.9 ns). `awayEnd`'s mutex pair reads 0.7 ns by median with
+rounds from 105.5 to 117.1, and W, E and F are each inside or near S. The
+decision 123 sentence "mostly two takes of the safepoint mutex" is wrong
+for this machine and this commit: the mutexes are about 7 ns of the 36 and
+the round check is the largest piece.
+
+### Step 2: the bound
+
+The cheating build B (`patches/bound.py`, `patches/B.diff`, never
+committed) does only the fast way: `awayBegin` stores the epoch word
+quiescent (release), the call's record into four new words of the worker's
+shared line (release), the worker's word "away" with a call number
+(seq_cst), loads the flag word (seq_cst), and keeps part 3's run slots'
+count and the watcher's loads; `awayEnd` stores "coming back" (seq_cst),
+loads the flag word (seq_cst), lowers the run slots' count, stores 0, E, E,
+runs `noteEpoch` from the stop epoch read with no mutex, stores "inside"
+(release) and reads the attention word. No mutex, no round check, no door:
+it is only right while no stop and no round comes, which is the row.
+
+The run (`step2/bound.txt`, 06:23 to 06:24, load 2.1 to 2.3):
+
+| arm | ns a call | rounds | instructions a call |
+|---|---|---|---|
+| S | 111.2 | 110.0 110.4 111.2 112.4 112.8 111.9 109.8 | 1818.0 |
+| S2 (the same binary) | 111.8 | 118.0 114.8 111.4 111.8 112.9 109.2 109.2 | 1817.9 |
+| B | 84.5 | 84.8 83.7 85.0 84.6 83.6 84.5 84.3 | 1446.7 |
+| N | 75.4 | 75.4 74.7 76.2 75.7 75.7 75.4 74.6 | 1281.9 |
+
+R2 reads go on: B's 84.5 is at most the start's 111.2 less 15 (96.2); the
+bound gives back 26.7 of the 35.8 ns. What is left over N, 9.1 ns and 165
+instructions, is the two store-then-load pairs, the epoch word's three
+stores and one load, the record's four stores and `ticks()`, and the run
+slots' two read-modify-writes.
