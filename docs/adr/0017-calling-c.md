@@ -103,3 +103,22 @@ when every runner is in C beside ready work; no more than the asked number
 run Kajo code. A Process in C is not cut off by `terminate`, and a close
 with a call left in C gives up after its bound and leaves the VM to the
 process.
+
+Calling C, part 4a (`docs/modules/ffi-call-price.md`, "As built";
+2026-12-19): a call can leave the VM and come back with no mutex while no
+stop is requested and no round is open. The worker's word (inside, away,
+back, with the call's number) and the flag word are two store-then-load
+pairs, seq_cst on both sides: the worker stores its word and loads the
+flag; a stopper stores its bit and a round's opener its count, then each
+reads the workers' words. A stopper does not wait for a worker it reads
+away and waits for one it reads back; a round acknowledges a worker it
+reads away by proxy with its stack scanned; the call's record is read with
+no mutex, the word, the record and the word again. The young-collection
+model has it, and each of its rules off breaks a claim. A call of `labs`
+costs 87 to 88 ns that way against 111 the mutex way. By the part's rule it
+is not the default: the aligned A/B read outside the start against itself
+(`fib` at one worker, rows at eight) at equal instructions with
+`interpret` identical, the rows following where the code lies; and calls
+of 0 ns on eight workers at once take twice as long with no mutex, which
+the mutex had been hiding. The mutex way is the default;
+`KAJO_AWAY_MUTEX=0` is the fast way.

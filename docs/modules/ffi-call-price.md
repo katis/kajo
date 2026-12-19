@@ -411,3 +411,120 @@ worker's word, of the bit, of the count; a relaxed record) are not code
 switches: their faults need a store buffer, which a schedule of one thread
 at a time does not have (decision 70) and no held thread can make; the
 model holds them.
+
+### Step 6: the measurement and the rule's verdict
+
+**The verdict: the fast way is built and is not the default.** By R4 it
+becomes the default only if a to e all read yes; d read no on two readings
+(below). The mutex way, part 3's code whole, is the default again
+(`ForeignTestSwitches.fastWayByDefault` false); `KAJO_AWAY_MUTEX=0` in the
+environment, or the switch `awayMutexWay` false, is the fast way. Nothing of
+it was removed: the code, its tests, its seeded variants and its model stay.
+
+The rows (`~/kajo-scratch/ffi/price/step6/`, `measure.sh`, `measure2.sh`,
+`patches/run.sh`, `patches/read.py`; release `kajo`, one worker, the loop
+taken away, seven rounds, the arms rotated round by round). `run1` was made
+with the fast way the default (arm F, at e326ede's code), `run2` after the
+default went back (arm D the default, arm F0 the same binary with
+`KAJO_AWAY_MUTEX=0`, at a4aae04).
+
+The row (`labs` from a loop, interpreted), ns a call:
+
+| run | S | S2 | F or F0 (fast) | D (default) |
+|---|---|---|---|---|
+| run1 | 109.8 (107.6 to 112.5) | 110.4 (108.7 to 112.7) | 88.1 (87.4 to 89.1) | |
+| run2 | 111.3 (109.8 to 113.6) | 111.4 (110.7 to 114.2) | 87.2 (86.9 to 92.3) | 113.3 (110.9 to 120.3) |
+
+Every round is in `run1/row.txt` and `run2/row.txt`; instructions a call
+1817.5 (S), 1408.0 (F); 1818.0 (S), 1407.4 (F0), 1843.0 (D).
+
+Clause by clause:
+- R1: S and S2 differ by 0.6 ns (run1) and 0.1 ns (run2); 0.2 in step 1's
+  control. S is used as 1.5 ns, the floor.
+- R2: yes (step 2: the bound 84.5 against 111.2).
+- R3: yes (step 3).
+- R4a: yes. 88.1 against at most 109.8 less 12 (97.8); 87.2 against at most
+  99.3. The fast way gives back 21.7 and 24.1 ns of part 3's 27.6.
+- R4b: yes (R3).
+- R4c: yes. Part 3's and the follow-up's suites (`ForeignCSuites`,
+  `ForeignEngineTests`, `RandomForeignPrograms`, the relocation door) pass
+  with the fast way the default (55 and 5 tests,
+  `step4/suites-fast-1.txt`) and with `KAJO_AWAY_MUTEX=1` (63 and 5, the
+  new suite among them, `step4/suites-mutex-1.txt`), and again on the final
+  code commit both ways (below, "The checks by hand").
+- R4d: **no.** `interpret` is identical (the disassembly diff, below). The
+  aligned A/B is not inside the start against itself
+  (`~/kajo-scratch/ffi/price/ab-control/`): the control (fd924f7 against a
+  second export of fd924f7) reads 0.997 to 1.004 at one worker and 0.967 to
+  1.030 at eight. The head reads at one worker `fib` 1.029 (cycles 1.035)
+  and 1.015 (cycles 1.011) in two readings, every instruction ratio
+  1.000; at eight workers `fib` 1.111, `sends` 1.106 in the first reading
+  and `storeheavy` 1.061, `st-sends` 1.046, `arith` 1.043, `ivars` 1.040,
+  `alloc` 1.033, `fib` 1.035 in the second. The loop moved from 32 mod 64
+  to 0 mod 64: the fast way's code inlined into the call and the seam's
+  types are in objects linked before the interpreter's.
+- R4e: the tier (below, "The tier").
+- R6: the clause that failed, d, is a ratio of medians and S is a time; it
+  did not fail "by less than S" in any unit that can be compared, so R6 was
+  not applied; the second reading above was taken all the same, and it
+  failed too.
+
+The placement controls, run after the two readings to say what the rows
+follow (never committed pads, `patches/pad.py` 4 lines at the end of
+`Headless.swift`, which move the loop by 96 bytes; `ab-control/Hpad-w*`,
+`Spad-w*`, `log.txt`):
+
+| build | loop | `fib`, one worker | one-worker rows | eight-worker rows |
+|---|---|---|---|---|
+| the head with the pad | 32 mod 64 (the start's) | 1.010 (cycles 1.002) | 0.997 to 1.010 | 0.977 to 1.016 |
+| the start with the pad | 0 mod 64 (the head's) | 0.996 | 0.994 to 1.001 | 0.980 to 1.031 |
+
+The head's code with its loop moved 96 bytes reads inside the control at
+eight workers and `fib` 1.010 at one: the rows follow where the code lies.
+The start's code at the head's offset mod 64 is not slow, so it is not the
+offset in a line (decision 106's lesson: two layouts show that the layout
+matters, never which property of the address does). By the letter d reads
+no; the controls are said beside it and decide nothing.
+
+R5 (said, not decided). Rows that read worse than the start by more than S,
+first:
+- **A stop's time to safepoint with calls of 0 ns on eight workers**
+  (`step6/ttsp-calls`, forty full collections while eight Processes call
+  `labs` back to back; `run1/ttsp.txt`, seven rounds): S 3.67 to 4.33 ms of
+  time to safepoint over 80 stops (46 to 54 µs a stop), the longest 0.10 to
+  0.13 ms; F 6.01 to 6.66 ms (75 to 83 µs a stop), the longest 0.14 to 0.16
+  ms. F's eight Processes made 420 043 to 427 614 calls in the program's
+  length where S's made 800 111 to 851 982.
+- **A stop's time to safepoint with a call held** (`step6/ttsp-held`, one
+  Process in `usleep` 1.5 s, forty full collections; two workers): S 4 958
+  to 7 215 ns over 80 stops, F 14 414 to 19 543 ns: the stopper reads every
+  worker's word at each evaluation (0.1 to 0.2 µs a stop).
+- **The call that holds a buffer where it lies** (1 MiB of `crc32`, 381
+  calls): run1 S 40.20, S2 41.80, F 42.10 ms; run2 S 41.50, S2 40.50, F0
+  41.80, D 40.70 ms. F against S: +1.9 and +0.3 ms, inside S against S2
+  (1.6 and 1.0 ms) each time.
+- **The default's own row**: D, the mutex way through the new code, reads
+  113.3 ns against S's 111.3 (2.0 ns, 25 more instructions: the flag's
+  look, the word's look at the door, the slow way out of line); under the
+  hot JIT 109.0 against 109.0.
+
+The rest:
+- Under the hot JIT the row reads S 109.0, S2 109.0, F 85.7 (run1); S 109.0,
+  S2 108.6, D 109.0, F0 85.6 (run2); instructions 1860.2 against 1449.5.
+- 1 KiB of `crc32` (280 898 calls): run1 S 61.00, S2 63.50, F 54.30 ms;
+  run2 S 62.70, S2 61.80, D 60.70, F0 55.80 ms; 3539 instructions a call
+  against 3110.
+
+**Found, and the reason the fast way is not the price of parallel
+callers.** Calls of 0 ns on eight workers at once (`step6/par8`, each
+worker's Process 500 000 calls of `labs`, no stop): S 1.61 to 1.65 s, F
+3.42 to 3.53 s, at one worker S 65.1 to 67.2 ms and F 56.4 to 58.7 ms
+(`run1/par8.txt`). The step 1 cheat with neither `awayBegin` nor
+`awayEnd` (N) reads 3.41 and 3.42 s, B 3.38 and 3.48 s, and part 3's code
+with one piece left out reads 1.61 to 1.77 s (`run1/par8-arms.txt`): the
+contention is on the call's path outside going away, and part 3's mutex
+serialized it. The fast way without the run slots' count reads 3.08 to
+3.14 s (a build of the head with it left out). What is contended is not
+shown; the shared counters and reference counts of the shared entry and its
+type arrays are the candidates. No scheduling counter moved (no
+preemption, no spare, `overCapLeaves` 0; `run1/par8-counters.txt`).
