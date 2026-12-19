@@ -31,5 +31,9 @@ let package = Package(
         // under running workers (docs/models/native-tier.md).
         .target(name: "NativeTierModel", dependencies: ["ModelKit"], swiftSettings: optimized),
         .testTarget(name: "NativeTierModelTests", dependencies: ["NativeTierModel"]),
+        // Calling C, part 4b: the run slots' count and the watcher's wakes
+        // (docs/models/run-slots.md).
+        .target(name: "RunSlotsModel", dependencies: ["ModelKit"], swiftSettings: optimized),
+        .testTarget(name: "RunSlotsModelTests", dependencies: ["RunSlotsModel"]),
     ]
 )
