@@ -672,7 +672,11 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // new variants' hits of 200: nativeReuseWithoutCodeEpoch 80,
     // nativeReuseOnStopEpoch 22, nativeDeathKeepsLine 200,
     // nativeDeathBeforeBound 108, each first at seed 1.
-    .publishLineBeforeUnit: [4, 5, 6],
+    // Calling C, part 4a: the stopper's seq_cst bit and its reads of the
+    // workers' words are points now; publishLineBeforeUnit moved from 4 to
+    // 14 (5 hits of 200; ffi/price/step5/search-all-200.txt, where every
+    // other row's first seed is still inside its gate seeds).
+    .publishLineBeforeUnit: [14, 15, 16],
     .nativeReuseWithoutCodeEpoch: [1, 2, 3], .nativeReuseOnStopEpoch: [1, 2, 3],
     .nativeDeathKeepsLine: [1, 2, 3], .nativeDeathBeforeBound: [1, 2, 3],
     // Part 3's follow-up: nativeReuseOneReading is not found in 1...200
