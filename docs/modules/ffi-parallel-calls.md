@@ -797,3 +797,112 @@ under the hot JIT (the clone finds no lowering library).
 
 Decided: the lock-free way comes back as the default in a follow-up, said
 as a reversal of the rule's verdict (decision 125).
+
+## The follow-up: the lock-free way back, as the default
+
+Briefed 2026-12-19 by the main session, after its check of part 4b
+(decision 125), while the owner was away. Built by a build agent; nothing
+of it is built yet.
+
+### What it is
+
+Part 4a built a way for a C call to leave the VM and come back with no
+mutex; part 4b removed what parallel callers fought over, after which
+that way made eight callers as fast as one, and then took it out of the
+tree by its rule. The clause that decided compared a stop's time to
+safepoint with the mutex way's, which is low because the mutex way's
+callers stand in a queue; beside eight plain loops that call nothing a
+stop takes longer than it did beside eight lock-free callers ("The main
+session's check" above). This follow-up puts the lock-free way back, with
+step 4 (the run slots' count kept by each runner's own word), as the
+default, and lets a corrected rule decide. The rule
+(`~/kajo-scratch/ffi/parallel/followup/rule.txt`) was written before the
+agent started and after part 4b's numbers were read; it says so. This is
+a reversal of the first rule's verdict by the main session, which the
+owner may reverse.
+
+### What is known (each with its file)
+
+- The last code with both ways is f0433ca. There: one call 34 to 36 ns
+  the lock-free way against 51 to 57 the mutex way; eight callers' four
+  million calls in 37 to 39 ms against 771 to 835; zero8 and rebind8 with
+  every verifier wrong 0 in 53.3 and 11.2 million calls
+  (`~/kajo-scratch/ffi/parallel/verify/out/`).
+- 6aa3361 took it out; 3e2c06e and 98debe4 changed tests after it.
+- Beside stops with every verifier the lock-free way's watcher looked
+  6269 and 7755 times a run on f0433ca against 857 and 697 on the head
+  (zero8, rebind8); idle and one long call 0 looks.
+- rebind8's 150 rounds take 1228 to 1294 ms the lock-free way against
+  1137 to 1145 with the verifiers off (its callers make thirteen times
+  the calls meanwhile), and 7268 against 4494 with every verifier.
+- Part 4b's step 5 makes the watcher wait 5 ms between looks while a stop
+  is requested; whether a spare for a call still in C when the stop ends
+  then comes later is read, not measured.
+- `st-closures` at one worker reads 1.021 to 1.025 against ad600f3 on the
+  follow-up's start, following the start's code. The follow-up's A/B is
+  against its own start.
+
+### Parts, in order
+
+0. **The restore.** The lock-free way and step 4 as at f0433ca, on the
+   head: the code, the switches, the seam, the counters, the seeded
+   variants (every variant searched again over 200 seeds and its gate
+   seeds set from the search), `ForeignFastWayTests`, step 4's test and
+   its broken variant, the rows of the table tests. The tests that
+   3e2c06e and 98debe4 changed keep their later form, and
+   `ForeignParallelTests` run both ways again where they did. The models'
+   docs lose their "not built into the product" marks. The default is
+   the lock-free way; the mutex way stays a test switch, and
+   `KAJO_AWAY_MUTEX=1` in the environment, read once at a VM's start,
+   chooses it for a row.
+1. **The stale comment** at `ForeignTable.retired` (a call no longer
+   holds its entry as a strong local), and part 4a's doc line and ADR
+   0017's "Built" brought up to date.
+2. **The watcher beside stops, the lock-free way.** Why it looks seven
+   to ten times as often there as the mutex way (the counters first);
+   fixed if it is a fault, said if it is the price of callers that run.
+   And one row for step 5's 5 ms: a Delay that falls due just after a
+   stop while every runner is in C, both ways and on the start.
+3. **The rule's rows** on the final code, and its verdict. If it reads
+   no, nothing of the restore is kept: the tree goes back to the
+   follow-up's start but for step 1's comment and step 2's findings, and
+   that is the result. There is no third decision.
+4. **The measurement and the tier.**
+
+### Tests
+
+Every test of part 3, its follow-up, part 4a (restored) and part 4b
+passes in both ways. Each restored broken variant fails its check again
+(the run kept). The seeded variants are found inside their gate seeds or
+said. The main session's programs in both ways, interpreted and hot,
+every verifier where it names it: delay, sleepers, pipe, holds-a0,
+holds-acdb, term, churn, idle, onecall, zero8, par8 and rebind8
+(`~/kajo-scratch/ffi/parallel/verify/rebind8/`). One program of the
+agent's own that it has not written before.
+
+### The bar
+
+The rule's clauses. `interpret` identical instruction for instruction to
+the follow-up's start. `just arc-check`'s check 6 with its numbers
+unchanged, or a changed number said with its reason. No new field in
+`VMConfig`, `VMState` or the hot part of the safepoint state beyond what
+f0433ca had.
+
+### Not in this follow-up
+
+A new protocol. A change to how a stop counts its workers beyond
+f0433ca's. A view of a part of a buffer, errno, calls on the main thread
+(part 4c). A time bound in a gate.
+
+### Deliverables
+
+The commits; "## The follow-up as built" at this file's end, what is not
+met first; ADR 0017's "Built"; the hand-back.
+
+### Open questions (build the recommended option)
+
+1. Does `KAJO_AWAY_MUTEX` stay in product code? Recommended: yes, read
+   once at a VM's start, as a measurement knob that the doc names.
+2. If the rule reads no on one clause by a small margin, is the
+   lock-free way kept off by default in the tree, as part 4a left it?
+   Recommended: no; the rule says the tree goes back.
