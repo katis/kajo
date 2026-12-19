@@ -163,3 +163,11 @@ The agent's sanitizer, release, seeded and Linux runs by hand (read, not
 repeated). The new tests line by line. The time-to-safepoint rows. What
 parallel callers contend on. Why the watcher looks more on the fast way.
 A device, an app.
+
+## Corrected by decision 125
+
+"The main session's guess, the shared `foreignCalls` counter, is refuted"
+is wrong. Left out alone it changed nothing because the reference counts
+of the calling-C state and of the entry serialized the callers anyway;
+with those gone it costs 311 ms of eight callers' four million calls
+(`docs/decisions/125-calling-c-part-4b.md`, step 1's table).

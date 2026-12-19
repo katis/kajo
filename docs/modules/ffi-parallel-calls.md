@@ -4,8 +4,10 @@
 
 Briefed 2026-12-19 by the main session, after part 4a
 (`docs/modules/ffi-call-price.md`, decision 124), while the owner was away.
-Built by a build agent; nothing is built yet. It may end at its bound
-(step 2) with nothing built, and that is a result.
+Built by a build agent ("As built", "The main session's check" and
+`docs/decisions/125-calling-c-part-4b.md`): the fix is in the tree, and
+part 4a's lock-free way was taken out by the rule; a follow-up brings it
+back.
 
 ## What it is
 
@@ -713,3 +715,85 @@ at most). The four fuzzers built with libFuzzer and ran 2 052 317, 1 617 281,
 3 242 210 and 714 748 inputs. The tier's own A/B read `st-closures` 1.021
 at one worker again (and 1.067 at eight), the loop at 0 mod 64 against the
 start's 32.
+
+## The main session's check
+
+2026-12-19, on bdee452, under `~/kajo-scratch/ffi/parallel/verify/rule.txt`
+(written before the agent started; its hash and the rule's as they were).
+Files in `~/kajo-scratch/ffi/parallel/verify/`. The record is
+`docs/decisions/125-calling-c-part-4b.md`.
+
+What is not met comes first, and the first item is the main session's own:
+**the rule's clause d compared with the wrong arm.** It asked that a stop's
+time to safepoint beside eight callers, the lock-free way, be at most 1.5
+times the mutex way's, and the lock-free way was removed on 1.91. A control
+run after (`ttsp.sh`, `out/ttsp.txt`; 80 stops a launch, five interleaved
+rounds, ms for the 80):
+
+| arm | time to safepoint |
+|---|---|
+| f0433ca, eight callers, the mutex way | 2.90 to 3.73 |
+| f0433ca, eight callers, the lock-free way | 5.82 to 6.54 |
+| f0433ca, eight plain loops, no call | 6.76 to 7.14 |
+| the head, eight callers | 2.74 to 3.21 |
+| the head, eight plain loops, no call | 6.94 to 7.14 |
+
+Stopping eight busy workers costs about 87 µs a stop whatever they do; the
+lock-free way cost 77; the mutex way costs 40 because its callers stand in
+a queue at the mutex, where a stop finds them at once. The 1.5 was picked,
+and the arm it was measured against was low for the reason the part set
+out to remove. Clause Q3 could not be read either (P is negative at one
+caller).
+
+What the removed code did, by the main session's own rows (`rows.sh`,
+`out/rows.txt`; three interleaved rounds; the time with calls, ms):
+
+| arm | 1 caller | 2 | 4 | 8 |
+|---|---|---|---|---|
+| part 3's code (fd924f7) | 62 | 221 to 227 | 565 to 604 | 1551 to 1610 |
+| the head | 42 to 45 | 154 to 157 | 448 to 475 | 814 to 821 |
+| f0433ca, the mutex way | 43 to 47 | 158 to 162 | 463 to 523 | 771 to 835 |
+| f0433ca, the lock-free way | 37 | 37 | 36 to 37 | 37 to 39 |
+
+One call, by the main session's program (`out/price-mine.txt`, five
+interleaved rounds): part 3's code 90 to 102 ns, the head 49 to 53,
+f0433ca the mutex way 51 to 57, the lock-free way 34 to 36.
+
+The rest of the check:
+
+- The code read pointer by pointer: `Worker.foreign` is written for every
+  worker slot (`config.workerSlots`, the spares among them) and
+  `VM.counters` sums the same slots; the state is a `let` of `VMLife`; an
+  entry leaves the table only into the retired list, which `deinit` alone
+  empties; `foreignCall`'s guard is `foreignUnavailable` restated, and
+  `foreignCallByMethod` keeps the old guard, so the engine's optional call
+  is never skipped. `Workers/Safepoint.swift` and
+  `YoungCollection/Rounds.swift` have no diff against fd924f7. No fault
+  found. Stale: `ForeignTable.retired`'s comment still says a call holds
+  its entry as a strong local.
+- The disassembly of the hot path's objects, fd924f7 against the head
+  (`disasm/list.txt`): 461 functions compared, 460 the same,
+  `Interpreter.init(image:)` differs, none unpaired.
+- The programs on the head, interpreted and hot (`out/progs-1.txt`): all
+  as part 3 and part 4a read them, every verifier failure count 0, idle
+  and one long call 0 watcher looks. The new program `rebind8` (the
+  binding compiled again, `labs` and `llabs` in turn, and its class
+  reshaped, 150 times each, while eight workers call it; every verifier):
+  wrong 0 in 710 604 and 691 174 calls, the VM's count the callers' sum
+  and the main Process's 300 exactly.
+- The lock-free way on f0433ca with every verifier (`out/progs-both.txt`):
+  zero8 wrong 0 in 53.3 million calls, rebind8 wrong 0 in 11.2 million;
+  rebind8's 150 rounds took 7268 ms against 4494 the mutex way.
+- The tier from its files: every gate rc 0, no leftover, no THIN or PAST
+  row, the A/B's `st-closures` 1.021 at one worker as the agent says. The
+  doc's hunks are appended only; the agent touched neither `AGENTS.md` nor
+  `docs/PLAN.md`; no process left; no token in a kept file.
+- Read and not measured: with step 5 a spare for a call still in C when a
+  stop ends can come up to 5 ms later than before.
+
+Not verified: the agent's sanitizer, release, seeded and Linux runs by
+hand; the new tests line by line; the run slots' model; the lock-free way
+under the hot JIT (the clone finds no lowering library).
+
+Decided: the lock-free way comes back as the default in a follow-up, said
+as a reversal of the rule's verdict (decision 125).
