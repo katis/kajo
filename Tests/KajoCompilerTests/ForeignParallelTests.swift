@@ -15,15 +15,17 @@ import KajoForeign
 
 /// Eight callers forked at once, each making `calls` calls, the evaluating
 /// Process waiting on their marks; answers the wrong answers' sum. With
-/// `eight` each caller has a binding of its own (eight echo bindings of
-/// `FT`), else all eight call `FT i64:`.
+/// `eight` each caller has a binding of its own (eight bindings of `FT`
+/// whose C functions keep no state: the echo functions write one global,
+/// a data race between callers that ThreadSanitizer reports), else all
+/// eight call `FT add3:b:c:`.
 func parallelCallersExpression(calls: Int, eight: Bool, meanwhile: String = "") -> String {
-    let one = "[:k :n | (FT i64: n * 7 + k) = (n * 7 + k)]"
+    let one = "[:k :n | (FT add3: n * 7 b: k c: 1) = (n * 7 + k + 1)]"
     let each = """
-    {[:k :n | (FT i8: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT i16: n \\\\ 100) = (n \\\\ 100)].
-     [:k :n | (FT i32: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT i64: n \\\\ 100) = (n \\\\ 100)].
-     [:k :n | (FT u8: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT u16: n \\\\ 100) = (n \\\\ 100)].
-     [:k :n | (FT u32: n \\\\ 100) = (n \\\\ 100)]. [:k :n | (FT u64echo: n \\\\ 100) = (n \\\\ 100)]}
+    {[:k :n | (FT add3: n b: k c: 1) = (n + k + 1)]. [:k :n | (FT mix: 2.0 n: n) = (n + 3.0)].
+     [:k :n | (FT f32: 4.0) = 3.0]. [:k :n | (FT nine: n b: 0 c: 0 d: 0 e: 0 f: 0 g: 0 h: 0 i: 0) = n].
+     [:k :n | (FT u64: 16rF0F0F0F0F0F0F0F0) = 0]. [:k :n | FT neg8 = -1].
+     [:k :n | FT max8 = 255]. [:k :n | (FT not: n odd) = n even]}
     """
     return """
     | done wrong checks rebinds |
@@ -53,7 +55,7 @@ extension ForeignCSuites {
             defer { _ = vm.close() }
             // Resolve every binding first, so that the count below is of the
             // callers' calls only.
-            #expect(try fev(vm, "(FT i8: 1) + (FT i16: 1) + (FT i32: 1) + (FT i64: 1) + (FT u8: 1) + (FT u16: 1) + (FT u32: 1) + (FT u64echo: 1)") == "8")
+            #expect(try fev(vm, "(FT add3: 1 b: 1 c: 1) + (FT mix: 2.0 n: 1) asInteger + (FT f32: 4.0) asInteger + (FT nine: 1 b: 0 c: 0 d: 0 e: 0 f: 0 g: 0 h: 0 i: 0) + (FT u64: (FT u64: 1)) + FT neg8 + FT max8 + ((FT not: false) ifTrue: [1] ifFalse: [0])") == "267")
             let calls = 5_000
             let before = vm.vm.counters[.foreignCalls]
             let t0 = Date()
@@ -74,11 +76,11 @@ extension ForeignCSuites {
         @Test func aBindingCompiledAgainWhileEightWorkersCallItAnswersRight() throws {
             let vm = try foreignShell(ForeignTestSwitches(), workers: 8)
             defer { _ = vm.close() }
-            #expect(try fev(vm, "FT i64: 1") == "1")
+            #expect(try fev(vm, "FT add3: 1 b: 1 c: 1") == "3")
             let calls = 20_000
             let before = vm.vm.counters[.foreignCalls]
             let entries0 = vm.vm.life.foreign.entryCount
-            let rebind = "FT class compile: 'i64: v <Int64> ^<Int64> <cfunction: ''kt_echo_i64''>' classified: #calls. rebinds := rebinds + 1."
+            let rebind = "FT class compile: 'add3: a <Int64> b: b <Int32> c: c <UInt8> ^<Int64> <cfunction: ''kt_add3''>' classified: #calls. rebinds := rebinds + 1."
             let r = try fev(vm, parallelCallersExpression(calls: calls, eight: false, meanwhile: rebind))
             let made = vm.vm.counters[.foreignCalls] &- before
             let n = Int(r) ?? -1
@@ -92,7 +94,7 @@ extension ForeignCSuites {
         /// requested waits at its door, still listed as away, for the stop's
         /// length, and the watcher used to take it for a call in C seen at
         /// two looks and give runners that could not run. Three Processes
-        /// call `FT i64:` back to back on two workers (one always ready), and
+        /// call `FT add3:b:c:` back to back on two workers (one always ready), and
         /// the host asks for stops of 30 ms each. Every look taken in a stop
         /// counts no call twice; the broken variant `watcherActsInStop` (the
         /// code before the part) counts them (`watcherTwiceInStop`).
@@ -102,11 +104,11 @@ extension ForeignCSuites {
             sw.watcherActsInStop = broken
             let vm = try foreignShell(sw, workers: 2)
             defer { _ = vm.close() }
-            _ = try fev(vm, "FT box at: 1 put: false. FT i64: 1")
+            _ = try fev(vm, "FT box at: 1 put: false. FT add3: 1 b: 1 c: 1")
             var procs: [ShellProcess] = []
             for _ in 0..<3 {
                 procs.append(try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(
-                    "| n | n := 0. [FT box at: 1] whileFalse: [n := n + (FT i64: 1)]. n")], main: false)))
+                    "| n | n := 0. [FT box at: 1] whileFalse: [n := n + (FT add3: 1 b: 0 c: 0)]. n")], main: false)))
             }
             let c0 = vm.vm.counters
             var stops = 0
