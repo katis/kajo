@@ -203,6 +203,49 @@ Built by a build agent from 2026-12-19, on ad600f3. What is not met is
 said first, here, when the part ends; each step says its own as it goes.
 The toolchain is swiftly's swift.org 6.4.2, first on PATH.
 
+### Not met, said first
+
+- **The fast way is not the default; by the rule it is taken out of the
+  tree** (step 6). Q5's clause d read no: with the contention gone the fast
+  way made eight callers as fast as one, but a stop's time to safepoint
+  beside eight callers of 0 ns read 6.22 ms over 80 stops against the mutex
+  way's 3.26, 1.91 times where 1.5 is the most. Every call goes away and
+  comes back through the safepoint mutex, so **parallel callers still do
+  not scale**: eight callers of `labs`, 500 000 calls each, take 758 ms
+  where the start took 1614 and one caller's half million take less time
+  than the loop's `abs` (P(1) -4 ms). In every arm of step 1's split the
+  mutex way stayed at 1060 to 1791 ms at eight callers: the mutex
+  serializes them.
+- **Q3 cannot be read as written**: P is negative at one caller (a call of
+  `labs` is cheaper than the loop's `abs`), so by its letter the fast way
+  "scales" (P(8) at most twice P(1)) is not met (-14 against -20); read on
+  the program's own "with calls" time, 37 ms at one caller and 39 at
+  eight, it scaled. Said, not a gate.
+- **Two of Q7's rows read worse than the start by more than S**: zero8
+  with the verifiers off takes 1242 ms for its 150 rounds against 1181 and
+  1150 (its eight callers make twice the calls in that time), and beside
+  stops with every verifier on the watcher looks 903 times against 191 and
+  184 (step 5's fix: it no longer gives runners in a stop, so it stays
+  awake through the stops, looking every 5 ms; it starts no spare there
+  where the start started 6 and used them up).
+- **`st-closures` at one worker reads 1.024 in the A/B** at equal
+  instructions with `interpret` identical, and 1.025 with the head's loop
+  moved to the start's place; the start moved to the head's place reads
+  1.003. It follows the head's code, cause not established.
+- **Step 4 was built and taken out**: the run slots' count by the runners'
+  own words (Q4 read yes, the model first) needed the fast way's word and
+  went with it.
+- The first loaded sanitizer run of the new suites reported 45 data races,
+  every one in the tests' own C functions (`kt_echo_*` write one global);
+  the tests now call functions that keep no state. The stop test under the
+  sanitizer takes 211 to 218 s a case (the watcher looks in a stop about
+  once in 1000 stops there) and a tier's sanitizer gate leaves it to the
+  weekly run.
+- No broken variant makes the rebind test fail (it holds on the start
+  too), and the per-worker count's test (step 0's) passes on the start as
+  well: both state what must stay true.
+- Not done: no device row, no app row (no app calls C).
+
 ### Step 0: a row a gate can read
 
 `ForeignCSuites.ForeignParallelTests.eightCallersAtOnceGetEveryAnswerRight`
@@ -537,3 +580,96 @@ against 191 and 184 (601 of them in a stop: it no longer gives runners
 there, so its spares are not started, 0 against 6, and it stays awake
 looking every 5 ms through the stops; the spares the start started there
 were used up once or twice a run).
+
+### The A/B and the disassembly
+
+The aligned A/B of the final code (6aa3361) against the start (ad600f3),
+with the start against itself first and the two placement controls of the
+rule's clause e (`~/kajo-scratch/ffi/parallel/ab-control/`: `control.txt`,
+`head.txt`, `head-pad.txt`, `start-pad.txt`; the pads are part 4a's
+`pad.py`, 4 lines at the end of `Headless.swift`, `patches/head-pad.diff`
+and `start-pad.diff`, never committed):
+
+| | loop (mod 64) | one worker | eight workers | instructions |
+|---|---|---|---|---|
+| the start against itself | 32, 32 | 0.984 to 1.007 | 0.935 to 1.089 | 0.999 to 1.002 |
+| the head | 32, 0 | 0.992 to 1.006, `st-closures` 1.024 | 0.953 to 1.064 | 0.998 to 1.002 |
+| the head with its loop at the start's place | 32, 32 | 0.996 to 1.002, `st-closures` 1.025 | (one worker only) | 1.000 |
+| the start with its loop at the head's place | 32, 0 | 0.985 to 1.006, `st-closures` 1.003 | (one worker only) | 1.000 |
+
+`st-closures` at one worker reads 1.024 and 1.025 (cycles 1.024, 1.026) at
+equal instructions with `interpret` identical, outside the start against
+itself in the head and in the padded head; the start moved to the head's
+offset reads 1.003. So it follows the head's code and not the loop's offset
+in a line; which code, not established (no function the disassembly diff
+names is on a closure's path, and the fast way's removal shortened
+`Safepoint`'s object, which moves everything linked after it). By the
+letter of the rule's clause e this would read no; Q5 had been decided by d.
+The eight-worker rows lie inside the control's 0.935 to 1.089.
+
+The disassembly diff of the hot path's objects (`~/kajo-scratch/native-
+tier-core/part3/scripts/disasm-diff.sh`, the start against the final code;
+`~/kajo-scratch/ffi/parallel/disasm/final/list.txt`, 16:33): 454 functions
+compared, 417 the same, 37 differ, 62 unpaired. `interpret` is the same.
+Those that differ: `stopWorld` and its 29 specializations, `awayBegin`,
+`awayEnd`, `awayCallsNow`, `AwayRules.init` and its two enum tag functions
+(part 4a's fast way taken out: the code as at fd924f7), and
+`Interpreter.init(image:)` (the worker's new last field). The 62 unpaired
+are the fast way's functions and accessors the start has and the head no
+longer does (`awayBeginLocked`, `awayEndLocked`, `awayDoor`,
+`awayAfterFlag`, `awayCallFast`, `awayFastLocked`, `awayFastCameBack`,
+`awayRunner`, `AwayFast`'s and `AwayRules`' new fields' accessors).
+
+### The checks by hand
+
+On the final code commit 6aa3361 (the commits after it change tests and
+docs only; files in `~/kajo-scratch/ffi/parallel/`, each with its time):
+
+- `just seeded` (`gates/seeded-1.txt`, 16:31): rc 0, 17 tests in 5 suites,
+  the default `kajo` names none of the scheduler. Every variant searched
+  again over 200 seeds (`gates/search-all-200.txt`, 16:32): each found
+  variant's first seed inside its gate seeds (`publishLineBeforeUnit` 6,
+  its seeds back to 4 to 6 with the fast way gone; `hazardRule` 57;
+  `nativeRequestReadOutside` 16; `awayNoDoor` 4; the rest 1 or 2); the five
+  with no gate row not found, as before.
+- `just model-check` (`gates/model-check.txt`, 17:00): rc 0, 130 tests (124
+  and the run slots' model's 6).
+- `just ios-check` (16:59), `just apps` (17:02) and `just new-check` (17:10)
+  (`gates/xcode-checks.log`, `ios-check.txt`, `apps.txt`, `new-check.txt`):
+  rc 0 each, 0 warnings on both platforms, `ffi=0 KajoForeign=0` in every
+  app.
+- The kernel's 285 tests at `--verify-level all` (`gates/ktest-*.txt`,
+  17:01): interpreted, under `--jit all` and under `--foreign check`, 285
+  passed in each, `foreignFindings=0`.
+- `just arc-check` (`step6/arc-check-removal-2.txt`): rc 0, 162 of 162
+  names found, check 6 as in step 3's table.
+- The main session's programs (`runs/main-programs/progs.txt`,
+  `progs-hot.txt`; its `run2.sh` copied as `run3.sh` writing into this
+  directory, one way now), interpreted and hot: the Delay of 30 ms took 32
+  to 40 ms with every worker asleep in C; sleepers as part 3 read them;
+  pipe 3000 of 3000 rounds right at 1 and 8 workers; holds-a0 ends;
+  holds-acdb as part 3 read it (the held buffer's `become:` refused); term
+  answers false after 2.0 to 2.4 s naming `usleep` and ends at 5.9 s with
+  its ensure run; churn at four workers with every verifier 150 rounds,
+  wrong 0; zero8 with every verifier 150 rounds, wrong 0; par8 at 1, 2, 4
+  and 8 workers wrong 0; idle and one long call at two workers: 0 watcher
+  wake-ups and 0 looks. Every verifier failure count 0 (37 lines).
+- The agent's own program (`progs/mixpar/`, `runs/mixpar/runs.txt`): eight
+  Processes calling `labs` 200 000 times each while a ninth compiles the
+  binding again every 5 ms (208 to 243 rebinds a run), collections, a
+  Process in `usleep` terminated and a save, at 1, 4 and 8 workers,
+  interpreted and hot, verifiers off and all: every sum right, the save
+  made and resumed (the resumed image ran to its end right, `save true`),
+  1 600 001 calls counted in each, no verifier failure.
+- The new suites (`ForeignParallelTests`, `SwitchTableTests`,
+  `CoreWordRuleTests`) under ThreadSanitizer beside twelve loops, five
+  times (`runs/tsan/summary.txt`, 17:43 to 18:28, the stop test's loop as
+  committed in 98debe4, before its sanitizer trait): rc 0 each in 520 to
+  550 s, 0 reports, twelve loops of twelve alive; the stop test's wait read
+  210 to 218 s of its 600. The first five-run attempt (`runs/tsan-first-
+  stopped/`) reported 45 races in the tests' C functions and was stopped;
+  the second (`runs/tsan-second-stopped/`, three runs clean) was stopped to
+  run the stop test's final loop.
+- The new suites in a release build (`gates/new-suites-release.txt`): rc 0;
+  and in a debug build with `TestSizeTests` (`gates/new-suites-debug.txt`):
+  rc 0.
