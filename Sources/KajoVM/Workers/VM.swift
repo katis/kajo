@@ -484,7 +484,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe schedLock(state)
         let started = unsafe r.pointee.locked.pointee.startedSpares
         unsafe schedUnlock(state)
-        return unsafe (r.pointee.holders.load(ordering: .relaxed), r.pointee.away.load(ordering: .relaxed),
+        return unsafe (r.pointee.holders.load(ordering: .relaxed), runnersAway(state, r, seqCst: false),
                        r.pointee.maxRunning.load(ordering: .relaxed), started, r.pointee.spares,
                        r.pointee.watcherAwake.load(ordering: .relaxed), r.pointee.watcherQoS.load(ordering: .relaxed))
     }

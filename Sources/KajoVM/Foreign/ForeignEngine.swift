@@ -146,6 +146,12 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// A reading of a call's record takes it with no second look at the
     /// worker's word (`recordSecondLook` off).
     public var recordNoSecondLook = false
+    /// Calling C, part 4b (docs/models/run-slots.md): the broken variant of
+    /// the run slots' readers. A call made the fast way no longer adds to
+    /// the run slots' count; with this switch the readers (the watcher,
+    /// `makeReadyLocked`, a dequeue's slot, the budget check's cap) read the
+    /// count alone, so work made ready beside a fast call is not seen.
+    public var awayCountOnly = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -165,6 +171,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.awayMutexWay == b.awayMutexWay && a.fastNoLoadAfterAway == b.fastNoLoadAfterAway
             && a.fastNoLoadAfterBack == b.fastNoLoadAfterBack && a.fastStopperLoadsFirst == b.fastStopperLoadsFirst
             && a.fastBackReadAsAway == b.fastBackReadAsAway && a.recordNoSecondLook == b.recordNoSecondLook
+            && a.awayCountOnly == b.awayCountOnly
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.

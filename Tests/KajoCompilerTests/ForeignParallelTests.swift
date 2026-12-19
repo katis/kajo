@@ -91,5 +91,52 @@ extension ForeignCSuites {
             #expect(n % 1_000_000 >= 1, "the binding was not compiled again while the callers called")
             #expect(made == UInt64(8 * calls))
         }
+
+        /// Part 4b's run slots (docs/models/run-slots.md): a call made the
+        /// fast way no longer adds to the run slots' count; its runner's
+        /// word says it is away, and the readers read the words. The one
+        /// background runner is held in C (the fast way); a Process made
+        /// ready then (`makeReadyLocked` on the host's thread: the producer
+        /// of the pair) must wake the watcher, which gives it a spare. The
+        /// broken variant `awayCountOnly` (the readers read the count alone)
+        /// loses the wake: the Process does not run while the call is held
+        /// (the clause that runs out: it ran within 3 s).
+        @Test(arguments: [false, true])
+        func workMadeReadyBesideAHeldFastCallGetsARunner(broken: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = false
+            sw.awayCountOnly = broken
+            let vm = try foreignShell(sw, workers: 1)
+            defer { _ = vm.close() }
+            _ = try fev(vm, "FT box at: 2 put: 0. 0")
+            let held = try holdCall(vm, "FT hold. 7", margin: "foreign.parallel.beside.held")
+            let ready = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("FT box at: 2 put: 42. 0")], main: false))
+            let bound: Double = broken ? 3 : awayBound
+            let t0 = Date()
+            var met = false
+            while Date().timeIntervalSince(t0) < bound {
+                if vm.state(of: ready) == .terminated { met = true; break }
+                usleep(1_000)
+            }
+            let s = Date().timeIntervalSince(t0)
+            let word = vm.vm.awayWordForTest(1)
+            let c = vm.vm.counters
+            kt_release()
+            #expect(drive(vm, seconds: awayBound, margin: "foreign.parallel.beside.end") {
+                vm.state(of: held) == .terminated && vm.state(of: ready) == .terminated
+            })
+            vm.release(held)
+            vm.release(ready)
+            print("foreign parallel beside-held broken=\(broken) met=\(met) s=\(String(format: "%.3f", s)) word=\(word) sparesStarted=\(c[.sparesStarted]) watcherWakes=\(c[.watcherWakes]) box=\(try fev(vm, "FT box at: 2"))")
+            #expect(AwayWord.state(word) == AwayWord.away, "the held call did not go the fast way (word \(word))")
+            if broken {
+                #expect(!met, "with the readers reading the count alone the ready Process still ran beside the held call")
+            } else {
+                printMargin("foreign.parallel.beside.ran", .deadline, value: s, bound: bound)
+                #expect(met, "the Process made ready beside the held call did not run within \(bound) s")
+                #expect(c[.sparesStarted] >= 1)
+            }
+            #expect(try fev(vm, "FT box at: 2") == "42")
+        }
     }
 }

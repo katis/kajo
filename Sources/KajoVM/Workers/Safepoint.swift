@@ -146,11 +146,15 @@ func awayAfterFlag(_ vm: VMPointer, _ w: WorkerPointer) {
 
 /// Part 4 of part 3: a runner away gives its slot's running place back,
 /// and wakes the watcher when work waits beside the call (the follow-up's
-/// F2: seq_cst on both sides).
+/// F2: seq_cst on both sides). Calling C, part 4b (docs/models/run-slots.md):
+/// on the fast way the store of the pair is the worker's word, stored
+/// "away" seq_cst before this (`awayBegin`); the run slots' count is the
+/// mutex way's only, and its readers read the words too (`runnersAway`).
+/// Its broken variant `awayCountOnly`: the readers read the count alone,
+/// part 4a's readers beside this runner.
 @inline(__always)
 func awayRunner(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) {
     guard let r = unsafe w.pointee.runs, unsafe isRunner(vm, w) else { return }
-    unsafe r.pointee.away.wrappingAdd(1, ordering: .sequentiallyConsistent)
     let noRecheck = unsafe r.pointee.noRecheck
     let work = unsafe r.pointee.readyAny.load(ordering: .sequentiallyConsistent) != 0
         || (!noRecheck && r.pointee.signalsWatched && vm.pointee.externalHead.pointee.load(ordering: .sequentiallyConsistent) != 0)
@@ -235,9 +239,6 @@ func awayEnd(_ vm: VMPointer, _ w: WorkerPointer, _ rules: AwayRules) -> UInt64 
         unsafe rules.seam.at(.fastDoor, w.pointee.index)
     } else {
         (epoch, waited) = unsafe awayDoor(vm, w, call, rules)
-    }
-    if let r = unsafe w.pointee.runs, unsafe isRunner(vm, w) {
-        unsafe r.pointee.away.wrappingSubtract(1, ordering: .sequentiallyConsistent)
     }
     if rules.noZero {
         unsafe epochWake(vm, w, zero: false)

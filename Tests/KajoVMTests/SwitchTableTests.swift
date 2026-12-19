@@ -129,6 +129,7 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.fastStopperLoadsFirst": .test("ForeignFastWayTests.swift", "aWorkerPastItsFastDoorIsWaitedFor"),
     "ForeignTestSwitches.fastBackReadAsAway": .test("ForeignFastWayTests.swift", "aWorkerPastItsFastDoorIsWaitedFor"),
     "ForeignTestSwitches.recordNoSecondLook": .test("ForeignFastWayTests.swift", "aReadingOfACallIsOfOneCall"),
+    "ForeignTestSwitches.awayCountOnly": .test("ForeignParallelTests.swift", "workMadeReadyBesideAHeldFastCallGetsARunner"),
     "ForeignTestSwitches.awaySeam": .test("ForeignFastWayTests.swift", "aStopWhileAThreadIsBetweenItsStoreAndItsLoad"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),

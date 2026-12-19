@@ -580,6 +580,14 @@ enum Counter: Int, CaseIterable {
     /// flag set (they took the mutex to service rounds and wake a stopper),
     /// and fast-way returns that met it (the door under the mutex).
     case foreignAwaySlow, foreignDoorSlow
+    /// Calling C, part 4b, step 5 (docs/modules/ffi-parallel-calls.md):
+    /// what the watcher saw when it found a call it had seen at its look
+    /// before (the call it would give a runner): such looks, those taken
+    /// while a stop was requested, those where every call it saw again
+    /// stood with its word "back" or at the door (a worker coming back, not
+    /// a call in C), and the looks that then gave a runner (signalled an
+    /// idle one or started a spare).
+    case watcherTwice, watcherTwiceInStop, watcherTwiceBack, watcherActs
 }
 
 /// A snapshot of the counters.
