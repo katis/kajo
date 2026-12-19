@@ -906,3 +906,245 @@ met first; ADR 0017's "Built"; the hand-back.
 2. If the rule reads no on one clause by a small margin, is the
    lock-free way kept off by default in the tree, as part 4a left it?
    Recommended: no; the rule says the tree goes back.
+
+## The follow-up as built
+
+Built by a build agent from 2026-12-19, on d3144c5, under the rule
+`~/kajo-scratch/ffi/parallel/followup/rule.txt` (written by the main session
+before the agent started; never edited). Files in
+`~/kajo-scratch/ffi/parallel/followup/`. The toolchain is swiftly's
+swift.org 6.4.2, first on PATH (`part0/env.txt`).
+
+### Not met, said first
+
+- **The mutex way does not scale** (G5, said, not decided): T(8) 800 ms
+  against T(1) 44 ms, more than eight times. The lock-free way, the default
+  now, scales: T(8) 37 ms against T(1) 37.
+- **Two rows of G6 read worse than the mutex way of the same build by more
+  than S** (said first, not decided): `rebind8` with the verifiers off,
+  1261 ms for its 150 rounds against 1137 (the start 1137 and 1137, S 3
+  percent, 34 ms), its eight callers making 11.2 million calls in that time
+  against 0.83 million; and with every verifier, 7320 ms against 4562
+  (10.9 million calls against 0.76 million). The round Process shares the
+  workers with callers that really run; decision 125 read the same.
+- **A stop's time to safepoint with one call held** (`ttsp-held`, 2 workers,
+  80 stops) reads 15.6 µs the lock-free way and 15.8 µs the mutex way
+  against the start's 5.2 µs: about 0.13 µs a stop more, in both ways of the
+  head. The stopper reads every worker's word (seq_cst) whichever way the
+  calls go; part 4b's step 7 read the reverse (17.0 on its start with the
+  lock-free way in the tree, 6.2 without). Said, not decided.
+- **The watcher beside stops with every verifier** looks 1203 to 1299
+  times in `rebind8` the lock-free way against 684 to 693 the mutex way and
+  677 to 719 on the start; in `zero8` 965 to 1003 against 537 to 958 and
+  454 to 991. Part 2 below: the price of callers that are in C at every
+  look, not a fault; the seven to ten times of the brief was f0433ca's half
+  millisecond in a stop, which this tree does not have.
+- **Clause e is read with G1's spread.** The A/B's one-worker
+  `st-closures` row reads 0.978 in the head and 0.979 in the padded head
+  (faster), outside the start against itself without a floor (0.998) and
+  inside G1's 3 percent; `sends` reads 1.010 in the head and 1.000 in the
+  padded head. Read as written (G1: "a row's spread ... never less than 3
+  percent"), e reads yes; read without the floor, only a faster row lies
+  outside both.
+- `just arc-check`'s check 6 keeps the start's number for
+  `foreignCallLookingUp` (2): the restore reads 2 where f0433ca's script
+  said 1, so the script is the start's, unchanged.
+- Not done: no device row, no app row (no app calls C); the Linux pieces
+  and the sanitizer runs are below with their files.
+
+### Part 0: the restore
+
+62c5342. The lock-free way out of the VM for a C call and back (part 4a's
+fast way) and step 4 (the run slots' count kept by each runner's own word)
+are as they were at f0433ca: the diff of `Sources` from HEAD to f0433ca
+applied whole (`patches/restore-sources.diff`), and the tests' and the
+table tests' files as they were there (`patches/restore-tests.diff`):
+`ForeignFastWayTests`, step 4's test `workMadeReadyBesideAHeldFastCallGetsARunner`
+and its broken variant `awayCountOnly`, the seeded variants
+`fastNoLoadAfterBack`, `fastStopperLoadsFirst`, `fastBackReadAsAway` and
+`fastNoLoadAfterAway`, and the rows of `SwitchTableTests` and
+`CoreWordRuleTests`. `models/` has no diff against f0433ca: the models were
+never changed by the removal.
+
+What differs from f0433ca in `Sources` and `models` after the restore
+(`git diff f0433ca HEAD -- Sources models`, `part0/diff-vs-f0433ca.txt`),
+every hunk:
+
+| file | hunk | why |
+|---|---|---|
+| `Foreign/ForeignEngine.swift` | `fastWayByDefault` is true, and its comment | the brief: the lock-free way is the default; `KAJO_AWAY_MUTEX=1` chooses the mutex way, read when a VM's switches are made |
+| `Workers/Spares.swift` | the watcher waits 5 ms between looks while a stop is requested (`stopped ? 5_000_000 : 500_000`), and step 5's comment in its later form | part 4b's step 5 as kept: 6aa3361 added the 5 ms together with the removal, so a restore of f0433ca alone would have lost it |
+| `Foreign/ForeignCall.swift` | `ForeignTable.retired`'s comment | part 1 below |
+
+`models/`: none. In `Tests`, `ForeignParallelTests` keeps 3e2c06e's C
+functions with no state and 98debe4's stop loop and sanitizer row, and its
+eight-callers and rebind tests run both ways again (`mutexWay: [true,
+false]`), as at f0433ca; the stop test and step 4's test set the lock-free
+way explicitly. `scripts/check-hot-path-arc.sh` is the start's (above).
+
+Each restored test, both ways (`KAJO_AWAY_MUTEX=0` and `=1`, every switches
+made): `ForeignCSuites` with the table tests, 67 tests in 15 suites, rc 0
+each way (`part0/suites-M0-2.txt`, `suites-M1-2.txt`). The broken variants'
+cases are arguments of their tests and pass only when their check fails:
+`awayMutexWay` (`theMutexWayIsPart3sCode`), `fastNoLoadAfterAway`,
+`fastNoLoadAfterBack`, `fastStopperLoadsFirst`, `fastBackReadAsAway`,
+`recordNoSecondLook`, `awaySeam`, `awayCountOnly` (`beside-held
+broken=true met=false`) and `watcherActsInStop`; their lines are in the
+same files.
+
+The seeded variants, every one searched again over 200 seeds
+(`part0/search-all-200.txt`): each found variant's first seed is inside its
+gate row, so no row moved (`publishLineBeforeUnit` 14, 5 hits; the restored
+`fastNoLoadAfterBack` 3, 75 hits; `fastStopperLoadsFirst` 15, 18 hits;
+`fastBackReadAsAway` 9, 9 hits; `awayNoDoor` 4, 87 hits; `hazardRule` 57;
+`nativeRequestReadOutside` 16; `stopReleasedAsParked` 2; the rest 1 or 2).
+`fastNoLoadAfterAway`, `awayNotScanned`, `enterZero`,
+`publishOutsideParticipation` and `jitPublishIntoRetired` are not found, as
+before, and have no row.
+
+### Part 1: the stale comment
+
+60bf5a5: `ForeignTable.retired` now says that a call holds no reference
+of its own (since part 4b's step 3 the worker's line names the entry
+unretained) and that the list keeps the entry. Part 4a's doc line and ADR
+0017's "Built" are brought up to date with the verdict below.
+
+### Part 2: the watcher beside stops, the lock-free way
+
+The counters, `zero8` and `rebind8` with every verifier, eight workers,
+three launches an arm (`part2/zero8-verify-1-read.txt`,
+`rebind8-verify-1-read.txt`; then seven and three in the rule's block):
+
+| row | the start | the head, mutex way | the head, lock-free way |
+|---|---|---|---|
+| `zero8`, looks | 506 to 965 | 509 to 934 | 946 to 1128 |
+| of them in a stop | 204 to 602 | 198 to 600 | 579 to 599 |
+| `rebind8`, looks | 678 to 699 | 685 to 694 | 1168 to 1226 |
+| of them in a stop | 589 to 590 | 582 to 587 | 601 to 678 |
+| calls seen twice, spares started | 0 to 1 | 0 to 3 | 0 to 2 |
+
+The cause, by the counters: the seven to ten times of the brief compared
+f0433ca's lock-free watcher (6269 and 7755 looks, 5234 and 6665 of them in a
+stop, `verify/out/progs-both.txt`), which looked every half millisecond in a
+stop, with the head, which looks every 5 ms there (part 4b's step 5, kept
+here). With the 5 ms the looks in a stop are those of the start. What
+remains is outside stops: `rebind8` 483 to 612 looks against 98 to 108. The
+watcher looks while a runner is away, a slot is free and work waits; with
+eight callers on seven runners one caller always waits, and the lock-free
+callers are in C at almost every look (they make thirteen times the calls),
+where the mutex way's callers mostly stand in the mutex's queue, inside.
+No look finds a call twice (`watcherTwice` 0 in every lock-free launch of
+`rebind8`), so it gives no runner: the price of callers that run, not a
+fault. Not fixed: a watcher that slept while runners were away would make
+every such call take the scheduler lock to wake it.
+
+The Delay row (`progs/dstop`, `patches/dstop.sh`, `part3/run1/dstop.txt`,
+seven launches an arm, one event a launch): a waiter waits a Delay of 30
+ms, as many callers as runners sleep 300 ms in C (every runner away, no
+spare started), and the main Process asks for a full collection 22 ms in,
+lasting 12 ms, so the Delay falls due inside the stop. The waiter wakes in
+one of two ways in every arm: at the stop's end (0.01 to 0.02 ms after it,
+no spare started) or on a spare the watcher starts, 2.4 to 7.0 ms after the
+stop's end. The start: 0.01 once and 3.7 to 7.0 six times; the head the
+lock-free way: 0.01 to 0.02 four times and 2.5 to 6.9 three times; the
+mutex way 0.01 three times and 2.4 to 6.7 four times. Most of the late case
+is the Delay's own timer (about 4 ms late, decision 68) and the two looks
+after the stop; the 5 ms in a stop does not show apart from the start's.
+
+### Part 3: the rule's rows and its verdict
+
+On the final code (60bf5a5; the release `kajo` H, `a2021fc6a656`, against
+the start's binary twice, S and S2, `854936815e6b`; `part3/run1/`,
+2026-12-20 00:00 to 00:09, load 2.4 to 6.8, seven rounds, the arms rotated
+round by round, every round in the raw files; `patches/step3.sh`). The
+start's binary has the mutex way only, whatever `KAJO_AWAY_MUTEX` says.
+
+- **a, yes.** One caller, a call of `labs` from a loop, ns (`price.txt`,
+  `price-read.txt`; medians of seven): S 71.1, S2 69.8, H the mutex way
+  72.8, H the lock-free way 55.4; 55.4 is at most 72.8 less 12 (60.8).
+  Instructions a call: 1088.6 against 1517.1.
+- **b, yes.** T, the time with calls, ms (`rows.txt`, `rows-read.txt`):
+
+  | callers | S | S2 | H, mutex way | H, lock-free way |
+  |---|---|---|---|---|
+  | 1 | 43 | 44 | 44 | 37 |
+  | 2 | 159 | 156 | 159 | 37 |
+  | 4 | 484 | 497 | 477 | 36 |
+  | 8 | 785 | 771 | 800 | 37 |
+
+  (S and S2 in their mutex runs; their runs with `KAJO_AWAY_MUTEX=0` read
+  43, 153, 471, 786 and 43, 154, 478, 764.) The lock-free way is far below
+  the mutex way plus S at 2, 4 and 8.
+- **c, yes.** `zero8`, verifiers off, 150 rounds (`zero8.txt`,
+  `zero8-read.txt`): S 1215 ms, S2 1237 (S is 3 percent, 36 ms), H the
+  mutex way 1203, the lock-free way 1146 (53.5 million calls in that time
+  against 3.0 million).
+- **d, yes.** A stop's time to safepoint, 80 stops a launch, ms, the sum
+  over the launch's stops (`ttsp.txt`, `ttsp-read.txt`): H beside eight
+  lock-free callers of 0 ns 6.14 (5.83 to 6.37); H beside eight plain loops
+  7.07 and 6.96 (the loop arm twice: 6.83 to 7.20 and 6.66 to 7.33; its
+  spread 0.11, so 3 percent, 0.21). The bound read the strictest way, the
+  lower loop arm plus the spread, is 7.17. For reading only: H beside
+  eight mutex-way callers 3.18, S beside eight callers 3.23, S beside eight
+  loops 7.01.
+- **e, yes** (read with G1's spread; above). `interpret` is identical
+  instruction for instruction to the start's (the disassembly diff below).
+  The aligned A/B against the start, seven rounds, five arms rotated
+  (`ab-control/ab.txt`, `ab-read.txt`): every one-worker instruction ratio
+  is 0.9997 to 1.0005; the one-worker time rows:
+
+  | kernel | start against itself | head | head, its loop at the start's place | start, its loop at the head's place |
+  |---|---|---|---|---|
+  | alloc | 1.001 | 1.002 | 1.004 | 1.006 |
+  | arith | 0.999 | 1.000 | 0.999 | 0.999 |
+  | fib | 1.002 | 1.001 | 1.000 | 1.000 |
+  | ivars | 1.000 | 0.999 | 1.001 | 1.000 |
+  | sends | 1.001 | 1.010 | 1.000 | 1.009 |
+  | storeheavy | 0.998 | 1.000 | 0.999 | 0.998 |
+  | st-closures | 0.998 | 0.978 | 0.979 | 1.000 |
+  | st-ivars | 1.000 | 1.000 | 1.001 | 1.001 |
+  | st-sends | 0.995 | 0.998 | 0.997 | 0.996 |
+
+  Both sides' loops lie at 0 mod 64 (the start at 2816 mod 4096, the head
+  at 1664); the pads (`patches/head-pad.diff`, 48 lines, and
+  `start-pad.diff`, 123 lines, of `pad.py` at the end of `Headless.swift`;
+  never committed) put the head's loop at 2816 and the start's at 1664.
+  `sends` follows the place (1.010 in the head, 1.000 in the padded head,
+  1.009 in the padded start); `st-closures` follows the head's code (0.978
+  and 0.979 with the loop at either place, 1.000 for the start moved): the
+  2 percent part 4b's removal cost it (1.021 to 1.025) comes back. At eight
+  workers the start against itself spans 0.979 to 1.027 and the head 0.988
+  to 1.040 (`sends` 1.040, 1.025 padded, 1.035 for the start padded).
+- **f, yes.** The models: `just model-check` (below). Every test of part
+  3, its follow-up, part 4a and part 4b passes in both ways (part 0). Idle
+  and one long call read 0 watcher looks and 0 wakes in both ways,
+  interpreted and hot (`runs/progs/progs-1.txt`).
+- **g**: the tier, below.
+
+G5 (said): the lock-free way scales (T(8) 37 ms, T(1) 37); the mutex way
+does not (800 against 44). G4 did not apply: no clause failed. G6 (said):
+
+| row | S | S2 | H, mutex way | H, lock-free way |
+|---|---|---|---|---|
+| a call of `labs` under the hot JIT, ns | 70.3 | 70.6 | 72.4 | 52.0 |
+| 1 KiB of `crc32`, 280 898 calls, ms | 52.9 | 51.2 | 52.1 | 46.4 |
+| 1 MiB of `crc32`, 381 calls, ms | 42.0 | 40.5 | 41.3 | 40.9 |
+| eight bindings, one a caller, T(1), ms | 43 | 43 | 45 | 37 |
+| the same, T(8), ms | 822 | 792 | 805 | 37 |
+| eight callers of 1 KiB of `crc32`, T(8), ms | 621 | 639 | 660 | 106 |
+| eight callers of 1 MiB of `crc32`, T(8), ms | 37 | 37 | 37 | 37 |
+| `rebind8`, verifiers off, 150 rounds, ms | 1137 | 1137 | 1137 | 1261 |
+| `rebind8`, every verifier (three), ms | 4586 | 4589 | 4562 | 7320 |
+| `zero8`, every verifier (three), ms | 5011 | 4950 | 4908 | 4856 |
+| time to safepoint with one call held, 80 stops, µs | 5.2 | - | 15.8 | 15.6 |
+| the watcher's looks, `zero8` every verifier | 946 | 785 | 888 | 971 |
+| the same, `rebind8` every verifier | 685 | 681 | 692 | 1267 |
+
+(`price-hot-read.txt`, `crc-read.txt`, `rows-par8e-read.txt`,
+`rows-crc-read.txt`, `rebind8-off-read.txt`, `rebind8-all-read.txt`,
+`zero8-all-read.txt`, `ttsp-held-read.txt`; the S columns of the T rows
+are the start's mutex runs.) Every row's wrong answers 0. The Delay row is
+in part 2.
+
+**The verdict: yes, by a to f; g is the tier.** The lock-free way stays,
+as the default.
