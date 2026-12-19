@@ -83,6 +83,8 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             savedImages: SavedImages(), intern: lined(InternState()), internLock: makeMutex(), life: life))
         // Calling C, part 3: the broken variant of the proxy's scan.
         unsafe state.pointee.safepoint.pointee.awayNoScan = config.foreign?.switches.awayNotScanned ?? false
+        // Calling C, part 4a: the stopper's and the opener's side.
+        unsafe state.pointee.safepoint.pointee.fastRules = config.foreign?.switches.fastStopRules ?? FastStopRules()
         let seed = config.perturb?.seed ?? 0x9E37_79B9_7F4A_7C15
         for i in 0..<workerCount {
             unsafe workers[i] = Worker.make(image: image, vm: state, index: i, isMain: i == 0, flag: flag,
@@ -440,6 +442,21 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         for (k, c) in unsafe awayCallsNow(state) where k == i {
             guard let e = unsafe c.entry else { return "?" }
             return unsafe Unmanaged<ForeignEntry>.fromOpaque(e).takeUnretainedValue().name
+        }
+        return nil
+    }
+
+    /// Calling C, part 4a, tests: worker `i`'s word (its call's number
+    /// times four, plus 0 inside, 1 away, 2 back), read relaxed.
+    func awayWordForTest(_ i: Int) -> UInt64 { unsafe state.shared(i).pointee.away.load(ordering: .relaxed) }
+
+    /// Calling C, part 4a, tests: the call worker `i` is in as a reader
+    /// with no mutex reads it: its function's name and the call's number
+    /// (0 for a call made the mutex way), nil when it is in none.
+    func awayCallForTest(_ i: Int) -> (name: String, number: UInt64)? {
+        for (k, c) in unsafe awayCallsNow(state) where k == i {
+            let name = unsafe c.entry.map { unsafe Unmanaged<ForeignEntry>.fromOpaque($0).takeUnretainedValue().name } ?? "?"
+            return (name, c.seq >> 63 == 1 ? (c.seq & ~(1 << 63)) >> 6 : 0)
         }
         return nil
     }

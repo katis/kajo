@@ -584,6 +584,8 @@ public enum Headless {
             ("foreignHeldRefused", v[.foreignHeldRefused]), ("sparesStarted", v[.sparesStarted]),
             ("sparesExhausted", v[.sparesExhausted]), ("watcherWakes", v[.watcherWakes]), ("watcherLooks", v[.watcherLooks]),
             ("overCapLeaves", v[.overCapLeaves]),
+            // Calling C, part 4a: the fast way's calls that met the flag set.
+            ("foreignAwaySlow", v[.foreignAwaySlow]), ("foreignDoorSlow", v[.foreignDoorSlow]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),

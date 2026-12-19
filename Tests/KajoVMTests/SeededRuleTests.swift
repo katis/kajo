@@ -117,6 +117,9 @@ let coreWordTable: [String: CoreWordRow] = [
     // or a test switch acting on it)
     "VMState.flag": .point, "VMState.epoch": .point, "VMState.hazardsHeld": .point,
     "WorkerShared.hazard0": .point, "WorkerShared.hazard1": .point, "WorkerShared.epoch": .point,
+    // Calling C, part 4a: the worker's word, one side of the fast way's
+    // two store-then-load pairs (the young model's `awayWord`).
+    "WorkerShared.away": .point,
     "RelocationShared.epoch": .point, "RelocationShared.hazardsHeld": .point,
     "YoungShared.collecting": .point, "YoungShared.afterH1": .point, "YoungShared.scanWords": .point,
     "NurseryShared.rem": .point, "Scavenger.rem": .point,
@@ -188,7 +191,10 @@ let coreWordTable: [String: CoreWordRow] = [
     // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the run slots.
     "WorkerShared.exited": .notPoint("calling C, part 3, the follow-up: stored once (release) when a worker's thread leaves its loop, read (acquire) by shutdown before it joins"),
     "RunSlots.holders": .notPoint("calling C, part 3: written under the scheduler lock only; read relaxed at a budget check as a hint (a late leave costs one slice)"),
-    "RunSlots.away": .notPoint("calling C, part 3: written under the safepoint mutex only; read relaxed as a hint by the dequeue and the budget check"),
+    "RunSlots.away": .notPoint("calling C, part 3: seq_cst read-modify-writes by the worker going to C and coming back (under the safepoint mutex the mutex way, with none the fast way since part 4a); read relaxed as a hint by the budget check and seq_cst by the dequeue"),
+    "WorkerShared.callEntry": .notPoint("calling C, part 4a: the call's record, release stores before the worker's word, read relaxed between two looks at it"),
+    "WorkerShared.callRecord": .notPoint("calling C, part 4a: the call's record, release stores before the worker's word, read relaxed between two looks at it"),
+    "WorkerShared.stopEpoch": .notPoint("calling C, part 4a: stored relaxed at a stop's release before the flag's release read-modify-write, read relaxed after the fast door's seq_cst flag load"),
     "RunSlots.readyAny": .notPoint("calling C, part 3: written under the scheduler lock; read relaxed by awayBegin as a hint to wake the watcher, which reads it again under the lock"),
     "RunSlots.watcherAwake": .notPoint("calling C, part 3: written under the scheduler lock; read relaxed as a hint"),
     "RunSlots.watcherQoS": .notPoint("telemetry"),

@@ -121,6 +121,15 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.signalsNotWatched": .test("ForeignAwayFollowupTests.swift", "aDelayFiresWhileEveryRunnerIsInC"),
     "ForeignTestSwitches.watcherTimedWhenExhausted": .test("ForeignAwayFollowupTests.swift", "withTheSparesUsedUpTheWatcherSleeps"),
     "ForeignTestSwitches.shutdownJoinsUntimed": .test("ForeignAwayFollowupTests.swift", "aCallEnteredAfterShutdownLookedIsBounded"),
+    // Calling C, part 4a (docs/modules/ffi-call-price.md): the fast way's
+    // broken variants, the mutex way and the tests' seam.
+    "ForeignTestSwitches.awayMutexWay": .test("ForeignFastWayTests.swift", "theMutexWayIsPart3sCode"),
+    "ForeignTestSwitches.fastNoLoadAfterAway": .test("ForeignFastWayTests.swift", "aCallThatGoesAwayUnderAStopperWakesIt"),
+    "ForeignTestSwitches.fastNoLoadAfterBack": .test("ForeignFastWayTests.swift", "aCallThatComesBackDuringAStopReadsTheBit"),
+    "ForeignTestSwitches.fastStopperLoadsFirst": .test("ForeignFastWayTests.swift", "aWorkerPastItsFastDoorIsWaitedFor"),
+    "ForeignTestSwitches.fastBackReadAsAway": .test("ForeignFastWayTests.swift", "aWorkerPastItsFastDoorIsWaitedFor"),
+    "ForeignTestSwitches.recordNoSecondLook": .test("ForeignFastWayTests.swift", "aReadingOfACallIsOfOneCall"),
+    "ForeignTestSwitches.awaySeam": .test("ForeignFastWayTests.swift", "aStopWhileAThreadIsBetweenItsStoreAndItsLoad"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),
