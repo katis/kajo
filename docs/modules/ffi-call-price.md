@@ -4,8 +4,9 @@
 
 Briefed 2026-12-19 by the main session, after part 3
 (`docs/modules/ffi-leave-vm.md`, decision 123), while the owner was away.
-Built by a build agent; nothing is built yet. It may end at its bound
-(step 2) with nothing built, and that is a result.
+Built by a build agent ("As built", "The main session's check" and
+`docs/decisions/124-calling-c-part-4a.md`): the fast way is in the tree,
+off by default.
 
 ## What it is
 
@@ -679,3 +680,73 @@ landed at 32 mod 64 this time): one worker 0.999 to 1.007 (`fib` 1.007,
 `alloc` 1.005), eight workers 0.937 to 1.039 (`st-closures` 1.039),
 instructions 0.997 to 1.001; again outside the control at both counts.
 
+## The main session's check
+
+Made on 3ab2906 (the code a4aae04's, with two test-only commits and one of
+docs after it), under `~/kajo-scratch/ffi/price/verify/rule.txt`, written
+before the agent started; its files are in `~/kajo-scratch/ffi/price/verify/`.
+The record is `docs/decisions/124-calling-c-part-4a.md`.
+
+- The rule's file has the hash it was given. The hand-back read against
+  the brief's Tests, Bar and Deliverables and against the rule clause by
+  clause: nothing asked for is missing without being said.
+- The code beside the model, store by store. The worker's pair (its word
+  seq_cst, then the flag seq_cst) and the stopper's and the opener's (the
+  flag seq_cst, then each word seq_cst) are as the model has them. The
+  release stores the new epoch into every worker's `stopEpoch` before it
+  clears the bit with a releasing read-modify-write, so a fast door that
+  reads the flag 0 reads that epoch. The record's reading (the word, the
+  record, an acquire fence, the word again) is sound: the record's
+  release stores come after the store of "inside" for the call before.
+  Every reader of part 3's away state was found again (`runRound`, the
+  watcher, primitive 179, the shutdown, the close) and each reads the
+  fast calls too. A worker's line is 88 bytes of its 128.
+- One order differs from part 3: on the fast way the epoch word is
+  quiescent before the worker may scan its own stack for a round it owes
+  (`awayAfterFlag`). Read as safe: that scan reads the stack through the
+  worker's pinned base and the entries of live roots, as the proxy does.
+  Not shown by a test.
+- The model in a scratch copy (`models-mine/`, `out/models-mine.txt`):
+  the agent's 13 tests pass; of the main session's eight runs, the leave's
+  load off under sequential consistency is a deadlock where the call
+  returns after the collection and nothing in the stop configurations
+  (the model's stopper cannot sleep through a wake-up, as the agent
+  said); a relaxed word under sequential consistency finds nothing; the
+  word and the bit stored with release each break claim 9; "back" read as
+  away breaks claims 1 and 9 beside stops; no load after "back" with no
+  door breaks both.
+- The main session's programs both ways (`run2.sh`; `m` the default, `f`
+  with `KAJO_AWAY_MUTEX=0`), interpreted and hot: all as in part 3 (the
+  Delay of 30 ms 31 to 40 ms, the hold test ends, sleepers, pipes 3000 of
+  3000 at 1 and 8 workers, the held buffer's `become:` refused, terminate
+  false after 2 s and ended at 5.9 s, churn at 4 workers with every
+  verifier wrong 0). Idle and one long call: 0 watcher wakes, 0 looks.
+- A new program (`zero8/`): eight callers of 0 ns calls while a ninth
+  Process asks for 150 full collections, compiles and reshapes a class and
+  allocates; every verifier on, 8 workers, both ways, interpreted and hot:
+  wrong 0, 1350 verifier runs, 751 stops, no failure. The fast way took
+  5265 ms against 4849 (1379 against 1129 with the verifiers off), its
+  watcher looked 4680 times against 247 (1694 against 286) and counted its
+  spares used up 151 times against 5.
+- Parallel callers (`par8/`): 500 000 calls a worker. One worker 62 ms
+  the default way and 52 the fast way; two 226 and 121 to 148; four 615
+  to 645 and 743 to 758; eight 1.47 to 1.67 s and 3.36 to 3.56 s. The
+  agent's finding holds. A scratch build of the head without the shared
+  `foreignCalls` counter (`par-tree/`, `out/par-nocount.diff`) reads the
+  same, so that counter is not the cause.
+- Its own disassembly diff against fd924f7 (`disasm/`): 454 functions
+  compared, 418 the same, `interpret` among them, 36 differ: `stopWorld`
+  with its 29 specializations, `awayBegin`, `awayEnd`, `awayCallsNow`,
+  `AwayRules.init` and its two tag functions.
+- The price by its own program, five interleaved rounds
+  (`out/price-mine.txt`): the start 92 to 97 ns a call, the default 92 to
+  96, the fast way 67 to 72; under the hot JIT the default 99 and the
+  fast way 78.
+- The tier from its files: every gate rc 0, no leftover, no THIN or PAST
+  row; the docs' hunks are appended sections only; no process left, the
+  tree clean, no token in a kept file.
+
+Not verified: the agent's sanitizer, release, seeded and Linux runs by
+hand (read, not repeated); the new tests line by line; the
+time-to-safepoint rows; what parallel callers contend on; why the watcher
+looks more on the fast way.
