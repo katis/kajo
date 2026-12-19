@@ -643,6 +643,51 @@ suites, tools 43, kernel 285, the Linux gate's VM pieces 784.
 
 ## The follow-up
 
+**Not met, said first.**
+- The tier passed only on its fourth run. The core tier on 76028e8 reads
+  `check-tier done core failed=0 14070s`
+  (`~/kajo-scratch/ffi/leave-vm/check-5/gates.log`). The three before it
+  each failed, on tests and not on the follow-up's code:
+  - 7ea8c4a: `failed=2`.
+  - The three test gates again on 5ec8a43: `failed=2`.
+  - 793d07b: `failed=2`.
+
+  Four of the faults found on the way were in the follow-up's own new
+  tests (two broken cases that could pass, a `defer` order, F2's hook);
+  one was in its F3 count (fixed in 793d07b); three were part 3's own
+  tests (a wall clock on a marking cycle, two broken variants that a
+  concurrent collection or stop can hide); two are not the module's
+  (below). Each is said below with its count.
+- Two failures are not shown to be the follow-up's and are not explained,
+  each counted on both commits under a rule written first:
+  - `MarkerThreadTests.markingCompletesPromptlyAfterIdling` (a 3 s clock
+    on a marking cycle) and the held-install case under the start's rule
+    (`holdCall` never saw C hold the call) read 0 of 10 and 0 of 8 runs
+    on each commit.
+  - The Linux helper tally's zero is read in the lines as another suite
+    taking the count, and was not counted.
+
+  Neither test is changed but for `holdCall`'s failure line, which now
+  says where the Process stood.
+- F2(b), the store-buffering half, is fixed by orderings, not shown: no
+  test reaches it.
+- The seeded scheduler was not given the watcher (below, under F2).
+- F3's count missing an episode was seen once under the loaded sanitizer;
+  no forcing test was built for that order.
+- `apps` and `new-check` failed once, on an `unsafe` marker that Xcode's
+  compiler asks for and PATH's does not (`Spares.swift`, fixed in 7ea8c4a).
+- The main session's four programs were run through its `run.sh`, which
+  writes its images and build logs (`verify/out/<program>.img`,
+  `<program>-build.txt`) without the tag, so those files are now the
+  follow-up's builds. The run outputs carry the tag `-followup`.
+- The price was not measured again. The new seq_cst operations are on the
+  away path, in `makeReadyLocked` of a VM with spares, and in
+  `pushExternal`'s push (it was a release CAS). The disassembly diff lists
+  the same 37 functions as on 50dc4bb, and `interpret` is the same.
+- One margin line was fixed after the tier: the F2 test printed its wait's
+  margin in the broken case too, where it runs to its bound by design, and
+  the margins table marked it PAST (the last commit, test only).
+
 The main session sent the part back on 8fca07b with seven findings
 (`~/kajo-scratch/ffi/leave-vm/verify/`). Each fault has a test that
 failed on 8fca07b before its fix, F2's with its seam alone added
@@ -762,7 +807,7 @@ it.
 |---|---|---|
 | `awayBegin` | stores `away` (seq_cst); with a ready Process or a pending signal and the watcher asleep, takes the scheduler lock and wakes it if it has something to do | `watcherNoRecheck` (the watcher's half of this pair) |
 | `makeReadyLocked` | stores `readyAny` (seq_cst), loads `away` (seq_cst); a runner away and no idle worker: wakes it | (none) |
-| `pushExternal` | pushes (seq_cst); no idle worker: wakes it if it has something to do | `signalsNotWatched` |
+| `pushExternal` | pushes (seq_cst); no idle worker: wakes it if it has something to do | `signalsNotWatched`; `watcherNoRecheck` too (8fca07b's watcher whole, since 741e649) |
 | the save's release | wakes it if it has something to do | (none) |
 
 **F3: with the spares used up, the watcher looked every half
@@ -770,9 +815,19 @@ millisecond.** It did so for as long as the calls lasted (the main
 session: 1214 looks and 574 counts in about 1.5 s).
 
 *Fixed.* "Exhausted" (a runner away, work waiting, a slot free, no idle
-runner and no spare left) is not something to do: the watcher counts
-`sparesExhausted` once and sleeps untimed. Each later wake counts once
-more and sleeps again, so the count follows events, never time.
+runner and no spare left) is not something to do: the watcher sleeps
+untimed. `sparesExhausted` counts each episode once, so the count follows
+events, never time. An episode starts at the first evaluation that finds
+the state, whoever makes it: the watcher, or a waker (`awayBegin`,
+`makeReadyLocked`, `pushExternal`, a save's release). It ends at the first
+evaluation that finds anything else (`RunSlotsLocked.exhaustedNoted`,
+under the scheduler lock).
+
+The first form of the fix counted only the watcher's own looks. Under the
+loaded sanitizer (check-3, on 5ec8a43) the spare went to C after the
+watcher's last look; `awayBegin` evaluated "exhausted" and woke nobody;
+the count read 0 and the test failed. Corrected in 793d07b. That failure was seen once; no forcing test was built for this
+order (a seam would be needed after the watcher's second look).
 
 What wakes it:
 - a call that goes away;
@@ -861,3 +916,154 @@ worker leaves is acknowledged by nobody.
 In `away`, the call returns on its own, M acknowledges after the door,
 and nothing is lost: the round was opened before M left. M still ran in
 the VM then, and its stack had not changed since.
+
+**The follow-up's checks by hand** (`followup/gates/`, `byhand.log`), on
+82669b7, the last commit that changes code. 76028e8 after it changes one
+test only. Earlier passes, which read the same but for what is said below,
+are in `followup/gates/684a5a8/` (the Xcode three on 7ea8c4a) and
+`followup/gates/793d07b/`.
+
+| check | result |
+|---|---|
+| the main session's programs, `run.sh delay sleepers pipe holds-a0`, `OPTS="--workers 1"`, interpreted and hot | rc 0 each; the Delay 31 and 37 ms (2010 before); holds-a0 ends (it hit its timeout before); sleepers `sparesExhausted` 3 and 3 (574 before) |
+| the new and the away suites under the loaded sanitizer | rc 1 in 1959 s, one case of 66 tests: part 3's no-flush broken case answered 12 (below); no report, 12 loops alive at the end. On 793d07b: rc 0 in 1972 s |
+| the same in a release build | rc 0 in 218 s |
+| `just seeded` | rc 0 in 205 s |
+| `just model-check` | rc 0 in 65 s, 111 tests |
+| `just ios-check`, `just apps`, `just new-check` | rc 0, 0 warnings (the first pass failed both builds on one warning, above) |
+| the Linux pieces `build kernel-test vm-tests vm-tests-load` | rc 0 in 1755 s, 285 of 285 and 784 tests, 12 of 12 loops alive |
+| the disassembly diff against 091593e | 422 compared, 385 the same, 37 differ, 49 unpaired: the same list as on 50dc4bb, `interpret` the same |
+
+**The tier.** `just check 091593e` on 7ea8c4a, detached
+(`~/kajo-scratch/ffi/leave-vm/check-2/`): `check-tier done core failed=2
+14072s`. Every gate but two passed:
+
+| gate | time | the first tier on ca3b1c2 |
+|---|---|---|
+| `swift-test-load` | 898 s | 830 s |
+| `tsan-load` | 6122 s | 6187 s |
+| `test-release` | 234 s | 152 s |
+| `linux` | 1806 s | 1935 s |
+
+The two failures:
+- `swift-test-load`:
+  `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce(.finalMark,
+  startsRule: false)`, `ended=false inS=10.012`. The case waits for a whole
+  marking cycle, which is the marker thread's CPU, under a 10 s wall clock.
+  Kept runs read 0.003 to 8.3 s (3.3 to 8.3 under the sanitizer, of 60).
+  Under a rule written first (`followup/thin/rule.txt`, 10:44) it was
+  counted alone beside twelve loops, eight runs a commit alternating: 0 of
+  8 on 8fca07b (0.041 to 0.668 s) and 0 of 8 on 7ea8c4a (0.051 to 0.471 s;
+  `followup/thin/count.txt`). Not shown to be the follow-up's. It fails
+  only with the suite's load, which was not reproduced.
+  *Fixed* in 5ec8a43: the case waits on `awayBound` (120 s, 600 under the
+  sanitizer) and asserts that the cycle ended while C still held the call.
+- `tsan-load`: one report, in
+  `ForeignCopyNeededTests.withAShortObjectPassedWhereItLiesCsWritesAreLost(.collected)`,
+  a broken variant (`directForAny`). C's write in `kt_hold_fill` raced the
+  young collector's read in `copyBody`. The first tier ran the same case
+  with the same counts and no report. Since part 3 a young collection runs
+  while the worker is in C, so the two broken variants that give C a body
+  the collector moves race by construction (`followup/thin/tsan-report.txt`).
+  *Fixed* in 5ec8a43: both run in the plain gates only
+  (`.plainGatesOnly`, the row `ForeignCopyNeededTests.brokenVariants` of
+  `sizedTests`) and in every other build, as AGENTS.md says such a variant
+  is.
+
+**The three test gates again** on 5ec8a43, through the gate library
+(`~/kajo-scratch/ffi/leave-vm/check-3/`): `done failed=2 7254s`.
+- `test-release` passed in 263 s.
+- `tsan-load` failed once, in my own F3 test: `sparesExhausted` read 0
+  (the count's fault above, fixed in 793d07b). There were no reports, and
+  the copies' broken variants were skipped. The held final mark read
+  2.524 s of its 600.
+- `swift-test-load` failed once, in a test this module does not touch:
+  `MarkerThreadTests.markingCompletesPromptlyAfterIdling`, where cycle 1
+  did not finish within its 3 s after idling. Its VM has no foreign
+  configuration. In the kept plain test-gate outputs it read 0.53 ms to
+  2409.6 ms (0.80 of the bound), and never ran out before. It was counted
+  under a rule written first (`followup/thin/rule-marker.txt`), below.
+
+Three runs of the follow-up's suite under the loaded sanitizer on the
+fixed count (`followup/tsan-f3.txt`) read `sparesExhausted=1` and no looks
+each time. Run 1 had one report, a fault of the F1 test's own: its `defer`
+closed the pipe before the VM, and the Delay's Process, which the broken
+case does not wait for, wrote to it. Corrected in 793d07b (the VM closes
+first, in one `defer`, in both pipe tests).
+
+The marker test's count under its rule (`followup/thin/count-marker.txt`):
+alone, beside twelve loops, ten runs a commit alternating. Cycle 1 read
+0 of 10 failures on 8fca07b (10 to 138 ms) and 0 of 10 on 793d07b (7 to
+128 ms). Not shown to be the follow-up's. The test is not changed here; it
+is named for the main session as thin, its wait a clock on the marker's
+CPU.
+
+**The tier on 793d07b** (`~/kajo-scratch/ffi/leave-vm/check-4/`): `check-tier
+done core failed=2 14352s`. Every gate but two passed, `tsan-load`
+included (6206 s). The two failures:
+- `swift-test-load` (1161 s):
+  `aStopDuringAHeldCallReturnsAtOnce(.install, startsRule: true)`. Its
+  `holdCall` waited 120 s and C never held the call; the line says nothing
+  more. Under a rule written first (`followup/thin/rule-install.txt`) the
+  test was counted alone beside twelve loops, 8 runs a commit: 0 failures
+  of 8 on 8fca07b and 0 of 8 on 793d07b. The compiler bundle's
+  `ForeignCSuites` was counted 3 runs a commit: 0 of 3 on 8fca07b, and 2
+  of 3 on 793d07b, both failures broken cases of the follow-up's own new
+  tests (below). Not shown to be the follow-up's, and not explained. Per
+  the rule, `holdCall` now says where the Process stood (its state, its
+  answer, the call each worker is in) when C never holds the call.
+- `linux`, the plain VM piece:
+  `randomProgramsAgreeWithTheirModelWithDependencies(preemptEveryPoll)`
+  read `primCalls=0` and every other field 0. The same run's `replacing`
+  suite read 6434 calls for that configuration where the loaded piece read
+  2981. `HelperTally.key(config)` is keyed by configuration alone, so the
+  `replacing` suite took this suite's count ("a tally under a key is a
+  tally", AGENTS.md; `followup/thin/linux-helper.txt`, logs in
+  `check-4/linux-logs/`). Read from the lines, not counted. The follow-up
+  touches neither file, and the loaded piece passed.
+
+The follow-up's own tests, counted beside twelve loops
+(`followup/thin/count-install.txt`, `count-suite5.txt`): two broken cases
+passed when they must fail.
+- **F4's** (`shutdownJoinsUntimed`): the Process polled the gate mostly
+  inside C, so the broken check's re-reads kept finding it away until its
+  bound. It then gave up and named `kt_gate`, as the fix does. The loop
+  now runs Kajo code between polls (741e649).
+- **F2's** (`watcherNoRecheck`), twice:
+  - An outside signal woke the broken watcher through F1's wake. The
+    broken variant is now 8fca07b's watcher whole, so F1's wake is left
+    out too (741e649).
+  - With one worker, a slice that ended while the spawned Process polled
+    the gate ran the forked Process before the hold, with no spare
+    started. The fork is now at priority 0, below the spawner's (82669b7).
+
+Part 3's `aSendAfterACallRunsAMethodInstalledDuringIt(noFlush: true)`
+answered 12 in the sanitizer run by hand on 82669b7, where the broken
+variant must answer 11. The kept runs read 11 in 52 runs and 12 once
+before. A stop the worker parks in between the door and the send flushes
+its cache by the park's own `noteEpoch`, so under load the broken variant
+can miss. The follow-up adds no stop. Corrected in 76028e8: the broken case
+takes fresh VMs, up to five, until one shows the fault, and prints its
+rounds. The fixed case stays a single round.
+
+**The tier on 76028e8** (`~/kajo-scratch/ffi/leave-vm/check-5/`), started
+after the checks by hand in one detached chain: `check-tier done core
+failed=0 14070s`.
+
+| gate | time |
+|---|---|
+| `swift-test-load` | 884 s |
+| `tsan-load` | 6111 s |
+| `test-release` | 250 s |
+| `linux` | 1882 s |
+| `ab` | 357 s |
+
+Test counts:
+- the VM shard: 766 tests in 44 suites;
+- the random shard: 17;
+- the resume shard: 2;
+- the compiler shard: 320 in 70 suites;
+- the tools phase: 43;
+- the kernel: 285;
+- the Linux gate's VM pieces: 784.
+
