@@ -588,6 +588,9 @@ enum Counter: Int, CaseIterable {
     /// a call in C), and the looks that then gave a runner (signalled an
     /// idle one or started a spare).
     case watcherTwice, watcherTwiceInStop, watcherTwiceBack, watcherActs
+    /// The watcher's looks taken while a stop was requested (the flag's
+    /// stop bit set when it read the calls).
+    case watcherLooksInStop
 }
 
 /// A snapshot of the counters.

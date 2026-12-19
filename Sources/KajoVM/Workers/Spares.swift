@@ -68,6 +68,9 @@ import Synchronization
     /// Calling C, part 4b's broken variant (`awayCountOnly`): the readers
     /// read the count alone, part 4a's readers beside part 4b's runner.
     let countOnly: Bool
+    /// Calling C, part 4b, step 5's broken variant (`watcherActsInStop`):
+    /// the watcher counts a call seen twice across looks taken in a stop.
+    let actsInStop: Bool
 
     init(cap: Int, firstSpare: Int, spares: Int, switches: ForeignTestSwitches = ForeignTestSwitches()) {
         self.cap = cap
@@ -77,6 +80,7 @@ import Synchronization
         signalsWatched = !switches.signalsNotWatched
         timedWhenExhausted = switches.watcherTimedWhenExhausted
         countOnly = switches.awayCountOnly
+        actsInStop = switches.watcherActsInStop
         unsafe watchCond = makeCond()
         unsafe locked = lined(RunSlotsLocked())
     }
@@ -284,18 +288,32 @@ func watcherLoop(_ vm: VMPointer) {
         unsafe schedUnlock(vm)
         let calls = unsafe awayCallsNow(vm).filter { unsafe isRunner(vm, vm.worker($0.worker)) }
         unsafe vm.count(.watcherLooks)
-        let twice = calls.contains { seen.contains($0.call.seq) }
+        let inStop = unsafe vm.pointee.flag.pointee.load(ordering: .relaxed) & 1 != 0
+        if inStop { unsafe vm.count(.watcherLooksInStop) }
+        // Part 4b, step 5: while a stop is requested no runner runs Kajo
+        // code, and a worker whose call came back during the stop stands at
+        // its door with its word "away" (and the mutex way's still listed)
+        // for the stop's length: a call seen at two looks then is most often
+        // no call in C at all, and a runner given in its place could do
+        // nothing before the stop ends. So no call counts as seen twice
+        // across a look taken in a stop; a call still in C after the stop is
+        // seen at the two looks after it (counters: `watcherTwiceInStop`
+        // was every one of the fast way's 1197 to 1223 such looks beside
+        // stops with every verifier on, and their spares used up 149 to 150
+        // times; ~/kajo-scratch/ffi/parallel/step5/zero8-2.txt).
+        let stopped = unsafe inStop && !r.pointee.actsInStop
+        let twice = !stopped && calls.contains { seen.contains($0.call.seq) }
         if twice {
             // Part 4b, step 5: what a call seen again was (a counter each).
             unsafe vm.count(.watcherTwice)
-            if unsafe vm.pointee.flag.pointee.load(ordering: .relaxed) != 0 { unsafe vm.count(.watcherTwiceInStop) }
+            if inStop { unsafe vm.count(.watcherTwiceInStop) }
             let again = calls.filter { seen.contains($0.call.seq) }
             if again.allSatisfy({ c in unsafe c.call.seq &>> 63 == 1
                     && AwayWord.state(vm.shared(c.worker).pointee.away.load(ordering: .relaxed)) == AwayWord.back }) {
                 unsafe vm.count(.watcherTwiceBack)
             }
         }
-        seen = Set(calls.map { $0.call.seq })
+        seen = stopped ? [] : Set(calls.map { $0.call.seq })
         unsafe schedLock(vm)
         let work = unsafe anyReadyLocked(vm, main: false)
             || (r.pointee.signalsWatched && !r.pointee.noRecheck && externalPending(vm))

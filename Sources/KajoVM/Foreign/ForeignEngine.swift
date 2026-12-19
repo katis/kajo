@@ -152,6 +152,11 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// `makeReadyLocked`, a dequeue's slot, the budget check's cap) read the
     /// count alone, so work made ready beside a fast call is not seen.
     public var awayCountOnly = false
+    /// Calling C, part 4b, step 5's broken variant: the watcher counts a
+    /// call seen at two looks taken while a stop is requested, as before
+    /// the part (a worker standing at its door through the stop reads as a
+    /// call in C, and the watcher gives runners nobody can use).
+    public var watcherActsInStop = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -171,7 +176,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.awayMutexWay == b.awayMutexWay && a.fastNoLoadAfterAway == b.fastNoLoadAfterAway
             && a.fastNoLoadAfterBack == b.fastNoLoadAfterBack && a.fastStopperLoadsFirst == b.fastStopperLoadsFirst
             && a.fastBackReadAsAway == b.fastBackReadAsAway && a.recordNoSecondLook == b.recordNoSecondLook
-            && a.awayCountOnly == b.awayCountOnly
+            && a.awayCountOnly == b.awayCountOnly && a.watcherActsInStop == b.watcherActsInStop
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.

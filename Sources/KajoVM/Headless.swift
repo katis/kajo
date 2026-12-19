@@ -589,6 +589,7 @@ public enum Headless {
             // Calling C, part 4b, step 5: what the watcher saw at a call seen twice.
             ("watcherTwice", v[.watcherTwice]), ("watcherTwiceInStop", v[.watcherTwiceInStop]),
             ("watcherTwiceBack", v[.watcherTwiceBack]), ("watcherActs", v[.watcherActs]),
+            ("watcherLooksInStop", v[.watcherLooksInStop]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),

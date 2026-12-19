@@ -138,5 +138,51 @@ extension ForeignCSuites {
             }
             #expect(try fev(vm, "FT box at: 2") == "42")
         }
+
+        /// Part 4b, step 5: a worker whose call comes back while a stop is
+        /// requested stands at its door with its word "away" for the stop's
+        /// length, and the watcher used to take it for a call in C seen at
+        /// two looks and give runners that could not run. Three Processes
+        /// call `FT i64:` back to back on two workers (one always ready), and
+        /// the host asks for stops of 30 ms each. Every look taken in a stop
+        /// counts no call twice; the broken variant `watcherActsInStop` (the
+        /// code before the part) counts them (`watcherTwiceInStop`).
+        @Test(arguments: [false, true])
+        func theWatcherCountsNoCallSeenTwiceInAStop(broken: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.awayMutexWay = false
+            sw.watcherActsInStop = broken
+            let vm = try foreignShell(sw, workers: 2)
+            defer { _ = vm.close() }
+            _ = try fev(vm, "FT box at: 1 put: false. FT i64: 1")
+            var procs: [ShellProcess] = []
+            for _ in 0..<3 {
+                procs.append(try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(
+                    "| n | n := 0. [FT box at: 1] whileFalse: [n := n + (FT i64: 1)]. n")], main: false)))
+            }
+            let c0 = vm.vm.counters
+            var stops = 0
+            let t0 = Date()
+            // Stops until the watcher has looked in one a few times, or a bound.
+            while Date().timeIntervalSince(t0) < awayBound {
+                vm.vm.inspect { _ in usleep(30_000) }
+                stops += 1
+                let c = vm.vm.counters
+                if stops >= 20 && c[.watcherLooksInStop] &- c0[.watcherLooksInStop] >= 12 { break }
+            }
+            let c1 = vm.vm.counters
+            _ = try fev(vm, "FT box at: 1 put: true. 0")
+            #expect(drive(vm, seconds: awayBound, margin: "foreign.parallel.stops.end") { procs.allSatisfy { vm.state(of: $0) == .terminated } })
+            for p in procs { vm.release(p) }
+            let looks = c1[.watcherLooksInStop] &- c0[.watcherLooksInStop]
+            let twice = c1[.watcherTwiceInStop] &- c0[.watcherTwiceInStop]
+            print("foreign parallel stops broken=\(broken) stops=\(stops) looksInStop=\(looks) twiceInStop=\(twice) acts=\(c1[.watcherActs] &- c0[.watcherActs]) sparesStarted=\(c1[.sparesStarted]) sparesExhausted=\(c1[.sparesExhausted] &- c0[.sparesExhausted])")
+            #expect(looks >= 1, "the watcher took no look in a stop")
+            if broken {
+                #expect(twice >= 1, "the code before the part counted no call twice in a stop: the case was not reached")
+            } else {
+                #expect(twice == 0)
+            }
+        }
     }
 }
