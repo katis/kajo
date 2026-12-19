@@ -450,6 +450,14 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// times four, plus 0 inside, 1 away, 2 back), read relaxed.
     func awayWordForTest(_ i: Int) -> UInt64 { unsafe state.shared(i).pointee.away.load(ordering: .relaxed) }
 
+    /// Calling C, part 4a, tests: the function worker `i`'s call record
+    /// names, read relaxed (nil when none was written).
+    func callEntryNameForTest(_ i: Int) -> String? {
+        let e = unsafe state.shared(i).pointee.callEntry.load(ordering: .relaxed)
+        guard let p = unsafe UnsafeMutableRawPointer(bitPattern: e) else { return nil }
+        return unsafe Unmanaged<ForeignEntry>.fromOpaque(p).takeUnretainedValue().name
+    }
+
     /// Calling C, part 4a, tests: the call worker `i` is in as a reader
     /// with no mutex reads it: its function's name and the call's number
     /// (0 for a call made the mutex way), nil when it is in none.

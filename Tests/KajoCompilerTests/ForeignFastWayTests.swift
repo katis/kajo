@@ -29,6 +29,8 @@ final class FastHold: @unchecked Sendable {
     let opened = Atomic<Bool>(false)
     /// Only this worker (or stopper) index, when not -1.
     let only: Atomic<Int>
+    /// Only when this answers true for the worker (set before `arm`).
+    nonisolated(unsafe) var filter: (@Sendable (Int) -> Bool)? = nil
 
     init(_ point: AwaySeamPoint, waits: Bool = true, only: Int = -1) {
         self.point = point
@@ -53,6 +55,7 @@ final class FastHold: @unchecked Sendable {
     func at(_ who: Int) {
         let o = only.load(ordering: .relaxed)
         if o >= 0 && o != who { return }
+        if armed.load(ordering: .sequentiallyConsistent), let f = filter, !f(who) { return }
         guard armed.exchange(false, ordering: .sequentiallyConsistent) else { return }
         self.who.store(who, ordering: .sequentiallyConsistent)
         if waits { held.store(true, ordering: .sequentiallyConsistent) }
@@ -501,15 +504,22 @@ extension ForeignCSuites {
             let vm = try foreignShell(sw, workers: 2)
             defer { _ = vm.close() }
             let leaving = place.hasSuffix("Away")
-            _ = try fev(vm, "FT box at: 1 put: nil. FT box at: 3 put: false. FT box at: 4 put: false. 0")
+            _ = try fev(vm, "FT box at: 1 put: nil. FT box at: 3 put: false. 0")
+            kt_gate_reset()
+            // B polls the gate in C too: the hold is A's, the worker whose
+            // record names kt_hold.
+            worker.filter = { [vm] i in vm.vm.callEntryNameForTest(i) == "kt_hold" }
             if leaving { worker.arm() }
             // B makes the Array (young, in B's nursery) and hands it to A;
             // A keeps it only in a temp across its call; B allocates (its
             // own nursery's collections, rounds every worker owes) once the
-            // test sets box 4, until box 3.
+            // test opens the C gate (nothing is evaluated meanwhile: an
+            // evaluation's compile allocates, and a round it opened while A
+            // is held before its store would wait for A; the loaded
+            // sanitizer run met that), until box 3.
             let b = try spawn(vm, """
             | x | x := Array new: 8. x at: 1 put: 40. x at: 8 put: 2. FT box at: 1 put: x. x := nil.
-            [(FT box at: 4) == true] whileFalse: [ProcessorScheduler yield].
+            [FT gate = 0] whileTrue: [ProcessorScheduler yield].
             [(FT box at: 3) == true] whileFalse: [Array new: 100]. 0
             """)
             let a = try spawn(vm, """
@@ -524,7 +534,7 @@ extension ForeignCSuites {
             }
             let y0 = vm.vm.youngTotals.collections
             if place == "openerAway" || place == "openerBack" { opener.arm() }
-            _ = try fev(vm, "FT box at: 4 put: true. 0")
+            kt_gate_open()
             switch place {
             case "workerAway":
                 // Rounds open while A is held after "away": each reads it
