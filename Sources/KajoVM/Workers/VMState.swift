@@ -237,10 +237,6 @@ enum AwayWord {
     /// acknowledges an away worker by proxy as if it were outside, with no
     /// scan of its stack. Set before any worker runs.
     var awayNoScan = false
-    /// Calling C, part 4a: the stopper's and the opener's broken variants
-    /// and the tests' seam, set before any worker runs (read under the
-    /// mutex).
-    var fastRules = FastStopRules()
     /// Module 7: stop requesters waiting for every young collection to end
     /// (no collection opens while nonzero), and the collections open.
     var stwWanted = 0
@@ -256,6 +252,10 @@ enum AwayWord {
     /// The `pointersTo:` follow-up: slots the current stop's walk compared
     /// (primitives 169 and 170), for its record.
     var words: UInt64 = 0
+    /// Calling C, part 4a: the stopper's and the opener's broken variants
+    /// and the tests' seam, set before any worker runs (read under the
+    /// mutex). Last, so that no offset of the fields before it moves.
+    var fastRules = FastStopRules()
 }
 
 /// Calling C, part 3: the call a worker is away in (safepoint mutex). The
