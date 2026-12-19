@@ -102,10 +102,11 @@ struct ForeignTable {
     /// Entries let go of because their method was forwarded: their roots
     /// are given back at once, their signatures only at the VM's end. A
     /// call may still use such an entry (calling C, part 3: a forward is a
-    /// stop, and no stop waits for a call in C): the call holds its entry
-    /// itself (a strong local for the call's length), and the entry's
-    /// signature and function stay until the VM's end, so the call goes on
-    /// with the function it was given.
+    /// stop, and no stop waits for a call in C). The call holds no
+    /// reference of its own (since calling C, part 4b, step 3: the worker's
+    /// line names the entry unretained, used guaranteed): this list keeps
+    /// the entry, and the entry's signature and function stay until the
+    /// VM's end, so the call goes on with the function it was given.
     var retired: [ForeignEntry] = []
 }
 
