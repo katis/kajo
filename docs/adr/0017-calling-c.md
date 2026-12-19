@@ -122,3 +122,22 @@ is not the default: the aligned A/B read outside the start against itself
 of 0 ns on eight workers at once take twice as long with no mutex, which
 the mutex had been hiding. The mutex way is the default;
 `KAJO_AWAY_MUTEX=0` is the fast way.
+
+Calling C, part 4b (`docs/modules/ffi-parallel-calls.md`, "As built";
+2026-12-19): calls made from several workers at once no longer write one
+line every caller writes. Eight callers of `labs` contended on the
+reference counts of the VM's calling-C state and of the binding's entry,
+on the run slots' count and on the VM's count of calls; a call now reaches
+the state through the worker unretained, uses the entry its line names
+guaranteed (the table keeps every entry until the VM's end), reads the
+signature as plain fields, and counts itself in its worker's own line.
+`just arc-check` counts the retain and release sites of the call's
+functions and fails above the number written there (none in the call
+itself). One call of `labs` costs 70 ns against 114; eight callers make
+their four million calls in 758 ms against 1614. The watcher no longer
+gives runners in a stop for a worker that waits at its door. Part 4a's
+fast way was decided again by the part's rule and taken out of the tree:
+with the contention gone it scaled (eight callers as fast as one), but a
+stop's time to safepoint beside eight callers read 1.91 times the mutex
+way's. Every call goes away and comes back through the safepoint mutex,
+which serializes parallel callers; making that cheaper is not this part's.

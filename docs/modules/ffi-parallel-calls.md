@@ -306,3 +306,234 @@ arm); 6: eight bindings tell the shared state (F) from the shared entry.
 ALL, the fast way, eight callers: 48 ms (split) and 47 ms (leave one in)
 against the start's 3319 and 3337. The rule's Q2 reads go on: 48 is at
 most half of 3319.
+
+### Step 3: the fix
+
+ece1fa9. What a binding's call (primitive 173) now does, with no reference
+count and no shared write on its path when its arguments are integers,
+floats or addresses:
+
+- **The foreign state, unretained.** `Worker.foreign` (the worker's last
+  field) holds the VM's `ForeignState` as an opaque `Unmanaged` pointer,
+  written once in `VM.init` before any worker runs; `foreignPrimitive`
+  reaches it with `_withUnsafeGuaranteedRef`. Its lifetime, written where
+  it is declared: the state is a `let` of the VM's `VMLife`, which the VM
+  holds until `destroy` and which outlives it in any `VMRef`; every
+  worker's thread is joined (or, a call left in C, the VM is kept for the
+  process's life) before anything is freed, and nothing reads the pointer
+  outside a worker's turn.
+- **The entry, guaranteed.** A line hit uses the entry its worker's line
+  names with `_withUnsafeGuaranteedRef`, not a strong local: the table and
+  its retired list keep every entry they published until the VM's end
+  (part 2, part 7's rule, unchanged), so the line never names a freed one.
+- **The signature as plain fields.** `ForeignEntry.argc`, `kinds` (the
+  argument types in the entry's own memory, made in its init and freed by
+  its deinit), `hasLengths` and `result`: a call reads no array of the
+  entry.
+- **The engine's call as a `let`** of the state (`ForeignState.engineCall`,
+  with `mayCall` for `foreignUnavailable`'s config reads): no copy of the
+  engine's three closures.
+- **The count, the worker's own.** `WorkerShared.foreignCalls`, bumped
+  relaxed by the worker's own thread on its own line; `VM.counters` adds
+  every worker's to `foreignCalls` (`CoreWordRuleTests` has its row).
+- **The rare paths out of line**, so that the call's own functions hold
+  none of their counting: the primitives 174 to 180
+  (`foreignPrimitiveRare`), the table's look-up when the line misses
+  (`foreignCallLookingUp`), the declared lengths' check
+  (`foreignLengthsRefused`), the uses of an `ExternalBytes`
+  (`foreignBeginUses`, `foreignEndUses`) and the held bodies
+  (`foreignHold`), each taken only by a call that has the thing.
+
+The retain and release sites, counted by `just arc-check`'s new check 6
+(`scripts/check-hot-path-arc.sh`; per family of functions in
+`ForeignCall.o`, each with its specializations and closures, failing above
+the number written there) in the start and in the head:
+
+| family | the start (ad600f3) | the head | at most |
+|---|---|---|---|
+| `foreignPrimitive` | 36 | 0 | 0 |
+| `foreignCall` | 9 | 0 | 0 |
+| `foreignCallMade` | 14 | 0 | 0 |
+| `foreignCallLookingUp` (new; the line's fill) | - | 2 | 2 |
+| `foreignArgument` (its refusals' messages) | 7 | 7 | 7 |
+| `foreignAnswer` (a C string's result) | 3 | 3 | 3 |
+
+The broken variant is the start's code: the check run on it fails on the
+three families of the call (`~/kajo-scratch/ffi/parallel/step3/
+arc-check-start.txt`; it also names `foreignCallLookingUp` not found, the
+start having no such function). The head's runs: `step3/arc-check-2.txt`,
+and after step 6 `step6/arc-check-removal-2.txt`, where the look-up's count
+became 2 (it was 1 with the fast way in the tree) and its number was
+written so.
+
+Tests: `ForeignParallelTests.aBindingCompiledAgainWhileEightWorkersCallItAnswersRight`
+(the binding compiled again, a new method each time, while eight workers
+call it: 5 to 8 rebinds, 160 000 calls of 160 000 counted, no wrong
+answer); step 0's test is the per-worker counters' test (the sums equal
+the calls made with eight callers). Decision 121's and 122's lifetime
+tests (`aSignatureInUseIsNotFreedByASecondResolution`, the cache tests,
+the away tests' held install and redefinition) pass unchanged in
+`ForeignCSuites` (`step3/suites-M1-1.txt`, `suites-M0-1.txt`: 75 tests in
+20 suites and 11 in 4, both ways while the fast way was in the tree). Not
+done: no broken variant makes the rebind test fail; it states what must
+stay true, and the start passes it too.
+
+The fix alone (`step4/q4.txt`, `q4-read.txt`, 15:33 to 15:37, the
+build H at ece1fa9, medians of seven rounds, ms):
+
+| arm | fast 1 | 2 | 4 | 8 | mutex 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| S | 7 | 107 | 693 | 3414 | 20 | 187 | 557 | 1616 |
+| S2 | 7 | 105 | 690 | 3408 | 20 | 185 | 583 | 1583 |
+| H (the fix) | -10 | 21 | 136 | 486 | -2 | 111 | 463 | 748 |
+| HW (the fix, the run slots' count left out) | -12 | 12 | 24 | 26 | 0 | 114 | 412 | 1092 |
+
+### Step 4: the run slots' count
+
+The rule's Q4 read yes: HW at eight callers the fast way, 26 ms, is
+faster than H's 486 by 460, more than a quarter of 486. So it was built,
+the model first (37d67a4): `models/Sources/RunSlotsModel/`,
+`docs/models/run-slots.md`, F2's pairs with the runner's own word as the
+store of its pair and readers that add the runners' words to the count.
+The claim (no lost wake) holds in four configurations under store buffers
+and under sequential consistency (552 to 1711 states); each of five rules
+off finds it (readers that read the count alone, under both memory
+models; the word stored with release; no load after the word; no second
+evaluation of the watcher; "asleep" stored relaxed;
+`~/kajo-scratch/ffi/parallel/step4/model-2.txt`). The code (1b539f0): a
+fast call stored no count, `runnersAway` added the runners' words, and a
+test with its broken variant `awayCountOnly` (work made ready beside a held
+fast call ran on a spare in 5 ms; with the readers reading the count alone
+it did not run in 3 s). At eight callers the fast way then read -14 ms
+(step 6's rows).
+
+**Taken out in step 6 with the fast way** (6aa3361): the store of the pair
+was the fast way's word. The mutex way keeps the count under the safepoint
+mutex as part 3's follow-up left it. The model stays, its word
+configurations marked as not built into the product.
+
+### Step 5: the watcher beside stops
+
+The counters (on the run line: `watcherTwice`, `watcherTwiceInStop`,
+`watcherActs`, `watcherLooksInStop`; a fifth, `watcherTwiceBack`, went with
+the fast way's word) on zero8 at eight workers
+(`~/kajo-scratch/ffi/parallel/step5/zero8-1.txt`, `zero8-2.txt`): with
+every verifier on, the fast way's watcher found a call it had seen at its
+look before 1223 and 1197 times, every one of them while a stop was
+requested (`watcherTwiceInStop` equal to `watcherTwice`), and each time it
+gave a runner (`watcherActs` 1223 and 1197); its spares were used up 150
+and 149 times; 2489 and 2456 of its 3744 and 3699 looks were taken in a
+stop. With the verifiers off, 40 to 51 of its 44 to 60 such looks were in
+a stop. The mutex way showed the same, smaller: 16 to 23 of 16 to 23. No
+such call read "back": a worker whose call comes back while a stop is
+requested waits at its door, with its word "away" (the fast way) or still
+listed as away (the mutex way), for the stop's length, and the watcher
+takes it for a call in C seen at two looks.
+
+The fix (1b539f0, f0433ca; kept after step 6): a look taken while a stop
+is requested counts no call twice and forgets what it saw, and while a
+stop is requested the next look comes after 5 ms in place of half a
+millisecond (each look takes the safepoint mutex); a call still in C after
+the stop is seen at the two looks after it. Test:
+`ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop` (three
+Processes calling back to back on two workers, the host's stops of 30 ms):
+looks in a stop 12 to 51 and none counted twice; its broken variant
+`watcherActsInStop` (the code before) counts 8 to 23 and starts 8 spares
+(`step5/test-1.txt`, `test-2.txt`, `step6/suites-removal-1.txt`).
+
+### Step 6: the fast way decided again
+
+The rule's Q5, read on f0433ca, the last code with both ways (arms S and
+S2 the start twice; F the head, `F:m` its mutex way, the default, `F:f` its
+fast way; `~/kajo-scratch/ffi/parallel/step6/run1/`, 15:59 to 16:08, every
+round in the raw files):
+
+- **a, yes.** One caller, part 4a's row (`price.txt`, ns a call of `labs`,
+  medians of seven): S 115.0, S2 113.0, F:m 72.3, F:f 54.8; 54.8 is at most
+  72.3 less 12 (60.3).
+- **b, yes.** P at 2, 4 and 8 callers (`rows-read.txt`): F:f -11, -12, -14
+  against F:m 113, 440, 725; S against S2 differ by 15 and 39 ms at 2 and 4
+  callers, 4 at 8 (3 percent is the floor).
+- **c, yes.** zero8, verifiers off (`zero8.txt`): F:f 1146 ms against F:m
+  1222 for 150 rounds (S:m 1153, S:f 1383).
+- **d, no.** A stop's time to safepoint beside eight callers of 0 ns
+  (`ttsp-calls.txt`, 80 stops a launch): F:f 6.22 ms against F:m 3.26 (S:m
+  4.01); the bound is 1.5 times 3.26, 4.89. It fails by 1.33 ms, far more
+  than S, so Q8 does not apply. (F:f's eight callers made 7.46 million calls
+  in the program's length against F:m's 1.74 million; part 4a read the same
+  ratio: 75 to 83 µs a stop against 46 to 54.)
+- e, f and g were not read for the fast way: d decided Q5. The bar's own
+  items (the A/B, the tests, the tier) are read on the final code below.
+
+**The verdict: no; by Q6 the fast way is taken out** (6aa3361). Its code
+in `Workers/Safepoint.swift`, `YoungCollection/Rounds.swift`,
+`Workers/VMState.swift`, `Workers/VM.swift` and `Foreign/ForeignEngine.swift`
+is part 3's again (as at fd924f7, part 4a's start), with part 4b's own
+changes (steps 3 and 5) on top. Gone: `awayBegin` and `awayEnd`'s fast
+paths, `awayDoor`, `awayAfterFlag`, `awayCallFast`, the worker's word
+(`WorkerShared.away`, `callEntry`, `callRecord`, `stopEpoch`, `AwayWord`),
+the stopper's and the opener's reads of it (`FastStopRules`), the switches
+`awayMutexWay` (and `KAJO_AWAY_MUTEX`), `fastNoLoadAfterAway`,
+`fastNoLoadAfterBack`, `fastStopperLoadsFirst`, `fastBackReadAsAway`,
+`recordNoSecondLook` and the seam `awaySeam`, the counters
+`foreignAwaySlow` and `foreignDoorSlow`, the seeded variants
+`fastNoLoadAfterBack`, `fastStopperLoadsFirst` and `fastBackReadAsAway`
+(and `publishLineBeforeUnit`'s gate seeds back to 4 to 6, as before part
+4a), `ForeignFastWayTests.swift`, and with them step 4 (`runnersAway`,
+`awayCountOnly` and its test). The young-collection model's fast way and
+the run slots' model's word configurations stay, marked as not built into
+the product; `docs/modules/ffi-call-price.md` ends with a dated line that
+says so.
+
+### Step 7: the final code's rows
+
+The final code (6aa3361: the mutex way only, with steps 3 and 5) against
+the start's binary twice, one way (the start's default, the mutex way;
+`~/kajo-scratch/ffi/parallel/step7/run1/`, 16:20 to 16:26, seven rounds,
+every round in the raw files; R is the final code):
+
+| row | S | S2 | R |
+|---|---|---|---|
+| P(1), one binding, ms | 18 | 20 | -4 |
+| P(2) | 185 | 182 | 109 |
+| P(4) | 565 | 574 | 430 |
+| P(8) | 1614 | 1596 | 758 |
+| P(8), eight bindings | 1255 | 1229 | 743 |
+| a call of `labs`, one caller, interpreted, ns | 114.0 | 112.6 | 70.4 |
+| the same under the hot JIT, ns | 108.4 | 109.1 | 69.4 |
+| 1 KiB of `crc32` (280 898 calls, copied), ms | 60.5 | 63.0 | 51.0 |
+| 1 MiB of `crc32` (381 calls, held where it lies), ms | 40.7 | 42.2 | 40.5 |
+| eight callers of 1 KiB of `crc32`, P(8), ms | 921 | 904 | 606 |
+| eight callers of 1 MiB of `crc32`, P(8), ms | 35 | 35 | 34 |
+| zero8, verifiers off, 150 rounds, ms | 1181 | 1150 | 1242 |
+| zero8, every verifier, 150 rounds, ms (three rounds) | 4935 | 4936 | 5001 |
+| a stop's time to safepoint beside eight callers, 80 stops, ms | 4.17 | 3.97 | 2.99 |
+| a stop's time to safepoint with a call held, 80 stops, µs | 17.0 | 17.5 | 6.2 |
+| the watcher's looks beside stops, every verifier (three rounds) | 191 | 184 | 903 |
+| its spares used up there | 1 | 1 | 0 |
+| its spares started there | 6 | 6 | 0 |
+
+Q6: the default way's one-caller row, 70.4 ns, is at most the start's
+114.0 plus S (S and S2 differ by 1.4 ns, so S is 3 percent, 3.4 ns), and
+reads 40.9 ns under part 4a's start (111.3 ns). Instructions a call: 1435.8
+against 1843.0.
+
+Q3 (the fix, read and said), on f0433ca's fast way (step 6's rows): P(1)
+-10 ms and P(8) -14 ms. P is negative (a call of `labs` is cheaper than
+the loop's `abs`), and the clause cannot be read as written: by its letter
+-14 is not at most twice -10 (-20) nor eight times (-80), so it reads "not
+met", said first. Read on the program's own "with calls" time, 37 ms at one
+caller and 39 at eight, the fast way scaled. The mutex way, the one the
+product keeps, reads P(1) -4 and P(8) 758: neither.
+
+Q7 (said): eight bindings, the hot JIT, 1 KiB and 1 MiB of `crc32` at one
+and eight callers and the time to safepoint read better than the start or
+inside S. Two rows read worse by more than S, said first: zero8 with the
+verifiers off takes 1242 ms for its 150 rounds against 1181 and 1150 (its
+eight callers made 3.07 to 3.89 million calls in that time against 1.38 to
+1.63 million, so the round Process shares its workers with more C work);
+and the watcher looks 903 times beside stops with every verifier on
+against 191 and 184 (601 of them in a stop: it no longer gives runners
+there, so its spares are not started, 0 against 6, and it stays awake
+looking every 5 ms through the stops; the spares the start started there
+were used up once or twice a run).
