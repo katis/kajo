@@ -196,3 +196,113 @@ what is not met first; ADR 0017's "Built"; the hand-back.
 3. Is a time bound on parallel calls put into a gate? Recommended: no (a
    wall-clock assertion under load); the compiled code's retain count is
    the gate, and the rows are run by hand.
+
+## As built
+
+Built by a build agent from 2026-12-19, on ad600f3. What is not met is
+said first, here, when the part ends; each step says its own as it goes.
+The toolchain is swiftly's swift.org 6.4.2, first on PATH.
+
+### Step 0: a row a gate can read
+
+`ForeignCSuites.ForeignParallelTests.eightCallersAtOnceGetEveryAnswerRight`
+(`Tests/KajoCompilerTests/ForeignParallelTests.swift`, 54039b0): eight
+Processes on eight workers, 5000 calls each, of one binding (`FT i64:`) or
+of eight (`FT i8:` to `FT u64echo:`, one each), the mutex way and the fast
+way: no wrong answer and the VM's `foreignCalls` rose by 40 000 in each of
+the four cases (`~/kajo-scratch/ffi/parallel/step0/test-1.txt`). No time is
+asserted. It passes on the start: it states what must stay true.
+
+### Step 1: the split
+
+The rows (`~/kajo-scratch/ffi/parallel/patches/rows.sh`, `rows.py`; the
+programs are the main session's `par8` and `par8e`, its copy with eight
+bindings of `labs`, one a caller: `~/kajo-scratch/ffi/parallel/progs/`):
+release `kajo`, interpreted, n workers, n callers each making 500 000 calls
+of `labs`; P is the program's "with calls" less its "loops alone" in the
+same launch, in ms. Seven rounds, the arms' order rotated round by round,
+both ways (m the mutex way, the default; f the fast way,
+`KAJO_AWAY_MUTEX=0`) and every count of callers in each arm's turn; every
+round is in the raw files. S and S2 are the start's binary twice. The
+machine: 8 performance and 4 efficiency cores; the run line does not say
+which core each worker ran on, so no row says it.
+
+Each cheat is the start with one thing left out or made unshared
+(`patches/cheat.py`, the diffs `patches/<arm>.diff`, on ad600f3; never
+committed): E the engine's copy (the engine kept in a box read through a
+pointer, `foreignUnavailable`'s reads of the config precomputed); F the
+foreign state's reference (173 reaches it through an `Unmanaged`, used
+guaranteed); N the entry's strong reference (a line hit uses the entry
+guaranteed); A the signature's arrays (the count, the types and "has
+lengths" as plain fields of the entry); K the shared counter
+(`foreignCalls`, the one a call with no buffer bumps); W the run slots'
+count of runners away; M going away and coming back altogether (part 4a's
+arm N); ALL every one of E, F, N, A, K and W; ALLM ALL and M.
+
+One binding (`step1/split-par8.txt`, `split-par8-read.txt`, 14:48 to
+15:01, load 2.3 to 7.0), the medians of seven rounds, ms:
+
+| arm | fast 1 | 2 | 4 | 8 | mutex 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| S | 7 | 99 | 724 | 3319 | 20 | 182 | 580 | 1571 |
+| S2 | 7 | 104 | 670 | 3315 | 20 | 185 | 585 | 1621 |
+| E | 1 | 95 | 652 | 3395 | 18 | 175 | 534 | 1410 |
+| F | 5 | 98 | 670 | 3344 | 18 | 182 | 602 | 1408 |
+| N | 0 | 41 | 273 | 1671 | 13 | 159 | 549 | 1060 |
+| A | 0 | 74 | 489 | 2117 | 10 | 165 | 569 | 1199 |
+| K | 8 | 102 | 684 | 3418 | 20 | 181 | 530 | 1522 |
+| W | 8 | 89 | 547 | 2815 | 20 | 139 | 446 | 1791 |
+| M | 0 | 83 | 590 | 3424 | 0 | 85 | 586 | 3410 |
+| ALL | -5 | 21 | 37 | 48 | 8 | 130 | 398 | 1239 |
+| ALLM | -12 | -13 | -14 | -48 | -12 | -13 | -15 | -48 |
+
+Alone, each cheat leaves the others' shared lines bouncing, so the row
+moves little: N halves the fast way at eight callers, A takes a third
+(without N an array read retains the shared entry and its array), W a
+sixth; E, F, K and M move nothing there. All of them together take the
+fast way at eight callers from 3319 to 48 ms: the callers no longer
+contend. (A negative P is a call cheaper than the loop's `abs`.)
+
+So the split was run the other way too: ALL with one piece put back
+(`step1/leave-one-in-par8.txt`, `-read.txt`, 15:01 to 15:10; XE is ALL
+less E, so with the engine's copy back, and so on):
+
+| arm | fast 1 | 2 | 4 | 8 | mutex 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| S | 6 | 105 | 711 | 3337 | 20 | 185 | 550 | 1589 |
+| S2 | 7 | 112 | 696 | 3400 | 20 | 184 | 550 | 1603 |
+| ALL | -6 | 20 | 39 | 47 | 8 | 127 | 409 | 1233 |
+| XE (the engine's copy back) | -3 | 28 | 45 | 55 | 10 | 133 | 461 | 1274 |
+| XF (the state's reference back) | -3 | 51 | 381 | 1423 | 10 | 129 | 433 | 1292 |
+| XN (the entry's reference back) | -2 | 46 | 361 | 1503 | 10 | 132 | 422 | 1342 |
+| XA (the arrays back) | -5 | 19 | 35 | 42 | 7 | 128 | 408 | 1216 |
+| XK (the shared counter back) | -6 | 23 | 113 | 358 | 6 | 133 | 406 | 1270 |
+| XW (the run slots' count back) | -8 | 24 | 143 | 473 | 5 | 133 | 514 | 826 |
+
+What the callers contend on, at eight callers the fast way: the reference
+count of the foreign state (1376 ms over ALL), of the entry (1456), the run
+slots' count (426) and the shared counter (311). The engine's copy (8 ms:
+`KajoForeign.engine`'s closures capture nothing, so their contexts are nil
+and a retain of them writes nothing) and the arrays once the entry is used
+guaranteed (-5) are not. The mutex way stays at 1216 to 1342 whatever is
+left out: the mutex serializes the callers.
+
+Eight bindings, one a caller (`step1/split-par8e.txt`, `-read.txt`, 15:10
+to 15:18): at eight callers the fast way S 1984 and S2 1978, F alone 498
+(the state is the one object every caller still shares), E 1567, N 1759,
+A 1653, K 2199, W 1882, M 1492, ALL 44; the mutex way S 1255, ALL 1225.
+Every count of callers is in the read file.
+
+Starting positions read against it: 1 holds in part (reference counts of
+the foreign state and the entry; the engine's closures are not, and the
+arrays only through the entry); 3 holds (the shared counter costs 311 ms at
+eight callers once the rest is gone; the main session's scratch build saw
+nothing because the reference counts hid it); 4 (the run slots' count is
+the next piece) holds; 5 holds (the mutex way is 1216 to 1342 ms in every
+arm); 6: eight bindings tell the shared state (F) from the shared entry.
+
+### Step 2: the bound
+
+ALL, the fast way, eight callers: 48 ms (split) and 47 ms (leave one in)
+against the start's 3319 and 3337. The rule's Q2 reads go on: 48 is at
+most half of 3319.
