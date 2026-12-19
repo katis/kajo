@@ -673,3 +673,43 @@ docs only; files in `~/kajo-scratch/ffi/parallel/`, each with its time):
 - The new suites in a release build (`gates/new-suites-release.txt`): rc 0;
   and in a debug build with `TestSizeTests` (`gates/new-suites-debug.txt`):
   rc 0.
+- The Linux pieces `build kernel-test vm-tests vm-tests-load`
+  (`gates/linux.txt`, 18:33 to 19:04): rc 0; 285 of 285 kernel tests at
+  `verify=all`, 785 VM tests in each VM piece, 0 sanitizer reports, twelve
+  loops of twelve alive in the loaded piece, `kajovm_warnings=39` (39 in
+  part 4a too).
+
+### The tier
+
+`just check ad600f3` on ba556bf (the final code commit 6aa3361; the
+commits after it change tests and docs only), detached
+(`~/kajo-scratch/ffi/parallel/check/gates.log`): `check-tier done core
+failed=0 14549s`, every gate rc 0 with no leftover. Against part 4a's
+tier (`~/kajo-scratch/ffi/price/check/gates.log`, 14 371 s):
+
+| gate | this part | part 4a |
+|---|---|---|
+| `swift-test-load` | 969 s | 904 s |
+| `tsan-load` | 6303 s | 6184 s |
+| `test-release` | 434 s | 358 s |
+| `seeded` | 103 s | 56 s |
+| `arc-check` | 66 s | 134 s |
+| `soak` | 333 s | 357 s |
+| `linux` | 1902 s | 1925 s |
+| `ab` | 359 s | 358 s |
+| `matrix-mac` | 870 s | 871 s |
+| `matrix-iphone` | 940 s | 944 s |
+
+`test-release`'s compiler bundle took 173.7 s against 106.0: the stop test
+(`theWatcherCountsNoCallSeenTwiceInAStop`) takes 75.6 s there, and about as
+much in `swift-test-load`; that is the part's cost in the plain gates (the
+sanitizer gate leaves it to the weekly run). `seeded`'s tests took 41 s,
+its build 60. Test counts: the VM shard 767 in 44 suites (767), the random
+shard 17, the resume shard 2, the compiler shard 323 in 71 suites (328 in
+71: `ForeignFastWayTests`' 8 gone, this part's 3 added), the tools phase
+43, the Linux gate's VM pieces 785; no sanitizer report; no THIN or PAST
+row in the margins table (`foreign.parallel.stops.until` 0.32 of its bound
+at most). The four fuzzers built with libFuzzer and ran 2 052 317, 1 617 281,
+3 242 210 and 714 748 inputs. The tier's own A/B read `st-closures` 1.021
+at one worker again (and 1.067 at eight), the loop at 0 mod 64 against the
+start's 32.
