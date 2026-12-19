@@ -4,12 +4,13 @@ Calling C, part 4b (`docs/modules/ffi-parallel-calls.md`), 2026-12-19.
 `models/Sources/RunSlotsModel/RunSlots.swift`, its tests in
 `models/Tests/RunSlotsModelTests/`; run in `just model-check`.
 
-**The word configurations are not built into the product** (the same
-day): part 4b's rule took the fast way out of the tree, and with it the
-runner's word that step 4 used as the store of the pair; the code is the
-mutex way's count (`mutexCount` below, the configuration the product has),
-read and written as part 3's follow-up left it. The model and its tests
-stay as they were.
+**The word configurations are built into the product again**
+(2026-12-20, part 4b's follow-up, `docs/modules/ffi-parallel-calls.md`,
+"The follow-up as built"): part 4b's rule had taken the fast way out of the
+tree, and with it the runner's word that step 4 used as the store of the
+pair; the follow-up restored both as they were at f0433ca, the lock-free
+way as the default. A call made the mutex way still adds to the count
+(`mutexCount`). The model and its tests are as they were.
 
 ## What it is
 

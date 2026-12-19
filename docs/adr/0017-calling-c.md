@@ -141,3 +141,15 @@ with the contention gone it scaled (eight callers as fast as one), but a
 stop's time to safepoint beside eight callers read 1.91 times the mutex
 way's. Every call goes away and comes back through the safepoint mutex,
 which serializes parallel callers; making that cheaper is not this part's.
+
+Calling C, part 4b's follow-up (`docs/modules/ffi-parallel-calls.md`, "The
+follow-up as built"; 2026-12-20): the lock-free way is back, as the
+default, with step 4 (a runner away the lock-free way is counted by its own
+word, which the run slots' readers read beside the count). The rule that
+took it out compared a stop's time to safepoint with the mutex way's, which
+is low because its callers wait in the mutex's queue; the follow-up's rule
+compared it with eight workers running plain loops, where a stop takes
+7.0 ms over 80 stops against 6.1 beside eight lock-free callers. One call
+of `labs` costs 55 ns against 73 the mutex way; eight callers make their
+four million calls in 37 ms against 800, as fast as one caller. The mutex
+way stays as a test switch, and `KAJO_AWAY_MUTEX=1` chooses it.

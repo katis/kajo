@@ -752,3 +752,5 @@ time-to-safepoint rows; what parallel callers contend on; why the watcher
 looks more on the fast way.
 
 2026-12-19: the fast way was taken out of the tree by calling C, part 4b's rule (`docs/modules/ffi-parallel-calls.md`, "As built": a stop's time to safepoint beside eight callers read 1.91 times the mutex way's, against at most 1.5); the code is part 3's mutex way again, with part 4b's own changes.
+
+2026-12-20: the fast way is back in the tree and is the default (calling C, part 4b's follow-up, `docs/modules/ffi-parallel-calls.md`, "The follow-up as built"): restored as it was at f0433ca, by a rule whose stop clause compares with eight plain loops; `KAJO_AWAY_MUTEX=1` chooses the mutex way for a row.
