@@ -35,8 +35,14 @@ extension ForeignCSuites {
 
         /// F1: every runner reads a pipe in C (the background workers and
         /// the one spare the watcher starts for the reader beyond them);
-        /// one more Process waits on a Delay of 30 ms and then writes the
-        /// bytes. The Delay's signal is pushed while no worker is idle and
+        /// one more Process waits on a Delay of 300 ms and then writes the
+        /// bytes. Calling C, part 4c, part 0 (decision 126): the order is
+        /// made. The Delay's Process is forked first and the readers only
+        /// once it waits on its Delay's Semaphore (slot 3 of a Process is
+        /// `waitingOn`, slot 2 of a Delay its `semaphore`; `Delay>>wait` may
+        /// wait on its class's lock first, which is not this wait). Before,
+        /// both were forked in one go and the readers could take every
+        /// runner while the Delay's Process was still ready. The Delay's signal is pushed while no worker is idle and
         /// spares are left: the watcher must take it (a spare drains it). On
         /// 8fca07b nobody drained it and the readers waited for ever (the
         /// main session's holds-a0); the bound here is 10 s, then the test
@@ -53,8 +59,9 @@ extension ForeignCSuites {
             kt_count_reset()
             let n = workers + 1
             let p = try spawnRaw(vm, """
-            | s | s := Semaphore new.
-            [(Delay forMilliseconds: 300) wait. 1 to: \(n) do: [:i | FT pipeWrite: i]] fork.
+            | s dl d | s := Semaphore new. dl := Delay forMilliseconds: 300.
+            d := [dl wait. 1 to: \(n) do: [:i | FT pipeWrite: i]] fork.
+            [(dl instVarAt: 2) notNil and: [(d slotAt: 3) == (dl instVarAt: 2)]] whileFalse: [ProcessorScheduler yield].
             1 to: \(n) do: [:i | [FT pipeRead. s signal] fork].
             \(n) timesRepeat: [s wait]. FT count. 0
             """)

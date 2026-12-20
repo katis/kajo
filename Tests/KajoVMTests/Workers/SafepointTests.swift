@@ -126,17 +126,38 @@ func backToBackStopsDoNotLetReleasedWorkersRun(_ broken: Bool) throws {
       push_temp 2
       return_top
     end
+    ; calling C, part 4c, part 0: pairs: again and again until the host's
+    ; flag (global 9) is set, the sum of the last round answered
+    method UndefinedObject pairsUntilFlag: temps=1
+    again:
+      push_nil
+      push_temp 0
+      send pairs: 1
+      store_temp 1
+      push_nil
+      push_int 9
+      send globalAt: 1
+      push_nil
+      identical
+      jump_if_true again
+      push_temp 1
+      return_top
+    end
     """
     // Verifiers once at the end (rt.stop); 30 operations a millisecond
     // apart, so the workers run between them even under ThreadSanitizer.
+    // Calling C, part 4c, part 0 (decision 126): the Processes run until
+    // the host's operations have happened (global 9 set after the last),
+    // never for a count: before, seven Processes of a fixed amount of
+    // work raced the host's thread and ended first when it was late.
     let rt = try Runtime(src, background: 7, heapBlocks: 512, verify: .stops)
     let n: Int64 = checkedBuild ? 20_000 : 200_000
     var ps: [Oop] = []
-    for _ in 0..<7 { ps.append(rt.spawn("pairs:", [int(n)])) }
+    for _ in 0..<7 { ps.append(rt.spawn("pairsUntilFlag:", [int(n)])) }
     let a = rt.vm.newArray(3), b = rt.vm.newArray(5)
     let pair = rt.image.classIndex(named: "Pair")!
     var ops = 0
-    while rt.vm.liveProcessCount > 0 && ops < 30 {
+    while ops < 30 {
         switch ops % 3 {
         case 0: #expect(rt.vm.become(a, b))
         case 1: rt.vm.compact()
@@ -158,7 +179,12 @@ func backToBackStopsDoNotLetReleasedWorkersRun(_ broken: Bool) throws {
         ops += 1
         usleep(1000)
     }
+    // Every operation happened while all seven ran (they end only now).
+    let liveAtFlag = rt.vm.liveProcessCount
+    rt.vm.setGlobal(9, int(1))
     rt.waitAllTerminatedOnProgress("safepoint.operationsWhileOtherWorkersRun")
+    print("safepoint operations ops=\(ops) liveAtFlag=\(liveAtFlag)")
+    #expect(liveAtFlag == 7)
     #expect(ops >= 3)
     for p in ps { #expect(rt.result(p) == (n - 1) * n / 2) }
     #expect(rt.vm.inspect { om in om.allInstances(of: pair).allSatisfy { om.count(of: $0) == 3 } })
