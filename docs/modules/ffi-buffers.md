@@ -1003,3 +1003,9 @@ above and one here differ, this one is later.
   430 the same, `interpret` among them. 4282f01 changes the kernel only.
 - **The core tier on 4282f01** (`~/kajo-scratch/ffi/buffers/check-5/gates.log`):
   `failed=2` in 14 048 s on 4282f01, both failures in tests the main session had added that day: the length test's fixed amount of work ran out a 30 s clock in `swift-test-load`, and the nesting table asked the sanitizer's stack frames for a margin meant for a debug build in `tsan-load`; no product code failed. Both tests were resized in fa3645a, and `swift-test-load` (775 s), `tsan-load` (6005 s) and `test-release` (170 s) ran whole again on it, `failed=0`; the other 22 gates were not run again, because fa3645a changes two test files only.
+
+2026-12-20, calling C, part 4c (`docs/modules/ffi-views-errno.md`): the
+sentence above "Deliverables" that says what checks, copies or passes a
+buffer works on "an object, an offset and a count" was not true of the code
+until that part; the functions had an object and a count, and every caller
+passed the whole count.

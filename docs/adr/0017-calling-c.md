@@ -153,3 +153,17 @@ compared it with eight workers running plain loops, where a stop takes
 of `labs` costs 55 ns against 73 the mutex way; eight callers make their
 four million calls in 37 ms against 800, as fast as one caller. The mutex
 way stays as a test switch, and `KAJO_AWAY_MUTEX=1` chooses it.
+
+Calling C, part 4c (`docs/modules/ffi-views-errno.md`, "As built";
+2026-12-20): the buffer code works on an object, an offset and a count,
+and a `ByteSpan` (an object, a start from 1 and a size) is taken where a
+binding takes a `ByteArray`, an `InOutBytes` or an `ExternalAddress`: C
+gets the address of the part's first byte, copied or where it lies, a
+declared length is checked against the span's size, the VM reads the
+span's three slots once and holds its object by a pending root for the
+call, and the copy back writes no byte outside the part. A binding marked
+`<errno>` keeps the C library's errno of its own call, read in C inside the
+engine's call right after the function, with errno set to 0 before it; it
+is kept in the Process's record (in the record's padding) and `Foreign
+errno` answers it. A plain call is not dearer by the part's rule (P2), but
+see its rows in the module doc for the hot JIT's one-caller row.
