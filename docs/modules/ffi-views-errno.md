@@ -309,3 +309,109 @@ S1 and S2 are the start's binary twice; S is never under 3 percent:
 | one caller, hot JIT | 448 | 450 | 453 | 1.011 | yes |
 
 No row reads no; part 2 begins on this code.
+
+### Part 2: `ByteSpan`
+
+`kernel/Foreign/ByteSpan.class.st`: three slots, `bytes`, `start` (from
+1) and `size`; `ByteSpan on:from:size:` and `on:from:to:` check the
+object's kind and the bounds (a convenience: the primitive is the
+boundary); `at:`, `asByteArray`, `stop`. A String's bytes are counted by
+`byteSize` and read by `byteAt:` (a String has no integer `at:`). Its
+class reaches the VM as the address class does: `Foreign class>>call:`
+resolves with `primResolve:library:addressClass:spanClass:` (primitive 174
+with a fourth argument; with three, no span is read), and the entry keeps
+the class index (`ForeignEntry.spanClass`). 174 checks that it is a fixed,
+unsealed class of exactly three named slots.
+
+Where the span is read: `foreignSpanArgument` (out of line, so a call
+with no span carries none of it), reached from `foreignArgument` where
+`ByteArray`, `InOutBytes` or `ExternalAddress` is declared and the
+argument's class index is exactly the entry's span class (one compare
+more on a buffer argument, none on any other type; a subclass of
+`ByteSpan` falls to the plain check and is refused as "not a ByteArray or
+a String"). Its three slots are read there once, and nothing after reads
+the span: the object becomes the argument's `object` (the root, the copy
+in, the address, the held list and the copy back use it); the start and
+the size, each checked a SmallInteger, then the start at least 1 and the
+size not negative, then `start - 1 <= n` and `size <= n - (start - 1)`
+with no arithmetic before both are known to be 0 or more, become its
+`offset` and `count` (the copy in, the length's room and the copy back
+read those).
+
+What holds the object: a pending root per span, taken by
+`foreignSpanRoots` in `foreignCallMade` after every argument was made,
+the lengths checked and the uses begun, and before the call goes away.
+The ways out of a call and the roots: a refusal of any argument, a
+refused length and uses that cannot begin all come before the roots are
+taken (none to give back); a root that cannot be taken (the pending table
+full) gives back those taken and refuses the call; the call made gives
+them back in a `defer` after the copies back and the answer. The copy back
+of an `InOutBytes` span goes to the object its root names after the call,
+at the span's offset, `min(count, object's count now - offset)` bytes,
+none when the offset is past the object now. A direct span (a large
+object) is listed as held by its object, so `become:` of the object is
+refused while C holds it; `become:` of the span itself is not.
+
+The copy back's rule: no byte outside the span is written. Whole words are
+stored only where all eight bytes are in the span; the bytes before the
+first such word and after the last go one by one (`foreignCopyBack`, part
+1). The copy in leaves the bytes of its last word past the part 0.
+
+An `ExternalBytes` span: the object must be of the address class or a
+subclass, not bytes, five slots, its stamp this launch's, its memory found
+by `foreignMemory`; the address is `base + start - 1`, the bytes left are
+the span's size (a declared length is checked against it), and the cell's
+use is counted for the call, so a `free` waits for it.
+
+Each refusal, as the argument's reason (`argument N of <function>
+(<type>): ...`): "a ByteSpan of another shape", "a ByteSpan whose start
+is not a SmallInteger", "... whose size is not a SmallInteger", "... whose
+start S is before 1", "... whose size Z is negative", "a ByteSpan over
+nil", "a ByteSpan over a ByteSpan", "a ByteSpan past the end of its bytes
+(start S, size Z, of N bytes)", "a ByteSpan over an object that is not a
+byte object", "a ByteSpan over a byte object that is not a ByteArray or a
+String" (`ByteArray`), "... that is not a ByteArray" (`InOutBytes`), "a
+ByteSpan over a read-only ByteArray" (`InOutBytes`), "a ByteSpan over a
+read-only byte object past N bytes (one is copied, and past that
+refused)", "a ByteSpan over an object that is not an ExternalBytes", "a
+ByteSpan over an ExternalBytes of another launch, or freed", "a ByteSpan
+over an ExternalBytes with no address", "a ByteSpan over an ExternalBytes
+that names no memory", and "a ByteSpan, where a CString is declared".
+
+The counter `foreignSpans` counts spans in the calls made.
+
+Tests (`Tests/KajoCompilerTests/ForeignSpanTests.swift`, interpreted and
+under the hot JIT; `part2/span-2.txt`): C sees exactly the span's bytes
+(ByteArray, String, Symbol, small and large, starts 1, 2, 8, 9, 10, sizes
+0, 1, 7, 8, 9, 1023, 1024, 1025, ten rounds of the probe method: 2000
+spans, 800 passed where they lie, 0 wrong; and once through 176); an
+`InOutBytes` span writes its part only, small and large; neighbours
+written during a held call survive the copy back; the span's `bytes`
+slot stored into during a held call, with two full collections, leaves
+the object the call was made with alive (a weak slot names it) and it
+gets the bytes; a declared length past the span's size is refused though
+the object is longer; `become:` of a held span's object is refused, of
+the span not; an `ExternalBytes` span is its part and its use is counted
+while held; every refusal above with minVal, maxVal, -1, 0 and one past
+the end, slots stored by `instVarAt:put:`, through 173 and its reason
+through 175; the checking mode finds a write one byte before and one past
+a span, small and large. The kernel's `ForeignTest>>testCrc32OfASpan`
+(crc32 of a span equals crc32 of its copied bytes; a length past the span
+refused) and the type checker's
+`TypeCheckerTest>>testABindingTakesASpanWhereItTakesABuffer`
+(`ByteArray`, `InOutBytes` and `ExternalAddress` take a span in their
+`foreignTakes`; an integer type does not). `ExtremeIntegerTests` calls 174
+with four arguments.
+
+Broken variants (`ForeignTestSwitches`): `spanWholeWords` (the copy made
+and given back by whole words from the first word the span touches)
+loses both neighbours, `#(0 0 0 7 8 9 10 0 ...)` where the right answer is
+`#(0 0 201 7 8 9 10 202 ...)`, in the suite; `spanLengthOfObject` (the
+length checked against the object's count) calls C with 11 bytes of a
+10-byte span, in the suite; `spanNotRooted` (no root for the object) by
+hand, `KAJO_SPAN_NOT_ROOTED=1 swift test --filter theObjectNotHeldByHand`:
+`KajoVM/ObjectMemory.swift:197: Assertion failed` in the copy back
+(`part2/span-notrooted-byhand.txt`).
+
+Not built: the random programs call no C function with a span (their
+Swift engine stands for C and reads no part).

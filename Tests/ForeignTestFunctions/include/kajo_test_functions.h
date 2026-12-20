@@ -157,4 +157,20 @@ void kt_gate_reset(void);
 /* How many times kt_gate was called since the last reset. */
 uint64_t kt_gate_polls(void);
 
+/// Calling C, part 4c (docs/modules/ffi-views-errno.md): a span's bytes as
+/// C sees them (FNV-1a over n bytes), and functions that set errno.
+uint64_t kt_fnv(const uint8_t *b, uint32_t n);
+/// errno := e; answers -1.
+int32_t kt_set_errno(int32_t e);
+/// The errno this function finds on entry.
+int32_t kt_errno_seen(void);
+/// As kt_hold, then errno := e; answers -1.
+int32_t kt_hold_set_errno(int32_t e);
+/// errno := e; answers a static C string (a result that allocates).
+const char *kt_errno_str(int32_t e);
+/// Writes i into byte i of b (n bytes), then errno := e.
+void kt_fill_errno(uint8_t *b, uint32_t n, int32_t e);
+/// The sum of n bytes of b, then errno := e.
+uint64_t kt_sum_errno(const uint8_t *b, uint32_t n, int32_t e);
+
 #endif

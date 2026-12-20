@@ -78,6 +78,6 @@ ExternalAddress class >> foreignGives [
 
 { #category : #types }
 ExternalAddress class >> foreignTakes [
-	"Calling C: an ExternalAddress of this launch, or nil for NULL (the type checker reads it)."
-	^ #(ExternalAddress Nil)
+	"Calling C: an ExternalAddress of this launch, or nil for NULL, or a ByteSpan of an ExternalBytes (the type checker reads it)."
+	^ #(ExternalAddress ByteSpan Nil)
 ]

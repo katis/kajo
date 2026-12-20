@@ -104,6 +104,9 @@ private let cases: [PrimitiveCase] = {
     // Calling C, part 2, part 6: the uses of a cell (178), an integer
     // where it takes the cell (it answers 0: a read of the VM's table).
     c.append(PrimitiveCase(prim: 178, receiver: "  push_nil\n", args: [nil], count: 0))
+    // Calling C, part 4c: the resolver with its fourth argument (the
+    // ByteSpan's class), an integer there and in the others.
+    c.append(PrimitiveCase(prim: 174, receiver: "  push_nil\n", args: [nil, "  push_lit 'z'\n", "  push_lit @Array\n", nil], count: 0))
     return c
 }()
 

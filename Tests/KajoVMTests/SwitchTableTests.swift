@@ -132,6 +132,12 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.awayCountOnly": .test("ForeignParallelTests.swift", "workMadeReadyBesideAHeldFastCallGetsARunner"),
     "ForeignTestSwitches.watcherActsInStop": .test("ForeignParallelTests.swift", "theWatcherCountsNoCallSeenTwiceInAStop"),
     "ForeignTestSwitches.awaySeam": .test("ForeignFastWayTests.swift", "aStopWhileAThreadIsBetweenItsStoreAndItsLoad"),
+    // Calling C, part 4c (docs/modules/ffi-views-errno.md): a ByteSpan's
+    // broken variants.
+    "ForeignTestSwitches.spanWholeWords": .test("ForeignSpanTests.swift", "neighboursWrittenDuringTheCallSurviveTheCopyBack"),
+    "ForeignTestSwitches.spanLengthOfObject": .test("ForeignSpanTests.swift", "aLengthIsCheckedAgainstTheSpansSize"),
+    "ForeignTestSwitches.spanNotRooted": .byHand("docs/modules/ffi-views-errno.md",
+        "KAJO_SPAN_NOT_ROOTED=1 swift test --filter theObjectNotHeldByHand: an assertion at KajoVM/ObjectMemory.swift:197"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.depForwardKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),
     "NativeDepTestSwitches.publishIgnoresDeps": .test("DependencyTests.swift", "depPublicationRound"),

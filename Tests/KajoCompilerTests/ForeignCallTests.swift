@@ -104,6 +104,9 @@ FT class >> box [
     "sleepUs: us <UInt32> ^<Void>|kt_sleep_us",
     "gate ^<Int32>|kt_gate",
     "missing ^<Void>|kt_no_such_function",
+    // Calling C, part 4c (ForeignSpanTests): a span's bytes as C sees them.
+    "fnv: b <ByteArray> n: n <UInt32> ^<UInt64>|kt_fnv",
+    "fnvAt: b <ExternalAddress> n: n <UInt32> ^<UInt64>|kt_fnv",
 ].map { line -> String in
     let parts = line.split(separator: "|")
     let more = parts.count > 2 ? "\n\t\(parts[2])" : ""

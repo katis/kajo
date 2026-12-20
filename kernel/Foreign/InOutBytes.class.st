@@ -13,5 +13,5 @@ InOutBytes class >> foreignGives [
 { #category : #types }
 InOutBytes class >> foreignTakes [
 	"What a binding takes for an argument of this type (the type checker reads it): the names of its types, empty for none."
-	^ #(ByteArray)
+	^ #(ByteArray ByteSpan)
 ]

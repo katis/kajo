@@ -101,6 +101,6 @@ ByteArray class >> foreignGives [
 
 { #category : #types }
 ByteArray class >> foreignTakes [
-	"Calling C: an argument declared ByteArray takes a ByteArray or a String's bytes, copied in (the type checker reads it)."
-	^ #(ByteArray String)
+	"Calling C: an argument declared ByteArray takes a ByteArray or a String's bytes, copied in, or a ByteSpan of one (the type checker reads it)."
+	^ #(ByteArray String ByteSpan)
 ]

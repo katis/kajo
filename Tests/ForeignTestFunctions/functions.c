@@ -238,6 +238,24 @@ void kt_sleep_us(uint32_t us) {
     while (nanosleep(&t, &t) != 0) {}
 }
 
+#include <errno.h>
+uint64_t kt_fnv(const uint8_t *b, uint32_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (uint32_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
+    return h;
+}
+int32_t kt_set_errno(int32_t e) { errno = e; return -1; }
+int32_t kt_errno_seen(void) { return errno; }
+int32_t kt_hold_set_errno(int32_t e) { kt_hold(); errno = e; return -1; }
+const char *kt_errno_str(int32_t e) { errno = e; return "a result made in the heap"; }
+void kt_fill_errno(uint8_t *b, uint32_t n, int32_t e) { for (uint32_t i = 0; i < n; i++) b[i] = (uint8_t)i; errno = e; }
+uint64_t kt_sum_errno(const uint8_t *b, uint32_t n, int32_t e) {
+    uint64_t s = 0;
+    for (uint32_t i = 0; i < n; i++) s += b[i];
+    errno = e;
+    return s;
+}
+
 #define F(n) { #n, (void *)n }
 static const kajo_test_function kajo_test_functions[] = {
     F(kt_add3), F(kt_mix), F(kt_f32), F(kt_nine), F(kt_u64), F(kt_neg8), F(kt_max8), F(kt_str), F(kt_ptr), F(kt_not),
@@ -249,6 +267,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_count_sum), F(kt_count_cell32), F(kt_count_cell64), F(kt_count_two),
     F(kt_over), F(kt_under), F(kt_write_ro),
     F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us), F(kt_gate),
+    F(kt_fnv), F(kt_set_errno), F(kt_errno_seen), F(kt_hold_set_errno), F(kt_errno_str), F(kt_fill_errno), F(kt_sum_errno),
     { 0, 0 }
 };
 

@@ -46,6 +46,10 @@ import Synchronization
     let types: ForeignSignature
     /// The class an `ExternalAddress` result is made of.
     let addressClass: UInt64
+    /// Calling C, part 4c (docs/modules/ffi-views-errno.md): the class of a
+    /// `ByteSpan` (handed to primitive 174 as the address class is), 0 when
+    /// none was: no argument is then read as a span.
+    let spanClass: UInt64
     let name: String
     /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): what a call
     /// reads of `types`, as plain fields, so that a call reads no array of
@@ -61,13 +65,14 @@ import Synchronization
     let result: ForeignType
 
     init(method: UInt64, handle: Int, function: UnsafeRawPointer, signature: UnsafeMutableRawPointer, types: ForeignSignature,
-         addressClass: UInt64, name: String) {
+         addressClass: UInt64, spanClass: UInt64 = 0, name: String) {
         self.method = method
         self.handle = handle
         unsafe self.function = function
         unsafe self.signature = signature
         self.types = types
         self.addressClass = addressClass
+        self.spanClass = spanClass
         self.name = name
         argc = types.arguments.count
         let k = UnsafeMutablePointer<ForeignType>.allocate(capacity: Swift.max(1, types.arguments.count))
@@ -343,9 +348,12 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
         // A read of the VM's table: any object, an integer too, answers.
         return Oop(smallInteger: Int64(fs.uses(of: c.arg0)))
     case 174:
-        guard c.argc == 3 else { return .none }
+        // Calling C, part 4c: a fourth argument, the class of a ByteSpan
+        // (`primResolve:library:addressClass:spanClass:`); with three, no
+        // span is read.
+        guard c.argc == 3 || c.argc == 4 else { return .none }
         if let why = foreignUnavailable(m, fs) { return m.newString(Array(why.utf8)) }
-        switch unsafe foreignResolve(m, vm, w, fs, c.arg0, c.arg1, m.argument(2, of: c)) {
+        switch unsafe foreignResolve(m, vm, w, fs, c.arg0, c.arg1, m.argument(2, of: c), c.argc == 4 ? m.argument(3, of: c) : nil) {
         case .success: return m.trueObject
         case .failure(let why): return m.newString(Array(why.reason.utf8))
         }
@@ -459,7 +467,12 @@ func foreignLengths(_ m: Machine, _ lits: Oop, _ args: [ForeignType]) -> Result<
 /// no copy made, `foreignWhy`'s, the cell is read from `value`.) A buffer
 /// that is an `ExternalAddress` is checked when it was made from an
 /// `ExternalBytes` (part 6). The reason, or nil when every length fits.
-func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, argument: (Int) -> ForeignArgument, value: (Int) -> Oop) -> String? {
+///
+/// Part 4c: a span's room is its size (`count`, as made); with
+/// `spanObjectRoom` (the broken variant `spanLengthOfObject`) the whole
+/// byte object it names.
+func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, spanObjectRoom: Bool = false, argument: (Int) -> ForeignArgument,
+                          value: (Int) -> Oop) -> String? {
     let om = m.om
     for l in e.types.lengths {
         let la = argument(l.length), ba = argument(l.buffer)
@@ -489,7 +502,8 @@ func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, argument: (Int) -> Fo
             // Part 4c, part 1: the part C gets, as the argument was made
             // (its count), never the object's whole count read again.
             guard ba.object != 0 else { continue }
-            room = UInt64(ba.count)
+            // The broken variant of part 4c: the whole object a span names.
+            room = ba.span && spanObjectRoom ? om.count(of: Oop(raw: ba.object)) : UInt64(ba.count)
         default:
             // Part 6: an address made from an ExternalBytes, the bytes left
             // in it; another address, nothing known, nothing checked.
@@ -530,7 +544,7 @@ func foreignLibraryName(_ m: Machine, _ names: Oop) -> String? {
 }
 
 func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ names: Oop,
-                    _ addressClass: Oop) -> Result<Void, ForeignRefusal> {
+                    _ addressClass: Oop, _ spanClass: Oop? = nil) -> Result<Void, ForeignRefusal> {
     guard let engine = fs.config?.engine else { return .failure(.init(reason: "this host calls no C")) }
     let b: (name: String, types: ForeignSignature, argc: Int)
     switch foreignBinding(m, method) {
@@ -546,6 +560,18 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     }
     let af = om.classFormat(UInt64(aci.smallIntegerValue))
     guard af.kind == .fixed, af.namedSlots >= 2, !af.isSealed else { return .failure(.init(reason: "ExternalAddress is not a class of two named slots")) }
+    // Part 4c: the span's class, a fixed class of three named slots that is
+    // not sealed (its instances' slots are read by index: bytes, start, size).
+    var sci: UInt64 = 0
+    if let spanClass {
+        let bad = Result<Void, ForeignRefusal>.failure(.init(reason: "ByteSpan is not a class of three named slots"))
+        guard om.isBehavior(spanClass) else { return bad }
+        let x = om.load(spanClass, ClassLayout.classIndex)
+        guard x.isSmallInteger, x.smallIntegerValue > 0, x.smallIntegerValue < Int64(om.classCount) else { return bad }
+        let f = om.classFormat(UInt64(x.smallIntegerValue))
+        guard f.kind == .fixed, f.namedSlots == 3, !f.isSealed else { return bad }
+        sci = UInt64(x.smallIntegerValue)
+    }
     guard let lib = foreignLibraryName(m, names) else { return .failure(.init(reason: "no library named for \(b.name)")) }
     // A library the host provides is found by the name the pragma gives
     // first, as written.
@@ -584,7 +610,7 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         }
     }
     unsafe fs.insert(vm, ForeignEntry(method: method.raw, handle: handle, function: fn, signature: sig, types: b.types,
-                                      addressClass: UInt64(aci.smallIntegerValue), name: b.name))
+                                      addressClass: UInt64(aci.smallIntegerValue), spanClass: sci, name: b.name))
     return .success(())
 }
 
@@ -657,6 +683,7 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         return no("not true or false")
     case .cString:
         if v == m.nilObject { return .success(ForeignArgument(word: 0)) }
+        if e.spanClass != 0, v.isObject, m.classIndex(of: v) == e.spanClass { return no("a ByteSpan, where a CString is declared") }
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.string || m.classIndex(of: v) == WellKnown.symbol else {
             return no("not a String")
         }
@@ -674,6 +701,11 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         }
         return .success(arg)
     case .byteArray:
+        // Part 4c: a span of exactly the class 174 was handed (one compare
+        // more on a buffer argument; none on any other type).
+        if e.spanClass != 0, v.isObject, m.classIndex(of: v) == e.spanClass {
+            return unsafe foreignSpanArgument(m, fs, e, i, t, v, arena: arena)
+        }
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray || m.classIndex(of: v) == WellKnown.string
                 || m.classIndex(of: v) == WellKnown.symbol else { return no("not a ByteArray or a String") }
         let h = om.header(v)
@@ -691,6 +723,9 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         }
         return unsafe .success(foreignCopyIn(om, v, 0, n, nul: false, a))
     case .inOutBytes:
+        if e.spanClass != 0, v.isObject, m.classIndex(of: v) == e.spanClass {
+            return unsafe foreignSpanArgument(m, fs, e, i, t, v, arena: arena)
+        }
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray else { return no("not a ByteArray") }
         if om.isReadOnly(v) { return no("a read-only ByteArray") }
         let n = Int(om.count(of: v))
@@ -703,6 +738,9 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         return unsafe .success(foreignCopyIn(om, v, 0, n, nul: false, a))
     case .address:
         if v == m.nilObject { return .success(ForeignArgument(word: 0)) }
+        if e.spanClass != 0, v.isObject, m.classIndex(of: v) == e.spanClass {
+            return unsafe foreignSpanArgument(m, fs, e, i, t, v, arena: arena)
+        }
         guard foreignIsKind(m, v, of: e.addressClass), !om.isBytes(v), om.count(of: v) >= 2 else { return no("not an ExternalAddress") }
         let a = om.load(v, 0), s = om.load(v, 1)
         guard s.isSmallInteger, s.smallIntegerValue == fs.stamp else { return no("an address of another launch, or freed") }
@@ -719,6 +757,139 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         return .success(arg)
     case .void:
         return no("Void is not an argument")
+    }
+}
+
+/// Calling C, part 4c, part 2 (docs/modules/ffi-views-errno.md): a
+/// `ByteSpan` where a `ByteArray`, an `InOutBytes` or an `ExternalAddress`
+/// is declared. Its three slots are read here once, and nothing after reads
+/// the span again: `b` (slot 1, the object) is checked here and is the
+/// argument's `object` (the root `foreignSpanRoots` takes, the copy in, the
+/// address, the held list and the copy back use it); `s` and `z` (slots 2
+/// and 3, the start from 1 and the size) are checked one by one before any
+/// arithmetic and become the argument's `offset` (s - 1) and `count` (z),
+/// which the copy in, the length's room and the copy back read. The
+/// primitive is the boundary: the kernel's checks of `ByteSpan` are a
+/// convenience. Out of line: a call with no span carries none of it.
+@inline(never)
+func foreignSpanArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: Int, _ t: ForeignType, _ v: Oop,
+                         arena: ForeignArenaPointer?) -> Result<ForeignArgument, ForeignRefusal> {
+    let om = m.om
+    func no(_ why: String) -> Result<ForeignArgument, ForeignRefusal> {
+        .failure(.init(reason: "argument \(i + 1) of \(e.name) (\(t.name)): \(why)"))
+    }
+    guard !om.isBytes(v), om.count(of: v) >= 3 else { return no("a ByteSpan of another shape") }
+    let b = om.load(v, 0), st = om.load(v, 1), sz = om.load(v, 2)
+    guard st.isSmallInteger else { return no("a ByteSpan whose start is not a SmallInteger") }
+    guard sz.isSmallInteger else { return no("a ByteSpan whose size is not a SmallInteger") }
+    let s = st.smallIntegerValue, z = sz.smallIntegerValue
+    guard s >= 1 else { return no("a ByteSpan whose start \(s) is before 1") }
+    guard z >= 0 else { return no("a ByteSpan whose size \(z) is negative") }
+    if b == m.nilObject { return no("a ByteSpan over nil") }
+    if b.isObject, m.classIndex(of: b) == e.spanClass { return no("a ByteSpan over a ByteSpan") }
+    // Both are 0 or more now; `s - 1` cannot overflow, and the end is
+    // checked as `z <= n - (s - 1)` once `s - 1 <= n` holds.
+    let off = s &- 1
+    func fits(_ n: UInt64) -> Bool { UInt64(off) <= n && UInt64(z) <= n &- UInt64(off) }
+    func past(_ n: UInt64) -> Result<ForeignArgument, ForeignRefusal> {
+        no("a ByteSpan past the end of its bytes (start \(s), size \(z), of \(n) bytes)")
+    }
+    switch t {
+    case .byteArray, .inOutBytes:
+        guard b.isObject, om.isBytes(b) else { return no("a ByteSpan over an object that is not a byte object") }
+        let ci = m.classIndex(of: b)
+        if t == .byteArray {
+            guard ci == WellKnown.byteArray || ci == WellKnown.string || ci == WellKnown.symbol else {
+                return no("a ByteSpan over a byte object that is not a ByteArray or a String")
+            }
+        } else {
+            guard ci == WellKnown.byteArray else { return no("a ByteSpan over a byte object that is not a ByteArray") }
+            if om.isReadOnly(b) { return no("a ByteSpan over a read-only ByteArray") }
+        }
+        let n = om.count(of: b)
+        guard fits(n) else { return past(n) }
+        let offset = Int(off), count = Int(z)
+        let h = om.header(b)
+        let direct = (h.isLarge || fs.switches.directForAny) && !om.isReadOnly(b)
+        if !direct && h.isLongBytes {
+            return no("a ByteSpan over a read-only byte object past \(Header.longBytesFrom) bytes (one is copied, and past that refused)")
+        }
+        var a: ForeignArgument
+        if let ar = unsafe arena {
+            if fs.checking {
+                a = foreignCopyChecked(om, b, offset, count, nul: false, pristine: t == .byteArray)
+            } else if direct {
+                a = foreignDirect(om, b, offset, count)
+            } else if fs.switches.spanWholeWords {
+                // The broken variant: whole words from the first the span
+                // touches to its last, and C given the span's byte in them.
+                let lo = offset & ~7, hi = Swift.min((offset &+ count &+ 7) & ~7, Int(n))
+                a = unsafe foreignCopyIn(om, b, lo, hi &- lo, nul: false, ar)
+                a.word &+= UInt64(offset &- lo)
+            } else {
+                a = unsafe foreignCopyIn(om, b, offset, count, nul: false, ar)
+            }
+        } else {
+            a = ForeignArgument(object: b, offset: offset, count: count)
+        }
+        a.span = true
+        return .success(a)
+    case .address:
+        // An ExternalBytes of this launch (its slots: address, stamp,
+        // memory, size, cell), the part's address and the span's size as
+        // the bytes left.
+        guard foreignIsKind(m, b, of: e.addressClass), !om.isBytes(b), om.count(of: b) >= 5 else {
+            return no("a ByteSpan over an object that is not an ExternalBytes")
+        }
+        let bs = om.load(b, 1)
+        guard bs.isSmallInteger, bs.smallIntegerValue == fs.stamp else { return no("a ByteSpan over an ExternalBytes of another launch, or freed") }
+        guard let (base, neg, big) = m.foreignInteger(om.load(b, 0)), !neg, !big else { return no("a ByteSpan over an ExternalBytes with no address") }
+        switch foreignMemory(m, fs, e, b, base) {
+        case .failure(let r): return no(r.reason)
+        case .success(let mem):
+            guard let mem else { return no("a ByteSpan over an ExternalBytes that names no memory") }
+            guard fits(mem.left) else { return past(mem.left) }
+            var a = ForeignArgument(word: base &+ UInt64(off))
+            a.cell = mem.cell
+            a.left = UInt64(z)
+            a.object = b.raw
+            a.offset = Int(off)
+            a.count = Int(z)
+            a.span = true
+            return .success(a)
+        }
+    default:
+        return no("a ByteSpan, where \(t.name) is declared")
+    }
+}
+
+/// Part 4c, part 2: each span's object held by a pending root for the call
+/// (another Process may store into the span's slot meanwhile, and no stop
+/// waits for a call in C), taken after every argument was made and checked
+/// and before the call goes away, so the ways out before the call took
+/// none. False, with none kept, when the pending table is full. Out of
+/// line: only a call with a span comes here.
+@inline(never)
+func foreignSpanRoots(_ vm: VMPointer, _ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) -> Bool {
+    if fs.switches.spanNotRooted { return true }
+    for i in 0..<argc where unsafe args[i].span {
+        let h = unsafe registerPending(vm, Oop(raw: args[i].object))
+        if h < 0 {
+            unsafe foreignSpanRootsRelease(vm, args, argc)
+            return false
+        }
+        unsafe args[i].root = h
+    }
+    return true
+}
+
+/// The roots `foreignSpanRoots` took, given back (on every way out of a
+/// call that took them: the call made, or a root that could not be taken).
+@inline(never)
+func foreignSpanRootsRelease(_ vm: VMPointer, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+    for i in 0..<argc where unsafe args[i].root >= 0 {
+        unsafe unregisterPending(vm, args[i].root)
+        unsafe args[i].root = -1
     }
 }
 
@@ -988,7 +1159,7 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop
         case .failure(let r): return r.reason
         }
     }
-    return foreignLengthRefusal(m, e, argument: { made[$0] }, value: { m.om.load(args, $0) })
+    return foreignLengthRefusal(m, e, spanObjectRoom: fs.switches.spanLengthOfObject, argument: { made[$0] }, value: { m.om.load(args, $0) })
 }
 
 // MARK: - the call
@@ -1084,12 +1255,13 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         // Part 4b: whether any argument is a buffer C holds where it lies or
         // an address of an `ExternalBytes`; only such a call takes a lock or
         // makes a list (`foreignBuffersBegin`), out of line.
-        var direct = false, cell = false, buffers = false
+        var direct = false, cell = false, buffers = false, spans = false
         for i in 0..<argc {
             switch unsafe foreignArgument(m, fs, e, i, value(i), arena: &arena) {
             case .success(let a):
                 if a.direct { direct = true }
                 if a.cell != nil { cell = true }
+                if a.span { spans = true }
                 if unsafe a.direct || a.buffer != nil { buffers = true }
                 unsafe (args.baseAddress! + i).initialize(to: a)
                 made += 1
@@ -1098,7 +1270,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 return .none
             }
         }
-        if e.hasLengths, !fs.switches.lengthsNotChecked, unsafe foreignLengthsRefused(m, e, args, value) {
+        if e.hasLengths, !fs.switches.lengthsNotChecked, unsafe foreignLengthsRefused(m, fs, e, args, value) {
             unsafe vm.count(.foreignRefused)
             return .none
         }
@@ -1110,6 +1282,14 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             return .none
         }
         defer { if uses { unsafe foreignEndUses(fs, args, argc) } }
+        // Part 4c, part 2: each span's object held for the call. Every way
+        // out above took none; from here the only way out is the call made,
+        // and the defer gives them back after the copies back and the answer.
+        if spans, unsafe !foreignSpanRoots(vm, fs, args, argc) {
+            unsafe vm.count(.foreignRefused)
+            return .none
+        }
+        defer { if spans { unsafe foreignSpanRootsRelease(vm, args, argc) } }
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }
             var result: UInt64 = 0
@@ -1134,6 +1314,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             // Part 4b: the worker's own count, on its own line.
             unsafe vm.shared(me).pointee.foreignCalls.wrappingAdd(1, ordering: .relaxed)
             // From here nothing fails the primitive.
+            if spans { unsafe foreignCountSpans(vm, args, argc) }
             if buffers {
                 for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
                     unsafe vm.count(args[i].direct ? .foreignDirect : .foreignCopied)
@@ -1141,7 +1322,12 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 }
             }
             for i in 0..<argc where unsafe e.kinds[i] == .inOutBytes {
-                let o = value(i)
+                // Part 4c: a span's object as its root names it now (the
+                // span's slot may name another object since; the bytes go
+                // back to the one the call was made with), or under the
+                // broken variant the oop read before the call.
+                let o = unsafe args[i].span ? (args[i].root >= 0 ? Oop(raw: vm.pointee.pendingSlots[args[i].root]) : Oop(raw: args[i].object))
+                    : value(i)
                 // The object read before the call, as its root names it now
                 // (calling C, part 3: a stop may have run during the call; a
                 // `become:` swaps bodies under oops, so the root's oop may
@@ -1168,12 +1354,18 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
     }
 }
 
+/// Part 4c: the spans of a call made, counted.
+@inline(never)
+private func foreignCountSpans(_ vm: VMPointer, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+    for i in 0..<argc where unsafe args[i].span { unsafe vm.count(.foreignSpans) }
+}
+
 /// Part 4 (part 4b: out of line, for a binding with a declared length
 /// only): whether a declared length does not fit (`foreignLengthRefusal`).
 @inline(never)
-private func foreignLengthsRefused(_ m: Machine, _ e: ForeignEntry, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
+private func foreignLengthsRefused(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
                                    _ value: (Int) -> Oop) -> Bool {
-    foreignLengthRefusal(m, e, argument: { unsafe args[$0] }, value: value) != nil
+    foreignLengthRefusal(m, e, spanObjectRoom: fs.switches.spanLengthOfObject, argument: { unsafe args[$0] }, value: value) != nil
 }
 
 /// Part 6 (part 4b: out of line, for a call with an `ExternalBytes`'
@@ -1300,10 +1492,13 @@ extension VM {
     /// of class `className` in the host's `library`, with `addressClass`
     /// the class of an address result, as primitive 174 does. Answers the
     /// refusals (none: every one resolved). Before any Process runs.
-    func resolveForeignForTest(className: String, selectors: [String], library: String, addressClass: String) -> [String] {
+    func resolveForeignForTest(className: String, selectors: [String], library: String, addressClass: String,
+                               spanClass: String? = nil) -> [String] {
         guard let ci = image.classIndex(named: className), let aci = image.classIndex(named: addressClass) else {
             return ["no class \(className) or \(addressClass)"]
         }
+        let sci = spanClass.flatMap { image.classIndex(named: $0) }
+        if spanClass != nil && sci == nil { return ["no class \(spanClass!)"] }
         return unsafe host { w -> [String] in
             let m = unsafe machine(w)
             let fs = unsafe state.pointee.life.foreign
@@ -1314,7 +1509,8 @@ extension VM {
                     continue
                 }
                 let names = m.newString(Array(library.utf8))
-                if case .failure(let r) = unsafe foreignResolve(m, state, w, fs, method, names, image.om.classOop(aci)) {
+                if case .failure(let r) = unsafe foreignResolve(m, state, w, fs, method, names, image.om.classOop(aci),
+                                                                 sci.map { image.om.classOop($0) }) {
                     out.append("\(s): \(r.reason)")
                 }
             }

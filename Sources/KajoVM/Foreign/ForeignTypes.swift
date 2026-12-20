@@ -140,6 +140,12 @@ struct ForeignLength: Sendable, Equatable {
     /// back) reads these, never the heap again for them.
     var object: UInt64 = 0
     var offset = 0
+    /// Part 4c, part 2: the argument was a `ByteSpan` (its three slots read
+    /// once, in `foreignSpanArgument`), and the pending root that holds the
+    /// object it names for the call (-1 until `foreignSpanRoots` takes it,
+    /// and under the broken variant `spanNotRooted`).
+    var span = false
+    var root = -1
 
     init(word: UInt64 = 0) { self.word = word }
     init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {

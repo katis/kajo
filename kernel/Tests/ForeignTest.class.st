@@ -79,6 +79,26 @@ ForeignTest >> testCrc32 [
 ]
 
 { #category : #tests }
+ForeignTest >> testCrc32OfASpan [
+	"Calling C, part 4c (docs/modules/ffi-views-errno.md): crc32 of a ByteSpan equals crc32 of the bytes copied out of it, at starts and sizes around a word, of a ByteArray and of a String, small and large (passed where it lies); a length past the span is refused though the object is longer."
+	| small big text e |
+	self calls ifFalse: [^ self].
+	small := ByteArray new: 300. 1 to: 300 do: [:i | small at: i put: i * 7 \\ 256].
+	big := ByteArray new: 40000. 1 to: 40000 do: [:i | big at: i put: i * 5 \\ 256].
+	text := 'The quick brown fox jumps over the lazy dog'.
+	#(1 2 8 9 10) do: [:s |
+		#(0 1 7 8 9 200) do: [:z | | sp |
+			sp := ByteSpan on: small from: s size: z.
+			self assert: (LibZ crc32: 0 bytes: sp length: z) equals: (LibZ crc32: 0 bytes: sp asByteArray length: z).
+			sp := ByteSpan on: big from: s + 30000 size: z.
+			self assert: (LibZ crc32: 0 bytes: sp length: z) equals: (LibZ crc32: 0 bytes: sp asByteArray length: z)]].
+	self assert: (LibZ crc32: 0 bytes: (ByteSpan on: text from: 5 size: 5) length: 5) equals: (LibZ crc32: 0 bytes: 'quick' length: 5).
+	e := [LibZ crc32: 0 bytes: (ByteSpan on: small from: 1 size: 10) length: 11. nil] on: ForeignError do: [:x | x].
+	self assert: e notNil.
+	self assert: (e messageText includesSubstring: '11 bytes where the buffer holds 10')
+]
+
+{ #category : #tests }
 ForeignTest >> testExternalBytes [
 	| b |
 	self calls ifFalse: [^ self].

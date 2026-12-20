@@ -45,6 +45,16 @@ TypeCheckerTest >> testABindingReadsItsCTypes [
 ]
 
 { #category : #tests }
+TypeCheckerTest >> testABindingTakesASpanWhereItTakesABuffer [
+	"Calling C, part 4c (docs/modules/ffi-views-errno.md): a ByteSpan where a binding declares ByteArray or InOutBytes has no diagnostic, and one where it declares an integer type has one."
+	| kinds |
+	kinds := [:src | ((checker checkSource: src named: 'test' bindings: Dictionary new) diagnostics collect: [:d | d kind]) asArray].
+	self assert: (kinds value: 'LibZ crc32: 0 bytes: (ByteSpan on: #[1 2 3] from: 1 size: 2) length: 2') equals: #().
+	self assert: (kinds value: 'LibZ compress: (ByteSpan on: (ByteArray new: 9) from: 2 size: 8) length: (ByteArray new: 8) from: #[1] size: 1') equals: #().
+	self assert: (kinds value: 'LibZ crc32: 0 bytes: #[1 2] length: (ByteSpan on: #[1 2 3] from: 1 size: 2)') equals: #(#argType)
+]
+
+{ #category : #tests }
 TypeCheckerTest >> testArgType [
 	self assert: (self kindsOf: #okArgType) equals: #().
 	self assert: (self kindsOf: #badArgType) equals: #(#argType)

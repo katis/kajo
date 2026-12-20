@@ -47,7 +47,7 @@ Foreign class >> call: aMethod <CompiledMethod> receiver: anObject <Object> argu
 	| why r |
 	why := self whyNot.
 	why ifNotNil: [^ self error: aMethod reason: why].
-	r := self primResolve: aMethod library: (self libraryOf: aMethod) addressClass: ExternalAddress.
+	r := self primResolve: aMethod library: (self libraryOf: aMethod) addressClass: ExternalAddress spanClass: ByteSpan.
 	r == true ifFalse: [^ self error: aMethod reason: r].
 	^ self primCall: aMethod arguments: anArray
 ]
@@ -81,6 +81,13 @@ Foreign class >> primHeld: anObject [
 { #category : #primitives }
 Foreign class >> primResolve: aMethod library: names addressClass: aClass [
 	"True, or why the binding's function was not resolved (a String)."
+	<primitive: 174>
+	^ 'this VM calls no C'
+]
+
+{ #category : #primitives }
+Foreign class >> primResolve: aMethod library: names addressClass: aClass spanClass: aSpanClass [
+	"Calling C, part 4c: as primResolve:library:addressClass:, and an argument of the class aSpanClass (exactly) is read as a part of a byte object where a ByteArray, an InOutBytes or an ExternalAddress is declared."
 	<primitive: 174>
 	^ 'this VM calls no C'
 ]

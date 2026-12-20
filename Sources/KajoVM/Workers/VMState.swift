@@ -591,6 +591,10 @@ enum Counter: Int, CaseIterable {
     /// The watcher's looks taken while a stop was requested (the flag's
     /// stop bit set when it read the calls).
     case watcherLooksInStop
+    /// Calling C, part 4c (docs/modules/ffi-views-errno.md): arguments that
+    /// were a `ByteSpan` in the calls made, and calls made by a binding
+    /// marked `<errno>`.
+    case foreignSpans, foreignErrnoCalls
 }
 
 /// A snapshot of the counters.

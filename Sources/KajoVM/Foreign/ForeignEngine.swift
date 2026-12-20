@@ -158,6 +158,19 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// the part (a worker standing at its door through the stop reads as a
     /// call in C, and the watcher gives runners nobody can use).
     public var watcherActsInStop = false
+    /// Calling C, part 4c (docs/modules/ffi-views-errno.md): the broken
+    /// variants of a `ByteSpan`. The copy is made and given back by whole
+    /// words from the first word the span touches to the last (the bytes
+    /// around the span inside those words go back as they were read before
+    /// the call).
+    public var spanWholeWords = false
+    /// The object a span names is not held by a pending root for the call:
+    /// the copy back goes to the oop read before the call, which another
+    /// Process may have let go of meanwhile (damages memory: by hand).
+    public var spanNotRooted = false
+    /// A declared length is checked against the whole object a span names,
+    /// not against the span's size.
+    public var spanLengthOfObject = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -178,6 +191,8 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.fastNoLoadAfterBack == b.fastNoLoadAfterBack && a.fastStopperLoadsFirst == b.fastStopperLoadsFirst
             && a.fastBackReadAsAway == b.fastBackReadAsAway && a.recordNoSecondLook == b.recordNoSecondLook
             && a.awayCountOnly == b.awayCountOnly && a.watcherActsInStop == b.watcherActsInStop
+            && a.spanWholeWords == b.spanWholeWords && a.spanNotRooted == b.spanNotRooted
+            && a.spanLengthOfObject == b.spanLengthOfObject
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.
