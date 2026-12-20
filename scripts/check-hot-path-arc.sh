@@ -203,12 +203,13 @@ done
 #    with a span or an `<errno>` takes no reference count beyond the
 #    pending roots' lock. `foreignArgument` reads 6 at part 4c's part 3
 #    and 7 at its start (308b694); which message's path changed was not
-#    read, and its limit stays 7.
+#    read. Since part 4c's follow-up its limit is what part 4c's head
+#    reads, 6 (~/kajo-scratch/ffi/part4c/check-2/arc-check.txt).
 #    Families in this order: the first name a symbol holds decides.
 ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer('
       'foreignSpanArgument(' 'foreignSpanRoots(' 'foreignSpanRootsRelease(' 'foreignKeepErrno(')
 typeset -A fmax fgot fsyms
-fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 7 'foreignAnswer(' 3
+fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 6 'foreignAnswer(' 3
       'foreignSpanArgument(' 15 'foreignSpanRoots(' 0 'foreignSpanRootsRelease(' 0 'foreignKeepErrno(' 0)
 o=$objs/ForeignCall.o
 fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")

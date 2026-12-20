@@ -59,7 +59,7 @@ Foreign class >> error: aMethod reason: aString [
 
 { #category : #primitives }
 Foreign class >> errno ^<Integer> [
-	"Calling C, part 4c (docs/modules/ffi-views-errno.md): the C library's error number the running Process's last call of a binding marked <errno> left, read on the calling thread right after its function returned; 0 before any such call, in a new Process and after an image is resumed. A binding without <errno> reads nothing and changes nothing."
+	"Calling C, part 4c (docs/modules/ffi-views-errno.md): the C library's error number the running Process's last call of a binding marked <errno> left, read on the calling thread right after its function returned; 0 before any such call, in a new Process and after an image is resumed. A binding without <errno> reads nothing and changes nothing. The number means something only after a call that failed (by the function's own convention, usually a result of -1 or nil): C sets it on a failure and does not clear it on a success, so after a call that succeeded it can hold anything (usleep leaves 60 on the Mac though it succeeds)."
 	<primitive: 181>
 	^ 0
 ]
