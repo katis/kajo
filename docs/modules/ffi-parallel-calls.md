@@ -1119,7 +1119,9 @@ start's binary has the mutex way only, whatever `KAJO_AWAY_MUTEX` says.
   3, its follow-up, part 4a and part 4b passes in both ways (part 0). Idle
   and one long call read 0 watcher looks and 0 wakes in both ways,
   interpreted and hot (`runs/progs/progs-1.txt`).
-- **g**: the tier, below.
+- **g, yes** (the tier read `failed=2`; both failures counted on both
+  commits under clauses written first, and each one's shape forced on the
+  start as on the head: below).
 
 G5 (said): the lock-free way scales (T(8) 37 ms, T(1) 37); the mutex way
 does not (800 against 44). G4 did not apply: no clause failed. G6 (said):
@@ -1146,8 +1148,7 @@ does not (800 against 44). G4 did not apply: no clause failed. G6 (said):
 are the start's mutex runs.) Every row's wrong answers 0. The Delay row is
 in part 2.
 
-**The verdict: yes, by a to f; g is the tier.** The lock-free way stays,
-as the default.
+**The verdict: yes, by a to g.** The lock-free way stays, as the default.
 
 ### The disassembly
 
@@ -1194,7 +1195,7 @@ comment; files in `~/kajo-scratch/ffi/parallel/followup/`):
 - The restored and new suites (`ForeignFastWayTests`,
   `ForeignParallelTests`, `SwitchTableTests`, `CoreWordRuleTests`,
   `SeededRuleTests`) under ThreadSanitizer beside twelve loops, five times
-  (`runs/tsan/summary.txt`, 01:29 to 01:47): rc 0 in 197 to 198 s each, 0
+  (`runs/tsan/summary.txt`, 01:29 to 01:46): rc 0 in 197 to 198 s each, 0
   reports, twelve loops of twelve alive; the largest margin 0.003 of its
   bound. The stop test runs under the sanitizer in the weekly run only
   (part 4b's row of `sizedTests`); its broken cases ran in the plain runs.
@@ -1223,3 +1224,58 @@ comment; files in `~/kajo-scratch/ffi/parallel/followup/`):
   (26 to 637 callers a launch), wrong 0, no verifier failure. It showed no
   fault; its terminates never met a caller in C (`usleep: 0` is short), so
   it does not reach a termination of a Process in C.
+
+### The tier
+
+`just check d3144c5` on 19b7b04 (the final code commit 60bf5a5; the
+commits after it change docs only), started detached
+(`~/kajo-scratch/ffi/parallel/followup/check/gates.log`, 01:52 to 05:53):
+`check-tier done core failed=2 14458s`, Xcode 27.3 (27C47) at the start
+and the end, every gate's leftover 0. The two failed gates, `tsan-load` and
+`test-release`, failed on one test each, neither this follow-up's test;
+each was counted on both commits under a clause written first
+(`thin/clause.txt`, 02:59; `thin/clause-2.txt`, with its addendum of 06:24)
+and the tier was not run again.
+
+- **`tsan-load`**: `ForeignAwayFollowupTests.aDelayFiresWhileEveryRunnerIsInC
+  (workers: 2, broken: true)`: the broken variant `signalsNotWatched` let
+  the Delay's Process run (`met=true sparesStarted=2`, where its other runs
+  read `met=false sparesStarted=1`). Counted beside twelve loops under the
+  sanitizer (`thin/count.txt`): 0 of 10 on the start, 0 of 10 on the head,
+  0 of 10 on the head the mutex way. Forced (`thin/forcing-order.diff`, a
+  scratch copy that forks the Delay's Process after the readers, never
+  committed; `thin/force.txt`): every broken case reads `met=true
+  sparesStarted=2`, 3 of 3 on the start, on the head and on the head the
+  mutex way. The shape is a schedule the test does not make: the Delay's
+  Process was still ready when the readers took every runner, a spare was
+  started for it, and that idle spare took the timer's signal. Not the
+  follow-up's.
+- **`test-release`**: `SafepointTests.operationsWhileOtherWorkersRun`: ops
+  1 where at least 3 are asserted (`stops=1`, `young=7`). Alone in the
+  release build (`thin/count2.txt`): 0 of 20 on each commit idle, 0 of 10
+  beside twelve loops; the release bundle whole, 0 of 3 on each
+  (`thin/bundle.txt`; the start's copy fails 17 tests of the compiler
+  bundle for want of its lowering library there, none of them this one);
+  the VM bundle alone, the gate's load, 0 of 20 on each
+  (`thin/vmbundle.txt`), where the test's own stop count reaches 6 on the
+  head and 8 on the start. Forced (`thin/probe-host-delay.diff`, the host's
+  first operation 3 s late, never committed; `thin/probe.txt`): ops 0 and
+  `young=7` on both commits, 3 of 3. The test races seven Processes of a
+  fixed amount of work against the host's operations; when the host's
+  thread is late, its Processes end first. Not the follow-up's.
+
+The gate times against part 4b's tier
+(`~/kajo-scratch/ffi/parallel/check/gates.log`): `swift-test-load` 866 s
+(969), `tsan-load` 6320 (6303), `test-release` 445 (434), `seeded` 57
+(103), `soak` 339 (333), `linux` 1919 (1902), `ab` 359 (359), `matrix-mac`
+871 (870), `matrix-iphone` 938 (940); the rest within a second or two of
+part 4b's. Test counts: the VM shard 767 in 44 suites, the random shard 17,
+the resume shard 2, the compiler shard 332 in 72 suites (323: the restored
+`ForeignFastWayTests`' 8 and step 4's test), the tools phase 43, the Linux
+gate's VM pieces 785. No sanitizer report. No THIN or PAST row in the
+margins table (`check/margins.md`; the largest, 0.67, a protocol frames
+wait under the sanitizer). The four fuzzers built with libFuzzer and ran
+2 060 296, 3 201 014, 739 866 and 1 925 153 inputs. The tier's own A/B
+against the start reads `st-closures` 0.978 at one worker and `sends`
+1.012 and `alloc` 1.013 there, every instruction ratio 0.998 to 1.002, the
+loops at 0 mod 64 on both sides; the matrices' bars show no fallback.
