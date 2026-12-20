@@ -953,9 +953,12 @@ Work files: `~/kajo-scratch/ffi/part4c/followup/` (`part0/` to `part5/`,
   forward's code path is read, not tested (`forwardPendingRoots` rewrites
   every slot below `highWater`, a worker's own ones among them, in a
   stop; the copy back reads the slot after the door).
-- `ForeignCountsTests` runs interpreted only, both ways; not under the hot
-  JIT. Its unbroken form passes on the start as well (the counts were
-  exact there too); what fails is its broken variant.
+- `ForeignCountsTests`' unbroken form passes on the start as well (the
+  counts were exact there too); what fails is its broken variant.
+- The Linux gate's plain VM piece failed one test on cf01729 that the diff
+  does not reach (`DelayQueueTests.theBrokenVariantsDelayWaitsForTheGlobalQueue`,
+  841 ms late where 900 is asked); 0 of 5 on each commit alone on the Mac;
+  the Linux rate is not counted.
 - `foreignRefused` was not moved and no refusal row was measured (the
   line has no room; said in part 2).
 - B7's pending lock's contended count is on no run line and was not read.
