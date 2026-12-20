@@ -195,10 +195,21 @@ done
 #    start of part 4b (ad600f3) read 36 in `foreignPrimitive`, 9 in
 #    `foreignCall` and 14 in `foreignCallMade` here: its broken variant is
 #    that code (~/kajo-scratch/ffi/parallel/step3/arc-check-start.txt).
+#    Calling C, part 4c (docs/modules/ffi-views-errno.md): a span's and an
+#    errno's own functions. `foreignSpanArgument`'s 15 are its refusals'
+#    messages (each a String grown and released on the way to a refusal;
+#    a span that is taken builds none), `foreignSpanRoots`,
+#    `foreignSpanRootsRelease` and `foreignKeepErrno` have none, so a call
+#    with a span or an `<errno>` takes no reference count beyond the
+#    pending roots' lock. `foreignArgument` reads 6 at part 4c's part 3
+#    and 7 at its start (308b694); which message's path changed was not
+#    read, and its limit stays 7.
 #    Families in this order: the first name a symbol holds decides.
-ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer(')
+ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer('
+      'foreignSpanArgument(' 'foreignSpanRoots(' 'foreignSpanRootsRelease(' 'foreignKeepErrno(')
 typeset -A fmax fgot fsyms
-fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 7 'foreignAnswer(' 3)
+fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 7 'foreignAnswer(' 3
+      'foreignSpanArgument(' 15 'foreignSpanRoots(' 0 'foreignSpanRootsRelease(' 0 'foreignKeepErrno(' 0)
 o=$objs/ForeignCall.o
 fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
 fnam=("${(@f)$(print -l -- $fsym | xcrun swift-demangle --simplified --compact)}")
