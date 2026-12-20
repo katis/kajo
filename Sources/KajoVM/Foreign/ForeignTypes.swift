@@ -120,20 +120,45 @@ struct ForeignLength: Sendable, Equatable {
 /// call's stack arena, or malloc'd when `owned`, freed after the call) and
 /// its byte count.
 @safe struct ForeignArgument {
+    // Calling C, part 4c's follow-up (docs/modules/ffi-views-errno.md, part
+    // 4): the fields in an order that packs them into 72 bytes, the size
+    // the struct had before part 4c (its four fields made it 104): the four
+    // flags side by side, the root as 4 bytes in their line's padding and
+    // the cell as a raw word (0 for none). Part 1's arm with the old size
+    // gave back the hot JIT's call price over 308b694 in both runs.
+    // `ForeignSpanSlotTests.anArgumentIsSeventyTwoBytes` holds the size.
     var word: UInt64 = 0
     var buffer: UnsafeMutableRawPointer? = nil
     var count = 0
     var owned = false
     /// Passed where it lies (part 3): `word` is the body's address.
     var direct = false
-    /// The checking mode (part 5): the allocation the guarded copy is in
-    /// (`buffer` is inside it, after the guard), and whether a copy of what
-    /// went in follows the second guard (a `ByteArray` or `CString`).
-    var guardBase: UnsafeMutableRawPointer? = nil
+    /// Part 4c, part 2: the argument was a `ByteSpan` (its three slots read
+    /// once, in `foreignSpanArgument`).
+    var span = false
+    /// The checking mode (part 5): whether a copy of what went in follows
+    /// the second guard (a `ByteArray` or `CString`); `guardBase` below.
     var pristine = false
+    /// Part 4c, part 2: the pending root that holds the object a span names
+    /// for the call (-1 until `foreignSpanRoots` takes it, and under the
+    /// broken variant `spanNotRooted`); a pending-root index, below the
+    /// table's capacity (2^16 by default), so 4 bytes hold it.
+    private var root32: Int32 = -1
+    var root: Int {
+        get { Int(root32) }
+        set { root32 = Int32(truncatingIfNeeded: newValue) }
+    }
+    /// The checking mode (part 5): the allocation the guarded copy is in
+    /// (`buffer` is inside it, after the guard).
+    var guardBase: UnsafeMutableRawPointer? = nil
     /// Part 6: an address made from an `ExternalBytes`, its memory's cell
-    /// (a use of it lasts the call) and the bytes left from the address.
-    var cell: Oop? = nil
+    /// (a use of it lasts the call; nil for none, kept as the raw word, 0)
+    /// and the bytes left from the address.
+    private var cellRaw: UInt64 = 0
+    var cell: Oop? {
+        get { cellRaw == 0 ? nil : Oop(raw: cellRaw) }
+        set { cellRaw = newValue?.raw ?? 0 }
+    }
     var left: UInt64 = 0
     /// Calling C, part 4c, part 1 (docs/modules/ffi-views-errno.md): a byte
     /// argument's part, an object, an offset and a count. `object` is the
@@ -144,12 +169,6 @@ struct ForeignLength: Sendable, Equatable {
     /// back) reads these, never the heap again for them.
     var object: UInt64 = 0
     var offset = 0
-    /// Part 4c, part 2: the argument was a `ByteSpan` (its three slots read
-    /// once, in `foreignSpanArgument`), and the pending root that holds the
-    /// object it names for the call (-1 until `foreignSpanRoots` takes it,
-    /// and under the broken variant `spanNotRooted`).
-    var span = false
-    var root = -1
 
     init(word: UInt64 = 0) { self.word = word }
     init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {

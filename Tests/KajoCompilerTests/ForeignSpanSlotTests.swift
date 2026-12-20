@@ -205,6 +205,13 @@ extension ForeignCSuites {
         #expect(reports[0] == reports[1], "the close read otherwise with the worker's slot: \(reports)")
     }
 
+    /// Part 4 of the follow-up: an argument made ready for C is 72 bytes, as
+    /// before part 4c (its four fields packed into the padding).
+    @Test func anArgumentIsSeventyTwoBytes() {
+        print("foreign argument size=\(MemoryLayout<ForeignArgument>.size) stride=\(MemoryLayout<ForeignArgument>.stride)")
+        #expect(MemoryLayout<ForeignArgument>.size == 72)
+    }
+
     /// After calls with spans the worker's slots are 0 and the stop
     /// verifier is quiet.
     @Test func afterCallsWithSpansTheSlotsAreZero() throws { try slotLeftHolding(broken: false) }
