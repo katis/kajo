@@ -168,3 +168,20 @@ is kept in the Process's record (in the record's padding) and `Foreign
 errno` answers it. A plain call costs what it cost interpreted; under the
 hot JIT it reads about 4 percent (2 ns) dearer, cause not established, and
 calls that pass a buffer do not speed up with more workers (decision 127).
+
+Part 4c's follow-up (2026-12-20, `docs/modules/ffi-views-errno.md`, "The
+follow-up as built"): calls that pass a buffer or a span speed up with
+more workers. Leaving suspects out and putting them back one at a time
+named two causes: the VM's shared counters a buffer call bumped (each
+worker now counts its buffers, spans and errno calls on its own line, as
+it counts its calls) and the pending lock a span's root took twice a call
+(each worker now owns four pending-root slots on a line of its own, stored
+before the call goes away and cleared after its door, with no lock; a
+fifth span takes an ordinary root). Eight callers take 1.00 and 1.11
+times one caller's time for plain and span calls, where they took 9.8 and
+29. `ForeignArgument` is packed back into its pre-4c 72 bytes and a call's
+buffers are counted out of line: one call of `labs` costs what it cost at
+the follow-up's start in each way, and under the hot JIT no more than at
+308b694. Beside eight span callers a stop's time to safepoint is now what
+it is beside eight plain callers (the start's span callers queued on the
+lock).

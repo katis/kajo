@@ -1085,3 +1085,60 @@ start: the rows' and the close test's control) and the broken variant
 `spanSlotKept` (the release leaves the slot holding its object; the stop
 verifier traps in a checked build, so by hand:
 `KAJO_SPAN_SLOT_KEPT=1 swift test --filter aSlotLeftHoldingFailsTheStopVerifierByHand`).
+
+Found by the rule's rows on this first form and fixed in e510ecb: eight
+span callers read 1.82 and 1.85 times one caller's time (the bar is 1.5),
+because the four slots of each worker lay side by side, two workers' to a
+128-byte line, and eight workers' seq_cst stores wrote two lines. Each
+worker's slots now begin a line of their own (16 slots reserved a worker,
+the first 4 used; the slots skipped to reach the first line are 0 for
+ever); eight span callers read 1.10 (`part5/rows-p4-read.txt`).
+
+### Part 4: the hot row
+
+Part 1's H6 (`ForeignArgument` at its pre-4c size) gave back at least half
+of the start's difference over 308b694 under the hot JIT in both runs, so
+by B5 the cause is found; the fix is the brief's open question 3 in a
+cheaper form than a side array: the fields in an order that packs them
+into 72 bytes (the four flags side by side, the root as 4 bytes in their
+padding, the cell kept as a raw word with 0 for none), the size before
+part 4c (104 after it). `ForeignSpanSlotTests.anArgumentIsSeventyTwoBytes`
+holds it (it fails on the start, 104).
+
+The rows by commit then showed part 2's inline counting costing a call
+with no buffer 1.6 ns interpreted (7b3a37e alone: 36.9 against 35.3 and
+35.1, `part5/rows-hunt1-read.txt`); the counting of a call's buffers went
+out of line, as the spans' count is (9270199; 34.1 against 36.0 and 36.4,
+`part5/rows-hunt2-read.txt`).
+
+### Part 5: the rule's verdict on the final code (9270199)
+
+Release `kajo`, each arm a tree of its own built from `git archive`, run
+in place; the start's binary twice (S1, S2); seven rounds, the arms
+rotated round by round, every round in `part5/rows-final.txt` (19:07:52 to
+19:11:28, load 3.2 to 7.0), the reading in `part5/rows-final-read.txt`
+(`part5/read.py`; "the start's" in a clause is read the stricter way, the
+lower of S1 and S2). B5's two runs are `part5/b5-1.txt` and `b5-2.txt`
+(19:13 to 19:17).
+
+| clause | reading | verdict |
+|---|---|---|
+| B1 | S per row: T(1) plain 97 µs measured, 757 used (3 percent); T(1) span 157, 1061 used; labs 0.3, 0.4, 0.4 ns measured, 1.68, 1.07, 1.45 used; time to safepoint 9 and 126 µs measured, 191 and 155 used | the control |
+| B2 | T(8)/T(1) on the head: plain 1.00 (T(2) 1.00, T(4) 1.00), span 1.11 (T(2) 1.09, T(4) 1.07); the start reads 9.82 and 28.67 | yes |
+| B3 | T(1) plain 25.2 ms against 25.1 + 0.76; span 26.4 against 35.2 + 1.06; one call of `labs` the mutex way 54.3 ns against 55.6 + 1.68, the lock-free way 34.3 against 35.4 + 1.07, under the hot JIT 47.9 against 48.0 + 1.45 | yes |
+| B4 | time to safepoint, 80 stops: beside eight callers of `labs` 6218 µs against 6352 + 191 (yes); beside eight span callers 6257 µs against 5027 + 155 | no (the span row) |
+| B5 | under the hot JIT, against 308b694's binary: 48.3 against 49.3 and 47.7 against 48.2 ns (run 1, run 2); found in part 1 (H6), built in part 4 | the head at or under 308b694 in both runs |
+| B6 | `interpret` the start's instruction for instruction (`disasm/final`); the aligned A/B's one-worker instruction ratios 1.000 on all nine kernels (`gates/ab.txt`) | yes |
+| B7 | the mutex way's T(1) and T(8): plain 27.7 and 737.6 ms, span 31.7 and 789.3 (the start's 30.3/760.1 and 40.6/1461.1); the watcher's looks in the span launch 58 to 71 lock-free (the start's 64 to 816), 66 and 766 the mutex way; the pending lock's contended count is on no run line (not read) | said |
+
+B4 reads no on the span row. The roots' reading in a stop is read in the
+disassembly: `gatherRoots` is the start's instruction for instruction (it
+reads the pending slots up to `highWater`, which is up to 16 slots a
+worker higher now, all 0 outside a call); `stopWorld` differs only by the
+part's verifier, which a release `kajo` does not run. What the row shows
+instead: beside eight span callers a stop now takes what it takes beside
+eight callers of a plain call (6257 against 6218 µs on the head, and the
+start's own plain-call row 6352): at the start seven of the eight span
+callers stood in the pending lock's queue, which is decision 125's lesson
+of a third arm (a cheap arm that is cheap because its callers queue).
+Said, not fixed: no change of the stop is in this module.
