@@ -776,3 +776,152 @@ built from the head's kernel and printed nothing, is in
 4b, 56 launches (`out/progs-1.txt`); the disassembly diff
 (`disasm/out/list.txt`: `functions compared=509 same=505 differ=4
 unpaired=0`).
+
+## The follow-up: buffer calls from several workers, and the hot JIT's 2 ns
+
+Briefed 2026-12-20 by the main session, after part 4c's record (decision
+127), while the owner was away. With a build agent; nothing is built yet.
+
+### What it is
+
+Two things decision 127 left. Calls that pass a buffer do not speed up
+when several workers make them at once, and calls that pass a `ByteSpan`
+get slower; and a plain call under the hot JIT costs about 2 ns more than
+before part 4c. The follow-up finds what each one is, by leaving suspects
+out and putting them back one at a time, and fixes what it finds. No new
+feature.
+
+### What is known (the main session's rows, `~/kajo-scratch/ffi/part4c/verify/`)
+
+- `spanpar` (300 000 calls each of `memcmp` over 16 bytes, the lock-free
+  way, microseconds): one caller 37 300 with a plain ByteArray and 44 700
+  to 47 500 with a span of one; eight callers 251 000 and 1 021 000 to
+  1 036 000; the loop alone 12 100 at one and at eight. On the start
+  (308b694, `bufpar`) the plain row reads 33 500 to 34 500 and 249 000 to
+  262 000: the plain buffer's part is as old as buffers.
+- A call with a buffer bumps `foreignDirect` or `foreignCopied` in the
+  VM's shared counters (`vm.count`, `Workers/VMState.swift`), a span
+  `foreignSpans`, an `<errno>` call `foreignErrnoCalls`. Part 4b moved
+  `foreignCalls` to each worker's own line (`WorkerShared.foreignCalls`,
+  summed in `VM.counters`) for this reason. Whether the counters are all
+  of the plain row is a suspect, not a finding.
+- A span takes `pendingLock` twice a call (`registerPending`,
+  `unregisterPending`, `Processes/External.swift`). Every reader of the
+  pending roots takes that lock too: a stop's roots (`gatherRoots`,
+  `Workers/Safepoint.swift`), the young collector's `globalRoots`
+  (`YoungCollection/Collect.swift`), `forwardPendingRoots` and
+  `pendingBuildingObjects` (`Processes/External.swift`).
+- The hot row (`price10`, `hot.sh`): a plain call of `labs` reads 1.040,
+  1.041 (plain release builds) and 1.038 (`-enable-testing` builds) of
+  the start under the hot JIT, and 0.979 to 1.031 interpreted. The head
+  runs about 19 instructions a call fewer and 3.4 percent more cycles
+  under the hot JIT (the agent's `part4/instr-final.txt`). 505 of 509
+  hot-path functions are the start's; the call's own functions
+  (`foreignPrimitive`, `foreignCall`, `foreignCallMade`,
+  `foreignArgument`) changed, `ForeignArgument` grew by four fields and
+  `foreignCallMade` by a flag, a local and two `defer`s.
+
+### Starting positions (say where one was wrong)
+
+1. The counters go to each worker's own line, as `foreignCalls` did:
+   `foreignDirect`, `foreignCopied`, `foreignSpans`, `foreignErrnoCalls`,
+   and `foreignRefused` if a refusal can be made in a loop from several
+   workers. `VM.counters` sums them; the run line and the tests read the
+   same names.
+2. A span's root takes no lock: each worker owns a few pending slots,
+   taken once under the lock when the VM is made and never given back; a
+   span call stores its object there and clears it after, both seq_cst,
+   and a call with more spans than slots takes ordinary pending roots as
+   today. No reader of the pending roots is added. Every reader is read
+   first (the four above and whoever reads `pending.count`, `highWater`,
+   the free list and `pendingBuilding`: `ShellVM.close` waits on the
+   count): for each, what the lock gave it beyond one slot's value, and
+   what a seq_cst store and load give instead. If a reader needs more
+   than the slot's value, the model comes before the code
+   (`models/Sources/YoungCollectionModel/`), or the design changes and
+   the doc says why. The other candidate, a word of the worker scanned
+   as `Worker.primitiveMethod` is, adds a root that can be young to the
+   young collector's rounds, which a method never is; it is not built
+   unless the pending slots cannot be.
+3. The plain row's cause is found before it is fixed: arms that leave
+   one suspect out each (the counters, the copy's arena, the length
+   check, the copy back's hazard for an in-out buffer), then all out,
+   then each put back alone (decision 125's lesson). An arm is a scratch
+   build, never committed.
+4. The hot JIT's 2 ns are hunted the same way, at most six arms
+   (`ForeignArgument` at its old size, the `spans` flag and its `defer`
+   out, the errno branch out, `foreignSpanArgument`'s call sites out,
+   `primitive`'s range as it was, and one of the agent's choice), each
+   read under the hot JIT and interpreted. If an arm gives back at least
+   half of the difference in two runs, its fix is built when it costs no
+   other row; if none does, that is said and the hunt ends.
+
+### Parts, in order
+
+- Part 0: `Foreign class>>errno`'s comment says the number means
+  something only after a call that failed (`usleep` leaves 60 on the Mac
+  though it succeeds); `just arc-check`'s limit for `foreignArgument`
+  becomes what the head reads.
+- Part 1 (measurements only, committed in the doc before part 2): the
+  rows on the start; the leave-out arms for the plain row, the span row
+  and the hot row; the table of every reader of the pending roots.
+- Part 2: the counters on the workers' own lines.
+- Part 3: a span's root with no lock.
+- Part 4: whatever part 1 found for the hot row, or nothing.
+- Part 5: the rule's rows on the final code, the checks by hand, the
+  tier.
+
+### Tests (before the code where possible)
+
+- Every span test of part 4c passes unchanged, its broken variants fail
+  as they did (`spanNotRooted` by hand).
+- The counters: eight workers' calls with a copied buffer, a buffer
+  where it lies, a span and an `<errno>` binding; the run line's four
+  numbers are exact. Its broken variant (a counter read from one worker
+  only) reads less.
+- The root with no lock, each with a broken variant where one can be
+  made: the object a span named is alive and gets the bytes when the
+  span's slot is stored into during the call, with a young collection, a
+  full collection and a marking cycle each begun and ended while C holds
+  the call (counts asserted); a forwarding stop during the call rewrites
+  the slot and the bytes go to the forwarded object; a call with more
+  spans than the worker has slots; a Process terminated in a call with a
+  span, and a VM closed with one left in C; the pending count the close
+  waits on reads what it read; after the call the worker's slots are 0.
+- The stop verifier or a table test fails when a worker's slot is not 0
+  outside a call.
+- The main session's programs still run right: `spans`, `span8`,
+  `errno8`, `esave` (`~/kajo-scratch/ffi/part4c/verify/`), and the
+  programs of parts 3 to 4b (`progs.sh` there names them).
+- Interpreted and under the hot JIT; the lock-free way and the mutex
+  way.
+
+### The bar
+
+- `~/kajo-scratch/ffi/part4c/followup/rule.txt`.
+- `just arc-check` check 6: the families that read 0 stay 0.
+- `interpret` identical instruction for instruction; `awayBegin`,
+  `awayEnd` and `stopWorld` unchanged or each difference named.
+- No field is added to `VMConfig` or `VMState`'s hot part; a worker's
+  new words are its last fields or on its shared line.
+- The tier.
+
+### Not in this module
+
+Calls on the main thread (part 4d); spans in the random programs; a gate
+that times calls from several workers.
+
+### Deliverables
+
+The parts above, committed as they go; "## The follow-up as built" at the
+end of this file, what is not met first; the hand-back.
+
+### Open questions (build the recommended option)
+
+1. How many slots a worker owns: recommended 4, and more spans in one
+   call take ordinary pending roots.
+2. Whether `foreignRefused` moves too: recommended yes if part 1 shows a
+   refusal from eight workers does not scale.
+3. If the hot row's cause is `ForeignArgument`'s size: recommended, the
+   span's fields move to a side array that only a call with a span
+   makes.
