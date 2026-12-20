@@ -1302,3 +1302,33 @@ the machine's one-minute load 2.7 to 6.5, its fifteen-minute load 68 to
 The B3 reading on cf01729 is said as no and not run again: a rule is not
 run until it reads yes. The lock-free `labs` row's seven values on the
 head span 34.3 to 37.9 and the start's 33.4 to 37.0.
+
+### The checks by hand on the final code commit (cf01729, and 7220222 for its one test)
+
+`just arc-check` (`gates/arc-check-2.txt`, 20:31): rc 0, names 162 of
+162, check 6 as before. The kernel's 287 tests (`gates/ktest2-*.txt`,
+20:31 to 20:32): interpreted at `--verify-level all`, `--jit all
+--verify-level all`, `--foreign check`, the default and the mutex way, all
+pass. `just new-check` again on a quiet machine (`gates/new-check-2.txt`,
+20:19 to 20:26): rc 0, the stale row "native=refused reason=its layout
+hash is not this VM's build". `scripts/check-tier-test.sh`: 283 checks, ok
+(the arc-check script changed). The disassembly diff
+(`disasm/final2/list.txt`, 20:28): as on 9270199 (478 of 509 the same,
+`interpret` among them; `stopWorld` and `Interpreter.init` named above).
+`ForeignCountsTests` under the hot JIT as well (7220222, a test-only
+commit after the last code commit), five times under ThreadSanitizer
+beside twelve loops (`gates/tsan/counts5.log`): no report, 12 of 12 loops
+alive each time.
+
+The Linux pieces again (`gates/linux2.txt`, 20:32 to 21:01): `build`,
+`kernel-test` and `vm-tests-load` (785 tests, 12 of 12 loops) pass;
+`vm-tests` failed one test the diff does not reach,
+`DelayQueueTests.theBrokenVariantsDelayWaitsForTheGlobalQueue` (the broken
+variant's Delay fired 841 ms late where the test asks 900; that run's
+line shows the default global queue held by 4 spinners, not 12, so the
+variant's timer ran before the hold ended; `gates/linux2/vm-tests.vm.log`).
+Under a clause written first (`gates/thin/clause.txt`): alone on the Mac,
+0 of 5 on the head and 0 of 5 on the start (950.9 to 962.2 ms late in all
+ten); the same piece passed it on 9270199 an hour before. Not shown to be
+this module's; how often the Linux piece fails it is not counted (the
+piece has no filter and takes 15 minutes).
