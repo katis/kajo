@@ -697,3 +697,33 @@ What was tried beyond the tests:
   four (`programs-1.txt`), and with eight workers at `--verify-level all`
   wrong 0, 750 verifier runs and 0 failures in each of the four
   (`mix8-verify.txt`).
+
+### The tier
+
+The core tier on bfa54c8 (`~/kajo-scratch/ffi/part4c/check-2/gates.log`):
+`check-tier done core failed=0 14762s`, 25 gates (the core tier's 23 and
+`native-late` and `native-memory`, which a change to
+`scripts/native-check.sh` owes), every one `leftover=0`. Against the
+follow-up's tier (`~/kajo-scratch/ffi/parallel/followup/check/gates.log`,
+`failed=2` in 14 458 s, its two failures the thin tests of part 0):
+`swift-test-load` 925 s (866), `tsan-load` 6323 s (6320, rc 1 before),
+`test-release` 314 s (445, rc 1 before), `arc-check` 120 s (74; its new
+families and a build), `seeded` 124 s (57; its build 65 s against 2 s,
+a cold build), every other gate within 15 s of its time before. Test
+counts: `swift-test-load`'s shards 767 (VM), 17 (random), 2 (resume),
+350 (compiler) and 43 (tools); `tsan-load`'s the same, 0 sanitizer
+reports. The four fuzzers "libFuzzer build: ok", 1 885 815, 3 043 428,
+749 459 and 1 641 345 runs. The margins table (`check-2/margins.md`) has
+no THIN and no PAST row. The tier's A/B (`check-2/ab/table.md`): every
+one-worker instruction ratio 1.000; one-worker times 0.984 (`sends`) to
+1.006 (`fib`), `fib` past the start's own 0.997 to 1.003 by 0.003 there
+and `st-ivars` at 1.000 (it read 1.005 in the A/B by hand): a different row
+past the control in each of two runs, neither read beside a placement
+control.
+
+The first tier (`check/`, on 6f053bb) was stopped by the agent after its
+`swift-test-load` failed on the agent's own work: the types package's
+Swift test asserts its SUnit tests' count, 35, and part 2 had added one
+(`TypeCheckerTests.theTypesPackageBuildsAndItsTestsPass`, now 36,
+bfa54c8). The stop left its twelve busy loops alive (their `gtimeout` in
+groups of their own); they were killed by pid.
