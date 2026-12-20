@@ -45,6 +45,7 @@ uint64_t kt_strlen(const char *s);
 uint64_t kt_sum(const uint8_t *b, uint32_t n);
 /// Adds `d` to each of `n` bytes of `b`.
 void kt_add_each(uint8_t *b, uint32_t n, uint8_t d);
+void kt_add5(uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, uint8_t *e, uint32_t n, uint8_t k, uint32_t hold);
 
 /// Sixteen arguments, integers and doubles mixed: each is kept in
 /// `kt_sixteen_got` and the answer is a weighted sum.

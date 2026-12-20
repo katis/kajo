@@ -107,6 +107,8 @@ FT class >> box [
     // Calling C, part 4c (ForeignSpanTests): a span's bytes as C sees them.
     "fnv: b <ByteArray> n: n <UInt32> ^<UInt64>|kt_fnv",
     "fnvAt: b <ExternalAddress> n: n <UInt32> ^<UInt64>|kt_fnv",
+    // Calling C, part 4c's follow-up (ForeignSpanSlotTests): five buffers.
+    "add5: a <InOutBytes> b: b <InOutBytes> c: c <InOutBytes> d: d <InOutBytes> e: e <InOutBytes> n: n <UInt32> k: k <UInt8> hold: h <UInt32> ^<Void>|kt_add5",
     // Calling C, part 4c (ForeignErrnoTests): functions that set errno.
     "setErrno: e <Int32> ^<Int32>|kt_set_errno|<errno>",
     "setErrnoPlain: e <Int32> ^<Int32>|kt_set_errno",

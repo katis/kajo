@@ -244,6 +244,12 @@ uint64_t kt_fnv(const uint8_t *b, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ull; }
     return h;
 }
+// Calling C, part 4c's follow-up: five buffers in one call (more spans than
+// a worker's own slots); held first when `hold` is set.
+void kt_add5(uint8_t *a, uint8_t *b, uint8_t *c, uint8_t *d, uint8_t *e, uint32_t n, uint8_t k, uint32_t hold) {
+    if (hold) kt_hold();
+    for (uint32_t i = 0; i < n; i++) { a[i] += k; b[i] += k; c[i] += k; d[i] += k; e[i] += k; }
+}
 int32_t kt_set_errno(int32_t e) { errno = e; return -1; }
 int32_t kt_errno_seen(void) { return errno; }
 int32_t kt_hold_set_errno(int32_t e) { kt_hold(); errno = e; return -1; }
@@ -267,7 +273,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_count_sum), F(kt_count_cell32), F(kt_count_cell64), F(kt_count_two),
     F(kt_over), F(kt_under), F(kt_write_ro),
     F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us), F(kt_gate),
-    F(kt_fnv), F(kt_set_errno), F(kt_errno_seen), F(kt_hold_set_errno), F(kt_errno_str), F(kt_fill_errno), F(kt_sum_errno),
+    F(kt_fnv), F(kt_add5), F(kt_set_errno), F(kt_errno_seen), F(kt_hold_set_errno), F(kt_errno_str), F(kt_fill_errno), F(kt_sum_errno),
     { 0, 0 }
 };
 

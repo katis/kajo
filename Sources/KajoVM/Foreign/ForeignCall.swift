@@ -895,19 +895,49 @@ func foreignSpanArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ 
     }
 }
 
+/// Part 4c's follow-up: how many pending-root slots a worker owns for the
+/// objects of its calls' spans (the brief's open question 1: 4; a call
+/// with more spans takes ordinary pending roots for the rest).
+let foreignSpanSlots = 4
+
 /// Part 4c, part 2: each span's object held by a pending root for the call
 /// (another Process may store into the span's slot meanwhile, and no stop
 /// waits for a call in C), taken after every argument was made and checked
 /// and before the call goes away, so the ways out before the call took
 /// none. False, with none kept, when the pending table is full. Out of
 /// line: only a call with a span comes here.
+///
+/// Part 4c's follow-up (docs/modules/ffi-views-errno.md, "The follow-up as
+/// built"): the first `foreignSpanSlots` spans of a call are held in the
+/// worker's own slots, with no lock (part 1: the pending lock, taken twice
+/// a call by every caller, kept eight callers of a span at 30 times one
+/// caller's time). Each store is seq_cst and is made here, before
+/// `awayBegin`, while the worker is inside the VM: no stop runs until the
+/// worker parks or is away, and its store of away (or the mutex-way
+/// `awayBegin`'s mutex) follows this store, so a stop's `gatherRoots` and a
+/// forward read the object; a young collection's `globalRoots` reads the
+/// slot relaxed while the worker runs and sees 0 or the object, as it saw
+/// before or after a `registerPending` under the lock. A slot past the
+/// fourth is an ordinary pending root, as before. The slots of a call are
+/// its own: the worker makes one call at a time and no poll comes between
+/// here and the release.
 @inline(never)
-func foreignSpanRoots(_ vm: VMPointer, _ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) -> Bool {
+func foreignSpanRoots(_ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
+                      _ argc: Int) -> Bool {
     if fs.switches.spanNotRooted { return true }
+    let base = unsafe w.pointee.foreignSpanBase
+    var mine = 0
     for i in 0..<argc where unsafe args[i].span {
+        if base >= 0 && mine < foreignSpanSlots && !fs.switches.spanSlotsUnused {
+            let h = base &+ mine
+            unsafe atomicWord(UnsafeMutableRawPointer(vm.pointee.pendingSlots))[h].store(args[i].object, ordering: .sequentiallyConsistent)
+            unsafe args[i].root = h
+            mine &+= 1
+            continue
+        }
         let h = unsafe registerPending(vm, Oop(raw: args[i].object))
         if h < 0 {
-            unsafe foreignSpanRootsRelease(vm, args, argc)
+            unsafe foreignSpanRootsRelease(vm, w, fs, args, argc)
             return false
         }
         unsafe args[i].root = h
@@ -916,13 +946,66 @@ func foreignSpanRoots(_ vm: VMPointer, _ fs: ForeignState, _ args: UnsafeMutable
 }
 
 /// The roots `foreignSpanRoots` took, given back (on every way out of a
-/// call that took them: the call made, or a root that could not be taken).
+/// call that took them: the call made, through the defer after the copies
+/// back and the answer, or a root that could not be taken). A worker's own
+/// slot is cleared with a seq_cst store, after `awayEnd`: the worker is
+/// past its door, which waits out any stop, so no stop reads the slot
+/// between the call and here (and the copy back read the slot's object
+/// first: a forward in the call rewrote it). The broken variant
+/// `spanSlotKept` leaves the slot holding its object; the stop verifier
+/// fails at the next stop.
 @inline(never)
-func foreignSpanRootsRelease(_ vm: VMPointer, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+func foreignSpanRootsRelease(_ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
+                             _ argc: Int) {
+    let base = unsafe w.pointee.foreignSpanBase
     for i in 0..<argc where unsafe args[i].root >= 0 {
-        unsafe unregisterPending(vm, args[i].root)
+        let h = unsafe args[i].root
+        if base >= 0 && h >= base && h < base &+ foreignSpanSlots {
+            if !fs.switches.spanSlotKept {
+                unsafe atomicWord(UnsafeMutableRawPointer(vm.pointee.pendingSlots))[h].store(0, ordering: .sequentiallyConsistent)
+            }
+        } else {
+            unsafe unregisterPending(vm, h)
+        }
         unsafe args[i].root = -1
     }
+}
+
+/// A span's root as it names its object now (after the door: a forward
+/// during the call rewrote it), read as it was stored.
+@inline(__always)
+func foreignRootNow(_ vm: VMPointer, _ h: Int) -> UInt64 {
+    unsafe atomicWord(UnsafeMutableRawPointer(vm.pointee.pendingSlots))[h].load(ordering: .sequentiallyConsistent)
+}
+
+/// Part 4c's follow-up: the workers' own span slots that hold an object
+/// now (each read seq_cst): what `pendingRootCount` and `isQuiescent` add
+/// to the pending count, so a span held in C counts as its root did.
+func foreignSpanSlotsHeld(_ vm: VMPointer) -> Int {
+    var n = 0
+    for k in unsafe 0..<vm.pointee.workerCount {
+        let base = unsafe vm.worker(k).pointee.foreignSpanBase
+        if base < 0 { continue }
+        for j in 0..<foreignSpanSlots where unsafe foreignRootNow(vm, base &+ j) != 0 { n &+= 1 }
+    }
+    return n
+}
+
+/// Part 4c's follow-up, the stop verifier: a worker that is not in a call
+/// (not away the mutex way, its word not away or back the lock-free way)
+/// holds nothing in its own span slots. Called in a stop, under the
+/// safepoint mutex.
+func foreignSpanSlotsStrayLocked(_ vm: VMPointer) -> String? {
+    for k in unsafe 0..<vm.pointee.workerCount {
+        let base = unsafe vm.worker(k).pointee.foreignSpanBase
+        if base < 0 { continue }
+        if unsafe vm.pointee.safepoint.pointee.away[k] { continue }
+        if AwayWord.state(unsafe vm.shared(k).pointee.away.load(ordering: .sequentiallyConsistent)) != AwayWord.inside { continue }
+        for j in 0..<foreignSpanSlots where unsafe foreignRootNow(vm, base &+ j) != 0 {
+            return "worker \(k)'s span slot \(j) holds an object outside a call"
+        }
+    }
+    return nil
 }
 
 /// Calling C, part 2, part 2: the small copy. `n` bytes of the byte object
@@ -1316,12 +1399,13 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         defer { if uses { unsafe foreignEndUses(fs, args, argc) } }
         // Part 4c, part 2: each span's object held for the call. Every way
         // out above took none; from here the only way out is the call made,
-        // and the defer gives them back after the copies back and the answer.
-        if spans, unsafe !foreignSpanRoots(vm, fs, args, argc) {
+        // and the roots are given back after the copies back (part 4c's
+        // follow-up: before the answer, which may allocate and so stop, so
+        // that no stop finds a worker outside a call holding its own slot).
+        if spans, unsafe !foreignSpanRoots(vm, w, fs, args, argc) {
             unsafe vm.count(.foreignRefused)
             return .none
         }
-        defer { if spans { unsafe foreignSpanRootsRelease(vm, args, argc) } }
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }
             var result: UInt64 = 0
@@ -1377,7 +1461,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 // span's slot may name another object since; the bytes go
                 // back to the one the call was made with), or under the
                 // broken variant the oop read before the call.
-                let o = unsafe args[i].span ? (args[i].root >= 0 ? Oop(raw: vm.pointee.pendingSlots[args[i].root]) : Oop(raw: args[i].object))
+                let o = unsafe args[i].span ? (args[i].root >= 0 ? Oop(raw: foreignRootNow(vm, args[i].root)) : Oop(raw: args[i].object))
                     : value(i)
                 // The object read before the call, as its root names it now
                 // (calling C, part 3: a stop may have run during the call; a
@@ -1393,6 +1477,12 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 guard at <= has else { continue }
                 unsafe foreignCopyBack(vm, w, m.om, o, at, p, min(unsafe args[i].count, has &- at))
             }
+            // Part 4c's follow-up: the spans' roots given back, after the
+            // door and the copies back, before the answer. The only way out
+            // of a call that took them is through here (the call made: the
+            // answer and its soft failure both come after; a root that could
+            // not be taken was given back by `foreignSpanRoots` itself).
+            if spans { unsafe foreignSpanRootsRelease(vm, w, fs, args, argc) }
             var answer = fs.switches.answerFails ? Oop.none : foreignAnswer(m, fs, e, result)
             // The broken variant: errno read here, after the door, the report,
             // the copies back and the answer.

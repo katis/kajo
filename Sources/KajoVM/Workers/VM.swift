@@ -93,6 +93,21 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             // lifetime is written at `Worker.foreign`).
             unsafe workers[i].pointee.foreign = Unmanaged.passUnretained(life.foreign).toOpaque()
         }
+        // Calling C, part 4c's follow-up: each worker's own pending-root
+        // slots for the objects of its spans, reserved once here (no worker
+        // runs yet), below `highWater` from before any reader of the pending
+        // roots runs, never on the free list and never in `count`. None when
+        // the VM calls no C or the table has no room for them.
+        if config.foreign != nil {
+            let st = unsafe state.pointee.pending
+            let need = foreignSpanSlots &* workerCount
+            if unsafe st.pointee.highWater + need <= config.pendingCapacity {
+                for i in 0..<workerCount {
+                    unsafe workers[i].pointee.foreignSpanBase = st.pointee.highWater + i &* foreignSpanSlots
+                }
+                unsafe st.pointee.highWater += need
+            }
+        }
         // Calling C, part 3, part 4: the run slots and the watcher's state.
         if config.spareWorkers > 0 {
             let runs = unsafe lined(RunSlots(cap: config.backgroundWorkers, firstSpare: config.backgroundWorkers + 1,
@@ -692,7 +707,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     var isQuiescent: Bool {
         if unsafe externalPending(state) { return false }
         unsafe state.pointee.pendingLock.lock()
-        let pending = unsafe state.pointee.pending.pointee.count
+        let pending = unsafe state.pointee.pending.pointee.count + foreignSpanSlotsHeld(state)
         let fin = unsafe state.pointee.finalization.pointee.handle >= 0 ? 1 : 0
         unsafe state.pointee.pendingLock.unlock()
         if pending > fin { return false }
@@ -713,10 +728,16 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         return unsafe body(state.pointee.sched.pointee)
     }
 
+    /// Calling C, part 4c's follow-up: the workers' own span slots that
+    /// hold an object now (tests).
+    var foreignSpanSlotsHeldNow: Int { unsafe foreignSpanSlotsHeld(state) }
+
     var pendingRootCount: Int {
         unsafe state.pointee.pendingLock.lock()
         defer { unsafe state.pointee.pendingLock.unlock() }
-        return unsafe state.pointee.pending.pointee.count
+        // Part 4c's follow-up: a span held in a call counts as its pending
+        // root did, so the close reads what it read.
+        return unsafe state.pointee.pending.pointee.count + foreignSpanSlotsHeld(state)
     }
 
     /// Block until no Process is alive (an untimed wait on a condition the

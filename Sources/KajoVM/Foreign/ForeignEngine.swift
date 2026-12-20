@@ -192,6 +192,13 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// `VM.counters` reads worker 0's line only (its calls, buffers, spans
     /// and errno calls), so the VM's counts read less than were made.
     public var countersOneWorker = false
+    /// Part 4c's follow-up: the broken variant of a worker's own span
+    /// slots: the release leaves the slot holding its object (the stop
+    /// verifier fails at the next stop; the object stays alive meanwhile).
+    public var spanSlotKept = false
+    /// Every span takes an ordinary pending root under the lock, as before
+    /// the follow-up (the rows' arm, and the tests' control).
+    public var spanSlotsUnused = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -214,7 +221,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.awayCountOnly == b.awayCountOnly && a.watcherActsInStop == b.watcherActsInStop
             && a.spanWholeWords == b.spanWholeWords && a.spanNotRooted == b.spanNotRooted
             && a.spanLengthOfObject == b.spanLengthOfObject && a.errnoAfterDoor == b.errnoAfterDoor
-            && a.countersOneWorker == b.countersOneWorker
+            && a.countersOneWorker == b.countersOneWorker && a.spanSlotKept == b.spanSlotKept && a.spanSlotsUnused == b.spanSlotsUnused
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.

@@ -594,6 +594,11 @@ func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: B
         unsafe verifierFailed(vm, .stopVerifierFailures, "a worker came back from C while the stop's work ran")
     }
     if unsafe vm.pointee.config.verifyStops { unsafe verifyBarrierWordLocked(vm) }
+    // Calling C, part 4c's follow-up: no worker outside a call holds an
+    // object in its own span slots.
+    if unsafe vm.pointee.config.verifyStops, let why = unsafe foreignSpanSlotsStrayLocked(vm) {
+        unsafe verifierFailed(vm, .stopVerifierFailures, why)
+    }
     // Module 4: a full collection a scavenge requested keeps every poll on
     // its slow path until a worker runs it in a stop of its own.
     // Module 8c: so does a save's hold on the scheduler (every running

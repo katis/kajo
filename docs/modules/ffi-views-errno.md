@@ -1040,3 +1040,48 @@ Every reader and writer of the pending roots (`part1/readers.md`):
 | Processes/External.swift:293, 312 | `registerPending`, `unregisterPending` | any time | free list, `highWater`, `count` | unchanged: a worker's own slots are reserved once in VM.init, below `highWater`, never on the free list, never in `count` |
 
 No reader needs more than a slot's value, so no model comes first.
+
+### Part 2: the counters on the workers' own lines
+
+`WorkerShared` gains `foreignDirect`, `foreignCopied`, `foreignSpans` and
+`foreignErrnoCalls` (the line is full: 128 bytes, which `VM.init`
+checks), each bumped relaxed by the worker's own thread where the call
+bumped the VM's shared counter (`foreignCallMade`, `foreignCountSpans`,
+`foreignKeepErrno`); `VM.counters` adds every worker's to the VM's
+counters of the same names, so the run line and the tests read the same
+names. `foreignRefused` stays a shared counter: the line has no room, and
+a refusal is followed by the binding's body, which signals an error, so a
+loop of refusals is not a loop of calls (part 1 measured no refusal row:
+not measured, said). `ForeignCountsTests` (eight callers on eight workers,
+a copied buffer, a buffer where it lies, a span and an `<errno>` binding,
+both ways; the four counts exact) and its broken variant
+`countersOneWorker` (`VM.counters` reads worker 0's line only: every count
+reads less) are in the suite.
+
+### Part 3: a span's root with no lock
+
+Each worker owns `foreignSpanSlots` (4) pending-root slots, reserved once
+in `VM.init` when the VM has a calling-C state and the table has room
+(`Worker.foreignSpanBase`, the worker's last field; -1 when none): below
+`highWater` before any reader runs, never on the free list, never in
+`count`. `foreignSpanRoots` stores each of a call's first four spans'
+objects into the worker's own slots with a seq_cst store, before
+`awayBegin`, and a fifth span on takes an ordinary pending root as before;
+`foreignSpanRootsRelease` clears the slots with a seq_cst store after the
+door (`awayEnd`) and the copies back and before the answer (which may
+allocate and so stop), and gives the ordinary roots back. The copy back
+reads a slot with a seq_cst load (`foreignRootNow`). The ways out of a
+call that took slots: the call made (through the release after the
+copies back; the answer and its soft failure both come after), and a root
+that could not be taken (`foreignSpanRoots` gives back what it took).
+`pendingRootCount` and `isQuiescent` add the worker slots that hold an
+object (`foreignSpanSlotsHeld`), so a span held in C counts as its root
+did. The stop verifier fails a stop that finds a worker outside a call
+(not away the mutex way, its word inside the lock-free way) holding an
+object in its own slots (`foreignSpanSlotsStrayLocked`, in `stopWorld`'s
+release under the safepoint mutex: one difference of `stopWorld`, named).
+Two switches: `spanSlotsUnused` (every span an ordinary root, as at the
+start: the rows' and the close test's control) and the broken variant
+`spanSlotKept` (the release leaves the slot holding its object; the stop
+verifier traps in a checked build, so by hand:
+`KAJO_SPAN_SLOT_KEPT=1 swift test --filter aSlotLeftHoldingFailsTheStopVerifierByHand`).

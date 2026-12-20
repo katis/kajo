@@ -145,6 +145,15 @@ enum LeaveReason: UInt8, Sendable {
     /// reader holds it past the state's end. Last, so no offset the
     /// interpreter or a native module reads moves.
     var foreign: UnsafeMutableRawPointer? = nil
+    /// Calling C, part 4c's follow-up (docs/modules/ffi-views-errno.md):
+    /// the first of this worker's own pending-root slots
+    /// (`foreignSpanSlots` of them), where a call holds the objects its
+    /// spans name with no lock; -1 when the VM reserved none (no calling-C
+    /// state, or no room in the table). Written once in `VM.init`, before
+    /// any worker runs; the slots are never on the free list and never in
+    /// the pending count. Last, so no offset the interpreter or a native
+    /// module reads moves.
+    var foreignSpanBase = -1
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }
