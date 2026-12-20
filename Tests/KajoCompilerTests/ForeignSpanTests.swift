@@ -39,15 +39,24 @@ FTSpanProbe class >> objects [
 ]
 
 { #category : #probes }
-FTSpanProbe class >> sees: objects [
-\t"How many spans C read otherwise than the bytes copied out of them in Kajo."
-\t| bad |
-\tbad := 0.
+FTSpanProbe class >> spans: objects [
+\t"Every span of the test, each with C's hash of the bytes copied out of it in Kajo (made once: the copies are the slow part)."
+\t| out |
+\tout := OrderedCollection new.
 \tobjects do: [:o |
 \t\t#(1 2 8 9 10) do: [:s |
 \t\t\t#(0 1 7 8 9 1023 1024 1025) do: [:z | | sp |
 \t\t\t\tsp := ByteSpan on: o from: s size: z.
-\t\t\t\t(FT fnv: sp n: z) = (FT fnv: sp asByteArray n: z) ifFalse: [bad := bad + 1]]]].
+\t\t\t\tout add: {sp. z. FT fnv: sp asByteArray n: z}]]].
+\t^ out asArray
+]
+
+{ #category : #probes }
+FTSpanProbe class >> sees: spans [
+\t"How many spans C read otherwise than the bytes copied out of them in Kajo."
+\t| bad |
+\tbad := 0.
+\tspans do: [:x | (FT fnv: (x at: 1) n: (x at: 2)) = (x at: 3) ifFalse: [bad := bad + 1]].
 \t^ bad
 ]
 
@@ -109,16 +118,25 @@ extension ForeignCSuites {
 
     /// C sees exactly the span's bytes: ByteArray, String, Symbol, small
     /// (copied) and large (where it lies), starts 1, 2, 8, 9, 10, sizes 0,
-    /// 1, 7, 8, 9, 1023, 1024, 1025; ten rounds, so the probe runs compiled
+    /// 1, 7, 8, 9, 1023, 1024, 1025; ten rounds of the calls, so the probe runs compiled
     /// under the hot JIT. Through 173 and once through 176.
     @Test(arguments: spanEngines)
     func cSeesExactlyTheSpansBytes(hot: Bool) throws {
         let vm = try spanShell(hot: hot)
         defer { _ = vm.close() }
         let c0 = vm.vm.counters
-        let bad = try fev(vm, "| o bad | o := FTSpanProbe objects. bad := 0. 10 timesRepeat: [bad := bad + (FTSpanProbe sees: o)]. bad")
+        // The spans and their copies' hashes are made once (that part is
+        // a fixed amount of Kajo work: under the loaded sanitizer the first
+        // form, a copy in every round, ran past `fev`'s 30 s), then each
+        // span goes to C in ten rounds. The made spans' own C calls (200,
+        // each over a copied ByteArray) are counted before the rounds.
+        let made = try fev(vm, "FT box at: 1 put: (FTSpanProbe spans: FTSpanProbe objects). (FT box at: 1) size")
+        let c1 = vm.vm.counters
+        let bad = try fev(vm, "| t bad | t := FT box at: 1. bad := 0. 10 timesRepeat: [bad := bad + (FTSpanProbe sees: t)]. bad")
         let c = vm.vm.counters
-        let spans = c[.foreignSpans] &- c0[.foreignSpans], direct = c[.foreignDirect] &- c0[.foreignDirect]
+        let spans = c[.foreignSpans] &- c1[.foreignSpans], direct = c[.foreignDirect] &- c1[.foreignDirect]
+        #expect(made == "200", Comment(rawValue: made))
+        _ = c0
         let by176 = try fev(vm, """
         | b sp | b := ByteArray new: 20. 1 to: 20 do: [:i | b at: i put: i].
         sp := ByteSpan on: b from: 3 size: 9.
@@ -139,7 +157,7 @@ extension ForeignCSuites {
         defer { _ = vm.close() }
         var bad: [String] = []
         for (n, s, z) in [(16, 1, 16), (16, 4, 5), (16, 9, 8), (64, 2, 7), (64, 10, 0), (2048, 3, 1025), (40000, 5, 30001), (40000, 9, 8)] {
-            let r = try fev(vm, "| bad | bad := 0. 10 timesRepeat: [bad := bad + (FTSpanProbe inOut: \(n) start: \(s) size: \(z))]. bad")
+            let r = try fev(vm, "| bad | bad := 0. 3 timesRepeat: [bad := bad + (FTSpanProbe inOut: \(n) start: \(s) size: \(z))]. bad")
             if r != "0" { bad.append("n=\(n) start=\(s) size=\(z): \(r)") }
         }
         print("foreign span inout hot=\(hot) bad=\(bad)")

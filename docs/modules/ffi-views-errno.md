@@ -383,8 +383,11 @@ The counter `foreignSpans` counts spans in the calls made.
 Tests (`Tests/KajoCompilerTests/ForeignSpanTests.swift`, interpreted and
 under the hot JIT; `part2/span-2.txt`): C sees exactly the span's bytes
 (ByteArray, String, Symbol, small and large, starts 1, 2, 8, 9, 10, sizes
-0, 1, 7, 8, 9, 1023, 1024, 1025, ten rounds of the probe method: 2000
-spans, 800 passed where they lie, 0 wrong; and once through 176); an
+0, 1, 7, 8, 9, 1023, 1024, 1025, the 200 spans and their copies' hashes
+made once, then ten rounds of the probe method's calls: 2000 spans, 800
+passed where they lie, 0 wrong; and once through 176; the first form made
+the copies in every round and ran past `fev`'s 30 s in a loaded sanitizer
+run, `part5/tsan/run-1.txt`, so the copies moved out of the rounds); an
 `InOutBytes` span writes its part only, small and large; neighbours
 written during a held call survive the copy back; the span's `bytes`
 slot stored into during a held call, with two full collections, leaves
