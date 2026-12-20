@@ -1,5 +1,6 @@
 // Calling C, part 1 (docs/modules/ffi-call.md): the three functions over
 // libffi that KajoForeign calls. Kajo's own code, not libffi's.
+#include <errno.h>
 #include <stdlib.h>
 #include "kajo_ffi.h"
 #include "ffi.h"
@@ -47,4 +48,17 @@ void kajo_ffi_release(void *signature) { free(signature); }
 void kajo_ffi_call(void *signature, void *fn, void *result, void **args) {
     kajo_signature *s = signature;
     ffi_call(&s->cif, FFI_FN(fn), result, args);
+}
+
+// Calling C, part 4c (docs/modules/ffi-views-errno.md): a call of a binding
+// marked <errno>. errno is set to 0 just before the function and read just
+// after it, on this thread, with nothing between the function's return and
+// the read but libffi's own epilogue (ffi_call_SYSV's stores of the result
+// registers and, for a small composite result, one memcpy; neither sets
+// errno). The VM's door, its locks and its frees all come after.
+void kajo_ffi_call_errno(void *signature, void *fn, void *result, void **args, int32_t *err) {
+    kajo_signature *s = signature;
+    errno = 0;
+    ffi_call(&s->cif, FFI_FN(fn), result, args);
+    *err = errno;
 }

@@ -450,3 +450,19 @@ f: b <ByteArray> n: n <Double> ^<Void> <cfunction: 'f'> <length: #n of: #b>
 f: b <ByteArray> n: n <UInt32> m: m <UInt32> ^<Void> <cfunction: 'f'> <length: #n of: #b> <length: #m of: #b>
 
 f: b <ByteArray> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #n>
+
+f: x <Int32> ^<Int32> <cfunction: 'close'> <errno>
+
+f: x <Int32> ^<Int32> <errno> <cfunction: 'close'>
+
+f: b <ByteArray> n: n <UInt32> ^<Int64> <cfunction: 'write'> <length: #n of: #b> <errno>
+
+f <errno> ^ 1
+
+f ^<Void> <cfunction: 'f'> <errno> <errno>
+
+f ^<Void> <cfunction: 'f'> <errno: 1>
+
+f <errno: 1> ^ 1
+
+f ^<Void> <errno> <primitive: 60>

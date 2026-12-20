@@ -74,10 +74,11 @@ let spanImage: [UInt8] = {
 
 /// A shell over the span image, interpreted or under the hot JIT.
 func spanShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), hot: Bool, workers: Int = 2, checking: Bool = false,
-               report: (@Sendable (String) -> Void)? = nil, image: [UInt8] = spanImage) throws -> ShellVM {
+               report: (@Sendable (String) -> Void)? = nil, image: [UInt8] = spanImage, stress: String = "") throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
+    o.stress = stress
     o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary],
                               switches: switches, checking: checking, report: report)
     if hot {

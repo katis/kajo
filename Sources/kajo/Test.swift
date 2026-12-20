@@ -127,7 +127,7 @@ func runTests(_ args: [String]) -> Never {
     FileHandle.standardError.write("kajo test: \(delays)\n".data(using: .utf8)!)
     // Calling C (parts 1 and 2): the calls, refusals, byte arguments passed
     // where they lie and copied, and what the checking mode found.
-    let foreignFields = ["foreignCalls", "foreignRefused", "foreignDirect", "foreignCopied", "foreignFindings"]
+    let foreignFields = ["foreignCalls", "foreignRefused", "foreignDirect", "foreignCopied", "foreignFindings", "foreignSpans", "foreignErrnoCalls"]
         .map { "\($0)=\((summary?[$0] as? Int).map(String.init) ?? "-")" }.joined(separator: " ")
     FileHandle.standardError.write("kajo test: foreign=\((summary?["foreignChecking"] as? Bool) == true ? "check" : "-") \(foreignFields)\n".data(using: .utf8)!)
     // AOT 1: the native engine's counts (bound, interpreted, declined, switches).

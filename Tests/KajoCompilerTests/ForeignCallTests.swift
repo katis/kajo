@@ -107,6 +107,14 @@ FT class >> box [
     // Calling C, part 4c (ForeignSpanTests): a span's bytes as C sees them.
     "fnv: b <ByteArray> n: n <UInt32> ^<UInt64>|kt_fnv",
     "fnvAt: b <ExternalAddress> n: n <UInt32> ^<UInt64>|kt_fnv",
+    // Calling C, part 4c (ForeignErrnoTests): functions that set errno.
+    "setErrno: e <Int32> ^<Int32>|kt_set_errno|<errno>",
+    "setErrnoPlain: e <Int32> ^<Int32>|kt_set_errno",
+    "errnoSeen ^<Int32>|kt_errno_seen|<errno>",
+    "holdSetErrno: e <Int32> ^<Int32>|kt_hold_set_errno|<errno>",
+    "errnoStr: e <Int32> ^<CString>|kt_errno_str|<errno>",
+    "fillErrno: b <InOutBytes> n: n <UInt32> e: e <Int32> ^<Void>|kt_fill_errno|<errno>",
+    "sumErrno: b <ByteArray> n: n <UInt32> e: e <Int32> ^<UInt64>|kt_sum_errno|<errno>",
 ].map { line -> String in
     let parts = line.split(separator: "|")
     let more = parts.count > 2 ? "\n\t\(parts[2])" : ""

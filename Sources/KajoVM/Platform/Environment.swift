@@ -12,6 +12,11 @@ enum Environment {
         unsafe getenv(name).map { unsafe String(cString: $0) }
     }
 
+    /// The C library's errno on this thread now (calling C, part 4c: only
+    /// the broken variant `errnoAfterDoor` reads it; a binding's own errno
+    /// is read in C, inside the engine's call).
+    static var errnoNow: Int32 { errno }
+
     /// Run `f` when the process exits normally.
     static func atExit(_ f: @convention(c) () -> Void) { _ = atexit(f) }
 

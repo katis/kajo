@@ -6,9 +6,9 @@ Class {
 
 { #category : #accessing }
 Foreign class >> consumesPragmas [
-	<consumesPragmas: #(#cfunction:types: #cfunction:lengths: #library: #library:macOS:linux:)>
-	"A binding's pragma as the compilers keep it, and a binding class's library: declared here so the compiler does not warn."
-	^ #(#cfunction:types: #cfunction:lengths: #library: #library:macOS:linux:)
+	<consumesPragmas: #(#cfunction:types: #cfunction:lengths: #errno #library: #library:macOS:linux:)>
+	"A binding's pragma as the compilers keep it (and since calling C, part 4c, <errno>), and a binding class's library: declared here so the compiler does not warn."
+	^ #(#cfunction:types: #cfunction:lengths: #errno #library: #library:macOS:linux:)
 ]
 
 { #category : #accessing }
@@ -55,6 +55,13 @@ Foreign class >> call: aMethod <CompiledMethod> receiver: anObject <Object> argu
 { #category : #calling }
 Foreign class >> error: aMethod reason: aString [
 	^ ForeignError new function: (self functionOf: aMethod); signal: aString
+]
+
+{ #category : #primitives }
+Foreign class >> errno ^<Integer> [
+	"Calling C, part 4c (docs/modules/ffi-views-errno.md): the C library's error number the running Process's last call of a binding marked <errno> left, read on the calling thread right after its function returned; 0 before any such call, in a new Process and after an image is resumed. A binding without <errno> reads nothing and changes nothing."
+	<primitive: 181>
+	^ 0
 ]
 
 { #category : #primitives }

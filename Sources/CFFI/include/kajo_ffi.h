@@ -25,4 +25,8 @@ void kajo_ffi_release(void *signature);
 /// integral result narrower than a register to 8 bytes).
 void kajo_ffi_call(void *signature, void *fn, void *result, void **args);
 
+/// Calling C, part 4c: as kajo_ffi_call, with errno set to 0 before the
+/// function and its value right after the function written into `err`.
+void kajo_ffi_call_errno(void *signature, void *fn, void *result, void **args, int32_t *err);
+
 #endif

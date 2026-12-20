@@ -136,6 +136,7 @@ let switchTable: [String: SwitchRow] = [
     // broken variants.
     "ForeignTestSwitches.spanWholeWords": .test("ForeignSpanTests.swift", "neighboursWrittenDuringTheCallSurviveTheCopyBack"),
     "ForeignTestSwitches.spanLengthOfObject": .test("ForeignSpanTests.swift", "aLengthIsCheckedAgainstTheSpansSize"),
+    "ForeignTestSwitches.errnoAfterDoor": .test("ForeignErrnoTests.swift", "theNumberIsTheFunctionsWhateverRunsAfterIt"),
     "ForeignTestSwitches.spanNotRooted": .byHand("docs/modules/ffi-views-errno.md",
         "KAJO_SPAN_NOT_ROOTED=1 swift test --filter theObjectNotHeldByHand: an assertion at KajoVM/ObjectMemory.swift:197"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),

@@ -99,6 +99,21 @@ ForeignTest >> testCrc32OfASpan [
 ]
 
 { #category : #tests }
+ForeignTest >> testErrnoOfClose [
+	"Calling C, part 4c (docs/modules/ffi-views-errno.md): close of -1 under <errno> leaves EBADF (9 on the Mac and on Linux) in Foreign errno; a binding without <errno> reads nothing and changes nothing; a new Process starts at 0."
+	| other |
+	self calls ifFalse: [^ self].
+	self assert: (ErrnoProbe close: -1) equals: -1.
+	self assert: Foreign errno equals: 9.
+	self assert: (ErrnoProbe closePlain: -1) equals: -1.
+	self assert: Foreign errno equals: 9.
+	other := nil.
+	[other := Foreign errno] fork.
+	[other isNil] whileTrue: [ProcessorScheduler yield].
+	self assert: other equals: 0
+]
+
+{ #category : #tests }
 ForeignTest >> testExternalBytes [
 	| b |
 	self calls ifFalse: [^ self].

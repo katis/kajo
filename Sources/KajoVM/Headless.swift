@@ -579,6 +579,8 @@ public enum Headless {
             // Calling C, part 1: C functions called, and calls refused for a value.
             ("foreignCalls", v[.foreignCalls]), ("foreignRefused", v[.foreignRefused]),
             ("foreignDirect", v[.foreignDirect]), ("foreignCopied", v[.foreignCopied]), ("foreignFindings", v[.foreignFindings]),
+            // Calling C, part 4c: spans passed, calls of bindings marked <errno>.
+            ("foreignSpans", v[.foreignSpans]), ("foreignErrnoCalls", v[.foreignErrnoCalls]),
             // Calling C, part 3: the door, the held bodies, the spares and the watcher.
             ("foreignDoorWaits", v[.foreignDoorWaits]), ("foreignDoorWaitNs", v[.foreignDoorWaitNs]),
             ("foreignHeldRefused", v[.foreignHeldRefused]), ("sparesStarted", v[.sparesStarted]),
@@ -613,7 +615,8 @@ extension Headless {
     static func foreignJSON(_ vm: VM) -> String {
         let v = vm.counters
         return "\"foreignCalls\":\(v[.foreignCalls]),\"foreignRefused\":\(v[.foreignRefused]),\"foreignDirect\":\(v[.foreignDirect]),"
-            + "\"foreignCopied\":\(v[.foreignCopied]),\"foreignFindings\":\(v[.foreignFindings]),\"foreignChecking\":\(vm.life.foreign.config?.checking == true)"
+            + "\"foreignCopied\":\(v[.foreignCopied]),\"foreignFindings\":\(v[.foreignFindings]),"
+            + "\"foreignSpans\":\(v[.foreignSpans]),\"foreignErrnoCalls\":\(v[.foreignErrnoCalls]),\"foreignChecking\":\(vm.life.foreign.config?.checking == true)"
     }
 
     static func delayLatenessFields(_ d: DelayLateness, form: DelayTimerForm) -> [(String, String)] {

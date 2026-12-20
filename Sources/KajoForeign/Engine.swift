@@ -14,5 +14,10 @@ public enum KajoForeign {
         release: { signature in unsafe kajo_ffi_release(signature) },
         call: { signature, function, result, arguments in
             unsafe kajo_ffi_call(signature, UnsafeMutableRawPointer(mutating: function), result, arguments)
+        },
+        // Calling C, part 4c: a binding marked <errno>; errno is read in C,
+        // inside this call, before it returns to the VM.
+        callErrno: { signature, function, result, arguments, err in
+            unsafe kajo_ffi_call_errno(signature, UnsafeMutableRawPointer(mutating: function), result, arguments, err)
         })
 }

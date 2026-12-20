@@ -50,6 +50,9 @@ import Synchronization
     /// `ByteSpan` (handed to primitive 174 as the address class is), 0 when
     /// none was: no argument is then read as a span.
     let spanClass: UInt64
+    /// Calling C, part 4c: the binding is marked `<errno>` (a plain field,
+    /// as `result`: a call reads no array of the entry).
+    let keepsErrno: Bool
     let name: String
     /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): what a call
     /// reads of `types`, as plain fields, so that a call reads no array of
@@ -73,6 +76,7 @@ import Synchronization
         self.types = types
         self.addressClass = addressClass
         self.spanClass = spanClass
+        self.keepsErrno = types.keepsErrno
         self.name = name
         argc = types.arguments.count
         let k = UnsafeMutablePointer<ForeignType>.allocate(capacity: Swift.max(1, types.arguments.count))
@@ -156,6 +160,7 @@ struct ForeignTable {
         self.config = config
         self.mayCall = config?.engine != nil && config?.refusal == nil
         unsafe self.engineCall = config?.engine?.call
+        unsafe self.engineCallErrno = config?.engine?.callErrno
         self.switches = config?.switches ?? ForeignTestSwitches()
         self.awayRules = switches.awayRules
         self.afterAway = switches.afterAway
@@ -279,6 +284,13 @@ struct ForeignTable {
 
     /// The methods the table holds entries for (the tests' look).
     var methodKeys: [UInt64] { unsafe table.withLock { Array($0.entries.keys) } }
+
+    /// Calling C, part 4c: the engine's call for a binding marked `<errno>`
+    /// (nil: the engine reads no errno; such a binding is not resolved).
+    /// The state's last stored field, so no offset of the fields before it
+    /// moves (`awayCallsNow` reads `awayRules` through the state).
+    let engineCallErrno: (@Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
+                                     UnsafeMutablePointer<UnsafeMutableRawPointer?>, UnsafeMutablePointer<Int32>) -> Void)?
 }
 
 /// Primitives 173 to 175 (`Primitives.swift` sends them here; out of line,
@@ -289,6 +301,7 @@ enum ForeignPrimitives {
         (175, "Foreign class primWhy:arguments:", 2), (176, "Foreign class primCall:arguments:", 2),
         (177, "Foreign class primTake:", 1), (178, "Foreign class primUses:", 1),
         (179, "Foreign class primCallOf:", 1), (180, "Foreign class primHeld:", 1),
+        (181, "Foreign class errno", 0),
     ]
 }
 
@@ -343,6 +356,13 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
         // Calling C, part 3: whether C holds the object's body in a call now.
         guard c.argc == 1 else { return .none }
         return m.boolean(unsafe foreignHolds(vm, c.arg0))
+    case 181:
+        // Calling C, part 4c: the errno the running Process's last call of
+        // a binding marked <errno> left (its record's; 0 before any).
+        guard c.argc == 0 else { return .none }
+        let ri = unsafe w.pointee.record
+        guard ri >= 0 else { return Oop(smallInteger: 0) }
+        return Oop(smallInteger: Int64(unsafe records(vm, ri).pointee.foreignErrno))
     case 178:
         guard c.argc == 1 else { return .none }
         // A read of the VM's table: any object, an integer too, answers.
@@ -416,7 +436,15 @@ func foreignBinding(_ m: Machine, _ method: Oop) -> Result<(name: String, types:
         }
         switch foreignLengths(m, lits, Array(types.dropLast())) {
         case .success(let lengths):
-            return .success((name, ForeignSignature(arguments: Array(types.dropLast()), result: types[n], lengths: lengths), n))
+            var sig = ForeignSignature(arguments: Array(types.dropLast()), result: types[n], lengths: lengths)
+            // Part 4c: a pragma `errno` of no argument (the compilers keep
+            // it as written; the make primitive checks a pragma's shape only).
+            for j in 0..<Int(om.count(of: lits)) {
+                let q = om.load(lits, j)
+                guard q.isObject, m.classIndex(of: q) == WellKnown.pragma, m.text(om.load(q, PragmaLayout.selector)) == "errno" else { continue }
+                sig.keepsErrno = true
+            }
+            return .success((name, sig, n))
         case .failure(let r): return .failure(r)
         }
     }
@@ -552,6 +580,10 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     case .failure(let r): return .failure(r)
     }
     if unsafe fs.entry(vm, method.raw) != nil { return .success(()) }
+    // Part 4c: a binding marked <errno> needs an engine that reads it.
+    if b.types.keepsErrno && engine.callErrno == nil {
+        return .failure(.init(reason: "\(b.name) is marked <errno> and this host's engine reads no errno"))
+    }
     let om = m.om
     guard om.isBehavior(addressClass) else { return .failure(.init(reason: "no ExternalAddress class")) }
     let aci = om.load(addressClass, ClassLayout.classIndex)
@@ -1293,6 +1325,10 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         return withUnsafeTemporaryAllocation(of: UnsafeMutableRawPointer?.self, capacity: max(argc, 1)) { ptrs in
             for i in 0..<argc { unsafe ptrs[i] = UnsafeMutableRawPointer(args.baseAddress! + i) }
             var result: UInt64 = 0
+            // Part 4c: the errno of a binding marked <errno>, written by the
+            // engine's call in C right after the function (a local on this
+            // thread's stack, as `result`).
+            var err: Int32 = 0
             // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the call goes
             // away. No stop waits for it; young rounds acknowledge it by
             // proxy over its flushed stack; its epoch word is quiescent.
@@ -1307,9 +1343,16 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             if let h = fs.afterAway { h(me) }
             // Part 4b: the engine's call, a `let` of the state (no copy of
             // the engine).
-            unsafe fs.engineCall?(e.signature, e.function, &result, ptrs.baseAddress!)
+            if e.keepsErrno && !fs.switches.errnoAfterDoor {
+                unsafe fs.engineCallErrno?(e.signature, e.function, &result, ptrs.baseAddress!, &err)
+            } else {
+                unsafe fs.engineCall?(e.signature, e.function, &result, ptrs.baseAddress!)
+            }
             if let h = fs.beforeDoor { h(me) }
             unsafe awayEnd(vm, w, fs.awayRules)
+            // Part 4c: the number kept for the Process now running here (the
+            // one that made the call: no poll since it was sent).
+            if e.keepsErrno && !fs.switches.errnoAfterDoor { unsafe foreignKeepErrno(vm, w, err) }
             if direct { fs.unhold(me) }
             // Part 4b: the worker's own count, on its own line.
             unsafe vm.shared(me).pointee.foreignCalls.wrappingAdd(1, ordering: .relaxed)
@@ -1343,6 +1386,9 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 unsafe foreignCopyBack(vm, w, m.om, o, at, p, min(unsafe args[i].count, has &- at))
             }
             var answer = fs.switches.answerFails ? Oop.none : foreignAnswer(m, fs, e, result)
+            // The broken variant: errno read here, after the door, the report,
+            // the copies back and the answer.
+            if e.keepsErrno && fs.switches.errnoAfterDoor { unsafe foreignKeepErrno(vm, w, Environment.errnoNow) }
             if answer == .none && !m.failed {
                 if fs.switches.answerFailsSoftly { return .none }
                 m.fail(.outOfMemory)
@@ -1352,6 +1398,16 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         }
     }
     }
+}
+
+/// Part 4c, part 3: the errno of a call of a binding marked `<errno>`,
+/// kept in the record of the Process the worker runs (its own call: no poll
+/// came between the send and here), and counted.
+@inline(never)
+func foreignKeepErrno(_ vm: VMPointer, _ w: WorkerPointer, _ err: Int32) {
+    let ri = unsafe w.pointee.record
+    if ri >= 0 { unsafe records(vm, ri).pointee.foreignErrno = err }
+    unsafe vm.count(.foreignErrnoCalls)
 }
 
 /// Part 4c: the spans of a call made, counted.

@@ -18,14 +18,27 @@
     public let release: @Sendable (_ signature: UnsafeMutableRawPointer) -> Void
     public let call: @Sendable (_ signature: UnsafeMutableRawPointer, _ function: UnsafeRawPointer,
                                 _ result: UnsafeMutableRawPointer, _ arguments: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Void
+    /// Calling C, part 4c (docs/modules/ffi-views-errno.md): a call of a
+    /// binding marked `<errno>`, as `call`, that sets the C library's errno
+    /// to 0 before the function and writes its value right after the
+    /// function into the last argument, on the calling thread, before it
+    /// returns (nothing of the VM runs between the function and the read).
+    /// nil: this engine reads no errno, and a binding marked `<errno>` is
+    /// refused when it is resolved.
+    public let callErrno: (@Sendable (_ signature: UnsafeMutableRawPointer, _ function: UnsafeRawPointer,
+                                      _ result: UnsafeMutableRawPointer, _ arguments: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
+                                      _ number: UnsafeMutablePointer<Int32>) -> Void)?
 
     public init(prepare: @escaping @Sendable ([UInt8], UInt8) -> UnsafeMutableRawPointer?,
                 release: @escaping @Sendable (UnsafeMutableRawPointer) -> Void,
                 call: @escaping @Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
-                                           UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Void) {
+                                           UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Void,
+                callErrno: (@Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
+                                       UnsafeMutablePointer<UnsafeMutableRawPointer?>, UnsafeMutablePointer<Int32>) -> Void)? = nil) {
         unsafe self.prepare = prepare
         unsafe self.release = release
         unsafe self.call = call
+        unsafe self.callErrno = callErrno
     }
 }
 
@@ -171,6 +184,10 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// A declared length is checked against the whole object a span names,
     /// not against the span's size.
     public var spanLengthOfObject = false
+    /// The broken variant of `<errno>`: the number is read by the VM after
+    /// the door, the checking mode's report, the copies back and the answer
+    /// (with the plain call), where any of them may have set it.
+    public var errnoAfterDoor = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -192,7 +209,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.fastBackReadAsAway == b.fastBackReadAsAway && a.recordNoSecondLook == b.recordNoSecondLook
             && a.awayCountOnly == b.awayCountOnly && a.watcherActsInStop == b.watcherActsInStop
             && a.spanWholeWords == b.spanWholeWords && a.spanNotRooted == b.spanNotRooted
-            && a.spanLengthOfObject == b.spanLengthOfObject
+            && a.spanLengthOfObject == b.spanLengthOfObject && a.errnoAfterDoor == b.errnoAfterDoor
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.

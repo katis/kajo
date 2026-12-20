@@ -379,6 +379,14 @@ struct SchedulerState {
     var hopStart: UInt64 = 0
     var stuckReported = false
     var terminateRequested = false
+    /// Calling C, part 4c (docs/modules/ffi-views-errno.md): the C library's
+    /// errno that the Process's last call of a binding marked `<errno>`
+    /// left (`Foreign errno`, primitive 181), 0 before any. Written and read
+    /// by the worker running the Process only. In the padding after the
+    /// two flags, so the record keeps its size (`ProcessRecordLayoutTests`);
+    /// a record made for a new Process, and every record of a resumed
+    /// image, starts at 0.
+    var foreignErrno: Int32 = 0
     var nextFree = -1
     /// Module 9b: an interrupt to run when the Process is next resumed
     /// (`InterruptKind`), 0 for none. Written under the scheduler lock; the

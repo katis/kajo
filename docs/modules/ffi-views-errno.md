@@ -415,3 +415,83 @@ hand, `KAJO_SPAN_NOT_ROOTED=1 swift test --filter theObjectNotHeldByHand`:
 
 Not built: the random programs call no C function with a span (their
 Swift engine stands for C and reads no part).
+
+### Part 3: errno
+
+`<errno>` in a binding: both compilers keep the pragma as written and
+refuse, in the same words and order, a pragma that begins with `errno:`
+in any method ("errno takes no argument"), `errno` outside a binding
+("errno belongs to a binding") and a second `errno` in one ("a binding
+has one errno"); `Foreign class>>consumesPragmas` declares `#errno`. The
+corpus has eight rows (three accepted, five refused). The VM reads the
+pragma again when it resolves the binding (`foreignBinding`:
+`ForeignSignature.keepsErrno`, `ForeignEntry.keepsErrno`; the names avoid
+`errno` itself, which `PlatformRuleTests` reserves for the platform
+module).
+
+The engine's second closure, `ForeignEngine.callErrno` (optional, the
+init's last parameter with a default of nil, so a host that builds an
+engine of three closures still builds): `KajoForeign.engine` hands
+`kajo_ffi_call_errno` (`Sources/CFFI/kajo_ffi.c`), which sets errno to 0,
+calls `ffi_call` and writes errno into its last argument before it
+returns. Between the function's return and that read there is libffi's
+epilogue only (`ffi_call_SYSV`'s stores of the result registers, one
+`memcpy` for a small composite result; facts D6 to D8); the worker's
+word says "away" for all of it and no store or load of the worker's words
+moved (`awayBegin` and `awayEnd` the same instruction for instruction).
+A host whose engine has no `callErrno` is refused such a binding when it
+is resolved: "<function> is marked <errno> and this host's engine reads
+no errno".
+
+In `foreignCallMade` the call is `fs.engineCallErrno` for a binding marked
+`<errno>` and `fs.engineCall` for any other, one load of the entry's
+plain field and one branch; `err` is a local on the thread's stack beside
+`result`. After the door, `foreignKeepErrno` (out of line) writes it into
+the record of the Process the worker runs (no poll came between the send
+and there, so it is the caller's) and counts it (`foreignErrnoCalls`).
+
+Where the number is kept: `ProcessRecord.foreignErrno`, an `Int32` in the
+padding after the record's two flags (offset 52; the record is 104 bytes
+before and after, `ForeignErrnoTests.theRecordKeepsItsSize`). Written and
+read only by the worker running the Process; a record made for a new
+Process and every record of a resumed image start at 0; nothing of it is
+saved. The two places compared before choosing (the disassembly diff of
+each against the start, `disasm/part3-candA2/` and `disasm/part3-candB/`):
+in the padding, 505 of 509 hot-path functions the same; at the record's
+end (the stride 112), 491 of 509, the scheduler's and the native
+interface's readers of the record among the 18. The four that differ in
+the padding form: `primitive` (the range 173...181, one compare's
+constant), `awayCallsNow` (one byte offset of a test switch it reads
+through `ForeignConfig`, which holds the engine and so grew by the
+optional closure; not on a call's path), and two specializations of
+`stopWorld` whose instructions are the same and whose labels moved (the
+targets of `bl`s to functions inside the unlinked object). The engine's
+closure in `ForeignState` is its last stored field, so no field before it
+moved (the first try put it beside `engineCall`, and `awayCallsNow` read
+another offset; `disasm/part3-candA/`).
+
+`Foreign errno` is primitive 181 (`ForeignPrimitives.table`; `case
+173...181` in `Primitives.swift`): the running Process's record's number,
+0 for a worker with no record.
+
+Tests (`Tests/KajoCompilerTests/ForeignErrnoTests.swift`, interpreted and
+under the hot JIT; `part3/errno-2.txt`): a marked call keeps its number
+and a plain one changes nothing, errno is 0 on entry, 200 calls in a loop,
+-3 and 2147483647; P5's rows (the checking mode's report closure that
+sets errno 99, a copy of 2000 bytes freed after, an `InOutBytes` copy
+back, a result that allocates, a stop requested while C runs with the
+door counted waiting); eight Processes on eight workers, 2000 calls each
+with garbage between and a yield after each, and 300 each under a
+preemption at every poll, each reading its own number; an engine with no
+errno call refuses a marked binding as a value; both compilers' words;
+the record's size. The kernel's `ForeignTest>>testErrnoOfClose` (close
+of -1 under `<errno>` leaves 9; a plain binding changes nothing; a new
+Process reads 0) with `kernel/Tests/ErrnoProbe.class.st`. The broken
+variant `errnoAfterDoor` (the number read in the VM after the door, the
+report, the copies back and the answer) reads 99 on the report row and
+fails it, in the suite.
+
+The syntax fuzzer's kernel mode ran 120 s (`part3/fuzz-syntax-kernel.txt`,
+"libFuzzer build: ok"): it replayed its 3637 seeds (4141 runs, INITED at
+4141) and mutated nothing; that run is a replay, not fuzzing. A seed with
+`<errno>` was added (`Fixtures/fuzz/syntax/ErrnoProbe-errno.class.st`).

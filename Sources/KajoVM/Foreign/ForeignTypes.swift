@@ -102,6 +102,10 @@ struct ForeignSignature: Sendable, Equatable {
     /// Calling C, part 2, part 4: the binding's declared lengths, each a
     /// buffer's argument index and its length's (from 0).
     var lengths: [ForeignLength] = []
+    /// Calling C, part 4c: the binding is marked `<errno>` (a pragma of no
+    /// argument the compilers keep): its call reads the C library's errno
+    /// of its own function, kept for the Process (`Foreign errno`).
+    var keepsErrno = false
 }
 
 /// A buffer's declared length (`<length: #n of: #buf>`): argument indexes
