@@ -917,6 +917,12 @@ swift.org 6.4.2, first on PATH (`part0/env.txt`).
 
 ### Not met, said first
 
+- **The tier read `failed=2`** (`check/gates.log`): one test in
+  `tsan-load` and one in `test-release`, neither this follow-up's test.
+  Neither was reproduced in 10 to 30 runs on either commit; each one's
+  shape was forced on the start as on the head by an order the test does
+  not make, so by the rule's g neither is the follow-up's ("The tier"
+  below). The tier was not run again.
 - **The mutex way does not scale** (G5, said, not decided): T(8) 800 ms
   against T(1) 44 ms, more than eight times. The lock-free way, the default
   now, scales: T(8) 37 ms against T(1) 37.
@@ -949,8 +955,7 @@ swift.org 6.4.2, first on PATH (`part0/env.txt`).
 - `just arc-check`'s check 6 keeps the start's number for
   `foreignCallLookingUp` (2): the restore reads 2 where f0433ca's script
   said 1, so the script is the start's, unchanged.
-- Not done: no device row, no app row (no app calls C); the Linux pieces
-  and the sanitizer runs are below with their files.
+- Not done: no device row, no app row (no app calls C).
 
 ### Part 0: the restore
 
@@ -1275,7 +1280,8 @@ the resume shard 2, the compiler shard 332 in 72 suites (323: the restored
 gate's VM pieces 785. No sanitizer report. No THIN or PAST row in the
 margins table (`check/margins.md`; the largest, 0.67, a protocol frames
 wait under the sanitizer). The four fuzzers built with libFuzzer and ran
-2 060 296, 3 201 014, 739 866 and 1 925 153 inputs. The tier's own A/B
+2 060 296 (kasm), 3 201 014 (snapshot), 739 866 (syntax) and
+1 925 153 (protocol) inputs. The tier's own A/B
 against the start reads `st-closures` 0.978 at one worker and `sends`
 1.012 and `alloc` 1.013 there, every instruction ratio 0.998 to 1.002, the
 loops at 0 mod 64 on both sides; the matrices' bars show no fallback.
