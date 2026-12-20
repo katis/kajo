@@ -474,9 +474,16 @@ cc)
     # runExit: and terminateUnwinding, ExternalAddress's memory and the new
     # tests' classes took the product module from 1241 to 1270 methods and
     # its text to 3 684 508 and 3 684 124 bytes (2.6 percent; the tier's
-    # check/native-cc.txt): the ceilings are those and 2 percent.
+    # check/native-cc.txt): the ceilings are those and 2 percent. Calling
+    # C, part 4c (docs/modules/ffi-views-errno.md): ByteSpan's methods, the
+    # resolver's fourth argument, Foreign errno, ForeignTest's span and
+    # errno tests and their bindings took the product module from 1276 to
+    # 1296 methods and its text from 3 695 724 and 3 696 152 bytes (the
+    # follow-up's tier) to 3 757 612 and 3 757 972 (1.7 percent;
+    # ~/kajo-scratch/ffi/part4c/part5/native-cc.txt, the list in aot/):
+    # the ceilings are those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-3758198} cs=${KAJO_SIZE_CEILING_SAMPLE:-3757806}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-3832764} cs=${KAJO_SIZE_CEILING_SAMPLE:-3833131}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
