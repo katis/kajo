@@ -98,14 +98,23 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         // runs yet), below `highWater` from before any reader of the pending
         // roots runs, never on the free list and never in `count`. None when
         // the VM calls no C or the table has no room for them.
+        // Each worker's slots on a 128-byte line of their own (the rule's
+        // rows on part 3's first form: four workers' slots side by side on
+        // one line kept eight callers of a span at 1.85 times one caller's
+        // time, the seq_cst stores of eight workers writing two lines;
+        // 1.10 on lines of their own); the slots
+        // skipped to reach the first line are 0 for ever, below `highWater`
+        // and on no free list, which every reader reads as no root.
         if config.foreign != nil {
             let st = unsafe state.pointee.pending
-            let need = foreignSpanSlots &* workerCount
-            if unsafe st.pointee.highWater + need <= config.pendingCapacity {
-                for i in 0..<workerCount {
-                    unsafe workers[i].pointee.foreignSpanBase = st.pointee.highWater + i &* foreignSpanSlots
-                }
-                unsafe st.pointee.highWater += need
+            let line = 128 / MemoryLayout<UInt64>.stride
+            var first = unsafe st.pointee.highWater
+            let at = unsafe UInt(bitPattern: pendingSlots)
+            while (at &+ UInt(first &* MemoryLayout<UInt64>.stride)) % 128 != 0 { first &+= 1 }
+            let end = first &+ line &* workerCount
+            if end <= config.pendingCapacity {
+                for i in 0..<workerCount { unsafe workers[i].pointee.foreignSpanBase = first &+ i &* line }
+                unsafe st.pointee.highWater = end
             }
         }
         // Calling C, part 3, part 4: the run slots and the watcher's state.
