@@ -581,7 +581,7 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     }
     if unsafe fs.entry(vm, method.raw) != nil { return .success(()) }
     // Part 4c: a binding marked <errno> needs an engine that reads it.
-    if b.types.keepsErrno && engine.callErrno == nil {
+    if b.types.keepsErrno, unsafe engine.callErrno == nil {
         return .failure(.init(reason: "\(b.name) is marked <errno> and this host's engine reads no errno"))
     }
     let om = m.om
