@@ -1445,17 +1445,7 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             // (a word of the VM's counters every caller wrote was what kept
             // eight callers of a buffer from going faster than one).
             if spans { unsafe foreignCountSpans(vm, me, args, argc) }
-            if buffers {
-                let mine = unsafe vm.shared(me)
-                for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
-                    if unsafe args[i].direct {
-                        unsafe mine.pointee.foreignDirect.wrappingAdd(1, ordering: .relaxed)
-                    } else {
-                        unsafe mine.pointee.foreignCopied.wrappingAdd(1, ordering: .relaxed)
-                    }
-                    if unsafe args[i].guardBase != nil { unsafe foreignCheckAfter(vm, fs, e, i, args[i]) }
-                }
-            }
+            if buffers { unsafe foreignCountBuffers(vm, fs, e, me, args, argc) }
             for i in 0..<argc where unsafe e.kinds[i] == .inOutBytes {
                 // Part 4c: a span's object as its root names it now (the
                 // span's slot may name another object since; the bytes go
@@ -1507,6 +1497,24 @@ func foreignKeepErrno(_ vm: VMPointer, _ w: WorkerPointer, _ err: Int32) {
     if ri >= 0 { unsafe records(vm, ri).pointee.foreignErrno = err }
     // Part 4c's follow-up: on the worker's own line.
     unsafe vm.shared(w.pointee.index).pointee.foreignErrnoCalls.wrappingAdd(1, ordering: .relaxed)
+}
+
+/// The buffers of a call made, counted (part 4c's follow-up: by the worker
+/// `me` on its own line, out of line as the spans' count is, so that a call
+/// with no buffer carries none of it), and the checking mode's look at
+/// each guarded copy.
+@inline(never)
+private func foreignCountBuffers(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry, _ me: Int,
+                                 _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+    let mine = unsafe vm.shared(me)
+    for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
+        if unsafe args[i].direct {
+            unsafe mine.pointee.foreignDirect.wrappingAdd(1, ordering: .relaxed)
+        } else {
+            unsafe mine.pointee.foreignCopied.wrappingAdd(1, ordering: .relaxed)
+        }
+        if unsafe args[i].guardBase != nil { unsafe foreignCheckAfter(vm, fs, e, i, args[i]) }
+    }
 }
 
 /// Part 4c: the spans of a call made, counted (part 4c's follow-up: by the
