@@ -978,15 +978,23 @@ func foreignRootNow(_ vm: VMPointer, _ h: Int) -> UInt64 {
     unsafe atomicWord(UnsafeMutableRawPointer(vm.pointee.pendingSlots))[h].load(ordering: .sequentiallyConsistent)
 }
 
+/// A slot read relaxed: by the counts and the stop verifier, which need
+/// the value and no order (and in the seeded build a relaxed load is no
+/// scheduling point, so the verifier moves no seeded schedule).
+@inline(__always)
+func foreignRootPeek(_ vm: VMPointer, _ h: Int) -> UInt64 {
+    unsafe atomicWord(UnsafeMutableRawPointer(vm.pointee.pendingSlots))[h].load(ordering: .relaxed)
+}
+
 /// Part 4c's follow-up: the workers' own span slots that hold an object
-/// now (each read seq_cst): what `pendingRootCount` and `isQuiescent` add
+/// now (each read relaxed: a snapshot): what `pendingRootCount` and `isQuiescent` add
 /// to the pending count, so a span held in C counts as its root did.
 func foreignSpanSlotsHeld(_ vm: VMPointer) -> Int {
     var n = 0
     for k in unsafe 0..<vm.pointee.workerCount {
         let base = unsafe vm.worker(k).pointee.foreignSpanBase
         if base < 0 { continue }
-        for j in 0..<foreignSpanSlots where unsafe foreignRootNow(vm, base &+ j) != 0 { n &+= 1 }
+        for j in 0..<foreignSpanSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 { n &+= 1 }
     }
     return n
 }
@@ -1000,8 +1008,11 @@ func foreignSpanSlotsStrayLocked(_ vm: VMPointer) -> String? {
         let base = unsafe vm.worker(k).pointee.foreignSpanBase
         if base < 0 { continue }
         if unsafe vm.pointee.safepoint.pointee.away[k] { continue }
-        if AwayWord.state(unsafe vm.shared(k).pointee.away.load(ordering: .sequentiallyConsistent)) != AwayWord.inside { continue }
-        for j in 0..<foreignSpanSlots where unsafe foreignRootNow(vm, base &+ j) != 0 {
+        // Relaxed: in a stop, under the safepoint mutex, every worker parked
+        // or away; the word and the slots are read for their values (and a
+        // relaxed load is no seeded scheduling point).
+        if AwayWord.state(unsafe vm.shared(k).pointee.away.load(ordering: .relaxed)) != AwayWord.inside { continue }
+        for j in 0..<foreignSpanSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 {
             return "worker \(k)'s span slot \(j) holds an object outside a call"
         }
     }
