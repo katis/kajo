@@ -103,6 +103,7 @@ func spanShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), hot: Boo
 
 let spanEngines = [false, true]
 
+
 extension ForeignCSuites {
 @Suite(.serialized) struct ForeignSpanTests {
     func spawnRaw(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
@@ -130,9 +131,9 @@ extension ForeignCSuites {
         // form, a copy in every round, ran past `fev`'s 30 s), then each
         // span goes to C in ten rounds. The made spans' own C calls (200,
         // each over a copied ByteArray) are counted before the rounds.
-        let made = try fev(vm, "FT box at: 1 put: (FTSpanProbe spans: FTSpanProbe objects). (FT box at: 1) size")
+        let made = try fevLong(vm, "FT box at: 1 put: (FTSpanProbe spans: FTSpanProbe objects). (FT box at: 1) size", margin: "foreign.span.sees.made")
         let c1 = vm.vm.counters
-        let bad = try fev(vm, "| t bad | t := FT box at: 1. bad := 0. 10 timesRepeat: [bad := bad + (FTSpanProbe sees: t)]. bad")
+        let bad = try fevLong(vm, "| t bad | t := FT box at: 1. bad := 0. 10 timesRepeat: [bad := bad + (FTSpanProbe sees: t)]. bad", margin: "foreign.span.sees.rounds")
         let c = vm.vm.counters
         let spans = c[.foreignSpans] &- c1[.foreignSpans], direct = c[.foreignDirect] &- c1[.foreignDirect]
         #expect(made == "200", Comment(rawValue: made))
@@ -157,7 +158,7 @@ extension ForeignCSuites {
         defer { _ = vm.close() }
         var bad: [String] = []
         for (n, s, z) in [(16, 1, 16), (16, 4, 5), (16, 9, 8), (64, 2, 7), (64, 10, 0), (2048, 3, 1025), (40000, 5, 30001), (40000, 9, 8)] {
-            let r = try fev(vm, "| bad | bad := 0. 3 timesRepeat: [bad := bad + (FTSpanProbe inOut: \(n) start: \(s) size: \(z))]. bad")
+            let r = try fevLong(vm, "| bad | bad := 0. 3 timesRepeat: [bad := bad + (FTSpanProbe inOut: \(n) start: \(s) size: \(z))]. bad", margin: "foreign.span.inout")
             if r != "0" { bad.append("n=\(n) start=\(s) size=\(z): \(r)") }
         }
         print("foreign span inout hot=\(hot) bad=\(bad)")

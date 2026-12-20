@@ -131,7 +131,7 @@ extension ForeignCSuites {
         let vm = try spanShell(hot: hot, workers: 8, stress: stress)
         defer { _ = vm.close() }
         let rounds = stress.isEmpty ? 2000 : 300
-        let r = try fev(vm, """
+        let r = try fevLong(vm, """
         | done bad |
         done := Array new: 8 withAll: nil. bad := Array new: 8 withAll: 0.
         1 to: 8 do: [:k | [| junk |
@@ -143,7 +143,7 @@ extension ForeignCSuites {
             done at: k put: true] fork].
         [done allSatisfy: [:x | x == true]] whileFalse: [(Delay forMilliseconds: 1) wait].
         bad inject: 0 into: [:a :b | a + b]
-        """)
+        """, margin: "foreign.errno.processes")
         let c = vm.vm.counters
         print("foreign errno processes stress=\(stress) hot=\(hot) bad=\(r) errnoCalls=\(c[.foreignErrnoCalls]) preemptions=\(c[.preemptions])")
         #expect(r == "0", Comment(rawValue: r))
