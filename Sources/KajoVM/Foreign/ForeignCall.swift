@@ -486,9 +486,10 @@ func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, argument: (Int) -> Fo
         let room: UInt64
         switch e.types.arguments[l.buffer] {
         case .byteArray, .inOutBytes:
-            let bv = value(l.buffer)
-            guard bv.isObject, om.isBytes(bv) else { continue }
-            room = om.count(of: bv)
+            // Part 4c, part 1: the part C gets, as the argument was made
+            // (its count), never the object's whole count read again.
+            guard ba.object != 0 else { continue }
+            room = UInt64(ba.count)
         default:
             // Part 6: an address made from an ExternalBytes, the bytes left
             // in it; another address, nothing known, nothing checked.
@@ -665,8 +666,8 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
             for k in 0..<n where om.loadByte(v, k) == 0 { return no("a String with a NUL inside") }
             return .success(ForeignArgument())
         }
-        let arg = fs.checking ? foreignCopyChecked(om, v, n, nul: true, pristine: true)
-            : unsafe foreignCopyIn(om, v, n, nul: true, a)
+        let arg = fs.checking ? foreignCopyChecked(om, v, 0, n, nul: true, pristine: true)
+            : unsafe foreignCopyIn(om, v, 0, n, nul: true, a)
         if unsafe foreignHasNul(arg.buffer!, n) {
             arg.release()
             return no("a String with a NUL inside")
@@ -680,23 +681,26 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
         if !direct && h.isLongBytes {
             return no("a read-only byte object past \(Header.longBytesFrom) bytes (one is copied, and past that refused)")
         }
-        guard let a = unsafe arena else { return .success(ForeignArgument()) }
-        if fs.checking { return .success(foreignCopyChecked(om, v, Int(om.count(of: v)), nul: false, pristine: true)) }
-        if direct { return .success(foreignDirect(om, v)) }
+        // Part 4c, part 1: the whole object, offset 0 (a span names a part).
+        let n = Int(om.count(of: v))
+        guard let a = unsafe arena else { return .success(ForeignArgument(object: v, offset: 0, count: n)) }
+        if fs.checking { return .success(foreignCopyChecked(om, v, 0, n, nul: false, pristine: true)) }
+        if direct { return .success(foreignDirect(om, v, 0, n)) }
         if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
         }
-        return unsafe .success(foreignCopyIn(om, v, Int(om.count(of: v)), nul: false, a))
+        return unsafe .success(foreignCopyIn(om, v, 0, n, nul: false, a))
     case .inOutBytes:
         guard v.isObject, om.isBytes(v), m.classIndex(of: v) == WellKnown.byteArray else { return no("not a ByteArray") }
         if om.isReadOnly(v) { return no("a read-only ByteArray") }
-        guard let a = unsafe arena else { return .success(ForeignArgument()) }
-        if fs.checking { return .success(foreignCopyChecked(om, v, Int(om.count(of: v)), nul: false, pristine: false)) }
-        if om.header(v).isLarge || fs.switches.directForAny { return .success(foreignDirect(om, v)) }
+        let n = Int(om.count(of: v))
+        guard let a = unsafe arena else { return .success(ForeignArgument(object: v, offset: 0, count: n)) }
+        if fs.checking { return .success(foreignCopyChecked(om, v, 0, n, nul: false, pristine: false)) }
+        if om.header(v).isLarge || fs.switches.directForAny { return .success(foreignDirect(om, v, 0, n)) }
         if fs.switches.heapPointerPassed {
             return unsafe .success(ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v)))))
         }
-        return unsafe .success(foreignCopyIn(om, v, Int(om.count(of: v)), nul: false, a))
+        return unsafe .success(foreignCopyIn(om, v, 0, n, nul: false, a))
     case .address:
         if v == m.nilObject { return .success(ForeignArgument(word: 0)) }
         guard foreignIsKind(m, v, of: e.addressClass), !om.isBytes(v), om.count(of: v) >= 2 else { return no("not an ExternalAddress") }
@@ -729,19 +733,59 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
 /// stack arena while it lasts, else malloc'd (`ForeignArena`); one byte more
 /// for a C string's NUL, and never empty, so an empty ByteArray is a valid
 /// pointer.
-func foreignCopyIn(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, _ a: ForeignArenaPointer) -> ForeignArgument {
+///
+/// Calling C, part 4c, part 1: an object, an offset and a count. The bytes
+/// `offset ..< offset + n` of `o` (the caller checked them inside it) are
+/// the copy's; `foreignReadPart` reads them.
+func foreignCopyIn(_ om: ObjectMemory, _ o: Oop, _ offset: Int, _ n: Int, nul: Bool, _ a: ForeignArenaPointer) -> ForeignArgument {
     let room = (n &+ (nul ? 1 : 0) &+ 7) & ~7
     let (p, owned) = unsafe a.pointee.take(room == 0 ? 8 : room)
+    unsafe foreignReadPart(om, o, offset, n, into: p)
+    if nul { unsafe p.storeBytes(of: 0, toByteOffset: n, as: UInt8.self) }
+    var arg = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: p)), buffer: p, count: n, owned: owned)
+    arg.object = o.raw
+    arg.offset = offset
+    return arg
+}
+
+/// Calling C, part 4c, part 1: the bytes `offset ..< offset + n` of the
+/// byte object `o` into `d` (room for whole words: `(n + 7) / 8` of them),
+/// read by words as the copies always read a body (each word a relaxed
+/// atomic load from the state word just loaded). At offset 0 the loop is
+/// the one the copies had; at another offset each word of the copy is
+/// made of two words of the body, and no word past the part's last is
+/// read (the body ends at its last whole word). The bytes of the last word
+/// past `n` are 0: the copy holds nothing of the object outside the part.
+@inline(__always)
+func foreignReadPart(_ om: ObjectMemory, _ o: Oop, _ offset: Int, _ n: Int, into p: UnsafeMutableRawPointer) {
     let words = (n &+ 7) &>> 3
     let base = om.stateWord(o.raw) &+ 8
     let d = unsafe p.assumingMemoryBound(to: UInt64.self)
-    var k = 0
-    while k < words {
-        unsafe d[k] = om.wordAtomic(atOffset: base &+ UInt64(k &<< 3))
-        k &+= 1
+    let sh = UInt64(offset & 7) &<< 3
+    if sh == 0 {
+        let start = base &+ UInt64(offset)
+        var k = 0
+        while k < words {
+            unsafe d[k] = om.wordAtomic(atOffset: start &+ UInt64(k &<< 3))
+            k &+= 1
+        }
+    } else if n > 0 {
+        let first = offset &>> 3, last = (offset &+ n &- 1) &>> 3
+        var cur = om.wordAtomic(atOffset: base &+ UInt64(first &<< 3))
+        var k = 0
+        while k < words {
+            let at = first &+ k &+ 1
+            let next = at <= last ? om.wordAtomic(atOffset: base &+ UInt64(at &<< 3)) : 0
+            unsafe d[k] = (cur &>> sh) | (next &<< (64 &- sh))
+            cur = next
+            k &+= 1
+        }
     }
-    if nul { unsafe p.storeBytes(of: 0, toByteOffset: n, as: UInt8.self) }
-    return unsafe ForeignArgument(word: UInt64(UInt(bitPattern: p)), buffer: p, count: n, owned: owned)
+    let tail = n & 7
+    if tail != 0 {
+        let k = words &- 1
+        unsafe d[k] = d[k] & ((UInt64(1) &<< UInt64(tail &<< 3)) &- 1)
+    }
 }
 
 /// Calling C, part 2, part 3: a byte object that is a run, passed where it
@@ -753,9 +797,15 @@ func foreignCopyIn(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, _ a: Forei
 /// call, and `become:`, a forward and a reshape that name it are refused
 /// (`foreignHeldRefusal`). The tables: docs/modules/ffi-buffers.md "Part
 /// 3" and docs/modules/ffi-leave-vm.md "Part 2".
-func foreignDirect(_ om: ObjectMemory, _ v: Oop) -> ForeignArgument {
-    var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v))))
+///
+/// Calling C, part 4c, part 1: the part `offset ..< offset + n`, its first
+/// byte's address; what is held is the object (`object`).
+func foreignDirect(_ om: ObjectMemory, _ v: Oop, _ offset: Int, _ n: Int) -> ForeignArgument {
+    var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: om.bytesBase(v))) &+ UInt64(offset))
     a.direct = true
+    a.object = v.raw
+    a.offset = offset
+    a.count = n
     return a
 }
 
@@ -799,20 +849,15 @@ func foreignGuardByte(_ k: Int) -> UInt8 { UInt8(truncatingIfNeeded: 0xA5 &+ k &
 /// whatever its size, malloc'd: a guard, the bytes (one more for a C
 /// string's NUL), a second guard right after them, and when `pristine` a
 /// copy of what went in, for the comparison after the call. The bytes are
-/// read as `foreignCopyIn` reads them.
-func foreignCopyChecked(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, pristine: Bool) -> ForeignArgument {
+/// read as `foreignCopyIn` reads them (part 4c, part 1: the part
+/// `offset ..< offset + n` of `o`).
+func foreignCopyChecked(_ om: ObjectMemory, _ o: Oop, _ offset: Int, _ n: Int, nul: Bool, pristine: Bool) -> ForeignArgument {
     let g = foreignGuardBytes, room = n &+ (nul ? 1 : 0)
     let words = (n &+ 7) &>> 3
     let total = g &+ max(room, words &<< 3) &+ g &+ (pristine ? n : 0)
     let base = UnsafeMutableRawPointer.allocate(byteCount: max(total, 1), alignment: 16)
     let data = unsafe base + g
-    let src = om.stateWord(o.raw) &+ 8
-    let d = unsafe data.assumingMemoryBound(to: UInt64.self)
-    var k = 0
-    while k < words {
-        unsafe d[k] = om.wordAtomic(atOffset: src &+ UInt64(k &<< 3))
-        k &+= 1
-    }
+    unsafe foreignReadPart(om, o, offset, n, into: data)
     if nul { unsafe data.storeBytes(of: 0, toByteOffset: n, as: UInt8.self) }
     for j in 0..<g {
         unsafe base.storeBytes(of: foreignGuardByte(j), toByteOffset: j, as: UInt8.self)
@@ -825,6 +870,8 @@ func foreignCopyChecked(_ om: ObjectMemory, _ o: Oop, _ n: Int, nul: Bool, prist
     var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: data)), buffer: data, count: n, owned: false)
     unsafe a.guardBase = base
     a.pristine = pristine
+    a.object = o.raw
+    a.offset = offset
     return a
 }
 
@@ -877,19 +924,28 @@ func foreignHasNul(_ p: UnsafeMutableRawPointer, _ n: Int) -> Bool {
 /// each a relaxed atomic store, then the last bytes one by one, so the
 /// padding past the object's last byte is never written. The hazard's
 /// releasing store orders them before any collector's copy that follows.
-func foreignCopyBack(_ vm: VMPointer, _ w: WorkerPointer, _ om: ObjectMemory, _ o: Oop, _ p: UnsafeMutableRawPointer, _ n: Int) {
+///
+/// Calling C, part 4c, part 1: into the part `offset ..< offset + n` of
+/// `o` (the caller checked it inside `o`'s bytes). No byte outside the part
+/// is written: a whole word is stored only where every byte of it is in
+/// the part, and the bytes before the first such word and after the last
+/// one go one by one. At offset 0 this is the loop it was.
+func foreignCopyBack(_ vm: VMPointer, _ w: WorkerPointer, _ om: ObjectMemory, _ o: Oop, _ offset: Int,
+                     _ p: UnsafeMutableRawPointer, _ n: Int) {
     let sw = unsafe hazardAcquire(vm, w, 0, o)
     let base = sw &+ 8
-    let s = unsafe p.assumingMemoryBound(to: UInt64.self)
-    let words = n &>> 3
-    var k = 0
-    while k < words {
-        unsafe om.setWordAtomic(atOffset: base &+ UInt64(k &<< 3), s[k])
-        k &+= 1
+    let end = offset &+ n
+    var b = offset
+    while b < end && b & 7 != 0 {
+        unsafe om.storeByte(atState: sw, b, p.load(fromByteOffset: b &- offset, as: UInt8.self))
+        b &+= 1
     }
-    var b = words &<< 3
-    while b < n {
-        unsafe om.storeByte(atState: sw, b, p.load(fromByteOffset: b, as: UInt8.self))
+    while b &+ 8 <= end {
+        unsafe om.setWordAtomic(atOffset: base &+ UInt64(b), p.loadUnaligned(fromByteOffset: b &- offset, as: UInt64.self))
+        b &+= 8
+    }
+    while b < end {
+        unsafe om.storeByte(atState: sw, b, p.load(fromByteOffset: b &- offset, as: UInt8.self))
         b &+= 1
     }
     unsafe hazardRelease(vm, w, 0)
@@ -1094,7 +1150,11 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
                 // it is not).
                 guard let p = unsafe args[i].buffer, o.isObject, m.om.isBytes(o), !m.om.isReadOnly(o),
                       !m.om.header(o).isLongBytes else { continue }
-                unsafe foreignCopyBack(vm, w, m.om, o, p, min(unsafe args[i].count, Int(m.om.count(of: o))))
+                // Part 4c, part 1: into the part the copy was made of, as
+                // much of it as the object holds now.
+                let at = unsafe args[i].offset, has = Int(m.om.count(of: o))
+                guard at <= has else { continue }
+                unsafe foreignCopyBack(vm, w, m.om, o, at, p, min(unsafe args[i].count, has &- at))
             }
             var answer = fs.switches.answerFails ? Oop.none : foreignAnswer(m, fs, e, result)
             if answer == .none && !m.failed {
@@ -1139,7 +1199,8 @@ private func foreignEndUses(_ fs: ForeignState, _ args: UnsafeMutableBufferPoint
 private func foreignHold(_ fs: ForeignState, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int,
                          _ value: (Int) -> Oop) {
     var held: [UInt64] = []
-    for i in 0..<argc where unsafe args[i].direct { held.append(value(i).raw) }
+    // Part 4c, part 1: the object each part is of (`object`), as made.
+    for i in 0..<argc where unsafe args[i].direct { held.append(unsafe args[i].object) }
     fs.hold(me, held)
 }
 

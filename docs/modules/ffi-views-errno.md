@@ -248,3 +248,64 @@ not met first; ADR 0017's "Built"; the hand-back.
 4. A span is of exactly the class `ByteSpan`. Recommended: yes, as a
    `ByteArray` argument is.
 5. Calls on the main thread as a part of their own. Recommended: yes.
+
+## As built
+
+Built 2026-12-20 by a build agent, from 308b694. What is not met comes
+first; this section grows with the parts. Files under
+`~/kajo-scratch/ffi/part4c/`.
+
+### Part 0: the two thin tests
+
+- `ForeignAwayFollowupTests.aDelayFiresWhileEveryRunnerIsInC`: the
+  Delay's Process is forked first, and the readers only once it waits on
+  its Delay's Semaphore (slot 3 of the Process, `waitingOn`, is slot 2 of
+  the Delay, its `semaphore`; `Delay>>wait` may wait on its class's lock
+  first, which is not this wait). The comment says 300 ms, as the code.
+- `SafepointTests.operationsWhileOtherWorkersRun`: the seven Processes
+  run `pairsUntilFlag:`, `pairs:` again and again until the host sets
+  global 9 after its thirtieth operation; the test asserts that all seven
+  were alive when the flag was set (`liveAtFlag == 7`) and prints
+  `safepoint operations ops= liveAtFlag=`.
+- The forcing diffs of `~/kajo-scratch/ffi/parallel/followup/thin/` on the
+  start (308b694, `part0/trees/start`): 3 runs of 3 fail each test
+  (`ops >= 3` and the reshape's three slots; `!met` with `sparesStarted=2`
+  in both broken cases), `part0/forcing-start-{1,2,3}.txt`. On the head
+  with the host 3 s late (`part0/head-probe.diff`, the probe's line at
+  the head's place): 3 of 3 pass, `ops=30 liveAtFlag=7`; the Delay test
+  3 of 3 pass, broken cases `met=false`, `part0/forcing-head-*.txt`. The
+  order diff of the Delay test has no form on the head: the line it moves
+  is the order the head makes.
+
+### Part 1: an offset in the buffer code
+
+Every function that checks, copies, passes or holds a byte buffer works
+on an object, an offset and a count (`ForeignArgument.object`, `offset`,
+`count`): `foreignCopyIn`, `foreignCopyChecked` (both through the new
+`foreignReadPart`), `foreignDirect`, `foreignCopyBack`, the length's room
+(`foreignLengthRefusal` reads the made argument's count, never the
+object's count again) and the held list (`foreignHold` lists `object`).
+Every caller passes offset 0 and the object's whole count; primitive 175's
+check-only path makes an argument that names its part too. The copy reads
+whole words at offset 0 as before; at another offset each word of the copy
+is made of two words of the body and no word past the part's last is
+read; the copy's bytes past `n` in its last word are 0. The copy back
+stores a whole word only where every byte of it is in the part.
+
+The tests of parts 1 to 4b pass unchanged: `swift test --filter
+"Foreign|RandomForeign"`, 4 and 77 tests, `part1/foreign-suites-1.txt`.
+
+The price row after part 1 (rule P1, P2; `progs/price.sh`, seven rounds,
+arms rotated, `part1/price-1.txt`, 10:11:55 to 10:12:40, load 3.4 to
+4.5; read by `progs/read-price.py`, `part1/price-1-read.txt`). Medians;
+S1 and S2 are the start's binary twice; S is never under 3 percent:
+
+| row | S1 | S2 | head | head / S1 | within S1 + S |
+|---|---|---|---|---|---|
+| one caller, lock-free (ns x10 a call) | 356 | 358 | 339 | 0.952 | yes |
+| one caller, mutex way | 559 | 556 | 534 | 0.955 | yes |
+| 8 callers, lock-free (us with calls) | 41 354 | 39 339 | 39 289 | 0.950 | yes |
+| 8 callers, mutex way | 803 381 | 823 171 | 813 526 | 1.013 | yes |
+| one caller, hot JIT | 448 | 450 | 453 | 1.011 | yes |
+
+No row reads no; part 2 begins on this code.

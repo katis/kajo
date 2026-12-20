@@ -131,6 +131,15 @@ struct ForeignLength: Sendable, Equatable {
     /// (a use of it lasts the call) and the bytes left from the address.
     var cell: Oop? = nil
     var left: UInt64 = 0
+    /// Calling C, part 4c, part 1 (docs/modules/ffi-views-errno.md): a byte
+    /// argument's part, an object, an offset and a count. `object` is the
+    /// byte object whose bytes C gets (its raw oop; 0 for an argument that
+    /// is no byte object), `offset` the first of them, and `count` how many
+    /// (set for a copy and for a buffer passed where it lies alike). Every
+    /// later use (the copy in, the length's room, the held list, the copy
+    /// back) reads these, never the heap again for them.
+    var object: UInt64 = 0
+    var offset = 0
 
     init(word: UInt64 = 0) { self.word = word }
     init(word: UInt64, buffer: UnsafeMutableRawPointer, count: Int, owned: Bool) {
@@ -138,6 +147,13 @@ struct ForeignLength: Sendable, Equatable {
         unsafe self.buffer = buffer
         self.count = count
         self.owned = owned
+    }
+    /// Part 4c, part 1: an argument that only names its part (the checks of
+    /// primitive 175, which copy nothing).
+    init(object: Oop, offset: Int, count: Int) {
+        self.object = object.raw
+        self.offset = offset
+        self.count = count
     }
 
     /// Free the copy if it was malloc'd.
