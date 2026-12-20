@@ -109,7 +109,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
             let st = unsafe state.pointee.pending
             let line = 128 / MemoryLayout<UInt64>.stride
             var first = unsafe st.pointee.highWater
-            let at = unsafe UInt(bitPattern: pendingSlots)
+            let at = unsafe UInt(bitPattern: state.pointee.pendingSlots)
             while (at &+ UInt(first &* MemoryLayout<UInt64>.stride)) % 128 != 0 { first &+= 1 }
             let end = first &+ line &* workerCount
             if end <= config.pendingCapacity {
