@@ -272,9 +272,12 @@ first; this section grew with the parts. Files under
   C, part 2, `foreignDirect` or `foreignCopied` once a buffer; an
   `<errno>` call bumps `foreignErrnoCalls`. The roots' lock is taken twice
   a span. No reference count (`just arc-check`, part 4's P3).
-- P4: `st-ivars` at one worker reads 1.005 in the A/B against the start's
-  own 0.997 to 1.003; no placement control was run, so it is not called a
-  cost.
+- P4: one one-worker time row is past the start's own 0.997 to 1.003 in
+  each A/B, a different row each time (`st-ivars` 1.005 by hand, `fib`
+  1.006 in the tier), at instruction ratios of 1.000; no placement control
+  was run, so neither is called a cost.
+- The first tier failed on the agent's own test count and was stopped;
+  the second, on bfa54c8, passed (`failed=0`).
 - Not built: the random programs call C with no span (their Swift engine
   reads no part). Narrower than the brief's words: "`free` waits for the
   call" of an `ExternalBytes` span is shown by the call's use counted while
