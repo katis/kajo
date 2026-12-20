@@ -1,0 +1,250 @@
+# Calling C, part 4c: a view of a part of a buffer, and errno
+
+## Status
+
+Briefed 2026-12-20 by the main session, after part 4b's follow-up
+(`docs/modules/ffi-parallel-calls.md`, decision 126), while the owner was
+away. With a build agent; nothing is built yet.
+
+## What it is
+
+Two small things a program needs before apps can call C, and two tests
+given their order first.
+
+1. **A view of a part of a buffer** (the owner, 2026-12-16: "What about C#
+   style Spans"): an ordinary object that names a ByteArray, a String or
+   an `ExternalBytes`, a start and a size, accepted where the buffer
+   itself is accepted. C gets the address of the part and may write only
+   the part.
+2. **errno**: a binding marked `<errno>` keeps the C library's error
+   number of its own call, read on the calling thread right after the
+   function returns. `Foreign errno` answers the number the running
+   Process's last such call left.
+
+Calls on the main thread, which decision 125 named with these two, are a
+part of their own after this one (part 4d): the facts below say why.
+
+## What is known (the facts file, read at 569a875)
+
+`~/kajo-scratch/ffi/part4c/facts.md`, 160 numbered facts with a file and
+line each, by a read-only reader. The ones this part stands on:
+
+- **No offset exists in the buffer code** (A8, A15, A17, A19, A21, A25).
+  `docs/modules/ffi-buffers.md` says room was left for "an object, an
+  offset and a count"; the code has an object and a count, every call
+  site passes the whole count, the copies move whole 8-byte words from
+  the body's start, and what is held and refused to `become:` is the
+  argument's own oop.
+- A length is checked against the object's whole byte count, read from
+  the heap object, or against the bytes left of an address (A28, A29).
+- An argument's object is held by the sender's stack (173) or a pending
+  root (176); nothing reads an argument object's slots but an address's
+  (A32, A33).
+- A `ByteArray` or `InOutBytes` argument must be exactly of its class; an
+  `ExternalAddress` argument may be a subclass (A5, A10, A12). The
+  address class reaches the VM through primitive 174 (B8).
+- The type checker reads a C type's classes from two class-side methods
+  (B11, B12).
+- The compilers accept any plain type name and keep any other pragma as a
+  literal; the VM reads a binding again when it is resolved (C5, C6, C9).
+- **From the C function's return to the statement after the engine's
+  call, nothing runs but libffi's epilogue** (D4 to D8). After it come the
+  door (a mutex and a condition wait when a stop is on), an unhold lock,
+  the checking mode's report (a write to standard error), the copies
+  back, heap allocation and two frees (D9, D10). The tree says nothing
+  about which of these change errno (D11).
+- Between the function's return and the door the worker's word says
+  "away" and its thread touches nothing of the VM (G8, G9).
+- The thread that returns from C is the thread that called (D12). The
+  Process can be on another worker from its next poll, and a C call's
+  return is itself a reason for it to move (D14, S8).
+- A primitive has one answer and no failure code (E4). No field of a
+  Process, its record or its worker carries a number to the method after
+  (E8 to E10).
+- The engine's call is a public closure of four parameters (C11);
+  `kajo_ffi_call` is one line (D5).
+- The tests' C functions come through a table; none sets errno (H2, H3,
+  H10).
+- **The view hop is the Process itself moving to the main worker, and no
+  host has both C and a main run loop** (F3, F6, F11, F14, S2 to S4). So
+  calls on the main thread are not a small addition to this part.
+- The two thin tests and what each leans on (I1 to I9).
+
+## Starting positions (say where one was wrong)
+
+1. A view is one class, `ByteSpan`, with three slots: `bytes`, `start`
+   (from 1) and `size`. It is accepted where its `bytes` would be: over a
+   ByteArray, a String or a Symbol where a binding says `ByteArray`; over
+   a ByteArray where it says `InOutBytes`; over an `ExternalBytes` where
+   it says `ExternalAddress`. Its class reaches the VM as the address
+   class does.
+2. The VM reads a span's three slots once, before the call, and checks
+   them itself: the kernel's own checks are a convenience, the primitive
+   is the boundary. Everything after uses what was read (the object, an
+   offset, a count), never the span again.
+3. The backing object is held for the call by the VM (a pending root, as
+   176 holds its arguments): the span's slot can be stored into by
+   another Process during the call.
+4. A copy back writes no byte outside the span. Whole words are stored
+   only where every byte of the word is in the span.
+5. A span over a large object is passed where it lies, at its offset; the
+   held body and the `become:` refusal name the backing object.
+6. A declared length is checked against the span's size.
+7. errno is read in C, inside the engine's call, with errno set to 0
+   before the function. No store or load of the worker's words moves.
+8. The number is kept for the Process, not for the worker or the thread,
+   and is not saved with an image.
+9. A binding without `<errno>` reads nothing and changes nothing: the
+   plain call's price and its reference counts stay as they are.
+
+## Parts, in order
+
+0. **Two tests get their order** (decision 126).
+   `ForeignAwayFollowupTests.aDelayFiresWhileEveryRunnerIsInC`: the
+   Delay's Process waits in its Delay before the readers go into C.
+   `SafepointTests.operationsWhileOtherWorkersRun`: the Processes run
+   until the host's operations have happened (a flag), never for a count.
+   Each forcing diff of `~/kajo-scratch/ffi/parallel/followup/thin/` fails
+   the start and passes the head, three runs each, kept. The Delay test's
+   comment says 30 ms where its code waits 300 (I3).
+1. **An offset in the buffer code.** `foreignCopyIn`, `foreignCopyChecked`,
+   `foreignCopyBack`, `foreignDirect`, the length's room and the held list
+   work on an object, an offset and a count. No feature yet: every caller
+   passes offset 0 and the whole count, and the tests of parts 1 to 4b
+   pass unchanged. The price row before and after (the bar).
+2. **`ByteSpan`** in the kernel and in the VM, with the type checker's
+   two methods. Refusals are values with a reason.
+3. **errno**: `<errno>` in both compilers' rule for a binding, the
+   engine's second closure, `kajo_ffi.c`, where the number is kept (read
+   the disassembly diff before choosing: no hot layout moves), the
+   primitive that reads it, `Foreign errno`.
+4. **The rows**: the plain call's price and the eight-callers row against
+   the start, a span call and an `<errno>` call priced, said.
+5. The checks by hand, the tier, the doc.
+
+## Tests (before the code where possible)
+
+Part 0: above.
+
+The span (through the tests' C functions; a C function added there is a
+row of its table):
+
+- C sees exactly the span's bytes, over a ByteArray, a String and a
+  Symbol, at starts 1, 2, 8, 9 and 10 and sizes 0, 1, 7, 8, 9, 1023, 1024
+  and 1025, copied (a small object) and where it lies (a large one).
+- An `InOutBytes` span: C writes every byte of the span; the byte before
+  it and the byte after it are as they were. Small and large.
+- **Neighbours written during the call survive the copy back**: C is held
+  in the call, another Process writes the bytes on both sides of the
+  span, C is released. Its broken variant (the copy back by whole words
+  from the body's start) loses them.
+- **The span's `bytes` slot stored into during the call**: the bytes go
+  back to the object the call was made with, and that object is alive
+  with collections running. Its broken variant (no root for the backing
+  object) fails a verifier or traps, by hand then.
+- A declared length past the span's size is refused before C is called,
+  though the object behind is longer. Its broken variant (the object's
+  count) calls C.
+- A span over a large object held by C: `become:` of the backing object
+  is refused while held; of the span itself it is not.
+- A span over an `ExternalBytes`: the address is the part's, the bytes
+  left are the span's size, `free` waits for the call.
+- Refusals, each a value with its reason and no call: `start` or `size`
+  not a SmallInteger, minVal, maxVal, -1, 0 for start, past the end by
+  one; `bytes` nil, a span, a byte object of another class, a read-only
+  object where `InOutBytes`; a subclass of `ByteSpan`; a `ByteSpan` with
+  slots stored by `instVarAt:put:`; a span where `CString` is declared.
+- The checking mode finds a write one byte before and one byte past a
+  span, small and large.
+- Each of the above interpreted and under the hot JIT, and one through
+  the first call's path (176).
+- The random programs call C with a span, collections running (said if
+  not built).
+- The kernel's tests, on the Mac and on Linux: `crc32` of a span equals
+  `crc32` of the copied bytes.
+- The type checker accepts a span where `ByteArray` or `InOutBytes` is
+  declared and refuses it where `Int32` is.
+
+errno:
+
+- A C function that sets errno to its argument and answers -1: `Foreign
+  errno` is the argument after an `<errno>` binding of it, and is what it
+  was after a binding without `<errno>`.
+- A C function that answers the errno it sees on entry: 0 under
+  `<errno>`, whatever the call before left.
+- **The number is the function's whatever runs after it on that thread**,
+  one row each: a stop requested while C runs (the door waits); the
+  checking mode with a report closure that sets errno itself; a copied
+  buffer of more than 1024 bytes (freed after); an `InOutBytes` copy
+  back; a result that allocates. The broken variant (errno read after the
+  door) fails the report row.
+- Per Process: eight Processes on eight workers call functions that fail
+  with eight numbers, in loops, collections running; each reads its own.
+  Under a preemption at every poll too.
+- `<errno>` outside a binding, twice in one, with an argument: refused by
+  both compilers with the same words; the compilers' corpus has the rows.
+- A host whose engine reads no errno: an `<errno>` binding is refused
+  when it is resolved, as a value.
+- The kernel's tests, on the Mac and on Linux: `close` of -1 under
+  `<errno>` leaves 9.
+- Interpreted and under the hot JIT.
+
+Both: the main session's programs of parts 3 to 4b still run right
+(`~/kajo-scratch/ffi/parallel/followup/verify/run.sh` names them); one
+program of the agent's own that mixes spans, `<errno>` calls, collections
+and a rebind from eight workers.
+
+## The bar
+
+- A plain call (no span, no `<errno>`) costs what it cost: one caller and
+  eight callers within the start against itself (never less than 3
+  percent), both ways. `~/kajo-scratch/ffi/part4c/rule.txt`.
+- `just arc-check` check 6: `foreignPrimitive`, `foreignCall` and
+  `foreignCallMade` stay 0; another family's number moves only with its
+  reason in the same commit.
+- `interpret` identical instruction for instruction; the A/B's
+  one-worker instruction ratios within 0.5 percent.
+- `awayBegin`, `awayEnd` and `stopWorld` unchanged in the disassembly
+  diff, or each difference named.
+- No reference count and no shared write on a span call's path beyond
+  the pending root's lock; said with its count.
+- The tier.
+
+## Rules of the house that bind here
+
+- A primitive checks its bounds one by one before any arithmetic on its
+  arguments (`ExtremeIntegerTests` gains the new primitives).
+- What is checked is what is used (decision 122's fault).
+- A new primitive that writes a slot asks what its neighbours ask; none
+  is expected here.
+- A struct the hot path reads through does not grow; a type that replaces
+  another keeps its size; a worker's new words are its last fields.
+- The lists of what may be a length's buffer exist three times (both
+  compilers and the VM): a change is made in all three, with a test that
+  reads them.
+- A new test switch, word and counter has its row in its table test.
+- The image's size ceilings of `native-cc` move in the same commit as the
+  kernel's growth, with the reason.
+
+## Not in this module
+
+Calls on the main thread (part 4d), apps and the iPhone, structures,
+callbacks, variadic functions, a text for an error number, a span as a
+result, a span where `CString` is declared, spans in units wider than a
+byte, typed addresses, the watcher outside stops.
+
+## Deliverables
+
+The code and tests above; "## As built" at the end of this file, what is
+not met first; ADR 0017's "Built"; the hand-back.
+
+## Open questions (build the recommended option)
+
+1. The names: `ByteSpan`, `<errno>`, `Foreign errno`. Recommended: these.
+2. errno is set to 0 before the function. Recommended: yes (a function
+   such as `strtol` asks for it, and a stale number is never answered).
+3. The number is per Process and is 0 after an image is resumed.
+   Recommended: yes.
+4. A span is of exactly the class `ByteSpan`. Recommended: yes, as a
+   `ByteArray` argument is.
+5. Calls on the main thread as a part of their own. Recommended: yes.
