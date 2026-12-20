@@ -252,8 +252,41 @@ not met first; ADR 0017's "Built"; the hand-back.
 ## As built
 
 Built 2026-12-20 by a build agent, from 308b694. What is not met comes
-first; this section grows with the parts. Files under
+first; this section grew with the parts. Files under
 `~/kajo-scratch/ffi/part4c/`.
+
+### What is not met, said first
+
+- **The rule's P2c (a plain call under the hot JIT) reads no** in two of
+  three runs on the head's code (1.043 and 1.038 of the start, then 1.025;
+  the bound is 3 percent), and in one of the three runs P2a's mutex way
+  (1.037) and P2b's mutex way (1.035) read no as well; every other reading
+  is yes. The head runs about 19 instructions a call fewer than the start
+  in both engines and, under the hot JIT, about 3.4 percent more cycles an
+  iteration; an arm with the head's binary on the start's image reads the
+  same, so it follows the code, not the image. Cause not established. The
+  features stay, as the rule says (part 4).
+- **No shared write on a span call's path beyond the pending root's lock**
+  is not met as written: a span's call bumps the VM-wide counter
+  `foreignSpans` once a span, and, as every buffer call has since calling
+  C, part 2, `foreignDirect` or `foreignCopied` once a buffer; an
+  `<errno>` call bumps `foreignErrnoCalls`. The roots' lock is taken twice
+  a span. No reference count (`just arc-check`, part 4's P3).
+- P4: `st-ivars` at one worker reads 1.005 in the A/B against the start's
+  own 0.997 to 1.003; no placement control was run, so it is not called a
+  cost.
+- Not built: the random programs call C with no span (their Swift engine
+  reads no part). Narrower than the brief's words: "`free` waits for the
+  call" of an `ExternalBytes` span is shown by the call's use counted while
+  C holds it (`Foreign primUses:` 1), not by a `free` sent during the call;
+  "collections running" in the per-Process errno test is garbage made
+  between calls, with no count of collections asserted; the number being 0
+  after an image is resumed is the record's (made new at a resume), not
+  tested.
+- The syntax fuzzer's kernel mode ran 120 s and replayed its seeds only
+  (INITED at 4141 of 4141 runs); no mutated input ran.
+- The disassembly diff has four functions that differ, each named (part
+  3); `stopWorld`'s two are labels only.
 
 ### Part 0: the two thin tests
 
@@ -579,3 +612,88 @@ follow-up's tier) to 3 757 612 and 3 757 972 (kernel and Sample images);
 the ceilings moved to 3 832 764 and 3 833 131 (`scripts/native-check.sh`,
 8a26e5c; `part5/native-cc.txt` failed on the old Sample ceiling,
 `part5/native-cc-2.txt` passed; the list of methods added in `part5/aot/`).
+
+### Part 5: the checks by hand
+
+Each file's time beside the commits (code: b83cf6a 11:20 is the last
+change under `Sources/`; 57197da 11:49 and 00fbdbd 12:38 change tests,
+8a26e5c 12:07 a gate script):
+
+- The disassembly diff on 8a26e5c (`disasm/final/`, 12:19): 509 compared,
+  505 the same; `interpret`, `awayBegin` and `awayEnd` the same; the four
+  that differ are named in part 3.
+- `just arc-check` (`part4/arc-check-2.txt`, on 2776a28's script and
+  652bdb4's code): part 4's P3.
+- `just ios-check` (`part5/ios-check-2.txt`, 11:18, b83cf6a's source): 0
+  warnings. The first run (`ios-check-1.txt`) had one: the errno engine's
+  check in `foreignResolve` uses an unsafe type that Xcode's compiler and
+  Linux's flag and PATH's toolchain does not; b83cf6a marks it.
+- `just apps` (`part5/apps.txt`, 11:27): 0 errors and 0 warnings, `ffi=0
+  KajoForeign=0` in both shells, the shell's tests under `jit=hot` 287 of
+  287.
+- `just new-check` (`part5/new-check-2.txt`, 12:49, 00fbdbd): ok. The
+  first run (`new-check.txt`, 11:47, b83cf6a) failed two rows while the
+  Linux pieces, the loaded sanitizer runs and a program run shared the
+  machine: the Debug app's default lowered 5 methods and entered none
+  before its check read it, and the release-changed launch printed no
+  bind line. Run alone, both rows passed.
+- The Linux pieces (`part5/linux.txt`, 11:14 to 11:45, 364ef58, with the
+  source of b83cf6a's one annotation edited during the run): build rc 0
+  (warnings 56, `KajoVM` 40, one of them the check b83cf6a marks), the
+  kernel's tests 287 of 287 at `verify=all` (the span and errno tests
+  among them: `close` of -1 leaves 9 on Linux), the VM tests 785 plain
+  and 785 loaded, 0 failed. The tier's `linux` gate runs them on the
+  final commit.
+- The new and changed suites under ThreadSanitizer beside twelve loops,
+  five times (`part5/tsan/summary.txt`, 57197da, `ForeignSpanTests`,
+  `ForeignErrnoTests`, the Delay test, the Safepoint test): 5 of 5 rc 0,
+  12 of 12 loops alive each run, 0 sanitizer reports, 529 to 576 s a run;
+  the largest margins 0.332 of 60 s (the Delay test), 13.6 of 3600 s (the
+  Safepoint test's wait), 2.3 of 600 s (the Delay test's readers). The
+  first form (`part5/tsan-first-form/run-1.txt`) failed
+  `cSeesExactlyTheSpansBytes` (`fev`'s 30 s) and passed the rest,
+  `ExtremeIntegerTests` among them (663 s); 57197da and 00fbdbd moved the
+  span test's copies out of its rounds and its waits to `fevLong`. The
+  last change was not run loaded under the sanitizer by hand; the tier's
+  `tsan-load` runs it.
+- In a release build (`part5/test-release-new.txt`, 57197da): the same
+  suites with `ExtremeIntegerTests` and `SwitchTableTests`, 4 and 19
+  tests, 0 failed.
+- `just seeded` with standard input from `/dev/null` (`part5/seeded.txt`):
+  ok in 383 s; the default `kajo` holds no symbol of the scheduler.
+- `just model-check`: no model changed; not run by hand.
+- `just native-cc` (`part5/native-cc-2.txt`) and `just native-golden`
+  (`part5/native-golden.txt`, every kernel's native sends as the fixture)
+  after the ceilings moved.
+- The kernel's tests with the release `kajo` of b83cf6a
+  (`part5/kajo-tests/summary.txt`): at `--verify-level all` interpreted and
+  under `--jit all`, under `--foreign check`, the lock-free way and the
+  mutex way: 287 of 287 each, `foreignSpans=61 foreignErrnoCalls=1
+  foreignFindings=0`.
+- The syntax fuzzer's kernel mode: part 3 (a replay).
+
+What was tried beyond the tests:
+
+- The main session's programs of parts 3 to 4b (`progs/run.sh`, a copy of
+  `~/kajo-scratch/ffi/parallel/followup/verify/run.sh` writing into
+  `progs/out/`), both ways, interpreted and hot, the release `kajo` of
+  652bdb4 (`progs/out/programs-1.txt`): delay, sleepers, pipe, holds-a0,
+  holds-acdb, term, churn, idle, onecall, zero8, rebind8 and cstorm, 52
+  runs, every one rc 0, wrong 0 where a program counts; their lines read
+  as the follow-up's own (`holds-acdb` the same four lines, `term`'s
+  terminate false while in C). zero8 and rebind8 ran 20.8 and 22.4 s
+  there under the machine's other load; run alone (`programs-quiet.txt`)
+  8.1 and 7.8 s, and the start's binary on the start's kernel 8.0 s for
+  zero8 (`zero8-SH.txt`), so no cost of this part.
+- My own program, `progs/mix8`: eight callers each fill an unaligned
+  995-byte span of their own region of a shared 40 000-byte ByteArray
+  (where it lies) and check its first and last byte and the two bytes
+  beside it, find a byte in the span (`memchr`), fill a span of a small
+  ByteArray (copied) and check its neighbours, call `close` of -1 and
+  `strtol` of an overflowing number under `<errno>` and read 9 and 34,
+  and make garbage; the main Process collects, compiles `close:` and
+  `fill:with:n:` again (with and without its length) and calls `close` of
+  -1 itself, 150 rounds. Both ways, interpreted and hot: wrong 0 in all
+  four (`programs-1.txt`), and with eight workers at `--verify-level all`
+  wrong 0, 750 verifier runs and 0 failures in each of the four
+  (`mix8-verify.txt`).
