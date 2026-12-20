@@ -45,12 +45,12 @@ extension ForeignCSuites {
         /// spans and of errno calls are exact over eight callers on eight
         /// workers, interpreted and under the hot JIT, the lock-free way and
         /// the mutex way; with the broken variant they read less.
-        @Test(arguments: [false, true], [false, true])
-        func eightCallersBuffersSpansAndErrnoAreCountedExactly(mutexWay: Bool, broken: Bool) throws {
+        @Test(arguments: [false, true].flatMap { m in [(m, false, false), (m, true, false), (m, false, true), (m, true, true)] })
+        func eightCallersBuffersSpansAndErrnoAreCountedExactly(mutexWay: Bool, broken: Bool, hot: Bool) throws {
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = mutexWay
             sw.countersOneWorker = broken
-            let vm = try foreignShell(sw, workers: 8)
+            let vm = try slotShell(sw, hot: hot, workers: 8)
             defer { _ = vm.close() }
             // Resolve each binding first.
             let first = try fev(vm, "(FT sum: (ByteArray new: 2 withAll: 1) n: 2) + (FT setErrno: 0)")
@@ -61,7 +61,7 @@ extension ForeignCSuites {
             let c1 = vm.vm.counters
             func d(_ k: Counter) -> UInt64 { c1[k] &- c0[k] }
             let made = UInt64(8 * calls)
-            print("foreign counts mutexWay=\(mutexWay) broken=\(broken) wrong=\(r) calls=\(d(.foreignCalls)) direct=\(d(.foreignDirect)) copied=\(d(.foreignCopied)) spans=\(d(.foreignSpans)) errno=\(d(.foreignErrnoCalls)) of \(made) rounds")
+            print("foreign counts mutexWay=\(mutexWay) broken=\(broken) hot=\(hot) wrong=\(r) calls=\(d(.foreignCalls)) direct=\(d(.foreignDirect)) copied=\(d(.foreignCopied)) spans=\(d(.foreignSpans)) errno=\(d(.foreignErrnoCalls)) of \(made) rounds")
             #expect(r == "0")
             if broken {
                 // Worker 0's line alone: fewer than were made (the callers
