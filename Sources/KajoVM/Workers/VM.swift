@@ -969,8 +969,16 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         // Calling C, part 4b: a worker counts its own calls in its shared
         // line (`WorkerShared.foreignCalls`), never in a word every worker
         // writes; the VM's count is their sum.
-        for i in unsafe 0..<state.pointee.workerCount {
-            v[Counter.foreignCalls.rawValue] &+= unsafe state.shared(i).pointee.foreignCalls.load(ordering: .relaxed)
+        // Part 4c's follow-up: so do its buffers, spans and errno calls.
+        // The broken variant `countersOneWorker` reads worker 0's only.
+        let n = unsafe life.foreign.switches.countersOneWorker ? min(1, state.pointee.workerCount) : state.pointee.workerCount
+        for i in 0..<n {
+            let s = unsafe state.shared(i)
+            v[Counter.foreignCalls.rawValue] &+= unsafe s.pointee.foreignCalls.load(ordering: .relaxed)
+            v[Counter.foreignDirect.rawValue] &+= unsafe s.pointee.foreignDirect.load(ordering: .relaxed)
+            v[Counter.foreignCopied.rawValue] &+= unsafe s.pointee.foreignCopied.load(ordering: .relaxed)
+            v[Counter.foreignSpans.rawValue] &+= unsafe s.pointee.foreignSpans.load(ordering: .relaxed)
+            v[Counter.foreignErrnoCalls.rawValue] &+= unsafe s.pointee.foreignErrnoCalls.load(ordering: .relaxed)
         }
         return VMCounters(v)
     }

@@ -175,6 +175,19 @@ struct WorkerShared: ~Copyable {
     /// adds every worker's to the VM's `foreignCalls`. Part 4a's shared word
     /// was one more line every caller wrote.
     let foreignCalls = Atomic<UInt64>(0)
+    /// Calling C, part 4c's follow-up (docs/modules/ffi-views-errno.md):
+    /// the worker's own counts of the buffers it passed where they lie and
+    /// copied, the spans it passed and its calls of a binding marked
+    /// `<errno>`, as `foreignCalls`: bumped relaxed by the worker's own
+    /// thread, summed by `VM.counters` into the VM's counters of the same
+    /// names. As one word of the VM's shared counters each, every caller
+    /// wrote one line, and eight callers of a buffer took 9.5 times one
+    /// caller's time for their calls (part 1 of the follow-up). With these
+    /// four the line is full (128 bytes; `VM.init` checks it).
+    let foreignDirect = Atomic<UInt64>(0)
+    let foreignCopied = Atomic<UInt64>(0)
+    let foreignSpans = Atomic<UInt64>(0)
+    let foreignErrnoCalls = Atomic<UInt64>(0)
 }
 
 /// Calling C, part 4a: the states of `WorkerShared.away`.

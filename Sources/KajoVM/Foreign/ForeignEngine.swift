@@ -188,6 +188,10 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// the door, the checking mode's report, the copies back and the answer
     /// (with the plain call), where any of them may have set it.
     public var errnoAfterDoor = false
+    /// Part 4c's follow-up: the broken variant of the workers' own counts:
+    /// `VM.counters` reads worker 0's line only (its calls, buffers, spans
+    /// and errno calls), so the VM's counts read less than were made.
+    public var countersOneWorker = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -210,6 +214,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.awayCountOnly == b.awayCountOnly && a.watcherActsInStop == b.watcherActsInStop
             && a.spanWholeWords == b.spanWholeWords && a.spanNotRooted == b.spanNotRooted
             && a.spanLengthOfObject == b.spanLengthOfObject && a.errnoAfterDoor == b.errnoAfterDoor
+            && a.countersOneWorker == b.countersOneWorker
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.

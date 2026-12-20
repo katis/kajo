@@ -137,6 +137,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.spanWholeWords": .test("ForeignSpanTests.swift", "neighboursWrittenDuringTheCallSurviveTheCopyBack"),
     "ForeignTestSwitches.spanLengthOfObject": .test("ForeignSpanTests.swift", "aLengthIsCheckedAgainstTheSpansSize"),
     "ForeignTestSwitches.errnoAfterDoor": .test("ForeignErrnoTests.swift", "theNumberIsTheFunctionsWhateverRunsAfterIt"),
+    // Part 4c's follow-up: the workers' own counts read from one worker.
+    "ForeignTestSwitches.countersOneWorker": .test("ForeignCountsTests.swift", "eightCallersBuffersSpansAndErrnoAreCountedExactly"),
     "ForeignTestSwitches.spanNotRooted": .byHand("docs/modules/ffi-views-errno.md",
         "KAJO_SPAN_NOT_ROOTED=1 swift test --filter theObjectNotHeldByHand: an assertion at KajoVM/ObjectMemory.swift:197"),
     "NativeDepTestSwitches.depDeathKeepsGroup": .test("DependencyTests.swift", "withTheGroupKeptTheVerifierReportsTheDependency"),

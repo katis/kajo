@@ -1357,10 +1357,18 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             // Part 4b: the worker's own count, on its own line.
             unsafe vm.shared(me).pointee.foreignCalls.wrappingAdd(1, ordering: .relaxed)
             // From here nothing fails the primitive.
-            if spans { unsafe foreignCountSpans(vm, args, argc) }
+            // Part 4c's follow-up: the worker's own counts, on its own line
+            // (a word of the VM's counters every caller wrote was what kept
+            // eight callers of a buffer from going faster than one).
+            if spans { unsafe foreignCountSpans(vm, me, args, argc) }
             if buffers {
+                let mine = unsafe vm.shared(me)
                 for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
-                    unsafe vm.count(args[i].direct ? .foreignDirect : .foreignCopied)
+                    if unsafe args[i].direct {
+                        unsafe mine.pointee.foreignDirect.wrappingAdd(1, ordering: .relaxed)
+                    } else {
+                        unsafe mine.pointee.foreignCopied.wrappingAdd(1, ordering: .relaxed)
+                    }
                     if unsafe args[i].guardBase != nil { unsafe foreignCheckAfter(vm, fs, e, i, args[i]) }
                 }
             }
@@ -1407,13 +1415,16 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
 func foreignKeepErrno(_ vm: VMPointer, _ w: WorkerPointer, _ err: Int32) {
     let ri = unsafe w.pointee.record
     if ri >= 0 { unsafe records(vm, ri).pointee.foreignErrno = err }
-    unsafe vm.count(.foreignErrnoCalls)
+    // Part 4c's follow-up: on the worker's own line.
+    unsafe vm.shared(w.pointee.index).pointee.foreignErrnoCalls.wrappingAdd(1, ordering: .relaxed)
 }
 
-/// Part 4c: the spans of a call made, counted.
+/// Part 4c: the spans of a call made, counted (part 4c's follow-up: by the
+/// worker `me` on its own line).
 @inline(never)
-private func foreignCountSpans(_ vm: VMPointer, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
-    for i in 0..<argc where unsafe args[i].span { unsafe vm.count(.foreignSpans) }
+private func foreignCountSpans(_ vm: VMPointer, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+    let mine = unsafe vm.shared(me)
+    for i in 0..<argc where unsafe args[i].span { unsafe mine.pointee.foreignSpans.wrappingAdd(1, ordering: .relaxed) }
 }
 
 /// Part 4 (part 4b: out of line, for a binding with a declared length
