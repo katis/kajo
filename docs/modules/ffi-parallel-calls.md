@@ -6,8 +6,10 @@ Briefed 2026-12-19 by the main session, after part 4a
 (`docs/modules/ffi-call-price.md`, decision 124), while the owner was away.
 Built by a build agent ("As built", "The main session's check" and
 `docs/decisions/125-calling-c-part-4b.md`): the fix is in the tree, and
-part 4a's lock-free way was taken out by the rule; a follow-up brings it
-back.
+part 4a's lock-free way was taken out by the rule; the follow-up ("The
+follow-up as built", "The main session's check of the follow-up",
+`docs/decisions/126-calling-c-part-4b-follow-up.md`) brought it back as
+the default.
 
 ## What it is
 
@@ -1285,3 +1287,81 @@ wait under the sanitizer). The four fuzzers built with libFuzzer and ran
 against the start reads `st-closures` 0.978 at one worker and `sends`
 1.012 and `alloc` 1.013 there, every instruction ratio 0.998 to 1.002, the
 loops at 0 mod 64 on both sides; the matrices' bars show no fallback.
+
+## The main session's check of the follow-up
+
+2026-12-20, on 47d906c, under
+`~/kajo-scratch/ffi/parallel/followup/verify/rule.txt` (written before
+the agent started; its hash and the rule's as they were). Files in
+`~/kajo-scratch/ffi/parallel/followup/verify/`. The record is
+`docs/decisions/126-calling-c-part-4b-follow-up.md`.
+
+- **Y1, the hand-back against the brief and the rule.** Every clause a to
+  g is read in the agent's files as the hand-back says
+  (`part3/run1/*-read.txt`). The tier read `failed=2`; clause g holds by
+  its second half. The clause files' times were moved by later edits.
+- **Y2, the restore as a diff against f0433ca** (`git diff f0433ca
+  47d906c -- Sources scripts`): three hunks in `Sources`
+  (`fastWayByDefault` true; the watcher's 5 ms in a stop; the comment at
+  `ForeignTable.retired`), the gate script's `foreignCallLookingUp` 2 and
+  a row of `sizedTests`. `Workers/Safepoint.swift`, `Rounds.swift`,
+  `VMState.swift`, `VM.swift` and `Scheduling.swift` have no diff. Against
+  part 4a's code (a4aae04) the protocol files gained step 4 alone: the
+  fast way's runner no longer adds to the run slots' count, and every
+  reader of the count (`runSlotTake`, `runSlotFree`, `overCap`,
+  `watcherState`, `makeReadyLocked`) reads every runner's word too
+  (`runnersAway`, seq_cst where the reading is half of a store-then-load
+  pair); the mutex way still counts under the mutex. No fault found.
+- **Y3, the models.** `just model-check`: 130 tests, rc 0
+  (`out/y3-model-check.txt`). The run slots' model in a scratch copy with
+  three configurations of the main session's choice (`models-mine/`,
+  `out/y3-mine.txt`): `mixed` with readers of the count alone finds the
+  lost wake; `fastOneReturns` with the word stored by release finds it;
+  `fastCountTwo` with readers of the count alone finds none (the
+  control).
+- **Y4, the rows** (`rows.sh`, three rounds, four arms rotated; the time
+  with calls, ms):
+
+  | callers | the start | the head, mutex way | the head, lock-free way | the head, variable unset |
+  |---|---|---|---|---|
+  | 1 | 42 | 43 to 44 | 34 to 37 | 35 to 37 |
+  | 2 | 154 to 157 | 156 to 165 | 36 to 37 | 37 |
+  | 4 | 493 to 511 | 505 to 542 | 37 | 37 |
+  | 8 | 797 to 820 | 776 to 794 | 37 to 39 | 37 to 43 |
+
+  Wrong 0 and `foreignCalls` exact in every launch. The price of one call
+  (`price.sh`, five rounds): the start 50 to 57 ns, the head the mutex way
+  52 to 57, the lock-free way 33 to 36. A stop's time to safepoint
+  (`ttsp.sh`, 80 stops, five rounds, ms): the head beside eight lock-free
+  callers 6.08 to 6.37, beside eight plain loops 6.49 to 7.30, beside
+  eight mutex-way callers 2.86 to 3.81; the start 3.10 to 3.42 beside
+  callers and 6.79 to 7.25 beside loops. A helper process of the owner's
+  Docker ran at 0.4 of a core beside these.
+- **Y5, the programs** (`run.sh`, `out/progs-1.txt`; both ways,
+  interpreted and hot, 48 launches): the Delay of 30 ms took 32 to 40 ms;
+  sleepers, holds-a0, holds-acdb (`become:` refused while held), term
+  (false after 2.02 to 2.07 s naming `usleep`), pipe 3000 of 3000 at 1 and
+  8 workers, churn with every verifier wrong 0, idle and onecall 0 watcher
+  wakes and 0 looks, zero8 with every verifier wrong 0 (52.2 and 46.5
+  million calls the lock-free way, 3.1 and 2.4 the mutex way), rebind8
+  with every verifier wrong 0 (its 150 rounds 6667 ms interpreted and 9219
+  hot the lock-free way against 4483 and 4119). The new program,
+  `cstorm` (`out/cstorm-1.txt`, twelve launches): 74 to 461 kills a launch
+  met a Process inside C, every Process ended, each `ensure:` block ran
+  once, none went on past its next call, wrong 0, no verifier failure. Its
+  first form (`out/cstorm-first/`) counted a `terminate` that answers
+  false and read 0.
+- **Y6** did not apply (the rule read yes).
+- **Y7, the disassembly** (`disasm-diff.sh`): f0433ca against the head,
+  509 functions compared, 509 the same (`out/disasm-f0433ca.txt`); the
+  start against the head, 454 compared, 415 the same, 39 differ, 62
+  unpaired, `interpret` the same (`out/disasm-start.txt`,
+  `disasm/start/list.txt`).
+- **Y8.** The tier's other gates rc 0, every leftover 0, no THIN or PAST
+  row; 19b7b04 to 47d906c changes one doc; the doc's hunk is appended
+  only; no process left, no container, git clean, no token in a kept
+  file.
+
+Not verified: the agent's sanitizer, release, seeded and Linux runs by
+hand; the later form of `ForeignParallelTests` line by line; the padded
+A/B; the Delay-after-a-stop row; a device or an app.
