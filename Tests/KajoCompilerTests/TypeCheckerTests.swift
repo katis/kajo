@@ -41,7 +41,8 @@ let typesWait: Double = compilerTestsUnderThreadSanitizer ? 3600 : 600
             total += report.total
         }
         // Calling C, part 1: TypeCheckerTest>>testABindingReadsItsCTypes.
-        #expect(total == 35)
+        // Calling C, part 4c: testABindingTakesASpanWhereItTakesABuffer.
+        #expect(total == 36)
     }
 
     /// Check time: under the sanitizer in the weekly run only (its
