@@ -925,3 +925,118 @@ end of this file, what is not met first; the hand-back.
 3. If the hot row's cause is `ForeignArgument`'s size: recommended, the
    span's fields move to a side array that only a call with a span
    makes.
+
+## The follow-up as built
+
+Built 2026-12-20 by a build agent, from 2ec275e, while the owner was away.
+Work files: `~/kajo-scratch/ffi/part4c/followup/` (`part0/` to `part5/`,
+`patches/`, `progs/`). Toolchain: swiftly's swift.org 6.4.2 first on
+`PATH` (`env.txt`).
+
+### What is not met, said first
+
+(Written as the parts land; the final list is at the end of this
+section.)
+
+### Part 0
+
+`Foreign class>>errno`'s comment says the number means something only
+after a call that failed (C sets errno on a failure and never clears it;
+`usleep` leaves 60 on the Mac though it succeeds). `just arc-check`'s
+limit for `foreignArgument` is 6, what part 4c's head reads
+(`~/kajo-scratch/ffi/part4c/check-2/arc-check.txt`: "ARC 6 (at most 7)").
+
+### Part 1: what the rows are made of (measurements only)
+
+Release `kajo`, the lock-free way, interpreted; the main session's
+`spanpar` (300 000 calls of `memcmp` over 16 bytes a caller; the plain
+row a whole 64-byte ByteArray, copied; the span row a span of 16 bytes of
+it; the loop alone beside them). Seven rounds, the arms rotated round by
+round, every round in `part1/arms-1.txt` (17:52 to 17:54, load 4.1 to
+7.2); medians in `part1/arms-1-read.txt`.
+
+The leave-out arms are one scratch build of the start
+(`patches/plain-span-arms.diff`, never committed) whose suspects a
+variable turns off: C, the VM's shared counters the call bumps
+(`foreignDirect`, `foreignCopied`, `foreignSpans`, `foreignErrnoCalls`);
+L, the declared length's check; A, the copy's stack arena (a buffer of
+the worker's made once in its place); K, the copy back; R, a span's
+pending root (`registerPending`, `unregisterPending`). The start's own
+binary is two arms (S1, S2), the cheat with nothing left out one (P).
+
+| arm | plain, 1 | span, 1 | plain, 8 | span, 8 | T(8)/T(1) plain | span |
+|---|---|---|---|---|---|---|
+| S1 (the start) | 37.3 ms | 47.4 | 259.0 | 1037.5 | 9.79 | 29.0 |
+| S2 (the start) | 37.3 | 45.3 | 251.8 | 1039.4 | 9.50 | 30.9 |
+| P (nothing out) | 37.4 | 44.1 | 251.9 | 1044.2 | 9.48 | 32.3 |
+| C out | 37.3 | 42.6 | 40.2 | 947.8 | 1.12 | 30.7 |
+| L out | 37.3 | 42.5 | 245.8 | 1024.7 | 9.26 | 33.3 |
+| A out | 37.8 | 44.3 | 251.3 | 1047.8 | 9.29 | 32.1 |
+| K out | 37.3 | 44.1 | 254.7 | 1057.9 | 9.60 | 32.7 |
+| R out | 37.3 | 42.3 | 252.5 | 274.2 | 9.52 | 8.68 |
+| all out | 37.3 | 39.0 | 40.3 | 41.3 | 1.12 | 1.08 |
+| all out, C back | 37.3 | 39.0 | 246.0 | 274.8 | 9.27 | 9.76 |
+| all out, L back | 38.2 | 42.3 | 41.1 | 42.4 | 1.11 | 1.00 |
+| all out, A back | 37.3 | 38.0 | 39.4 | 41.6 | 1.08 | 1.14 |
+| all out, K back | 37.3 | 38.4 | 42.7 | 44.4 | 1.16 | 1.17 |
+| all out, R back | 37.4 | 42.4 | 39.3 | 912.8 | 1.08 | 29.7 |
+
+(T(n) is the row's time less the loop's, 12.1 ms in every arm.) The
+plain row is the counters alone: out, eight callers take 1.12 times one
+caller's time; put back alone, 9.27. The span row is the counters and the
+span's pending root: each put back alone takes it back to 9.8 and 29.7.
+The length check, the arena and the copy back are not causes (each out
+alone or back alone reads as its neighbours). Starting position 3 held;
+starting position 1 is the fix of the plain row and position 2 of the
+span row.
+
+The hot row: `price10` (six million calls of `labs`, the loop with
+`abs` taken out, pass 3 of a launch; the main session's program), one
+worker, the lock-free way, interpreted (off) and under the hot JIT (hot).
+Every arm is a scratch build of the start in a tree of its own, run in
+place (`patches/hot-arms.py`, `patches/hot-H*.diff`): H1 the `spans` flag
+and its defers out, H2 the errno branch out, H3 the span argument's call
+sites out, H4 the primitive's range as at 308b694, H5 the four together,
+H6 (the agent's choice) `ForeignArgument` at its old size (part 4c's four
+fields computed, with no storage: a cheat that holds only for a call
+with no buffer). S308 is 308b694 built in a tree of the agent's own.
+Medians of seven, nanoseconds a call over the loop (`part1/hot-1.txt`,
+18:09 to 18:13; `part1/hot-2.txt`, 18:13 to 18:15, six arms):
+
+| arm | off, run 1 | hot, run 1 | off, run 2 | hot, run 2 |
+|---|---|---|---|---|
+| S308 | 36.0 | 47.1 | 37.1 | 47.0 |
+| S1 (the start) | 36.5 | 47.7 | 37.0 | 48.5 |
+| S2 (the start) | 37.2 | 48.1 | 36.8 | 48.0 |
+| H1 | 37.2 | 49.7 | 37.8 | 49.4 |
+| H2 | 37.1 | 49.5 | | |
+| H3 | 36.6 | 50.9 | | |
+| H4 | 36.2 | 49.2 | | |
+| H5 | 35.6 | 47.4 | 36.5 | 47.2 |
+| H6 | 35.6 | 47.4 | 36.1 | 46.9 |
+
+In these builds the start is 0.6 and 1.5 ns a call over 308b694 under the
+hot JIT (the start's two arms 0.4 and 0.5 ns apart; the rule's floor for a
+spread, 3 percent, is 1.4 ns), where the main session's builds read 2 to
+2.8. H5 and H6 give back at least half of it in both runs (0.3 of 0.6 and
+1.3 of 1.5; 0.5 and 1.6 against the mean of S1 and S2), H1 to H4 each
+read slower than the start, by 1.5 to 3.2 ns: each removes code and costs
+time, which is where the code lies, not what it does. By B5's letter the
+cause is found (H6, `ForeignArgument`'s size, the simplest of the two);
+that the difference is inside the control's floor is said beside it.
+
+Every reader and writer of the pending roots (`part1/readers.md`):
+
+| file:line | reader | when | the lock gave | with a worker's own slots |
+|---|---|---|---|---|
+| Workers/Safepoint.swift:731 | `gatherRoots`, a stop's roots | world stopped | the slot's value, `highWater` | the slot's value: a worker that stored is away (its store is before its seq_cst store of away, or its mutex-way `awayBegin`), one that cleared is past the door, which waits out the stop |
+| YoungCollection/Collect.swift:670 | `globalRoots`, a young collection's, while workers run | any time | the slot's value read relaxed (`scanWords`), `highWater` | the slot's value read relaxed: a store after the scan is the case a `registerPending` after the scan was under the lock |
+| Processes/External.swift:337 | `forwardPendingRoots` | a forwarding stop | the slot's value to rewrite | as `gatherRoots`; the worker reads its slot after its door |
+| Processes/External.swift:368 | `pendingBuildingObjects` | a stop or any time | the value with its building byte | a worker's own slot's building byte is never written (0) |
+| Workers/VM.swift:695 | `isQuiescent` | any time | `count` | `count` plus the worker slots that hold an object |
+| Workers/VM.swift:716 | `pendingRootCount` (`ShellVM.close`) | any time | `count` | as `isQuiescent`: a span held in C still counts one |
+| Processes/SavedProcesses.swift:255, 511 | the save, the resume | a stop, VM.init | `finalization` | unchanged |
+| Workers/VM.swift:761 | the external queue's drain | a worker | the slot a handle names | unchanged: no handle is a worker's own slot |
+| Processes/External.swift:293, 312 | `registerPending`, `unregisterPending` | any time | free list, `highWater`, `count` | unchanged: a worker's own slots are reserved once in VM.init, below `highWater`, never on the free list, never in `count` |
+
+No reader needs more than a slot's value, so no model comes first.
