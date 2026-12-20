@@ -498,3 +498,84 @@ The syntax fuzzer's kernel mode ran 120 s (`part3/fuzz-syntax-kernel.txt`,
 "libFuzzer build: ok"): it replayed its 3637 seeds (4141 runs, INITED at
 4141) and mutated nothing; that run is a replay, not fuzzing. A seed with
 `<errno>` was added (`Fixtures/fuzz/syntax/ErrnoProbe-errno.class.st`).
+
+### Part 4: the rows
+
+The rule's rows (`~/kajo-scratch/ffi/part4c/rule.txt`), release `kajo`,
+seven rounds, the arms rotated round by round, every launch in the files.
+S1 and S2 are the start's binary (308b694) twice, each with images built
+from the start's own kernel; H is the head's. The programs: `progs/price`
+(one call of `labs` from a loop, tenths of a nanosecond a call, the loop's
+own time taken out), `progs/par8` (eight callers' time with calls, µs).
+Read by `progs/read-price.py`; S is |S1 - S2| and never under 3 percent of
+S1.
+
+P2, three runs on the head's code (the binary of 652bdb4, then twice the
+binary of b83cf6a, whose code is the final code's: the commits after it
+change tests, scripts and docs):
+
+| row | run 1 (`part4/price-1.txt`, 10:54) | run 2 (`part4/price-final.txt`, 12:39) | run 3 (`part4/price-image.txt`, 12:40) |
+|---|---|---|---|
+| a. one caller, lock-free | 360 / 358, 1.006 yes | 354 / 360, 0.983 yes | 358 / 352, 1.017 yes |
+| a. one caller, mutex way | 571 / 567, 1.007 yes | 558 / 538, 1.037 NO | 566 / 562, 1.007 yes |
+| b. 8 callers, lock-free | 38 433 / 39 297, 0.978 yes | 39 795 / 39 517, 1.007 yes | 39 316 / 41 380, 0.950 yes |
+| b. 8 callers, mutex way | 851 873 / 829 874, 1.027 yes | 836 066 / 808 077, 1.035 NO | 830 575 / 820 750, 1.012 yes |
+| c. one caller, hot JIT | 482 / 462, 1.043 NO | 464 / 447, 1.038 NO | 456 / 445, 1.025 yes |
+
+(head / S1, head over S1, the clause.) Run 3 has a fourth arm, Hs, the
+head's binary on an image of the start's kernel: c reads 1.036 there, so
+the hot row follows the binary and not the image. The worker's own
+counters on five launches an arm (`part4/instr-final.txt`, 6 million
+iterations a launch, half of them calls): interpreted, S1 865.3, H 855.9
+and Hs 855.9 instructions an iteration, 162.1, 162.0 and 160.8 cycles;
+under the hot JIT, 785.9, 777.1 and 777.6 instructions, 118.9, 123.0 and
+122.6 cycles. The head runs about 19 instructions a call fewer than the
+start in both engines, and under the hot JIT about 3.4 percent more cycles
+an iteration. The disassembly of the call's path beside the start's:
+`disasm/callpath/` (lines of the head's disassembly against the start's:
+`foreignPrimitive` 172 against 173, `foreignCall` 146 against 147,
+`foreignCallMade`'s two forms 1655 and 1500 against 1344 and 1409,
+`foreignArgument` 1639 against 1304; the head's longer functions hold the
+span's and errno's branches, and the call of `labs` runs fewer
+instructions through them).
+
+P3: `just arc-check`'s check 6 reads `foreignPrimitive`, `foreignCall` and
+`foreignCallMade` 0, `foreignCallLookingUp` 2, `foreignArgument` 6 (7 at
+the start), `foreignAnswer` 3, and the new families `foreignSpanArgument`
+15 (its refusals' messages), `foreignSpanRoots`, `foreignSpanRootsRelease`
+and `foreignKeepErrno` 0; 162 of 162 names found
+(`part4/arc-check-2.txt`). A span's call takes the pending roots' lock
+twice (its root taken and given back) and no reference count.
+
+P4: `interpret` the same instruction for instruction (the disassembly diff
+on the final code, `disasm/final/`: 505 of 509 hot-path functions the
+same, the four that differ named in part 3). The aligned A/B against the
+start, by hand (`part4/ab-head/table.md`, the head's loop at 0x64cc0 and
+the start's at 0x61680, both 0 mod 64), beside the start against itself
+(`ab-control/control/table.md`, both loops at 0x61680): every one-worker
+instruction ratio 1.000; one-worker times 0.986 (`sends`) to 1.005
+(`st-ivars`), the control's 0.997 to 1.003. `st-ivars` at 1.005 is past
+the control by 0.002; no placement control was run (a pad cannot move the
+head's loop back to the start's place, and the start padded to the head's
+place was not built), so it is not called a cost and not explained.
+
+P5: every row of the errno table reads the function's number (part 3's
+tests; the broken variant reads 99 on the report row).
+
+P6: the neighbours test and the slot test pass, and their broken variants
+fail (part 2).
+
+P7, said (`part4/p7-1.txt`, `progs/p7`, seven launches each interpreted
+and under the hot JIT, the binary of 652bdb4; tenths of a nanosecond a
+call, the block's own cost in both): `labs` 838 and `labs` under
+`<errno>` 892 interpreted (+5.4 ns), 676 and 764 hot (+8.8 ns); `memchr`
+of a 32-byte ByteArray 1380 against a 32-byte span of a 64-byte one 1727
+(+34.7 ns), hot 1147 and 1427 (+28.0 ns); of 1000 bytes of a 40 000-byte
+ByteArray where it lies 2494 against the same as a span 2870 (+37.6 ns),
+hot 2207 and 2557 (+35.0 ns). A span's price is mostly the pending root
+taken and given back. The kernel image's product module grew from 1276 to
+1296 methods and its text from 3 695 724 and 3 696 152 bytes (the
+follow-up's tier) to 3 757 612 and 3 757 972 (kernel and Sample images);
+the ceilings moved to 3 832 764 and 3 833 131 (`scripts/native-check.sh`,
+8a26e5c; `part5/native-cc.txt` failed on the old Sample ceiling,
+`part5/native-cc-2.txt` passed; the list of methods added in `part5/aot/`).
