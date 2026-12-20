@@ -4,7 +4,8 @@
 
 Briefed 2026-12-20 by the main session, after part 4b's follow-up
 (`docs/modules/ffi-parallel-calls.md`, decision 126), while the owner was
-away. With a build agent; nothing is built yet.
+away. Built the same day ("As built", "The main session's check",
+`docs/decisions/127-calling-c-part-4c.md`).
 
 ## What it is
 
@@ -730,3 +731,48 @@ Swift test asserts its SUnit tests' count, 35, and part 2 had added one
 (`TypeCheckerTests.theTypesPackageBuildsAndItsTestsPass`, now 36,
 bfa54c8). The stop left its twelve busy loops alive (their `gtimeout` in
 groups of their own); they were killed by pid.
+
+## The main session's check
+
+2026-12-20, by the rule written before the agent started
+(`~/kajo-scratch/ffi/part4c/verify/rule.txt`). The record is
+`docs/decisions/127-calling-c-part-4c.md`; what follows is what was run
+and where it is. Files under `~/kajo-scratch/ffi/part4c/verify/`.
+
+What is not met beyond the agent's list:
+
+- The hot JIT's plain call is dearer in a second layout too: `hot.sh`
+  with `price10` (six million calls a pass, the third pass read, nine
+  interleaved rounds) reads 1.040 and 1.041 of the start in the plain
+  release builds (`out/hot-release.txt`, `out/hot-release2.txt`) and
+  1.038 in the `-enable-testing` builds (`out/hot-testing.txt`);
+  interpreted 0.979, 0.997 and 1.031.
+- Buffer calls from several workers (`spanpar`, `out/spanpar-*.txt`;
+  300 000 calls each of `memcmp` over 16 bytes, microseconds):
+
+  | callers | way | plain ByteArray | a span of one | the loop alone |
+  |---|---|--:|--:|--:|
+  | 1 | lock-free | 37 323 to 37 384 | 44 689 to 47 527 | 12 074 to 12 089 |
+  | 1 | mutex | 42 399 to 42 460 | 50 275 to 55 086 | 12 058 to 12 075 |
+  | 8 | lock-free | 251 165 to 252 311 | 1 020 639 to 1 036 217 | 12 087 to 12 118 |
+  | 8 | mutex | 765 336 to 776 935 | 1 476 761 to 1 497 196 | 12 103 to 15 574 |
+
+  The start's plain row (`bufpar`, `out/bufpar-start.txt`): 33 527 to
+  34 494 for one caller and 248 963 to 261 980 for eight, so the plain
+  buffer's part is older than this part.
+- A call with two small buffers and no span (`out/bufpar-ab.txt`, seven
+  interleaved rounds): 77.1 ns against the start's 74.8 interpreted,
+  73.4 against 70.2 hot; the arms' ranges overlap.
+
+What was run and read clean: `spans` (13 launches), `span8` (18),
+`errno8` (16) and `esave` (14, and the saved image resumed twice), each
+both ways and both engines (`out/<program>-*.txt`; the first runs with
+the main session's two wrong expectations are
+`out/errno8-first-usleep60.txt` and `out/esave-first-save-refused.txt`);
+`ecomp` and three bootstrap builds for the compilers' words; `rows.sh`
+(`out/price-mine.txt`, `out/rows.txt`; the first run, whose start arm was
+built from the head's kernel and printed nothing, is in
+`out/rows-first-wrong-kernel/`); `progs.sh`, the programs of parts 3 to
+4b, 56 launches (`out/progs-1.txt`); the disassembly diff
+(`disasm/out/list.txt`: `functions compared=509 same=505 differ=4
+unpaired=0`).

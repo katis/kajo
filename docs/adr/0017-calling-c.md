@@ -165,5 +165,6 @@ call, and the copy back writes no byte outside the part. A binding marked
 `<errno>` keeps the C library's errno of its own call, read in C inside the
 engine's call right after the function, with errno set to 0 before it; it
 is kept in the Process's record (in the record's padding) and `Foreign
-errno` answers it. A plain call is not dearer by the part's rule (P2), but
-see its rows in the module doc for the hot JIT's one-caller row.
+errno` answers it. A plain call costs what it cost interpreted; under the
+hot JIT it reads about 4 percent (2 ns) dearer, cause not established, and
+calls that pass a buffer do not speed up with more workers (decision 127).

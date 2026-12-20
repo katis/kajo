@@ -176,3 +176,19 @@ The agent's sanitizer, release, seeded and Linux runs by hand (read, not
 repeated); `ForeignParallelTests`' later form line by line; the agent's
 padded A/B; what code `st-closures` follows; the Delay-after-a-stop row;
 a device or an app.
+
+## The owner's answer (2026-12-20)
+
+Asked by the owner: "Can we keep only the lock-free way? Do we even need
+to hang on to the other one?" The main session answered that the locked
+way cannot go, because the lock-free way falls back to it when a stop is
+requested or a round is open as a call begins (`awayBegin`,
+`Sources/KajoVM/Workers/Safepoint.swift`), and offered to take the
+switch that forces it for every call, `KAJO_AWAY_MUTEX`, out of product
+code. The owner: "Nah, keep it. I was just wondering if there's two
+different solutions hanging around for no reason . but since they work
+together the env can stay".
+
+Read by the main session as: `KAJO_AWAY_MUTEX` stays in product code, and
+the lock-free way stays the default (the question above, answered yes).
+The owner may correct this reading. Nothing was built for it.
