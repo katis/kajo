@@ -935,8 +935,39 @@ Work files: `~/kajo-scratch/ffi/part4c/followup/` (`part0/` to `part5/`,
 
 ### What is not met, said first
 
-(Written as the parts land; the final list is at the end of this
-section.)
+- The tier was not run: the core tier takes about 4.1 hours (part 4c's
+  14 762 s) and nothing of the agent's may run past Sunday 23:15 before
+  the weekly run of Monday 02:00; the main session starts it after the
+  weekly run.
+- The rule reads no on two clauses. B4: beside eight span callers a stop's
+  time to safepoint is 6226 to 6257 µs over 80 stops against the start's
+  4912 to 5027 (it is now what it is beside eight plain callers; the
+  start's span callers queued on the pending lock). B3, on the final code
+  commit only: one lock-free call of `labs` reads 36.2 ns against 36.18
+  allowed, by the stricter reading of "the start's" (on 9270199, the same
+  code on that row's path, 34.3).
+- The brief's test "a forwarding stop during the call rewrites the slot
+  and the bytes go to the forwarded object" is not built: no test seam
+  forwards a byte object while C holds a call (`VM.forwardMethods`
+  forwards methods), and `become:` swaps bodies with no forward. The
+  forward's code path is read, not tested (`forwardPendingRoots` rewrites
+  every slot below `highWater`, a worker's own ones among them, in a
+  stop; the copy back reads the slot after the door).
+- `ForeignCountsTests` runs interpreted only, both ways; not under the hot
+  JIT. Its unbroken form passes on the start as well (the counts were
+  exact there too); what fails is its broken variant.
+- `foreignRefused` was not moved and no refusal row was measured (the
+  line has no room; said in part 2).
+- B7's pending lock's contended count is on no run line and was not read.
+- No control arm (the start against itself) was run for the aligned A/B;
+  its instruction ratios are 1.000 and need none.
+- The hot row's "found" (B5) rests on differences inside the rule's 3
+  percent floor (0.6 and 1.5 ns over 308b694 on the start; the floor is
+  1.4 ns).
+- The first `just new-check` failed its stale row ("native=none": the
+  stale app printed no native line within its 28 s while the machine ran
+  the sanitizer beside twelve loops, the Linux pieces and two builds); see
+  its second run below.
 
 ### Part 0
 
@@ -1142,3 +1173,132 @@ start's own plain-call row 6352): at the start seven of the eight span
 callers stood in the pending lock's queue, which is decision 125's lesson
 of a third arm (a cheap arm that is cheap because its callers queue).
 Said, not fixed: no change of the stop is in this module.
+
+### The root, in one place
+
+- Stored: `foreignSpanRoots`, after every argument was made and checked
+  and before `awayBegin` (the worker inside the VM; no stop can run until
+  it parks or is away, and its store of away follows the slot's store),
+  seq_cst into `pendingSlots[base + k]`, k the call's span number below 4.
+- Cleared: `foreignSpanRootsRelease`, after `awayEnd` (the door waits out
+  any stop) and after the copies back, before the answer, seq_cst 0.
+- Read: by the copy back (seq_cst, `foreignRootNow`), by a stop's
+  `gatherRoots` and a forward's `forwardPendingRoots` (plain, ordered by
+  the away protocol), by a young collection's `globalRoots` (relaxed, as
+  before), by `pendingRootCount` and `isQuiescent` (seq_cst, the count of
+  held slots added) and by the stop verifier.
+- Every way out of a call that took a slot: the call made (the release
+  before the answer; a soft failure of the answer comes after it), and a
+  root that could not be taken (`foreignSpanRoots` gives back what it
+  took). A Process terminated in the call ends after C returns, through
+  the same release (`aProcessTerminatedInASpansCallEndsWithItsSlotCleared`).
+  A VM closed with the call in C keeps the slot set and is not freed
+  (`aCloseWithASpanLeftInCReadsWhatItRead`: the close reads the same
+  report with the slot and with the start's ordinary root).
+- More spans than slots: the fifth on take ordinary pending roots under the
+  lock (`moreSpansThanSlotsTakeOrdinaryRoots`: 4 slots and 1 root during
+  the call, 0 and 0 after).
+- The close's count: `pendingRootCount` is the pending count plus the held
+  slots, so a span held in C counts one as its ordinary root did.
+
+### The counters, where each lives now
+
+`foreignCalls`, `foreignDirect`, `foreignCopied`, `foreignSpans`,
+`foreignErrnoCalls`: each worker's `WorkerShared` line, bumped relaxed by
+the worker's own thread, summed by `VM.counters` (the run line, `kajo
+test`'s line and the tests read the sums under the same names).
+`foreignRefused`, `foreignFindings`, `foreignHeldRefused` and the door's
+counters stay the VM's shared words (no room on the line; none is on a
+path a loop of calls takes).
+
+### Broken variants
+
+| variant | what it does | the check it fails |
+|---|---|---|
+| `countersOneWorker` | `VM.counters` reads worker 0's line only | `ForeignCountsTests`: every count reads less (0 of 16 000 to 32 000) |
+| `spanSlotKept` (by hand, `KAJO_SPAN_SLOT_KEPT=1`) | the release leaves a slot holding its object | the stop verifier: "kajo verify: worker 1's span slot 0 holds an object outside a call", a trap in a checked build (`part3/broken-spanSlotKept.txt`) |
+| `spanSlotsUnused` | every span takes an ordinary root under the lock (the start) | a control, not a broken variant: the close test's other arm; `slotsDuring == 1` of the collection test reads 0 under it (not run as a test) |
+| `spanNotRooted` (part 4c's, by hand) | no root at all | unchanged; not run again here |
+
+### The disassembly diff, the A/B and the checks by hand
+
+The diff of the hot path's objects, start (2ec275e) against the final code
+(9270199) (`disasm/final/list.txt`, 19:26): 509 functions, 478 the same,
+`interpret`, `primitiveSend`, `gatherRoots`, `awayBegin` and `awayEnd`
+among them; 30 forms of `stopWorld` differ by the part's stop verifier
+(named in part 3), and `Interpreter.init(image:)` by one store (the
+worker's new last field, `foreignSpanBase`, set to -1). After part 2 the
+diff read 509 of 509 the same (`disasm/part2/list.txt`).
+
+The aligned A/B against 2ec275e (`gates/ab.txt`, 19:16 to 19:22): every
+one-worker instruction ratio 1.000; every one-worker time ratio 0.991 to
+1.004; the main loop moved from 0 to 32 mod 64 (said; no control arm of
+the start against itself was run for the A/B).
+
+`just arc-check` (`gates/arc-check.txt`, 19:32): names 162 of 162; check 6
+reads `foreignCallMade`, `foreignCall`, `foreignPrimitive`,
+`foreignSpanRoots`, `foreignSpanRootsRelease` and `foreignKeepErrno` 0,
+`foreignArgument` 6 of 6. `just ios-check` 0 warnings (after 8eb7752;
+before it one unnecessary `unsafe` that PATH's toolchain did not warn
+of). The kernel's 287 tests: interpreted at `--verify-level all`, under
+`--jit all --verify-level all`, under `--foreign check`, the default (the
+hot JIT, the lock-free way) and the mutex way: all pass
+(`gates/ktest-*.txt`, 19:23 to 19:24).
+
+The main session's programs (`progs/progs-run.txt`, `progs/out/`): every
+program of parts 3 to 4b in `progs.sh` both ways, interpreted and hot,
+rc 0, every wrong count 0, every verifier failure count 0; `spans`,
+`span8`, `errno8`, `esave` and `spanpar` both ways, interpreted and hot,
+with eight workers: every wrong count 0.
+
+What the agent tried beyond the tests: `progs/spanstorm` (eight callers
+each make 20 000 `memcpy`s from a span into a span while the evaluating
+Process stores fresh ByteArrays into half the destination spans and asks
+for full collections), both ways, interpreted and hot, with and without
+`--verify-level all`: wrong 0, verifier failures 0, `foreignSpans`
+320 000 of 320 000 in each of eight launches (`progs/out/spanstorm-runs.txt`).
+
+`just seeded` (`gates/seeded.txt`, 19:32 to 19:53) failed first:
+`fastStopperLoadsFirst` was not found at its gate seeds (15 to 17). The
+stop verifier of part 3 read every worker's away word and slots seq_cst,
+and in the seeded build every non-relaxed load of a `VMWord` or a heap word
+is a scheduling point, so every stop of every seeded VM had new points.
+The verifier and the counts read them relaxed since cf01729 (in a stop,
+under the safepoint mutex, the values are all they need); the second run
+(`gates/seeded-2.txt`, 19:56 to 20:03) found every variant at its gate
+seeds, `fastStopperLoadsFirst` at 15, and no seed search was needed.
+
+The Linux pieces (`gates/linux.txt`, on 9270199's code, 19:22 to 19:56):
+`build` rc 0 (39 warnings in `KajoVM`, as part 4c's tier), `kernel-test`
+287 of 287, `vm-tests` 785 tests, 0 failed, `vm-tests-load` 785, 0 failed,
+12 of 12 loops alive. `just apps` rc 0 (19:59). The new suites
+(`ForeignCountsTests`, `ForeignSpanSlotTests`) under ThreadSanitizer
+beside twelve busy loops (`gates/tsan/run5.log`, on 9270199's code; the
+broken variant `countersOneWorker` is in the suite, `spanSlotKept` traps
+and runs by hand): no report, 12 of 12 loops alive at each run's end; the
+waits' largest values against their bounds: held 0.8 to 2.8 s of 600, the
+ends 0.01 to 0.16 s of 3000. In a release build (`gates/release-suites.txt`,
+19:41) with `ForeignSpanTests`, `ForeignParallelTests` and the switch
+table: 25 tests, 0 failed. Part 4c's `spanNotRooted` by hand fails as it
+did (`part5/broken-spanNotRooted.txt`: "KajoVM/ObjectMemory.swift:197:
+Assertion failed").
+
+### The rule's rows again, on the final code commit (cf01729)
+
+cf01729 changed the verifier's and the counts' load orderings after the
+verdict above was read on 9270199 (nothing on any row's path), so the
+rows were run again on it (`part5/rows-final2.txt`, 20:13:23 to 20:17:00;
+the machine's one-minute load 2.7 to 6.5, its fifteen-minute load 68 to
+86, falling, after the sanitizer runs beside twelve loops):
+
+| clause | reading on cf01729 | verdict |
+|---|---|---|
+| B2 | T(8)/T(1): plain 1.00 (T(2) 1.00, T(4) 0.99), span 1.09 (1.03, 1.06); the start 9.86 and 9.82, 28.71 and 31.10 | yes |
+| B3 | T(1) plain 25.2 ms against 25.2 + 0.76; span 26.6 against 33.1 + 2.30; `labs` the mutex way 56.4 ns against 55.1 + 1.68; under the hot JIT 47.6 against 49.0 + 1.50; the lock-free way 36.2 against 35.1 + 1.08 = 36.18 | no, by 0.02 ns, on the lock-free `labs` row, the stricter reading (the lower of the start's two arms); yes against either arm alone or their mean (35.5 + 1.08); on 9270199 the same row read 34.3 |
+| B4 | `labs` beside 6142 µs against 6157 + 188 (yes); span beside 6226 µs against 4912 + 148 | no (the span row), as on 9270199 |
+| B5 | not run again on cf01729 (run on 9270199: under 308b694 in both runs); the hot row above reads 47.6 against the start's 49.0 and 49.9 | |
+| B7 | the mutex way: plain 30.3 and 749.5 ms, span 32.2 and 812.8 (the start 30.4/748.4 and 40.4/1457.5); the watcher's looks 59 to 70 lock-free, 69 and 783 the mutex way | said |
+
+The B3 reading on cf01729 is said as no and not run again: a rule is not
+run until it reads yes. The lock-free `labs` row's seven values on the
+head span 34.3 to 37.9 and the start's 33.4 to 37.0.
