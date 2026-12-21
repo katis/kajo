@@ -619,3 +619,20 @@ each would stop testing:
    `sizedTests`).
 4. Nothing in `ForeignAwayEndTests`: its bodies are 96 s; its span is the
    pool's.
+
+### The gates
+
+The Swift tier on 20fd9698 through `just check 7c3fb4e4`
+(`~/kajo-scratch/thin-tests-1221/followup/check/gates.log`, started
+detached): `check-tier done swift failed=0 8385s`; `swift-test` 794 s,
+`tsan-load` 6528 s (no sanitizer report), `kernel-test`, `jit-default`,
+`linux`, `apps` and `new-check` rc=0. Its margins table has no THIN or
+PAST row. `swift-test-load` by hand through `gates-lib.sh`
+(`followup/check-byhand/gates.log`): rc=0 in 872 s. No other test failed,
+so no clause count was needed. The tier is on the commit before this
+paragraph, which changes only this file.
+
+In the tier's `tsan-load` the seven random suites' bodies read 544.9 s
+(`CallingC`, 23 cases) to 3881.4 s (`Part4`, 14 cases); each JIT suite's
+longest case is `stopEveryPoll`, 1095 to 1383 s, and the random shard ran
+3163 s.
