@@ -184,3 +184,186 @@ the kernel changes in canonical Tonel; the tests; the two tiers'
 4. A member that raises is logged and counted and never stops for the
    debugger. Recommended: so, because a stop there would leave the
    image half repaired with nobody connected yet.
+
+## As built
+
+Built 2026-12-21 and 22 by a build agent from 3c52d94b. Kernel
+Smalltalk, test code and docs; no file under `Sources/`, `scripts/`,
+`tools/`, `types/`, `lower/` or `apps/` changed. Work files are in
+`~/kajo-scratch/ffi/resume-list/build/`.
+
+### What is not met, said first
+
+- Step 0's trial (the suite unserialized) was taken back by its clause:
+  the compiler shard under the loaded sanitizer read 3838 s against
+  3896, where the clause asked at least 600 s less. The suite itself took
+  907 s side by side against 3896 s serialized, but the shard's length is
+  `ForeignCSuites`' (3838 s in that run, 3566 s in decision 130's), so
+  the shard did not get shorter. That run was also read with this
+  module's kernel files being edited under it: two tests that read the
+  kernel's sources at run time failed on the edits
+  (`theKernelWrittenOutIsTheKernelByteForByte`,
+  `theBuildIsDeterministicBeforeInitialization`), and it is not a clean
+  run of the trial; it was not run again, because the time clause reads
+  no whatever those two read. By the owner's answer of 2026-12-21 ("yes
+  to smaller suite", relayed by the main session) the smaller size was
+  built instead (below). The shard then read 3429 s, still bound by
+  `ForeignCSuites` (3429 s); `ExitTerminationTests` alone 2294 s.
+- No hold of other saved Processes (starting position 5, as briefed): a
+  Process that must not run before the list was told waits in
+  `Smalltalk waitUntilResumed:`; nothing else waits for it.
+- A loop of `ProcessorScheduler yield` reached no slow poll in 20 s
+  (`slowPolls` 0), so a save at a poll never came while the scenario's
+  Process spun on yields; the scenario spins without a yield. Found, not
+  this module's, not read further.
+
+### Step 0: ExitTerminationTests
+
+What the cases share was read first: each builds its own Image and VM
+from `exitsImage` (a global made once) and drives it from its own thread;
+no other global, file or queue. The trial (fafa25a2, `.serialized` off)
+under the clause: compiler shard under the sanitizer beside twelve loops,
+`build/part0/trial-unserialized.tsan-load.compiler.txt`: 358 tests, 4
+issues (the two tests above, from the edits), 0 sanitizer reports, no
+margin at 0.8 of its bound, 3838 s. Taken back (65b8af31).
+
+The smaller size (65b8af31), under a tier's sanitizer gate only (the
+size `tier` and `compilerTestsUnderThreadSanitizer`): the two every-poll
+tests terminate at every second poll (k odd), the nested-exit test runs
+with `second` 0 only. Rows `ExitTerminationTests.everyPoll` and
+`ExitTerminationTests.nestedSecond` of `sizedTests`; every case prints
+`exit-size test= size= sanitizer= pollStep= seconds=`. No assertion or
+bound changed. A plain run after (`build/part0/plain-after.txt`, 70 s)
+prints the same 23 `exit-every-poll`, `exit-twice` and `exit-nested`
+lines, polls landed included, as the plain `swift-test` of decision
+130's tier (`~/kajo-scratch/thin-tests-1221/followup/check/bundles/swift-test.compiler.txt`):
+`diff` of the sorted lines is empty. The compiler shard under the loaded
+sanitizer by hand, as the trial's (`build/part0/smaller/`): 365 tests in
+78 suites passed, 0 sanitizer reports, no margin at 0.8, 3429 s against
+3896; `ExitTerminationTests` 2294 s serialized.
+
+### Part 1: the list (da1d0afc)
+
+`Smalltalk class`, category `#snapshots`, four class-instance variables
+(`resumeList`, `resumeErrors`, `lastResumeError`, `resumeWaiters`):
+
+- `joinResumeList: aClass` adds once at the end (a second join keeps the
+  place) under `Smalltalk registry:`; refuses with an Error that says
+  why: anything but a class ("the resume list takes a class, not ..."),
+  a removed class ("takes no removed class"), Smalltalk itself ("runs
+  the resume list and does not join it": its own hook would run the
+  list again) and a class that does not understand
+  `resumeAfterSnapshot` on its class side.
+- `leaveResumeList: aClass`, `resumeList` (an Array, a copy),
+  `resumeErrors`, `lastResumeError` (`'<Class>: <message>'`).
+- `resumeMembers: aCollection` is the engine: each class in order,
+  `isObsolete` skipped, each send in `on: Error do:`; an Error is one
+  Transcript line `resume list: <Class>: <message>`, counted and kept,
+  never a stop for the debugger. Answers how many raised.
+- `resumeAfterSnapshot` copies the list under the lock, runs the engine
+  outside it, then under the lock bumps `resumeCount` (whatever the
+  members did) and takes the waiters, and signals them.
+- `waitUntilResumed: aCount` (the brief's name) answers when
+  `resumeCount` is above aCount, else waits on a Semaphore of its own
+  that the resume signals; no clock.
+- `initializeResumeList` (the kernel's four, Delay, Ephemeron, View,
+  UIEventLoop) runs first in `initializeKernel`; `resumeListMembers`
+  makes it too when an image was built with `--no-init`.
+- `ClassBuilder class >> remove:` sends `Smalltalk leaveResumeList:`
+  after the class is removed.
+
+Kernel tests: `ResumeListTest` (11) on `ResumeListProbe`,
+`ResumeListProbeA`, `ResumeListProbeB` and `ResumeListRaiser` in
+`kernel/Tests/`, each 8 to 154 ms in a debug build
+(`build/part1/resume-tests.txt`). The kernel's tests: 298 (287 before),
+all passed (`build/part1/kernel-tests.txt`, debug, 395 s).
+`scripts/canonical-tonel.sh --check` lists nothing.
+
+Broken variants by hand (a copy of `kernel/` edited and built in
+`build/part1/broken/`), each failing its test:
+
+| variant | test that fails |
+|---|---|
+| no guard in `resumeMembers:` | `testARaisingMemberIsCountedAndTheNextIsTold` (errored) |
+| no obsolete skip | `testAnObsoleteMemberIsSkipped` |
+| no leave in `remove:` | `testARemovedClassLeavesTheList` |
+| no obsolete refusal in the join | `testARemovedClassIsRefused` |
+| no `respondsTo:` refusal | `testTheJoinRefusesWithItsReason` (errored) |
+| a join that adds twice | `testAJoinAddsAClassOnceAtTheEnd`, `testALeaveRemovesAClassAndAnAbsentOneIsNothing` |
+
+### Parts 2 and 3: the round trips (a57dd423)
+
+`Tests/KajoCompilerTests/ResumeListRoundTripTests.swift` over the
+snapshot fixture's new classes (`ResumeScenarios`, `ResumeMember` and
+its subclasses A, B, C, Init (joins in its own class-side `initialize`,
+which the image build runs), FirstTold, Raiser, Slow, and
+`ResumeNativeBuffer`). Each resumed image is read after a Process in
+`Smalltalk waitUntilResumed:` ended (a failure prints `resumeCount`,
+`resumeErrors` and the transcript); the waits are `drive` bounds with
+margins `resumeList.*`.
+
+- `aJoinedClassIsToldAfterARestartInTheOrderOfJoining`: nothing told in
+  the run that saved; resumed: Init, C, FirstTold, B; the four first;
+  the Delay step had re-armed the pending Delay when FirstTold was told;
+  `resumeCount` 1, `resumeErrors` 0.
+- `aMemberThatRaisesIsOneLineAndTheNextIsTold`: Init, Raiser, A told;
+  counts 1 and 1; one Transcript line
+  `resume list: ResumeMemberRaiser: raised on resume`.
+- `aRemovedClassIsNotTold`: a class defined live, joined and removed
+  before the save is not told and no error is counted.
+- `aClassThatJoinedInAResumedImageIsToldOnceAfterTheNextSave`.
+- `aProcessThatWaitsForTheResumeSeesTheListTold`: a waiter at priority
+  2 reads the log after `ResumeMemberSlow`, which yields 200 times first.
+- `anImageSavedAtAPollTellsNobody` (a plain VM with `snapshotAtPoll`
+  50): ResumeMemberA had joined, nobody told, `resumeCount` 0.
+- Part 3, in `ForeignCSuites`: `ResumeListForeignTests.aClassThatOwnsCMemoryAllocatesAgainInItsHook`:
+  `ResumeNativeBuffer` owns an `ExternalBytes` and allocates a new one in
+  its hook; a Process that waited for the resume writes 42 and reads it
+  back from the new memory; the old one is a ForeignError; dropping it
+  runs its finalizer and C's free count does not move.
+
+Bodies 2.4 to 3.8 s each in a debug build, three runs
+(`build/part2/final-1.txt` to `-3.txt`); under the loaded sanitizer 9 to
+83 s (`build/part0/smaller/`). The existing snapshot scenarios, the
+shell's resume test, the saved-ExternalBytes test, the Tonel round trip
+and the size table pass (`build/part2/existing.txt`).
+
+Broken variants by hand (the kernel files edited in the working tree,
+`swift test`, then restored from HEAD; `build/part2/broken/`):
+
+| variant | what failed |
+|---|---|
+| no guard | the raise test: `resumeCount` stays 0, A not told, no line |
+| the waiters signalled before the members | the waiter test (`seen=''`) and the C test (the waiter used the old memory: result nil) |
+| no leave in `remove:` and no obsolete skip | the removed test: `resumeErrors` 1, list size 7 |
+
+### Part 4: the docs (bdc5b76e)
+
+`docs/modules/image-processes.md` points at the list where it names the
+steps; `docs/modules/ffi-call.md`'s author's page has "Across a
+restart": own the memory, join, allocate again, and wait with
+`waitUntilResumed:`.
+
+### Counts read before the tiers
+
+`just native-cc` by hand (`build/runs/native-cc.txt`, rc 0): the
+product module's text 3 773 632 bytes on the kernel image and 3 773 596
+on the Sample's, under the ceilings 3 832 764 and 3 833 131 (no ceiling
+moved). The types package's asserted count (36) and the no-warning build
+of kernel, tools and types pass (`TypeCheckerTests`,
+`build/runs/types-kernel.txt`); the kernel's image build prints no
+warning. No Swift file under `Sources/` changed, so `just ios-check`
+and `just apps` were not run by hand.
+
+### Names chosen
+
+The brief's own: `joinResumeList:`, `leaveResumeList:`, `resumeList`,
+`resumeErrors`, `lastResumeError`, `waitUntilResumed:`, the members'
+`resumeAfterSnapshot`. Added: `resumeMembers:` (the engine) and
+`initializeResumeList`.
+
+### Deviations
+
+- Smalltalk refuses to join its own list (not in the brief: its
+  `resumeAfterSnapshot` runs the list).
+- The poll scenario spins without a yield (above).
