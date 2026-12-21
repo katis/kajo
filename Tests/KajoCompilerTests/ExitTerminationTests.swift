@@ -97,7 +97,11 @@ private let exitCases: [ExitCase] = [
     ExitCase(run: "curtailReturnRun", free: [], counted: true, always: true),
 ]
 
-@Suite(.serialized) struct ExitTerminationTests {
+// Not serialized (the resume list's step 0, docs/modules/resume-list.md):
+// each case builds its own Image and VM from the bytes of `exitsImage` (a
+// global made once) and drives it from its own thread; the cases share no
+// global, file or queue of the process.
+@Suite struct ExitTerminationTests {
     @Test(arguments: exitCases)
     fileprivate func aTerminationAtEveryPollLeavesTheExitWhole(_ c: ExitCase) throws {
         let bodyClock = BodyClock("ExitTerminationTests.aTerminationAtEveryPollLeavesTheExitWhole.\(c)"); defer { bodyClock.end() }
