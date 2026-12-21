@@ -144,6 +144,17 @@ and `ForeignAwayFollowupTests.swift`. The rule was written first
 
 ### What is not met, first
 
+- The Swift tier read `failed=1` in 8131 s on 99f9cc86 (the final code
+  commit aa9bb56a; the commits after it are this doc): `swift-test` failed
+  two tests that the module did not change,
+  `TargetWaitTests.workAfterIdlingGetsItsTurns` and
+  `ForeignAwayFollowupTests.aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen(broken:
+  false)`. Counted under a clause written first (`check/clause.txt`), 10
+  runs a commit beside twelve loops: the first 0 of 10 on each commit; the
+  second failed 3 of 10 on c0ccea5d and 2 of 10 on the head (either case,
+  `heldInHook=false` or the broken case's ready Process run). Not the
+  module's, and a thin test of its own that no earlier record names; not
+  run again.
 - Item 2's cause is not known. No reading of the three kept failures or
   of the code named one, so nothing was forced but the line: the failure
   by hand (`KAJO_HOLD_RELEASE_EARLY=1`) shows that the new line tells a
@@ -331,3 +342,43 @@ every Delay round was the first (none void, 0 extra readers). Times
 (reported, medians of five): under the sanitizer oldheap 58.1 s alone and
 101.2 s loaded, fragment 135.3 and 232.9 s, the Delay test 163 to 171 s,
 the held-call stops 48 to 72 s.
+
+### The gates
+
+The Swift tier on 99f9cc86 (`just check c0ccea5d`, started detached into
+`~/kajo-scratch/thin-tests-1221/check/`, toolchain swiftly's 6.4.2, Xcode
+27.3/27C47): `clean-build` 21 s, `swift-test` rc=1 719 s, `tsan-load` rc=0
+6345 s (no sanitizer report; the compiler shard 358 tests in 5583 s),
+`kernel-test` 138 s, `jit-default` 140 s, `linux` 186 s, `apps` 171 s,
+`new-check` 411 s; the last line `check-tier done swift failed=1 8131s`.
+Its margins table has no THIN or PAST row; the new margins read
+`relocation.<name>.rounds` 1 of 8, `foreign.followup.delay.rounds.*` 1 of 4,
+`foreign.followup.delay.settle` 0.000 s.
+
+By hand after the tier, through `gates-lib.sh`'s own definitions
+(`scripts/byhand.sh`, into `check-byhand/`): `swift-test-load` rc=0 909 s,
+`test-release` rc=0 468 s (the relocation tests at full size: one round,
+34 and 7 selecting cycles), the Linux gate's `build vm-tests` rc=0 882 s
+(785 tests, 0 failed, 0 sanitizer reports).
+
+`swift-test`'s two failures, read: `workAfterIdlingGetsItsTurns` got its
+answers and counted no turn between its two readings (`RunCounts(turns: 1,
+emptyTurns: 1, waits: 1)` both times), so the work ran in a turn already
+counted before the test read its baseline, an order the test does not
+make; `aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen` holds the
+scheduler lock in its hook for up to 10 s waiting for the long call, and
+its line said `fired=2 heldInHook=false`: the call was not entered while
+the hook held the lock. Both are said and not fixed here (the brief's
+scope is three tests).
+
+### Deviations
+
+- Item 1's extra work is whole rounds on the same runtime, not a kernel
+  that goes on until two cycles: each round's checksum is compared with the
+  oracle's, so the oracle's comparison holds round for round with no
+  change to the kernels.
+- Item 3's settle and void rounds were not in the brief; the brief's
+  starting position (an idle runner) was right and is made impossible by
+  the test's order, not only printed.
+- The counts ran the changed tests in one filtered process, not in the
+  shards' layout.
