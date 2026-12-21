@@ -59,7 +59,13 @@ import Testing
         defer { s.close() }
         // On a class the image was loaded with (the host's spawn finds a
         // class by the loader's table of names).
-        for m in ["twPause\n\t(Delay forMilliseconds: 50) wait.\n\t^ 42", "twNow\n\t^ 7"] {
+        // KAJO_TARGET_WAIT_SPIN=1 (by hand, the follow-up of the thin tests
+        // of 2026-12-21): a main-affine spinner spawned after each work
+        // Process keeps the turn that ends the work going for its budget, and
+        // the wait looks every 0.1 ms.
+        let spin = ProcessInfo.processInfo.environment["KAJO_TARGET_WAIT_SPIN"] == "1"
+        for m in ["twPause\n\t(Delay forMilliseconds: 50) wait.\n\t^ 42", "twNow\n\t^ 7",
+                  "twSpin\n\t1 to: 3000000 do: [:i | i + 1].\n\t^ 0"] {
             _ = try s.request("method.compile", [("className", .string("SampleDebug")), ("source", .string(m)), ("side", .string("class"))])
         }
         for (selector, expected) in [("twNow", Int64(7)), ("twPause", Int64(42))] {
@@ -67,10 +73,11 @@ import Testing
             guard let p = t.target.vm.spawn(selector, receiver: "SampleDebug", main: true) else {
                 Issue.record("no spawn of SampleDebug \(selector)"); return
             }
+            let spinner = spin ? t.target.vm.spawn("twSpin", receiver: "SampleDebug", main: true) : nil
             let quiet: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
             var last = t.target.runCounts, lastChange = Date(), longest = 0.0
             while t.target.vm.state(of: p) != .terminated {
-                usleep(10_000)
+                usleep(spin ? 100 : 10_000)
                 let c = t.target.runCounts
                 if c != last { longest = max(longest, Date().timeIntervalSince(lastChange)); last = c; lastChange = Date() }
                 if Date().timeIntervalSince(lastChange) > quiet {
@@ -78,9 +85,22 @@ import Testing
                     break
                 }
             }
+            // The follow-up of the thin tests of 2026-12-21: the loop counts a
+            // turn after `runTurn` returns (DevTarget.run), and the work can
+            // read terminated inside the turn that ran it, before the count:
+            // the counter is read with a bounded wait, never once (the tier's
+            // failure, `RunCounts(turns: 1, ...)` twice;
+            // KAJO_TARGET_WAIT_SPIN=1 forces it).
+            let tCount = Date()
+            while t.target.runCounts.turns <= before.turns && Date().timeIntervalSince(tCount) < quiet { usleep(1_000) }
+            printLargestMargin("targetWait.work.\(selector).counted", .deadline, value: Date().timeIntervalSince(tCount), bound: quiet)
             let after = t.target.runCounts
             let answer = t.target.vm.result(of: p)
             t.target.vm.release(p)
+            if let spinner {
+                while t.target.vm.state(of: spinner) != .terminated { usleep(10_000) }
+                t.target.vm.release(spinner)
+            }
             print("target-wait work selector=\(selector) answer=\(answer.map { "\($0)" } ?? "nil") before=\(before) after=\(after)")
             printLargestMargin("targetWait.work.\(selector).quiet", .quiet, value: max(longest, Date().timeIntervalSince(lastChange)), bound: quiet)
             #expect(answer == .int(expected), "SampleDebug \(selector) answered \(answer.map { "\($0)" } ?? "nil")")
