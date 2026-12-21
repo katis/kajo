@@ -2,7 +2,9 @@
 
 Briefed 2026-12-21 by the main session, after decision 128, while the
 owner was away. Test code only; no file under `Sources/` changes. Built
-by a build agent on 2026-12-21; "As built" at the end.
+by a build agent on 2026-12-21 ("As built", "The main session's check",
+`docs/decisions/129-thin-tests-1221.md`); its follow-up is briefed at the
+end.
 
 ## What it is
 
@@ -382,3 +384,113 @@ scope is three tests).
   the test's order, not only printed.
 - The counts ran the changed tests in one filtered process, not in the
   shards' layout.
+
+## The main session's check
+
+2026-12-21, by the rule written before the agent started
+(`~/kajo-scratch/thin-tests-1221/verify/rule.txt`). The record is
+`docs/decisions/129-thin-tests-1221.md`; what follows is what was run and
+where it is, under `~/kajo-scratch/thin-tests-1221/verify/`.
+
+- The diff from c0ccea5d to e5082952 touches six files under `Tests/`
+  and this doc; the commits after aa9bb56a change this doc only.
+- Each assertion the brief named is still there, read in the diff: two
+  selecting cycles with the verifier runs, the oracle's checksum (at
+  every round now), no verifier failure, the Delay test's `!met` and
+  `met`, `kt_holding() == 1`.
+- Item 1 by a run of the main session's own (`v3.sh`, `v3/`; a clone of
+  c0ccea5d with `part1/seam-only.diff`, removed after): the start with
+  the marker slowed 64 times failed both tests by their own assertion,
+  1 run each, one selecting cycle in each of the three runs; the head
+  under the same switch passed 3 runs of 3 for each test, in 2 rounds;
+  with no switch, each test alone 5 times a commit, 0 of 10 failed on
+  each commit, one round and 10 to 29 selecting cycles on the head, 10
+  to 12 s an invocation on both.
+- Items 2 and 3 read in the agent's files (`part2/`, `part3/`); the two
+  failed tests of the tier counted again from `check/clause/` (3 of 10
+  on the start, 2 of 10 on the head; the target-wait test 0 of 10 on
+  each).
+- Item 4: three rows counted again from the weekly runs' bundles, and
+  `ForeignCSuites` (5100 s in `tsan`, 5279 s in `tsan-load`) with
+  `ForeignAwayEndTests` (2683 and 2937 s) read there.
+- The tier's `gates.log`, its shards' test counts (767, 17, 2, 358, 43),
+  no sanitizer report, the margins table (no THIN, no PAST; the new
+  margins at 1 round of 8 and 1 round of 4).
+
+Not repeated: the agent's counts before the tier, its `swift-test-load`,
+`test-release` and Linux VM tests by hand.
+
+Decided: recorded and pushed with the tier as it read (`failed=1` on two
+tests the module did not change); those two tests and what the
+serialized suite's sanitizer time is made of are this module's follow-up
+(below).
+
+## The follow-up: the two tests the tier failed, and what the serialized suite's time is made of
+
+Briefed 2026-12-21 by the main session after decision 129, while the
+owner was away. Test code only, as the module: a change under `Sources/`
+is a stop and a hand-back.
+
+What is known (decision 129, `~/kajo-scratch/thin-tests-1221/check/`):
+
+- `ForeignAwayFollowupTests.aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen`
+  failed the module's `swift-test` (`heldInHook=false`) and, counted
+  beside twelve loops, 3 of 10 on c0ccea5d and 2 of 10 on the head, in
+  either case (`broken: false` with `inHook` false; `broken: true` with
+  `inHook` false and the ready Process run). The agent's reading: the
+  hook `watcherBeforeSleep` runs with the scheduler lock held and waits
+  up to 10 s for the long call to be in C, and the Process that is to
+  make the call can need that lock first.
+- `TargetWaitTests.workAfterIdlingGetsItsTurns` failed once ("no turn
+  ran the work", `RunCounts(turns: 1, emptyTurns: 1, waits: 1)` twice)
+  and 0 of 20 counted. The agent's reading: the baseline is read after a
+  turn that may already have run the work.
+- `ForeignCSuites`, serialized, takes 5100 s of a weekly run's `tsan`
+  and 5279 s of its `tsan-load`; `ForeignAwayEndTests` alone 2683 and
+  2937 s. Nobody has read what those 45 minutes are made of.
+
+Parts, in order:
+
+1. The watcher's window test. First say, from the code, which lock the
+   hook holds and which step of the Process needs it (a file and a line
+   for each), and force the failure on the head with a switch by hand
+   (a test-only delay at that step): the test must fail by its own
+   assertion, 2 of 2. Then make the order. The test's claim stays: the
+   long call goes away after the watcher's look and before its sleep,
+   and with the second look left out the ready Process does not run.
+   The hook may wait without anything the Process needs, or the window
+   may be shaped another way; a round in which the call could not be
+   made inside the window may be void and made again (bounded, the
+   rounds a margin) only if no order can be made, and the doc says why.
+   Both cases (`broken: false` and `true`) are counted after: 20 runs
+   beside twelve loops, 0 failures, and under the forcing switch 2 of 2
+   passes.
+2. The target-wait test. The same: the reading with file and line, the
+   failure forced on the head by hand, then the order (the baseline read
+   before the work can have run, or the assertion on what the work
+   itself counted). `TargetWaitTests`' claim stays: work that arrives
+   after the target went idle gets its turns.
+3. What `ForeignCSuites`' sanitizer time is made of. Each test of
+   `ForeignAwayEndTests`, and every other test under `ForeignCSuites`
+   that takes more than 60 s under the sanitizer in the weekly files,
+   prints its body's own time as a margin of kind time; and the seven
+   random suites decision 129 names and `ExitTerminationTests` print
+   theirs. Then a table from one loaded sanitizer run of the compiler
+   shard by hand: each such test's body time, and for
+   `ForeignAwayEndTests` what the time is spent in (waits for a bound
+   that must run out, joins, a broken case that waits its whole bound).
+   Nothing is cut and no bound is changed in this part; what could be
+   cut, and what it would stop testing, is a list in the doc for the
+   main session.
+
+The bar: no assertion weakened (each `#expect` of the two tests is still
+there, by grep); no file under `Sources/`, `scripts/`, `kernel/`,
+`tools/` or `lower/` changes; the Swift tier on the final commit through
+`just check` into `~/kajo-scratch/thin-tests-1221/followup/check`, and
+`swift-test-load` by hand after it; a failure of a test this follow-up
+changed is the follow-up's until counted otherwise; a failure of another
+test is counted on both commits under a clause written first, read for
+its cause, and said.
+
+Deliverables: "The follow-up as built" in this doc, what is not met
+first; the forcing switches named; the table of part 3; the counts.
