@@ -25,19 +25,64 @@ var awayBound: Double { compilerTestsUnderThreadSanitizer ? 600 : 120 }
 /// "at once": what a stop takes with nothing in C, many times over.
 var awayPrompt: Double { compilerTestsUnderThreadSanitizer ? 60 : 10 }
 
+/// Thin tests of 2026-12-21 (docs/modules/thin-tests-1221.md, item 2): the
+/// tests' C file counts its holds (entered, left by a release, left by the
+/// 600 s bound), the releases asked and the holds inside now. A wait that
+/// never saw a call held prints them as they stood before the case's reset
+/// and at the failure.
+struct HoldCounts: CustomStringConvertible {
+    let entered: UInt64, byRelease: UInt64, byBound: UInt64, asked: UInt64
+    let inside: Int64, holding: Int32, fillFound: UInt32, fillFoundAfter: UInt32
+    static var now: HoldCounts {
+        HoldCounts(entered: kt_holds_entered(), byRelease: kt_holds_by_release(), byBound: kt_holds_by_bound(),
+                   asked: kt_releases_asked(), inside: kt_holds_inside(), holding: kt_holding(),
+                   fillFound: kt_hold_fill_found(), fillFoundAfter: kt_hold_fill_found_after())
+    }
+    var description: String {
+        "entered=\(entered) leftByRelease=\(byRelease) leftByBound=\(byBound) releasesAsked=\(asked) inside=\(inside) holding=\(holding) fillFound=\(fillFound) fillFoundAfter=\(fillFoundAfter)"
+    }
+}
+
+/// Where a case starts that holds a call: the hold counters and the
+/// kt_hold_fill globals back to 0 (the case before set them too), and what
+/// they were before, for the failure line.
+func holdCaseStart() -> HoldCounts {
+    let before = HoldCounts.now
+    kt_hold_counts_reset()
+    kt_hold_fill_reset()
+    return before
+}
+
+/// By hand (`KAJO_HOLD_RELEASE_EARLY=1`): a thread releases every hold for
+/// two seconds from the spawn, so the call is made and not held: the
+/// failure holdCall's line must name (thin tests of 2026-12-21, item 2).
+let holdReleaseEarly = ProcessInfo.processInfo.environment["KAJO_HOLD_RELEASE_EARLY"] == "1"
+
+func releaseEarlyIfAsked() {
+    guard holdReleaseEarly else { return }
+    Thread {
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 2 { kt_release(); usleep(20) }
+    }.start()
+}
+
 /// Spawn `expr` on a background worker and wait until C holds its call
 /// (`kt_holding`). This thread drives no turn: no turn is needed, and a
 /// turn of the main worker is a stop's participant.
 func holdCall(_ vm: ShellVM, _ expr: String, margin: String) throws -> ShellProcess {
+    let before = holdCaseStart()
     let p = try #require(vm.spawn("evaluate:", receiver: "Compiler",
                                   arguments: [.string("[[\(expr)] value printString] on: Error do: [:e | 'error: ' , e messageText]")],
                                   main: false))
+    releaseEarlyIfAsked()
     let t0 = Date()
     while kt_holding() == 0 && Date().timeIntervalSince(t0) < awayBound { usleep(500) }
     printLargestMargin(margin, .deadline, value: Date().timeIntervalSince(t0), bound: awayBound)
     // Where the Process stood when C never held the call (the follow-up:
-    // check-4's swift-test-load had this case run out with no other word).
-    let why = kt_holding() == 1 ? "" : " (the Process: \(String(describing: vm.state(of: p))), answer \(String(describing: vm.result(of: p))), the call worker 1 is in \(vm.vm.awayCall(1) ?? "none"), worker 2 \(vm.vm.awayCall(2) ?? "none"))"
+    // check-4's swift-test-load had this case run out with no other word),
+    // and the holds since the case's start: whether this case's call was
+    // entered, and whether a release or the bound ended it.
+    let why = kt_holding() == 1 ? "" : " (the Process: \(String(describing: vm.state(of: p))), answer \(String(describing: vm.result(of: p))), the call worker 1 is in \(vm.vm.awayCall(1) ?? "none"), worker 2 \(vm.vm.awayCall(2) ?? "none"); holds since the case's start: \(HoldCounts.now); before its reset: \(before))"
     try #require(kt_holding() == 1, "the call was not held within \(awayBound) s\(why)")
     return p
 }

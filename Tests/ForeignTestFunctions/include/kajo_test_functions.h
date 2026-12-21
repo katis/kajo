@@ -88,6 +88,16 @@ uint64_t kt_spin_ms(uint32_t ms);
 void kt_hold(void);
 int kt_holding(void);
 void kt_release(void);
+/// Thin tests of 2026-12-21: since the last reset, holds entered (kt_hold
+/// and kt_hold_fill with a hold), holds left because released and because
+/// the 600 s ran out, and kt_release calls; and the holds inside now (not
+/// reset). The reset is made where a case starts (`holdCall`).
+void kt_hold_counts_reset(void);
+uint64_t kt_holds_entered(void);
+uint64_t kt_holds_by_release(void);
+uint64_t kt_holds_by_bound(void);
+uint64_t kt_releases_asked(void);
+int64_t kt_holds_inside(void);
 
 /// The follow-up's C library for `LibC` (the library ''): malloc and
 /// memcpy as the system's, and free counted per address. A second free of
@@ -139,6 +149,9 @@ uint32_t kt_hold_fill_found(void);
 /// The same count read again after the hold, before writing: the buffer
 /// stayed whole while C held it.
 uint32_t kt_hold_fill_found_after(void);
+/// The three kt_hold_fill globals back to 0, where a case starts: a stale
+/// found count of the case before cannot be read as this case's.
+void kt_hold_fill_reset(void);
 /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): a pipe Processes meet
 /// in. `kt_pipe_open` makes it (closing an earlier one); `kt_pipe_read`
 /// blocks in read(2) for one byte and answers it (-1 at the end);

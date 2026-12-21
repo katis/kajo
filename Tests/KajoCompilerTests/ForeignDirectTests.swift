@@ -102,6 +102,8 @@ extension ForeignCSuites {
         // first form spawned the caller and the churn from here and drove
         // turns; once, in a loaded tier, the call was not held in 120 s and
         // nothing said where the Processes stood (0 of 30 alone after).
+        // Thin tests of 2026-12-21: the hold counters from this case only.
+        let holdsBefore = holdCaseStart()
         let coordinator = try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("""
         | s c |
         s := Semaphore new. c := Semaphore new.
@@ -120,7 +122,7 @@ extension ForeignCSuites {
             // frames.
             let stop = vm.vm.stopRequestedNow
             let where_ = stop ? "a stop is asked for" : vm.vm.liveProcesses(frames: 6).map(\.description).joined(separator: "; ")
-            print("foreign direct held: not held in \(bound) s stopRequested=\(stop) idleWorkers=\(stop ? -1 : vm.vm.idleWorkerCount) markingCycle=\(vm.vm.markingCycleNow) processes: \(where_)")
+            print("foreign direct held: not held in \(bound) s stopRequested=\(stop) idleWorkers=\(stop ? -1 : vm.vm.idleWorkerCount) markingCycle=\(vm.vm.markingCycleNow) holds since the case's start: \(HoldCounts.now); before its reset: \(holdsBefore) processes: \(where_)")
         }
         try #require(kt_holding() == 1, "the call was not held within \(bound) s")
         // The churn runs on the background workers beside the held call for

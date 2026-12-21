@@ -99,17 +99,38 @@ uint64_t kt_spin_ms(uint32_t ms) {
 }
 
 static _Atomic int holding, released;
+// Thin tests of 2026-12-21 (docs/modules/thin-tests-1221.md, item 2): what
+// happened to the holds since the last reset, so that a wait that never saw
+// a call held says whether one was entered and who ended it.
+static _Atomic uint64_t holds_entered, holds_by_release, holds_by_bound, releases_asked;
+static _Atomic int64_t holds_inside;
+static void hold_enter(void) { atomic_fetch_add(&holds_entered, 1); atomic_fetch_add(&holds_inside, 1); }
+static void hold_leave(int by_release) {
+    atomic_fetch_add(by_release ? &holds_by_release : &holds_by_bound, 1);
+    atomic_fetch_sub(&holds_inside, 1);
+}
 void kt_hold(void) {
+    hold_enter();
     atomic_store(&released, 0);
     atomic_store(&holding, 1);
     struct timespec t0, t;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     do clock_gettime(CLOCK_MONOTONIC, &t);
     while (!atomic_load(&released) && t.tv_sec - t0.tv_sec < 600);
+    hold_leave(atomic_load(&released));
     atomic_store(&holding, 0);
 }
 int kt_holding(void) { return atomic_load(&holding); }
-void kt_release(void) { atomic_store(&released, 1); }
+void kt_release(void) { atomic_fetch_add(&releases_asked, 1); atomic_store(&released, 1); }
+void kt_hold_counts_reset(void) {
+    atomic_store(&holds_entered, 0); atomic_store(&holds_by_release, 0);
+    atomic_store(&holds_by_bound, 0); atomic_store(&releases_asked, 0);
+}
+uint64_t kt_holds_entered(void) { return atomic_load(&holds_entered); }
+uint64_t kt_holds_by_release(void) { return atomic_load(&holds_by_release); }
+uint64_t kt_holds_by_bound(void) { return atomic_load(&holds_by_bound); }
+uint64_t kt_releases_asked(void) { return atomic_load(&releases_asked); }
+int64_t kt_holds_inside(void) { return atomic_load(&holds_inside); }
 
 static _Atomic uint64_t hold_fill_pointer;
 static _Atomic uint32_t hold_fill_found, hold_fill_found_after;
@@ -119,6 +140,7 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
     for (uint32_t i = 0; i < n; i++) if (b[i] == (uint8_t)(seed - 1 + i)) found++;
     atomic_store(&hold_fill_found, found);
     if (hold) {
+        hold_enter();
         atomic_store(&released, 0);
         atomic_store(&holding, 1);
         struct timespec t0, t;
@@ -128,6 +150,7 @@ void kt_hold_fill(uint8_t *b, uint32_t n, uint8_t seed, uint32_t hold) {
         struct timespec nap = { 0, 100000 };
         do { nanosleep(&nap, 0); clock_gettime(CLOCK_MONOTONIC, &t); }
         while (!atomic_load(&released) && t.tv_sec - t0.tv_sec < 600);
+        hold_leave(atomic_load(&released));
     }
     found = 0;
     for (uint32_t i = 0; i < n; i++) if (b[i] == (uint8_t)(seed - 1 + i)) found++;
@@ -170,6 +193,9 @@ uint32_t kt_fill_check2(uint8_t *a, uint32_t na, uint8_t sa, uint8_t *b, uint32_
 uint64_t kt_hold_fill_pointer(void) { return atomic_load(&hold_fill_pointer); }
 uint32_t kt_hold_fill_found(void) { return atomic_load(&hold_fill_found); }
 uint32_t kt_hold_fill_found_after(void) { return atomic_load(&hold_fill_found_after); }
+void kt_hold_fill_reset(void) {
+    atomic_store(&hold_fill_pointer, 0); atomic_store(&hold_fill_found, 0); atomic_store(&hold_fill_found_after, 0);
+}
 
 #include <pthread.h>
 #define KT_CTABLE 8192
