@@ -60,8 +60,10 @@ extension ForeignCSuites {
         /// ensure block (the check: the exit ran).
         @Test(arguments: [false, true])
         func terminateTwiceWhileCHolds(startsRule: Bool) throws {
+            let bodyClock = BodyClock("ForeignAwayEndTests.terminateTwiceWhileCHolds.\(startsRule)"); defer { bodyClock.end() }
             let vm = try foreignShell(workers: 2)
-            defer { _ = vm.close() }
+            defer { bodyClock.phase("beforeClose"); _ = vm.close(); bodyClock.phase("close") }
+            bodyClock.phase("vm")
             if startsRule {
                 for src in [startsAwaitUnwinding, startsTerminateReporting] {
                     let r = try fev(vm, "Process compile: '\(quoted(src))' classified: #terminating. 0")
@@ -70,13 +72,17 @@ extension ForeignCSuites {
             }
             _ = try fev(vm, "FT box at: 2 put: nil. FT box at: 3 put: nil. 0")
             let p = try spawnRaw(vm, "FT box at: 1 put: ProcessorScheduler activeProcess. [FT hold] ensure: [FT box at: 2 put: #exitRan]. FT box at: 3 put: #after. 0")
+            bodyClock.phase("setup")
             try #require(held("foreign.away.terminate.held"))
+            bodyClock.phase("held")
             let t0 = Date()
             let answers = try fev(vm, "| p a b | p := FT box at: 1. a := p terminate. b := p terminate. {a. b. Foreign primCallOf: p} printString")
             let took = Date().timeIntervalSince(t0)
+            bodyClock.phase("terminateTwice")
             let stillHeld = kt_holding() == 1
             kt_release()
             #expect(drive(vm, seconds: awayBound, margin: "foreign.away.terminate.end") { vm.state(of: p) == .terminated })
+            bodyClock.phase("end")
             vm.release(p)
             let exit = try fev(vm, "FT box at: 2"), after = try fev(vm, "FT box at: 3")
             print("foreign away terminate startsRule=\(startsRule) answers=\(answers) s=\(String(format: "%.2f", took)) heldThroughout=\(stillHeld) exit=\(exit) after=\(after)")
@@ -100,23 +106,29 @@ extension ForeignCSuites {
         /// kept.
         @Test(arguments: [false, true])
         func aCloseWhileCHoldsGivesItsReportAndDoesNotHang(startsRule: Bool) throws {
+            let bodyClock = BodyClock("ForeignAwayEndTests.aCloseWhileCHoldsGivesItsReportAndDoesNotHang.\(startsRule)"); defer { bodyClock.end() }
             let vm = try foreignShell(workers: 2)
             vm.closeQuietSeconds = 1
             vm.expectsLiveAtClose = true
             if startsRule { vm.closeAwayBoundSeconds = .infinity }
+            bodyClock.phase("vm")
             _ = try fev(vm, "FT box at: 2 put: nil. 0")
             let p = try spawnRaw(vm, "[FT hold] ensure: [FT box at: 2 put: #exitRan]. 0")
             try #require(held("foreign.away.close.held"))
+            bodyClock.phase("held")
             vm.release(p)
             final class Box: @unchecked Sendable { var report: ShellCloseReport? }
             let box = Box()
             let w = onAnotherThread { box.report = vm.close() }
             let within = w.within(startsRule ? 4 : awayPrompt)
+            bodyClock.phase("closeWhileHeld")
             kt_release()
             let after = within || w.after(awayBound)
+            bodyClock.phase("closeAfterRelease")
             // The thread comes back to the kept VM and the Process ends.
             let t0 = Date()
             while kt_holding() == 1 && Date().timeIntervalSince(t0) < awayBound { usleep(1000) }
+            bodyClock.phase("callBack")
             let r = box.report
             print("foreign away close startsRule=\(startsRule) within=\(within) after=\(after) destroyed=\(String(describing: r?.destroyed)) calls=\(r?.callsLeftInC ?? []) live=\(r?.liveProcesses.count ?? -1)")
             #expect(after, "the close did not return after the call was released")
@@ -131,13 +143,18 @@ extension ForeignCSuites {
         /// A close after C returned is as before: the VM is freed and no call
         /// is named.
         @Test func aCloseAfterCReturnedIsAsBefore() throws {
+            let bodyClock = BodyClock("ForeignAwayEndTests.aCloseAfterCReturnedIsAsBefore"); defer { bodyClock.end() }
             let vm = try foreignShell(workers: 2)
+            bodyClock.phase("vm")
             let p = try spawnRaw(vm, "FT hold. 0")
             try #require(held("foreign.away.closeAfter.held"))
+            bodyClock.phase("held")
             kt_release()
             #expect(drive(vm, seconds: awayBound, margin: "foreign.away.closeAfter.end") { vm.state(of: p) == .terminated })
             vm.release(p)
+            bodyClock.phase("end")
             let r = vm.close()
+            bodyClock.phase("close")
             print("foreign away close-after destroyed=\(r.destroyed) calls=\(r.callsLeftInC)")
             #expect(r.destroyed && r.callsLeftInC.isEmpty)
         }
@@ -146,11 +163,14 @@ extension ForeignCSuites {
         /// be saved), and is right after: the saved image loads and holds
         /// the value the held Process stored after its call.
         @Test func aSaveWhileCHoldsWaitsAndIsRightAfter() throws {
+            let bodyClock = BodyClock("ForeignAwayEndTests.aSaveWhileCHoldsWaitsAndIsRightAfter"); defer { bodyClock.end() }
             let vm = try foreignShell(workers: 3, keep: 1)
-            defer { _ = vm.close() }
+            defer { bodyClock.phase("beforeClose"); _ = vm.close(); bodyClock.phase("close") }
+            bodyClock.phase("vm")
             _ = try fev(vm, "FT box at: 2 put: nil. 0")
             let p = try spawnRaw(vm, "FT hold. FT box at: 2 put: 42. 0")
             try #require(held("foreign.away.save.held"))
+            bodyClock.phase("held")
             let saver = try spawnRaw(vm, "Smalltalk snapshot: nil. 0")
             let t0 = Date()
             var savedWhileHeld = false
@@ -158,9 +178,11 @@ extension ForeignCSuites {
                 if vm.state(of: saver) == .terminated { savedWhileHeld = true; break }
                 usleep(2000)
             }
+            bodyClock.phase("saveWhileHeld")
             kt_release()
             #expect(drive(vm, seconds: awayBound, margin: "foreign.away.save.end") {
                 vm.state(of: saver) == .terminated && vm.state(of: p) == .terminated })
+            bodyClock.phase("saveEnd")
             vm.release(saver)
             vm.release(p)
             let bytes = vm.takeSavedImages().first
@@ -174,7 +196,8 @@ extension ForeignCSuites {
                 o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary])
                 let vm3 = try ShellVM(image: bytes, options: o, callbacks: TestShell().callbacks)
                 vm3.start()
-                defer { _ = vm3.close() }
+                defer { _ = vm3.close(); bodyClock.phase("loadedVMClose") }
+                bodyClock.phase("loadedVM")
                 let t1 = Date()
                 repeat { inSaved = try fev(vm3, "FT box at: 2") } while inSaved != "42" && Date().timeIntervalSince(t1) < awayPrompt
             }

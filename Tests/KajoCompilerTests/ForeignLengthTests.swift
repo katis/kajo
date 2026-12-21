@@ -69,6 +69,7 @@ extension ForeignCSuites {
     /// check, so C was called with 11 (the count is C's own, `kt_cell_past`,
     /// and it reads nothing then).
     @Test func theLengthThatIsCheckedIsTheOneCReads() throws {
+        let bodyClock = BodyClock("ForeignLengthTests.theLengthThatIsCheckedIsTheOneCReads"); defer { bodyClock.end() }
         let vm = try followupShell(workers: 4)
         defer { _ = vm.close() }
         kt_cell_limit(10)

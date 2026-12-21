@@ -205,11 +205,13 @@ func randomForeignPrograms(_ config: RandomConfig, hot: Bool) throws {
 
 @Test(arguments: RandomConfig.allCases)
 func randomProgramsAgreeWithTheirModelCallingC(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomForeignPrograms.randomProgramsAgreeWithTheirModelCallingC.\(config)"); defer { bodyClock.end() }
     try randomForeignPrograms(config, hot: false)
 }
 
 @Test(arguments: RandomConfig.allCases)
 func randomProgramsAgreeWithTheirModelCallingCUnderTheHotJit(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomForeignPrograms.randomProgramsAgreeWithTheirModelCallingCUnderTheHotJit.\(config)"); defer { bodyClock.end() }
     try NativeTest.$jit.withValue(true) {
         try NativeTest.$jitMode.withValue("hot") {
             try randomForeignPrograms(config, hot: true)

@@ -100,6 +100,7 @@ private let exitCases: [ExitCase] = [
 @Suite(.serialized) struct ExitTerminationTests {
     @Test(arguments: exitCases)
     fileprivate func aTerminationAtEveryPollLeavesTheExitWhole(_ c: ExitCase) throws {
+        let bodyClock = BodyClock("ExitTerminationTests.aTerminationAtEveryPollLeavesTheExitWhole.\(c)"); defer { bodyClock.end() }
         let t = try ExitStepped()
         var ended = false
         var landed = 0
@@ -143,6 +144,7 @@ private let exitCases: [ExitCase] = [
     /// and whole, and the Process ends.
     @Test(arguments: exitCases.filter { ["mutexRun", "ensureRun", "returnRun", "curtailReturnRun", "notesRun"].contains($0.run) })
     fileprivate func aSecondTerminationWaitsForTheSameExit(_ c: ExitCase) throws {
+        let bodyClock = BodyClock("ExitTerminationTests.aSecondTerminationWaitsForTheSameExit.\(c)"); defer { bodyClock.end() }
         let t = try ExitStepped()
         var ended = false
         var landed = 0
@@ -193,6 +195,7 @@ private let exitCases: [ExitCase] = [
     /// while the unwinder was leaving an exit was lost.
     @Test(arguments: ["nestedReturnRun", "nestedHandledRun", "leaveRun"], [0, 1, 2])
     func anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination(_ run: String, _ second: Int) throws {
+        let bodyClock = BodyClock("ExitTerminationTests.anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination.\(run).\(second)"); defer { bodyClock.end() }
         let t = try ExitStepped()
         var ended = false
         var landed = 0

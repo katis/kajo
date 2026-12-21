@@ -67,6 +67,7 @@ extension ForeignCSuites {
         /// alone the broken case read met (the fault let through).
         @Test(arguments: [1, 2], [false, true])
         func aDelayFiresWhileEveryRunnerIsInC(workers: Int, broken: Bool) throws {
+            let bodyClock = BodyClock("ForeignAwayFollowupTests.aDelayFiresWhileEveryRunnerIsInC.\(workers).\(broken)"); defer { bodyClock.end() }
             let delayRounds = 4
             var delayMs = 300
             for round in 1...delayRounds {
@@ -273,6 +274,7 @@ extension ForeignCSuites {
         /// shutdown looked in a release build.
         @Test(arguments: [false, true])
         func aCallEnteredAfterShutdownLookedIsBounded(broken: Bool) throws {
+            let bodyClock = BodyClock("ForeignAwayFollowupTests.aCallEnteredAfterShutdownLookedIsBounded.\(broken)"); defer { bodyClock.end() }
             var sw = ForeignTestSwitches()
             sw.shutdownJoinsUntimed = broken
             let vm = try foreignShell(sw, workers: 1)

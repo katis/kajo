@@ -64,6 +64,7 @@ extension ForeignCSuites {
     /// held it (1 during the call) and is 0 after.
     @Test(arguments: ["young", "full", "marking"].flatMap { k in [(k, false, false), (k, true, false), (k, false, true), (k, true, true)] })
     func aSpansObjectSurvivesACollectionInTheCall(kind: String, hot: Bool, mutexWay: Bool) throws {
+        let bodyClock = BodyClock("ForeignSpanSlotTests.aSpansObjectSurvivesACollectionInTheCall.\(kind).\(hot).\(mutexWay)"); defer { bodyClock.end() }
         var sw = ForeignTestSwitches()
         sw.awayMutexWay = mutexWay
         let vm = try slotShell(sw, hot: hot, markingStress: kind == "marking" ? "cycle" : "")

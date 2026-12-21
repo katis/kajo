@@ -188,6 +188,7 @@ private func spawnExpr(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
     /// the binding's value plus one (on 7b8c6f4 the first call ran the
     /// override twice: times 2 and 9 + 2).
     @Test func aBindingCalledThroughSuperRunsTheOverrideOnce() throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.aBindingCalledThroughSuperRunsTheOverrideOnce"); defer { bodyClock.end() }
         let vm = try followupShell()
         defer { _ = vm.close() }
         let first = try fev(vm, "FTSub u64echo: 9")
@@ -201,6 +202,7 @@ private func spawnExpr(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
 
     /// An override that calls another binding not yet resolved before super.
     @Test func anOverrideThatCallsAnotherUnresolvedBindingFirst() throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.anOverrideThatCallsAnotherUnresolvedBindingFirst"); defer { bodyClock.end() }
         let vm = try followupShell()
         defer { _ = vm.close() }
         let first = try fev(vm, "FTSub i64: 10")
@@ -211,6 +213,7 @@ private func spawnExpr(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
 
     /// `perform:` of a binding: its first call and its second.
     @Test func performOfABinding() throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.performOfABinding"); defer { bodyClock.end() }
         let vm = try followupShell()
         defer { _ = vm.close() }
         let a = try fev(vm, "FT perform: #u64echo: with: 77")
@@ -226,6 +229,7 @@ private func spawnExpr(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
     /// it was given; `ForeignAwayHoldTests.aBindingCompiledAgainAndRemoved
     /// WhileItsCallIsOut` holds that case.)
     @Test func aBindingRemovedWhileItsBodyRunsCallsTheMethodItWas() throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.aBindingRemovedWhileItsBodyRunsCallsTheMethodItWas"); defer { bodyClock.end() }
         let t = try FreeStepped(preemptEveryPoll: true, probe: "RemoveProbe")
         var bad: [String] = [], landed = 0
         for k in 1...removeProbeSelectors.count {
@@ -267,6 +271,7 @@ private final class RaceLook: Sendable {
     /// uses it (on 7b8c6f4 `releasedInCall=1`). Held through the engine's
     /// own closures, with no seam in the VM (the main session's test).
     @Test func aSignatureInUseIsNotFreedByASecondResolution() throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.aSignatureInUseIsNotFreedByASecondResolution"); defer { bodyClock.end() }
         let look = RaceLook()
         let real = KajoForeign.engine
         func until(_ s: Double, _ f: (inout RaceLook.S) -> Bool) -> Bool {
@@ -522,6 +527,7 @@ private func boundedRun(_ image: [UInt8], _ o: Headless.Options, bound: Double) 
     /// hot JIT (on 7b8c6f4 it never ended: the finalization Process waits).
     @Test(arguments: ["interpreter", "jit-hot"])
     func aRunWithAnEphemeronEnds(engine: String) throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.aRunWithAnEphemeronEnds.\(engine)"); defer { bodyClock.end() }
         let image = try runImage(ephemeronRunSource)
         var o = Headless.Options()
         o.heapMiB = 256
@@ -541,6 +547,7 @@ private func boundedRun(_ image: [UInt8], _ o: Headless.Options, bound: Double) 
     /// A program whose Process forks another that is still working does not
     /// end before the forked one: the run takes the forked Delay's 400 ms.
     @Test func aRunWaitsForAForkedProcessThatStillWorks() throws {
+        let bodyClock = BodyClock("ForeignFollowupTests.aRunWaitsForAForkedProcessThatStillWorks"); defer { bodyClock.end() }
         let image = try runImage(forkedRunSource)
         var o = Headless.Options()
         o.heapMiB = 256

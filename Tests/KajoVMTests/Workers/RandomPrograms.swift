@@ -1581,12 +1581,14 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitReplacingMethods(_ config: R
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelUnderTheHotJitInlining(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomPrograms.randomProgramsAgreeWithTheirModelUnderTheHotJitInlining.\(config)"); defer { bodyClock.end() }
     try inlineRandom(config, replacing: false)
 }
 
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomPrograms.randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods.\(config)"); defer { bodyClock.end() }
     try inlineRandom(config, replacing: true)
 }
 
@@ -1602,6 +1604,7 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitInliningReplacingMethods(_ c
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomPrograms.randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends.\(config)"); defer { bodyClock.end() }
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     _ = randomSpecial.take(config)
     _ = randomSpecialCounts.take(config)
@@ -1640,6 +1643,7 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends(_ config: Rando
 @Test(arguments: [RandomConfig.oneWorker, .eightWorkers, .stopEveryPoll, .preemptEveryPoll, .perturbed,
                   .collectEveryAllocation, .markingAlwaysOn, .relocateEveryLiveBlock])
 func randomProgramsAgreeWithTheirModelUnderTheHotJitPart3(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomPrograms.randomProgramsAgreeWithTheirModelUnderTheHotJitPart3.\(config)"); defer { bodyClock.end() }
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     _ = randomPart3.take(config)
     _ = randomPart3Counts.take(config)
@@ -1683,6 +1687,7 @@ func randomProgramsAgreeWithTheirModelUnderTheHotJitPart3(_ config: RandomConfig
                   .tinyNurseries, .tinyEntryChunks, .scavengeEveryAllocation, .offloadCollection, .backgroundCollection,
                   .exhaustedReserveOffload])
 func randomProgramsAgreeWithTheirModelUnderTheHotJitPart4(_ config: RandomConfig) throws {
+    let bodyClock = BodyClock("RandomPrograms.randomProgramsAgreeWithTheirModelUnderTheHotJitPart4.\(config)"); defer { bodyClock.end() }
     if let only = ProcessInfo.processInfo.environment["KAJO_RANDOM_ONLY"], only != config.rawValue { return }
     _ = randomPart4.take(config)
     _ = randomPart4Counts.take(config)

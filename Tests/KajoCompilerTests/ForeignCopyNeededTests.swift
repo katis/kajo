@@ -219,6 +219,7 @@ extension ForeignCSuites {
     /// object moved while C held its copy; C found the bytes Kajo had put.
     @Test(arguments: HeldMove.allCases)
     func aBufferThatMovesDuringTheCallGetsCsBytes(_ move: HeldMove) throws {
+        let bodyClock = BodyClock("ForeignCopyNeededTests.aBufferThatMovesDuringTheCallGetsCsBytes.\(move)"); defer { bodyClock.end() }
         let r = try heldCall(move, broken: false)
         #expect(r.moved, Comment(rawValue: r.line))
         #expect(r.wrong == 0, Comment(rawValue: r.line))

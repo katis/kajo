@@ -163,6 +163,7 @@ extension ForeignCSuites {
         /// held (the bound `awayPrompt` runs out) and returns once released.
         @Test(arguments: HeldStop.allCases, [false, true])
         func aStopDuringAHeldCallReturnsAtOnce(_ kind: HeldStop, startsRule: Bool) throws {
+            let bodyClock = BodyClock("ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce.\(kind).\(startsRule)"); defer { bodyClock.end() }
             var sw = ForeignTestSwitches()
             sw.awayStillCounted = startsRule
             sw.awayKeepsEpoch = startsRule
@@ -398,6 +399,7 @@ extension ForeignCSuites {
         /// no more than two run Kajo code. Then the VM is idle and wakes
         /// nothing: no idle worker, spare or watcher wake-up in a second.
         @Test func everyWorkerInCThenTheAskedNumberRunAndAnIdleVMWakesNothing() throws {
+            let bodyClock = BodyClock("ForeignAwayTests.everyWorkerInCThenTheAskedNumberRunAndAnIdleVMWakesNothing"); defer { bodyClock.end() }
             let vm = try foreignShell(workers: 2)
             defer { _ = vm.close() }
             _ = try fev(vm, "FT pipeOpen")

@@ -26,6 +26,7 @@ extension ForeignCSuites {
     /// Kajo reads what C wrote, each passed where it lies (counted), a
     /// short one copied (counted).
     @Test func aRunIsPassedWhereItLiesAndAShortOneIsCopied() throws {
+        let bodyClock = BodyClock("ForeignDirectTests.aRunIsPassedWhereItLiesAndAShortOneIsCopied"); defer { bodyClock.end() }
         let vm = try foreignShell()
         defer { _ = vm.close() }
         let d0 = vm.vm.counters[.foreignDirect], c0 = vm.vm.counters[.foreignCopied]

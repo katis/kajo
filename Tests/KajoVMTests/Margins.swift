@@ -87,3 +87,21 @@ func parseMarginLine(_ line: String) -> (name: String, kind: MarginKind, value: 
     #expect(t == "kajo-margin name=a_body_time kind=time value=17.250 bound=- unit=s")
     #expect(parseMarginLine(t)?.bound == nil)
 }
+
+/// The follow-up of the thin tests of 2026-12-21: a test's own body time.
+/// Swift Testing's reported time includes the time a test waits for a
+/// thread of the shard's pool, so a long suite is read from these lines:
+/// `body.<name>` (kind time) when the body ends, and `body.<name>.<phase>`
+/// for the time since the last phase where a test names its phases.
+final class BodyClock: @unchecked Sendable {
+    let name: String
+    let t0 = Date()
+    private var last: Date
+    init(_ name: String) { self.name = name; last = t0 }
+    func phase(_ p: String) {
+        let n = Date()
+        printMargin("body.\(name).\(p)", .time, value: n.timeIntervalSince(last), bound: nil)
+        last = n
+    }
+    func end() { printMargin("body.\(name)", .time, value: Date().timeIntervalSince(t0), bound: nil) }
+}

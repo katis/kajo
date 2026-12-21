@@ -428,6 +428,7 @@ struct ForeignCallTests {
     }
 
     @Test func aRemovedBindingsEntryIsNeverFoundByAnother() throws {
+        let bodyClock = BodyClock("ForeignCallTests.aRemovedBindingsEntryIsNeverFoundByAnother"); defer { bodyClock.end() }
         let r = try reuseRound(broken: false)
         #expect(r.stale == 0 && r.dangling == 0, "\(r)")
     }
@@ -438,6 +439,7 @@ struct ForeignCallTests {
     /// are given out from a stash, and none was taken again in the runs so
     /// far (narrower than the brief's line, said in the doc).
     @Test func withTheKeyNotKeptAliveANewBindingFindsTheOldFunction() throws {
+        let bodyClock = BodyClock("ForeignCallTests.withTheKeyNotKeptAliveANewBindingFindsTheOldFunction"); defer { bodyClock.end() }
         let r = try reuseRound(broken: true)
         #expect(r.dangling >= 1, "\(r)")
     }

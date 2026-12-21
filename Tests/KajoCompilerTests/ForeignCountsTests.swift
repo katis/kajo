@@ -47,6 +47,7 @@ extension ForeignCSuites {
         /// the mutex way; with the broken variant they read less.
         @Test(arguments: [false, true].flatMap { m in [(m, false, false), (m, true, false), (m, false, true), (m, true, true)] })
         func eightCallersBuffersSpansAndErrnoAreCountedExactly(mutexWay: Bool, broken: Bool, hot: Bool) throws {
+            let bodyClock = BodyClock("ForeignCountsTests.eightCallersBuffersSpansAndErrnoAreCountedExactly.\(mutexWay).\(broken).\(hot)"); defer { bodyClock.end() }
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = mutexWay
             sw.countersOneWorker = broken

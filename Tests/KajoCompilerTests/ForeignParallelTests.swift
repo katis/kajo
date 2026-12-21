@@ -153,6 +153,7 @@ extension ForeignCSuites {
         /// code before the part) counts them (`watcherTwiceInStop`).
         @Test(.weeklyUnderSanitizer("ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop"), arguments: [false, true])
         func theWatcherCountsNoCallSeenTwiceInAStop(broken: Bool) throws {
+            let bodyClock = BodyClock("ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop.\(broken)"); defer { bodyClock.end() }
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = false
             sw.watcherActsInStop = broken
