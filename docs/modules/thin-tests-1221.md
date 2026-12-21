@@ -3,8 +3,9 @@
 Briefed 2026-12-21 by the main session, after decision 128, while the
 owner was away. Test code only; no file under `Sources/` changes. Built
 by a build agent on 2026-12-21 ("As built", "The main session's check",
-`docs/decisions/129-thin-tests-1221.md`); its follow-up is briefed at the
-end.
+`docs/decisions/129-thin-tests-1221.md`); its follow-up is briefed and
+built at the end ("The follow-up as built", "The main session's check of
+the follow-up", `docs/decisions/130-thin-tests-1221-follow-up.md`).
 
 ## What it is
 
@@ -636,3 +637,42 @@ In the tier's `tsan-load` the seven random suites' bodies read 544.9 s
 (`CallingC`, 23 cases) to 3881.4 s (`Part4`, 14 cases); each JIT suite's
 longest case is `stopEveryPoll`, 1095 to 1383 s, and the random shard ran
 3163 s.
+
+## The main session's check of the follow-up
+
+2026-12-21, under a rule written before the agent was restarted
+(`~/kajo-scratch/thin-tests-1221/followup/verify/rule.txt`, W1 to W7).
+The record is `docs/decisions/130-thin-tests-1221-follow-up.md`.
+
+- W1: the diff from 7c3fb4e4 is 17 files under `Tests/` and this doc.
+- W2: no line with `#expect` changed in either test. A slice of 0 is
+  "never preempted" (`Sources/KajoVM/Workers/Run.swift:131`), read
+  before the fix was believed.
+- W3, the watcher's test by a run of its own (`verify/w3.sh`, `w3/`):
+  7c3fb4e4 with the seam alone under `KAJO_WINDOW_SPIN=1` failed 1 of 1
+  by its own assertions (`heldInHook=false` in both cases, and in the
+  broken case the ready Process ran); the head under the switch passed
+  3 of 3; with no switch the two whole suites (`ForeignAwayFollowupTests`
+  and `TargetWaitTests`) ran 10 times beside twelve loops at nice 5,
+  12 of 12 alive before and after each run, 0 failures.
+- W4, the target-wait test under `KAJO_TARGET_WAIT_SPIN=1`: 7c3fb4e4
+  with the seam alone failed 1 of 3 (the agent's count was 2 of 2: the
+  switch does not fail every run); the head passed 3 of 3.
+- W5: three rows of `part3/table.md` counted again from the run's own
+  margin lines (`ExitTerminationTests` 3405 s, `ForeignAwayEndTests`
+  96.2 s, the Delay test's four cases 173.3 s), and the same sums taken
+  from the tier's `tsan-load` (3862 s, 200 s). Read beside the suites'
+  own lines: `ExitTerminationTests` spans the whole shard in both runs
+  (3896 and 5770 s) and is serialized, with no reason written where it
+  was made so (09abb123); the main session found no global its cases
+  share. Nothing was cut and no bound changed.
+- W6: `check-tier done swift failed=0 8385s` on 20fd9698, every gate
+  rc 0 with `leftover=0`, the shards' counts those of decision 129
+  (767, 17, 2, 358, 43), no sanitizer report, no THIN and no PAST row.
+- W7: the agent's forcing runs, its 20 loaded runs and its sanitizer run
+  by hand were read, not repeated.
+
+What the check changes: decision 129's "`ForeignAwayEndTests` alone 45 to
+49 minutes" was a span (corrected in decision 130 and in `AGENTS.md`).
+What comes of part 3's list: nothing is cut; `ExitTerminationTests`
+unserialized is tried first, as step 0 of `docs/modules/resume-list.md`.
