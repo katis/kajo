@@ -494,3 +494,128 @@ its cause, and said.
 
 Deliverables: "The follow-up as built" in this doc, what is not met
 first; the forcing switches named; the table of part 3; the counts.
+
+## The follow-up as built
+
+Built 2026-12-21 by a build agent from 7c3fb4e4. Test code only (no file
+under `Sources/`, `scripts/`, `kernel/`, `tools/` or `lower/`). The rule
+was written first (`~/kajo-scratch/thin-tests-1221/followup/rule.txt`,
+19:00:15, its hash in `rule-time.txt`).
+
+### What is not met, first
+
+- Neither natural failure was reproduced as itself. Each fix is shown by a
+  forcing switch that gives the tier's own line (part 1: `inHook` false, and
+  in the broken case the ready Process ran; part 2: `RunCounts(turns: 1,
+  emptyTurns: 1, waits: 1)` twice); that the tier's failures had these
+  causes is inferred from the same line, not seen.
+- Part 1's fix takes away one way the Process can need the scheduler lock
+  inside the window (a preemption). Any other step that takes the lock
+  there (a stop whose work takes it, an interrupt) is not forced and would
+  still make the hook's 10 s run out.
+- Part 3's run is the compiler shard only. The seven random suites print
+  their body times from now on, but no run of this follow-up read them by
+  hand; the tier's `tsan-load` has them (below).
+- The counts' `ps -o pid,nice` lists the `gtimeout` around each loop
+  (nice 0); the `yes` under it ran at nice 5, read once with `ps -axo`
+  (`part3/yes-nice.txt`), not printed by the count's own script.
+
+### Part 1: the watcher's window
+
+The lock and the step: `watcherLoop` takes the scheduler lock
+(`Sources/KajoVM/Workers/Spares.swift:257`) and calls the hook
+`watcherBeforeSleep` under it (`:264`, `:274`); the test's hook waits there
+up to 10 s for the long call to be in C. The way to C takes no scheduler
+lock while the watcher is awake (`awayBegin` and `awayRunner` in
+`Workers/Safepoint.swift`), but a Process whose 5 ms slice ran out between
+the gate's opening and `FT hold` is preempted at its budget check
+(`Workers/Poll.swift`, `requeueCurrent`), and `requeueCurrent` takes the
+scheduler lock (`Processes/Scheduling.swift:457`): the call is never made
+inside the window.
+
+Forced with `KAJO_WINDOW_SPIN=1` (by hand; the Process spins in Kajo code
+after the gate opens, longer than a slice; the seam alone is
+`followup/part1/seam-only.diff`): the head failed by its own assertion 2 of
+2, both cases, `heldInHook=false`, and in the broken case the ready Process
+ran.
+
+The order: the test's VM has no time slice (`foreignShell(..., sliceMs:
+0)`, a new parameter), so nothing preempts the Process on that path; the
+reason is written at the test. The claim is unchanged. Under the switch
+2 of 2 pass; plain, 20 runs beside twelve loops (`followup/runs/count20/`),
+20 of 20 pass, every line `heldInHook=true`, the broken case
+`ranWhileHeld=false` and the plain case `ranWhileHeld=true`.
+
+### Part 2: the target-wait test
+
+`DevTarget.run` counts a turn after `vm.runTurn` returns
+(`Sources/KajoDev/Target.swift:127-129`); the work Process reads terminated
+inside the turn that runs it, and the test read the count once at that
+moment. Forced with `KAJO_TARGET_WAIT_SPIN=1` (by hand; a main-affine
+spinner after each work Process keeps that turn going for its budget, and
+the wait looks every 0.1 ms; the seam alone is `followup/part2/seam-only.diff`):
+the head failed 2 of 2 with the tier's own line. The fix reads the count
+with a wait (until a turn is counted after the work, bounded by the test's
+quiet bound; margin `targetWait.work.<selector>.counted`); the assertion
+is unchanged. Under the switch 2 of 2 pass; plain, the same 20 runs beside
+twelve loops, 20 of 20 pass.
+
+No `#expect` of either test changed (`git diff 7c3fb4e4` has no line with
+`#expect`).
+
+### Part 3: what the serialized suite's time is made of
+
+`BodyClock` (both `Margins.swift` files) prints `body.<name>`, kind time,
+when a test's body ends, and `body.<name>.<phase>` where a test names its
+phases. It is in every test of `ForeignAwayEndTests` (with phases), every
+other test under `ForeignCSuites` that read over 60 s under the sanitizer
+in the weekly files, the seven random suites decision 129 names and
+`ExitTerminationTests`. No bound changed and nothing is cut.
+
+One run of the compiler shard under ThreadSanitizer beside twelve loops,
+by hand (`followup/part3/`, `run-shard.sh`; the command line in
+`command.txt`: `swift test --skip-build --ignore-lock --sanitize=thread
+--scratch-path .build/tsan-followup --filter KajoCompilerTests --skip
+'ToolsTests|PhoneTransportTests|ProjectDirectoryTests|DebuggerProtocolTests|DevelopmentAnswersTests'`):
+358 tests passed in 3896 s, no sanitizer report. The table is
+`part3/table.md` (`table.py`). What it says:
+
+- `ExitTerminationTests` is the shard's long pole: its bodies add to
+  3405 s of the 3896 (`anExitLeftByAReturnInsideAnother...` 1845 s over
+  nine cases, 180 to 250 s each; `aTerminationAtEveryPoll...` 1013 s;
+  `aSecondTermination...` 547 s). It is not under `ForeignCSuites`.
+- `ForeignCSuites` spans 3566 s; the bodies of its tests read here add to
+  1774 s, the largest `ForeignAwayFollowupTests.aDelayFires...` (173 s, of
+  which the two broken cases 74 and 73: each waits its whole 60 s bound),
+  `ForeignLengthTests.theLengthThatIsCheckedIsTheOneCReads` (173 s),
+  `ForeignFollowupTests.aRunWithAnEphemeronEnds` (169 s, two engines),
+  `ForeignCountsTests` (134 s, eight cases), the two binding-table tests of
+  `ForeignCallTests` (128 and 112 s) and
+  `ForeignAwayTests.everyWorkerInC...` (111 s).
+- `ForeignAwayEndTests` spans 1010 s here (2683 and 2937 s in the weekly
+  run) and its six bodies add to 96 s. Of those, making the VM is 5 to 9 s
+  each (34 s in all), the two `terminate` sends 12 s each (each waits its
+  unwinding bound once), the close and save waits 2 to 4 s (the bounds
+  the tests hold on purpose) and the saved image's VM 9 s. The rest of the
+  suite's span (about 900 s here) is not in its bodies: its tests wait for
+  a thread of the shard's pool while the pool runs other tests, so the
+  suite's reported time measures the pool, not the suite.
+
+What could be cut (for the main session; nothing is cut here), with what
+each would stop testing:
+
+1. `ExitTerminationTests.anExitLeftByAReturnInsideAnother...` under a
+   tier's sanitizer with `second: 0` only (about 1230 s less): a second
+   termination one or two slices after the first would be tested in the
+   plain gates and the weekly sanitizer gates only.
+2. `aTerminationAtEveryPoll...` and `aSecondTermination...` under a tier's
+   sanitizer on a stride of polls (every second or fourth): a termination
+   landing at the polls skipped would be tested under the sanitizer only
+   weekly.
+3. The two broken cases of `aDelayFiresWhileEveryRunnerIsInC` and the
+   broken case of `aCallEnteredAfterShutdownLookedIsBounded` under the
+   sanitizer (each waits its whole 60 s bound; about 200 s): the broken
+   variants would show their fault in the plain gates only (a row of
+   `sizedTests`).
+4. Nothing in `ForeignAwayEndTests`: its bodies are 96 s; its span is the
+   pool's.
