@@ -47,8 +47,43 @@ extension ForeignCSuites {
         /// 8fca07b nobody drained it and the readers waited for ever (the
         /// main session's holds-a0); the bound here is 10 s, then the test
         /// writes the bytes itself so that the VM ends.
+        ///
+        /// Thin tests of 2026-12-21 (docs/modules/thin-tests-1221.md, item
+        /// 3): the broken variant shows its fault only when no runner is
+        /// idle when the Delay falls due; an idle runner takes outside
+        /// signals in the broken variant too. The weekly run of 2026-12-21
+        /// read sparesStarted=2 on its failing `(1, broken)` line where every
+        /// passing broken line read 1: a spare started beside the one the
+        /// second reader needed stood idle. So once the readers are in C the
+        /// test settles the runners: for each idle one it forks one more
+        /// reader and waits until that reader is in C too (`extras`), and the
+        /// Delay's Process counts in C (`FT count`) before it writes, so
+        /// `met` says the Delay's Process ran. A round whose Delay fired
+        /// before the runners were settled is void (its signal met a runner
+        /// in Kajo code, which says nothing of the watcher) and is made
+        /// again on a new VM with the Delay twice as long, at most
+        /// `delayRounds` times. `KAJO_FOLLOWUP_IDLE_SPARE=1` (by hand) makes
+        /// a spare idle after the readers are in C: on c0ccea5d with that
+        /// alone the broken case read met (the fault let through).
         @Test(arguments: [1, 2], [false, true])
         func aDelayFiresWhileEveryRunnerIsInC(workers: Int, broken: Bool) throws {
+            let delayRounds = 4
+            var delayMs = 300
+            for round in 1...delayRounds {
+                let voided = try delayRound(workers: workers, broken: broken, delayMs: delayMs, round: round,
+                                            last: round == delayRounds)
+                if !voided {
+                    printMargin("foreign.followup.delay.rounds.\(workers).\(broken)", .ceiling, value: Double(round),
+                                bound: Double(delayRounds), unit: "rounds")
+                    return
+                }
+                delayMs *= 2
+            }
+            Issue.record("every one of \(delayRounds) rounds was void: the Delay fired before the runners were settled")
+        }
+
+        /// One round; answers whether it was void.
+        func delayRound(workers: Int, broken: Bool, delayMs: Int, round: Int, last: Bool) throws -> Bool {
             var sw = ForeignTestSwitches()
             sw.signalsNotWatched = broken
             let vm = try foreignShell(sw, workers: workers)
@@ -59,32 +94,68 @@ extension ForeignCSuites {
             kt_count_reset()
             let n = workers + 1
             let p = try spawnRaw(vm, """
-            | s dl d | s := Semaphore new. dl := Delay forMilliseconds: 300.
-            d := [dl wait. 1 to: \(n) do: [:i | FT pipeWrite: i]] fork.
+            | s dl d | s := Semaphore new. dl := Delay forMilliseconds: \(delayMs).
+            d := [dl wait. FT count. 1 to: \(n) do: [:i | FT pipeWrite: i]] fork.
             [(dl instVarAt: 2) notNil and: [(d slotAt: 3) == (dl instVarAt: 2)]] whileFalse: [ProcessorScheduler yield].
             1 to: \(n) do: [:i | [FT pipeRead. s signal] fork].
-            \(n) timesRepeat: [s wait]. FT count. 0
+            \(n) timesRepeat: [s wait]. 0
             """)
             #expect(until("foreign.followup.delay.readers") { kt_pipe_readers() == Int32(n) || kt_count_now() >= 1 })
+            if ProcessInfo.processInfo.environment["KAJO_FOLLOWUP_IDLE_SPARE"] == "1" {
+                // The forcing run: a short Process while every runner is in
+                // C; a spare is started for it and then stands idle.
+                let q = try spawnRaw(vm, "0")
+                _ = until(nil, 5) { vm.state(of: q) == .terminated }
+                vm.release(q)
+                print("idle-spare forced: sparesStarted=\(vm.vm.counters[.sparesStarted]) idleWorkers=\(vm.vm.idleWorkerCount) delaysFired=\(vm.vm.delayLateness.fired)")
+            }
+            // Settle: every runner (the background workers and every spare
+            // started) is in C. An idle runner is given a reader of its own;
+            // a spare started and not yet idle is waited for (bounded).
+            var extras: [ShellProcess] = []
+            let idleAtReaders = vm.vm.idleWorkerCount
+            func runners() -> Int { workers + Int(vm.vm.counters[.sparesStarted]) }
+            let tSettle = Date()
+            while (runners() != Int(kt_pipe_readers()) || vm.vm.idleWorkerCount > 0) && extras.count < 8
+                    && vm.vm.delayLateness.fired == 0 && kt_count_now() == 0 && Date().timeIntervalSince(tSettle) < awayBound {
+                if vm.vm.idleWorkerCount > 0 {
+                    extras.append(try spawnRaw(vm, "FT pipeRead. 0"))
+                    let want = Int32(n + extras.count)
+                    _ = until(nil, awayBound) { kt_pipe_readers() == want || kt_count_now() >= 1 }
+                } else {
+                    usleep(1000)
+                }
+            }
+            printLargestMargin("foreign.followup.delay.settle", .deadline, value: Date().timeIntervalSince(tSettle), bound: awayBound)
+            let settled = (fired: vm.vm.delayLateness.fired, idle: vm.vm.idleWorkerCount, spares: vm.vm.counters[.sparesStarted],
+                           readers: kt_pipe_readers())
+            let void = settled.fired > 0 || kt_count_now() >= 1 || settled.idle > 0 || runners() != Int(settled.readers)
             let bound: Double = compilerTestsUnderThreadSanitizer ? 60 : 10
             let t0 = Date()
             var met = false
-            while Date().timeIntervalSince(t0) < bound {
+            while !void && Date().timeIntervalSince(t0) < bound {
                 if kt_count_now() >= 1 { met = true; break }
                 usleep(1000)
             }
             let s = Date().timeIntervalSince(t0)
-            if !met { for i in 0..<n { _ = kt_pipe_write(UInt8(100 + i)) } }
-            #expect(until("foreign.followup.delay.end") { vm.state(of: p) == .terminated })
+            // The Delay's bytes when it did not run, and one for each extra
+            // reader in any case.
+            let toWrite = (kt_count_now() >= 1 ? 0 : n) + extras.count
+            for i in 0..<toWrite { _ = kt_pipe_write(UInt8(100 + i)) }
+            #expect(until("foreign.followup.delay.end") { vm.state(of: p) == .terminated && extras.allSatisfy { vm.state(of: $0) == .terminated } })
             vm.release(p)
+            for e in extras { vm.release(e) }
             let c = vm.vm.counters
-            print("foreign followup delay workers=\(workers) readers=\(n) broken=\(broken) met=\(met) s=\(String(format: "%.3f", s)) sparesStarted=\(c[.sparesStarted]) watcherWakes=\(c[.watcherWakes])")
+            print("foreign followup delay workers=\(workers) readers=\(n) broken=\(broken) round=\(round) delayMs=\(delayMs) void=\(void) met=\(met) s=\(String(format: "%.3f", s)) idleAtReaders=\(idleAtReaders) extras=\(extras.count) settled[fired=\(settled.fired) idle=\(settled.idle) sparesStarted=\(settled.spares) inC=\(settled.readers)] sparesStarted=\(c[.sparesStarted]) watcherWakes=\(c[.watcherWakes])")
+            if void && !last { return true }
+            #expect(!void, "the round was void: the Delay fired (\(settled.fired)), a runner was idle (\(settled.idle)) or not every runner was in C (\(settled.readers) of \(workers) workers and \(settled.spares) spares) before the runners were settled")
             if broken {
                 #expect(!met, "with outside signals not watched the Delay's Process ran")
             } else {
                 printMargin("foreign.followup.delay.\(workers)", .deadline, value: s, bound: bound)
                 #expect(met, "the Delay's Process did not run while every runner was in C")
             }
+            return false
         }
 
         /// F2: the watcher, awake from a short call, decides it has nothing
