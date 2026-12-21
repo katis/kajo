@@ -195,8 +195,7 @@ one in each of three runs. In `part1/`:
 Unslowed, alone, plain debug, interleaved with the start's build
 (`runs/counts-plain/`): oldheap median 33.9 s on the head against 34.2 s
 on the start, fragment 35.0 against 35.2 (five each; one run of each side
-read 11 to 13 s for both tests, the bimodal time the reported duration of
-two tests side by side gives). Every head run took one round (12 to 24
+read 11 to 13 s for both tests, cause not read). Every head run took one round (12 to 24
 cycles selected alone, 7 to 17 loaded).
 
 ### Item 2: the held call's line
@@ -234,7 +233,8 @@ case before's. Not explained; the line is the deliverable.
 ### Item 3: the Delay test settles its runners
 
 The reading: the weekly's failing `(1, broken)` line read `sparesStarted=2`
-where every passing broken line in seven weekly runs read 1. An idle
+where the seven passing broken lines of the same weekly run (its four
+test gates) read 1. An idle
 runner takes an outside signal in the broken variant too; a second spare
 started beside the one the second reader needed is such a runner.
 
@@ -259,3 +259,57 @@ the round, the Delay's length, void, met, the extra readers and the state
 at the settle (Delays fired, idle runners, spares started, readers in C).
 The head with the switch passed 2 runs of 2 (one extra reader each case,
 broken cases `met=false`, unbroken `met=true`); plain, 0 extra readers.
+
+### Item 4: where the weekly run's test time went
+
+From kept files only (`~/kajo-weekly/2026-12-14/` and `2026-12-21/`); the
+table is `~/kajo-scratch/thin-tests-1221/part4/table.md`, made by
+`scripts/item4.py`. Nothing was cut. A shard's time is its `Test run`
+line, a process's wall clock; a test's or a suite's reported time includes
+its waits for a thread of the shard's pool, so in the shards that run
+tests side by side (the random programs above all) every test reads about
+the shard's length and per-test growth there says nothing. The five
+largest growths, by shard:
+
+| gate | shard | 12-14 | 12-21 | growth |
+|---|---|---:|---:|---:|
+| tsan-load | compiler | 251 tests, 3386 s | 358 tests, 6116 s | +2729 s |
+| tsan | compiler | 251 tests, 3356 s | 358 tests, 5216 s | +1859 s |
+| tsan-load | random | 10 tests, 2349 s | 17 tests, 3387 s | +1037 s |
+| tsan | random | 10 tests, 1991 s | 17 tests, 2941 s | +950 s |
+| tsan-load | vm | 674 tests, 2768 s | 767 tests, 3556 s | +788 s |
+
+In the plain gates the random shard (+263 to +265 s) and the compiler
+shard (+238 to +248 s) grew alike; in `test-release` the one process grew
+from 86 to 214 s.
+
+- The compiler shard is the sanitizer gates' long pole now. It gained 107
+  tests, of calling C (parts 1 to 4c's follow-up) and the JIT's main-thread
+  suites. The serialized parent `ForeignCSuites` (eighteen suites one after
+  another, because they share the tests' C globals) spans 5100 s under
+  `tsan` and 5279 s under `tsan-load`; its largest child is
+  `ForeignAwayEndTests` (2683 and 2937 s; 286 s plain; part 3), whose
+  `terminateTwiceWhileCHolds` reads 118 s plain and 1119 s under `tsan`
+  (reported times; the suite starts early in the shard and its first test
+  may wait for a thread, so the split inside it is not known), then
+  `ForeignParallelTests` (450 s under `tsan`), `ForeignAwayFollowupTests`
+  and `ForeignAwayTests`. `ExitTerminationTests` (part 2's step 0, a
+  Process terminated at every poll of each exit) reads the shard's whole
+  length (its first test starts first), so its own time is not known from
+  these files.
+- The random shard gained seven parameterized suites: five of the JIT
+  (inlining, inlining with a replacing thread, special sends, parts 3 and
+  4) and two of calling C (`randomProgramsAgreeWithTheirModelCallingC` and
+  its hot JIT form, part 3).
+- The VM shard gained 93 tests, most of them the JIT's (special forms and
+  sends, primitive, exec and allocation forms, blocks with their method).
+
+What could be sized without losing a claim (a row of `sizedTests`, whole in
+the plain gates and in the weekly sanitizer gates, smaller in a tier's
+sanitizer gate): `ForeignAwayEndTests`' held-call cases once their own
+times are read (a test that prints its body's time first), the seven
+new random suites' seed counts under the sanitizer, and
+`ExitTerminationTests`' polls under the sanitizer. None of these is a
+weekly saving unless the weekly sizes them too, and the weekly runs every
+test at full size by its rule; the weekly's growth is the price of the
+week's claims. Nothing is proposed for the plain gates.
