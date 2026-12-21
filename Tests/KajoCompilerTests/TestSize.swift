@@ -53,6 +53,14 @@ struct SizedTest {
 }
 
 let sizedTests: [String: SizedTest] = [
+    "ExitTerminationTests.everyPoll": SizedTest(
+        claim: "a termination at a poll inside each exit leaves the lock free and the exit block run once and whole, the Process ended (aTerminationAtEveryPollLeavesTheExitWhole, aSecondTerminationWaitsForTheSameExit)",
+        tier: "under a tier's sanitizer gate a termination at every second poll (k odd); at every poll in the plain gates of every tier (swift-test, test-release)",
+        full: "a termination at every poll, in every gate, the weekly run's sanitizer gates included"),
+    "ExitTerminationTests.nestedSecond": SizedTest(
+        claim: "an exit inside another, left by a return, keeps its value and its termination, with 0, 1 or 2 slices before a second termination (anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination)",
+        tier: "under a tier's sanitizer gate with no second termination (0) only; with 0, 1 and 2 in the plain gates of every tier (swift-test, test-release)",
+        full: "0, 1 and 2, in every gate, the weekly run's sanitizer gates included"),
     "KernelTestParts.sanitizerTier": SizedTest(
         claim: "the kernel's SUnit tests pass and their events are the protocol (KernelTestPartsTests)",
         tier: "under the sanitizer, every kernel test but the ones in KernelTestParts.weeklyUnderSanitizer, which swift-test and kernel-test run whole in every tier",

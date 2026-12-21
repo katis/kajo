@@ -97,19 +97,34 @@ private let exitCases: [ExitCase] = [
     ExitCase(run: "curtailReturnRun", free: [], counted: true, always: true),
 ]
 
-// Not serialized (the resume list's step 0, docs/modules/resume-list.md):
-// each case builds its own Image and VM from the bytes of `exitsImage` (a
-// global made once) and drives it from its own thread; the cases share no
-// global, file or queue of the process.
-@Suite struct ExitTerminationTests {
+/// The size a tier's sanitizer gate runs (the resume list's step 0,
+/// docs/modules/resume-list.md; the owner, 2026-12-21: "yes to smaller
+/// suite"): the every-poll tests terminate at every second poll (k odd)
+/// there and at every poll elsewhere; the nested-exit test runs with no
+/// second termination there and with 0, 1 and 2 elsewhere. The plain gates
+/// of every tier and the weekly run's gates (`KAJO_TEST_SIZE=full`) run the
+/// suite whole. No assertion and no bound depends on the size.
+private let exitPollStep: Int = sized("ExitTerminationTests.everyPoll", tier: compilerTestsUnderThreadSanitizer ? 2 : 1, full: 1)
+private let exitSeconds: [Int] = sized("ExitTerminationTests.nestedSecond", tier: compilerTestsUnderThreadSanitizer ? [0] : [0, 1, 2], full: [0, 1, 2])
+
+/// One line a case: the size it ran.
+private func printExitSize(_ test: String) {
+    print("exit-size test=\(test) size=\(testSize.rawValue) sanitizer=\(compilerTestsUnderThreadSanitizer) pollStep=\(exitPollStep) seconds=\(exitSeconds)")
+}
+
+// Serialized: the resume list's step 0 ran it unserialized under the
+// brief's clause and took that back (the compiler shard under the loaded
+// sanitizer read 3838 s against 3896, bound by ForeignCSuites).
+@Suite(.serialized) struct ExitTerminationTests {
     @Test(arguments: exitCases)
     fileprivate func aTerminationAtEveryPollLeavesTheExitWhole(_ c: ExitCase) throws {
         let bodyClock = BodyClock("ExitTerminationTests.aTerminationAtEveryPollLeavesTheExitWhole.\(c)"); defer { bodyClock.end() }
+        printExitSize("aTerminationAtEveryPollLeavesTheExitWhole.\(c)")
         let t = try ExitStepped()
         var ended = false
         var landed = 0
         var bad: [String] = []
-        for k in 1...800 where !ended {
+        for k in stride(from: 1, through: 800, by: exitPollStep) where !ended {
             #expect(try t.answer("setUp") == 0)
             let p = try t.spawn(c.run)
             var steps = 0
@@ -149,11 +164,12 @@ private let exitCases: [ExitCase] = [
     @Test(arguments: exitCases.filter { ["mutexRun", "ensureRun", "returnRun", "curtailReturnRun", "notesRun"].contains($0.run) })
     fileprivate func aSecondTerminationWaitsForTheSameExit(_ c: ExitCase) throws {
         let bodyClock = BodyClock("ExitTerminationTests.aSecondTerminationWaitsForTheSameExit.\(c)"); defer { bodyClock.end() }
+        printExitSize("aSecondTerminationWaitsForTheSameExit.\(c)")
         let t = try ExitStepped()
         var ended = false
         var landed = 0
         var bad: [String] = []
-        for k in 1...800 where !ended {
+        for k in stride(from: 1, through: 800, by: exitPollStep) where !ended {
             for j in [1, 2] {
                 #expect(try t.answer("setUp") == 0)
                 let p = try t.spawn(c.run)
@@ -197,9 +213,10 @@ private let exitCases: [ExitCase] = [
     /// block still had to run, dropped the return (the method went on past
     /// its `^` and answered 3, or the Error), and a termination that landed
     /// while the unwinder was leaving an exit was lost.
-    @Test(arguments: ["nestedReturnRun", "nestedHandledRun", "leaveRun"], [0, 1, 2])
+    @Test(arguments: ["nestedReturnRun", "nestedHandledRun", "leaveRun"], exitSeconds)
     func anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination(_ run: String, _ second: Int) throws {
         let bodyClock = BodyClock("ExitTerminationTests.anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination.\(run).\(second)"); defer { bodyClock.end() }
+        printExitSize("anExitLeftByAReturnInsideAnotherKeepsItsValueAndItsTermination.\(run).\(second)")
         let t = try ExitStepped()
         var ended = false
         var landed = 0
