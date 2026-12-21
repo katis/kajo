@@ -780,7 +780,9 @@ unpaired=0`).
 ## The follow-up: buffer calls from several workers, and the hot JIT's 2 ns
 
 Briefed 2026-12-20 by the main session, after part 4c's record (decision
-127), while the owner was away. With a build agent; nothing is built yet.
+127), while the owner was away. Built the same day ("The follow-up as
+built", "The main session's check of the follow-up",
+`docs/decisions/128-calling-c-part-4c-follow-up.md`).
 
 ### What it is
 
@@ -1335,3 +1337,64 @@ Under a clause written first (`gates/thin/clause.txt`): alone on the Mac,
 ten); the same piece passed it on 9270199 an hour before. Not shown to be
 this module's; how often the Linux piece fails it is not counted (the
 piece has no filter and takes 15 minutes).
+
+## The main session's check of the follow-up
+
+2026-12-20 and 21, by the rule written before the agent started
+(`~/kajo-scratch/ffi/part4c/followup/verify/rule.txt`). The record is
+`docs/decisions/128-calling-c-part-4c-follow-up.md`; what follows is what
+was run and where it is. Files under
+`~/kajo-scratch/ffi/part4c/followup/` (`verify/notes.md`).
+
+What is not met beyond the agent's list:
+
+- The tier, started after the weekly run by a detached script
+  (`check/`): the core tier `failed=1` in 14 204 s on c09d95f, not run
+  again. The failure is `swift-test-load`'s
+  `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce(.full, startsRule:
+  true)`, the hold never seen in 120 s: the third time in three modules
+  (part 2's tier, part 3's, this one), in code the follow-up does not
+  touch, cause not known.
+- The weekly run of 2026-12-21 on the same commit: `failed=3`. The two
+  relocation kernel tests read one selecting cycle where two are
+  asserted (three failures in two gates); one broken case of
+  `aDelayFiresWhileEveryRunnerIsInC` did not show its fault under the
+  sanitizer. The relocation tests were counted under a rule written
+  first (`thin/rule.txt`, with an addendum): alone with no load 0 of 10
+  failed on 2ec275e and 0 of 10 on the head (11 to 24 cycles); beside
+  twelve loops at `nice 5` 0 of 10 and 0 of 10 (10 to 22 cycles).
+  Neither reached the weekly's layout, where the test's threads run at
+  priority 37 above the loops and the kernel ends in 5 s. The edge is
+  old there (the minimum of 2 cycles in every weekly run of seven, the
+  same failure once on 2026-11-08). Not shown to be the follow-up's, and
+  not excluded.
+- Clause B4 of the rule lacked a third arm. Beside eight plain loops
+  that call nothing, 80 stops take 6989 to 7038 µs to their safepoints;
+  beside eight span callers 6095 on the head and 5057 on the start. The
+  start's span callers were cheap for a stop because they queued at the
+  pending lock.
+- Two sentences above are stale: `pendingRootCount` and `isQuiescent`
+  read the slots relaxed since cf01729 (`foreignRootPeek`), and
+  `spanNotRooted` was run again by the agent's hand-back.
+
+What was run:
+
+- The diff 2ec275e..c09d95f read whole: no fault found.
+- `slot8` (eight workers, one to five spans a call, collections and
+  saves beside): 40 launches under ten sets of options, rc 0, wrong 0,
+  `foreignSpans=53000` each time (`verify/out/`). Part 4c's programs 44
+  launches and the older ones 56, rc 0.
+- The rows (`rows.sh`, the lock-free way, ms a round): a buffer call 22.5
+  and 242.3 at 1 and 8 callers on the start, 22.7 and 25.1 on the head; a
+  span call 32.1 and 1010.9, 25.3 and 29.9. `price10` pooled, one call of
+  `labs`: interpreted 37.2 ns on 308b694, 36.3 on the start, 35.7 on the
+  head; under the hot JIT 47.0, 48.5 and 47.6.
+- The disassembly diff (`verify/disasm/`): 509 functions, 478 the same,
+  `interpret`, `gatherRoots`, `awayBegin` and `awayEnd` among them.
+- The tier's files: no sanitizer report, one PAST margin (the failed
+  wait) and no THIN one, `arc-check` 162 of 162 names, the A/B's
+  1-worker rows 0.995 to 1.005 at instruction ratios of 1.000.
+
+Not verified: the agent's sanitizer, seeded, release and Linux runs by
+hand; the new Swift tests line by line; the leave-out arms; a forward
+during a span's call by a test.
