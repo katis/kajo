@@ -145,8 +145,10 @@ let foreignTestLibrary: [String: UInt] = {
 func foreignShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), engine: Bool = true, refusal: String? = nil,
                   workers: Int = 2, stress: String = "", relocationStress: String = "", markingStress: String = "",
                   checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, gc: String = "cm",
-                  spareWorkers: Int = 8, keep: Int? = nil, verify: VerificationLevel? = nil) throws -> ShellVM {
+                  spareWorkers: Int = 8, keep: Int? = nil, verify: VerificationLevel? = nil,
+                  sliceMs: Double? = nil) throws -> ShellVM {
     var o = Headless.Options()
+    if let sliceMs { o.sliceMs = sliceMs }
     o.keepSavedImages = keep
     if let verify { o.verify = verify }
     o.heapMiB = 256

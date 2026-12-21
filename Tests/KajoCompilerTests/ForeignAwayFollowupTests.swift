@@ -184,7 +184,16 @@ extension ForeignCSuites {
                 while kt_holding() == 0 && Date().timeIntervalSince(t0) < 10 { usleep(200) }
                 heldInHook.store(kt_holding() == 1, ordering: .relaxed)
             }
-            let vm = try foreignShell(sw, workers: 1)
+            // The follow-up of the thin tests of 2026-12-21: no time slice.
+            // The hook runs with the scheduler lock held (Spares.swift,
+            // watcherLoop), and a Process whose slice ran out between the
+            // gate's opening and its long call is preempted there, which takes
+            // that lock (requeueCurrent): the call could not be made inside the
+            // window and the hook's wait ran out (the tier's failure, 3 of 10
+            // and 2 of 10 beside twelve loops; KAJO_WINDOW_SPIN=1 forces it).
+            // With no slice nothing preempts the Process on that path; the
+            // claim (the call goes away inside the window) is unchanged.
+            let vm = try foreignShell(sw, workers: 1, sliceMs: 0)
             defer { _ = vm.close() }
             kt_count_reset()
             kt_gate_reset()
@@ -195,7 +204,11 @@ extension ForeignCSuites {
             // The fork below the spawned Process's priority (1): a slice
             // that ends while this one polls must not run it before the hold
             // (beside twelve loops it did, 1 run of 5, with no spare started).
-            let p = try spawnRaw(vm, "[FT count] forkAt: 0. [FT gate = 0] whileTrue. FT hold. 0")
+            // KAJO_WINDOW_SPIN=1 (by hand, the follow-up of the thin tests
+            // of 2026-12-21): the Process spins in Kajo code for longer than
+            // a slice between the gate's opening and its long call.
+            let spin = ProcessInfo.processInfo.environment["KAJO_WINDOW_SPIN"] == "1" ? " 1 to: 3000000 do: [:i | i + 1]." : ""
+            let p = try spawnRaw(vm, "[FT count] forkAt: 0. [FT gate = 0] whileTrue.\(spin) FT hold. 0")
             #expect(until("foreign.followup.window.held") { kt_holding() == 1 })
             let bound: Double = compilerTestsUnderThreadSanitizer ? 30 : 5
             let ran = until(broken ? nil : "foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
