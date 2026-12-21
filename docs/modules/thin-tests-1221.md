@@ -313,3 +313,21 @@ new random suites' seed counts under the sanitizer, and
 weekly saving unless the weekly sizes them too, and the weekly runs every
 test at full size by its rule; the weekly's growth is the price of the
 week's claims. Nothing is proposed for the plain gates.
+
+### The counts before the tier
+
+The changed tests (both relocation kernel tests; `aStopDuringAHeldCallReturnsAtOnce`,
+10 cases; `workMadeReadyBesideAHeldFastCallGetsARunner`, 2; the held
+direct buffer test; `aDelayFiresWhileEveryRunnerIsInC`, 4 cases, broken
+ones included), in one filtered `swift test` a run, five times alone and
+five beside twelve `gtimeout 1500 yes` loops (started by the script at nice
+5, killed by pid, 0 alive after each kill), alternating
+(`~/kajo-scratch/thin-tests-1221/runs/counts-plain/`, `counts-tsan/`,
+`scripts/counts.sh`, `scripts/summarize.py`). Every run passed: 10 of 10
+plain and 10 of 10 under ThreadSanitizer, no sanitizer report. Every
+relocation run took one round (selected cycles: plain 12 to 24 alone and 7
+to 17 loaded; under the sanitizer 4 for oldheap and 8 to 11 for fragment);
+every Delay round was the first (none void, 0 extra readers). Times
+(reported, medians of five): under the sanitizer oldheap 58.1 s alone and
+101.2 s loaded, fragment 135.3 and 232.9 s, the Delay test 163 to 171 s,
+the held-call stops 48 to 72 s.
