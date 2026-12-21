@@ -50,11 +50,12 @@ private func fragmentKernel(_ iterations: Int) -> String {
 }
 private let fragmentSource = fragmentKernel(fragmentIterations)
 
-/// `run: i of: 4` on four workers; the summed checksum and the runtime
-/// (stopped by the caller). With `finishCycle`, a marking cycle still
-/// running when the kernel ends is waited for.
-private func runKernel(_ src: String, heapBlocks: Int, relocate: Bool?, perturb: Bool = false,
-                       young: YoungMode = YoungConfig().mode, finishCycle: Bool = false) throws -> (Int64, Runtime) {
+/// The runtime the kernel runs on: four workers, a marker thread, a cycle at
+/// every scavenge and every live block selected (or, with `relocate` nil,
+/// the stop-the-world oracle). `slowdown` above 1 slows the marker
+/// (`markerSlowdown`), for the relocating runtime only.
+private func kernelRuntime(_ src: String, heapBlocks: Int, relocate: Bool?, perturb: Bool = false,
+                           young: YoungMode = YoungConfig().mode, slowdown: Int = 1) throws -> Runtime {
     let rt = try Runtime(src, background: 4, heapBlocks: heapBlocks, entries: 1 << 21, pollEvery: 256, start: false,
                          configure: { c in
                              c.nursery.bytes = 1 << 20
@@ -67,9 +68,18 @@ private func runKernel(_ src: String, heapBlocks: Int, relocate: Bool?, perturb:
                              c.relocation.enabled = relocate
                              c.relocation.stress = [.relocateEveryLiveBlock, .relocateAtEveryCycle]
                              c.relocation.cap = 0.9
+                             if slowdown > 1 { c.marking.testSwitches.markerSlowdown = slowdown }
                              if perturb { c.perturb = Perturbation(seed: 7, probability: 0.05, maxSleepUs: relocationPerturbSleepUs) }
                          })
     rt.start()
+    return rt
+}
+
+/// One round of the kernel on `rt`: `run: i of: 4` on its four workers, the
+/// summed checksum. With `finishCycle`, a marking cycle still running when
+/// the kernel ends is waited for.
+private func kernelRound(_ rt: Runtime, relocate: Bool?, young: YoungMode = YoungConfig().mode,
+                         finishCycle: Bool = false, slowdown: Int = 1) -> Int64 {
     let t0 = now()
     var ps: [Oop] = []
     for i in 0..<4 { ps.append(rt.spawn("run:of:", [int(Int64(i)), int(4)])) }
@@ -89,13 +99,27 @@ private func runKernel(_ src: String, heapBlocks: Int, relocate: Bool?, perturb:
         // says where each round stood when its kernel ended.
         let atEnd = (rt.marking, rt.relocation, rt.phase)
         let t1 = now()
+        // A slowed marker (the forcing run) runs at its speed while the
+        // cycle the kernel started finishes, and is slowed again for the
+        // next round: a slowdown in CPU under the wait's wall clock would
+        // decide the wait by where the cycle stood (AGENTS.md).
+        if slowdown > 1 { rt.vm.setMarkerSlowdown(1) }
+        defer { if slowdown > 1 { rt.vm.setMarkerSlowdown(slowdown) } }
         if !eventually(underThreadSanitizer ? 600 : 120, margin: "relocation.runKernel.idle", { rt.phase == .idle }) {
             Issue.record("the cycle the kernel started did not finish: \(rt.phase) \(rt.marking)")
         }
         let m = rt.marking, r = rt.relocation
         print("relocation round: kernel \(Double(t1 - t0) / 1e9) s, at its end phase \(atEnd.2) cycles \(atEnd.0.cycles) completed \(atEnd.0.cyclesCompleted) planned \(atEnd.1.cyclesPlanned) selected \(atEnd.1.cyclesSelected); finished in \(Double(now() - t1) / 1e9) s: cycles \(m.cycles) completed \(m.cyclesCompleted) planned \(r.cyclesPlanned) selected \(r.cyclesSelected); marker CPU \(Double(m.markerCpuNs) / 1e9) s, pass wall \(Double(r.passWallNs) / 1e9) s CPU \(Double(r.passCpuNs) / 1e9) s, final marks \(Double(m.finalMarkNs) / 1e9) s")
     }
-    return (ps.map { rt.result($0) }.reduce(0, &+), rt)
+    return ps.map { rt.result($0) }.reduce(0, &+)
+}
+
+/// `run: i of: 4` on four workers, one round on a runtime of its own; the
+/// summed checksum and the runtime (stopped by the caller).
+private func runKernel(_ src: String, heapBlocks: Int, relocate: Bool?, perturb: Bool = false,
+                       young: YoungMode = YoungConfig().mode, finishCycle: Bool = false) throws -> (Int64, Runtime) {
+    let rt = try kernelRuntime(src, heapBlocks: heapBlocks, relocate: relocate, perturb: perturb, young: young)
+    return (kernelRound(rt, relocate: relocate, young: young, finishCycle: finishCycle), rt)
 }
 
 /// Part 3b, step 0c (docs/modules/native-tier-compile.md): perturbation's
@@ -154,26 +178,51 @@ private func kernelEnds(_ rt: Runtime, _ name: String) {
     if !ended { Issue.record("\(name): \(why); \(rt.vm.liveProcessCount) Processes still live") }
 }
 
+/// Thin tests of 2026-12-21 (docs/modules/thin-tests-1221.md, item 1): the
+/// marker slowed by hand for the relocating runtime
+/// (`KAJO_RELOC_MARKER_SLOWDOWN=<n>`, the forcing run: at 16 the old form
+/// read one selecting cycle in each of its three runs).
+private let relocMarkerSlowdown = getenv("KAJO_RELOC_MARKER_SLOWDOWN").flatMap { Int(String(cString: $0)) } ?? 1
+
+/// The most rounds a test runs before it says the collector did not reach
+/// two selecting cycles; each round must also begin a marking cycle.
+private let relocationRoundCeiling = 8
+
+/// The kernel is a fixed amount of work and the collector must select
+/// blocks in two cycles while it runs; with the marker on efficiency cores
+/// or behind the workers (the weekly run's layout: the test's threads above
+/// the load loops) one round ended with one (thin tests of 2026-12-21,
+/// item 1). So the kernel goes on until the collector has selected in two
+/// cycles: whole rounds on the same runtime, each round's checksum compared
+/// with the oracle's (each round builds its own state from the worker's
+/// seed, so each is the oracle's work again), each round's cycle let
+/// finish. A round that begins no marking cycle is the collector making no
+/// progress and fails; past `relocationRoundCeiling` rounds the test fails.
+/// The rounds taken are printed and are a margin (`relocation.<name>.rounds`).
+/// The old form repeated the whole round on a new runtime at most three
+/// times, each having to see two cycles alone; it is gone.
 private func underRelocation(_ src: String, heapBlocks: Int, _ name: String) throws {
     let (a, stw) = try runKernel(src, heapBlocks: heapBlocks, relocate: nil)
     stw.stop()
-    var (b, rt) = try runKernel(src, heapBlocks: heapBlocks, relocate: true, finishCycle: true)
-    // Two selecting cycles need the marker to keep up with four workers;
-    // in the release suite, beside every other test, it once completed one
-    // (module 10's gate run; 8 and 9 alone). The round is repeated, never
-    // the assertion weakened (AGENTS.md): at most three runs.
-    var attempts = 1
-    while rt.relocation.cyclesSelected < 2 && attempts < 3 {
-        #expect(a == b)
-        rt.noFailures()
-        rt.stop()
-        (b, rt) = try runKernel(src, heapBlocks: heapBlocks, relocate: true, finishCycle: true)
-        attempts += 1
+    let rt = try kernelRuntime(src, heapBlocks: heapBlocks, relocate: true, slowdown: relocMarkerSlowdown)
+    let t0 = now()
+    var rounds = 0
+    var sums: [Int64] = []
+    var stalled = false
+    while true {
+        let cyclesBefore = rt.vm.markingCycleNow
+        let b = kernelRound(rt, relocate: true, finishCycle: true, slowdown: relocMarkerSlowdown)
+        rounds += 1
+        sums.append(b)
+        #expect(a == b, "round \(rounds): \(b) where the oracle read \(a)")
+        if rt.relocation.cyclesSelected >= 2 || rounds >= relocationRoundCeiling { break }
+        if rt.vm.markingCycleNow == cyclesBefore { stalled = true; break }
     }
-    if attempts > 1 { print("\(name) under relocation: \(attempts) runs to see two selecting cycles") }
-    #expect(a == b)
     let r = rt.relocation
     let m = rt.marking
+    print("\(name) under relocation: rounds=\(rounds) selected=\(r.cyclesSelected) planned=\(r.cyclesPlanned) cycles=\(m.cycles) completed=\(m.cyclesCompleted) slowdown=\(relocMarkerSlowdown) s=\(String(format: "%.1f", Double(now() &- t0) / 1e9)) sums=\(sums.allSatisfy { $0 == a } ? "all equal" : "\(sums) oracle \(a)")")
+    printMargin("relocation.\(name).rounds", .ceiling, value: Double(rounds), bound: Double(relocationRoundCeiling), unit: "rounds")
+    if stalled { Issue.record("\(name): round \(rounds) began no marking cycle (\(r.cyclesSelected) selecting so far)") }
     #expect(m.missed == 0 && r.verifierFailures == 0 && r.parksWhileRelocating == 0)
     // The relocation verifier runs at every pause from a final mark that
     // selected blocks to the first pause after the cycle: at least once
