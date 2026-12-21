@@ -594,7 +594,7 @@ by hand (`followup/part3/`, `run-shard.sh`; the command line in
   `ForeignAwayTests.everyWorkerInC...` (111 s).
 - `ForeignAwayEndTests` spans 1010 s here (2683 and 2937 s in the weekly
   run) and its six bodies add to 96 s. Of those, making the VM is 5 to 9 s
-  each (34 s in all), the two `terminate` sends 12 s each (each waits its
+  each (39 s in all), the two `terminate` sends 12 s each (each waits its
   unwinding bound once), the close and save waits 2 to 4 s (the bounds
   the tests hold on purpose) and the saved image's VM 9 s. The rest of the
   suite's span (about 900 s here) is not in its bodies: its tests wait for
