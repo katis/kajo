@@ -246,7 +246,7 @@ ClassBuilder class >> reshape: aBehavior own: ownNames meta: isMeta into: shapes
 
 { #category : #removing }
 ClassBuilder class >> remove: aClass [
-	"Remove aClass from the image (Smalltalk removeClass:): refused while it has subclasses or instances, while a method outside it names it, or while a Process runs one of its methods. Its methods go, its class variables' Bindings are forgotten, Smalltalk forgets the name; the class object stays in the VM's class table, renamed AnObsolete<Name>."
+	"Remove aClass from the image (Smalltalk removeClass:): refused while it has subclasses or instances, while a method outside it names it, or while a Process runs one of its methods. Its methods go, its class variables' Bindings are forgotten, Smalltalk forgets the name, the class leaves the resume list; the class object stays in the VM's class table, renamed AnObsolete<Name>."
 	| methods result oldName |
 	self checkWritable: aClass name.
 	oldName := aClass name.
@@ -258,6 +258,7 @@ ClassBuilder class >> remove: aClass [
 	result isString ifTrue: [^ ClassDefinitionError new signal: result].
 	methods do: [:m | Pragma noteRemoved: m].
 	Smalltalk forgetClass: aClass.
+	Smalltalk leaveResumeList: aClass.
 	"Types 2: the listener hears the name the class had (the class object is AnObsolete<Name> now)."
 	Smalltalk noteChange: #classRemoved of: oldName in: aClass.
 	^ aClass

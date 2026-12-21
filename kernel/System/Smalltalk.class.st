@@ -10,6 +10,10 @@ Class {
 		'undeclared',
 		'packages',
 		'resumes',
+		'resumeList',
+		'resumeErrors',
+		'lastResumeError',
+		'resumeWaiters',
 		'registryLock',
 		'classTypes',
 		'changeListener',
@@ -329,7 +333,8 @@ Smalltalk class >> writeTonel: aDirectory [
 
 { #category : #initialization }
 Smalltalk class >> initializeKernel [
-	"Run by the image build before the image is saved: each class's own class-side initialize, superclasses first, then the pragma index."
+	"Run by the image build before the image is saved: the resume list set to the kernel's four, then each class's own class-side initialize, superclasses first (a class joins the resume list there), then the pragma index."
+	self registry: [self initializeResumeList].
 	self classesSuperclassesFirst do: [:c |
 		(c class includesSelector: #initialize) ifTrue: [c initialize]].
 	Pragma rebuildIndex.
@@ -486,6 +491,56 @@ Smalltalk class >> primWriteFile: aPath contents: aString [
 ]
 
 { #category : #snapshots }
+Smalltalk class >> initializeResumeList [
+	"The resume list as the image build starts it: the kernel's four, in the order the hook sent them before the list existed. Sent under the registry lock."
+	resumeList := OrderedCollection new.
+	resumeList add: Delay; add: Ephemeron; add: View; add: UIEventLoop
+]
+
+{ #category : #snapshots }
+Smalltalk class >> joinResumeList: aClass [
+	"aClass is told resumeAfterSnapshot (on its class side) each time this image resumes in a new VM, after the members that joined before it: it opens or allocates again what it owns outside the heap (a timer, a native view, C memory, a file). A second join changes nothing and keeps its place. Refused with an Error that says why: anything but a class, a removed class, Smalltalk itself (it runs the list), and a class that does not understand resumeAfterSnapshot on its class side. Answers aClass."
+	(aClass isBehavior and: [aClass isMeta not])
+		ifFalse: [^ self error: 'the resume list takes a class, not ' , aClass printString].
+	aClass isObsolete
+		ifTrue: [^ self error: 'the resume list takes no removed class (' , aClass name asString , ')'].
+	aClass == self
+		ifTrue: [^ self error: 'Smalltalk runs the resume list and does not join it'].
+	(aClass respondsTo: #resumeAfterSnapshot)
+		ifFalse: [^ self error: aClass name asString , ' does not understand resumeAfterSnapshot on its class side'].
+	self registry: [
+		| members |
+		members := self resumeListMembers.
+		(members includes: aClass) ifFalse: [members add: aClass]].
+	^ aClass
+]
+
+{ #category : #snapshots }
+Smalltalk class >> lastResumeError [
+	"The last error a member of the resume list raised when told, as text ('<Class>: <message>'), or nil."
+	^ self registry: [lastResumeError]
+]
+
+{ #category : #snapshots }
+Smalltalk class >> leaveResumeList: aClass [
+	"aClass is no longer told after a resume (a removed class leaves by itself: ClassBuilder remove:). Nothing when it is not a member. Answers aClass."
+	self registry: [self resumeListMembers remove: aClass ifAbsent: [nil]].
+	^ aClass
+]
+
+{ #category : #snapshots }
+Smalltalk class >> noteResumeError: anError of: aClass [
+	"One line on the Transcript, the count and the text kept: a member that raised when told after a resume."
+	| text |
+	text := [anError messageText asString] on: Error do: [:e | e return: anError class name asString].
+	text := aClass name asString , ': ' , text.
+	self registry: [
+		resumeErrors := self resumeErrors + 1.
+		lastResumeError := text].
+	Transcript showLine: 'resume list: ' , text
+]
+
+{ #category : #snapshots }
 Smalltalk class >> primSaveDirectory [
 	"The host's save folder as a String, or nil where the host gives none (primitive 142 with no argument)."
 	<primitive: 142>
@@ -501,18 +556,53 @@ Smalltalk class >> primSnapshot: aNameOrNil [
 
 { #category : #snapshots }
 Smalltalk class >> resumeAfterSnapshot [
-	"The image resumed in a new VM: arm again what lived in the old one's host (the Delays' timers) and make sure the finalization Process exists. The Transcript and the event stream go to the new host by themselves."
-	Delay resumeAfterSnapshot.
-	Ephemeron resumeAfterSnapshot.
-	View resumeAfterSnapshot.
-	UIEventLoop resumeAfterSnapshot.
-	resumes := self resumeCount + 1
+	"The image resumed in a new VM: tell each class of the resume list, in the order they joined, so that it opens or allocates again what lived in the old VM's host (the kernel's four first: the Delays' timers, the finalization Process, the native views, the event loop's Semaphore). Each send is guarded (resumeMembers:). Then the resume is counted, whatever the members did, and every Process waiting in waitUntilResumed: goes on. Other saved Processes are not held back meanwhile: one that must not run before the list was told waits in waitUntilResumed:."
+	| waiters |
+	self resumeMembers: self resumeList.
+	self registry: [
+		resumes := self resumeCount + 1.
+		waiters := resumeWaiters.
+		resumeWaiters := nil].
+	waiters isNil ifFalse: [waiters do: [:s | s signal]]
 ]
 
 { #category : #snapshots }
 Smalltalk class >> resumeCount [
-	"How many times this image was resumed and its hook ran to the end (a host waits for it before building views the hook would detach)."
+	"How many times this image was resumed and its resume list was told (a host waits for it before building views the hook would detach; a Process waits for it with waitUntilResumed:). Counted after the list whatever its members did."
 	^ resumes ifNil: [0]
+]
+
+{ #category : #snapshots }
+Smalltalk class >> resumeErrors [
+	"How many times a member of the resume list raised an Error when told (each was one Transcript line; the next member was told all the same)."
+	^ self registry: [resumeErrors ifNil: [0]]
+]
+
+{ #category : #snapshots }
+Smalltalk class >> resumeList [
+	"The classes told after a resume, in the order they are told: a copy."
+	^ self registry: [self resumeListMembers asArray]
+]
+
+{ #category : #snapshots }
+Smalltalk class >> resumeListMembers [
+	"The resume list itself (sent under the registry lock); the kernel's four when the image build did not set it."
+	resumeList isNil ifTrue: [self initializeResumeList].
+	^ resumeList
+]
+
+{ #category : #snapshots }
+Smalltalk class >> resumeMembers: aCollection [
+	"Tell each class of aCollection, in its order, that the image resumed (resumeAfterSnapshot). Each send is guarded: an Error is one Transcript line with the class and the error's text, counted (resumeErrors) and kept (lastResumeError), never a stop for the debugger, and the next class is told. A removed class is skipped. Answers how many raised. resumeAfterSnapshot runs it over the resume list; a test runs it over classes of its own."
+	| raised |
+	raised := 0.
+	aCollection do: [:c |
+		c isObsolete ifFalse: [
+			[c resumeAfterSnapshot] on: Error do: [:e |
+				raised := raised + 1.
+				self noteResumeError: e of: c.
+				e return: nil]]].
+	^ raised
 ]
 
 { #category : #snapshots }
@@ -523,13 +613,25 @@ Smalltalk class >> saveDirectory [
 
 { #category : #snapshots }
 Smalltalk class >> snapshot: aNameOrNil [
-	"Save the image with every Process in it: given a file name, into the host's save folder (Smalltalk saveDirectory) under that name; given nil, to the VM's host. A name is one path component, never a path: 1 to 255 bytes of UTF-8, no / and no ASCII control character (NUL included, any byte below 0x20, and 0x7F), not . or .., not starting with a dot. A name the rule refuses, a host with no save folder and a write the host refused signal an Error with the reason. Answers false here; the saved image resumes this Process with true, after the hook that re-arms what the VM does not save (module 8c)."
+	"Save the image with every Process in it: given a file name, into the host's save folder (Smalltalk saveDirectory) under that name; given nil, to the VM's host. A name is one path component, never a path: 1 to 255 bytes of UTF-8, no / and no ASCII control character (NUL included, any byte below 0x20, and 0x7F), not . or .., not starting with a dot. A name the rule refuses, a host with no save folder and a write the host refused signal an Error with the reason. Answers false here; the saved image resumes this Process with true, after the resume list was told (resumeAfterSnapshot: the members re-arm what the VM does not save; module 8c)."
 	| resumed |
 	Delay prepareSnapshot.
 	resumed := self primSnapshot: aNameOrNil.
 	resumed isString ifTrue: [^ self error: 'the image was not saved: ' , resumed].
 	resumed ifTrue: [self resumeAfterSnapshot].
 	^ resumed
+]
+
+{ #category : #snapshots }
+Smalltalk class >> waitUntilResumed: aCount [
+	"Wait until this image was resumed more than aCount times and its resume list was told, then answer resumeCount. aCount is resumeCount read before the save: a Process that must not run in a resumed image before the list was told (the other saved Processes are not held back) waits here. Answers at once when the count is already past; with no resume to come it waits for good."
+	| s |
+	[s := self registry: [
+		self resumeCount > aCount ifFalse: [
+			resumeWaiters isNil ifTrue: [resumeWaiters := OrderedCollection new].
+			resumeWaiters add: Semaphore new]].
+	 s isNil] whileFalse: [s wait].
+	^ self resumeCount
 ]
 
 { #category : #sources }
