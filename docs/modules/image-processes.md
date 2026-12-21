@@ -174,6 +174,10 @@ resumeAfterSnapshot` makes sure the finalization Process exists. A Delay
 registers itself with its class while it is waited on (`Delay>>wait`,
 unregistering in an `ensure:`), under a Mutex. The Transcript and the
 event stream need nothing: their primitives reach the new host.
+Since the resume list (`docs/modules/resume-list.md`) these steps, four
+by then (Delay, Ephemeron, View, UIEventLoop), are the first members of a
+list that any class joins (`Smalltalk joinResumeList:`), each send
+guarded, and `Smalltalk waitUntilResumed:` is the wait for them.
 
 ## The loader's rules
 

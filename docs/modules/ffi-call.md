@@ -902,6 +902,20 @@ Nothing else: no C, no Swift.
 - **What no check catches.** A wrong declaration (a type that is not the
   C function's) corrupts memory or ends the process. A binding is as
   powerful as C.
+- **Across a restart** (the resume list, `docs/modules/resume-list.md`).
+  Nothing of C memory is saved with the image: in the next launch an old
+  address or `ExternalBytes` is a ForeignError when used, and its
+  finalizer frees nothing. A class that owns C memory joins the resume
+  list and allocates again in its hook:
+  `MyBuffer class >> initialize [Smalltalk joinResumeList: self]`
+  (run by the image build; a class defined live joins where it is
+  defined), and
+  `MyBuffer class >> resumeAfterSnapshot [bytes := ExternalBytes new: 16]`.
+  The hook runs in the Process that saved, after the kernel's four, in the
+  order the classes joined; an Error in it is one Transcript line and the
+  next member is told. Other saved Processes are not held back: one that
+  uses the memory reads `Smalltalk resumeCount` before the save and waits
+  in `Smalltalk waitUntilResumed: count` first.
 
 ## The main session's check
 
