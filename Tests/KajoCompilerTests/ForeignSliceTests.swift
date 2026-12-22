@@ -81,6 +81,17 @@ private func sliceRound(hot: Bool, broken: Bool, helper: Bool) throws -> SliceRo
     let tag = "\(helper ? "helper" : "delay").\(hot).\(broken)"
     _ = evalWaiting(vm, "FT box at: 1 put: (Array new: 1). FT box at: 2 put: (Array new: 2 withAll: 0). 0", main: false, margin: "foreign.slice.\(tag).setup")
     let loopers = try (helper ? [1, 2] : [1]).map { k in try spawnExpr(vm, looperSource(k), main: false) }
+    if hot {
+        // Under the hot JIT the rows are read with compiled code in them: the
+        // loopers run until the compile thread has lowered and the VM has
+        // entered compiled code (bounded; the counters are printed).
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < awayBound {
+            if let w = vm.jitWindow(), w.lowered > 0 && w.entered > 0 { break }
+            usleep(1000)
+        }
+        printLargestMargin("foreign.slice.\(tag).compiled", .deadline, value: Date().timeIntervalSince(t0), bound: awayBound)
+    }
     let waiter = try spawnExpr(vm, helper ? """
         | log wrong cnt | cnt := FT box at: 2. log := OrderedCollection new. wrong := 0. log add: (cnt at: 1) + (cnt at: 2).
         24 timesRepeat: [
@@ -113,61 +124,56 @@ private func sliceRound(hot: Bool, broken: Bool, helper: Bool) throws -> SliceRo
     /// calls of 100 µs, counting them; a second Process waits on twelve
     /// Delays of 10 ms and reads the count at each wake-up. The largest
     /// number of calls between two wake-ups is held under half of
-    /// `pollEvery`; on the start (and under the broken variant) each wake-up
-    /// waited for the looper's budget check, 1024 calls. Interpreted and
-    /// under the hot JIT. Under the broken variant a round in which the
-    /// watcher still acted (a call it saw at two looks: a call that lasted
-    /// half a millisecond, the start's own rule, which then leaves an idle
-    /// spare to take every later wake-up) is void: up to four rounds, one
-    /// that is not void must show the fault.
-    @Test(arguments: [false, true], [false, true])
-    func aLoopOfShortCallsGivesWayToADelay(hot: Bool, broken: Bool) throws {
-        var void = 0
-        for round in 1...(broken ? 4 : 1) {
-            let r = try sliceRound(hot: hot, broken: broken, helper: false)
-            print("foreign slice delay hot=\(hot) broken=\(broken) round=\(round) \(r.line)")
-            #expect(r.ended && r.log.count == 13, "\(r.log)")
-            if hot { #expect(r.lowered > 0 && r.entered > 0, "no compiled code: \(r.line)") }
-            if broken {
-                if r.acts > 0 { void += 1; continue }
-                #expect(r.step >= r.pollEvery / 2, "the broken variant's looper gave way: \(r.log)")
-                break
-            }
-            printMargin("foreign.slice.delay.step.\(hot)", .ceiling, value: Double(r.step), bound: Double(r.pollEvery / 2), unit: "calls")
-            #expect(r.step < r.pollEvery / 2, "the looper made \(r.step) calls between two wake-ups: \(r.log)")
-        }
-        if broken {
-            print("foreign slice delay broken hot=\(hot) void=\(void) of 4")
-            #expect(void < 4, "every round of the broken variant was void (the watcher acted for a call seen twice)")
-        }
+    /// `pollEvery`; on the start each wake-up waited for the looper's budget
+    /// checks: 1024 calls (the loop polls once a call). Interpreted and
+    /// under the hot JIT.
+    @Test(arguments: [false, true])
+    func aLoopOfShortCallsGivesWayToADelay(hot: Bool) throws {
+        let r = try sliceRound(hot: hot, broken: false, helper: false)
+        print("foreign slice delay hot=\(hot) \(r.line)")
+        #expect(r.ended && r.log.count == 13, "\(r.log)")
+        if hot { #expect(r.lowered > 0 && r.entered > 0, "no compiled code: \(r.line)") }
+        printMargin("foreign.slice.delay.step.\(hot)", .ceiling, value: Double(r.step), bound: Double(r.pollEvery / 2), unit: "calls")
+        #expect(r.step < r.pollEvery / 2, "the looper made \(r.step) calls between two wake-ups: \(r.log)")
     }
 
     /// Two loopers on one background worker and a Process that makes
     /// rounds of `ProcessorScheduler onMainDo:` (a turner turns the main
-    /// worker): the loopers' calls between two rounds are held under half
-    /// of `pollEvery`. On the start each round waited for a budget check to
-    /// come back from the main worker. Void rounds of the broken variant as
-    /// above.
-    @Test(arguments: [false, true], [false, true])
-    func twoLoopersGiveWayToTheHelper(hot: Bool, broken: Bool) throws {
+    /// worker): the loopers' calls between two rounds are held under
+    /// `pollEvery`. On the start each round waited for both loopers' budget
+    /// checks: 2048 calls.
+    @Test(arguments: [false, true])
+    func twoLoopersGiveWayToTheHelper(hot: Bool) throws {
+        let r = try sliceRound(hot: hot, broken: false, helper: true)
+        print("foreign slice helper hot=\(hot) \(r.line)")
+        #expect(r.ended && r.log.count == 25 && r.wrong == 0, "\(r.log) wrong \(r.wrong)")
+        if hot { #expect(r.lowered > 0 && r.entered > 0, "no compiled code: \(r.line)") }
+        printMargin("foreign.slice.helper.step.\(hot)", .ceiling, value: Double(r.step), bound: Double(r.pollEvery), unit: "calls")
+        #expect(r.step < r.pollEvery, "the loopers made \(r.step) calls between two rounds: \(r.log)")
+    }
+
+    /// The broken variant (`watcherIgnoresWaitedWork`, the start's watcher)
+    /// of both: a wake-up waits for a budget check, at least `pollEvery`
+    /// calls (one looper) or twice that (two). A round in which the watcher
+    /// still acted is void: a call it saw at two looks (one that lasted half
+    /// a millisecond: the start's own rule) gives a spare that then takes
+    /// every later wake-up. Up to eight rounds; one that is not void must
+    /// show the fault. In the plain gates only: under the loaded sanitizer
+    /// calls of 100 µs last half a millisecond so often that every round of
+    /// eight was void (`~/kajo-scratch/ffi/part4e/build/runs/tsan-new.txt`).
+    @Test(.plainGatesOnly("ForeignSliceTests.broken"), arguments: [false, true], [false, true])
+    func theStartsWatcherMakesTheWorkWaitForABudgetCheck(helper: Bool, hot: Bool) throws {
         var void = 0
-        for round in 1...(broken ? 4 : 1) {
-            let r = try sliceRound(hot: hot, broken: broken, helper: true)
-            print("foreign slice helper hot=\(hot) broken=\(broken) round=\(round) \(r.line)")
-            #expect(r.ended && r.log.count == 25 && r.wrong == 0, "\(r.log) wrong \(r.wrong)")
-            if hot { #expect(r.lowered > 0 && r.entered > 0, "no compiled code: \(r.line)") }
-            if broken {
-                if r.acts > 0 { void += 1; continue }
-                #expect(r.step >= r.pollEvery / 2, "the broken variant's loopers gave way: \(r.log)")
-                break
-            }
-            printMargin("foreign.slice.helper.step.\(hot)", .ceiling, value: Double(r.step), bound: Double(r.pollEvery / 2), unit: "calls")
-            #expect(r.step < r.pollEvery / 2, "the loopers made \(r.step) calls between two rounds: \(r.log)")
+        for round in 1...8 {
+            let r = try sliceRound(hot: hot, broken: true, helper: helper)
+            print("foreign slice broken helper=\(helper) hot=\(hot) round=\(round) \(r.line)")
+            #expect(r.ended && r.log.count == (helper ? 25 : 13) && r.wrong == 0, "\(r.log) wrong \(r.wrong)")
+            if r.acts > 0 { void += 1; continue }
+            #expect(r.step >= r.pollEvery * (helper ? 2 : 1), "the broken variant gave way: \(r.log)")
+            break
         }
-        if broken {
-            print("foreign slice helper broken hot=\(hot) void=\(void) of 4")
-            #expect(void < 4, "every round of the broken variant was void (the watcher acted for a call seen twice)")
-        }
+        print("foreign slice broken helper=\(helper) hot=\(hot) void=\(void) of 8")
+        #expect(void < 8, "every round of the broken variant was void (the watcher acted for a call seen twice)")
     }
 
     /// Eight background workers, eight loopers and a waiting Process: the

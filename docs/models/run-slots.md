@@ -73,10 +73,14 @@ the word's store of "inside".
 `docs/modules/ffi-call-slices.md`, 2026-12-22. A runner that loops over
 short C calls is in C at nearly every look of the watcher, but no one call
 lasts two looks, and the start's watcher gives a runner only to a call it
-saw at two looks. Part 4e's rule (W): at each look the watcher counts the
-looks in a row at which work waited and every runner holding a slot was
-away (`runnersAway` against `holders`); after a slice's worth of such looks
-it acts as for a call seen twice. W adds no word, no ordering, no state to
+saw at two looks. Part 4e's rule (W): the watcher counts the looks, since
+work began to wait, at which every runner holding a slot was away
+(`runnersAway` against `holders`); a look with no work waiting sets the
+count back, a look that finds a runner inside does not count; after a
+slice's worth of such looks, at a look that finds every runner away, it
+acts as for a call seen twice. (The rule as first built counted looks in a
+row; under the sanitizer and load a loop's own Kajo code broke the row too
+often, `docs/modules/ffi-call-slices.md`, "As built".) W adds no word, no ordering, no state to
 sleep in and no wake: it changes what a look decides. The model gains:
 
 - `calls`: a runner makes this many calls back to back (each comes back,
@@ -84,9 +88,10 @@ sleep in and no wake: it changes what a look decides. The model gains:
   so claim 1 is read beside a call that stands at the end;
 - `looks`: the watcher keeps looking after its first look (it took the
   lock for each, as the code does);
-- `waitedLooks`: W's rule (0 is the start's watcher): at that many looks in
-  a row that found work ready and every runner away, a spare takes the work
-  (the hint is cleared under the lock);
+- `waitedLooks`: W's rule (0 is the start's watcher): at that many looks
+  that found work ready and every runner away (a look with no work ready
+  sets the count back), at such a look, a spare takes the work (the hint is
+  cleared under the lock);
 - the probe `witnessWaitedAct` (not a rule): its witnesses are the states in
   which the watcher acted for waited work while a runner still had a call
   to make.
@@ -95,13 +100,15 @@ The configuration `loopingCalls`: one fast runner, three calls back to back,
 the last one stands, the producer makes work ready, four looks after the
 first, the rule at two looks.
 
-Results (`~/kajo-scratch/ffi/part4e/build/part2/model-2.txt`):
+Results (`~/kajo-scratch/ffi/part4e/build/part2/model-3.txt`, the rule as
+built; `model-2.txt` is the first form's, looks in a row: 2476, 1245 and
+2366 states, the same witnesses):
 
 | run | states | claim 1 | witnesses |
 |---|---|---|---|
-| `loopingCalls`, store buffers | 2476 | holds | 637 |
-| `loopingCalls`, sequential consistency | 1245 | holds | 268 |
-| `loopingCalls` with W's rule off | 2366 | holds | 0 |
+| `loopingCalls`, store buffers | 2536 | holds | 637 |
+| `loopingCalls`, sequential consistency | 1285 | holds | 268 |
+| `loopingCalls` with W's rule off | 2474 | holds | 0 |
 
 So W is not a safety rule: claim 1 holds without it (the watcher is awake
 and has looked). What it adds is the act: with the rule off no state of
@@ -115,7 +122,7 @@ show, not the model's.
 The new configuration with each of part 4b's rules off once: each finds
 claim 1 there (`readersReadWords`, `wordSeqCst`, `runnerLoads`,
 `watcherRechecks`, `asleepSeqCst`), so `loopingCalls` reaches every older
-rule (`model-2.txt`). The first run (`model-1.txt`) found no witness: the
+rule (`model-3.txt`). The first run (`model-1.txt`) found no witness: the
 watcher's first look ends holding the scheduler lock (the start's model
 stops there), and the later look waited for the lock to be free; it now
 takes its later looks from that state too.

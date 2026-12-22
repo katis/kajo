@@ -254,12 +254,15 @@ func watcherLoop(_ vm: VMPointer) {
     unsafe r.pointee.watcherQoS.store(ThreadPriority.currentRaw(), ordering: .relaxed)
     let hook = unsafe vm.pointee.life.foreign.switches.watcherBeforeSleep
     var seen = Set<UInt64>()
-    // Calling C, part 4e (docs/modules/ffi-call-slices.md, W): the looks in
-    // a row at which work waited and every runner holding a slot was away
-    // in C; at a slice's worth of them (`sliceNs` over the half millisecond
-    // between looks) the watcher acts as for a call seen twice. Its own
-    // count: nothing else reads it. The broken variant
-    // (`watcherIgnoresWaitedWork`) is the start's watcher.
+    // Calling C, part 4e (docs/modules/ffi-call-slices.md, W): the looks,
+    // since work began to wait, at which every runner holding a slot was
+    // away in C; at a slice's worth of them (`sliceNs` over the half
+    // millisecond between looks), at a look that finds them away, the
+    // watcher acts as for a call seen twice. A look with no work waiting
+    // sets the count back (a look in a stop or one that finds a holder in
+    // Kajo code only does not count). Its own count: nothing else reads
+    // it. The broken variant (`watcherIgnoresWaitedWork`) is the start's
+    // watcher.
     var waitedLooks = 0
     let slice = unsafe vm.pointee.config.sliceNs
     let sliceLooks = unsafe slice == 0 || vm.pointee.life.foreign.switches.watcherIgnoresWaitedWork
@@ -337,12 +340,16 @@ func watcherLoop(_ vm: VMPointer) {
         unsafe schedLock(vm)
         let work = unsafe anyReadyLocked(vm, main: false)
             || (r.pointee.signalsWatched && !r.pointee.noRecheck && externalPending(vm))
-        // Part 4e (W): a look in a stop, with no work, or that finds a
-        // runner holding a slot in Kajo code sets the count back.
+        // Part 4e (W): a look with no work sets the count back; a look in
+        // a stop, or one that finds a runner holding a slot in Kajo code,
+        // does not count. A count of looks in a row was first: under the
+        // sanitizer and load a loop's own Kajo code (its share of each
+        // iteration grows) broke the row too often for the act to come
+        // (docs/modules/ffi-call-slices.md, "As built").
         let holders = unsafe r.pointee.holders.load(ordering: .relaxed)
         let allAway = unsafe !stopped && holders > 0 && runnersAway(vm, r, seqCst: false) >= holders
-        waitedLooks = work && allAway ? waitedLooks &+ 1 : 0
-        let waited = waitedLooks >= sliceLooks
+        if !work { waitedLooks = 0 } else if allAway { waitedLooks &+= 1 }
+        let waited = allAway && waitedLooks >= sliceLooks
         if waited && !twice { unsafe vm.count(.watcherWaited) }
         if unsafe (twice || waited) && work && runSlotFree(vm) {
             waitedLooks = 0

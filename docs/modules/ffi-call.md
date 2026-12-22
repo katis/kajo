@@ -879,6 +879,19 @@ Nothing else: no C, no Swift.
   and `become:` of it is refused while C holds it (the refusal says so).
   A save waits for every call to return. Redefining the class of a method
   that a Process in C is running is refused, as for any running method.
+- **A loop of short calls** (calling C, part 4e,
+  `docs/modules/ffi-call-slices.md`). A Process that calls C again and
+  again (polling a device, reading a pipe in small pieces) keeps its worker
+  between the calls, and the VM checks its time slice only every 1024 sends
+  and backward jumps, which in such a loop can be a tenth of a second. Other
+  ready work does not wait for that check: when work has waited about a
+  time slice (5 ms) and the VM found every worker in C each time it looked,
+  a spare thread takes the work, as for one long call. So a Delay beside
+  such a loop fires within a few milliseconds of its time, and the loop
+  goes on making its calls on its own thread. Each such loop can end up
+  with a thread of its own (at most the 8 spares). Nothing of this costs a
+  call anything. On the main worker a loop of calls ends its turn at the
+  turn's budget instead (part 4d).
 - **Ending a Process in C.** `terminate` of a Process in C does not cut it
   off: it answers false, and `Process>>terminate` says on the Transcript
   which C function it waits for; the Process unwinds (its `ensure:` blocks

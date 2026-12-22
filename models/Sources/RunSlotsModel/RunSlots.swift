@@ -26,9 +26,11 @@
 // calls back to back (`calls`: it comes back and goes away again), the
 // watcher keeps looking after its first look (`looks`), and W's rule
 // (`waitedLooks`): at a look that finds work ready and every runner away,
-// a count goes up (any other look sets it back to 0); at `waitedLooks` such
-// looks the watcher acts as for a call seen twice: a spare takes the work
-// (the ready hint is cleared under the lock). The probe `witnessWaitedAct`
+// a count goes up (a look with no work ready sets it back to 0; one that
+// finds a runner inside only does not count); at `waitedLooks` such looks,
+// at a look that finds every runner away, the watcher acts as for a call
+// seen twice: a spare takes the work (the ready hint is cleared under the
+// lock). The probe `witnessWaitedAct`
 // counts the states in which the watcher acted for waited work while a
 // runner still had a call to make: reachable with the rule, never without
 // it (the start's watcher acts only for one call seen at two looks, which
@@ -90,9 +92,9 @@ public struct Configuration: Sendable {
     /// Part 4e: looks the watcher takes after its first (0: it stops at
     /// its first look, as before).
     public var looks = 0
-    /// Part 4e, W's rule: the watcher acts after this many looks in a row
-    /// that found work ready and every runner away (0: the rule off, the
-    /// start's watcher).
+    /// Part 4e, W's rule: the watcher acts after this many looks, since
+    /// work was last seen not ready, that found work ready and every runner
+    /// away (0: the rule off, the start's watcher).
     public var waitedLooks = 0
     /// The probe (not a rule): witnesses are the states in which the
     /// watcher acted for waited work while a runner had a call to make.
@@ -161,8 +163,8 @@ public struct State: Hashable {
     /// 8 a later look under the lock (part 4e).
     var watcher: UInt8 = 0
     /// Part 4e: calls each runner has still to make after the one it is
-    /// in; the watcher's later looks taken; its count of looks in a row
-    /// that found work ready and every runner away; whether it acted for
+    /// in; the watcher's later looks taken; its count of looks that found
+    /// work ready and every runner away; whether it acted for
     /// waited work (a spare took it).
     var callsLeft: [UInt8] = []
     var looksTaken: UInt8 = 0
@@ -412,8 +414,8 @@ struct Model: ExplorableModel {
             if let away = awayRead(s, w), let ready = s.memory.load(w, A.ready, .seqCst) {
                 var n = s
                 let allAway = away >= runners
-                n.waited = ready != 0 && allAway ? s.waited + 1 : 0
-                if c.waitedLooks > 0 && Int(n.waited) >= c.waitedLooks {
+                n.waited = ready == 0 ? 0 : (allAway ? s.waited + 1 : s.waited)
+                if c.waitedLooks > 0 && allAway && Int(n.waited) >= c.waitedLooks {
                     // A spare takes the work (under the lock).
                     n.memory.store(w, A.ready, 0, .seqCst)
                     n.acted = true
