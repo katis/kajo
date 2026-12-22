@@ -237,9 +237,9 @@ struct ForeignTable {
             t.retired.append(contentsOf: gone)
             return true
         }
-        for g in gone where g.handle >= 0 { unsafe unregisterPending(vm, g.handle) }
+        for g in gone where g.handle >= 0 { unsafe giveBackRoot(vm, g.handle) }
         if !won {
-            if e.handle >= 0 { unsafe unregisterPending(vm, e.handle) }
+            if e.handle >= 0 { unsafe giveBackRoot(vm, e.handle) }
             unsafe config?.engine?.release(e.signature)
         }
     }
@@ -291,6 +291,24 @@ struct ForeignTable {
     /// moves (`awayCallsNow` reads `awayRules` through the state).
     let engineCallErrno: (@Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
                                      UnsafeMutablePointer<UnsafeMutableRawPointer?>, UnsafeMutablePointer<Int32>) -> Void)?
+
+    /// The resume list's follow-up (docs/modules/resume-list.md): the
+    /// pending roots this table's bindings hold now, a root that keeps a
+    /// resolved binding's method alive and says nothing about whether
+    /// anything can still happen. `VM.isQuiescent` does not count them.
+    /// Bumped right after `foreignResolve` registers a binding's root and
+    /// taken down right before `giveBackRoot` unregisters one, so that read
+    /// under the pending lock it is never more than the table's roots the
+    /// pending count holds (it can be fewer for a moment, which reads "not
+    /// quiescent"). Not on a call's path: a binding is resolved once.
+    let tableRoots = Atomic<Int>(0)
+
+    /// Give back a binding's root and take it off `tableRoots` first.
+    func giveBackRoot(_ vm: VMPointer, _ handle: Int) {
+        guard handle >= 0 else { return }
+        tableRoots.wrappingSubtract(1, ordering: .sequentiallyConsistent)
+        unsafe unregisterPending(vm, handle)
+    }
 }
 
 /// Primitives 173 to 175 (`Primitives.swift` sends them here; out of line,
@@ -640,6 +658,9 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
             unsafe engine.release(sig)
             return .failure(.init(reason: "the table of resolved functions is full"))
         }
+        // The resume list's follow-up: counted after the registration, so
+        // a reading never subtracts a root the pending count lacks.
+        fs.tableRoots.wrappingAdd(1, ordering: .sequentiallyConsistent)
     }
     unsafe fs.insert(vm, ForeignEntry(method: method.raw, handle: handle, function: fn, signature: sig, types: b.types,
                                       addressClass: UInt64(aci.smallIntegerValue), spanClass: sci, name: b.name))

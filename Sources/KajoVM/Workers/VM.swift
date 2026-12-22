@@ -712,11 +712,17 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
     /// running, no external signal queued, no Delay outstanding (no pending
     /// root but the finalization Semaphore's). A snapshot of a moving state:
     /// the host asks twice, apart, before believing it (`kajo run` of a
-    /// resumed image ends there).
+    /// resumed image ends there). The resume list's follow-up: the roots the
+    /// calling-C table holds for its resolved bindings are not counted
+    /// (`ForeignState.tableRoots`, read under the pending lock, never more
+    /// than the table's roots in the count); they keep a method alive and
+    /// wait for nothing, and a resumed run that called C never ended on
+    /// them. `pendingRootCount` still counts every root.
     var isQuiescent: Bool {
         if unsafe externalPending(state) { return false }
         unsafe state.pointee.pendingLock.lock()
-        let pending = unsafe state.pointee.pending.pointee.count + foreignSpanSlotsHeld(state)
+        let table = unsafe state.pointee.life.foreign.tableRoots.load(ordering: .sequentiallyConsistent)
+        let pending = unsafe state.pointee.pending.pointee.count + foreignSpanSlotsHeld(state) - table
         let fin = unsafe state.pointee.finalization.pointee.handle >= 0 ? 1 : 0
         unsafe state.pointee.pendingLock.unlock()
         if pending > fin { return false }
