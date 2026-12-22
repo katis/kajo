@@ -50,6 +50,16 @@ ForeignTest >> testALengthPastItsBufferIsRefused [
 ]
 
 { #category : #tests }
+ForeignTest >> testAMarkedBindingSentOffTheMainWorkerIsRefused [
+	"Calling C, part 4d (docs/modules/ffi-main-thread.md): a binding marked <mainThread> sent by a Process that is not on the main worker is a ForeignError that says why, at once: in a host that turns no main worker (kajo test) at its resolution, in one that does (a serving target) before C is called."
+	| r |
+	self calls ifFalse: [^ self].
+	self deny: ProcessorScheduler activeProcess isMainAffine.
+	r := [MainThreadProbe pid. #called] on: ForeignError do: [:e | e messageText].
+	self assert: (r isString and: [r includesSubstring: '<mainThread>'])
+]
+
+{ #category : #tests }
 ForeignTest >> testCompressAndUncompress [
 	| src bound dst len out olen |
 	self calls ifFalse: [^ self].
@@ -144,6 +154,15 @@ ForeignTest >> testNoSuchLibraryOrFunctionIsAForeignError [
 	e := [ForeignNoLibrary f] on: ForeignError do: [:x | x].
 	self assert: e function equals: 'f'.
 	self assert: (e messageText beginsWith: 'no library ''libkajo-no-such-library.')
+]
+
+{ #category : #tests }
+ForeignTest >> testOnMainDoRunsItsBlockOrSaysWhyNot [
+	"Calling C, part 4d: ProcessorScheduler onMainDo: answers its block's value where the host turns a main worker, and the Process is not main-affine after it; where the host turns none (kajo test) it is an Error at once that says so. Either way the Process is where it was."
+	| r |
+	r := [ProcessorScheduler onMainDo: [3 + 4]] on: Error do: [:e | e messageText].
+	self assert: (r = 7 or: [r isString and: [r includesSubstring: 'turns no main worker']]).
+	self deny: ProcessorScheduler activeProcess isMainAffine
 ]
 
 { #category : #tests }

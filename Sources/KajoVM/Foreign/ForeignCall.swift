@@ -53,6 +53,9 @@ import Synchronization
     /// Calling C, part 4c: the binding is marked `<errno>` (a plain field,
     /// as `result`: a call reads no array of the entry).
     let keepsErrno: Bool
+    /// Calling C, part 4d: the binding is marked `<mainThread>` (a plain
+    /// field, one test on a call's path).
+    let mainThread: Bool
     let name: String
     /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): what a call
     /// reads of `types`, as plain fields, so that a call reads no array of
@@ -77,6 +80,7 @@ import Synchronization
         self.addressClass = addressClass
         self.spanClass = spanClass
         self.keepsErrno = types.keepsErrno
+        self.mainThread = types.mainThread
         self.name = name
         argc = types.arguments.count
         let k = UnsafeMutablePointer<ForeignType>.allocate(capacity: Swift.max(1, types.arguments.count))
@@ -399,7 +403,7 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
         guard c.argc == 2 else { return .none }
         if let why = foreignUnavailable(m, fs) { return m.newString(Array(why.utf8)) }
         if c.arg0 == m.nilObject { return m.nilObject }
-        if let why = unsafe foreignWhy(m, vm, fs, c.arg0, c.arg1) { return m.newString(Array(why.utf8)) }
+        if let why = unsafe foreignWhy(m, vm, w, fs, c.arg0, c.arg1) { return m.newString(Array(why.utf8)) }
         return m.nilObject
     default: return .none
     }
@@ -459,8 +463,13 @@ func foreignBinding(_ m: Machine, _ method: Oop) -> Result<(name: String, types:
             // it as written; the make primitive checks a pragma's shape only).
             for j in 0..<Int(om.count(of: lits)) {
                 let q = om.load(lits, j)
-                guard q.isObject, m.classIndex(of: q) == WellKnown.pragma, m.text(om.load(q, PragmaLayout.selector)) == "errno" else { continue }
-                sig.keepsErrno = true
+                guard q.isObject, m.classIndex(of: q) == WellKnown.pragma else { continue }
+                // Part 4d: `mainThread` likewise.
+                switch m.text(om.load(q, PragmaLayout.selector)) {
+                case "errno": sig.keepsErrno = true
+                case "mainThread": sig.mainThread = true
+                default: break
+                }
             }
             return .success((name, sig, n))
         case .failure(let r): return .failure(r)
@@ -601,6 +610,12 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     // Part 4c: a binding marked <errno> needs an engine that reads it.
     if b.types.keepsErrno, unsafe engine.callErrno == nil {
         return .failure(.init(reason: "\(b.name) is marked <errno> and this host's engine reads no errno"))
+    }
+    // Part 4d (starting position 4): a binding marked <mainThread> needs a
+    // host that turns a main worker (one that set `wakeMain`); refused
+    // before any library is looked up.
+    if b.types.mainThread, unsafe vm.pointee.hooks.wakeMain == nil {
+        return .failure(.init(reason: foreignNoMainWorker(b.name)))
     }
     let om = m.om
     guard om.isBehavior(addressClass) else { return .failure(.init(reason: "no ExternalAddress class")) }
@@ -1293,9 +1308,17 @@ typealias ForeignArenaPointer = UnsafeMutablePointer<ForeignArena>
 let foreignArenaBytes = 1024
 
 /// What is wrong with calling `method` with `args` (an Array), or nil.
-func foreignWhy(_ m: Machine, _ vm: VMPointer, _ fs: ForeignState, _ method: Oop, _ args: Oop) -> String? {
-    if case .failure(let r) = foreignBinding(m, method) { return r.reason }
+func foreignWhy(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ args: Oop) -> String? {
+    switch foreignBinding(m, method) {
+    case .failure(let r): return r.reason
+    case .success(let b):
+        // Part 4d: a marked binding in a host that turns no main worker,
+        // said before it is resolved.
+        if b.types.mainThread, unsafe vm.pointee.hooks.wakeMain == nil { return foreignNoMainWorker(b.name) }
+    }
     guard let e = unsafe fs.entry(vm, method.raw) else { return "not resolved" }
+    // Part 4d: a marked binding off the main worker or its thread.
+    if e.mainThread, let why = unsafe foreignMainRefusal(fs, w, e) { return why }
     guard args.isObject, m.classIndex(of: args) == WellKnown.array else { return "the arguments are not an Array" }
     let n = Int(m.om.count(of: args))
     guard n == e.types.arguments.count else { return "\(n) arguments where \(e.name) takes \(e.types.arguments.count)" }
@@ -1362,6 +1385,8 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
     guard foreignUnavailable(m, fs) == nil else { return .none }
     guard method.isObject, array.isObject, m.classIndex(of: array) == WellKnown.array else { return .none }
     guard let e = unsafe fs.entry(vm, method.raw) else { return .none }
+    // Part 4d (revision 1): before any root is taken.
+    if e.mainThread, unsafe foreignMainRefusal(fs, w, e) != nil { return .none }
     let n = e.types.arguments.count
     guard m.om.count(of: array) == UInt64(n) else { return .none }
     var values: [Oop] = []
@@ -1392,6 +1417,11 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
 /// object its bytes go back into.
 private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState,
                              _ e: ForeignEntry, value: (Int) -> Oop) -> Oop {
+    // Part 4d (revision 1): a binding marked <mainThread> is called only on
+    // the main worker, on the process's main thread; refused before anything
+    // of the call has an effect (primitive 175 then says why). Out of line:
+    // one test of the entry's field here.
+    if e.mainThread, unsafe foreignMainRefusal(fs, w, e) != nil { return .none }
     // Part 4b: the entry's plain fields (no array of it is read on a call).
     let argc = e.argc
     return withUnsafeTemporaryAllocation(byteCount: foreignArenaBytes, alignment: 16) { arenaBytes in
@@ -1522,6 +1552,27 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         }
     }
     }
+}
+
+/// Calling C, part 4d (revision 1): why a binding marked `<mainThread>`
+/// may not be called by this worker now, nil when it may: off the main
+/// worker (the helper `ProcessorScheduler onMainDo:` is the way), or on a
+/// main worker turned by a thread that is not the process's main thread
+/// and does not stand in for it.
+@inline(never)
+func foreignMainRefusal(_ fs: ForeignState, _ w: WorkerPointer, _ e: ForeignEntry) -> String? {
+    if fs.switches.mainThreadNotChecked { return nil }
+    guard unsafe w.pointee.isMain else {
+        return "\(e.name) is marked <mainThread> and is called on the main worker only: send it inside ProcessorScheduler onMainDo: [...]"
+    }
+    if fs.switches.mainThreadThreadNotChecked || fs.config?.mainThreadStandsIn == true || ThisThread.isMain { return nil }
+    return "\(e.name) is marked <mainThread> and this host turns its main worker on a thread that is not the process's main thread"
+}
+
+/// Part 4d (starting position 4): a marked binding in a host that turns no
+/// main worker.
+func foreignNoMainWorker(_ name: String) -> String {
+    "\(name) is marked <mainThread> and this host turns no main worker (kajo run, kajo test)"
 }
 
 /// Calling C, part 4d (docs/modules/ffi-main-thread.md, step 1): after a

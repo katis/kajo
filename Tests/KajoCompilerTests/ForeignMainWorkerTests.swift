@@ -62,14 +62,17 @@ final class MainTurner: @unchecked Sendable {
 /// A shell over the foreign image for the main worker's tests:
 /// interpreted or under the hot JIT, either young mode, any verify level.
 func mainShell(hot: Bool = false, workers: Int = 2, young: String = "offload", verify: VerificationLevel? = nil,
-               keep: Int? = nil, switches: ForeignTestSwitches = ForeignTestSwitches()) throws -> ShellVM {
+               keep: Int? = nil, switches: ForeignTestSwitches = ForeignTestSwitches(), standsIn: Bool = true) throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = 256
     o.workers = workers
     o.young = young
     o.keepSavedImages = keep
     if let verify { o.verify = verify }
-    o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary], switches: switches)
+    // The turner (a thread of the test's own) stands in for the main thread
+    // (starting position 5) unless `standsIn` is false.
+    o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary], switches: switches,
+                              mainThreadStandsIn: standsIn)
     if hot {
         switch JitSetups.make(mode: "hot", image: foreignImage, environment: jitServeSettings, library: checkoutLowerLibrary) {
         case .success(let setup): setup.apply(to: &o)
@@ -354,5 +357,35 @@ extension ForeignCSuites {
         #expect(exited && took < 40, "the target did not end within 40 s of SIGTERM (\(String(format: "%.1f", took)) s)")
         #expect(lines.contains { $0.contains("sleep") }, "no line named the call: \(p.err)")
         #expect(p.out.contains { $0.hasPrefix("kajo: end engine=") }, "no end line: \(p.out)")
+    }
+
+    /// Revision 1: a serving `kajo --foreign on` turns its main worker on
+    /// the process's main thread. `pthread_main_np` marked, inside the
+    /// helper, answers 1 from a request's (background) Process; plain, 0;
+    /// marked and sent outside the helper, the `ForeignError`.
+    @Test func aServingKajoCallsAMarkedBindingOnItsMainThread() throws {
+        let dir = try servedDirectory("main-marked")
+        let path = dir + "/image.img"
+        #expect(FileManager.default.createFile(atPath: path, contents: Data(kernelImage)))
+        let socket = dir + "/t.sock"
+        let p = try ServedProcess(["run", path, "--protocol", socket, "--foreign", "on"], directory: dir)
+        let startBound: Double = compilerTestsUnderThreadSanitizer ? 600 : 120
+        let token = try #require(p.token(within: startBound), "the target did not serve: \(p.err)")
+        let c = try ProtocolClient(path: socket)
+        _ = try c.open(token: token, client: "agent:main-marked", timeout: compilerTestsUnderThreadSanitizer ? 300 : 60, margin: "foreign.main.serve.marked.open")
+        let timeout: Double = compilerTestsUnderThreadSanitizer ? 300 : 60
+        _ = try c.request("evaluate", [("source", .string("""
+            LibC class compile: 'markedMainNp ^<Int32> <cfunction: ''pthread_main_np''> <mainThread>' classified: #x.
+            LibC class compile: 'plainMainNp ^<Int32> <cfunction: ''pthread_main_np''>' classified: #x. 0
+            """))], timeout: timeout)
+        let r = try c.request("evaluate", [("source", .string("""
+            {ProcessorScheduler onMainDo: [LibC markedMainNp]. LibC plainMainNp.
+             [LibC markedMainNp. #called] on: ForeignError do: [:e | #refused]. ProcessorScheduler activeProcess isMainAffine}
+            """))], timeout: timeout)
+        c.close()
+        let exited = p.signal(SIGTERM, within: 60)
+        print("foreign main-worker serve marked answer=\(r) exited=\(exited)")
+        #expect(r["value"]?.string == "#(1 0 #refused false)", "\(r)")
+        #expect(exited)
     }
 }

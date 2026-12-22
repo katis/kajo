@@ -130,6 +130,12 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// Part 4d, step 1: no deadline check after a C call on the main
     /// worker (the start's): a turn of calls runs to the next budget check.
     public var noDeadlineAfterCall = false
+    /// Part 4d, step 2 (revision 1): a binding marked `<mainThread>` is not
+    /// checked: sent off the main worker it is called there.
+    public var mainThreadNotChecked = false
+    /// Part 4d: the thread that turns the main worker is not checked
+    /// (starting position 5).
+    public var mainThreadThreadNotChecked = false
     /// Calling C, part 4a (docs/modules/ffi-call-price.md): every call goes
     /// away and comes back the mutex way, part 3's code whole (the slow
     /// way). The default is `!ForeignTestSwitches.fastWayByDefault`;
@@ -318,10 +324,18 @@ public final class ForeignConfig: Sendable {
     /// nursery, so fewer when the background workers are many
     /// (`VMConfig.spareWorkers`).
     public let spareWorkers: Int
+    /// Calling C, part 4d (docs/modules/ffi-main-thread.md, starting
+    /// position 5): a binding marked `<mainThread>` is called only on the
+    /// process's main thread (`ThisThread.isMain`, checked at each such
+    /// call); a host whose turning thread stands in for it says so here
+    /// (the tests, whose turns run on a thread of their own).
+    public let mainThreadStandsIn: Bool
 
     public init(engine: ForeignEngine?, refusal: String? = nil, stamp: Int64? = nil,
                 libraries: [String: [String: UInt]] = [:], switches: ForeignTestSwitches = ForeignTestSwitches(),
-                checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, spareWorkers: Int = 8) {
+                checking: Bool = false, report: (@Sendable (String) -> Void)? = nil, spareWorkers: Int = 8,
+                mainThreadStandsIn: Bool = false) {
+        self.mainThreadStandsIn = mainThreadStandsIn
         self.spareWorkers = max(0, spareWorkers)
         self.engine = engine
         self.refusal = refusal

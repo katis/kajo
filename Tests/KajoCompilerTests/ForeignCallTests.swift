@@ -121,6 +121,16 @@ FT class >> box [
     "threadId ^<UInt64>|kt_thread_id",
     "isMainThread ^<Int32>|kt_is_main_thread",
     "mainChecked: v <UInt64> ^<UInt64>|kt_main_checked",
+    // Calling C, part 4d, revision 1 (ForeignMainThreadTests): bindings
+    // marked <mainThread>.
+    "mainThreadId ^<UInt64>|kt_thread_id|<mainThread>",
+    "mainIsMain ^<Int32>|kt_is_main_thread|<mainThread>",
+    "mainCheckedMarked: v <UInt64> ^<UInt64>|kt_main_checked|<mainThread>",
+    "mainSetErrno: e <Int32> ^<Int32>|kt_set_errno|<errno> <mainThread>",
+    "mainSum: b <ByteArray> n: n <UInt32> ^<UInt64>|kt_sum|<mainThread>",
+    "mainLsum: b <ByteArray> n: n <Int64> ^<UInt64>|kt_count_sum|<length: #n of: #b> <mainThread>",
+    "mainFnv: b <ByteArray> n: n <UInt32> ^<UInt64>|kt_fnv|<mainThread>",
+    "mainHold ^<Void>|kt_hold|<mainThread>",
 ].map { line -> String in
     let parts = line.split(separator: "|")
     let more = parts.count > 2 ? "\n\t\(parts[2])" : ""
@@ -129,9 +139,24 @@ FT class >> box [
 
 /// The kernel image with `FT`, one build per test process.
 let foreignImage: [UInt8] = {
-    let files = try! KernelBuild.sources(in: [kernelDirectory]) + [("FT.class.st", Array(foreignBindingSource.utf8), nil)]
+    let files = try! KernelBuild.sources(in: [kernelDirectory]) + [("FT.class.st", Array(foreignBindingSource.utf8), nil),
+                                                                   ("FTMain.class.st", Array(foreignMainSubclassSource.utf8), nil)]
     return try! KernelBuild.build(files).image
 }()
+
+/// Calling C, part 4d: a subclass of FT whose override sends a marked
+/// binding through `super`.
+let foreignMainSubclassSource = """
+Class {
+\t#name : #FTMain,
+\t#superclass : #FT
+}
+
+{ #category : #calls }
+FTMain class >> mainCheckedMarked: v [
+\t^ (super mainCheckedMarked: v) + 100
+]
+"""
 
 /// `kajo_test_functions` as the library `kajo-test`.
 let foreignTestLibrary: [String: UInt] = {

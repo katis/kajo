@@ -6,9 +6,9 @@ Class {
 
 { #category : #accessing }
 Foreign class >> consumesPragmas [
-	<consumesPragmas: #(#cfunction:types: #cfunction:lengths: #errno #library: #library:macOS:linux:)>
-	"A binding's pragma as the compilers keep it (and since calling C, part 4c, <errno>), and a binding class's library: declared here so the compiler does not warn."
-	^ #(#cfunction:types: #cfunction:lengths: #errno #library: #library:macOS:linux:)
+	<consumesPragmas: #(#cfunction:types: #cfunction:lengths: #errno #mainThread #library: #library:macOS:linux:)>
+	"A binding's pragma as the compilers keep it (and since calling C, part 4c, <errno>; since part 4d, <mainThread>), and a binding class's library: declared here so the compiler does not warn."
+	^ #(#cfunction:types: #cfunction:lengths: #errno #mainThread #library: #library:macOS:linux:)
 ]
 
 { #category : #accessing }

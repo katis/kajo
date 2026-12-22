@@ -106,6 +106,9 @@ struct ForeignSignature: Sendable, Equatable {
     /// argument the compilers keep): its call reads the C library's errno
     /// of its own function, kept for the Process (`Foreign errno`).
     var keepsErrno = false
+    /// Calling C, part 4d: the binding is marked `<mainThread>`: called only
+    /// on the main worker, on the process's main thread.
+    var mainThread = false
 }
 
 /// A buffer's declared length (`<length: #n of: #buf>`): argument indexes

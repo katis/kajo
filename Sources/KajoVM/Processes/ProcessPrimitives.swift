@@ -11,7 +11,8 @@ enum ProcessPrimitives {
     static let table: [(number: Int, selector: String, argc: Int)] = [
         (20, "fork:with:priority:main:exit:", 5), (21, "yield", 0), (22, "Semaphore wait", 0),
         (23, "Semaphore signal", 0), (24, "Process terminate", 0), (25, "delay:signal:", 2),
-        (26, "newSemaphore", 0), (29, "shell call (setLabel:), main only", 1), (32, "detachFromMain", 0),
+        (26, "newSemaphore", 0), (27, "ProcessorScheduler primToMain", 0), (29, "shell call (setLabel:), main only", 1),
+        (32, "detachFromMain", 0),
         (33, "activeProcess", 0), (34, "workerId", 0),
     ]
 }
@@ -54,6 +55,22 @@ func processPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         let s = m.allocate(WellKnown.semaphore, slots: SemaphoreLayout.size)
         if s != .none { om.store(s, SemaphoreLayout.excessSignals, Oop(smallInteger: 0)) }
         return s
+    case 27:
+        // Calling C, part 4d (docs/modules/ffi-main-thread.md, revision 1):
+        // the hop of `ProcessorScheduler onMainDo:`. Fails in a host that
+        // turns no main worker (no `wakeMain`: `kajo run`, `kajo test`), so
+        // headless code never waits for a main thread no one turns; on the
+        // main worker it answers the receiver; off it, the send is made
+        // again on the main worker (primitive 150's hop: no side effect
+        // before it). The way back is primitive 32.
+        guard c.argc == 0, unsafe vm.pointee.hooks.wakeMain != nil else { return .none }
+        if unsafe w.pointee.isMain { return c.receiver }
+        guard unsafe w.pointee.interp.regs.hdr != 0 else { return .none }
+        let r = unsafe w.pointee.interp.regs
+        unsafe requeueCurrent(vm, w, sp: r.sp, pc: r.pc &- w.pointee.interp.sendLength, affinity: Affinity.main,
+                              reason: .suspended, hop: true)
+        unsafe vm.count(.hops)
+        return c.receiver
     case 29:
         guard c.argc == 1 else { return .none }
         if unsafe w.pointee.isMain {

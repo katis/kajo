@@ -942,20 +942,30 @@ struct Compiler {
     /// in the same words and order by both compilers: a pragma that begins
     /// with `errno:` (any method: errno takes no argument); `errno` outside
     /// a binding; a second `errno` in one. The pragma is kept as written.
+    ///
+    /// Calling C, part 4d (docs/modules/ffi-main-thread.md): a binding
+    /// marked `<mainThread>` is called only on the main worker. Refused in
+    /// the same words and order by both compilers, after errno's: a pragma
+    /// that begins with `mainThread:` (any method: it takes no argument);
+    /// `mainThread` outside a binding; a second one in a binding. Kept as
+    /// written.
     func foreignForm(_ m: MethodNode) throws(CompileError) -> (statements: [Statement], pragmas: [PragmaNode])? {
         if let bad = m.pragmas.first(where: { $0.selector.hasPrefix("cfunction:") && $0.selector != "cfunction:" }) {
             throw fail("cfunction: is a pragma of its own", bad.line)
         }
         if let bad = m.pragmas.first(where: { $0.selector.hasPrefix("errno:") }) { throw fail("errno takes no argument", bad.line) }
+        if let bad = m.pragmas.first(where: { $0.selector.hasPrefix("mainThread:") }) { throw fail("mainThread takes no argument", bad.line) }
         guard let p = m.pragmas.first(where: { $0.selector == "cfunction:" }) else {
             if let l = m.pragmas.first(where: { $0.selector == "length:of:" }) { throw fail("length:of: belongs to a binding", l.line) }
             if let l = m.pragmas.first(where: { $0.selector == "errno" }) { throw fail("errno belongs to a binding", l.line) }
+            if let l = m.pragmas.first(where: { $0.selector == "mainThread" }) { throw fail("mainThread belongs to a binding", l.line) }
             return nil
         }
         if m.pragmas.contains(where: { $0.selector == "primitive:" }) || m.pragmas.filter({ $0.selector == "cfunction:" }).count > 1 {
             throw fail("a binding has no other primitive", p.line)
         }
         if m.pragmas.filter({ $0.selector == "errno" }).count > 1 { throw fail("a binding has one errno", p.line) }
+        if m.pragmas.filter({ $0.selector == "mainThread" }).count > 1 { throw fail("a binding has one mainThread", p.line) }
         guard p.arguments.count == 1, case .string(let name) = p.arguments[0], !name.isEmpty else {
             throw fail("cfunction: takes a non-empty String", p.line)
         }

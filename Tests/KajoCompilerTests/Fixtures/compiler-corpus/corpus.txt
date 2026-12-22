@@ -466,3 +466,21 @@ f ^<Void> <cfunction: 'f'> <errno: 1>
 f <errno: 1> ^ 1
 
 f ^<Void> <errno> <primitive: 60>
+
+f ^<Int32> <cfunction: 'pthread_main_np'> <mainThread>
+
+f ^<Int32> <mainThread> <cfunction: 'pthread_main_np'>
+
+f: x <Int32> ^<Int32> <cfunction: 'close'> <errno> <mainThread>
+
+f: b <ByteArray> n: n <UInt32> ^<Int64> <cfunction: 'write'> <mainThread> <length: #n of: #b>
+
+f <mainThread> ^ 1
+
+f ^<Void> <cfunction: 'f'> <mainThread> <mainThread>
+
+f ^<Void> <cfunction: 'f'> <mainThread: 1>
+
+f <mainThread: 1> ^ 1
+
+f ^<Void> <mainThread> <primitive: 60>

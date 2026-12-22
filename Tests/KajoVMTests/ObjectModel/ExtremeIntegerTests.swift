@@ -107,6 +107,10 @@ private let cases: [PrimitiveCase] = {
     // Calling C, part 4c: the resolver with its fourth argument (the
     // ByteSpan's class), an integer there and in the others.
     c.append(PrimitiveCase(prim: 174, receiver: "  push_nil\n", args: [nil, "  push_lit 'z'\n", "  push_lit @Array\n", nil], count: 0))
+    // Calling C, part 4d: the move to the main worker (27), an integer
+    // receiver, and an argument it does not take.
+    c.append(PrimitiveCase(prim: 27, receiver: "", args: [], count: 0))
+    c.append(PrimitiveCase(prim: 27, receiver: "  push_nil\n", args: [nil], count: 0))
     return c
 }()
 
