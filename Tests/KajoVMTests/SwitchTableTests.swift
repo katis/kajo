@@ -121,6 +121,9 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.signalsNotWatched": .test("ForeignAwayFollowupTests.swift", "aDelayFiresWhileEveryRunnerIsInC"),
     "ForeignTestSwitches.watcherTimedWhenExhausted": .test("ForeignAwayFollowupTests.swift", "withTheSparesUsedUpTheWatcherSleeps"),
     "ForeignTestSwitches.shutdownJoinsUntimed": .test("ForeignAwayFollowupTests.swift", "aCallEnteredAfterShutdownLookedIsBounded"),
+    // Calling C, part 4d (docs/modules/ffi-main-thread.md): the main worker in C.
+    "ForeignTestSwitches.shutdownIgnoresMain": .test("ForeignMainWorkerTests.swift", "aCloseWhileTheMainWorkerIsInCGivesUpByName"),
+    "ForeignTestSwitches.noDeadlineAfterCall": .test("ForeignMainWorkerTests.swift", "aTurnOfCallsEndsAtItsDeadline"),
     // Calling C, part 4a (docs/modules/ffi-call-price.md): the fast way's
     // broken variants, the mutex way and the tests' seam.
     "ForeignTestSwitches.awayMutexWay": .test("ForeignFastWayTests.swift", "theMutexWayIsPart3sCode"),
