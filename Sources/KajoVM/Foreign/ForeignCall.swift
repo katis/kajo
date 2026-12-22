@@ -56,10 +56,9 @@ import Synchronization
     /// Calling C, part 4d: the binding is marked `<mainThread>`.
     let mainThread: Bool
     /// Part 4d: the argument count primitive 173's paths compare with the
-    /// send's: `argc`, or -1 for a marked binding, so that 173 fails for it
-    /// at the compare it already makes and the call goes through 176, which
-    /// checks the mark (`foreignCallByMethod`). A plain call's path gains no
-    /// test for the mark.
+    /// send's: `argc`, or -1 for a marked binding, so that a marked call
+    /// leaves at the compare it already makes, for `foreignCallMarked`, which
+    /// checks the mark. A plain call's path gains no test for it.
     let callArgc: Int
     let name: String
     /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): what a call
@@ -1365,7 +1364,7 @@ func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreig
         // own is needed (the entry is shared by every caller of the binding:
         // a count on it was a write of one line by every caller).
         return unsafe Unmanaged<ForeignEntry>.fromOpaque(p)._withUnsafeGuaranteedRef { e in
-            guard e.callArgc == c.argc else { return .none }
+            guard e.callArgc == c.argc else { return unsafe foreignCallMarked(m, vm, w, fs, e, c) }
             // The arguments are on the sender's stack, a root of every stop,
             // read before the call and, for the copies back, after it.
             return unsafe foreignCallMade(m, vm, w, fs, e, value: { m.argument($0, of: c) })
@@ -1384,8 +1383,19 @@ func foreignCallLookingUp(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ f
     guard let x = unsafe fs.entry(vm, method) else { return .none }
     unsafe w.pointee.foreignCache = ForeignCacheLine(method: method, generation: gen, entry: Unmanaged.passUnretained(x).toOpaque(),
                                                      hits: line.hits, fills: line.fills &+ 1)
-    guard x.callArgc == c.argc else { return .none }
+    guard x.callArgc == c.argc else { return unsafe foreignCallMarked(m, vm, w, fs, x, c) }
     return unsafe foreignCallMade(m, vm, w, fs, x, value: { m.argument($0, of: c) })
+}
+
+/// Part 4d: primitive 173 for an entry whose `callArgc` did not match the
+/// send: a marked binding (its `callArgc` is -1) is checked here and then
+/// called as any binding; anything else fails as before. Out of line, on
+/// the compare's failing branch, so a plain call's path is the start's.
+@inline(never)
+func foreignCallMarked(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
+                       _ c: PrimitiveCall) -> Oop {
+    guard e.mainThread, e.argc == c.argc, unsafe foreignMainRefusal(fs, w, e) == nil else { return .none }
+    return unsafe foreignCallMade(m, vm, w, fs, e, value: { m.argument($0, of: c) })
 }
 
 /// Primitive 176, `Foreign primCall: aMethod arguments: anArray`: the
@@ -1402,8 +1412,7 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
     // Part 4d (revision 1): a binding marked <mainThread> is called only on
     // the main worker, on the process's main thread; refused before any root
     // is taken and before anything of the call has an effect (primitive 175
-    // then says why). Its every call comes here: 173 fails for it
-    // (`callArgc`).
+    // then says why).
     if e.mainThread, unsafe foreignMainRefusal(fs, w, e) != nil { return .none }
     let n = e.types.arguments.count
     guard m.om.count(of: array) == UInt64(n) else { return .none }
