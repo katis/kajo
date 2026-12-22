@@ -11,8 +11,13 @@
 #
 # The shards cover every test once: the VM tests but the random programs;
 # the random programs but the resumed ones; the resumed random programs
-# (randomProgramsResume...); the compiler tests but the tools' and the
-# protocol's; then, alone, those (ToolsTests, PhoneTransportTests,
+# (randomProgramsResume...); the compiler tests but the tools', the
+# protocol's and the calling-C suites; the calling-C suites (ForeignCSuites,
+# serialized: they share the tests' C globals; a shard of their own since
+# the resume list's follow-up, docs/modules/resume-list.md, because under
+# the sanitizer they were the compiler shard's length and their tests
+# waited for threads of a pool they shared with 300 others); then, alone,
+# the tools' and the protocol's (ToolsTests, PhoneTransportTests,
 # ProjectDirectoryTests, DebuggerProtocolTests, DevelopmentAnswersTests). A process's tests share one pool
 # of as many threads as cores (Swift Testing), and in a plain build the VM
 # bundle waited on that pool, not on the cores (part 1: 655 s quiet, 705 to 725 s
@@ -27,7 +32,7 @@ root=${0:A:h:h}
 prefix=${1:a}; shift
 mkdir -p ${prefix:h}
 cd $root
-# name and the selection, as swift test arguments. The first four run side
+# name and the selection, as swift test arguments. The first five run side
 # by side; the tests that ask a target for a stopped Process's frames then
 # run alone (the second phase): with the VM tests beside them, the remote
 # target's frames reply in the reconnect test ran past the tools' 30 s request
@@ -36,7 +41,8 @@ cd $root
 # item 6).
 tools='ToolsTests|PhoneTransportTests|ProjectDirectoryTests|DebuggerProtocolTests|DevelopmentAnswersTests'
 shards=("vm:--filter KajoVMTests --skip randomPrograms" "random:--filter randomPrograms --skip randomProgramsResume"
-        "resume:--filter randomProgramsResume" "compiler:--filter KajoCompilerTests --skip $tools")
+        "resume:--filter randomProgramsResume" "compiler:--filter KajoCompilerTests --skip $tools|ForeignCSuites"
+        "foreignc:--filter ForeignCSuites")
 later=("tools:--filter $tools")
 t0=$(date +%s)
 # The Release module's part 2 (docs/modules/cranelift-release.md): the
