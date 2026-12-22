@@ -191,3 +191,17 @@ Recommended: yes then, and not before the trial. It would take about
   repeated).
 - The relocation tests in the weekly run's layout (decision 129; the
   weekly run of 2026-12-28 is the first reading).
+
+## The owner's answer (2026-12-21)
+
+"yes to smaller suite". Read by the main session as yes under the
+question's condition: the trial of the suite unserialized came first,
+and the smaller size was built only because the trial's clause read no
+(decision 131: the compiler shard read 3838 s against 3896, bound by
+the calling-C suites as soon as this suite ran side by side). Built
+there: under a tier's sanitizer gate the two every-poll tests terminate
+at every second poll and the nested-exit test runs with no second
+termination; the plain gates of every tier and the weekly run run the
+suite whole. It took about 10 minutes off the tier, not the 20 to 40
+estimated above: the estimate did not count the second serialized
+chain.

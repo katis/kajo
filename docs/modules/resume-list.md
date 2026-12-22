@@ -3,7 +3,9 @@
 Briefed 2026-12-21 by the main session, on the owner's answer of the
 same day ("Approach 1. sounds good, no 2.", decision 128), while the
 owner was away. From a reader's 93 facts with a file and line for each
-(`~/kajo-scratch/ffi/resume-list/facts.md`, read at e5082952). Not built.
+(`~/kajo-scratch/ffi/resume-list/facts.md`, read at e5082952). Built
+2026-12-22 ("As built", "The main session's check" and the follow-up's
+brief at the end; `docs/decisions/131-resume-list.md`).
 The owner was asked on 2026-12-21 whether other Processes should be held
 back until the hooks have run and had not answered when this was
 committed; the brief builds the recommended answer (no hold) and says
@@ -381,3 +383,107 @@ The brief's own: `joinResumeList:`, `leaveResumeList:`, `resumeList`,
 - Smalltalk refuses to join its own list (not in the brief: its
   `resumeAfterSnapshot` runs the list).
 - The poll scenario spins without a yield (above).
+
+## The main session's check
+
+Under a rule written before the agent started
+(`~/kajo-scratch/ffi/resume-list/verify/rule.txt`, X1 to X8). The
+record is `docs/decisions/131-resume-list.md`.
+
+- X1, the diff: 23 files, all kernel, tests, fixtures and docs. Pass.
+- X2, the brief's tests item by item: each named round trip exists and
+  asserts what the brief names. Pass.
+- X3, the kernel code read whole: the list is read and changed under
+  `Smalltalk registry:` (a Mutex the same Process may enter again) and
+  the sends are made outside it; the wait registers and reads the count
+  under the same lock, so no wake is lost. Not met by the letter: the
+  count is bumped after an Error, not after a termination of the
+  resuming Process (below).
+- X4, a program of the main session's own, written from the author's
+  page (`verify/prog/src/`, `verify/x4.sh`, `verify/out/x4-log.txt`):
+  the results were right in every restarted run, interpreted, under the
+  hot JIT and with every verifier, with and without a raising member.
+  No restarted run exited by itself.
+- X5, one broken variant by the main session (the guard removed): the
+  run ends at the raising member with `Unhandled Error: verify raise`
+  (`verify/out/broken/`). Pass.
+- X6, both tiers on a644ecc6: `failed=0` in 7754 s and in 999 s; the
+  kernel's 298 tests, the compiler shard's 365; no sanitizer report.
+- X7, `scripts/canonical-tonel.sh --check`: nothing listed. Pass.
+- X8, the agent's sanitizer runs by hand and its other broken variants:
+  read, not repeated.
+
+What X4 found, split by a second small program (`verify/diag/src/`,
+`verify/diag.sh`, `verify/out/diag-head/log.txt` and
+`diag-startkernel/log.txt`): a restarted `kajo run` ends when the image
+only saved, when a Process waited across the save in any of three ways,
+and when an `ExternalBytes` was kept from before; it does not end when
+the restarted image makes a new `ExternalBytes`. The same binary with
+the starting commit's kernel does the same, so it is older than the
+list. Read as the cause: `Headless.resume` ends on `isQuiescent`, which
+allows one pending root (the finalization Semaphore's), and a resolved
+C binding holds its method by a pending root for its entry's life.
+
+## The follow-up: a restarted run that called C ends
+
+Briefed by the main session on 2026-12-22, from the check above.
+
+**What.** Three small things.
+
+1. A restarted image run by `kajo run` that called C ends when its work
+   is done. Facts: `Headless.resume` (`Sources/KajoVM/Headless.swift`)
+   loops until no Process is alive or `vm.isQuiescent` read true twice;
+   `isQuiescent` (`Sources/KajoVM/Workers/VM.swift`) answers false while
+   the pending roots are more than the finalization Semaphore's one;
+   `foreignResolve` takes a pending root for the binding's method
+   (`registerPending`, `Sources/KajoVM/Foreign/ForeignCall.swift`) and
+   the entry keeps it while it is in the table. Starting position: the
+   quiescence rule does not count the roots the calling-C table holds,
+   as it already adds the span slots held; the roots themselves stay.
+   Before the fix: list every reader of `isQuiescent` and of
+   `pendingRootCount`, and say for each what it should read.
+2. `Smalltalk resumeAfterSnapshot` counts the resume and wakes the
+   waiters in an `ensure:`, so a hook that terminates the resuming
+   Process, or a termination that lands on it, still lets the waiters go
+   on. The members after that point are not told; the method's comment
+   and the author's page say so.
+3. Under a clause: `ForeignCSuites` in a test shard of its own
+   (`scripts/test-bundles.sh`), which loses no test. The compiler shard
+   under the sanitizer is as long as that suite (5156 s in decision
+   131's tier), and the suite's own bodies are about half its span: the
+   rest is its tests waiting for a thread of a pool they share with 300
+   other tests.
+
+**Tests.**
+
+- A forcing test for 1, first, failing on the start: the `kajo` beside
+  the test bundle runs a fixture image that owns an `ExternalBytes` and
+  saves into a directory of the test; the saved image is started again
+  and must exit with status 0 inside a bound, its line printed, with the
+  hook's new memory written and read. On the start it runs into the
+  bound. Interpreted and under the hot JIT.
+- For 1 also: a restarted run with a Process left waiting on a Semaphore
+  for good still ends and says `leftWaiting=`, as it does today.
+- For 2: a round trip with a member that terminates the active Process:
+  `resumeCount` is 1, a waiter goes on, the member after it is not told,
+  no error is counted. On the start the waiter never goes on.
+- The tests name what they print; each wait is on the thing itself.
+
+**The clause for 3**, written here before any run: the shard layout is
+kept only if `tsan-load` through `scripts/test-bundles.sh` by hand,
+beside twelve loops, passes every test with no sanitizer report and no
+new margin at 0.8, takes at least 600 s less than 5900 s, and the plain
+`swift-test` by hand takes no more than 60 s over 789 s. Otherwise it is
+taken back by an edit and said. A change to `scripts/test-bundles.sh`
+owes `check-tier-test`.
+
+**Bar.** No assertion of an existing test changes. The tier the tool
+names, on the final code commit, through `just check`, started
+detached; `just check --tier smalltalk` as well if the tool's tier does
+not run the kernel's tests in the release build's layout. If a core
+file changes (`Workers/VM.swift` is one), the disassembly diff of the
+hot path's objects is run on the final code commit and `interpret` is
+the same.
+
+**Not in it.** A hold of other saved Processes. Refusing the kernel's
+four a leave. The yield loop that reaches no slow poll.
