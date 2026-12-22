@@ -55,7 +55,7 @@ struct SizedTest {
 let sizedTests: [String: SizedTest] = [
     "ForeignSliceTests.broken": SizedTest(
         claim: "under the start's watcher (watcherIgnoresWaitedWork) a wake-up beside a loop of short C calls waits for a budget check (theStartsWatcherMakesTheWorkWaitForABudgetCheck)",
-        tier: "the plain gates only: under the loaded sanitizer calls of 100 µs last half a millisecond so often that the start's own rule acted in every round of eight",
+        tier: "the plain gates only: under the loaded sanitizer calls of 100 µs last half a millisecond so often that the start's own rule acted in every round (four of four, runs/tsan-new-1.txt)",
         full: "the plain gates only, the weekly run's included"),
     "ExitTerminationTests.everyPoll": SizedTest(
         claim: "a termination at a poll inside each exit leaves the lock free and the exit block run once and whole, the Process ended (aTerminationAtEveryPollLeavesTheExitWhole, aSecondTerminationWaitsForTheSameExit)",
