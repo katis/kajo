@@ -272,6 +272,19 @@ DevProtocol class >> isServing [
 ]
 
 { #category : #serving }
+DevProtocol class >> resumeAfterSnapshot [
+	"A saved image resumed in a new VM (calling C, part 4e, step 0b): the protocol Process was saved waiting on a Semaphore registered with the old host, and start answers true while that Process exists, so the new host's requests signalled nothing. Register the same Semaphore with this host when it opened a transport (the requests it took meanwhile are signalled then); the old sessions' connections are gone. With no transport (a plain kajo run) the Process is ended and nothing serves."
+	process isNil ifTrue: [^ self].
+	lock critical: [
+		sessions := Dictionary new.
+		pending := IdentityDictionary new].
+	(self primRegister: semaphore) == self ifTrue: [^ self].
+	process terminate.
+	process := nil.
+	semaphore := nil
+]
+
+{ #category : #serving }
 DevProtocol class >> serve [
 	"The protocol Process: one request per signal."
 	[true] whileTrue: [
@@ -300,6 +313,7 @@ DevProtocol class >> start [
 	semaphore := Semaphore new.
 	(self primRegister: semaphore) == self ifFalse: [semaphore := nil. ^ false].
 	process := [self serve] forkAt: 2.
+	Smalltalk joinResumeList: self.
 	^ true
 ]
 
