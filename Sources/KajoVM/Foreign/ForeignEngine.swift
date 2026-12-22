@@ -130,6 +130,10 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// Calling C, part 4e, step 0e: part 4d's `VM.shutdown`, which waits
     /// with no bound while the main worker is inside a turn and not in C.
     public var mainTurnUnbounded = false
+    /// Calling C, part 4e (W): the start's watcher, which gives a runner
+    /// only to a call it saw at two looks, never to work waiting beside
+    /// calls back to back.
+    public var watcherIgnoresWaitedWork = false
     /// Part 4d, step 1: no deadline check after a C call on the main
     /// worker (the start's): a turn of calls runs to the next budget check.
     public var noDeadlineAfterCall = false

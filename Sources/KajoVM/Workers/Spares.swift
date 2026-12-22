@@ -233,7 +233,11 @@ func wakeWatcherIfWantedLocked(_ vm: VMPointer) {
 }
 
 /// The watcher's thread (the follow-up's table of its states and wake
-/// paths is in docs/modules/ffi-leave-vm.md, "The follow-up").
+/// paths is in docs/modules/ffi-leave-vm.md, "The follow-up"). Calling C,
+/// part 4e (docs/modules/ffi-call-slices.md, W): work that has waited a
+/// slice's worth of looks, each of which found every runner holding a slot
+/// away in C, gets a runner as a call seen twice does (calls back to back
+/// are never seen at two looks); W adds no state, no wait and no wake.
 ///
 /// Asleep (`watcherAwake` false, waiting untimed on `watchCond`), or awake
 /// (true, looking every half millisecond). It goes to sleep only after it
@@ -250,6 +254,16 @@ func watcherLoop(_ vm: VMPointer) {
     unsafe r.pointee.watcherQoS.store(ThreadPriority.currentRaw(), ordering: .relaxed)
     let hook = unsafe vm.pointee.life.foreign.switches.watcherBeforeSleep
     var seen = Set<UInt64>()
+    // Calling C, part 4e (docs/modules/ffi-call-slices.md, W): the looks in
+    // a row at which work waited and every runner holding a slot was away
+    // in C; at a slice's worth of them (`sliceNs` over the half millisecond
+    // between looks) the watcher acts as for a call seen twice. Its own
+    // count: nothing else reads it. The broken variant
+    // (`watcherIgnoresWaitedWork`) is the start's watcher.
+    var waitedLooks = 0
+    let slice = unsafe vm.pointee.config.sliceNs
+    let sliceLooks = unsafe slice == 0 || vm.pointee.life.foreign.switches.watcherIgnoresWaitedWork
+        ? Int.max : max(1, Int(slice / 500_000))
     // The locked state through its own pointer: a modification reached
     // through `r.pointee` reads to ThreadSanitizer as a write of the run
     // slots themselves (f7331d3's reports stayed until this).
@@ -264,6 +278,7 @@ func watcherLoop(_ vm: VMPointer) {
                 if let hook { hook() }
                 unsafe r.pointee.watcherAwake.store(false, ordering: .relaxed)
                 seen.removeAll()
+                waitedLooks = 0
                 unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
                 continue
             }
@@ -276,6 +291,7 @@ func watcherLoop(_ vm: VMPointer) {
                 let again = unsafe watcherWantLocked(vm, r)
                 if !again.want {
                     seen.removeAll()
+                    waitedLooks = 0
                     unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
                     continue
                 }
@@ -321,7 +337,15 @@ func watcherLoop(_ vm: VMPointer) {
         unsafe schedLock(vm)
         let work = unsafe anyReadyLocked(vm, main: false)
             || (r.pointee.signalsWatched && !r.pointee.noRecheck && externalPending(vm))
-        if unsafe twice && work && runSlotFree(vm) {
+        // Part 4e (W): a look in a stop, with no work, or that finds a
+        // runner holding a slot in Kajo code sets the count back.
+        let holders = unsafe r.pointee.holders.load(ordering: .relaxed)
+        let allAway = unsafe !stopped && holders > 0 && runnersAway(vm, r, seqCst: false) >= holders
+        waitedLooks = work && allAway ? waitedLooks &+ 1 : 0
+        let waited = waitedLooks >= sliceLooks
+        if waited && !twice { unsafe vm.count(.watcherWaited) }
+        if unsafe (twice || waited) && work && runSlotFree(vm) {
+            waitedLooks = 0
             if unsafe vm.pointee.sched.pointee.idleWorkers > 0 {
                 unsafe vm.pointee.schedCond.signal()
                 unsafe vm.count(.watcherActs)

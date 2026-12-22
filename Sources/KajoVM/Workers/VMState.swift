@@ -616,6 +616,11 @@ enum Counter: Int, CaseIterable {
     /// were a `ByteSpan` in the calls made, and calls made by a binding
     /// marked `<errno>`.
     case foreignSpans, foreignErrnoCalls
+    /// Calling C, part 4e (docs/modules/ffi-call-slices.md, W): looks at
+    /// which work had waited a slice's worth of looks with every runner
+    /// holding a slot away in C, and no call was seen twice (the watcher
+    /// then acts as for one; `watcherActs` counts what it did).
+    case watcherWaited
 }
 
 /// A snapshot of the counters.

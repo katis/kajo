@@ -592,6 +592,8 @@ public enum Headless {
             ("watcherTwice", v[.watcherTwice]), ("watcherTwiceInStop", v[.watcherTwiceInStop]),
             ("watcherTwiceBack", v[.watcherTwiceBack]), ("watcherActs", v[.watcherActs]),
             ("watcherLooksInStop", v[.watcherLooksInStop]),
+            // Calling C, part 4e: looks that gave waited work a runner.
+            ("watcherWaited", v[.watcherWaited]),
             // The third review's small fixes, part 2, item 2.
             ("specialSendTier", c.specialSendTier), ("smallFloatAnswers", vm.floatPathCounters.smallFloatAnswers),
             ("largeArithCalls", vm.floatPathCounters.largeArithCalls), ("floatsBoxed", c.floatsBoxed),
