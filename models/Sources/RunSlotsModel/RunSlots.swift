@@ -22,11 +22,24 @@
 //  1. no lost wake: when nothing can move, if a runner is away in C and
 //     work is ready, the watcher has seen it (it is awake and has looked).
 //
+// Calling C, part 4e (docs/modules/ffi-call-slices.md): a runner may make
+// calls back to back (`calls`: it comes back and goes away again), the
+// watcher keeps looking after its first look (`looks`), and W's rule
+// (`waitedLooks`): at a look that finds work ready and every runner away,
+// a count goes up (any other look sets it back to 0); at `waitedLooks` such
+// looks the watcher acts as for a call seen twice: a spare takes the work
+// (the ready hint is cleared under the lock). The probe `witnessWaitedAct`
+// counts the states in which the watcher acted for waited work while a
+// runner still had a call to make: reachable with the rule, never without
+// it (the start's watcher acts only for one call seen at two looks, which
+// calls back to back never are).
+//
 // Not modelled: the cap (`holders - away < cap`: who may dequeue is
 // throughput, not a wake), the outside signals' head (the same pair as the
 // ready hint, with `pushExternal` in place of `makeReadyLocked`), the
-// watcher's second look at a call and the spares it starts, and the stop's
-// side of the worker's word (the young-collection model's fast way).
+// watcher's second look at one call, a runner's own budget check (it never
+// takes the work itself here), and the stop's side of the worker's word
+// (the young-collection model's fast way).
 
 import ModelKit
 
@@ -71,8 +84,38 @@ public struct Configuration: Sendable {
     /// The watcher's store of "asleep" is seq_cst (off: relaxed).
     public var asleepSeqCst = true
     public var sequentiallyConsistent = false
+    /// Part 4e: calls each runner makes (each after the last came back,
+    /// for a runner in `returns`).
+    public var calls = 1
+    /// Part 4e: looks the watcher takes after its first (0: it stops at
+    /// its first look, as before).
+    public var looks = 0
+    /// Part 4e, W's rule: the watcher acts after this many looks in a row
+    /// that found work ready and every runner away (0: the rule off, the
+    /// start's watcher).
+    public var waitedLooks = 0
+    /// The probe (not a rule): witnesses are the states in which the
+    /// watcher acted for waited work while a runner had a call to make.
+    public var witnessWaitedAct = false
+    /// Part 4e: the last of a runner's calls stays in C (claim 1 is read
+    /// beside it: a call that stands at the end).
+    public var lastStands = false
 
     public init(ways: [Way]) { self.ways = ways }
+
+    /// Part 4e: one runner on the fast way makes three calls back to back
+    /// (each comes back), work is made ready, and the watcher keeps looking
+    /// (four looks after its first) with W's rule at two looks.
+    public static var loopingCalls: Configuration {
+        var c = Configuration(ways: [.fastWord])
+        c.returns = [0]
+        c.calls = 3
+        c.looks = 4
+        c.waitedLooks = 2
+        c.witnessWaitedAct = true
+        c.lastStands = true
+        return c
+    }
 
     /// Part 4b: two runners on the fast way, no count.
     public static let fastTwo = Configuration(ways: [.fastWord, .fastWord])
@@ -114,8 +157,17 @@ public struct State: Hashable {
     var producer: UInt8 = 0
     var producerSaw = false
     /// Watcher: 0 take the lock, 1 evaluate, 2 store asleep, 3 evaluate
-    /// again, 4 wait (unlock), 5 asleep, 6 woken (take the lock), 7 looked.
+    /// again, 4 wait (unlock), 5 asleep, 6 woken (take the lock), 7 looked,
+    /// 8 a later look under the lock (part 4e).
     var watcher: UInt8 = 0
+    /// Part 4e: calls each runner has still to make after the one it is
+    /// in; the watcher's later looks taken; its count of looks in a row
+    /// that found work ready and every runner away; whether it acted for
+    /// waited work (a spare took it).
+    var callsLeft: [UInt8] = []
+    var looksTaken: UInt8 = 0
+    var waited: UInt8 = 0
+    var acted = false
     /// The scheduler lock's holder (-1 free; runners 0..., the producer
     /// R, the watcher R + 1).
     var lock: Int8 = -1
@@ -136,8 +188,10 @@ struct Model: ExplorableModel {
     func initialState() -> State {
         var words = Array(repeating: 0, count: 3 + runners)
         words[A.awake] = 1
-        return State(memory: Memory(words: words, threads: runners + 2, sequentiallyConsistent: c.sequentiallyConsistent),
-                     runner: Array(repeating: 0, count: runners), seenReady: Array(repeating: false, count: runners))
+        var s = State(memory: Memory(words: words, threads: runners + 2, sequentiallyConsistent: c.sequentiallyConsistent),
+                      runner: Array(repeating: 0, count: runners), seenReady: Array(repeating: false, count: runners))
+        s.callsLeft = Array(repeating: UInt8(max(c.calls - 1, 0)), count: runners)
+        return s
     }
 
     func fingerprint(_ s: State) -> UInt64 { UInt64(bitPattern: Int64(s.hashValue)) }
@@ -234,7 +288,7 @@ struct Model: ExplorableModel {
                     add("R\(r) evaluates (want \(w)), wakes if wanted, unlocks", n)
                 }
             case 5:
-                if c.returns.contains(r) {
+                if c.returns.contains(r) && (!c.lastStands || s.callsLeft[r] > 0) {
                     var n = s
                     if way != .fastWord {
                         guard n.memory.readModifyWrite(r, A.count, { $0 - 1 }) != nil else { break }
@@ -242,6 +296,14 @@ struct Model: ExplorableModel {
                     if way != .mutexCount { n.memory.store(r, A.word(r), 0, .release) }
                     n.runner[r] = 7
                     add("R\(r)'s call comes back", n)
+                }
+            case 7:
+                // Part 4e: the next call, back to back.
+                if s.callsLeft[r] > 0 {
+                    var n = s
+                    n.callsLeft[r] -= 1
+                    n.runner[r] = 0
+                    add("R\(r) makes its next call", n)
                 }
             default:
                 break
@@ -333,10 +395,43 @@ struct Model: ExplorableModel {
                 n.watcher = 5
                 add("W waits untimed (unlocks)", n)
             }
+        case 7:
+            // Part 4e: a later look, half a millisecond after the last (the
+            // first look left the lock held: the start's model ends there).
+            if Int(s.looksTaken) < c.looks && (s.lock == -1 || s.lock == Int8(w)) && s.memory.isDrained(w) {
+                var n = s
+                n.lock = Int8(w)
+                n.watcher = 8
+                n.looksTaken += 1
+                add("W takes the lock for a later look", n)
+            }
+        case 8:
+            // W's count: work ready and every runner away (the words and
+            // the count, as `runnersAway` reads them against `holders`;
+            // here every runner holds a slot).
+            if let away = awayRead(s, w), let ready = s.memory.load(w, A.ready, .seqCst) {
+                var n = s
+                let allAway = away >= runners
+                n.waited = ready != 0 && allAway ? s.waited + 1 : 0
+                if c.waitedLooks > 0 && Int(n.waited) >= c.waitedLooks {
+                    // A spare takes the work (under the lock).
+                    n.memory.store(w, A.ready, 0, .seqCst)
+                    n.acted = true
+                    n.waited = 0
+                }
+                n.lock = -1
+                n.watcher = 7
+                add("W looks (ready \(ready), away \(away)): waited \(n.waited)\(n.acted && !s.acted ? ", acts" : "")", n)
+            }
         default:
             break
         }
         return out
+    }
+
+    func isWitness(_ s: State) -> Bool {
+        guard c.witnessWaitedAct, s.acted else { return false }
+        return (0..<runners).contains { s.callsLeft[$0] > 0 || s.runner[$0] == 5 || s.runner[$0] < 5 }
     }
 
     func terminalViolation(_ s: State) -> Violation<Claim>? {

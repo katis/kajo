@@ -71,3 +71,49 @@ func check(_ name: String, _ c: Configuration) -> Report {
         #expect(check("asleep relaxed", c).violations[.noLostWake] != nil)
     }
 }
+
+/// Calling C, part 4e (docs/modules/ffi-call-slices.md): calls back to
+/// back and W's rule.
+@Suite struct TheWaitedWorkRule {
+    /// The claim holds with one runner whose calls follow each other and
+    /// whose last call stands, under store buffers and under sequential
+    /// consistency; and the watcher acts for the waited work while the
+    /// runner still had calls to make (the probe's witnesses).
+    @Test(arguments: [false, true])
+    func callsBackToBackGetTheirWorkARunner(sequentiallyConsistent: Bool) {
+        var c = Configuration.loopingCalls
+        c.sequentiallyConsistent = sequentiallyConsistent
+        let r = check("loopingCalls sc=\(sequentiallyConsistent)", c)
+        #expect(r.violations.isEmpty, "\(r)")
+        #expect(r.finishedRuns > 0 && r.witnesses > 0, "\(r)")
+    }
+
+    /// The rule off (the start's watcher, which acts only for one call
+    /// seen at two looks): no state has the watcher act for waited work.
+    @Test func withoutTheRuleTheWatcherNeverActs() {
+        var c = Configuration.loopingCalls
+        c.waitedLooks = 0
+        let r = check("loopingCalls, W's rule off", c)
+        #expect(r.violations.isEmpty, "\(r)")
+        #expect(r.witnesses == 0, "\(r)")
+    }
+
+    /// The new configuration with each of part 4b's rules off once. A rule
+    /// that this configuration cannot break is said, not asserted: the
+    /// line printed names what each found.
+    @Test func eachOlderRuleOffInTheNewConfiguration() {
+        var found: [String] = []
+        for (name, off) in [("readersReadWords", { (c: inout Configuration) in c.readersReadWords = false }),
+                            ("wordSeqCst", { c in c.wordSeqCst = false }),
+                            ("runnerLoads", { c in c.runnerLoads = false }),
+                            ("watcherRechecks", { c in c.watcherRechecks = false }),
+                            ("asleepSeqCst", { c in c.asleepSeqCst = false })] as [(String, (inout Configuration) -> Void)] {
+            var c = Configuration.loopingCalls
+            off(&c)
+            let r = check("loopingCalls, \(name) off", c)
+            found.append("\(name): \(r.violations[.noLostWake] != nil ? "finds claim 1" : "finds nothing")")
+        }
+        print("run-slots loopingCalls rules off: \(found.joined(separator: "; "))")
+        #expect(found.count == 5)
+    }
+}

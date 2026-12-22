@@ -67,3 +67,55 @@ stop's and the round opener's side of the worker's word (the
 young-collection model's fast way). A runner's word "back" counts as away
 in the code, as the count did until after the door; the model's return is
 the word's store of "inside".
+
+## Calling C, part 4e: calls back to back and the watcher's rule for waited work
+
+`docs/modules/ffi-call-slices.md`, 2026-12-22. A runner that loops over
+short C calls is in C at nearly every look of the watcher, but no one call
+lasts two looks, and the start's watcher gives a runner only to a call it
+saw at two looks. Part 4e's rule (W): at each look the watcher counts the
+looks in a row at which work waited and every runner holding a slot was
+away (`runnersAway` against `holders`); after a slice's worth of such looks
+it acts as for a call seen twice. W adds no word, no ordering, no state to
+sleep in and no wake: it changes what a look decides. The model gains:
+
+- `calls`: a runner makes this many calls back to back (each comes back,
+  then the next goes away), and with `lastStands` the last one stays in C,
+  so claim 1 is read beside a call that stands at the end;
+- `looks`: the watcher keeps looking after its first look (it took the
+  lock for each, as the code does);
+- `waitedLooks`: W's rule (0 is the start's watcher): at that many looks in
+  a row that found work ready and every runner away, a spare takes the work
+  (the hint is cleared under the lock);
+- the probe `witnessWaitedAct` (not a rule): its witnesses are the states in
+  which the watcher acted for waited work while a runner still had a call
+  to make.
+
+The configuration `loopingCalls`: one fast runner, three calls back to back,
+the last one stands, the producer makes work ready, four looks after the
+first, the rule at two looks.
+
+Results (`~/kajo-scratch/ffi/part4e/build/part2/model-2.txt`):
+
+| run | states | claim 1 | witnesses |
+|---|---|---|---|
+| `loopingCalls`, store buffers | 2476 | holds | 637 |
+| `loopingCalls`, sequential consistency | 1245 | holds | 268 |
+| `loopingCalls` with W's rule off | 2366 | holds | 0 |
+
+So W is not a safety rule: claim 1 holds without it (the watcher is awake
+and has looked). What it adds is the act: with the rule off no state of
+the model has the watcher give waited work a runner while calls go on
+back to back; with it on such states are reached under both memory
+models. A model of interleavings cannot show that the act comes soon (a
+schedule can put every look between two calls); that a slice's worth of
+looks finds a loop of 0.3 ms calls in C at each of them is the rows' to
+show, not the model's.
+
+The new configuration with each of part 4b's rules off once: each finds
+claim 1 there (`readersReadWords`, `wordSeqCst`, `runnerLoads`,
+`watcherRechecks`, `asleepSeqCst`), so `loopingCalls` reaches every older
+rule (`model-2.txt`). The first run (`model-1.txt`) found no witness: the
+watcher's first look ends holding the scheduler lock (the start's model
+stops there), and the later look waited for the lock to be free; it now
+takes its later looks from that state too.
