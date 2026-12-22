@@ -11,6 +11,10 @@ import KajoVM
 /// Close the target, print what a serving `kajo` prints at its end, exit 0.
 func serveEnd(_ target: DevTarget) -> Never {
     let engine = target.vm.engine
+    // Calling C, part 4e (docs/modules/ffi-call-slices.md): a target that
+    // may call C says what its calls and its watcher did, one line before
+    // the close (the counters are read while the VM still runs).
+    if let line = serveForeignLine(target.vm.counters) { print(line) }
     let closed = target.close()
     if closed.undeliveredSignals > 0 {
         FileHandle.standardError.write("kajo: closed with \(closed.undeliveredSignals) signals undelivered (\(closed))\n".data(using: .utf8)!)
@@ -56,4 +60,14 @@ final class ServeEnding: @unchecked Sendable {
         claimed = true
         return w
     }
+}
+
+/// Calling C, part 4e: a serving `kajo`'s line of its C calls, spares and
+/// watcher (nil when it made no call and started no spare).
+func serveForeignLine(_ counters: [(name: String, value: UInt64)]) -> String? {
+    let names = ["foreignCalls", "sparesStarted", "sparesExhausted", "watcherWakes", "watcherLooks", "watcherActs", "overCapLeaves",
+                 "watcherWaited", "preemptions"]
+    let v = Dictionary(counters.map { ($0.name, $0.value) }, uniquingKeysWith: { a, _ in a })
+    guard (v["foreignCalls"] ?? 0) > 0 || (v["sparesStarted"] ?? 0) > 0 else { return nil }
+    return (["kajo: foreign"] + names.compactMap { n in v[n].map { "\(n)=\($0)" } }).joined(separator: " ")
 }
