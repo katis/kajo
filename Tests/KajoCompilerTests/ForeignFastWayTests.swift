@@ -473,14 +473,31 @@ extension ForeignCSuites {
             let base = vm.vm.awayWordForTest(i) >> 2
             var readings = 0, empty = 0, wrong: [String] = []
             var named: [UInt64: String] = [:]
+            // Calling C, part 4e, step 0a: the readings are waited for (a
+            // count), not two seconds of wall clock: beside load the calling
+            // Process may hardly run in two seconds (6 readings in one tier).
+            // The wait gives up only when the calls stop moving for
+            // `quietBound` (the call's number is the progress) or past the
+            // ceiling, and says which.
+            let wanted = 400, quietBound = 60.0, ceiling = 600.0
             let t0 = Date()
-            while Date().timeIntervalSince(t0) < 2 {
+            var lastNumber = base, lastMove = Date(), gaveUp = ""
+            while readings < wanted {
+                let now = Date()
+                if now.timeIntervalSince(t0) > ceiling { gaveUp = "ceiling"; break }
+                if now.timeIntervalSince(lastMove) > quietBound { gaveUp = "quiet"; break }
+                let number = vm.vm.awayWordForTest(i) >> 2
+                if number != lastNumber { lastNumber = number; lastMove = now }
                 guard let c = vm.vm.awayCallForTest(i) else { empty += 1; continue }
                 readings += 1
                 if c.number <= base { continue }
                 if c.name != "kt_neg8" && c.name != "kt_max8" && wrong.count < 5 { wrong.append("\(c.number) \(c.name)") }
                 if let was = named[c.number], was != c.name, wrong.count < 5 { wrong.append("\(c.number) \(was) and \(c.name)") }
                 named[c.number] = c.name
+            }
+            printMargin("foreign.fast.readings.wait", .ceiling, value: Date().timeIntervalSince(t0), bound: ceiling)
+            if !gaveUp.isEmpty {
+                print("foreign fast readings: gave up (\(gaveUp)) at \(readings) of \(wanted) readings, the call's number \(lastNumber) (\(lastNumber - base) calls since the hold), \(empty) empty readings")
             }
             _ = try fev(vm, "FT box at: 3 put: true. 0")
             #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.readings.end") {
@@ -490,7 +507,7 @@ extension ForeignCSuites {
             vm.release(p)
             vm.release(q)
             print("foreign fast readings worker=\(i) readings=\(readings) calls=\(named.count) empty=\(empty) wrong=\(wrong) kajoReadings=\(String(describing: kajoReadings)) kajoBad=\(bad)")
-            #expect(readings > 100 && wrong.isEmpty && bad == "0", "\(readings) readings, wrong \(wrong), bad \(bad)")
+            #expect(readings > 100 && wrong.isEmpty && bad == "0", "\(readings) readings, wrong \(wrong), bad \(bad), gave up: \(gaveUp.isEmpty ? "no" : gaveUp)")
         }
 
         /// A round opened while a worker is between its store and its load,
