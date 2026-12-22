@@ -114,6 +114,33 @@ private func saveScenario(_ selector: String, foreign: Bool = false) throws -> (
         #expect(lines == ["resume list: ResumeMemberRaiser: raised on resume"])
     }
 
+    /// The resume list's follow-up: a member that terminates the Process
+    /// telling the list. The resume is still counted and the waiters go on
+    /// (the count and the wake are in an `ensure:`); the member after it is
+    /// not told, and no error is counted. On bd0c322b the count stayed 0 and
+    /// the waiter never went on.
+    @Test func aMemberThatTerminatesTheResumeStillLetsTheWaitersGoOn() throws {
+        let bodyClock = BodyClock("ResumeListRoundTripTests.aMemberThatTerminatesTheResumeStillLetsTheWaitersGoOn"); defer { bodyClock.end() }
+        let run = try saveScenario("terminateAndSave")
+        guard let image = run.images.first else { Issue.record("no image: \(run.answer)"); return }
+        let shell = TestShell()
+        let vm = try resumeListShell(image, shell)
+        defer { _ = vm.close() }
+        let resumed = waitResumed(vm, shell, past: 0, "terminate")
+        var seen = "nil"
+        let wentOn = drive(vm, margin: "resumeList.terminate.waiter") {
+            seen = (try? fev(vm, "ResumeScenarios seenText")) ?? "?"
+            return seen != "nil"
+        }
+        let told = try text(vm, "ResumeScenarios toldText")
+        let counts = try fev(vm, "{Smalltalk resumeCount. Smalltalk resumeErrors}")
+        print("resume-list terminate resumed=\(resumed) wentOn=\(wentOn) seen=\(seen) told='\(told)' counts=\(counts)")
+        #expect(resumed, "no resume was counted")
+        #expect(wentOn && seen == "'ResumeMemberInit ResumeMemberTerminator'", "the waiter: \(seen)")
+        #expect(told == "ResumeMemberInit ResumeMemberTerminator", "the member after the terminator was told: \(told)")
+        #expect(counts == "#(1 0)")
+    }
+
     /// A class joined and then removed before the save is not told (and
     /// no error is counted for it).
     @Test func aRemovedClassIsNotTold() throws {

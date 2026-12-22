@@ -556,14 +556,14 @@ Smalltalk class >> primSnapshot: aNameOrNil [
 
 { #category : #snapshots }
 Smalltalk class >> resumeAfterSnapshot [
-	"The image resumed in a new VM: tell each class of the resume list, in the order they joined, so that it opens or allocates again what lived in the old VM's host (the kernel's four first: the Delays' timers, the finalization Process, the native views, the event loop's Semaphore). Each send is guarded (resumeMembers:). Then the resume is counted, whatever the members did, and every Process waiting in waitUntilResumed: goes on. Other saved Processes are not held back meanwhile: one that must not run before the list was told waits in waitUntilResumed:."
+	"The image resumed in a new VM: tell each class of the resume list, in the order they joined, so that it opens or allocates again what lived in the old VM's host (the kernel's four first: the Delays' timers, the finalization Process, the native views, the event loop's Semaphore). Each send is guarded (resumeMembers:). Then the resume is counted, whatever the members did, and every Process waiting in waitUntilResumed: goes on: in an ensure:, so a member that terminates this Process, or a termination that lands on it, still counts the resume and lets the waiters go on. The members after that point are not told. Other saved Processes are not held back meanwhile: one that must not run before the list was told waits in waitUntilResumed:."
 	| waiters |
-	self resumeMembers: self resumeList.
-	self registry: [
-		resumes := self resumeCount + 1.
-		waiters := resumeWaiters.
-		resumeWaiters := nil].
-	waiters isNil ifFalse: [waiters do: [:s | s signal]]
+	[self resumeMembers: self resumeList] ensure: [
+		self registry: [
+			resumes := self resumeCount + 1.
+			waiters := resumeWaiters.
+			resumeWaiters := nil].
+		waiters isNil ifFalse: [waiters do: [:s | s signal]]]
 ]
 
 { #category : #snapshots }

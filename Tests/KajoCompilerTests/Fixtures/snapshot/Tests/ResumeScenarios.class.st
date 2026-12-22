@@ -138,6 +138,19 @@ ResumeScenarios class >> waiterAndSave [
 ]
 
 { #category : #scenarios }
+ResumeScenarios class >> terminateAndSave [
+	"A member that terminates the Process telling the list, then one after it; a Process waits for the resume and then reads the log."
+	| count |
+	Told := OrderedCollection new.
+	Seen := nil.
+	Smalltalk joinResumeList: ResumeMemberTerminator; joinResumeList: ResumeMemberA.
+	count := Smalltalk resumeCount.
+	[Smalltalk waitUntilResumed: count. Seen := self told] fork.
+	self settle.
+	^ Smalltalk snapshot: nil
+]
+
+{ #category : #scenarios }
 ResumeScenarios class >> joinAndSpin [
 	"Join ResumeMemberA, then spin until stopped: the host saves the image at a poll (kajo run --snapshot-at), where no kernel code runs. The loop sends no yield: a loop of ProcessorScheduler yield reached no slow poll in 20 s (slowPolls 0), and a save at a poll counts slow polls."
 	Told := OrderedCollection new.
