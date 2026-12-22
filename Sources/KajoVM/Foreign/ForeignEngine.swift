@@ -127,13 +127,6 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// their own and so never at the main worker: a close from another
     /// thread frees the VM under a main worker in C.
     public var shutdownIgnoresMain = false
-    /// Calling C, part 4e, step 0e: part 4d's `VM.shutdown`, which waits
-    /// with no bound while the main worker is inside a turn and not in C.
-    public var mainTurnUnbounded = false
-    /// Calling C, part 4e (W): the start's watcher, which gives a runner
-    /// only to a call it saw at two looks, never to work waiting beside
-    /// calls back to back.
-    public var watcherIgnoresWaitedWork = false
     /// Part 4d, step 1: no deadline check after a C call on the main
     /// worker (the start's): a turn of calls runs to the next budget check.
     public var noDeadlineAfterCall = false
@@ -220,6 +213,14 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// Every span takes an ordinary pending root under the lock, as before
     /// the follow-up (the rows' arm, and the tests' control).
     public var spanSlotsUnused = false
+    /// Calling C, part 4e, step 0e (last, so that no earlier switch
+    /// moves): part 4d's `VM.shutdown`, which waits
+    /// with no bound while the main worker is inside a turn and not in C.
+    public var mainTurnUnbounded = false
+    /// Calling C, part 4e (W): the start's watcher, which gives a runner
+    /// only to a call it saw at two looks, never to work waiting beside
+    /// calls back to back.
+    public var watcherIgnoresWaitedWork = false
     /// Tests: a function called at the fast way's points (`AwaySeamPoint`)
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
@@ -243,6 +244,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.spanWholeWords == b.spanWholeWords && a.spanNotRooted == b.spanNotRooted
             && a.spanLengthOfObject == b.spanLengthOfObject && a.errnoAfterDoor == b.errnoAfterDoor
             && a.countersOneWorker == b.countersOneWorker && a.spanSlotKept == b.spanSlotKept && a.spanSlotsUnused == b.spanSlotsUnused
+            && a.mainTurnUnbounded == b.mainTurnUnbounded && a.watcherIgnoresWaitedWork == b.watcherIgnoresWaitedWork
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
     }
     /// The away rules these switches turn off.
