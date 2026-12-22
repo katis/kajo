@@ -3,7 +3,12 @@
 ## Status
 
 Briefed 2026-12-22 by the main session, after the resume list's follow-up
-(decision 132), while the owner was away. Not built.
+(decision 132), while the owner was away; revised the same day by the
+owner's answer ("Revision 1" below: the mark only checks, a helper moves
+the Process); built and verified the same day ("As built" and "The main
+session's check" at the end; `docs/decisions/133-calling-c-part-4d.md`).
+The sections before "Revision 1" are the brief as first written, with the
+move from a binding that was never built.
 
 ## What it is
 
@@ -522,3 +527,46 @@ added: `ForeignMainWorkerTests` and `ForeignMainThreadTests` (under
 serialized suite of its own: a `kajo` process); toolchain swift.org
 6.4.2 first on PATH, Xcode 27.3.
 
+## The main session's check
+
+2026-12-22, under `~/kajo-scratch/ffi/part4d/verify/rule.txt` (written
+before the agent started; addendum 1 after the owner's answer). The record
+is `docs/decisions/133-calling-c-part-4d.md`.
+
+- The diff is inside the rule's scope; no field was added to `VMConfig`,
+  `VMState`, `Worker`, `WorkerShared` or `VMTestSwitches`. Revision 1
+  stands in this file paragraph for paragraph.
+- The main session's program (`verify/mt/src`, `verify/serve.sh`): in
+  `kajo run` a marked binding and the helper are errors at once; in a
+  serving `kajo --foreign on` a marked `pthread_main_np` answers 1 inside
+  the helper and is refused outside it, the Process is main-affine on
+  worker 0 inside and not main-affine on a background worker after, by
+  the block's value, an Error, a return and a nested helper; a
+  main-affine Process is left where it is. Helper rounds beside a ticker
+  and an allocating Process: 40 000 interpreted in effect, 504 000 with
+  2336 methods compiled (`--jit all`), 16 000 with `--verify-level all`
+  asked; wrong 0 each. Terminations inside the helper's loop: 300 to 600
+  in each of five launches, every Process ended and none left
+  main-affine. SIGTERM with the main worker in `sleep(30)`: ended in 12.1
+  to 12.2 s with the line that names the function; the start 29.1 s.
+- The model: the agent's tests pass. Five rules of the main session's
+  choice off (`awayServicesOwedRounds`, `awayWaitsAtDoor`,
+  `fastOpenerLoadsAfterStore`, `fastBackLoadsFlag`, `awayIsQuiescent`)
+  found no violation in `mainAway`, two with the unbroken run's own state
+  counts: the configuration shows the proxy's scan and nothing else.
+- One `labs` call: +0.7 to +0.9 instructions interpreted, +0.75 hot (a
+  spread of 2 to 4 between launches), 36 ns and 47 ns a call on both
+  commits.
+- The A/B's `storeheavy` 1.071 at equal instructions reads 1.005 in the
+  product's own builds of the two commits (`sends` 1.004): the layout's.
+- The disassembly diff from two fresh clones: 509 functions compared,
+  508 the same, `interpret` among them; `awayCallsNow` differs.
+- Found, older than the part (the start's binary reads the same): beside
+  a Process that loops over short C calls other ready work waits about
+  0.15 s a step on the same worker (twenty 10 ms Delays: 0.27 s alone,
+  3.15 s beside one such Process, 6.3 s beside two, 0.22 s with eight
+  workers); and an image saved with `Smalltalk snapshot:` inside a serving
+  `kajo` answers no `session.open` when served again, which is why the
+  save inside the helper's block was read on the saving side only.
+- Read, not repeated: the agent's by-hand gates, forced runs, counts and
+  cost rows.
