@@ -5,7 +5,8 @@ same day ("Approach 1. sounds good, no 2.", decision 128), while the
 owner was away. From a reader's 93 facts with a file and line for each
 (`~/kajo-scratch/ffi/resume-list/facts.md`, read at e5082952). Built
 2026-12-22 ("As built", "The main session's check" and the follow-up's
-brief at the end; `docs/decisions/131-resume-list.md`).
+brief, "The follow-up as built" and its check at the end;
+`docs/decisions/131-resume-list.md` and `132-resume-list-follow-up.md`).
 The owner was asked on 2026-12-21 whether other Processes should be held
 back until the hooks have run and had not answered when this was
 committed; the brief builds the recommended answer (no hold) and says
@@ -657,3 +658,27 @@ changes the doc only), started detached one after the other
 - The forcing test lives in a fixture of its own (`Fixtures/resume-run/`),
   not in the snapshot fixture, so that the snapshot scenarios' image is not
   given a `run:of:`.
+
+## The main session's check of the follow-up
+
+2026-12-22, under `~/kajo-scratch/ffi/resume-list/followup/verify/rule.txt`
+(written 04:51, before the agent started; an addendum at 11:56, after the
+hand-back was read and before any run). The record is
+`docs/decisions/132-resume-list-follow-up.md`.
+
+| | what | result |
+|---|---|---|
+| Y1 | the diff's scope | pass: 12 files; `scripts/` byte for byte the start's; no hot-path struct grew |
+| Y2 | item 1 by my programs on the head's release `kajo` | pass: `diag.sh`, six modes, first and restarted launch each rc 0 in at most 1 s (`verify/out/diag-head2/log.txt`; mode 4 read 124 before); `x4.sh`, every launch rc 0, interpreted, hot and at `--verify-level all`, wrong 0 (`verify/out/x4-log.txt`; the first pass's outputs are `verify/out-131/`) |
+| Y3 | the readers and the fix | pass: the agent's list (`followup/build/part1/readers.md`) is my grep's; a table root is given back only through `giveBackRoot`; the count is added after the registration and taken down before the unregistration |
+| Y4 | item 2 | pass: my program's member that terminates the resuming Process: the restarted run exits 0, count 1, errors 0, told `#(#RBuf #RKill)`, the waiter read 42 from new memory |
+| Y5 | item 3's clause | no: 495 s less where 600 are asked, and one failed test (a table row the agent had not written). Taken back |
+| Y6 | the tier | `failed=1` on a tools test that makes no VM; counts, margins and the commit as the record says; my disassembly diff of the hot path's objects, bd0c322b against the head: 509 functions compared, 509 the same, `interpret` among them, the head built once more in a fresh place (`followup/verify/disasm/list.txt`) |
+| Y7 | the agent's by-hand runs | read, not repeated |
+
+What the check changed in the main session's own program
+(`~/kajo-scratch/ffi/resume-list/verify/prog/src/`): its first launch
+terminates its two waiting Processes, and with the terminating member the
+waiter stops the Delay loop and prints the line. Without the second
+change no restarted run of that mode could end or say anything, whatever
+the product did.
