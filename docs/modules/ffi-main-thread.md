@@ -342,6 +342,23 @@ work 1df1af27 and 8a5d1283). Work files in
 
 ### What is not met, said first
 
+- **The core tier read `failed=2`** (`check-tier done core failed=2
+  14681s` on 2b1d27c3, the final code commit; `build/check/gates.log`),
+  and was not run again. Both failures are tests the part did not write,
+  counted on both commits under a clause written first
+  (`build/thin/clause.txt`, `count.txt`, beside twelve loops):
+  `ForeignFastWayTests.readingsOfCallsBackToBackAreWhole` in
+  `swift-test-load` (readings 6 of more than 100: its reader found worker
+  3 outside a call; 1 of 10 on the start, readings 2, and 1 of 10 on the
+  head: thin before the part) and
+  `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest` in
+  `tsan-load` (no reply to `protocol.describe` in 60 s, the request's
+  Process running; decision 122's shape; 0 of 3 on each commit, 42 s
+  alone against 220 s in the gate: not reproduced). The part's diff reaches
+  the first only through `awayCallsNow`, which differs by one load's
+  offset, and the second through the kernel's new methods that
+  `protocol.describe` lists. Every other gate `rc=0`, `leftover=0`; no
+  margin THIN or PAST.
 - **The pad build of the cost rule was not made.** Two rows read outside
   their spread at equal instructions (the buffer row interpreted at one
   caller, +7 percent on the final head but inside on 1df1af27; `labs` hot
@@ -473,3 +490,35 @@ round in a serving release `kajo` (20 000 rounds, three runs, interpreted
 and hot); a marked call from a main-affine Process 64 to 67 ns against
 61 to 63 ns plain. An idle serving target woke 0.00 times a second on the
 start and on the head.
+
+### The checks by hand and the tier
+
+On the final code commit 2b1d27c3 (the last commit after it is this
+doc's): `just ios-check`, `just arc-check` (check 6's numbers unchanged:
+`foreignCall`, `foreignCallMade`, `foreignPrimitive` 0; 162 of 162
+names), `just model-check` (134 tests), `just native-cc` (the kernel
+image's product module 3 780 424 bytes under the ceiling 3 832 764; no
+ceiling moved), `just seeded`, `just apps` (`ffi=0 KajoForeign=0` for
+both shells), `just new-check` (`ffi=0 KajoForeign=0` for every product),
+`scripts/canonical-tonel.sh --check`, the kernel's 300 tests, the new
+suites under the loaded sanitizer (18 tests, `rc=0`, twelve loops alive
+at the end, no report; `build/runs/tsan-new.txt`), the rule tests
+(`PlatformRuleTests`, `CoreWordRuleTests`, `SwitchTableTests`,
+`TallyRuleTests`, `ClosedShellCallsTests`), and the Linux pieces `build
+kernel-test vm-tests` (300 kernel tests; 785 VM tests, 0 failed). The
+first Linux build failed on the serving end's local function (a capture
+Linux's Foundation refuses), fixed in 2b1d27c3 by moving the end to
+`Sources/kajo/ServeEnd.swift`. The disassembly diff of the hot path's
+objects, both trees fresh from `git archive`: 509 functions, 508 the
+same, `interpret` among them; `awayCallsNow` differs by one load's offset
+(a field of `ForeignTestSwitches`, which gained four switches;
+`build/gates/disasm/reading.md`). The tier's aligned A/B reads every
+one-worker instructions ratio at 1.000 (C6), with the loop's place
+moved (32 to 0 mod 64) and `storeheavy` 1.071 and `st-sends` 1.026 in
+time at equal instructions; the matrices `rc=0`. The suites the part
+added: `ForeignMainWorkerTests` and `ForeignMainThreadTests` (under
+`ForeignCSuites`: the C library's globals), `ForeignMainRuntimeTests`
+(under `MainThreadSuites`: the main thread), `ForeignMainServeTests` (a
+serialized suite of its own: a `kajo` process); toolchain swift.org
+6.4.2 first on PATH, Xcode 27.3.
+
