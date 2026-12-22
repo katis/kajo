@@ -487,3 +487,173 @@ the same.
 
 **Not in it.** A hold of other saved Processes. Refusing the kernel's
 four a leave. The yield loop that reaches no slow poll.
+
+## The follow-up as built
+
+Built 2026-12-22 by a build agent from bd0c322b (commits 71def896,
+c99ebe10, be63c1e5, 2b1194e4, 3fb2be76). Swift 6.4.2 (swiftly's, first on
+PATH), Xcode 27.3. Work files are in
+`~/kajo-scratch/ffi/resume-list/followup/build/`.
+
+### What is not met, said first
+
+- The core tier read `failed=1`: one tools test this follow-up did not
+  write (`ProjectDirectoryTests.eachTargetWritesOnlyIntoItsOwnDirectory`,
+  thin since decision 83; 0 of 20 on each commit alone beside twelve
+  loops). Not run again.
+
+- Item 3 is taken back by its clause. `tsan-load` by hand beside twelve
+  loops with `ForeignCSuites` in a shard of its own took 5405 s
+  (`part3/clause/gates.log`) against 5900 s in decision 131's tier
+  (`~/kajo-scratch/ffi/resume-list/build/check/gates.log`): 495 s less,
+  where the clause asks at least 600. The calling-C shard alone took
+  4655 s and the rest of the compiler shard 4022 s
+  (`part3/clause/bundles/tsan-load.foreignc.txt`, `.compiler.txt`): the
+  suite is long by itself under the sanitizer, not only by waiting for the
+  pool. The two scripts are bd0c322b's again (3fb2be76).
+- The clause's run also did not pass every test: `CoreWordRuleTests.everyCoreAtomicHasARow`
+  failed in both its gates, because item 1's new `Atomic` had no row in
+  the core words' table. That is item 1's fault, not the layout's; the row
+  is added (2b1194e4). The run was not repeated, since its time clause
+  reads no either way.
+- Item 1 changes `isQuiescent` only. `pendingRootCount` still counts the
+  calling-C table's roots, so `ShellVM.close`'s report says
+  `pendingRoots=` one more for each binding a shell resolved.
+  `Shell.swift` is outside this follow-up's scope; the number decides
+  nothing.
+- A fresh `kajo run` whose program leaves a Process waiting for good still
+  does not end (its rule is "only the finalization Process waits"). The
+  main session's X4 program does that in its saving run (a Process in
+  `waitUntilResumed:`) and its runs that save still run into their bound;
+  and with a member that terminates the resuming Process, its resumed run
+  keeps a Delay loop that only the terminated Process would have stopped.
+  Both are the program's shape, not the follow-up's rule.
+
+### Item 1: a restarted run that called C ends (71def896)
+
+The readers, listed before the fix (`part1/readers.md`):
+
+| reader | where | reads now |
+|---|---|---|
+| `Headless.resume`'s end rule | `Headless.swift:719` through `VM.isQuiescent` | every pending root but the finalization Semaphore's and the calling-C table's |
+| `DelayEndTests` (not quiescent while a signal is queued) | `Tests/KajoVMTests/Processes/DelayEndTests.swift:90` | as before (no C) |
+| `ShellVM.close`'s report and its broken old wait | `Shell/Shell.swift:630-633`, `pendingRootCount` | every root, as before (above) |
+| the tests that compare counts | `ForeignSpanSlotTests`, `ReviewFixesPart2Tests`, `ProcessTests`, `DelayTimerTests`, `DelayEndTests:55` | every root, as before: relative counts or no C |
+
+`ForeignState.tableRoots` (`Foreign/ForeignCall.swift`) counts the roots
+the table holds: added (seq_cst) right after `foreignResolve` registers a
+binding's root, taken off right before `giveBackRoot` unregisters one (the
+loser of two resolutions, an entry retired by a forward). `isQuiescent`
+reads it under the pending lock and subtracts it: an addition follows its
+registration and a subtraction precedes its unregistration, so a reading
+under the lock never subtracts a root the count lacks. Nothing on a call's
+path changed. The roots themselves stay.
+
+`ResumeRunTests` (`Tests/KajoCompilerTests/ResumeRunTests.swift`, the
+fixture `Fixtures/resume-run/`): the `kajo` beside the bundle runs an
+image whose class owns 16 bytes of C memory, joins the list and saves into
+a folder of the test (its own `HOME` too); the saved image is started
+again and must exit 0 within 60 s (300 under the sanitizer), print
+`resume-run: resumed value=42 fresh=true resumeCount=1` and `checksum=42`,
+and name its engine; interpreted and under the hot JIT. The second test
+saves a Process left waiting on a Semaphore for good as well:
+`leftWaiting` reads 2 against 1 alone.
+
+On the start with the test alone added (`part1/forcing-test-alone.diff`,
+`part1/forcing-on-start.txt`): every resumed run, interpreted and hot,
+with one and two workers, ran into the 60 s bound (rc 15, terminated) after
+printing the right line. On the head (`part1/head-1.txt`): each resumed run
+ended in 0.36 to 0.44 s, `checksum=42`, `leftWaiting=1` and 2.
+
+The main session's programs, copied (`runs/diag/`): `diag.sh` on the head
+reads mode 4 `again rc=0` where it read 124; the other modes as before.
+`x4.sh`: every resumed run of workers 4 and 3 ends rc 0, interpreted, hot
+and at `--verify-level all`, each with `wrong 0` (they ran into the bound
+before); workers 5 and the saving runs as said above.
+
+### Item 2: the resume counted in an `ensure:` (c99ebe10)
+
+`Smalltalk class >> resumeAfterSnapshot` runs the list inside
+`[...] ensure: [count, take the waiters, signal them]`; its comment and
+the author's page (`ffi-call.md`, "Across a restart") say that the members
+after a termination are not told. `ResumeMemberTerminator` (snapshot
+fixture) logs its name and terminates the Process telling the list;
+`ResumeScenarios terminateAndSave` joins it and `ResumeMemberA` after it
+and forks a waiter. `aMemberThatTerminatesTheResumeStillLetsTheWaitersGoOn`:
+on the start's kernel (`part1/forcing-on-start.txt`) `resumeCount=0`, the
+waiter never went on (`resumed=false wentOn=false counts=#(0 0)`); on the
+head `resumed=true wentOn=true seen='ResumeMemberInit
+ResumeMemberTerminator' counts=#(1 0)`, A not told.
+
+### Item 3: the calling-C suites in a shard of their own (be63c1e5, taken back in 3fb2be76)
+
+The clause, read on `part3/clause/` (`gates.log`, `tsan-load.txt`,
+`swift-test.txt`, `margins.md`):
+
+| clause | read | |
+|---|---|---|
+| every test passes | 1 failure, `everyCoreAtomicHasARow` (item 1's missing row) | no |
+| no sanitizer report | 0 in every shard | yes |
+| no new margin at 0.8 | none THIN or PAST | yes |
+| at least 600 s less than 5900 s | 5405 s (phase one 4684 s, the tools' phase 717 s) | no |
+| plain `swift-test` at most 60 s over 789 s | 793 s | yes |
+
+Shards under the sanitizer: vm 3284 s, random 2878, resume 282, compiler
+without the calling-C suites 4022, `foreignc` 4655, tools 705. Taken back
+by an edit; `scripts/check-tier-test.sh` read 283 checks ok on the layout
+and again on the restored scripts.
+
+### Checks by hand
+
+On c99ebe10 (the last commit that changes `Sources/`; `runs/byhand/`):
+`just ios-check` rc 0 with no warning, `just apps` rc 0, `just new-check`
+ok, `just arc-check` 162 of 162 names, `just native-cc` under the ceilings
+(3 773 632 and 3 773 596 bytes), `just kernel-test` 298 of 298.
+`scripts/canonical-tonel.sh --check` lists nothing. The disassembly diff of
+the hot path's objects, bd0c322b against c99ebe10 (`runs/disasm/`): 509
+functions compared, 509 the same, `interpret` among them; the two changed
+files are not among the hot path's objects.
+
+### The tiers
+
+Both on 3fb2be76, the final code commit (this doc's commit after it
+changes the doc only), started detached one after the other
+(`tiers.sh`; the tool named the core tier, 23 gates, `check-dry-run.txt`):
+
+- `just check` (core), `check/gates.log`: `check-tier done core failed=1
+  14282s` (14204 s in decision 128's core tier). The one failure is
+  `swift-test-load`'s tools phase:
+  `ProjectDirectoryTests.eachTargetWritesOnlyIntoItsOwnDirectory` at its
+  last expectation (no `line` event naming `C.class.st`), a test this
+  follow-up did not write and the record of decision 83 already names as
+  thin (2 of 40 on its head, 1 of 40 on its start). Counted under a
+  clause written first (`thin/rule.txt`): the test alone beside twelve
+  loops, interleaved, 0 of 20 on 3fb2be76 and 0 of 20 on bd0c322b
+  (`thin/count.txt`): not shown to be the follow-up's. Read: the test
+  waits in `connectAndWait` for the connection's `lost` event and then
+  reads the events once; it failed after 0.028 s, so the `lost` event had
+  come and the reply's `line` event for target `c` had not been recorded.
+  Why is not established. Every other gate `rc=0`: `tsan-load` 5910 s
+  with 0 sanitizer reports (5900 s in decision 131's), `test-release`,
+  `soak`, `seeded`, the four fuzzers (each `build=ok`, 0.8 to 3.1 million
+  runs), `linux` 1951 s, both matrices. No margin THIN or PAST
+  (`check/margins.md`); `ResumeRunTests`' resumed runs read 1.8 to 2.5 s
+  of 60 under load and 24.5 to 27.7 s of 300 under the sanitizer. The A/B
+  (`check/ab/table.md`): every 1-worker row within 1 percent at
+  instructions 1.000; the 8-worker rows spread 0.948 to 1.087 at
+  instructions 0.998 to 1.007, the known second-side pattern (decisions 66
+  and 72); `interpret` moved from 0 to 32 mod 64 (416 bytes) with its code
+  the same, which the table marks.
+- `just check --tier smalltalk`, `check-smalltalk/gates.log`:
+  `check-tier done smalltalk failed=0 969s`.
+
+### Deviations
+
+- The forcing test's first form read the Transcript from standard output
+  (it is standard error) and its two-worker form left a Process waiting in
+  the saving run, which a fresh run never ends on; both fixed before the
+  run on the start that counts (`part1/forcing-on-start-first-form.txt`
+  kept).
+- The forcing test lives in a fixture of its own (`Fixtures/resume-run/`),
+  not in the snapshot fixture, so that the snapshot scenarios' image is not
+  given a `run:of:`.

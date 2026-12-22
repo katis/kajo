@@ -915,7 +915,12 @@ Nothing else: no C, no Swift.
   order the classes joined; an Error in it is one Transcript line and the
   next member is told. Other saved Processes are not held back: one that
   uses the memory reads `Smalltalk resumeCount` before the save and waits
-  in `Smalltalk waitUntilResumed: count` first.
+  in `Smalltalk waitUntilResumed: count` first. A hook that terminates
+  the Process that runs the list (or a termination that lands on it) ends
+  the list there: the members after it are not told, but the resume is
+  still counted and the waiters go on. A `kajo run` of the saved image
+  ends when its work is done, whatever C its hooks called (since the
+  resume list's follow-up).
 
 ## The main session's check
 
