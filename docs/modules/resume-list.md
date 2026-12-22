@@ -355,6 +355,20 @@ of kernel, tools and types pass (`TypeCheckerTests`,
 warning. No Swift file under `Sources/` changed, so `just ios-check`
 and `just apps` were not run by hand.
 
+### The tiers
+
+Both on a644ecc6 (this doc's first "As built" commit; the commit after
+it changes this section only), started detached one after the other
+(`build/tiers.sh`):
+
+- `just check` (the Swift tier), `build/check/gates.log`: `check-tier
+  done swift failed=0 7754s` (8385 s in decision 130's tier); `tsan-load`
+  5900 s (6528), its compiler shard 365 tests in 5156 s (358 in 5770),
+  0 sanitizer reports; `swift-test` 789 s. No margin THIN or PAST
+  (`build/check/margins.md`).
+- `just check --tier smalltalk`, `build/check-smalltalk/gates.log`:
+  `check-tier done smalltalk failed=0 999s`, its eight gates `rc=0`.
+
 ### Names chosen
 
 The brief's own: `joinResumeList:`, `leaveResumeList:`, `resumeList`,
