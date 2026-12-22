@@ -53,9 +53,14 @@ import Synchronization
     /// Calling C, part 4c: the binding is marked `<errno>` (a plain field,
     /// as `result`: a call reads no array of the entry).
     let keepsErrno: Bool
-    /// Calling C, part 4d: the binding is marked `<mainThread>` (a plain
-    /// field, one test on a call's path).
+    /// Calling C, part 4d: the binding is marked `<mainThread>`.
     let mainThread: Bool
+    /// Part 4d: the argument count primitive 173's paths compare with the
+    /// send's: `argc`, or -1 for a marked binding, so that 173 fails for it
+    /// at the compare it already makes and the call goes through 176, which
+    /// checks the mark (`foreignCallByMethod`). A plain call's path gains no
+    /// test for the mark.
+    let callArgc: Int
     let name: String
     /// Calling C, part 4b (docs/modules/ffi-parallel-calls.md): what a call
     /// reads of `types`, as plain fields, so that a call reads no array of
@@ -81,6 +86,7 @@ import Synchronization
         self.spanClass = spanClass
         self.keepsErrno = types.keepsErrno
         self.mainThread = types.mainThread
+        callArgc = types.mainThread ? -1 : types.arguments.count
         self.name = name
         argc = types.arguments.count
         let k = UnsafeMutablePointer<ForeignType>.allocate(capacity: Swift.max(1, types.arguments.count))
@@ -336,7 +342,13 @@ func foreignPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     // every worker shares. The other primitives are rare and take it as
     // before.
     if n == 173, let vm = unsafe w.pointee.vm, let p = unsafe w.pointee.foreign {
-        return unsafe Unmanaged<ForeignState>.fromOpaque(p)._withUnsafeGuaranteedRef { fs in unsafe foreignCall(m, vm, w, fs, c) }
+        let r = unsafe Unmanaged<ForeignState>.fromOpaque(p)._withUnsafeGuaranteedRef { fs in unsafe foreignCall(m, vm, w, fs, c) }
+        // Part 4d, step 1: a call on the main worker counts against its
+        // turn, as a view call does: one test of the worker's own flag here,
+        // after the call's function has returned (inside it the test cost
+        // the call 13 instructions of register pressure).
+        if unsafe w.pointee.isMain { unsafe foreignMainAfterCall(w) }
+        return r
     }
     return unsafe foreignPrimitiveRare(n, m, c, w)
 }
@@ -356,7 +368,9 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
     case 173: return unsafe foreignCall(m, vm, w, fs, c)
     case 176:
         guard c.argc == 2 else { return .none }
-        return unsafe foreignCallByMethod(m, vm, w, fs, c.arg0, c.arg1)
+        let r = unsafe foreignCallByMethod(m, vm, w, fs, c.arg0, c.arg1)
+        if unsafe w.pointee.isMain { unsafe foreignMainAfterCall(w) }
+        return r
     case 177:
         guard c.argc == 1 else { return .none }
         let a = c.arg0
@@ -1351,7 +1365,7 @@ func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreig
         // own is needed (the entry is shared by every caller of the binding:
         // a count on it was a write of one line by every caller).
         return unsafe Unmanaged<ForeignEntry>.fromOpaque(p)._withUnsafeGuaranteedRef { e in
-            guard e.argc == c.argc else { return .none }
+            guard e.callArgc == c.argc else { return .none }
             // The arguments are on the sender's stack, a root of every stop,
             // read before the call and, for the copies back, after it.
             return unsafe foreignCallMade(m, vm, w, fs, e, value: { m.argument($0, of: c) })
@@ -1370,7 +1384,7 @@ func foreignCallLookingUp(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ f
     guard let x = unsafe fs.entry(vm, method) else { return .none }
     unsafe w.pointee.foreignCache = ForeignCacheLine(method: method, generation: gen, entry: Unmanaged.passUnretained(x).toOpaque(),
                                                      hits: line.hits, fills: line.fills &+ 1)
-    guard x.argc == c.argc else { return .none }
+    guard x.callArgc == c.argc else { return .none }
     return unsafe foreignCallMade(m, vm, w, fs, x, value: { m.argument($0, of: c) })
 }
 
@@ -1385,7 +1399,11 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
     guard foreignUnavailable(m, fs) == nil else { return .none }
     guard method.isObject, array.isObject, m.classIndex(of: array) == WellKnown.array else { return .none }
     guard let e = unsafe fs.entry(vm, method.raw) else { return .none }
-    // Part 4d (revision 1): before any root is taken.
+    // Part 4d (revision 1): a binding marked <mainThread> is called only on
+    // the main worker, on the process's main thread; refused before any root
+    // is taken and before anything of the call has an effect (primitive 175
+    // then says why). Its every call comes here: 173 fails for it
+    // (`callArgc`).
     if e.mainThread, unsafe foreignMainRefusal(fs, w, e) != nil { return .none }
     let n = e.types.arguments.count
     guard m.om.count(of: array) == UInt64(n) else { return .none }
@@ -1417,11 +1435,6 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
 /// object its bytes go back into.
 private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState,
                              _ e: ForeignEntry, value: (Int) -> Oop) -> Oop {
-    // Part 4d (revision 1): a binding marked <mainThread> is called only on
-    // the main worker, on the process's main thread; refused before anything
-    // of the call has an effect (primitive 175 then says why). Out of line:
-    // one test of the entry's field here.
-    if e.mainThread, unsafe foreignMainRefusal(fs, w, e) != nil { return .none }
     // Part 4b: the entry's plain fields (no array of it is read on a call).
     let argc = e.argc
     return withUnsafeTemporaryAllocation(byteCount: foreignArenaBytes, alignment: 16) { arenaBytes in
@@ -1496,10 +1509,6 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             }
             if let h = fs.beforeDoor { h(me) }
             unsafe awayEnd(vm, w, fs.awayRules)
-            // Part 4d, step 1: a call on the main worker counts against its
-            // turn, as a view call does (out of line: one test of the
-            // worker's own flag here).
-            if unsafe w.pointee.isMain { unsafe foreignMainAfterCall(fs, w) }
             // Part 4c: the number kept for the Process now running here (the
             // one that made the call: no poll since it was sent).
             if e.keepsErrno && !fs.switches.errnoAfterDoor { unsafe foreignKeepErrno(vm, w, err) }
@@ -1580,8 +1589,10 @@ func foreignNoMainWorker(_ name: String) -> String {
 /// it (primitive 150's rule), so a loop of calls ends its turn at the first
 /// poll after the call that passed the deadline.
 @inline(never)
-func foreignMainAfterCall(_ fs: ForeignState, _ w: WorkerPointer) {
-    if fs.switches.noDeadlineAfterCall { return }
+func foreignMainAfterCall(_ w: WorkerPointer) {
+    // The switch read through the worker's unretained state (no count on it).
+    if let p = unsafe w.pointee.foreign,
+       unsafe Unmanaged<ForeignState>.fromOpaque(p)._withUnsafeGuaranteedRef({ $0.switches.noDeadlineAfterCall }) { return }
     if unsafe ticks() >= w.pointee.deadline { unsafe w.pointee.interp.countdown = 1 }
 }
 

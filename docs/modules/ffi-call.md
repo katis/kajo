@@ -921,6 +921,32 @@ Nothing else: no C, no Swift.
   still counted and the waiters go on. A `kajo run` of the saved image
   ends when its work is done, whatever C its hooks called (since the
   resume list's follow-up).
+- **On the main thread** (part 4d, `docs/modules/ffi-main-thread.md`).
+  A binding whose library must be called on the process's main thread
+  (AppKit, UIKit, most of Apple's frameworks, window and input libraries)
+  says so with one more pragma:
+  `MyLib class >> mainWindowCount ^<Int32> [<cfunction: 'my_count'> <mainThread>]`.
+  The mark only checks: sent by a Process that is not on the main worker
+  it is a `ForeignError` before C is called ("... is marked <mainThread>
+  and is called on the main worker only: send it inside
+  ProcessorScheduler onMainDo: [...]"). Put the call in the helper:
+  `n := ProcessorScheduler onMainDo: [MyLib mainWindowCount]`. The helper
+  moves the Process to the main worker, answers the block's value and
+  moves it back, by every way out of the block (its value, an error, a
+  `^` out of it, a termination); an Error in the block reaches your
+  handler with the Process off the main worker again. A Process that is
+  main-affine already (the user interface's own) just evaluates the block.
+  The Process keeps its priority: at normal priority it waits for a turn
+  of the main worker that has budget left. Keep the block short: it holds
+  the user interface for as long as it runs. A plain binding sent from
+  the main worker is called on the main thread too, and holds the user
+  interface for its length: whatever may take long is forked, never called
+  from the main worker. A turn of calls ends at the first poll after the
+  call that passed the turn's budget. Where no main worker is turned
+  (`kajo run`, `kajo test`) the helper is an Error at once and a marked
+  binding is refused when it is first resolved; nothing waits. A host
+  whose main worker is turned by a thread that is not the process's main
+  thread refuses a marked call before C is called.
 
 ## The main session's check
 
