@@ -185,3 +185,18 @@ the follow-up's start in each way, and under the hot JIT no more than at
 308b694. Beside eight span callers a stop's time to safepoint is now what
 it is beside eight plain callers (the start's span callers queued on the
 lock).
+
+Part 4d (2026-12-22, `docs/modules/ffi-main-thread.md`, with the
+owner's revision 1): a binding marked `<mainThread>` is called only on the
+main worker, on the process's main thread (a host may say its turning
+thread stands in); sent from anywhere else it is a `ForeignError` before
+C is called, and in a host that turns no main worker (`kajo run`, `kajo
+test`) it is refused at its resolution. The mark only checks; it moves
+nothing. `ProcessorScheduler onMainDo: aBlock` runs a block on the main
+worker (primitive 27, the view call's hop) and moves the Process back by
+every way out (primitive 32 in an `ensure:`). Decision 3's "a function
+that must run on the main thread gets its own kind of call" is built so.
+A C call made on the main worker now counts against its turn, a close
+from another thread gives up on it by name instead of freeing the VM
+under it, and a serving `kajo` ends on a signal while its main worker is
+in C.

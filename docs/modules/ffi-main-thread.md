@@ -332,3 +332,144 @@ Process on the main worker waits for a turn with budget left, which the author's
 
 Put this revision into `docs/modules/ffi-main-thread.md` as a section "Revision 1 (2026-12-22, the
 owner's answer)" before "As built", word for word, in your next commit.
+
+## As built
+
+Built 2026-12-22 by a build agent on 0c401f83 (step 0 76b45236, step 1
+0b5f1ff8, c1865477 and its switch rows, steps 2 and 3 206035bc, the cost
+work 1df1af27 and 8a5d1283). Work files in
+`~/kajo-scratch/ffi/part4d/build/`.
+
+### What is not met, said first
+
+- **The pad build of the cost rule was not made.** Two rows read outside
+  their spread at equal instructions (the buffer row interpreted at one
+  caller, +7 percent on the final head but inside on 1df1af27; `labs` hot
+  on 1df1af27), and C5's control (`sends`, no C call) reads 1.4 percent
+  slower at equal instructions with `interpret` moved from 60 to 28 mod 64:
+  read as placement by the rule's letter, with no second layout built.
+- **C2 under the hot JIT is past the letter on one row.** The buffer call's
+  worker instructions read +7.7 over the start's mean, where the start's
+  own two arms differ by 9.5 (the compile thread's timing moves them);
+  interpreted every row is +1.2 to +1.3.
+- **The step 1 commit c1865477 did not stand alone**: its two new test
+  switches had no rows in `SwitchTableTests` until the next commit.
+- **The hop of the brief's step 3 was never built** (revision 1 came in
+  step 1), so there is nothing of it to take out.
+- **`ways-out.md` and `wakes.md` were written after the code**, for the
+  same reason; a Process saved inside the helper's block is argued there,
+  not tested.
+- **The brief's tests not built as written**: the `kajo test` refusal is
+  the kernel's own test only (no Swift test drives `kajo test` with a
+  marked binding); the termination test terminates at delays that walk
+  through the helper rather than at every poll; Linux runs the kernel's
+  tests only (no Swift test of this part runs there).
+- **The tools test's reading** (step 0) forced and fixed a fault of the
+  test's own fake target, not the one decision 132 suspected; whether the
+  failures of decisions 56, 83, 123 and 132 all had this cause is a
+  reading (83's `Planted.class.st` in another target's directory is the
+  same shape), not shown for each.
+
+### Step 0: the tools test
+
+`ClientHost` loses no line: a reply then a close, a close with the
+client's bytes unread, a reset (`SO_LINGER` 0) after the bytes and a hold
+before the close each lost 0 of 300 (`part0/forcing-1.txt`; a C probe of
+the kernel's behaviour, 0 of 2000 each, `part0/probe.txt`). The fault is
+the test's `FakeTarget`: `stop()` closed the listening number under a
+thread that had not yet called `accept`; the number went to the next
+socket made, and the late thread took the next target's connection and
+answered with its own lines. Forced with a hold before `accept`: 20 of 20
+connections stolen on the start (`part0/forcing-start.txt`), 0 of 5 after
+(`stop()` wakes the thread with a connection of its own and closes after
+it ended). Test: `aStoppedFakeTargetNeverTakesTheNextTargetsConnection`.
+
+### Step 1: the main worker in C
+
+Seven tests (`ForeignMainWorkerTests`, under `ForeignCSuites`: the C
+library's globals; `ForeignMainServeTests` beside it), each run on the
+start first (`part1/on-start/`):
+
+| test | the start | now |
+|---|---|---|
+| a main-affine Process's call runs on the turning thread (first and later call, interpreted, hot) | yes | yes |
+| a stop while the main worker's call is held, verify `all` | returns at once | same |
+| young collections in `stw` and `offload` while held, verify `all` | 51 complete, answer 42 | same |
+| a save waits; terminate answers false and names `kt_hold` | yes | yes |
+| `ShellVM.close()` from another thread while the main worker is in C | **signal 11**: destroyed the VM under the turning thread | gives up by name, `destroyed: false`, `["kt_hold"]` |
+| a serving `kajo --foreign on`, main worker in `sleep(30)`, SIGTERM | ended after 29.5 s, no line | ends in about 12 s with "the main worker is in the C function sleep: ending without it" and the close's line |
+| 200 µs calls in 1 ms turns | 274 calls in one turn (84.6 ms) | 4 calls a turn (2.3 ms) |
+
+Fixes: `VM.shutdown` waits while worker 0 is inside the VM and gives up
+on its call by name past the bound (`shutdownIgnoresMain`, by hand
+`KAJO_MAIN_CLOSE_BROKEN=1`: signal 11); a serving `kajo`'s signal starts
+a watcher that ends the target from another thread when `run` has not
+returned in 2 s and the main worker is in C (`ShellVM.mainWorkerCall`, a
+checked member; `ServeEnding`; by hand `KAJO_SERVE_BROKEN=waitsForC`: no
+end in 60 s); after any C call on the main worker the turn's deadline is
+checked as primitive 150 does (`foreignMainAfterCall`, the switch
+`noDeadlineAfterCall` in the suite: 274 calls). The young-collection
+model's `mainAway` (the flipping worker makes the call, after its flip,
+before it, and returning after the collection): every claim holds in each
+form, sequentially consistent and the fast way; the proxy's scan off
+loses Q (`docs/models/young-collection.md`).
+
+### Steps 2 and 3, as revision 1 has them
+
+- Both compilers take `<mainThread>` under `<errno>`'s rule, in the same
+  words and order: `mainThread takes no argument`, `mainThread belongs to
+  a binding`, `a binding has one mainThread`; kept as written. Nine corpus
+  rows, one fuzz seed (`MainProbe-mainThread.class.st`),
+  `Foreign class>>consumesPragmas`.
+- The VM reads the pragma at the resolution (`ForeignSignature.mainThread`,
+  `ForeignEntry.mainThread`) and refuses it there in a host with no
+  `wakeMain` ("... is marked <mainThread> and this host turns no main
+  worker (kajo run, kajo test)").
+- A marked call: `ForeignEntry.callArgc` is -1 for it, so primitive 173's
+  argument compare fails and its branch calls `foreignCallMarked` (out of
+  line), which checks the mark (`foreignMainRefusal`: off the main worker,
+  or on a main worker turned by a thread that is not the process's main
+  thread unless `ForeignConfig.mainThreadStandsIn`) and makes the call.
+  Primitive 176 checks before it takes any root. Primitive 175 says why:
+  "... is called on the main worker only: send it inside
+  ProcessorScheduler onMainDo: [...]".
+- Primitive 27 (free, in the process primitives' range 20 to 34, so no
+  dispatch outside the part's scope changed): fails in a host with no
+  `wakeMain`, answers the receiver on the main worker, and off it is
+  primitive 150's hop. `ProcessorScheduler onMainDo: aBlock` (kernel):
+  a main-affine Process evaluates the block; any other moves with 27,
+  evaluates the block inside `on: Error do:` (32 first, then `outer`; a
+  resumed one moves back with 27) and `ensure: [self detachFromMain]`.
+  Every way out and where the Process ends up: `part3/ways-out.md`; who
+  wakes the main turn: `part3/wakes.md`.
+
+Tests: `ForeignMainThreadTests` (`ForeignCSuites`): a marked binding off
+the main worker, first and second call, `super`, `perform:`, interpreted
+and hot (C called 0 times; `mainThreadNotChecked` calls it); inside the
+helper on the turning thread, the hops counted, any again after, a
+main-affine Process not moved (the helper with no way back, compiled by
+the test, leaves it main-affine); the ways out (an error reaches the
+sender's handler off the main worker, a return, nesting, a resumed
+error); 60 terminations at delays through the helper, each ends, none
+alive main-affine; `<errno>`, a buffer where it lies and copied, a span,
+a refused length inside the helper; a main worker turned off the main
+thread with no stand-in refuses (`mainThreadThreadNotChecked` calls C);
+eight helper loops of 2000 beside plain callers, Delays and allocation,
+both young modes, verify `all` (16 000 marked calls, 0 off the turning
+thread); primitive 27 given a Process, a class and a method.
+`ForeignMainRuntimeTests` (`MainThreadSuites`: it takes the test
+process's main thread): over a `ShellRuntime`, `pthread_main_np`'s answers
+1, 0 and the refusal. `ForeignMainServeTests`: the same three in a
+serving `kajo --foreign on`. Kernel: `ForeignTest` gains two tests (300
+kernel tests), `MainThreadProbe` (`getpid` marked).
+
+### Step 4: the price
+
+The rule's reading is `part4/rule-reading.md` (C2 interpreted +1.2 to +1.3
+instructions a call; hot inside the start's spread, the buffer row +7.7
+against a control spread of 9.5). One move to the main worker and back
+around a marked `labs` from a background Process costs 5.1 to 6.6 µs a
+round in a serving release `kajo` (20 000 rounds, three runs, interpreted
+and hot); a marked call from a main-affine Process 64 to 67 ns against
+61 to 63 ns plain. An idle serving target woke 0.00 times a second on the
+start and on the head.
