@@ -272,6 +272,67 @@ extension ForeignCSuites {
             #expect(after && turnerLeft)
         }
 
+        /// Calling C, part 4e, step 0e: `ShellVM.close()` from another thread
+        /// while the main worker is inside a turn and not in C (held in a
+        /// view call that does not return: a blocking region, inside the VM)
+        /// gives up after its bound and names the turn; the VM is not freed.
+        /// The broken variant (`mainTurnUnbounded`, part 4d's shutdown) waits
+        /// for as long as the turn lasts: the close does not return while the
+        /// view call holds it. The view call is let go after the close's
+        /// return or after the watchdog, whichever comes first.
+        @Test(arguments: [false, true])
+        func aCloseWhileTheMainWorkerIsHeldInATurnGivesUpByName(broken: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.mainTurnUnbounded = broken
+            final class Hold: @unchecked Sendable {
+                let entered = Atomic<Bool>(false)
+                let gate = DispatchSemaphore(value: 0)
+            }
+            let hold = Hold()
+            var callbacks = TestShell().callbacks
+            callbacks.views = { _ in
+                hold.entered.store(true, ordering: .sequentiallyConsistent)
+                hold.gate.wait()
+                return .int(1)
+            }
+            var o = Headless.Options()
+            o.heapMiB = 256
+            o.workers = 2
+            o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary], switches: sw,
+                                      mainThreadStandsIn: true)
+            let vm = try ShellVM(image: foreignImage, options: o, callbacks: callbacks)
+            vm.start()
+            vm.closeQuietSeconds = 1
+            vm.expectsLiveAtClose = true
+            let turner = MainTurner(vm)
+            let p = try spawnExpr(vm, "View primCall: #get handle: 1 with: #(1). 0", main: true)
+            let t0 = Date()
+            while !hold.entered.load(ordering: .sequentiallyConsistent) && Date().timeIntervalSince(t0) < awayBound { usleep(500) }
+            printLargestMargin("foreign.main.turnClose.entered", .deadline, value: Date().timeIntervalSince(t0), bound: awayBound)
+            let entered = hold.entered.load(ordering: .sequentiallyConsistent)
+            try #require(entered, "the view call was never entered")
+            vm.release(p)
+            final class Box: @unchecked Sendable { var report: ShellCloseReport? }
+            let box = Box()
+            let w = onAnotherThread { box.report = vm.close() }
+            // The close's own bound is its quiet bound (1 s) for the
+            // termination and 1 s for the turn; `awayPrompt` is far past both.
+            let within = w.within(awayPrompt)
+            turner.requestStop()
+            hold.gate.signal()
+            let after = within || w.after(awayBound)
+            let turnerLeft = turner.stop(within: awayBound)
+            let r = box.report
+            print("foreign main-worker turn close broken=\(broken) within=\(within) after=\(after) turnerLeft=\(turnerLeft) destroyed=\(String(describing: r?.destroyed)) left=\(r?.callsLeftInC ?? [])")
+            if broken {
+                #expect(!within, "the broken variant's close returned while the turn held the main worker")
+            } else {
+                #expect(within, "the close did not return within \(awayPrompt) s while the main worker was held in a turn")
+                #expect(r?.destroyed == false && r?.callsLeftInC == [VM.mainTurnName], "\(String(describing: r))")
+            }
+            #expect(after && turnerLeft)
+        }
+
         /// A main-affine loop of calls of 200 µs each in 1 ms turns: a turn
         /// ends at the first poll after the call that passed its deadline,
         /// so one turn makes few calls (the turn's own time bounds it).

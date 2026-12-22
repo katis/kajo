@@ -127,6 +127,9 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// their own and so never at the main worker: a close from another
     /// thread frees the VM under a main worker in C.
     public var shutdownIgnoresMain = false
+    /// Calling C, part 4e, step 0e: part 4d's `VM.shutdown`, which waits
+    /// with no bound while the main worker is inside a turn and not in C.
+    public var mainTurnUnbounded = false
     /// Part 4d, step 1: no deadline check after a C call on the main
     /// worker (the start's): a turn of calls runs to the next budget check.
     public var noDeadlineAfterCall = false

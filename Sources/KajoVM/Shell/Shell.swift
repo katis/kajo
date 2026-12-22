@@ -350,7 +350,9 @@ public struct ShellCloseReport: Sendable, Equatable, CustomStringConvertible {
     /// was freed; empty with no native code.
     public let nativeFields: [String]
     /// Calling C, part 3, part 5 (docs/modules/ffi-leave-vm.md): the C
-    /// functions workers were still inside when the close gave up on them.
+    /// functions workers were still inside when the close gave up on them;
+    /// since part 4e, step 0e, also "(the main worker's turn)" when the main
+    /// worker was inside a turn, not in C, past the bound.
     /// When there are any the VM and its image were not freed (a thread
     /// comes back to them when C returns): `destroyed` is false.
     public let callsLeftInC: [String]
@@ -617,8 +619,13 @@ public final class ShellVM: @unchecked Sendable {
                 // Calling C, part 3, part 5: nobody can stop C. The VM and
                 // the image stay alive for the process's life (`VM.kept`),
                 // and the close says so.
-                let text = "kajo: close gave up on \(left.count) call\(left.count == 1 ? "" : "s") still in C (\(left.joined(separator: ", "))); "
-                    + "the VM is not freed, its threads end when C returns\n"
+                // Part 4e, step 0e: the main worker's turn is named as such.
+                let calls = left.filter { $0 != VM.mainTurnName }
+                let text = "kajo: close gave up on "
+                    + (calls.isEmpty ? "" : "\(calls.count) call\(calls.count == 1 ? "" : "s") still in C (\(calls.joined(separator: ", ")))")
+                    + (calls.isEmpty || calls.count == left.count ? "" : " and ")
+                    + (calls.count == left.count ? "" : "the main worker inside a turn")
+                    + "; the VM is not freed, its threads end when they come back\n"
                 FileHandle.standardError.write(Data(text.utf8))
                 _ = vm.destroy()
                 let report = ShellCloseReport(destroyed: false, liveProcesses: live, lateProcesses: late, callsLeftInC: left)

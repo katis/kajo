@@ -475,17 +475,28 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
 
     /// Part 4d, step 1: wait while the main worker is inside the VM (a turn
     /// on its host's thread); the C function it is in when it is still in a
-    /// call at `deadline`, nil once it is outside.
+    /// call at `deadline`, nil once it is outside. Calling C, part 4e, step
+    /// 0e: still inside at `deadline` and not in C (a host callback that
+    /// holds the turn, a close made from inside the turn itself), it is
+    /// given up on by name as a call in C is (`mainTurnName`; the VM is
+    /// kept: the host's thread is still in it).
     private func mainWorkerLeft(deadline: UInt64) -> String? {
         while true {
             unsafe state.pointee.safepointLock.lock()
             let inside = unsafe state.pointee.safepoint.pointee.inside[0]
             unsafe state.pointee.safepointLock.unlock()
             if !inside { return nil }
-            if nanoseconds() >= deadline, let name = awayCall(0) { return name }
+            if nanoseconds() >= deadline {
+                if let name = awayCall(0) { return name }
+                if unsafe !state.pointee.life.foreign.switches.mainTurnUnbounded { return VM.mainTurnName }
+            }
             Sleep.microseconds(1_000)
         }
     }
+
+    /// What a close names when it gave up on the main worker inside a turn
+    /// and not in C (part 4e, step 0e).
+    static let mainTurnName = "(the main worker's turn)"
 
     /// Calling C, part 3, part 5: the C function worker `i` is in a call of
     /// now, nil when it is not away.
