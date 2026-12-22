@@ -143,6 +143,9 @@ let coreWordTable: [String: CoreWordRow] = [
     // lock or in a stop; the broken variant `cacheIgnoresGeneration` reads
     // it not at all).
     "ForeignState.generation": .notPoint("relaxed only"),
+    // The resume list's follow-up: the pending roots the calling-C table
+    // holds, which `VM.isQuiescent` does not count.
+    "ForeignState.tableRoots": .notPoint("the resume list's follow-up: seq_cst add after a binding's root is registered and subtract before one is given back, read under the pending lock by isQuiescent; no model, no switch"),
     // not taken
     "VMState.externalHead": .notPoint("no model, no switch"),
     "VMState.counters": .notPoint("counters"),
