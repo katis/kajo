@@ -553,19 +553,6 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // call by name after its bound and keeps the VM, and the process exits.
     // Whichever comes first ends (`ending`); the other never returns.
     let ending = ServeEnding()
-    func end() -> Never {
-        let engine = target.vm.engine
-        let closed = target.close()
-        if closed.undeliveredSignals > 0 {
-            FileHandle.standardError.write("kajo: closed with \(closed.undeliveredSignals) signals undelivered (\(closed))\n".data(using: .utf8)!)
-        }
-        // Serving under the JIT, step 1: the end line, the engine and, under a
-        // compile thread, its counters, read after the close joined it.
-        print(serveEndLine(engine: engine, closed))
-        unsafe fflush(stdout)
-        jitStoppedLine(closed.nativeField("jitStopped"))
-        exit(0)
-    }
     let waitsForC = ProcessInfo.processInfo.environment["KAJO_SERVE_BROKEN"] == "waitsForC"
     let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
         let s = DispatchSource.makeSignalSource(signal: sig, queue: .global())
@@ -576,7 +563,7 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
                 Thread.sleep(forTimeInterval: 2)
                 guard let name = ending.claim(when: { target.vm.mainWorkerCall }) else { return }
                 FileHandle.standardError.write("kajo: the main worker is in the C function \(name): ending without it\n".data(using: .utf8)!)
-                end()
+                serveEnd(target)
             }
         }
         s.resume()
@@ -589,8 +576,8 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     }
     print("kajo: token \(target.server.token)")
     // C's stdout is a global the strict memory safety check calls unsafe:
-    // the one unsafe construct of this target (the review fixes, part 2,
-    // item 12).
+    // this and the end's flush (ServeEnd.swift) are the target's unsafe
+    // constructs (the review fixes, part 2, item 12).
     unsafe fflush(stdout)
     // The sources must outlive `run`: a resumed source whose last
     // reference is dropped never fires, on Linux and on Darwin alike, and
@@ -608,43 +595,10 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // pending are a sleeping Process's normal state and say nothing.
     // Part 4d: unless the end is already being made from another thread.
     guard ending.claim(when: { "run" }) != nil else { while true { Thread.sleep(forTimeInterval: 60) } }
-    end()
+    serveEnd(target)
 }
 
-/// Calling C, part 4d: who makes a serving `kajo`'s end, once.
-final class ServeEnding: @unchecked Sendable {
-    private let lock = NSLock()
-    private var claimed = false
-    private var watching = false
-    /// The first signal starts one watcher; true for it only.
-    func watch() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if watching { return false }
-        watching = true
-        return true
-    }
-    /// The end is this caller's when nobody claimed it and `why` answers a
-    /// reason (read under the lock, before the claim).
-    func claim(when why: () -> String?) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !claimed, let w = why() else { return nil }
-        claimed = true
-        return w
-    }
-}
 
-/// A serving `kajo`'s last line (docs/modules/jit-serving.md, step 1): the
-/// engine and, under a compile thread, what it did: methods lowered, groups
-/// published, entries into compiled code at a send and at a block, the
-/// code's bytes, the thread's CPU, and why compiling stopped (`-`: it did
-/// not). With a module or code compiled before the start, its native sends.
-func serveEndLine(engine: String, _ closed: ShellCloseReport) -> String {
-    let jitNames = ["jitLowered", "nativeGroupsPublished", "jitEntered", "jitBlockEntered", "jitCodeBytes", "jitCpuMs", "jitStopped"]
-    let names = engine.hasPrefix("jit-") ? jitNames : closed.nativeFields.isEmpty ? [] : ["nativeBound", "nativeSends"]
-    return (["kajo: end engine=\(engine)"] + names.map { "\($0)=\(closed.nativeField($0) ?? "-")" }).joined(separator: " ")
-}
 
 /// `x` with one decimal, as `%.1f` wrote it (String(format:) takes C
 /// varargs, which strict memory safety calls unsafe).
