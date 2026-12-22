@@ -708,14 +708,22 @@ final class LocalTools: @unchecked Sendable, CustomReflectable, CustomStringConv
 }
 
 /// A Unix socket that accepts one connection, reads its first line and
-/// answers the lines given, then closes.
+/// answers the lines given, then closes. `stop()` closes the listening
+/// socket only after the thread has left `accept` (part 4d, step 0): a
+/// number closed under a thread that had not yet called `accept` was given
+/// to the next socket made, and that thread took the next target's
+/// connection (`aStoppedFakeTargetNeverTakesTheNextTargetsConnection`).
 final class FakeTarget: @unchecked Sendable {
     private let fd: Int32
     private let lock = NSLock()
     private var got: [String] = []
+    private var stopped = false  // under lock
+    private let done = DispatchSemaphore(value: 0)
     let path: String
 
-    init(path: String, lines: [String]) throws {
+    /// `holdBeforeAccept` (µs, part 4d step 0's seam): the thread waits that
+    /// long before its `accept`, as a thread started late under load does.
+    init(path: String, lines: [String], holdBeforeAccept: UInt32 = 0) throws {
         self.path = path
         let s = socket(AF_UNIX, SOCK_STREAM, 0)
         var addr = ProtocolServer.address(path)
@@ -725,8 +733,17 @@ final class FakeTarget: @unchecked Sendable {
         guard r == 0, listen(s, 1) == 0 else { throw ProtocolError("fake target: bind") }
         fd = s
         let t = Thread { [self] in
+            defer { done.signal() }
+            if holdBeforeAccept > 0 { usleep(holdBeforeAccept) }
             let c = accept(s, nil, nil)
             guard c >= 0 else { return }
+            lock.lock()
+            let wake = stopped
+            lock.unlock()
+            if wake {  // stop()'s own connection
+                close(c)
+                return
+            }
             var buf = [UInt8](repeating: 0, count: 4096)
             let n = unsafe read(c, &buf, buf.count)
             if n > 0 {
@@ -750,8 +767,21 @@ final class FakeTarget: @unchecked Sendable {
         return got
     }
 
+    /// Wake the thread with a connection of our own if it has not accepted
+    /// one, wait for it to end (60 s at most), then close and unlink.
     func stop() {
-        shutdown(fd, SHUT_RDWR)
+        lock.lock()
+        stopped = true
+        lock.unlock()
+        let w = socket(AF_UNIX, SOCK_STREAM, 0)
+        var addr = ProtocolServer.address(path)
+        _ = withUnsafePointer(to: &addr) {
+            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe connect(w, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        if done.wait(timeout: .now() + 60) == .timedOut {
+            Issue.record("fake target \(path): its thread did not end within 60 s of stop()")
+        }
+        close(w)
         close(fd)
         unlink(path)
     }

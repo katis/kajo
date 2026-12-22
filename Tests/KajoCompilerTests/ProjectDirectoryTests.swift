@@ -108,6 +108,35 @@ final class RecordingHost: @unchecked Sendable {
         h.host.closeAll()
     }
 
+    /// Part 4d, step 0: a fake target stopped before its thread reached
+    /// `accept` never takes another target's connection. Its listening
+    /// number was closed by `stop()` and given to the next socket made, so a
+    /// thread that called `accept` late took the next target's connection
+    /// and answered with its own lines: the line `eachTargetWritesOnlyIntoItsOwnDirectory`
+    /// lost, and decision 83's `Planted.class.st` in another target's
+    /// directory. Forced by a hold before the first target's `accept`.
+    @Test func aStoppedFakeTargetNeverTakesTheNextTargetsConnection() throws {
+        var stolen = 0
+        let rounds = 5
+        for _ in 0..<rounds {
+            let first = try FakeTarget(path: socketNames.next(), lines: [projectFileReply("Stolen.class.st", "x")], holdBeforeAccept: 50_000)
+            first.stop()
+            let p = socketNames.next()
+            let h = RecordingHost()
+            h.host.addTarget(ClientHost.Target(name: "c", path: p, token: "t"))
+            let second = try FakeTarget(path: p, lines: [projectFileReply("C.class.st", "c")], holdBeforeAccept: 200_000)
+            // Past the first target's hold and before the second's: only the
+            // first target's thread is in `accept` now, as under load.
+            usleep(100_000)
+            #expect(h.connectAndWait([.string("c"), .string("developer"), .nil]) != nil)
+            if !h.events.withLock({ $0.contains { $0.kind == .line && $0.value.string?.contains("\"C.class.st\"") == true } }) { stolen += 1 }
+            second.stop()
+            h.host.closeAll()
+        }
+        print("fake-target stolen=\(stolen) of \(rounds)")
+        #expect(stolen == 0, "a stopped fake target took \(stolen) of \(rounds) connections meant for the next one")
+    }
+
     /// Part 1, item 1: the setter takes only an absolute path of an
     /// existing directory (a link to one is followed); a name and its
     /// address name one entry.
