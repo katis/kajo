@@ -729,3 +729,32 @@ Said to hold, with their reasons:
    flag word alone); the condition variable's wakes (above); the code's
    `requested` field beside the flag's bit (the door waits on
    `requested` under the mutex, which is set and cleared with the bit).
+
+## 2026-12-22: calling C, part 4d: the main worker in C
+
+(`docs/modules/ffi-main-thread.md`, step 1.) Until this part no
+configuration had the flipping worker make the call: in `away` worker 0
+flips and worker 1 goes to C. `Configuration.mainAway(flipFirst:returnsAfter:)`
+gives the call to M, worker 0 in `offload`, the only worker that flips. M
+takes Q, young in its own nursery 0, from the global G, cuts G's slot so
+that only its own stack holds Q, and goes to C; B, a background worker,
+allocates into its own nursery meanwhile. Three forms:
+
+- after its flip: C collects M's own nursery while M is away (M's stack
+  scanned by proxy), and M waits for done after it came back;
+- before its flip: the call first, then the flip and the wait;
+- after its flip, the call returning only once C collected nursery 0.
+
+`MainAwayTests.swift` (`TheMainWorkerInC`) runs every claim in each form,
+under the store-buffer model and under sequential consistency, the mutex
+way and the fast way: no violation (2900, 694 and 498 states for the three
+forms; 5601, 751 and 603 the fast way). The proxy's scan turned off
+(`awayScannedByProxy = false`) loses Q in the first form (claim 1), as it
+does for a background worker in `away`: the control that the
+configuration reaches the scan. The raw run is
+`~/kajo-scratch/ffi/part4d/build/part1/model/run1.txt`.
+
+What the model does not have: the main worker's turn and its deadline,
+the thread that turns it, the hop of part 4d's `<mainThread>` call (a
+scheduler operation, not a heap protocol: the Process is requeued at a
+poll-free primitive with nothing of the call begun).

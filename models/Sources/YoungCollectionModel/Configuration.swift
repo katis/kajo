@@ -476,6 +476,38 @@ extension Configuration {
         return c
     }
 
+    /// Calling C, part 4d (docs/modules/ffi-main-thread.md): the main
+    /// worker makes the call. M is worker 0, the one that flips (offload):
+    /// it takes Q (young in its own nursery 0, in Y) from the global G, cuts
+    /// G's slot so that only its own stack holds Q, and goes to C, after its
+    /// flip (`flipFirst`: C collects M's nursery while M is away, and M
+    /// waits for done after it came back) or before it (the flip and the
+    /// wait after the call). B, a background worker, allocates into its own
+    /// nursery meanwhile. `returnsAfter: .collectionDone(0)` needs the flip
+    /// first: the call returns only once C collected M's nursery.
+    public static func mainAway(flipFirst: Bool = true, returnsAfter: CallReturn = .any) -> Configuration {
+        precondition(flipFirst || returnsAfter == .any)
+        let take: [Instruction] = [.load(reg: 0, from: .root(0), slot: 0), .store(into: .root(0), slot: 0, value: nil)]
+        let after: Instruction = .load(reg: 1, from: .reg(0), slot: 0)
+        let m: [Instruction] = flipFirst
+            ? take + [.flip, .call(returnsAfter: returnsAfter), after, .waitDone]
+            : take + [.call(returnsAfter: returnsAfter), .flip, .waitDone, after]
+        var c = Configuration(
+            name: "main away" + (flipFirst ? ", after its flip" : ", before its flip")
+                + (returnsAfter == .any ? "" : ", returns after the collection"),
+            mode: .offload, nurseries: 2,
+            objects: [
+                ObjectSpec("G", .old, slots: [1], root: true, rememberedFor: [0]),
+                ObjectSpec("Q", .young(0), slots: [nil]),
+                ObjectSpec("N", .free, slots: [nil]),
+            ],
+            workerNames: ["M", "B"],
+            registers: [[nil, nil], [nil]],
+            programs: [m, [.alloc(reg: 0, object: 2, slotFrom: nil)]])
+        c.bodyPointers = true
+        return c
+    }
+
     /// Calling C, part 3: M fills its lookup cache with K from the global
     /// G and cuts G's slot (K is then unreachable: a cache is no root),
     /// holds X in a register (its stack, or the word a primitive holds its
