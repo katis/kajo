@@ -257,3 +257,78 @@ brief was wrong.
 5. A call that would run on a thread that is not the process's main
    thread: refused, or made with a warning? Recommended and built:
    refused.
+
+## Revision 1 (2026-12-22, the owner's answer)
+
+The owner, asked whether the marker should move the call or only check: "Yes, go with the check-only
+marker and the helper". This replaces starting positions 2 and 3, step 3 and open question 1 of
+`docs/modules/ffi-main-thread.md`. Steps 0 and 1 and the compilers' half of step 2 stand as written.
+
+## What changes
+
+1. **`<mainThread>` checks; it does not move the call.** A marked binding sent by a Process that is
+   not running on the main worker is refused before C is called and before anything of the call has
+   an effect (no use counted, no root taken, no buffer held, no count bumped): a `ForeignError` whose
+   text names the function and says how to do it right (the helper's name). No hop from a binding, no
+   flag in the Process record, no way back.
+2. **On the main worker** a marked binding is called as any binding, after the thread check of
+   starting position 5 (the turning thread is the process's main thread, or the host said it stands
+   in). Starting positions 4, 6, 7, 8 and 9 stand.
+3. **The helper**: one kernel method that runs a block on the main worker and answers its value, in
+   the Process that sent it. Starting position: `ProcessorScheduler onMainDo: aBlock` (class side,
+   beside `detachFromMain`): a Process that is main-affine already just evaluates the block; one that
+   is not hops to the main worker, evaluates the block, and is "any" again when the block is left, by
+   every way out (its value, an error that unwinds through it, a return out of it, a termination),
+   through an `ensure:`. Built from what exists where it can be (the hop of primitives 29 and 150,
+   primitive 32); a new primitive only if none of them is a plain hop, and then under the rules for a
+   new primitive. Nested sends of the helper do nothing more.
+4. **A host that turns no main worker** (`kajo run`, `kajo test`): the helper is an Error at once,
+   before any hop, as a view call fails with no shell ("headless code never waits for a main thread no
+   one turns"); a marked binding is refused at its resolution as starting position 4 says. The kernel
+   needs a way to ask "does this host turn a main worker"; `View hasShell` is not it (a serving `kajo`
+   has no views and does turn one).
+5. Say in `part3/ways-out.md` every way out of the helper's block and where the Process ends up, and
+   what a Process saved inside the block is after a restart.
+
+## Tests (in place of the hop's tests in the brief's list)
+
+- a marked binding sent off the main worker: a `ForeignError` that names the helper, a counter of C
+  calls made says 0, nothing left counted, rooted or held; on a binding's first call and on its second;
+  through `super` and `perform:`; interpreted and hot;
+- inside the helper, from a Process that is not main-affine: the function runs on the turning thread,
+  the answer is the block's value, and after it the Process is not main-affine and runs on another
+  worker; from a main-affine Process: no hop counted, it stays;
+- the ways out: an error signalled inside the block reaches the sender's handler with the Process off
+  the main worker again; a return out of the block; a Process terminated at every poll of the helper
+  (as `ExitTerminationTests` do, at a size the gates can carry) ends and leaves no Process main-affine
+  that was not; a nested helper;
+- with `<errno>`, a buffer passed where it lies and one copied, a span, a declared length that is
+  refused, each inside the helper;
+- in a host with no main worker turned (`kajo test`, the kernel's own test, the Mac and Linux): the
+  helper is an Error at once and a marked binding a `ForeignError` that says why; nothing waits;
+- without the stand-in promise, turned by a thread that is not the process's main thread: refused
+  before C is called;
+- over a `ShellRuntime` on the main actor with the engine handed, and in a serving `kajo --foreign
+  on`: `pthread_main_np` marked, inside the helper, answers 1 from a background Process; plain, sent
+  from a background Process, 0; marked and sent outside the helper, the `ForeignError`;
+- eight Processes that each run the helper 2000 times around a marked call, beside background callers
+  of plain bindings, a Delay ticker and allocation, both young modes, verify level `all`: every marked
+  call ran on the turning thread (the C side counts the ones that did not), every answer right, every
+  Process "any" at its end;
+- broken variants as switches or kernel edits by hand, each with its failing run: the mark not
+  checked; the thread not checked; no deadline check after a call; the helper with no way back.
+
+## The cost rule
+
+`~/kajo-scratch/ffi/part4d/rule.txt` stands; its C7 now reads: the price of the helper around one
+marked call from a Process that is not on the main worker, and of a marked call from a main-affine
+Process (see the rule's addendum).
+
+## Open questions as they stand
+
+1 is answered by the owner (check only). 2 to 5 stand. New, built as recommended: the helper's name
+and place (`ProcessorScheduler onMainDo:`); the helper keeps the Process's priority (a normal-priority
+Process on the main worker waits for a turn with budget left, which the author's page says).
+
+Put this revision into `docs/modules/ffi-main-thread.md` as a section "Revision 1 (2026-12-22, the
+owner's answer)" before "As built", word for word, in your next commit.

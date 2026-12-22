@@ -187,4 +187,15 @@ void kt_fill_errno(uint8_t *b, uint32_t n, int32_t e);
 /// The sum of n bytes of b, then errno := e.
 uint64_t kt_sum_errno(const uint8_t *b, uint32_t n, int32_t e);
 
+/// Calling C, part 4d (docs/modules/ffi-main-thread.md): the calling
+/// thread's id (pthread_threadid_np; gettid on Linux), whether it is the
+/// process's main thread, and kt_main_checked(v) = v + 1, counting a call
+/// made off the thread kt_main_expect named (kt_main_misses).
+uint64_t kt_thread_id(void);
+int32_t kt_is_main_thread(void);
+void kt_main_expect(uint64_t id);
+uint64_t kt_main_checked(uint64_t v);
+uint64_t kt_main_calls(void);
+uint64_t kt_main_misses(void);
+
 #endif

@@ -288,6 +288,40 @@ uint64_t kt_sum_errno(const uint8_t *b, uint32_t n, int32_t e) {
     return s;
 }
 
+// Calling C, part 4d (docs/modules/ffi-main-thread.md): which thread C runs
+// on. The calling thread's id; whether it is the process's main thread; and
+// a count of calls made off a thread the test names (kt_main_expect), for
+// the stress test, whose calls are checked on the C side.
+#include <pthread.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+uint64_t kt_thread_id(void) {
+#if defined(__APPLE__)
+    uint64_t t = 0;
+    pthread_threadid_np(NULL, &t);
+    return t;
+#else
+    return (uint64_t)syscall(SYS_gettid);
+#endif
+}
+int32_t kt_is_main_thread(void) {
+#if defined(__APPLE__)
+    return pthread_main_np() != 0;
+#else
+    return (uint64_t)syscall(SYS_gettid) == (uint64_t)getpid();
+#endif
+}
+static _Atomic uint64_t kt_main_id = 0, kt_main_calls_n = 0, kt_main_misses_n = 0;
+void kt_main_expect(uint64_t id) { kt_main_id = id; kt_main_calls_n = 0; kt_main_misses_n = 0; }
+uint64_t kt_main_checked(uint64_t v) {
+    kt_main_calls_n++;
+    if (kt_thread_id() != kt_main_id) kt_main_misses_n++;
+    return v + 1;
+}
+uint64_t kt_main_calls(void) { return kt_main_calls_n; }
+uint64_t kt_main_misses(void) { return kt_main_misses_n; }
+
 #define F(n) { #n, (void *)n }
 static const kajo_test_function kajo_test_functions[] = {
     F(kt_add3), F(kt_mix), F(kt_f32), F(kt_nine), F(kt_u64), F(kt_neg8), F(kt_max8), F(kt_str), F(kt_ptr), F(kt_not),
@@ -300,6 +334,7 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_over), F(kt_under), F(kt_write_ro),
     F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us), F(kt_gate),
     F(kt_fnv), F(kt_add5), F(kt_set_errno), F(kt_errno_seen), F(kt_hold_set_errno), F(kt_errno_str), F(kt_fill_errno), F(kt_sum_errno),
+    F(kt_thread_id), F(kt_is_main_thread), F(kt_main_checked),
     { 0, 0 }
 };
 

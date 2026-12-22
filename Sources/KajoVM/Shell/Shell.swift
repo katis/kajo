@@ -576,6 +576,16 @@ public final class ShellVM: @unchecked Sendable {
     /// test); the hook is not called for it.
     var expectsLiveAtClose = false
 
+    /// Calling C, part 4d (docs/modules/ffi-main-thread.md, step 1): the C
+    /// function the main worker is in a call of now, nil when it is not in
+    /// C. A host whose turning thread is held in C reads it to close from
+    /// another thread (a serving `kajo` on a signal); the close then gives
+    /// up on that call by name after its bound and keeps the VM.
+    public var mainWorkerCall: String? {
+        checkOpen("mainWorkerCall")
+        return vm.awayCall(0)
+    }
+
     private func closeOnce() -> ShellCloseReport {
         closeLock.lock()
         defer { closeLock.unlock() }

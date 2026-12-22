@@ -420,6 +420,16 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe state.pointee.schedLock.unlock()
         var abandoned: [String] = []
         let deadline = awayBoundNs == .max ? .max : nanoseconds() &+ awayBoundNs
+        // Calling C, part 4d (docs/modules/ffi-main-thread.md, step 1): the
+        // main worker has no thread of its own to join; its host's thread
+        // turns it. A close made on that thread finds it outside the VM; one
+        // made from another thread may find it inside a turn, or in C: it is
+        // waited for while it is inside, and given up on when it is in C past
+        // the bound, as a background worker's call is (the VM is then kept:
+        // the host's thread comes back into it when C returns).
+        if unsafe !state.pointee.life.foreign.switches.shutdownIgnoresMain, let name = mainWorkerLeft(deadline: deadline) {
+            abandoned.append(name)
+        }
         for i in unsafe 0..<state.pointee.workerCount {
             if let t = unsafe state.worker(i).pointee.thread {
                 if unsafe state.pointee.life.foreign.switches.shutdownJoinsUntimed {
@@ -461,6 +471,20 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         unsafe stopMarkerThread(state)
         abandonedCalls = abandoned
         return abandoned
+    }
+
+    /// Part 4d, step 1: wait while the main worker is inside the VM (a turn
+    /// on its host's thread); the C function it is in when it is still in a
+    /// call at `deadline`, nil once it is outside.
+    private func mainWorkerLeft(deadline: UInt64) -> String? {
+        while true {
+            unsafe state.pointee.safepointLock.lock()
+            let inside = unsafe state.pointee.safepoint.pointee.inside[0]
+            unsafe state.pointee.safepointLock.unlock()
+            if !inside { return nil }
+            if nanoseconds() >= deadline, let name = awayCall(0) { return name }
+            Sleep.microseconds(1_000)
+        }
     }
 
     /// Calling C, part 3, part 5: the C function worker `i` is in a call of

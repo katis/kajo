@@ -122,6 +122,14 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// `VM.shutdown` joins a worker that was not away when it looked with
     /// no bound (F4).
     public var shutdownJoinsUntimed = false
+    /// Calling C, part 4d (docs/modules/ffi-main-thread.md, step 1): the
+    /// start's `VM.shutdown`, which looks only at workers with a thread of
+    /// their own and so never at the main worker: a close from another
+    /// thread frees the VM under a main worker in C.
+    public var shutdownIgnoresMain = false
+    /// Part 4d, step 1: no deadline check after a C call on the main
+    /// worker (the start's): a turn of calls runs to the next budget check.
+    public var noDeadlineAfterCall = false
     /// Calling C, part 4a (docs/modules/ffi-call-price.md): every call goes
     /// away and comes back the mutex way, part 3's code whole (the slow
     /// way). The default is `!ForeignTestSwitches.fastWayByDefault`;

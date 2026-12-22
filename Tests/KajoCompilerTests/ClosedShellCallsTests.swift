@@ -62,6 +62,8 @@ let shellVMChecked: Set<String> = [
     "mainWorkerSample",
     // Where an image may be saved (docs/modules/image-save-path.md).
     "takeSavedImages", "saveDirectory",
+    // Calling C, part 4d (docs/modules/ffi-main-thread.md).
+    "mainWorkerCall",
 ]
 let shellVMExempt: [String: String] = [
     "init": "comes before any close",

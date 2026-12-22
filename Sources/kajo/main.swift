@@ -545,9 +545,40 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // The default's word is read after the target made its VM: the JIT's
     // second half ran in its load (docs/modules/jit-setup.md, step 1).
     print("kajo: engine=\(target.vm.engine)" + (byDefault?.fallback.map { " fallback=\($0)" } ?? ""))
+    // Calling C, part 4d (docs/modules/ffi-main-thread.md, step 1): this
+    // thread turns the main worker, and a main-affine Process's C call
+    // holds it in C, where `run` cannot see the stop. A signal then waits
+    // two seconds for `run` to return; if it has not and the main worker is
+    // in C, the end is made from another thread: the close gives up on the
+    // call by name after its bound and keeps the VM, and the process exits.
+    // Whichever comes first ends (`ending`); the other never returns.
+    let ending = ServeEnding()
+    func end() -> Never {
+        let engine = target.vm.engine
+        let closed = target.close()
+        if closed.undeliveredSignals > 0 {
+            FileHandle.standardError.write("kajo: closed with \(closed.undeliveredSignals) signals undelivered (\(closed))\n".data(using: .utf8)!)
+        }
+        // Serving under the JIT, step 1: the end line, the engine and, under a
+        // compile thread, its counters, read after the close joined it.
+        print(serveEndLine(engine: engine, closed))
+        unsafe fflush(stdout)
+        jitStoppedLine(closed.nativeField("jitStopped"))
+        exit(0)
+    }
+    let waitsForC = ProcessInfo.processInfo.environment["KAJO_SERVE_BROKEN"] == "waitsForC"
     let sources = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
         let s = DispatchSource.makeSignalSource(signal: sig, queue: .global())
-        s.setEventHandler { target.stop() }
+        s.setEventHandler {
+            target.stop()
+            guard !waitsForC, ending.watch() else { return }
+            Thread.detachNewThread {
+                Thread.sleep(forTimeInterval: 2)
+                guard let name = ending.claim(when: { target.vm.mainWorkerCall }) else { return }
+                FileHandle.standardError.write("kajo: the main worker is in the C function \(name): ending without it\n".data(using: .utf8)!)
+                end()
+            }
+        }
         s.resume()
         return s
     }
@@ -575,17 +606,33 @@ func serveTarget(image: [UInt8], options: Headless.Options, socket: String, name
     // A shell-close answer: a line only when signals were left undelivered
     // (a request or an event that came after the last drain); Delays still
     // pending are a sleeping Process's normal state and say nothing.
-    let engine = target.vm.engine
-    let closed = target.close()
-    if closed.undeliveredSignals > 0 {
-        FileHandle.standardError.write("kajo: closed with \(closed.undeliveredSignals) signals undelivered (\(closed))\n".data(using: .utf8)!)
+    // Part 4d: unless the end is already being made from another thread.
+    guard ending.claim(when: { "run" }) != nil else { while true { Thread.sleep(forTimeInterval: 60) } }
+    end()
+}
+
+/// Calling C, part 4d: who makes a serving `kajo`'s end, once.
+final class ServeEnding: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+    private var watching = false
+    /// The first signal starts one watcher; true for it only.
+    func watch() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if watching { return false }
+        watching = true
+        return true
     }
-    // Serving under the JIT, step 1: the end line, the engine and, under a
-    // compile thread, its counters, read after the close joined it.
-    print(serveEndLine(engine: engine, closed))
-    unsafe fflush(stdout)
-    jitStoppedLine(closed.nativeField("jitStopped"))
-    exit(0)
+    /// The end is this caller's when nobody claimed it and `why` answers a
+    /// reason (read under the lock, before the claim).
+    func claim(when why: () -> String?) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !claimed, let w = why() else { return nil }
+        claimed = true
+        return w
+    }
 }
 
 /// A serving `kajo`'s last line (docs/modules/jit-serving.md, step 1): the

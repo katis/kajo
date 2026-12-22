@@ -1466,6 +1466,10 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             }
             if let h = fs.beforeDoor { h(me) }
             unsafe awayEnd(vm, w, fs.awayRules)
+            // Part 4d, step 1: a call on the main worker counts against its
+            // turn, as a view call does (out of line: one test of the
+            // worker's own flag here).
+            if unsafe w.pointee.isMain { unsafe foreignMainAfterCall(fs, w) }
             // Part 4c: the number kept for the Process now running here (the
             // one that made the call: no poll since it was sent).
             if e.keepsErrno && !fs.switches.errnoAfterDoor { unsafe foreignKeepErrno(vm, w, err) }
@@ -1518,6 +1522,16 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
         }
     }
     }
+}
+
+/// Calling C, part 4d (docs/modules/ffi-main-thread.md, step 1): after a
+/// C call on the main worker, past the turn's deadline the next poll checks
+/// it (primitive 150's rule), so a loop of calls ends its turn at the first
+/// poll after the call that passed the deadline.
+@inline(never)
+func foreignMainAfterCall(_ fs: ForeignState, _ w: WorkerPointer) {
+    if fs.switches.noDeadlineAfterCall { return }
+    if unsafe ticks() >= w.pointee.deadline { unsafe w.pointee.interp.countdown = 1 }
 }
 
 /// Part 4c, part 3: the errno of a call of a binding marked `<errno>`,

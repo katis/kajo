@@ -117,6 +117,10 @@ FT class >> box [
     "errnoStr: e <Int32> ^<CString>|kt_errno_str|<errno>",
     "fillErrno: b <InOutBytes> n: n <UInt32> e: e <Int32> ^<Void>|kt_fill_errno|<errno>",
     "sumErrno: b <ByteArray> n: n <UInt32> e: e <Int32> ^<UInt64>|kt_sum_errno|<errno>",
+    // Calling C, part 4d (ForeignMainWorkerTests): the calling thread.
+    "threadId ^<UInt64>|kt_thread_id",
+    "isMainThread ^<Int32>|kt_is_main_thread",
+    "mainChecked: v <UInt64> ^<UInt64>|kt_main_checked",
 ].map { line -> String in
     let parts = line.split(separator: "|")
     let more = parts.count > 2 ? "\n\t\(parts[2])" : ""
