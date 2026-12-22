@@ -61,6 +61,31 @@ private final class ExitStepped {
         return v.isSmallInteger ? v.smallIntegerValue : nil
     }
 
+    /// Calling C, part 4e, step 0d: the helper's move needs a host that
+    /// turns a main worker (`wakeMain`); the stepped VM is that host and
+    /// turns worker 0 itself (`settleBoth`, `stepBoth`).
+    func turnMain() {
+        unsafe vm.hooks = unsafe VMHooks(wakeMain: { _ in })
+    }
+
+    /// One slice on worker 1, else on worker 0 (the main worker).
+    func stepBoth() -> Bool { vm.runOneSlice(worker: 1) || vm.runOneSlice(worker: 0) }
+
+    /// Run slices on both workers until nothing is ready (bounded).
+    func settleBoth() {
+        for _ in 0..<40_000 where stepBoth() {}
+    }
+
+    /// `answer` with both workers turned.
+    func answerBoth(_ selector: String) throws -> Int64? {
+        let p = try spawn(selector)
+        settleBoth()
+        defer { vm.release(p) }
+        guard vm.state(of: p) == .terminated else { return nil }
+        let v = vm.result(of: p)
+        return v.isSmallInteger ? v.smallIntegerValue : nil
+    }
+
     func end() {
         vm.terminateAll()
         settle()
@@ -154,6 +179,50 @@ private func printExitSize(_ test: String) {
         #expect(ended, "\(c.run) never ran to its end in 800 polls")
         #expect(landed > 5, "terminations landed at \(landed) polls")
         #expect(bad.isEmpty, "\(c.run): \(bad.count) of \(landed) polls: \(bad.prefix(8))")
+        t.end()
+    }
+
+    /// Calling C, part 4e, step 0d: a Process inside `ProcessorScheduler
+    /// onMainDo:` (an exit block inside the helper's block, on the main
+    /// worker) terminated at each poll in turn, from before the move to after
+    /// the move back, both workers turned slice by slice with every poll but
+    /// a slice's first preempting: it ends, its exit block ran once and
+    /// whole when its protected block began, it never went on past the
+    /// helper, and the helper works afterwards for a fresh Process (the main
+    /// worker free, the move back made). Sized as its neighbours are.
+    @Test func aTerminationAtEveryPollOfTheHelperLeavesTheMainWorkerFree() throws {
+        let bodyClock = BodyClock("ExitTerminationTests.aTerminationAtEveryPollOfTheHelperLeavesTheMainWorkerFree"); defer { bodyClock.end() }
+        printExitSize("aTerminationAtEveryPollOfTheHelperLeavesTheMainWorkerFree")
+        let t = try ExitStepped()
+        t.turnMain()
+        var ended = false
+        var landed = 0
+        var bad: [String] = []
+        #expect(try t.answerBoth("helperFree") == 1, "the helper before any termination")
+        for k in stride(from: 1, through: 1500, by: exitPollStep) where !ended {
+            #expect(try t.answerBoth("setUp") == 0)
+            let p = try t.spawn("helperRun")
+            var steps = 0
+            while steps < k, t.vm.state(of: p) == .ready, t.stepBoth() { steps += 1 }
+            if t.vm.state(of: p) == .terminated { ended = true; t.vm.release(p); break }
+            landed += 1
+            #expect(t.vm.interruptProcess(p, kind: 1))
+            t.settleBoth()
+            var why: [String] = []
+            if t.vm.state(of: p) != .terminated { why.append("not ended: \(t.vm.state(of: p))") }
+            let a = try t.answerBoth("ranA"), b = try t.answerBoth("ranB"), r = try t.answerBoth("ranR"), w = try t.answerBoth("wentOn")
+            if a != b || (a ?? 9) > 1 || (r == 1 && a != 1) { why.append("exit block ran \(a ?? -1) begun, \(b ?? -1) whole") }
+            if w == 1 { why.append("went on after the termination") }
+            let free = try t.answerBoth("helperFree")
+            if free != 1 { why.append("helperFree \(free.map(String.init) ?? "did not end")") }
+            if !why.isEmpty { bad.append("k \(k): \(why.joined(separator: ", "))") }
+            t.vm.release(p)
+            if free != 1 { break }
+        }
+        print("exit-helper polls=\(landed) ended=\(ended) bad=\(bad.count) \(bad.prefix(6))")
+        #expect(ended, "helperRun never ran to its end in 1500 polls")
+        #expect(landed > 5, "terminations landed at \(landed) polls")
+        #expect(bad.isEmpty, "helperRun: \(bad.count) of \(landed) polls: \(bad.prefix(8))")
         t.end()
     }
 

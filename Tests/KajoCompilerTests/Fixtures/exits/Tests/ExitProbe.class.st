@@ -220,3 +220,20 @@ ExitProbe class >> enterNotes [
 	Unwinding blockOf: self.
 	^ 1
 ]
+
+{ #category : #probing }
+ExitProbe class >> helperRun [
+	"Calling C, part 4e, step 0d: the helper's block, with an exit inside it, on the main worker; the Process is any again after it (W: 1 when it went on past the helper, any)."
+	ProcessorScheduler onMainDo: [[R := 1. self work] ensure: [A := A + 1. self work. B := B + 1]].
+	ProcessorScheduler activeProcess isMainAffine ifFalse: [W := 1].
+	^ 1
+]
+
+{ #category : #probing }
+ExitProbe class >> helperFree [
+	"1 when the helper runs a block on the main worker and leaves its Process any afterwards."
+	| inside |
+	inside := ProcessorScheduler onMainDo: [ProcessorScheduler activeProcess isMainAffine].
+	^ (inside and: [ProcessorScheduler activeProcess isMainAffine not]) ifTrue: [1] ifFalse: [0]
+]
+
