@@ -404,3 +404,53 @@ two new switches' initializers.
   efbd61f4, before W's second form (the tier ran each of them again on
   53f8c7fd).
 - What the main worker, a background worker and a spare do now: Part 3.
+
+## The main session's check
+
+2026-12-23, under `~/kajo-scratch/ffi/part4e/verify/rule.txt` (written
+before the agent started), on fresh clones of 7dd1b154 and 53f8c7fd. The
+record is `docs/decisions/134-calling-c-part-4e.md`.
+
+- The diff is inside the rule's scope but for two lines of
+  `Sources/KajoVM/Headless.swift` (the run line's `watcherWaited`). No
+  field was added to `VMConfig`, `VMState`, `Worker`, `WorkerShared` or
+  `VMTestSwitches`; `ForeignTestSwitches` grew by two switches.
+- W read in `watcherLoop` beside `build/part3/wakes.md`: no state, wait or
+  wake added. No fault found.
+- The ticker in a serving release `kajo` (twenty 10 ms Delays; ms): alone
+  284 on the start and 269 on the head; beside one looper of `usleep(100)`
+  3150 and 248; beside two 6317 and 220 to 237; beside two under `--jit
+  all` 6311 and 244; beside two with eight workers 212 and 228. One looper
+  makes 6480 calls a second on both; two share the one background worker
+  on the start (3240 each) and have a thread each on the head (6450 to
+  6490).
+- **Past the spare threads the wait is back**: on the head the same
+  Delays take 0.28 s beside 8 loopers, 1.2 s beside 10, 1.4 s beside 11,
+  1.7 s beside 12 and 3.1 s beside 16 (one background worker and 8 spares;
+  `sparesStarted=8`). The agent's rows stop at eight loopers.
+- A mixed load (six Processes, each a 100 µs call and then 3000 loop
+  iterations, 2 s): each Process counts 1705 to 1784 rounds on the start
+  and 1732 to 1868 on the head; on the head W acted 5 times in four such
+  rows and started 2 spares, with 92 over-cap leaves and 10 707 looks.
+- The part 4d program (`~/kajo-scratch/ffi/part4d/verify/mt/src`) whole on
+  the head, interpreted, under `--jit all` (1056 methods lowered, 289 445
+  entries) and with `--verify-level all`: every row right, the storm of
+  40 000 helper rounds 206 and 254 ms and 8000 with every verifier 119 ms,
+  wrong 0. On the start 2000 rounds took 52.9 s and 40 000 gave no answer
+  in 400 s.
+- The run slots' model with configurations of the main session's own
+  (`verify/models-mine/`): two runners with two calls each hold claim 1
+  with witnesses; W at four looks of four has witnesses, at five of four
+  none; under sequential consistency `runnerLoads` and `watcherRechecks`
+  off find claim 1 and the two ordering rules off find nothing.
+- A `labs` call's instructions: -0.03 interpreted, -2.3 hot (launches
+  span 1 to 6).
+- The saved image served again: no reply in 20 s on the start, answers on
+  the head, for a save by an "any" Process and by a main-affine one.
+- The disassembly diff over 16 objects: 3493 functions, 3444 the same,
+  `interpret` among them; 44 of the 49 others differ only in an offset,
+  an immediate or a label; the five left are `watcherLoop`,
+  `VM.mainWorkerLeft` and three initializers that copy the larger
+  switches.
+- Read, not repeated: the agent's rule rows, its forcing tests on the
+  start, the broken variants' failing runs, its by-hand gates.
