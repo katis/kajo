@@ -4,9 +4,10 @@
 
 Briefed 2026-12-23 by the main session, after part 4e (decision 134), while
 the owner was away. Part 1 is briefed and builds nothing of the product.
-Parts 2 to 4 wait for the owner's answers to three questions asked on
-2026-12-22 and not answered yet (the last section); they are sketched here
-and are not to be built.
+Parts 2 to 4 waited for the owner's answers to three questions asked on
+2026-12-22; the owner answered on 2026-12-23, as recommended (the last
+section). They are sketched here and each is briefed after part 1's
+results; part 1 is still first.
 
 The order is the owner's: "then apps, then structures" (decisions 121 and
 122). The goal is the owner's of 2026-12-07: "I would like for it to be
@@ -160,7 +161,7 @@ means: `~/kajo-scratch/ffi/apps/rule.txt`.
   answer; put the repository's own shell back afterwards and say so. A
   prompt is a stop for this trial, reported, never answered.
 
-### Parts 2 to 4 (sketched; not to be built before the owner answers)
+### Parts 2 to 4 (sketched; each briefed after part 1's results)
 
 - **Part 2**: a generated app's Mac Debug build calls C. How a function is
   found there (by name, or by a table) is question 1; how a serving app
@@ -221,7 +222,19 @@ library loaded into an App Store app at run time.
 the patches and scripts, an "As measured" section at the end of this file,
 and a hand-back that maps the scratch files.
 
-## Open questions for the owner (parts 2 to 4 wait for these)
+## The owner's three answers (2026-12-23)
+
+The owner on 2026-12-23, after the three questions below: "I updated the
+app and all the devices as well. Agree to your recommendations". So:
+
+1. A Debug app may look any C function up by name; only the Release build
+   is held to the table its build made. This changes the design's decision
+   4 ("Debug and Release apps alike"), by the owner's word.
+2. A Debug app says it may call C by a setting in its project, off by
+   default; with it off the app links no libffi.
+3. Mac apps first; the iPhone is a part of its own.
+
+## The questions as asked
 
 1. **May a Debug app look any C function up by name**, as `kajo run` does,
    with only the Release build held to the table its build made? The
