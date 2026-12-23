@@ -1,5 +1,5 @@
 #!/bin/bash
-# The pieces of `just linux` that run inside the swift:6.4.2 container
+# The pieces of `just linux` that run inside the swift:6.4.4 container
 # (docs/modules/linux.md): bash, no python, no zsh. The repository is at
 # /src (read-only), the build directory at /build. Each piece prints one
 # line `linux-piece <name> rc=<n> s=<seconds> <what it found>`.

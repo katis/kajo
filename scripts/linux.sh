@@ -1,6 +1,6 @@
 #!/bin/zsh
 # The headless VM on Linux (docs/modules/linux.md, part 6): `just linux`.
-# Drives the swift:6.4.2 image in the mini's Docker; what runs inside is
+# Drives the swift:6.4.4 image in the mini's Docker; what runs inside is
 # bash (scripts/linux-inside.sh). One container per piece, each named
 # kajo-linux-gate-<pid>-<piece>, run with --rm --network none, the
 # repository mounted read-only at /src and .build/linux at /build, bounded
@@ -19,7 +19,7 @@
 set -uo pipefail
 root=${0:A:h:h}
 cd $root
-image=swift:6.4.2
+image=swift:6.4.4
 build=$root/.build/linux
 out=${KAJO_LINUX_OUT:-$build/out}
 pieces=(${@:-${=${KAJO_LINUX_PIECES:-build golden kernel-test stop vm-tests}}})

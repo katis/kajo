@@ -86,7 +86,7 @@ gl_spec() {
     seeded)          spec_cmd="just seeded"; spec_timeout=2400 ;;
     golden)          spec_cmd="just golden" ;;
     # The headless VM on Linux (docs/modules/linux.md, part 6): kajo and the
-    # VM tests in the swift:6.4.2 container. GL_LINUX_PIECES names the
+    # VM tests in the swift:6.4.4 container. GL_LINUX_PIECES names the
     # pieces a tier runs (part 1's size rule, the doc's table); the weekly
     # run leaves it unset and runs the six below (`stop` since
     # docs/modules/linux-small-faults.md). The sanitizer pieces

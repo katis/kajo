@@ -639,7 +639,7 @@ as they are understood.
 ## The headless VM on Linux (2026-11-29)
 
 - **Linux gate** (`linux`, `just linux`): `kajo` and the VM's tests built
-  and run in the `swift:6.4.2` image in the mini's Docker. A check of the
+  and run in the `swift:6.4.4` image in the mini's Docker. A check of the
   core on a second system, not a product.
 - **Piece**: one part of the Linux gate, run in a container of its own
   (`build`, `golden`, `kernel-test`, `vm-tests`, `vm-tests-load`, `tsan`,

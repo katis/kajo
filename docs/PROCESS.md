@@ -167,7 +167,8 @@ The machine and the owner's things:
   list devices` to look), and never while a gate or a measurement runs
   on the mini.
 - Docker on the mini (OrbStack) is the owner's. Kajo uses one image
-  there, `swift:6.4.2`, pulled once at the owner's word (2026-11-28).
+  there, `swift:6.4.4`, pulled once at the owner's word (2026-12-23);
+  the one before it, `swift:6.4.2` (2026-11-28), stays and runs nothing.
   Nothing else is pulled, built, committed, pushed or logged in to, and
   OrbStack is never started, stopped or configured. A container of
   Kajo's is named `kajo-linux-*` and runs `--rm --network none` under
