@@ -1,0 +1,240 @@
+# Calling C, part 5: an app calls C
+
+## Status
+
+Briefed 2026-12-23 by the main session, after part 4e (decision 134), while
+the owner was away. Part 1 is briefed and builds nothing of the product.
+Parts 2 to 4 wait for the owner's answers to three questions asked on
+2026-12-22 and not answered yet (the last section); they are sketched here
+and are not to be built.
+
+The order is the owner's: "then apps, then structures" (decisions 121 and
+122). The goal is the owner's of 2026-12-07: "I would like for it to be
+very easy to distribute modules binding native code as Kajo, not with a
+C/Swift layer."
+
+The facts this brief stands on were read at 8b251f72 by a read-only reader:
+`~/kajo-scratch/ffi/apps/facts.md`, 166 facts, each with a file and line.
+Numbers in "(fact N)" below point there.
+
+## What it is
+
+Today a Kajo program calls C in `kajo run`, in `kajo test` and in a serving
+`kajo` started with `--foreign on`. No app does: no shell and no generated
+app links libffi or the module that hands the VM its engine, and two gates
+hold that on the binaries (`ffi=0 KajoForeign=0`, facts 82 and 83). This
+part lets an app made with `kajo new` call C.
+
+Four things are missing, and each is a part:
+
+1. Nobody knows yet whether the pieces fit: C and assembly in the prebuilt
+   frameworks, a generated project that links them, a table of C symbols
+   written with no C compiler, a call on an iPhone. **Part 1 tries each in
+   a scratch copy and commits only what it found.**
+2. A Mac app's Debug build calls C (the engine reaches `KajoApp` as a value
+   the host hands in, as the compiler does; fact 124).
+3. A Release app calls C, held to what its build found in its image (ADR
+   0017, decision 7).
+4. The iPhone.
+
+## What is known (check these before building on them)
+
+- **The design's rule for an app** (the owner agreed to it on 2026-12-10,
+  "Otherwise agreed"): an app calls "exactly the table its build made ...
+  for Debug and Release apps alike" (fact 6). The build step reads the
+  bindings out of the image and writes an object whose only content is a
+  table of references to the C symbols; a missing function is a link error;
+  the call accepts only entries of the table (facts 3 and 4).
+- **Decision 101's probe of such a table**, made with clang: the reference
+  survives dead stripping, a missing function is a link error that names
+  it, and the request to link a library (`-lz`) can ride inside the object
+  as an `LC_LINKER_OPTION` load command, on the Mac and for an iPhone link
+  (facts 40 to 45). Not tried: the lowering's object writer writing it (an
+  app's build phase runs no C compiler), `-framework`, and anything run on
+  a device (fact 47). The probe's commands were not kept (fact 46).
+- **The engine's path.** A host hands a `ForeignConfig` in
+  `Headless.Options.foreign`; `kajo` is the only product that makes one
+  (facts 48, 49, 51). `KajoAppRunner.start` builds its own options and has
+  no way to be handed one; `ShellRuntime.init` does take options, and one
+  test already calls C through it (facts 122, 123, 134).
+- **The compiler's path into a generated Mac Debug app** is the worked
+  example of handing an app something `KajoApp` does not depend on: a
+  package product, two framework targets, `dist.sh`, the templates' flags,
+  `KajoApplication.main(_:development:compiler:)`, and the checks (fact 97).
+- **C is not built for an app today.** `CFFI` is a SwiftPM target with C
+  and one assembly file, arm64 only, with made headers for Apple and Linux;
+  the frameworks spec has no C target and its frameworks "hold Swift
+  modules only" (`DEFINES_MODULE: NO`); nothing builds `CFFI` for iOS (facts
+  78, 102 to 105). Decision 101 compiled libffi's sources for the iPhone
+  and the simulator once with plain clang (fact 156).
+- **A serving target calls no C unless it was asked** (ADR 0017, decision
+  8), and a generated app's Debug build serves from its launch (fact 17).
+- **A release image calls no C at all** today: `foreignUnavailable` answers
+  "a release image calls no C" first (fact 55).
+- **The library's name has no iOS form**: a build for iOS would take the
+  `linux:` name and the `.so` form (facts 64, 65).
+- **The kernel's own sources hold bindings**, some of which cannot resolve
+  on purpose (`kajo_no_such_function`, the library `kajo-no-such-library`),
+  and a generated app's image is built from the kernel whole (facts 76,
+  77). A link-time table made from every binding in the image would fail
+  to link on them.
+- **Sizes**: libffi adds about 33 000 bytes to an executable; `CFFI`'s
+  object is 53 798 bytes (fact 159). The Sample's Mac Debug binary is
+  10 987 184 bytes and its Release binary 7 607 808 (fact 162).
+- **A native module is already found in an app's own binary** through a
+  used pointer in the section `__DATA_CONST,__kajo_native`, kept under
+  `-dead_strip`, read with `getsectiondata` on the main executable (facts
+  107 to 109). With Xcode's debug dylib on, force-loaded code lands outside
+  the main executable (fact 112).
+- **The main thread.** In an app the main worker turns on the process's
+  main thread, a `<mainThread>` binding and `ProcessorScheduler onMainDo:`
+  pass their checks there, and a C call on the main worker counts against
+  its turn (facts 129 to 135).
+
+## Starting positions (to be measured; say where one was wrong)
+
+1. `CFFI` builds as a static framework from the frameworks spec for macOS,
+   iOS and the simulator with 0 warnings, and `KajoForeign` beside it, with
+   no change to libffi's sources.
+2. A Swift framework that imports a C module can be a prebuilt binary
+   target a generated project links, if the import is not part of its
+   public interface.
+3. The lowering's object writer can write an object whose only content is
+   a used table of references to undefined C symbols. Whether it can write
+   an `LC_LINKER_OPTION` is not known.
+4. libffi's arm64 code, as the tree builds it, makes a plain call on an
+   iPhone with no code made at run time (`ffi_call` needs none; closures
+   are compiled and never used).
+5. With the engine linked, a Mac Debug app grows by less than 150 000
+   bytes.
+
+## Parts
+
+### Part 1: the trials (this brief; nothing of the product changes)
+
+Everything is tried in scratch clones under `~/kajo-scratch/ffi/apps/`.
+What is committed: `experiments/ffi-apps/` with `DESIGN.md` (this part's
+plan and the rule's verdict words), `RESULTS.md`, the patches as diff
+files and the scripts. No file under `Sources/`, `lower/`, `scripts/`,
+`apps/`, `kernel/`, `Tests/` or `Package.swift` changes in the repository.
+
+A rule written before the agent starts says what each trial's "works"
+means: `~/kajo-scratch/ffi/apps/rule.txt`.
+
+- **T1. C in the prebuilt frameworks.** In a scratch checkout, give
+  `scripts/dist-frameworks.yml` and `scripts/dist.sh` what they need to
+  build `CFFI` and `KajoForeign` for macOS, iOS and the simulator and put
+  them in `Prebuilt/`. Read the compile lines and the warnings. Say which
+  settings it took and what a client of `KajoForeign` must see of `CFFI`.
+- **T2. A generated Mac app calls C.** With the smallest patch that hands
+  the engine through (`KajoApplication.main` and `KajoAppRunner`, the
+  templates' flags and `App.swift`), generate the Sample from the scratch
+  checkout, build its Mac Debug and Release products with `xcodebuild`
+  from clean, and launch the Debug app: a binding to a libz function and
+  one to a libc function, compiled over the protocol, answer right, and
+  `Foreign whyNot` says what it says. The trial may lift the serving
+  refusal by a launch argument of its own; that is not a design. Say what
+  the Release build does with the same bindings in its release image
+  (today: refused).
+- **T3. What it weighs.** The Debug and Release binaries' bytes with and
+  without the engine; the `ffi=` and `KajoForeign=` counts of each
+  product; the first frame's time with and without, three launches each.
+- **T4. The table with no C compiler.** In a scratch copy of the lowering,
+  write an object whose only content is a used table of references to
+  named C symbols in a section of its own. Link it for the Mac and for
+  iOS with `-dead_strip` beside a `main` that calls nothing: the
+  references are kept, a missing function is a link error that names it.
+  Try the link request for a library and for a framework inside the
+  object; if the writer cannot write it, try the next cheapest way that
+  runs no C compiler and changes no project file per binding, and say
+  which.
+- **T5. What a table would hold.** From the kernel image and the Sample's
+  release image, list every binding (class, selector, C name, library) and
+  mark the ones that cannot link. Say what the release image is built from
+  and which bindings are the kernel's tests'. No rule is chosen here.
+- **T6. The iPhone.** Build the scratch Sample's iOS Debug and Release
+  products for a device and for the simulator with the engine linked (build
+  only; read the binaries). Then, if `scripts/device.sh build` answers
+  without a prompt, one launch on the attached iPhone that makes a C call
+  (a libc function, the process itself as the library) and prints its
+  answer; put the repository's own shell back afterwards and say so. A
+  prompt is a stop for this trial, reported, never answered.
+
+### Parts 2 to 4 (sketched; not to be built before the owner answers)
+
+- **Part 2**: a generated app's Mac Debug build calls C. How a function is
+  found there (by name, or by a table) is question 1; how a serving app
+  says it may call C is question 2.
+- **Part 3**: a Release app calls C through its build's table; what the
+  table leaves out of the kernel's bindings; the release image's refusal
+  becomes "not in this app's table".
+- **Part 4**: the iPhone, if question 3 is answered so.
+
+## Tests
+
+Part 1 adds no test to the repository. Each trial's evidence is a file
+under `~/kajo-scratch/ffi/apps/part1/` that the hand-back names: the build
+logs with their warning counts, the binaries' `nm` and `otool` lines, the
+launch's lines, the link errors as printed.
+
+## The bar
+
+- `git diff --stat` of the part touches `experiments/ffi-apps/` and this
+  file's "As measured" only.
+- Each of T1 to T6 has a verdict in the rule's words and a file that
+  shows it, or says what stopped it.
+- Every scratch build that the hand-back counts read 0 errors and 0
+  warnings, or the warnings are quoted.
+- Each starting position is said right or wrong.
+- The devices hold the repository's own shell at the end, or the hand-back
+  says what they hold.
+- No tier is owed (the tier tool's dry run says so); nothing of Kajo's
+  gates is run but what a trial needs.
+
+## Rules of the house that bind here
+
+- A pin is what the build system can resolve: try the shape in Debug and
+  in Release before a generator would write it.
+- Where a build system puts code decides who finds it (the debug dylib).
+- A check of one way to load says nothing of the other.
+- What must survive the linker is marked in the object and shown with a
+  control (the same object without the mark).
+- A library's spelling of a triple is not the build system's.
+- A gate that waits on a prompt is a blocked gate: report it.
+- A trial uses the path the product really has (a checkout under a path
+  with a space).
+- A hand-back quotes one run of every switch it adds; a count is counted
+  again from its file.
+- Work files live in `~/kajo-scratch/ffi/apps/`; a record of the
+  environment holds `PATH` and versions, never `env`; no token is printed
+  into a kept file.
+
+## Not in this module
+
+Structures, callbacks, bindings generated from headers, packages,
+Objective-C, the AppKit and UIKit wrappers on C bindings, Linux apps, a
+library loaded into an App Store app at run time.
+
+## Deliverables
+
+`experiments/ffi-apps/DESIGN.md` and `RESULTS.md` (what is not met first),
+the patches and scripts, an "As measured" section at the end of this file,
+and a hand-back that maps the scratch files.
+
+## Open questions for the owner (parts 2 to 4 wait for these)
+
+1. **May a Debug app look any C function up by name**, as `kajo run` does,
+   with only the Release build held to the table its build made? The
+   design the owner agreed to says "Debug and Release apps alike" call
+   only the table. The reason to change it: in a Debug app bindings are
+   written and compiled while the app runs, and a table fixed at build
+   time cannot hold a function for a binding written after the build.
+   Recommended: yes.
+2. **How does a Debug app say it may call C?** It serves a development
+   session from its launch, and ADR 0017 lets a serving target call C only
+   when it was asked to, because a client of the session could otherwise
+   reach any file through C. Recommended: a setting in the app's project,
+   off by default; with it off the app links no libffi.
+3. **Mac apps first, the iPhone as a part of its own?** No C of the
+   package has been built for iOS by the product's build and no C call has
+   been made on a device. Recommended: yes.
