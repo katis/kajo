@@ -11,7 +11,7 @@ four." And, told that the app's 306.8K tokens of "Memory files" are
 AGENTS.md itself: "Cool, proceed when the agent is done". The owner's
 words as noted: `~/kajo-scratch/process-2/owner-note.md`.
 
-Steps A and B are built (below). Steps C, D and E are not.
+Steps A to D are built (below). Step E is not.
 
 ## What it is
 
@@ -80,7 +80,7 @@ reading of the old text, and what it left out is in the history file.
    a lesson only when it changes what the next person does; the current-
    state files are replaced, never appended to.
 
-### C. The fast gate and the nightly run (a build agent; not built)
+### C. The fast gate and the nightly run (built 2026-12-24, a build agent)
 
  - `just check` runs the fast gate by default: `clean-build`, the plain
    test gate, `kernel-test`, `jit-default`, `check-tier-test`, and by
@@ -101,12 +101,108 @@ reading of the old text, and what it left out is in the history file.
    broken variants and the margins against last week.
  - `docs/GATES.md` and `scripts/check-tier-test.sh` change with it.
 
-### D. The expected-results flag (the same agent; not built)
+#### C as built
+
+`docs/GATES.md` has the lists as they stand. Here: what is not met, what
+was mapped differently from the brief, and why.
+
+Not met, said first:
+
+ - `apps`, `new-check`, `ios-check`, `arc-check` and `swift-test-load` are
+   in no night. A change that breaks one of them and that the fast gate
+   does not give to it (a core change that breaks the generated app's
+   optimizing build, say) is found on Monday.
+ - A docs-only diff runs nothing, so `AGENTS.md`'s size is checked by the
+   next push that is not docs only.
+ - The LaunchAgent is not loaded. That is the main session's, after its
+   check.
+
+The mapping, decided from what each gate reads (`fast_owes`), where it
+differs from the brief's list:
+
+| Brief | Built | Why |
+|---|---|---|
+| `arc-check` and `golden` for every core directory | Not for `Sources/KajoAOT/` and `lower/` | `arc-check` reads `KajoVM`'s objects and `golden` runs interpreted; neither runs the lowering. `Package.swift` and `.swift-version` owe both |
+| `ios-check` for `Sources/KajoVM/` | The same | |
+| `apps` for `apps/`, `KajoApp*`, `KajoShellCore` | Also `KajoDev`, `KajoAOT`, `KajoCompiler` and the host surface (`Sources/KajoVM/` outside the core directories) | The shells compile them with Xcode's compiler, and `ios-check` covers `KajoVM` alone |
+| `new-check` for the generator and `dist*` | Also `KajoApp`, `KajoAppDevelopment`, `KajoAppJit`, `kajo.entitlements` | A generated app links them, and only `new-check` builds one |
+| `linux` for five source directories | Also `KajoGenerator`, `KajoForeign`, `CFFI`, `lower/`, the VM's tests and `golden.sh` | The container builds or reads them |
+| `compiler-tests` for Smalltalk | Not run | It is `swift-test`'s compiler and tools shards again; `swift-test` always runs |
+| `golden` not named for Smalltalk | Run for `kernel/` | Its three Smalltalk kernels are built from `kernel/`; the Smalltalk tier had it |
+| A gate's script owes what `script_owes` says | Also `apps-check.sh`, `new-check.sh`, `dist*`, `linux*.sh`; `mac-shell.sh` owes `mac-shell-tests` | `script_owes` says `none` for the first ones because every tier has their gate; the fast gate has it only by the diff |
+
+A gate's own script, and the times of the last kept run
+(`~/kajo-scratch/swift-644/check/gates.log`, 2026-12-23):
+
+| Gate | Seconds | Its script changed |
+|---|--:|---|
+| `arc-check` | 144 | run |
+| `golden` | 30 | run |
+| `seeded` | 291 | run |
+| `native-golden`, `native-kernel-test`, `native-cc` | 180, 111, 147 | run |
+| `native-late`, `native-memory`, `native-jit` | 167, 105, 142 | run |
+| `lower-test` | 1 | run |
+| `ab` | 357 | run |
+| `apps`, `new-check` | 195, 406 | run |
+| `linux`, the four short pieces | 113 | run |
+| `mac-shell-tests` | 64 | run |
+| `fuzz` | 691 | left to the night |
+| `matrix-mac` | 872 | left to the night (`mac-shell.sh`, `shell-matrix.sh`, `shell-report.py`) |
+| `matrix-iphone` | 939 | left to the weekly run (`device.sh`, `device-rows.sh`) |
+
+What left the time before a push, and what each used to catch:
+
+| Gate | It caught | Now found |
+|---|---|---|
+| `tsan-load` | Data races and tests at their edge under load | the next morning |
+| `seeded`, `soak`, `model-check` | A protocol fault under a schedule, a random program, a model that no longer holds | the next morning; before the push for the protocol kind and for their own files |
+| `test-release` | Faults only optimized code or every verifier shows; the full-size kernels | the next morning |
+| `fuzz` | A reader that crashes on a changed syntax, image, request or kasm | the next morning |
+| `native-golden`, `native-kernel-test`, `native-cc`, `native-jit` | The lowering's code: checksums, send counts, stores, size | the next morning (`jit-default` still runs before the push) |
+| `linux`'s VM tests | Glibc's threads, locks and timers | the next morning |
+| `ab` | A slower interpreter | the next morning |
+| `matrix-mac` | Missed frames, fallbacks | the next morning |
+| `swift-test-load` | Tests thin under load without the sanitizer | Monday |
+| `matrix-iphone` | The device's build and rows | Monday |
+
+Beyond the brief, small: `--only "<gate> ..."` runs named gates, because
+the protocol kind owes four gates that no tier but the core's 4.3 hours
+had; a night over a dirty tree or off master is not counted; a weekly
+start with no done that is older than 18 hours stops no night; a second
+night of a day gets a directory of its own; `check-tier.sh` writes
+`env.txt`, which `docs/GATES.md` already said it did.
+
+Shared with the weekly run through `scripts/gates-lib.sh`: the list of
+Kajo's processes (`gl_busy`), the last finished run (`gl_last_run`), the
+gates' table (`gl_gates_table`). `weekly.sh` keeps its gates, sizes and
+summary.
+
+### D. The expected-results flag (built 2026-12-24, the same agent)
 
  - `scripts/expected-results.txt`: the paths and patterns of the files a
    gate compares with. `check-tier.sh` prints `EXPECTED RESULTS CHANGED:
    <file>` for each file of the diff that matches, first and in
    `gates.log`; the exit status does not change.
+
+#### D as built
+
+`scripts/expected-results.txt` has a comment above each group that names
+the gate. An entry is a path or a glob. Numbers that live inside a script
+or a large test file (the checksums in `golden.sh` and `native-check.sh`,
+the size ceilings, the retain sites in `check-hot-path-arc.sh`, how a
+broken variant must end, `variantGateSeeds`, the exemption tables) have an
+entry `<file> :: <regular expression>`: the file is named only when the
+diff adds or removes a line that matches. A stale entry fails
+`check-tier-test`. The night's summary names them per commit.
+
+Not expressed as a path: counts asserted inside a test's body (the types
+package's 36 tests), the counts a gate's check compares in
+`gates-lib.sh` ("2 of 2"), a test's own bound, and a list of paths
+(`--paths`) for an entry with lines, which is said and not judged. Left
+out on purpose: tables that only list what exists (`coreWordTable`,
+`switchTable`, `tallyRows`, `script_owes`), where a new row is not a new
+expectation, and inputs (the kernels, the fuzz seeds, the corpus both
+compilers read).
 
 ### E. Invariants and status (not built)
 

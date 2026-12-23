@@ -27,12 +27,16 @@ heavier one.
 | The core's protocols: collectors, safepoints, binding native code, workers in C, the object format, an image format | A brief; the model first where one exists; broken variants named | The fast gate, then `tsan-load`, `seeded`, `model-check` and `soak` | A record |
 | A default or a speed claim | A rule written before the numbers, with a control | As its kind above, and the rule's own block | A record with the rule's reading |
 
-The fast gate is the build, the plain test gate, the kernel's tests and
-`jit-default`, with the short gates the diff's files owe (`docs/GATES.md`).
-The slow gates (the sanitizer, the soak, the fuzzers, Linux's VM tests,
-the A/B, the matrices) run every night on master's head and the devices
-weekly. Until the nightly run is built, the weekly run and, for the
-protocol kind, the gates above stand in for it.
+The fast gate is `just check`: the build, the plain test gate, the
+kernel's tests, `jit-default` and the gate scripts' own test, with the
+short gates the diff's files owe (`docs/GATES.md` has the table). `just
+check --dry-run` also says what it leaves to the night and to the weekly
+run. The protocol kind's other gates are `just check --only "tsan-load
+seeded model-check soak"`; `just check --full` is the whole tier.
+The slow gates (the loaded sanitizer, the release suite, the soak, the
+seeded scheduler, the models, the fuzzers, the native gates, Linux's VM
+tests, the A/B, the Mac matrix) run every night on master's head
+(`scripts/nightly.sh`), and everything, with the devices, weekly.
 
 The morning rule: before any work starts, the last night's summary is
 read. A failed night is the first job, before a new feature; the commits
@@ -254,8 +258,8 @@ Running things:
 ## Gates
 
 `just check <base>` on the final code commit, with `KAJO_CHECK_OUT`
-pointing into the module's scratch directory. The tier follows the diff
-(`docs/GATES.md`, `docs/modules/gate-tiers.md`). A gate that
+pointing into the module's scratch directory. The gates follow the diff
+and the kind of change (above; `docs/GATES.md`). A gate that
 fails on the module's own work is fixed and said; one that fails on
 something else is investigated and handed back, not run again and again.
 
@@ -285,6 +289,18 @@ something else is investigated and handed back, not run again and again.
   after 21:00; an agent mid-module at that time stops cleanly, commits
   and hands back what stands. After a weekly run the main session reads
   `~/kajo-weekly/<date>/summary.md` and reports what failed.
+- **The nightly run** (`scripts/nightly.sh`, a LaunchAgent) starts at
+  02:00 on Tuesday to Sunday, runs on the tree as checked out when HEAD is
+  not the last finished night's commit, and takes about 3.5 hours. Nothing
+  of Kajo runs from 01:45 until its `nightly done` line in
+  `~/kajo-nightly/nightly.log`, containers included; a process of Kajo
+  alive at 02:00 means no night, with a line that names it. The tree is
+  clean and on master by then: a night over a dirty tree is not counted.
+  Each morning the main session reads that log's last line and the first
+  line of `~/kajo-nightly/<date>/summary.md` (`just nightly-status` prints
+  both), then its commits, expected results and margins; `RED` starts the
+  morning rule above. A `nightly start` with no `nightly done` or `nightly
+  stopped` after it is a run in progress, or one that was killed.
 - **The weekly Cranelift trial** (a scheduled task of the desktop app,
   `kajo-cranelift-upgrade-check`, Fridays at about 03:13, only while the
   app is open; its prompt is kept in

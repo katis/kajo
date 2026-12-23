@@ -4,40 +4,115 @@ What is run before work is pushed, as it stands today. This file holds
 the current state only; how each gate came to be is in the decision
 records and in `docs/history/verification-until-2026-12-23.md`.
 
-A change to the lists (in `scripts/check-tier.sh`, `scripts/gates-lib.sh`
-or `scripts/weekly.sh`) changes this file in the same commit.
-
-Changing soon: the owner approved a fast gate before a push and a nightly
-run for the slow gates (2026-12-23, `docs/modules/process-2.md`). Until
-those scripts land, the tiers below are what `just check` runs.
+A change to the lists (in `scripts/check-tier.sh`, `scripts/nightly.sh`,
+`scripts/gates-lib.sh` or `scripts/weekly.sh`) changes this file in the
+same commit.
 
 ## Running them
 
+| When | What | Takes |
+|---|---|---|
+| Before a push | `just check [base]`: the fast gate | 19 minutes and the short gates the files owe |
+| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 3.5 hours |
+| Mondays, 02:00 | `scripts/weekly.sh`: every gate, full test sizes, the devices | about 6.3 hours |
+
 `just check [base]` (`scripts/check-tier.sh`) reads `git diff --name-only
 <base>...HEAD` and the working tree (`origin/master` by default), prints
-the files that chose the tier and runs the tier's gates one after another.
-`--dry-run` lists them, `--tier smalltalk|swift|core` overrides,
+the files that decide and runs the gates one after another. A docs-only
+diff owes nothing and exits 0 at once. Its options:
+
+ - `--dry-run` prints the mode, the gates, and which gates of the files'
+   tier it leaves to the night and to the weekly run.
+ - `--full` runs the files' whole tier (below); `--tier
+   smalltalk|swift|core` a tier by name.
+ - `--only "<gate> ..."` runs the named gates and no others: the core's
+   protocols owe `just check --only "tsan-load seeded model-check soak"`
+   beside the fast gate.
+
 `KAJO_CHECK_OUT` moves the output (a module's goes to
 `~/kajo-scratch/<module>/check`). The output directory holds one file a
 gate, `gates.log` (a start and an end line a gate, with the commit, the
 toolchain, `rc=`, the seconds and `leftover=`), `margins.md` and `env.txt`
 (PATH and the tools' versions).
 
-The tier follows the diff, and two tiers owe the higher:
+`EXPECTED RESULTS CHANGED: <file>`, before the gates and in `gates.log`,
+names each file of the diff that a gate compares with
+(`scripts/expected-results.txt`; an entry can name the lines of a script
+that hold numbers). It changes no exit status; it is said in the commit,
+the hand-back and to the owner.
+
+## The fast gate
+
+Always, in this order: `check-tier-test` `clean-build` `swift-test`
+`kernel-test` `jit-default`. Then the short gates the files owe
+(`fast_owes` in `scripts/check-tier.sh`):
+
+| The diff touches | Also |
+|---|---|
+| A directory of the VM core (the list under the core tier) | `ios-check` `arc-check` `golden` `linux` |
+| The rest of `Sources/KajoVM/` (the host surface) | `ios-check` `golden` `linux` `apps` |
+| `Sources/KajoAOT/`, `Sources/KajoDev/` | `linux` `apps` |
+| `lower/` | `lower-test` `linux` |
+| `Sources/KajoCompiler/` | `golden` `linux` `apps` |
+| `Sources/kajo/` | `golden` `linux` |
+| `Sources/CFFI/`, `Sources/KajoForeign/` | `linux` |
+| `Sources/KajoGenerator/` | `linux` `new-check` |
+| `Sources/KajoApp/`, `KajoAppDevelopment/`, `KajoAppJit/` | `apps` `new-check` |
+| `Sources/KajoShellCore/`, `apps/` but its Smalltalk | `apps` |
+| `Package.swift` | `arc-check` `golden` `linux` `apps` `new-check` |
+| `.swift-version` | the same and `model-check` |
+| `Tests/KajoVMTests/`, `Tests/ForeignTestFunctions/` | `linux` (and `golden` for the kernels' fixtures) |
+| `models/` | `model-check` |
+| `kernel/` | `golden` `build-image` `dev-image` `tools-test` `mac-shell-tests` |
+| `tools/`, `types/`, `apps/Shared/smalltalk` | `build-image` `dev-image` `tools-test` `mac-shell-tests` |
+| A gate's own script | that gate, when it takes under ten minutes; `fuzz` and `matrix-mac` are left to the night, `matrix-iphone` to the weekly run |
+
+`linux` here is the pieces build, golden, kernel-test and stop.
+
+The table `script_owes` in the same file has a row for every file under
+`scripts/`; a file with no row is printed as `UNKNOWN` and fails
+`check-tier-test`.
+
+## The nightly run
+
+`scripts/nightly.sh` (a LaunchAgent, 02:00 on Tuesday to Sunday; `just
+nightly` by hand): `tsan-load` `test-release` `soak` `seeded` `model-check`
+`fuzz` (600 s a target) `native-golden` `native-kernel-test` `native-cc`
+`native-jit` `linux` (build golden kernel-test stop vm-tests vm-tests-load)
+`ab` `matrix-mac`. The A/B's base is the last green night's commit, and
+`origin/master~1` before there is one.
+
+It writes `~/kajo-nightly/<date>/` with a `summary.md` whose first line is
+`GREEN <commit>` or `RED <commit>: <failed gates>` (a gate that never ended
+is named `<gate>(not run)`), then the commits since the last green night,
+the expected results they changed, the gates' times, the A/B's table and
+the THIN and PAST margins. `just nightly-status` prints the log's last
+lines and the last summary's first line.
+
+It does not start, with exit 0 and a line in `~/kajo-nightly/nightly.log`,
+when a process of Kajo runs, when a weekly run is in progress, on a Monday
+before the weekly run is done, and when nothing is new since the last
+finished night. A night over a dirty tree or off master says so in its
+first line and is not counted: the commit is run again.
+
+Not in the night, so found on Monday at the latest: `swift-test-load`,
+`ios-check`, `arc-check`, `apps`, `new-check`, `native-late`,
+`native-memory`, `lower-test`, plain `tsan`, `broken-variants` and the
+devices, each unless the fast gate ran it for the files it reads.
+
+## The tiers (`--full`)
+
+Two tiers owe the higher:
 
 | The diff touches | Tier |
 |---|---|
 | Only docs | none: exit 0 at once |
 | Only Smalltalk (`kernel/`, `tools/`, `types/`, `apps/Shared/smalltalk`) | smalltalk |
 | Swift outside the core, a script, a file under `experiments/` | swift |
-| A core directory: `Sources/KajoVM/{ObjectMemory,Interpreter,Loader,Workers,Processes,Nursery,Marking,Relocation,YoungCollection,ObjectModel,Native,Platform}`, `Sources/KajoAOT/`, `lower/` | core |
+| A core directory: `Sources/KajoVM/{ObjectMemory,Interpreter,Loader,Workers,Processes,Nursery,Marking,Relocation,YoungCollection,ObjectModel,Native,Platform,Foreign}`, `Sources/KajoAOT/`, `lower/` | core |
 
-On top of the tier: a gate's own script owes that gate (the table
-`script_owes` in `scripts/check-tier.sh` has a row for every file under
-`scripts/`; a file with no row fails `check-tier-test`); `models/` owes
-`model-check`; a fuzzer's reader or seeds owe that fuzzer.
-
-## The tiers
+On top of the tier: a gate's own script owes that gate (`script_owes`);
+`models/` owes `model-check`; a fuzzer's reader or seeds owe that fuzzer.
 
 | Tier | Gates, in order | Takes |
 |---|---|---|
@@ -57,7 +132,7 @@ log before starting anything on a Monday.
 
 | Gate | What it checks |
 |---|---|
-| `check-tier-test` | The tier tool, the gate library, the margins table and the weekly's lists, on fixtures; AGENTS.md's size. Run it alone: a process of Kajo beside it fails two checks |
+| `check-tier-test` | The tier tool, the gate library, the margins table, the nightly run's and the weekly's lists and refusals, on fixtures; AGENTS.md's size. Run it alone: a process of Kajo beside it fails two checks |
 | `clean-build` | A build from an empty scratch path, no warning and no error |
 | `swift-test`, `swift-test-load` | The Swift test suite as four shards side by side, then the tests that talk to a target (`scripts/test-bundles.sh`); `-load` runs beside twelve busy loops |
 | `tsan`, `tsan-load` | The same under ThreadSanitizer. In a tier it leaves the tests of `sizedTests` to the weekly run |

@@ -66,8 +66,10 @@ writes (`scripts/canonical-tonel.sh --check`).
 
 ## Scripts (`scripts/`)
 
-The gates and what they call: `check-tier.sh` over `gates-lib.sh`,
-`test-bundles.sh`, `weekly.sh`, `check-hot-path-arc.sh`, `golden.sh`,
+The gates and what they call: `check-tier.sh` (`just check`),
+`nightly.sh` and `weekly.sh` over `gates-lib.sh`, `expected-results.txt`
+(what the gates compare with), their LaunchAgents in `launchd/`,
+`check-tier-test.sh`, `test-bundles.sh`, `check-hot-path-arc.sh`, `golden.sh`,
 `native-check.sh`, `lower-build.sh` (the one place cargo is called),
 `seeded.sh`, `fuzz-gate.sh`, `linux.sh` with `linux-inside.sh`,
 `apps-check.sh`, `new-check.sh`, `ab.sh`, `margins.py`. Devices and
