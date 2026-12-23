@@ -1,0 +1,107 @@
+# What is open
+
+The current state only: questions that wait for the owner, work decided
+and not yet done, and what is thin or unexplained. Each line names the
+record it comes from (`docs/decisions/<number>-*.md`). An answer or a fix
+removes its line here in the same commit; the record keeps the story.
+What this list replaced is in `docs/history/awaiting-until-2026-12-23.md`.
+
+Nothing here blocks work.
+
+## Next, in order
+
+1. The process change (`docs/modules/process-2.md`, approved 2026-12-23):
+   the rules by kind of change, the fast gate and the nightly run, the
+   flag for changed expected results, the invariants list and the status
+   page.
+2. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
+   generated app's Mac Debug build calls C; part 3, a Release app's table;
+   part 4, the iPhone. Then structures.
+
+## With the owner
+
+ - Task groups (`docs/modules/task-groups.md`): a proposal; nothing is
+   built before the owner has read it. Three questions there.
+ - The words "Release image" and "native"; the JIT as a shipped Mac app's
+   default. The owner is thinking about it (117).
+ - The view wrappers on C bindings later: recommended no, an Objective-C
+   layer for what the Swift host does not wrap (122).
+ - Names built as recommended, to confirm or change: `<mainThread>` and
+   `onMainDo:` (133); `ByteSpan`, `<errno>`, `Foreign errno` (127); the
+   save folders (110).
+ - Calling C, built as recommended (121): C code outside the core; a
+   serving `kajo` calls C only with `--foreign on`; a C string that is not
+   UTF-8 is repaired; Homebrew's libraries do not load into a hardened
+   `kajo`.
+ - Should an Error inside `onMainDo:`'s block be handled on the main
+   thread; should the command line turn a main worker one day (133).
+ - Should other saved Processes wait until the restart hooks have run:
+   built no (131).
+ - Should the type checker keep working while a program uses every
+   worker: recommended not now (112). Typing on efficiency cores in an
+   idle app: not now (111).
+ - The return helper for native code (smaller module, 5 to 7 percent on
+   `fib`): not now (83, 92).
+ - The A/B table printing the fastest launches beside the medians:
+   recommended yes (72).
+ - The core's four `Synchronization.Mutex`es under `LockedState`:
+   recommended yes (61, 63). A seeded test for every protocol change:
+   recommended yes (62).
+ - The host interface as C functions: an idea until a second platform is a
+   goal (59).
+ - The weekly Cranelift trial has waited since 2026-12-11 for an answer to
+   a request of the app in its own session (100).
+ - The owner's alone: the Developer ID signature, notarization, a release.
+
+## Decided, not done
+
+ - The no-reply of `session.open` on a target with a stop standing gets a
+   forcing reading (136; lead: the first `critical:` on a new Mutex
+   waited).
+ - The 14 warnings in test files (136).
+ - The calling-C test switches where a new one moves no field; a resumed
+   image ends the request Processes it was saved with (134).
+ - The lessons files are sorted by a script; merging duplicates, area by
+   area, is not done (process 2).
+
+## Thin or unexplained
+
+Tests that can fail a gate with no fault in the change:
+
+ - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
+   with a stop standing, under the loaded sanitizer (102, 114, 136).
+ - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
+   `swift-test-load`: the hold never seen (128, 129).
+ - `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest`: no reply
+   to `protocol.describe` once under the loaded sanitizer (133).
+ - `fragmentationIsToldFromAFullHeap` under the sanitizer rests on one
+   fallback (77).
+ - The relocation kernel tests in the weekly run's layout: fixed by a
+   forcing run, first weekly reading 2026-12-28 (129).
+ - `MarkerThreadTests.markingCompletesPromptlyAfterIdling`: a 3 s clock
+   (123). A main turn's overrun bound failed once in fifteen loaded runs
+   (54).
+ - The Linux sanitizer pieces die in the sanitizer's own check (63); a
+   glibc heap abort in the Linux random shard, once (122).
+
+Numbers with no cause:
+
+ - `tsan-load` takes 7071 to 7131 s since macOS 27.3.1 (6462 before)
+   (135, 136).
+ - Where the main loop lies moves the interpreter 1 to 3 percent; nothing
+   pins it (105, 106). `st-closures` follows the layout (115, 136).
+ - Beside frequent stops a Process that shares the workers with busy C
+   callers runs slower the lock-free way (126). A plain C call under the
+   hot JIT is 0.6 ns dearer (128).
+ - Beside more than eight looping C callers, ready work waits (134).
+ - The hot JIT's footprint beside the storm is about 100 MB larger (113).
+   Every eighth launch of the Kajo app is late (109).
+ - The kernel image differs from build to build, on the Mac (136) and on
+   Linux (63).
+ - The Linux build's 55 warning lines (63, 136).
+
+## Not verified, said once
+
+No dmg signed with the Developer ID or notarized since the lowering and
+the compiler went into the products. Calling C on the iPhone is one trial
+(135). The weekly run with Swift 6.4.4 is first on 2026-12-28.

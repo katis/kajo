@@ -712,5 +712,13 @@ rm -rf $jt
 out=$(print docs/x.md | $root/scripts/check-tier.sh --paths -); rc=$?
 n=$((n + 1))
 [[ $rc == 0 && $out == *"nothing owed"* ]] || { print "FAIL: docs only: rc=$rc"; fail=1 }
+# AGENTS.md is loaded whole into every session and agent (process 2,
+# docs/modules/process-2.md): at most 12 KB, and no "@", which would
+# import a file at start. KAJO_AGENTS_MD names a stand-in for this test.
+am=${KAJO_AGENTS_MD:-$root/AGENTS.md}
+sz=$(wc -c < $am | tr -d ' '); n=$((n + 1))
+[[ $sz -le 12288 ]] || { print "FAIL: AGENTS.md is $sz bytes, over 12288: a record goes to docs/decisions, a lesson to docs/lessons"; fail=1 }
+n=$((n + 1))
+if grep -q '@' $am; then print "FAIL: AGENTS.md holds an @ (an import loads a file at every start)"; fail=1; fi
 print "check-tier-test: $n checks, $([[ $fail == 0 ]] && print ok || print FAILED)"
 exit $fail

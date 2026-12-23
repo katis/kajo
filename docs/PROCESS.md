@@ -5,11 +5,48 @@ build Kajo. It was a habit of one long conversation and of that session's
 private notes; it lives here so that a new session, a new tool or a new
 person can pick the work up from the repository alone.
 
-`AGENTS.md` holds the lessons and the structure, `docs/decisions/` one
-record per module.
-`docs/PLAN.md` holds the module order. This file holds how a module goes
-from an idea to a pushed, recorded commit. Where this file and a lesson
-in `AGENTS.md` disagree, the lesson is newer and wins; fix this file.
+`AGENTS.md` is short and is loaded into every session: the rules that
+bind every change and where to read the rest. `docs/decisions/` holds one
+record per module, `docs/lessons/` what modules taught by area,
+`docs/GATES.md` the gates, `docs/STRUCTURE.md` the map of the tree,
+`docs/OPEN.md` what is open, `docs/PLAN.md` the order of work. This file
+holds how a change goes from an idea to a pushed commit. Where this file
+and a lesson disagree, the lesson is newer and wins; fix this file.
+
+## What a change owes, by its kind
+
+The owner's decision of 2026-12-23 (`docs/modules/process-2.md`): not
+every change is a module. Find the kind first; when unsure, take the
+heavier one.
+
+| Kind | Before the code | Before the push | Written down |
+|---|---|---|---|
+| A fix to a test or a gate script | The failing run, kept | The fast gate; the changed script run once alone | The commit message. A line in `docs/OPEN.md` leaves if it was listed |
+| A bug fix in product code | A test that fails before the fix | The fast gate | The commit message; a short record only when a rule, a default or an expected result changed |
+| A feature outside the core | A short brief; tests named | The fast gate | A record |
+| The core's protocols: collectors, safepoints, binding native code, workers in C, the object format, an image format | A brief; the model first where one exists; broken variants named | The fast gate, then `tsan-load`, `seeded`, `model-check` and `soak` | A record |
+| A default or a speed claim | A rule written before the numbers, with a control | As its kind above, and the rule's own block | A record with the rule's reading |
+
+The fast gate is the build, the plain test gate, the kernel's tests and
+`jit-default`, with the short gates the diff's files owe (`docs/GATES.md`).
+The slow gates (the sanitizer, the soak, the fuzzers, Linux's VM tests,
+the A/B, the matrices) run every night on master's head and the devices
+weekly. Until the nightly run is built, the weekly run and, for the
+protocol kind, the gates above stand in for it.
+
+The morning rule: before any work starts, the last night's summary is
+read. A failed night is the first job, before a new feature; the commits
+since the last green night are the suspects.
+
+An expected result is a file a gate compares with: a golden checksum,
+`scripts/native-sends.txt`, a size ceiling in a gate script, a fixture a
+test compares byte for byte, a table of sized or skipped tests. A commit
+that changes one says so in its message, in the hand-back's first lines
+and in the report to the owner.
+
+The steps below are the full path, a module's. The lighter kinds take the
+steps their row names: a fix needs no brief, no prompt file and no build
+agent when the main session can make it in a few edits.
 
 ## Roles
 
@@ -87,24 +124,30 @@ would want" is the agent's sentence.
    final commit; when only test files changed after a run in which every
    other gate passed, the failed test gates may be run again alone
    through `gates-lib.sh`'s own definitions, said plainly.
-7. **Recording.** `AGENTS.md`, `docs/PLAN.md` and `docs/decisions/` are
-   edited by the main session only:
+7. **Recording.** `AGENTS.md`, `docs/PLAN.md`, `docs/OPEN.md` and
+   `docs/decisions/` are edited by the main session only:
    - a new file `docs/decisions/<next number>-<name>.md` holds the
-     module's record (what was measured and decided, the numbers, the
-     gates, deviations, not done, the open questions with their
-     recommendations), in ordinary prose, and `AGENTS.md`'s Decisions
-     list gains its line; open questions are added to the list of what
-     awaits the owner there;
-   - new lessons go at the end of `AGENTS.md`'s lessons list, before
-     `## Verification`: one paragraph each, the rule first, the incident
-     that taught it after;
-   - the Project structure section gains a "Since <module>…" note naming
-     the new files, flags and switches;
-   - `## Verification` changes when the gates change;
-   - `docs/PLAN.md`: the module's row and the Status sentence.
-   Edits inside existing long text (`docs/PLAN.md`'s rows, the structure
-   notes) are made with a small script that replaces exact anchors and
-   asserts each occurs once (below), run with `--check` first.
+     record: what is not met first, what was measured and decided, the
+     gates, what was not verified. Short: the module's doc holds the
+     detail. `docs/decisions/INDEX.md` gains one line, of one or two
+     sentences;
+   - `docs/OPEN.md`: questions for the owner, work decided and not done,
+     thin tests and unexplained numbers each gain or lose a line. It says
+     what is open now, never what happened;
+   - a lesson is written only when it would change what the next person
+     does and is not already there. It goes at the end of its area's file
+     in `docs/lessons/`: the rule first, the incident after, a few lines;
+   - `docs/GATES.md` changes when a gate list changes, and
+     `docs/STRUCTURE.md` when a directory or an entry point appears: each
+     states the present, so a change replaces text and never adds a
+     "since";
+   - `docs/PLAN.md`: the module's row and the Status sentence;
+   - `AGENTS.md` changes only when a rule that binds every change does.
+     It never gains a list that grows with the modules, and
+     `scripts/check-tier-test.sh` fails when it passes 12 KB.
+   Edits inside existing long text (`docs/PLAN.md`'s rows) are made with
+   a small script that replaces exact anchors and asserts each occurs
+   once (below), run with `--check` first.
 8. **Commit and push** by the main session: the record as one commit on
    master, then `git push`. Files are added by name.
 9. **Report to the owner:** what was built, the numbers that matter with
@@ -205,7 +248,7 @@ Running things:
 
 `just check <base>` on the final code commit, with `KAJO_CHECK_OUT`
 pointing into the module's scratch directory. The tier follows the diff
-(`AGENTS.md` "Verification", `docs/modules/gate-tiers.md`). A gate that
+(`docs/GATES.md`, `docs/modules/gate-tiers.md`). A gate that
 fails on the module's own work is fixed and said; one that fails on
 something else is investigated and handed back, not run again and again.
 
@@ -264,8 +307,8 @@ def edit(path, old, new):
     assert n == 1, f"{path}: anchor occurs {n} times: {old[:80]!r}"
     edits[path] = text.replace(old, new)
 
-# edit("AGENTS.md", "<last line of the last lesson>\n", that line + LESSONS)
-# edit("AGENTS.md", "<end of the last structure note>", that end + NOTE)
+# edit("docs/decisions/INDEX.md", "<the last record's line>\n", that line + LINE)
+# edit("docs/OPEN.md", "<a line that is no longer open>\n", "")
 # edit("docs/PLAN.md", "| next | **<module>", "| built | **<module>")
 
 if check:
@@ -282,8 +325,7 @@ read them with `cut -c` or a short Python slice, never whole.
 
 An answer is appended to the record it answers in `docs/decisions/` under
 a dated line, with the owner's words where they are short ("as
-recommended" is enough), and the question leaves `AGENTS.md`'s list of
-what awaits the owner. If an agent's unverified commits sit
+recommended" is enough), and the question leaves `docs/OPEN.md`. If an agent's unverified commits sit
 on master when the answer arrives, the answer is written to a note in
 the scratch directory and recorded with the next record commit. An
 answer that changes what is built becomes a brief or a follow-up, not an
