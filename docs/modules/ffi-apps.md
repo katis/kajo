@@ -251,3 +251,38 @@ app and all the devices as well. Agree to your recommendations". So:
 3. **Mac apps first, the iPhone as a part of its own?** No C of the
    package has been built for iOS by the product's build and no C call has
    been made on a device. Recommended: yes.
+
+## As measured (part 1, 2026-12-23)
+
+The six trials, by a build agent, on 6e302d2b; nothing of the product
+changed. `experiments/ffi-apps/RESULTS.md` has each trial's numbers, the
+patches and the scripts; the raw files are under
+`~/kajo-scratch/ffi/apps/part1/`.
+
+Not met, or met with something:
+
+- T1's first attempt reads NO. The frameworks built with 0 warnings for
+  macOS, iOS and the simulator, and no client could import `KajoForeign`:
+  its interface names `CFFI`. With `internal import CFFI`, one line of
+  `Sources/KajoForeign/Engine.swift`, the second attempt reads WORKS-WITH.
+- The lowering's object writer writes the table and cannot write a link
+  request; the trial puts the load command into the written bytes (43
+  lines, WORKS-WITH for a library and for a framework).
+- A link does not check the library a binding names: a request for a
+  library that does not exist is ignored when no symbol is missing.
+- On the iPhone `<library: 'z' macOS: ... linux: ...>` asks for the Linux
+  name and fails; the function by its library's path answers.
+- The VM's look into a table, a Release app linked with one and the App
+  Store's view of libffi were not tried.
+
+| trial | verdict |
+|---|---|
+| T1, C in the prebuilt frameworks | NO, then WORKS-WITH the internal import |
+| T2, a generated Mac Debug app calls C | WORKS; the Release app's release image refuses, as today |
+| T3, what it weighs | 53 712 bytes in Mac Debug, 70 176 in Mac Release; no difference in the first frame over three launches an arm |
+| T4, the table with no C compiler | WORKS on the Mac and iOS; the link request WORKS-WITH the edited object |
+| T5, what a table would hold | 13 bindings, 11 functions; 9 in the kernel's test classes; 2 cannot link, both on purpose; the generated Sample has none |
+| T6, the iPhone | the builds WORK; the call WORKS (`labs(-42)` is 42, `getpid` the app's pid) |
+
+The starting positions: 1 and 2 right with the internal import; 3 right for
+the table, wrong for the request; 4 right; 5 right.

@@ -1,0 +1,109 @@
+# applies to 6e302d2b407642874921028bba62a8a693196cf5
+diff --git a/lower/examples/foreign_table.rs b/lower/examples/foreign_table.rs
+new file mode 100644
+index 00000000..b9458f02
+--- /dev/null
++++ b/lower/examples/foreign_table.rs
+@@ -0,0 +1,102 @@
++// Trial T4 (experiments/ffi-apps): the table of an app's C functions,
++// written with the lowering's own object writer and no C compiler.
++//
++//   foreign_table <out.o> <triple> [--no-used] [--names] [--link <option>[,<option>]]... <c name>...
++//
++// The object's only content is one pointer a function in the section
++// __DATA_CONST,__kajo_ffi (--names: a second section of the names, NUL
++// after each, in the same order). --no-used leaves the used mark off (the
++// control). --link adds an LC_LINKER_OPTION load command by editing the
++// written bytes: the object crate reads that command and cannot write it.
++use cranelift_module::{default_libcall_names, DataDescription, Linkage, Module};
++use cranelift_object::{ObjectBuilder, ObjectModule};
++use kajo_lower::target;
++
++fn main() {
++    let mut args = std::env::args().skip(1);
++    let out = args.next().expect("out");
++    let triple = args.next().expect("triple");
++    let (mut used, mut with_names, mut links, mut names) = (true, false, Vec::new(), Vec::new());
++    while let Some(a) = args.next() {
++        match a.as_str() {
++            "--no-used" => used = false,
++            "--names" => with_names = true,
++            "--link" => links.push(args.next().expect("--link").split(',').map(String::from).collect::<Vec<_>>()),
++            _ => names.push(a),
++        }
++    }
++    let isa = target(&triple, 0).expect("target");
++    let mut m = ObjectModule::new(ObjectBuilder::new(isa, "kajo_ffi", default_libcall_names()).unwrap());
++    let sig = m.make_signature();
++    let mut d = DataDescription::new();
++    d.define(vec![0u8; names.len() * 8].into_boxed_slice());
++    d.set_align(8);
++    d.set_used(used);
++    d.set_custom_section("__DATA_CONST,__kajo_ffi");
++    for (i, n) in names.iter().enumerate() {
++        let f = m.declare_function(n, Linkage::Import, &sig).unwrap();
++        let r = m.declare_func_in_data(f, &mut d);
++        d.write_function_addr((i * 8) as u32, r);
++    }
++    let t = m.declare_data("kajo_ffi_table", Linkage::Local, false, false).unwrap();
++    m.define_data(t, &d).unwrap();
++    if with_names {
++        let mut s = DataDescription::new();
++        s.define(names.iter().flat_map(|n| n.bytes().chain([0])).collect::<Vec<u8>>().into_boxed_slice());
++        s.set_used(used);
++        s.set_custom_section("__TEXT,__kajo_ffi_names");
++        let i = m.declare_data("kajo_ffi_names", Linkage::Local, false, false).unwrap();
++        m.define_data(i, &s).unwrap();
++    }
++    let mut bytes = m.finish().emit().unwrap();
++    if !links.is_empty() { bytes = add_linker_options(bytes, &links); }
++    std::fs::write(&out, &bytes).unwrap();
++    println!("foreign_table: {out} triple={triple} functions={} used={used} links={links:?} bytes={}", names.len(), bytes.len());
++}
++
++/// `b` (a little-endian 64-bit Mach-O object) with one LC_LINKER_OPTION
++/// for each of `links` after its load commands: every file offset behind
++/// them moves by the bytes put in.
++fn add_linker_options(b: Vec<u8>, links: &[Vec<String>]) -> Vec<u8> {
++    let g = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
++    assert_eq!(g(&b, 0), 0xfeed_facf, "not a 64-bit Mach-O");
++    let mut cmds = Vec::new();
++    for l in links {
++        let mut s: Vec<u8> = l.iter().flat_map(|o| o.bytes().chain([0])).collect();
++        while (12 + s.len()) % 8 != 0 { s.push(0); }
++        for w in [0x2du32, (12 + s.len()) as u32, l.len() as u32] { cmds.extend(w.to_le_bytes()); }
++        cmds.extend(s);
++    }
++    let (ncmds, size) = (g(&b, 16) as usize, g(&b, 20) as usize);
++    let end = 32 + size;
++    let delta = cmds.len().next_multiple_of(16);
++    let mut o = b.clone();
++    let shift = |o: &mut Vec<u8>, at: usize| {
++        let v = g(o, at);
++        if v != 0 { o[at..at + 4].copy_from_slice(&(v + delta as u32).to_le_bytes()); }
++    };
++    let mut at = 32;
++    for _ in 0..ncmds {
++        let (cmd, len) = (g(&b, at), g(&b, at + 4) as usize);
++        match cmd {
++            0x19 => {                                   // LC_SEGMENT_64
++                shift(&mut o, at + 40);                 // fileoff (its low word)
++                for s in 0..g(&b, at + 64) as usize {
++                    let sec = at + 72 + s * 80;
++                    shift(&mut o, sec + 48);            // offset
++                    shift(&mut o, sec + 56);            // reloff
++                }
++            }
++            0x02 => { shift(&mut o, at + 8); shift(&mut o, at + 16); }   // LC_SYMTAB
++            0x0b => for f in [32, 40, 48, 56, 64, 72] { shift(&mut o, at + f); }, // LC_DYSYMTAB
++            0x32 | 0x24 | 0x25 => {}                    // a build or minimum version: no offset
++            other => panic!("load command {other:#x}: not known to hold no file offset"),
++        }
++        at += len;
++    }
++    o[16..20].copy_from_slice(&((ncmds + links.len()) as u32).to_le_bytes());
++    o[20..24].copy_from_slice(&((size + cmds.len()) as u32).to_le_bytes());
++    cmds.resize(delta, 0);
++    o.splice(end..end, cmds);
++    o
++}

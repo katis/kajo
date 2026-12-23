@@ -1,0 +1,108 @@
+# applies to 6e302d2b407642874921028bba62a8a693196cf5
+diff --git a/Sources/KajoForeign/Engine.swift b/Sources/KajoForeign/Engine.swift
+index 3ef57f22..9f4660af 100644
+--- a/Sources/KajoForeign/Engine.swift
++++ b/Sources/KajoForeign/Engine.swift
+@@ -1,4 +1,6 @@
+-import CFFI
++// Trial T1: internal, so that the prebuilt framework's interface does not
++// name a C module its client has not.
++internal import CFFI
+ import KajoVM
+ 
+ // Calling C, part 1 (docs/modules/ffi-call.md, ADR 0017): the engine a host
+diff --git a/scripts/dist-frameworks.yml b/scripts/dist-frameworks.yml
+index 25fb9893..a3468907 100644
+--- a/scripts/dist-frameworks.yml
++++ b/scripts/dist-frameworks.yml
+@@ -60,6 +60,30 @@ targets:
+     sources: [{path: __SRC__/KajoAppDevelopment}]
+     settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.appdevelopment, DEFINES_MODULE: NO}
+     dependencies: [{target: KajoApp, link: false}, {target: KajoDev, link: false}, {target: KajoVM, link: false}]
++  # Trial T1 (experiments/ffi-apps): libffi and Kajo's functions over it.
++  # The sources are named one by one: libffi has three ffi.h, and a header
++  # in the project would be copied into the framework.
++  CFFI:
++    type: framework
++    supportedDestinations: [macOS, iOS]
++    sources:
++      - {path: __SRC__/CFFI/kajo_ffi.c}
++      - path: __SRC__/CFFI/libffi/src
++        includes: [prep_cif.c, types.c, closures.c, tramp.c, aarch64/ffi.c, aarch64/sysv.S]
++    settings:
++      PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.cffi
++      DEFINES_MODULE: NO
++      HEADER_SEARCH_PATHS: ['"__SRC__/CFFI/include"', '"__SRC__/CFFI/made"', '"__SRC__/CFFI/libffi/include"', '"__SRC__/CFFI/libffi/src/aarch64"']
++  KajoForeign:
++    type: framework
++    supportedDestinations: [macOS, iOS]
++    sources: [{path: __SRC__/KajoForeign}]
++    settings:
++      PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.foreign
++      DEFINES_MODULE: NO
++      # CFFI's module map, written by dist.sh beside this project.
++      SWIFT_INCLUDE_PATHS: '"$(PROJECT_DIR)/CFFI"'
++    dependencies: [{target: KajoVM, link: false}, {target: CFFI, link: false}]
+   KajoAOT:
+     type: framework
+     supportedDestinations: [macOS]
+@@ -75,7 +99,7 @@ targets:
+ schemes:
+   KajoFrameworks:
+     build:
+-      targets: {KajoVM: all, KajoDev: all, KajoApp: all, KajoAppDevelopment: all}
++      targets: {KajoVM: all, KajoDev: all, KajoApp: all, KajoAppDevelopment: all, CFFI: all, KajoForeign: all}
+   KajoFrameworksMac:
+     build:
+       targets: {KajoAOT: all, KajoAppJit: all}
+diff --git a/scripts/dist.sh b/scripts/dist.sh
+index 89b4c493..e43c5a69 100755
+--- a/scripts/dist.sh
++++ b/scripts/dist.sh
+@@ -117,6 +117,9 @@ build_frameworks() {
+   local ck=$1 work=$2 fw=$2/fw p m line flags t0 rc errors warnings args
+   rm -rf $fw && mkdir -p $fw
+   sed "s|__SRC__|$ck/Sources|g" $root/scripts/dist-frameworks.yml > $fw/project.yml
++  # Trial T1: the module map KajoForeign's `import CFFI` is compiled with.
++  mkdir -p $fw/CFFI
++  print -r -- "module CFFI { header \"$ck/Sources/CFFI/include/kajo_ffi.h\" export * }" > $fw/CFFI/module.modulemap
+   (cd $fw && xcodegen generate --quiet) || return 1
+   # One build per slice: the destination's platform name, the log's tag and
+   # the products directory's suffix. arm64 only: every Mac Kajo runs on is
+@@ -129,8 +132,8 @@ build_frameworks() {
+   # links them; no iOS or simulator build does.
+   local -A schemes=(macOS KajoFrameworks iOS KajoFrameworks iOSSimulator KajoFrameworks macOS-compiler KajoFrameworksMac)
+   local -A destof=(macOS macOS iOS iOS iOSSimulator 'iOS Simulator' macOS-compiler macOS)
+-  local -A modules=(macOS "KajoVM KajoApp KajoAppDevelopment KajoDev" iOS "KajoVM KajoApp KajoAppDevelopment KajoDev"
+-    iOSSimulator "KajoVM KajoApp KajoAppDevelopment KajoDev" macOS-compiler "KajoAOT KajoAppJit")
++  local -A modules=(macOS "KajoVM KajoApp KajoAppDevelopment KajoDev KajoForeign" iOS "KajoVM KajoApp KajoAppDevelopment KajoDev KajoForeign"
++    iOSSimulator "KajoVM KajoApp KajoAppDevelopment KajoDev KajoForeign" macOS-compiler "KajoAOT KajoAppJit")
+   local builds=(macOS iOS iOSSimulator macOS-compiler)
+   for p in $builds; do
+     t0=$(date +%s)
+@@ -159,7 +162,7 @@ build_frameworks() {
+       fi
+     done
+   done
+-  for m in KajoVM KajoApp KajoAppDevelopment KajoDev KajoAOT KajoAppJit; do
++  for m in KajoVM KajoApp KajoAppDevelopment KajoDev KajoAOT KajoAppJit CFFI KajoForeign; do
+     rm -rf $ck/Prebuilt/$m.xcframework
+     args=()
+     if [[ $m == KajoAOT || $m == KajoAppJit ]]; then
+@@ -190,6 +193,7 @@ let package = Package(
+         .library(name: "KajoApp", targets: ["KajoApp", "KajoVM"]),
+         .library(name: "KajoAppDevelopment", targets: ["KajoAppDevelopment", "KajoDev"]),
+         .library(name: "KajoAppJit", targets: ["KajoAppJit", "KajoAOT"]),
++        .library(name: "KajoForeign", targets: ["KajoForeign", "CFFI"]),
+     ],
+     targets: [
+         .binaryTarget(name: "KajoVM", path: "KajoVM.xcframework"),
+@@ -198,6 +202,8 @@ let package = Package(
+         .binaryTarget(name: "KajoAppDevelopment", path: "KajoAppDevelopment.xcframework"),
+         .binaryTarget(name: "KajoAOT", path: "KajoAOT.xcframework"),
+         .binaryTarget(name: "KajoAppJit", path: "KajoAppJit.xcframework"),
++        .binaryTarget(name: "CFFI", path: "CFFI.xcframework"),
++        .binaryTarget(name: "KajoForeign", path: "KajoForeign.xcframework"),
+     ]
+ )
+ EOF

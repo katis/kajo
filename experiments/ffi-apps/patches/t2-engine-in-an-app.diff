@@ -1,0 +1,180 @@
+# applies to 6e302d2b407642874921028bba62a8a693196cf5, after t1-frameworks.diff
+diff --git a/Sources/KajoApp/Application.swift b/Sources/KajoApp/Application.swift
+index 6eb5d91b..84033615 100644
+--- a/Sources/KajoApp/Application.swift
++++ b/Sources/KajoApp/Application.swift
+@@ -67,6 +67,11 @@ public struct KajoAppConfiguration: Sendable {
+     public var imagePath: String { (Bundle.main.resourcePath ?? ".") + "/kajo/" + imageName }
+ }
+ 
++/// Trial T2 (experiments/ffi-apps): what makes a C call, handed in by an app
++/// whose project says it may call C (`KajoForeign.engine`); KajoApp does not
++/// depend on KajoForeign.
++public typealias AppForeign = ForeignEngine
++
+ /// What a development build adds to a running app (KajoAppDevelopment's
+ /// `Development`): called once the app's `open` has run and its window is
+ /// on the screen (`KajoAppRunner.startDevelopment`).
+@@ -83,6 +88,7 @@ public struct KajoAppConfiguration: Sendable {
+     /// Part B: the compiler the app's build carries (a Debug build on the
+     /// Mac), or nil.
+     public let compiler: AppJit?
++    public let foreign: AppForeign?
+     /// The launch's arguments and environment the engine's choice reads
+     /// (`kajo-jit=`; the set-up's settings and seams). A test hands its own.
+     public var arguments: [String] = CommandLine.arguments
+@@ -94,7 +100,8 @@ public struct KajoAppConfiguration: Sendable {
+     public var onShake: (() -> Void)?
+ 
+     public init(configuration: KajoAppConfiguration, platform: ShellPlatform, development: AppDevelopment?,
+-                compiler: AppJit? = nil) {
++                compiler: AppJit? = nil, foreign: AppForeign? = nil) {
++        self.foreign = foreign
+         self.configuration = configuration
+         self.platform = platform
+         self.development = development
+@@ -127,6 +134,14 @@ public struct KajoAppConfiguration: Sendable {
+         // name a program gives `Smalltalk snapshot:` goes into the app's
+         // own folder, made on the first save.
+         o.saves = KajoApplication.saveFolder()
++        // Trial T2: `kajo-foreign=on` lifts the serving refusal (the trial's
++        // argument, not a design), `kajo-foreign=none` hands nothing.
++        let said = arguments.last(where: { $0.hasPrefix("kajo-foreign=") }).map { String($0.dropFirst(13)) }
++        if let foreign, said != "none" {
++            o.foreign = ForeignConfig(engine: foreign, refusal: development == nil || said == "on" ? nil
++                                      : "a serving target calls no C unless it was started with kajo-foreign=on")
++        }
++        appLog("mode=app run=foreign linked=\(foreign == nil ? 0 : 1) handed=\(o.foreign == nil ? 0 : 1) said=\(said ?? "-") pid=\(ProcessInfo.processInfo.processIdentifier)")
+         // Part B: the engine. A choice the app cannot have is refused with a
+         // line and the app runs as it would have; a choice whose set-up
+         // fails falls back to the interpreter with one line (part A's rule).
+@@ -343,7 +358,7 @@ public enum LaunchTrace {
+ public enum KajoApplication {
+     /// The running app, once its host exists.
+     @MainActor public private(set) static var current: KajoAppRunner?
+-    @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?, AppJit?)?
++    @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?, AppJit?, AppForeign?)?
+     /// Part B: whether a generated app that carries the compiler (a Debug
+     /// build on the Mac) runs the hot JIT when no `kajo-jit=` is given,
+     /// decided by the rule of docs/modules/mac-apps-jit-part-b.md, step 4,
+@@ -363,9 +378,9 @@ public enum KajoApplication {
+     /// is a development build's half (nil in a release build); `compiler`
+     /// the compiler a Debug build on the Mac carries (nil elsewhere).
+     @MainActor public static func main(_ configuration: KajoAppConfiguration, development: AppDevelopment? = nil,
+-                                       compiler: AppJit? = nil) -> Never {
++                                       compiler: AppJit? = nil, foreign: AppForeign? = nil) -> Never {
+         if let kernel = KernelBench.requested() { exit(KernelBench.run(kernel)) }
+-        pending = (configuration, development, compiler)
++        pending = (configuration, development, compiler, foreign)
+         #if os(macOS)
+         // No window restoration: after a crash AppKit would ask, in a modal
+         // alert at launch, whether to reopen windows (the Smalltalk windows
+@@ -388,8 +403,8 @@ public enum KajoApplication {
+     /// Make the runner on `platform` and open the app after the first frame
+     /// (iOS kills an app that blocks its main thread at launch).
+     @MainActor static func launch(on platform: ShellPlatform) -> KajoAppRunner? {
+-        guard let (c, d, j) = pending else { return nil }
+-        let r = KajoAppRunner(configuration: c, platform: platform, development: d, compiler: j)
++        guard let (c, d, j, f) = pending else { return nil }
++        let r = KajoAppRunner(configuration: c, platform: platform, development: d, compiler: j, foreign: f)
+         current = r
+         LaunchTrace.step("host-ready")
+         DispatchQueue.main.async {
+diff --git a/Sources/KajoGenerator/Templates.swift b/Sources/KajoGenerator/Templates.swift
+index 89b640bf..44862c5b 100644
+--- a/Sources/KajoGenerator/Templates.swift
++++ b/Sources/KajoGenerator/Templates.swift
+@@ -151,16 +151,24 @@ struct Templates {
+         import KajoAppJit
+         #endif
+         #endif
++        #if KAJO_FOREIGN
++        import KajoForeign
++        #endif
+ 
+         @main enum Main {
+             static func main() {
+                 let app = KajoAppConfiguration(name: "\(name)", appClass: "\(name)App")
++                #if KAJO_FOREIGN
++                let foreign: AppForeign? = KajoForeign.engine
++                #else
++                let foreign: AppForeign? = nil
++                #endif
+                 #if DEBUG && os(macOS)
+-                KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
++                KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: foreign)
+                 #elseif DEBUG
+-                KajoApplication.main(app, development: Development())
++                KajoApplication.main(app, development: Development(), foreign: foreign)
+                 #else
+-                KajoApplication.main(app)
++                KajoApplication.main(app, foreign: foreign)
+                 #endif
+             }
+         }
+@@ -195,6 +203,9 @@ struct Templates {
+               - package: Kajo
+                 product: KajoAppDevelopment
+                 link: false\(mac ? "\n      - package: Kajo\n        product: KajoAppJit\n        link: false" : "")
++              - package: Kajo
++                product: KajoForeign
++                link: false
+             preBuildScripts:
+               - name: Build the native module
+                 basedOnDependencyAnalysis: false
+@@ -223,6 +234,7 @@ struct Templates {
+             settings:
+               base:
+                 PRODUCT_MODULE_NAME: \(name)
++                SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
+                 CODE_SIGN_IDENTITY: "-"
+                 ENABLE_HARDENED_RUNTIME: NO
+                 # The prebuilt Kajo is Apple silicon only.
+@@ -234,10 +246,10 @@ struct Templates {
+                   # debug dylib), where the lowering's entries are looked up.
+                   ENABLE_DEBUG_DYLIB: NO
+                   KAJO_LOWERING: \(checkout)/Prebuilt/lib/libkajo_lower.a
+-                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) \(Templates.compilerFrameworks) \(Templates.loweringFlags)
++                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) \(Templates.compilerFrameworks) \(Templates.loweringFlags) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
+                 Release:
+                   INFOPLIST_FILE: Info-macOS-Release.plist
+-                  OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
++                  OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE)) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
+ 
+         """ + dependencies(mac: true)
+     }
+@@ -252,6 +264,7 @@ struct Templates {
+             settings:
+               base:
+                 PRODUCT_MODULE_NAME: \(name)
++                SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
+                 TARGETED_DEVICE_FAMILY: "1,2"
+                 # The prebuilt Kajo's simulator slice is Apple silicon only
+                 # (a generic simulator build would also ask for x86_64).
+@@ -259,10 +272,10 @@ struct Templates {
+               configs:
+                 Debug:
+                   INFOPLIST_FILE: Info-iOS-Debug.plist
+-                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks)
++                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
+                 Release:
+                   INFOPLIST_FILE: Info-iOS-Release.plist
+-                  OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
++                  OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE)) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
+ 
+         """ + dependencies(mac: false)
+     }
+@@ -291,6 +304,13 @@ struct Templates {
+             KAJO_NATIVE: \(spec.native ? "YES" : "NO")
+             KAJO_NATIVE_LDFLAGS_YES: -Wl,-force_load,$(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
+             KAJO_NATIVE_LDFLAGS_NO: ""
++            # Trial: YES links what makes a C call (libffi) and hands it to
++            # the app; NO, the default, links none of it.
++            KAJO_FOREIGN: NO
++            KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI
++            KAJO_FOREIGN_LDFLAGS_NO: ""
++            KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
++            KAJO_FOREIGN_CONDITION_NO: ""
+             GENERATE_INFOPLIST_FILE: NO
+             PRODUCT_NAME: \(name)
+             PRODUCT_BUNDLE_IDENTIFIER: \(spec.bundleIdentifier)

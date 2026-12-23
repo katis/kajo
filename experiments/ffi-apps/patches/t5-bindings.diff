@@ -1,0 +1,72 @@
+# applies to 6e302d2b407642874921028bba62a8a693196cf5
+diff --git a/Sources/KajoVM/Foreign/ForeignBindings.swift b/Sources/KajoVM/Foreign/ForeignBindings.swift
+new file mode 100644
+index 00000000..a12d0bf0
+--- /dev/null
++++ b/Sources/KajoVM/Foreign/ForeignBindings.swift
+@@ -0,0 +1,45 @@
++// Trial T5 (experiments/ffi-apps): the bindings of an image that no VM
++// runs, read as `kajo aot` reads its methods.
++extension Image {
++    /// Every method whose primitive is 173: its name, its C name, its C
++    /// types and the arguments of the library pragma its class answers to
++    /// (looked up along the superclasses, as `Foreign class>>libraryOf:`).
++    package func foreignBindings() -> [(method: String, function: String, types: String, library: [String]?)] {
++        var methods: [Oop] = []
++        var classes = [Bool](repeating: false, count: Int(WellKnown.method) + 1)
++        classes[Int(WellKnown.method)] = true
++        om.walkInstances(of: classes) { methods.append($0); return true }
++        func text(_ o: Oop) -> String? {
++            guard o.isObject, om.isBytes(o), let b = om.bytesIfShort(of: o) else { return nil }
++            return String(decoding: b, as: UTF8.self)
++        }
++        func pragmas(_ m: Oop) -> [(String, [Oop])] {
++            let lits = om.load(m, MethodLayout.literals)
++            return (0..<Int(om.count(of: lits))).compactMap { i in
++                let p = om.load(lits, i)
++                guard p.isObject, om.classIndex(of: p) == WellKnown.pragma, let s = text(om.load(p, PragmaLayout.selector)) else { return nil }
++                let a = om.load(p, PragmaLayout.arguments)
++                return (s, a.isObject && om.classIndex(of: a) == WellKnown.array ? (0..<Int(om.count(of: a))).map { om.load(a, $0) } : [])
++            }
++        }
++        var libraryOf: [UInt64: Oop] = [:]
++        for m in methods where text(om.load(m, MethodLayout.selector)) == "library" { libraryOf[om.load(m, MethodLayout.methodClass).raw] = m }
++        var out: [(String, String, String, [String]?)] = []
++        for m in methods {
++            let prim = om.load(m, MethodLayout.primitive)
++            guard prim.isSmallInteger, prim.smallIntegerValue == 173,
++                  let (_, a) = pragmas(m).first(where: { $0.0 == "cfunction:types:" }), a.count == 2 else { continue }
++            let types = (0..<Int(om.count(of: a[1]))).map { text(om.load(a[1], $0)) ?? "?" }
++            var c = om.load(m, MethodLayout.methodClass), library: [String]? = nil
++            while c.isObject, c.raw != nilOop {
++                if let l = libraryOf[c.raw] {
++                    library = pragmas(l).first(where: { $0.0.hasPrefix("library:") })?.1.map { text($0) ?? "?" }
++                    break
++                }
++                c = om.load(c, ClassLayout.superclass)
++            }
++            out.append((methodName(m) ?? "?", text(a[0]) ?? "?", types.joined(separator: ","), library))
++        }
++        return out.sorted { $0.0 < $1.0 }
++    }
++}
+diff --git a/Sources/kajo/main.swift b/Sources/kajo/main.swift
+index c3eb08de..b6f96467 100644
+--- a/Sources/kajo/main.swift
++++ b/Sources/kajo/main.swift
+@@ -395,6 +395,15 @@ case "new":
+     }
+ case "aot":
+     runAOT(args)
++case "bindings":
++    // Trial T5: method, C name, types, the library pragma's arguments.
++    guard args.count == 1, let data = FileManager.default.contents(atPath: args[0]) else { fail("kajo bindings <image>") }
++    switch Headless.imageForNative(files: [], image: [UInt8](data)) {
++    case .success(let im):
++        for b in im.foreignBindings() { print([b.method, b.function, b.types, b.library.map { "\($0)" } ?? "none"].joined(separator: "\t")) }
++        im.close()
++    case .failure(let f): fail("kajo bindings: \(f)", 1)
++    }
+ case "seal":
+     guard args.count == 2 else { fail(usage) }
+     guard let data = FileManager.default.contents(atPath: args[0]) else { fail("cannot read \(args[0])") }
