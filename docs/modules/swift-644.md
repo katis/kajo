@@ -158,3 +158,95 @@ the compilers, a test that fails on one of them comes before its fix.
 None blocks. One is asked with the hand-back if part 1 finds a kernel more
 than 3 percent slower in both layouts: move anyway, or stay on 6.4.2 until
 the cause is read.
+
+## As built
+
+### Part 1, as measured (2026-12-23, on 8aaf7ff2)
+
+Files: `~/kajo-scratch/swift-644/part1/`. A1 and A2 are clones built with
+6.4.2, B1 and B2 with 6.4.4 (they differ in `.swift-version` only). The
+readings of the rule were written before the first number
+(`rule-readings.txt`). The verdict is **MOVE** (`part1/verdict.txt`).
+
+- **The build (R1).** With 6.4.4: debug with the tests 36 s, release 75 s,
+  0 errors, 0 warnings. With 6.4.2: 41 s, 75 s, 0, 0. `just ios-check`
+  passes (it runs Xcode's compiler whatever the pin says) and the same line
+  with the PATH's 6.4.4 passes too, both with no output. The `-DKAJO_SEEDED`
+  build and its 17 tests pass. No new warning, so part 2 has no source
+  change. (The first seeded run failed because the clone had no lowering
+  library: the agent's setup, `arc/seeded-B1-nolib.txt`.)
+- **The speed at 1 worker (R2).** Aligned builds, five runs, the arms
+  rotated run by run, medians of the workers' cycles, ratios in the order
+  B1/A1 B1/A2 B2/A1 B2/A2, the bound 0.015 (0.016 for `st-closures` in the
+  padded block). No kernel is slower.
+
+| kernel | control | four ratios, cycles | instructions | read | padded block: control | four ratios, cycles |
+|---|--:|---|--:|---|--:|---|
+| alloc | 0.0011 | 1.000 0.999 1.003 1.002 | 1.0000 | LEVEL | -0.0041 | 0.994 0.999 1.001 1.005 |
+| arith | 0.0007 | 1.000 1.000 1.002 1.001 | 1.0000 | LEVEL | +0.0044 | 1.002 0.998 0.999 0.994 |
+| fib | 0.0006 | 0.999 0.999 0.999 0.999 | 1.0000 | LEVEL | +0.0001 | 1.000 1.000 1.000 1.000 |
+| ivars | 0.0019 | 1.001 0.999 1.001 1.000 | 1.0000 | LEVEL | +0.0008 | 1.001 1.000 1.001 1.000 |
+| sends | 0.0003 | 1.000 1.000 1.001 1.001 | 1.0000 | LEVEL | +0.0008 | 1.001 1.000 1.002 1.001 |
+| storeheavy | 0.0005 | 0.999 1.000 0.998 0.998 | 1.0000 | LEVEL | -0.0004 | 0.999 1.000 0.999 1.000 |
+| st-closures | 0.0016 | 0.983 0.984 0.982 0.984 | 0.9999 | FASTER | -0.0158 | 0.986 1.002 0.985 1.001 |
+| st-ivars | 0.0007 | 1.001 1.000 1.000 0.999 | 1.0000 | LEVEL | +0.0003 | 1.001 1.001 1.001 1.001 |
+| st-sends | 0.0010 | 1.001 0.999 1.000 0.999 | 1.0000 | LEVEL | -0.0009 | 1.000 1.001 1.000 1.001 |
+
+  The rule's "two clones" are one layout, not two: the code of A1 and A2 is
+  equal byte for byte, and so is that of B1 and B2, so the first control
+  holds launch noise only. An added block, run after the verdict and
+  changing nothing in it, put a dead function into A2 and B2, which moved
+  the main loop by 64 bytes. There 6.4.2's own code moved by 64 bytes is
+  1.6 percent faster on `st-closures` (the padded control's sign is A2
+  against A1), which is all 6.4.4 gained: the FASTER row is where the code
+  lies, not the compiler.
+- **8 workers (R3) and the plain build (R4)**, which decide nothing:
+
+| kernel | A1 ms (fastest of 5) | A2 | B1 | B2 | plain build, 1 worker: 6.4.2 ms | 6.4.4 ms | cycles ratio |
+|---|--:|--:|--:|--:|---|---|--:|
+| alloc | 436.2 | 428.6 | 428.0 | 432.4 | 3077 3080 2848 | 2852 2859 2857 | 0.929 |
+| arith | 247.4 | 247.7 | 249.8 | 247.2 | 1812 1809 1807 | 1837 1828 1838 | 1.015 |
+| fib | 178.0 | 177.9 | 177.8 | 178.0 | 1370 1370 1369 | 1370 1372 1368 | 1.000 |
+| ivars | 233.4 | 233.4 | 233.7 | 233.9 | 1783 1784 1779 | 1792 1789 1790 | 1.005 |
+| sends | 214.6 | 214.8 | 214.7 | 214.5 | 1640 1644 1643 | 1638 1646 1640 | 0.998 |
+| storeheavy | 272.0 | 271.8 | 271.4 | 272.1 | 2069 2072 2070 | 2088 2089 2087 | 1.008 |
+| st-closures | 418.1 | 417.5 | 411.5 | 409.9 | 3145 3151 3152 | 3149 3149 3148 | 0.999 |
+| st-ivars | 233.3 | 232.8 | 233.1 | 233.1 | 1784 1783 1782 | 1792 1791 1788 | 1.004 |
+| st-sends | 179.4 | 179.5 | 179.7 | 179.9 | 1376 1374 1374 | 1378 1376 1379 | 1.003 |
+
+  No kernel's fastest launch at 8 workers differs by 5 percent. In the plain
+  build the loop is at 44 mod 64 with 6.4.2 and 56 with 6.4.4, one layout
+  a side; two of 6.4.2's three `alloc` launches were slow (3077, 3080 against
+  2848 ms), so its 0.929 is not a gain. Every launch is in
+  `speed-aligned/read.txt`, `speed-pad/read.txt` and `speed-plain/read.txt`.
+  A system process (`mediaanalysisd`) used about one core throughout.
+- **The engines (R5).** `kajo test` on the kernel image: 300 of 300 in all
+  twelve launches, each under the engine asked for. Interpreted 13.6 s of
+  wall clock and 5.8 s of CPU under both, hot 11.2 to 11.5 s and 4.8 to
+  4.9 s under both (`engines/rows.txt`).
+- **The sizes.** The release `kajo` is 4 819 336 bytes with 6.4.2 and
+  4 872 088 with 6.4.4 (1.1 percent more), its `__text` section 2 263 512
+  and 2 279 896.
+- **arc-check (R6).** It passes with 6.4.4, 162 of 162 names, and its output
+  is that of 6.4.2 line for line but for the loop's two addresses.
+- **What the compiler changed.** A disassembly diff does not bind here, but
+  one was cheap: of 507 functions in ten of the hot path's objects 499 are
+  the same, `interpret` among them; the eight that differ are
+  `gatherRoots`, three specializations of `stopWorld`, three of
+  `_arrayForceCast` and `Interpreter.bind(native:)` (`disasm/list.txt`).
+
+Found and not this module's: the kernel image is not reproducible on the
+Mac. Of 20 builds a toolchain gave 9 different hashes each with 6.4.2 and
+6.4.4 alike (`imgcount/count.txt`); the two compared differ in four words
+at byte 2 590 288, not read further. Decision 63 had two equal builds.
+
+### Part 2, as built
+
+e1fd5d0a changes the pins: `.swift-version`, the image in
+`scripts/linux.sh`, and the words in `scripts/linux-inside.sh` (which the
+brief did not list), `scripts/gates-lib.sh`, `justfile`, `docs/CONTEXT.md`
+and `docs/PROCESS.md`. Two words the brief listed stay at 6.4.2 because they
+are history and not pins: `Sources/CFFI/README.md` says in which container
+the Linux headers were made, and the example line at the top of
+`gates-lib.sh` is a log line of 2026-11-07. The compiler asked for no
+change.
