@@ -1,7 +1,9 @@
 #!/bin/zsh
-# The tier decision's test (docs/modules/gate-tiers.md): each case is a list
-# of paths, the tier and the fuzzers check-tier.sh must decide for it, read
-# from its --dry-run. Exit 1 on any disagreement.
+# The gate scripts' test (docs/modules/gate-tiers.md, process-2.md): each
+# case is a list of paths and the tier, the fuzzers and the gates
+# check-tier.sh must decide for it, read from its --dry-run: under --full
+# (the tiers) first, the fast gate, the nightly run and the expected results
+# near the end. Exit 1 on any disagreement.
 #
 #   scripts/check-tier-test.sh
 set -uo pipefail
@@ -10,7 +12,7 @@ fail=0 n=0
 # expect <tier> <fuzzers or -> <path>...
 expect() {
   local want=$1 wantf=$2; shift 2
-  local out=$(print -l -- "$@" | $root/scripts/check-tier.sh --dry-run --paths -)
+  local out=$(print -l -- "$@" | $root/scripts/check-tier.sh --full --dry-run --paths -)
   local got=$(print -r -- "$out" | sed -n 's/^tier: //p')
   local gotf=$(print -r -- "$out" | sed -n 's/^fuzzers: //p')
   [[ $want == swift ]] || gotf=${gotf:--}
@@ -53,7 +55,7 @@ renamed() {
     && mkdir -p Sources/KajoVM/Marking Sources/KajoVM/Shell && print 'let x = 1' > Sources/KajoVM/Marking/X.swift \
     && git add . && git commit -qm base && mv Sources/KajoVM/Marking/X.swift Sources/KajoVM/Shell/X.swift \
     && git add -A . && { [[ $1 == staged ]] || git commit -qm move })
-  KAJO_CHECK_REPO=$scratch $root/scripts/check-tier.sh --dry-run HEAD~${2} | sed -n 's/^tier: //p'
+  KAJO_CHECK_REPO=$scratch $root/scripts/check-tier.sh --full --dry-run HEAD~${2} | sed -n 's/^tier: //p'
 }
 for how in committed staged; do
   rm -rf $scratch/*(N) $scratch/.git(N)
@@ -73,7 +75,7 @@ for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Reloc
   expect core - Sources/KajoVM/$d/X.swift
 done
 # The tier's gates, as the doc lists them.
-gates() { print -l -- "$@" | $root/scripts/check-tier.sh --dry-run --paths - | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ' }
+gates() { print -l -- "$@" | $root/scripts/check-tier.sh --full --dry-run --paths - | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ' }
 check_gates() {
   local want=$1; shift
   local got=$(gates "$@")
@@ -127,7 +129,7 @@ for f in kernel/Object.class.st Package.swift Sources/KajoVM/Marking/X.swift; do
   n=$((n + 1)); [[ " $(gates $f) " == *" kernel-test jit-default "* || " $(gates $f) " == *" tools-test jit-default "* ]] || { print "FAIL: the tier of $f runs the kernel's tests without jit-default"; fail=1 }
 done
 # The kernel gates name the interpreter (--jit off), jit-default the default.
-n=$((n + 1)); [[ $(print kernel/Object.class.st | $root/scripts/check-tier.sh --dry-run --paths - | grep -E '^  (kernel-test|tools-test): ' | grep -c -- '--jit off') == 2 ]] || { print "FAIL: kernel-test and tools-test do not name the interpreter"; fail=1 }
+n=$((n + 1)); [[ $(print kernel/Object.class.st | $root/scripts/check-tier.sh --full --dry-run --paths - | grep -E '^  (kernel-test|tools-test): ' | grep -c -- '--jit off') == 2 ]] || { print "FAIL: kernel-test and tools-test do not name the interpreter"; fail=1 }
 check_gates "$sw native-golden native-kernel-test native-cc lower-test" scripts/lower-build.sh
 # Part 2b, step 0b: the lowering's unit tests are the weekly run's, owed by
 # a change under lower/ (after the core tier's own) and by lower-build.sh.
@@ -151,37 +153,37 @@ check_gates "$sw" scripts/new-check.sh
 # jit-default, which the Swift tier has; the gate runs it and its check
 # reads its line.
 check_gates "$sw" scripts/serve-default.sh
-n=$((n + 1)); [[ $(print kernel/Object.class.st | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  jit-default: ') == *"scripts/serve-default.sh "* ]] \
+n=$((n + 1)); [[ $(print kernel/Object.class.st | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  jit-default: ') == *"scripts/serve-default.sh "* ]] \
   || { print "FAIL: jit-default does not run scripts/serve-default.sh"; fail=1 }
 check_gates "$sw" scripts/release.sh
 # Before the answer a change to the speed-path check's script ran a tier
 # without the speed-path check; the dry run names the gate's command.
 n=$((n + 1))
-[[ $(print scripts/check-hot-path-arc.sh | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  arc-check: ') == *"just arc-check"* ]] \
+[[ $(print scripts/check-hot-path-arc.sh | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  arc-check: ') == *"just arc-check"* ]] \
   || { print "FAIL: a change to scripts/check-hot-path-arc.sh does not run just arc-check"; fail=1 }
 n=$((n + 1))
-[[ $(print scripts/ab.sh | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  ab: ') != *"<merge base>"* ]] \
+[[ $(print scripts/ab.sh | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  ab: ') != *"<merge base>"* ]] \
   || { print "FAIL: the Swift tier's ab gate has no base commit"; fail=1 }
 n=$((n + 1))
-[[ $(print scripts/device.sh | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  matrix-iphone: ') == *"scripts/device-rows.sh "* ]] \
+[[ $(print scripts/device.sh | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  matrix-iphone: ') == *"scripts/device-rows.sh "* ]] \
   || { print "FAIL: the Swift tier's device rows have no device"; fail=1 }
 # Every file under scripts/ has a row in script_owes, and one without a row
 # is said and owes this test.
 for f in $(git -C $root ls-files scripts); do
   n=$((n + 1))
-  [[ $(print -- $f | $root/scripts/check-tier.sh --dry-run --paths -) != *"UNKNOWN script"* ]] \
+  [[ $(print -- $f | $root/scripts/check-tier.sh --full --dry-run --paths -) != *"UNKNOWN script"* ]] \
     || { print "FAIL: $f has no row in script_owes (scripts/check-tier.sh)"; fail=1 }
 done
-planted=$(print scripts/no-such-gate-script.sh | $root/scripts/check-tier.sh --dry-run --paths -)
+planted=$(print scripts/no-such-gate-script.sh | $root/scripts/check-tier.sh --full --dry-run --paths -)
 n=$((n + 1))
 [[ $planted == *"UNKNOWN script: scripts/no-such-gate-script.sh"* && $(print -r -- "$planted" | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | head -1) == check-tier-test ]] \
   || { print "FAIL: a script with no row is not printed as UNKNOWN with check-tier-test owed"; fail=1 }
 # The fuzz gate's targets are the fuzzers owed.
 n=$((n + 1))
-[[ $(print -l Sources/KajoDev/X.swift Sources/KajoCompiler/Y.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  fuzz: ') == *" protocol syntax (check: fuzz)"* ]] \
+[[ $(print -l Sources/KajoDev/X.swift Sources/KajoCompiler/Y.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  fuzz: ') == *" protocol syntax (check: fuzz)"* ]] \
   || { print "FAIL: the Swift tier's fuzz gate does not run the owed targets"; fail=1 }
 n=$((n + 1))
-[[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  fuzz: ') == *" kasm snapshot syntax protocol (check: fuzz)"* ]] \
+[[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  fuzz: ') == *" kasm snapshot syntax protocol (check: fuzz)"* ]] \
   || { print "FAIL: the core tier's fuzz gate does not run the four targets"; fail=1 }
 # Change 4: test-release leaves the random programs to soak, so every gate
 # list that holds test-release holds soak after it: each tier's, the
@@ -266,9 +268,9 @@ rm -rf $dl
 # pieces of the linux gate, by part 1's size rule, and the gate's answer
 # when Docker is not reachable (a stand-in `docker` first on PATH that
 # fails): a failed gate with that line, never a skip.
-n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop vm-tests vm-tests-load "* ]] \
+n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop vm-tests vm-tests-load "* ]] \
   || { print "FAIL: the core tier's linux gate does not run its pieces"; fail=1 }
-n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop "* ]] \
+n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop "* ]] \
   || { print "FAIL: the Swift tier's linux gate does not run its pieces"; fail=1 }
 # The weekly run's pieces (GL_LINUX_PIECES unset): the tests plain and
 # loaded, and no sanitizer piece (docs/decisions/63-linux.md).
@@ -712,6 +714,215 @@ rm -rf $jt
 out=$(print docs/x.md | $root/scripts/check-tier.sh --paths -); rc=$?
 n=$((n + 1))
 [[ $rc == 0 && $out == *"nothing owed"* ]] || { print "FAIL: docs only: rc=$rc"; fail=1 }
+# Process 2, step C (docs/modules/process-2.md): `just check` runs the fast
+# gate; --full and --tier run the tiers above. The fast gate's list for each
+# kind of diff: the fixed part, then the short gates that read the file.
+fast() { print -l -- "$@" | $root/scripts/check-tier.sh --dry-run --paths - | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ' }
+check_fast() {
+  local want=$1; shift
+  local got=$(fast "$@")
+  n=$((n + 1))
+  [[ ${got% } == $want ]] || { print "FAIL: the fast gate for $* is '$got', want '$want'"; fail=1 }
+}
+fx="check-tier-test clean-build swift-test kernel-test jit-default"
+check_fast "" docs/x.md
+check_fast "$fx" Tests/KajoCompilerTests/ToolsTests.swift
+check_fast "$fx linux" Tests/KajoVMTests/Workers/SafepointTests.swift
+check_fast "$fx golden linux" Tests/KajoVMTests/Fixtures/kernels/fib.kasm
+check_fast "$fx" justfile
+check_fast "$fx" scripts/gates-lib.sh
+check_fast "$fx" scripts/expected-results.txt
+check_fast "$fx golden linux" scripts/golden.sh
+check_fast "$fx arc-check" scripts/check-hot-path-arc.sh
+check_fast "$fx seeded" scripts/seeded.sh
+check_fast "$fx native-golden native-kernel-test native-cc native-late native-memory native-jit" scripts/native-check.sh
+check_fast "$fx lower-test native-golden native-kernel-test native-cc" scripts/lower-build.sh
+check_fast "$fx ab" scripts/ab.sh
+check_fast "$fx apps" scripts/apps-check.sh
+check_fast "$fx new-check" scripts/dist.sh
+check_fast "$fx linux" scripts/linux-inside.sh
+check_fast "$fx mac-shell-tests" scripts/mac-shell.sh
+check_fast "$fx" scripts/shell-matrix.sh
+check_fast "$fx" scripts/device.sh
+check_fast "$fx" scripts/fuzz.sh
+for d in ObjectMemory Interpreter Loader Workers Processes Nursery Marking Relocation YoungCollection ObjectModel Native Platform Foreign; do
+  check_fast "$fx ios-check arc-check golden linux" Sources/KajoVM/$d/X.swift
+done
+check_fast "$fx ios-check golden linux apps" Sources/KajoVM/Shell/Shell.swift
+check_fast "$fx ios-check golden linux apps" Sources/KajoVM/Headless.swift
+check_fast "$fx linux apps" Sources/KajoAOT/Options.swift
+check_fast "$fx lower-test linux" lower/src/lib.rs
+check_fast "$fx model-check" models/Package.swift
+check_fast "$fx linux apps" Sources/KajoDev/Client.swift
+check_fast "$fx golden linux apps" Sources/KajoCompiler/Compiler.swift
+check_fast "$fx golden linux" Sources/kajo/main.swift
+check_fast "$fx linux" Sources/KajoForeign/Engine.swift
+check_fast "$fx linux new-check" Sources/KajoGenerator/Generator.swift
+for d in KajoApp KajoAppDevelopment KajoAppJit; do check_fast "$fx apps new-check" Sources/$d/X.swift; done
+check_fast "$fx apps" Sources/KajoShellCore/Runtime.swift
+check_fast "$fx apps" apps/KajoShell-macOS/project.yml
+check_fast "$fx arc-check golden linux apps new-check" Package.swift
+check_fast "$fx golden build-image dev-image tools-test mac-shell-tests" kernel/Objects/Object.class.st
+for f in tools/Client/DevClient.class.st types/Checker/TypeChecker.class.st apps/Shared/smalltalk/demo.st; do
+  check_fast "$fx build-image dev-image tools-test mac-shell-tests" $f
+done
+# Two files owe both files' gates, each once, in the one order.
+check_fast "$fx ios-check arc-check golden lower-test linux" lower/src/lib.rs Sources/KajoVM/Marking/X.swift
+check_fast "$fx" scripts/no-such-gate-script.sh
+n=$((n + 1)); [[ $(print scripts/no-such-gate-script.sh | $root/scripts/check-tier.sh --dry-run --paths -) == *"UNKNOWN script: scripts/no-such-gate-script.sh"* ]] \
+  || { print "FAIL: the fast gate does not say an unknown script"; fail=1 }
+# The fast gate's linux is the four short pieces; the mode is said in both.
+n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop "* ]] \
+  || { print "FAIL: the fast gate's linux gate does not run its four pieces"; fail=1 }
+mode() { print Package.swift | $root/scripts/check-tier.sh "$@" --dry-run --paths - | sed -n 's/^mode: \([a-z]*\).*/\1/p' }
+n=$((n + 1)); [[ "$(mode) $(mode --full) $(mode --tier core) $(mode --only 'soak seeded')" == "fast full full only" ]] \
+  || { print "FAIL: the dry run's modes are '$(mode) $(mode --full) $(mode --tier core) $(mode --only 'soak seeded')'"; fail=1 }
+# --only: the named gates and no others; a name that is no gate is refused.
+n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --only "tsan-load seeded model-check soak" --dry-run --paths - | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ') == "tsan-load seeded model-check soak " ]] \
+  || { print "FAIL: --only does not run the gates it names"; fail=1 }
+n=$((n + 1)); [[ $(print docs/x.md | $root/scripts/check-tier.sh --only fuzz --dry-run --paths - | grep '^  fuzz: ') == *" 600 "*" kasm snapshot syntax protocol (check: fuzz)"* ]] \
+  || { print "FAIL: --only fuzz over a docs diff does not run the four targets whole"; fail=1 }
+print Package.swift | $root/scripts/check-tier.sh --only "no-such-gate" --dry-run --paths - > /dev/null 2>&1; rc=$?
+n=$((n + 1)); [[ $rc == 2 ]] || { print "FAIL: --only with an unknown gate: rc=$rc, want 2"; fail=1 }
+# What the fast gate leaves out of a diff's full list runs in the night or in
+# the weekly run, and the dry run says which: nothing is left to nobody.
+night=$($root/scripts/nightly.sh --gates)
+for f in Tests/KajoCompilerTests/ToolsTests.swift scripts/gates-lib.sh scripts/fuzz.sh scripts/shell-matrix.sh scripts/device.sh Sources/KajoVM/Marking/X.swift \
+         lower/src/lib.rs models/Package.swift kernel/Objects/Object.class.st Sources/KajoGenerator/Generator.swift Sources/KajoDev/Client.swift Package.swift; do
+  fl=" $(fast $f) " out=$(print $f | $root/scripts/check-tier.sh --dry-run --paths -)
+  ln=" $(print -r -- $out | sed -n 's/^left to the night: //p') " lw=" $(print -r -- $out | sed -n 's/^left to the weekly run: //p') "
+  for g in $(gates $f); do
+    [[ $fl == *" $g "* ]] && continue
+    # The compiler tests are the compiler and tools shards of swift-test.
+    [[ $g == compiler-tests && $fl == *" swift-test "* ]] && continue
+    n=$((n + 1))
+    if [[ " $night " == *" $g "* ]]; then [[ $ln == *" $g "* ]] || { print "FAIL: $f: $g is the night's and the dry run does not say so"; fail=1 }
+    elif [[ " $weekly " == *" $g "* || $g == matrix-iphone ]]; then [[ $lw == *" $g "* ]] || { print "FAIL: $f: $g is the weekly run's and the dry run does not say so"; fail=1 }
+    else print "FAIL: $f: $g is in no run"; fail=1; fi
+  done
+done
+# Step C2, the nightly run (scripts/nightly.sh): its list; its refusals, each
+# with exit 0 and one line in nightly.log; its summary's first line. The
+# stand-ins: GL_BUSY_PS a process list (pid pgid name), KAJO_WEEKLY_ROOT the
+# weekly's log, KAJO_NIGHTLY_NOW the clock. KAJO_NIGHTLY_ONLY=nothing in
+# every start here, so a refusal that is broken starts no gate.
+n=$((n + 1)); [[ $night == "tsan-load test-release soak seeded model-check fuzz native-golden native-kernel-test native-cc native-jit linux ab matrix-mac" ]] \
+  || { print "FAIL: nightly.sh --gates is '$night'"; fail=1 }
+nt=$(mktemp -d ${TMPDIR:-/tmp}/kajo-nightly-XXXXXX)
+h2=$(git -C $root rev-parse --short HEAD~2)
+# nightly_run <now>: one start over $nt/w (the weekly's root), $nt/ps.txt and
+# $nt/n (its own root); its status in rc.
+nightly_run() {
+  GL_BUSY_PS=$nt/ps.txt KAJO_WEEKLY_ROOT=$nt/w KAJO_NIGHTLY_ROOT=$nt/n KAJO_NIGHTLY_NOW=$1 KAJO_NIGHTLY_ONLY=nothing KAJO_PLANTED_SECRET=not-for-a-file \
+    gtimeout 120 $root/scripts/nightly.sh > $nt/out.txt 2>&1 < /dev/null; rc=$?
+}
+# nightly_case <what> <pattern of nightly.log's one new line>: the refusal.
+nightly_case() {
+  n=$((n + 1)); [[ $rc == 0 && $(wc -l < $nt/n/nightly.log | tr -d ' ') == 1 ]] && grep -qE "$2" $nt/n/nightly.log && [[ $(ls $nt/n) == nightly.log ]] \
+    || { print "FAIL: the night $1: rc=$rc, log: $(cat $nt/n/nightly.log 2>/dev/null | tr '\n' '/') $(ls $nt/n 2>/dev/null | tr '\n' ' ')"; fail=1 }
+}
+nightly_reset() { rm -rf $nt/n $nt/w; mkdir -p $nt/n $nt/w; print -l "101 101 launchd" "102 102 zsh" > $nt/ps.txt; : > $nt/w/weekly.log }
+wdone="2026-12-21 02:00:05 weekly start /w/2026-12-21 commit $h1 quick=0 devices=1\n2026-12-21 08:21:37 weekly done /w/2026-12-21 failed=0"
+nightly_reset; print "4242 4242 swiftpm-testing-" >> $nt/ps.txt
+nightly_run "2026-12-24 02:00:05"; nightly_case "beside a process of Kajo" ' nightly refused: Kajo is running: swiftpm-testing-\(4242\)$'
+nightly_reset; print "$wdone\n2026-12-23 23:30:00 weekly start /w/2026-12-23 commit $h1 quick=0 devices=1" > $nt/w/weekly.log
+nightly_run "2026-12-24 02:00:05"; nightly_case "in a weekly run" ' nightly refused: a weekly run is in progress \(/w/2026-12-23 since 2026-12-23 23:30:00'
+nightly_reset; print "$wdone" > $nt/w/weekly.log
+nightly_run "2026-12-28 02:00:05"; nightly_case "on a Monday before the weekly's done" ' nightly refused: Monday, and '
+nightly_reset; print "$wdone\n2026-12-28 01:00:00 weekly done /w/2026-12-28-quick failed=0" > $nt/w/weekly.log
+nightly_run "2026-12-28 02:00:05"; nightly_case "on a Monday after a quick weekly only" ' nightly refused: Monday, and '
+nightly_reset; print -l "2026-12-23 02:00:05 nightly start /n/a commit $h0 counted=1" "2026-12-23 05:30:00 nightly done /n/a RED failed=1 (soak)" > $nt/n/nightly.log
+nightly_run "2026-12-24 02:00:05"
+n=$((n + 1)); [[ $rc == 0 && $(wc -l < $nt/n/nightly.log | tr -d ' ') == 3 && "$(tail -1 $nt/n/nightly.log)" == *" nightly: nothing new since $h0" ]] \
+  || { print "FAIL: the night over the last night's commit: rc=$rc $(tail -1 $nt/n/nightly.log)"; fail=1 }
+# It starts: another commit's night before it (an unfinished one and one not
+# counted at HEAD do not stop it), the Monday's weekly done, and a weekly
+# start with no done that is older than 18 hours (killed), said in a NOTE.
+nightly_reset
+print "$wdone\n2026-12-28 02:00:05 weekly start /w/2026-12-28 commit $h1 quick=0 devices=1\n2026-12-28 08:20:00 weekly done /w/2026-12-28 failed=0" > $nt/w/weekly.log
+print -l "2026-12-23 02:00:05 nightly start /n/a commit $h1 counted=1" "2026-12-23 05:30:00 nightly done /n/a GREEN failed=0" \
+  "2026-12-24 02:00:05 nightly start /n/b commit $h0 counted=1" "2026-12-25 02:00:05 nightly start /n/c commit $h0 counted=0" "2026-12-25 02:10:00 nightly done /n/c PARTIAL failed=0" > $nt/n/nightly.log
+nightly_run "2026-12-28 09:00:00"
+n=$((n + 1)); [[ $rc == 0 && "$(tail -1 $nt/n/nightly.log)" == *" nightly done $nt/n/2026-12-28 PARTIAL failed=0" && "$(head -1 $nt/n/2026-12-28/summary.md)" == "PARTIAL $h0: "* ]] \
+  || { print "FAIL: a night that may start: rc=$rc $(tail -1 $nt/n/nightly.log) / $(head -1 $nt/n/2026-12-28/summary.md 2>/dev/null)"; fail=1 }
+# Its base and its commits are those since the last green night; env.txt has
+# PATH and the tools, and nothing of the environment is in any file.
+n=$((n + 1)); grep -q "ab base $h1: the last green night's commit" $nt/n/2026-12-28/gates.log && grep -q "^$h0 " $nt/n/2026-12-28/summary.md && ! grep -q "^$h1 " $nt/n/2026-12-28/summary.md \
+  || { print "FAIL: the night's A/B base or its commits: $(grep 'ab base' $nt/n/2026-12-28/gates.log)"; fail=1 }
+n=$((n + 1)); grep -q '^PATH ' $nt/n/2026-12-28/env.txt && grep -q 'Swift version' $nt/n/2026-12-28/env.txt && ! grep -rq not-for-a-file $nt/n \
+  || { print "FAIL: the night's env.txt, or a value of the environment in a file"; fail=1 }
+nightly_reset; print "2026-12-28 02:00:05 weekly start /w/2026-12-28 commit $h1 quick=0 devices=1" > $nt/w/weekly.log
+nightly_run "2026-12-29 02:00:05"
+n=$((n + 1)); grep -q ' nightly start .* NOTE:.*never finished' $nt/n/nightly.log && grep -q ' nightly done ' $nt/n/nightly.log && grep -q "ab base .*: no green night before" $nt/n/2026-12-29/gates.log \
+  || { print "FAIL: a night after a killed weekly run: $(cat $nt/n/nightly.log | tr '\n' '/')"; fail=1 }
+# The summary from a directory: green, red (a failed gate and one that never
+# ended, both named), and the parts the morning reads.
+nightly_dir() {
+  rm -rf $nt/d; mkdir -p $nt/d/ab
+  print -l "2026-12-24 02:00:10 $h0 nightly gates: tsan-load soak ab" "2026-12-24 02:00:10 $h0 nightly last green $h2" > $nt/d/gates.log
+  print -l "2026-12-24 02:00:11 $h0 start tsan-load (swift: x) bound=10800s" "2026-12-24 03:59:00 $h0 end tsan-load rc=0 7129s leftover=0" \
+    "2026-12-24 03:59:00 $h0 start soak (swift: x) bound=3600s" >> $nt/d/gates.log
+  [[ $1 == green ]] && print -l "2026-12-24 04:04:00 $h0 end soak rc=0 300s leftover=0" "2026-12-24 04:10:00 $h0 end ab rc=0 357s leftover=0" >> $nt/d/gates.log
+  [[ $1 == red ]] && print -l "2026-12-24 04:04:00 $h0 end soak rc=1 300s leftover=0" >> $nt/d/gates.log
+  print "| kernel | workers | ratio |\n|---|--:|--:|\n| fib | 1 | **1.001** |" > $nt/d/ab/table.md
+  print "| margin | mark |\n|---|---|\n| a.wait | THIN |\n| b.wait |  |\n| c.wait | PAST |" > $nt/d/margins.md
+}
+nightly_dir green; got=$($root/scripts/nightly.sh --summary $nt/d)
+n=$((n + 1)); [[ $(print -r -- $got | head -1) == "GREEN $h0" ]] || { print "FAIL: a green night's first line: $(print -r -- $got | head -1)"; fail=1 }
+n=$((n + 1)); [[ $got == *"$h0 "*"$h1 "* && $got != *"
+$h2 "* && $got == *"| tsan-load | pass | 7129s |"* && $got == *"| fib | 1 | **1.001** |"* && $got == *"| a.wait | THIN |"* && $got == *"| c.wait | PAST |"* && $got != *"b.wait"* ]] \
+  || { print "FAIL: a night's summary lacks a part: $got"; fail=1 }
+nightly_dir red; got=$($root/scripts/nightly.sh --summary $nt/d)
+n=$((n + 1)); [[ $(print -r -- $got | head -1) == "RED $h0: soak ab(not run)" ]] || { print "FAIL: a red night's first line: $(print -r -- $got | head -1)"; fail=1 }
+rm -rf $nt
+# The night's LaunchAgent: every day but Monday at 02:00, the weekly's
+# ProcessType, a plist that parses; `just nightly-install` fills it and only
+# prints the launchctl commands (a stand-in launchctl records a call).
+pl=$(mktemp -d ${TMPDIR:-/tmp}/kajo-nightly-plist-XXXXXX)
+print '#!/bin/sh\necho "$*" >> '$pl'/launchctl-calls' > $pl/launchctl; chmod +x $pl/launchctl
+(cd $root && HOME=$pl PATH=$pl:$PATH just nightly-install) > $pl/out.txt 2>&1; rc=$?
+ip=$pl/Library/LaunchAgents/dev.katajamaki.kajo.nightly.plist
+n=$((n + 1)); [[ $rc == 0 && ! -e $pl/launchctl-calls ]] && grep -q "launchctl bootstrap gui/$(id -u) $ip" $pl/out.txt && ! grep -q '__' $ip \
+  || { print "FAIL: just nightly-install: rc=$rc $(cat $pl/out.txt | tr '\n' '/')"; fail=1 }
+n=$((n + 1)); [[ $(python3 -I -c 'import plistlib, sys
+p = plistlib.load(open(sys.argv[1], "rb")); w = plistlib.load(open(sys.argv[2], "rb"))
+print(sorted(d["Weekday"] for d in p["StartCalendarInterval"]), {(d["Hour"], d["Minute"]) for d in p["StartCalendarInterval"]}, p["ProcessType"] == w["ProcessType"], p["RunAtLoad"], p["ProgramArguments"][-1].endswith("/scripts/nightly.sh"))' $ip $root/scripts/launchd/dev.katajamaki.kajo.weekly.plist 2>&1) == "[0, 2, 3, 4, 5, 6] {(2, 0)} True False True" ]] \
+  || { print "FAIL: the night's plist: days, hour, ProcessType or program"; fail=1 }
+rm -rf $pl
+# Step D, the expected results (scripts/expected-results.txt): a diff that
+# touches a listed file prints the line before the gate list, one that does
+# not prints none, the exit status is the same, and a run's gates.log has it.
+flagged() { print -l -- "$@" | $root/scripts/check-tier.sh --dry-run --paths - | sed -n 's/^EXPECTED RESULTS CHANGED: //p' | tr '\n' ' ' }
+n=$((n + 1)); [[ $(flagged scripts/native-sends.txt Package.swift) == "scripts/native-sends.txt " ]] || { print "FAIL: a changed fixture of native sends is not flagged: '$(flagged scripts/native-sends.txt Package.swift)'"; fail=1 }
+n=$((n + 1)); [[ -z $(flagged Package.swift Tests/KajoCompilerTests/ToolsTests.swift) ]] || { print "FAIL: a diff with no expected result is flagged: $(flagged Package.swift Tests/KajoCompilerTests/ToolsTests.swift)"; fail=1 }
+n=$((n + 1)); [[ $(flagged Tests/KajoCompilerTests/Fixtures/margins/expected.md) == Tests/* ]] || { print "FAIL: a fixture compared byte for byte is not flagged"; fail=1 }
+print scripts/native-sends.txt | $root/scripts/check-tier.sh --full --dry-run --paths - > /dev/null; rc=$?
+n=$((n + 1)); [[ $rc == 0 ]] || { print "FAIL: the flag changed the exit status: rc=$rc"; fail=1 }
+# A number inside a script: the entry names the lines, and only a diff that
+# changes such a line is flagged (a scratch repository; a list of paths has
+# no lines, which is said).
+er=$(mktemp -d ${TMPDIR:-/tmp}/kajo-expected-XXXXXX)
+(cd $er && git init -q r && cd r && git config user.email t@t && git config user.name t && mkdir -p scripts && cp $root/scripts/native-check.sh $root/scripts/golden.sh scripts/ && git add scripts && git commit -qm base)
+expected_in() { KAJO_CHECK_REPO=$er/r $root/scripts/check-tier.sh --dry-run HEAD | sed -n 's/^EXPECTED RESULTS CHANGED: //p' | tr '\n' ' ' }
+print '# a comment, no number' >> $er/r/scripts/native-check.sh
+n=$((n + 1)); [[ -z $(expected_in) ]] || { print "FAIL: a comment in native-check.sh is flagged: $(expected_in)"; fail=1 }
+sed -i '' 's/KAJO_SIZE_CEILING_KERNEL:-[0-9]*/KAJO_SIZE_CEILING_KERNEL:-9999999/' $er/r/scripts/native-check.sh
+n=$((n + 1)); [[ $(expected_in) == "scripts/native-check.sh " ]] || { print "FAIL: a moved size ceiling is not flagged: '$(expected_in)'"; fail=1 }
+sed -i '' 's/fib:24682992/fib:24682993/' $er/r/scripts/golden.sh; git -C $er/r commit -qam moved
+got=$(KAJO_CHECK_REPO=$er/r $root/scripts/check-tier.sh --dry-run HEAD~1 | sed -n 's/^EXPECTED RESULTS CHANGED: //p' | tr '\n' ' ')
+n=$((n + 1)); [[ $got == "scripts/golden.sh scripts/native-check.sh " ]] || { print "FAIL: a committed checksum and ceiling are not both flagged: '$got'"; fail=1 }
+n=$((n + 1)); [[ $(print scripts/golden.sh | $root/scripts/check-tier.sh --dry-run --paths -) == *"expected results not judged (a list of paths has no lines): scripts/golden.sh"* ]] \
+  || { print "FAIL: a list of paths does not say it cannot judge scripts/golden.sh"; fail=1 }
+# In gates.log, over a run whose one gate is stood in for (it fails over no
+# rows, so the run's status is the gate's).
+print scripts/native-sends.txt | GL_MAC_SHELL=true GL_SHELL_MATRIX=true KAJO_CHECK_OUT=$er/out $root/scripts/check-tier.sh --only matrix-mac --paths - > $er/run.txt 2>&1; rc=$?
+n=$((n + 1)); [[ $rc == 1 && $(grep -c ' EXPECTED RESULTS CHANGED: scripts/native-sends.txt$' $er/out/gates.log) == 1 && -s $er/out/env.txt ]] \
+  || { print "FAIL: gates.log lacks the expected results' line: rc=$rc $(cat $er/out/gates.log 2>/dev/null | tr '\n' '/')"; fail=1 }
+rm -rf $er
+# No entry is stale: each names a file of the repository, and an entry for
+# lines names lines the file has.
+stale=$(zsh -c 'GL_ROOT=$1; source $1/scripts/gates-lib.sh; gl_expected_stale' es $root); rc=$?
+n=$((n + 1)); [[ $rc == 0 && -z $stale ]] || { print "FAIL: scripts/expected-results.txt has stale entries: $stale (rc=$rc)"; fail=1 }
 # AGENTS.md is loaded whole into every session and agent (process 2,
 # docs/modules/process-2.md): at most 12 KB, and no "@", which would
 # import a file at start. KAJO_AGENTS_MD names a stand-in for this test.
