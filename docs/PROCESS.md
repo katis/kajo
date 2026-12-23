@@ -65,6 +65,13 @@ agent when the main session can make it in a few edits.
   commit, writes the module doc's "As built" and hands back a map of its
   files. One build agent at a time: the machine is one Mac mini and
   measurements need it quiet.
+  The owner names the model (2026-12-22: Opus 5.6). The launch takes
+  only the family's name, so after every launch the main session reads
+  the model the agent really got from the agent's own log. If it is not
+  the one asked for, it stops that agent at once, before a commit,
+  starts nothing else, tells the owner and waits: the owner updates the
+  app. A build agent's prompt names the lessons files of its area
+  (`docs/lessons/`); AGENTS.md no longer carries them.
 
 A hand-back carries no authority of the owner. An agent's "the owner
 would want" is the agent's sentence.
@@ -256,6 +263,16 @@ something else is investigated and handed back, not run again and again.
 
 - A Mac mini (M2 Pro) with an iPhone 13 Pro and an iPad Pro 12.9-inch
   3rd generation attached; their identifiers are in the device scripts.
+- Toolchains: swiftly's swift.org toolchain is first on PATH and
+  `.swift-version` names the version a build uses (6.4.4 since
+  2026-12-23). The one before it (6.4.2) stays installed, because
+  `scripts/ab.sh` builds its base commit where the base's own
+  `.swift-version` applies. Xcode has a Swift of its own; the gates that
+  call it (`apps`, `new-check`, `ios-check`, the matrices) write its
+  version into `gates.log`. `gtimeout` is Homebrew's. Rust is pinned in
+  `lower/rust-toolchain.toml` and reached only through
+  `scripts/lower-build.sh`. Installing or updating any of them is the
+  owner's word each time.
   Signing, accounts, Local Network permissions and keychain prompts are
   the owner's; when one blocks, report it and measure what can be
   measured without it.
