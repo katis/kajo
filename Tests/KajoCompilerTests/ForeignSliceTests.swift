@@ -164,15 +164,20 @@ private func sliceRound(hot: Bool, broken: Bool, helper: Bool) throws -> SliceRo
     }
 
     /// The broken variant (`watcherIgnoresWaitedWork`, the start's watcher)
-    /// of both: every wake-up waits for a budget check, at least
-    /// `pollEvery` calls (one looper) or twice that (two). A round in which the watcher
-    /// still acted is void: a call it saw at two looks (one that lasted half
-    /// a millisecond: the start's own rule) gives a spare that then takes
-    /// every later wake-up. Up to eight rounds; one that is not void must
-    /// show the fault. In the plain gates only: under the loaded sanitizer
-    /// calls of 100 µs last half a millisecond so often that every round of
-    /// four was void (`~/kajo-scratch/ffi/part4e/build/runs/tsan-new-1.txt`).
-    @Test(.plainGatesOnly("ForeignSliceTests.broken"), arguments: [false, true], [false, true])
+    /// of both, by hand (`KAJO_SLICE_BROKEN=1`): every wake-up waits for a
+    /// budget check, at least `pollEvery` calls (one looper) or twice that
+    /// (two). A round in which the watcher still acted is void: a call it
+    /// saw at two looks (one that lasted half a millisecond: the start's own
+    /// rule) gives a spare that then takes every later wake-up. Up to eight
+    /// rounds; one that is not void must show the fault. By hand, not in a
+    /// gate: beside load calls of 100 µs last half a millisecond often
+    /// enough that the start's own rule acted in every round, under the
+    /// sanitizer (`~/kajo-scratch/ffi/part4e/build/runs/tsan-new-1.txt`,
+    /// four of four) and in the core tier's plain gate beside twelve loops
+    /// (`~/kajo-scratch/ffi/part4e/build/check/bundles/
+    /// swift-test-load.compiler.txt`, eight of eight); quiet, 0 or 1 of
+    /// eight were void.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["KAJO_SLICE_BROKEN"] != nil), arguments: [false, true], [false, true])
     func theStartsWatcherMakesTheWorkWaitForABudgetCheck(helper: Bool, hot: Bool) throws {
         var void = 0
         for round in 1...8 {
