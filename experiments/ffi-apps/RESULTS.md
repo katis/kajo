@@ -222,6 +222,13 @@ installed again, and the plain Sample over the trial's (`t6/shell-build.out`,
 3. **The iPhone**: the frameworks and the project's target took nothing of
    their own.
 
+## The gates
+
+The tier tool names the Swift tier for this directory's scripts and diff
+files. On a5d297ae seven of its eight gates ran, `failed=0` in 8755 s
+(`check/gates.log`); `linux` was left out, because the part's prompt forbids
+Docker, so they ran through `gates-lib.sh` and not through `just check`.
+
 ## Run again
 
 `scripts/`: `t1-read.sh`, `make-project.sh`, `build-mac.sh`,
