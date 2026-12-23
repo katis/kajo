@@ -123,7 +123,7 @@ device *ARGS:
 shell-matrix TARGET OUT *PARTS:
     scripts/shell-matrix.sh {{TARGET}} {{OUT}} {{PARTS}}
 
-# Gate tiers: the gates a diff owes against BASE (origin/master), decided from the files it touches and run one after another (`scripts/check-tier.sh --dry-run|--tier`; KAJO_CHECK_OUT, default .build/check/<date>/)
+# The fast gate over what differs from BASE (origin/master): the build, the plain tests, the kernel's tests, jit-default and the short gates the files owe; `--full` or `--tier smalltalk|swift|core` the whole tier, `--only "<gates>"` the named gates, `--dry-run` the list (KAJO_CHECK_OUT, default .build/check/<date>/)
 check *ARGS:
     scripts/check-tier.sh {{ARGS}}
 
@@ -153,6 +153,32 @@ weekly-install:
 weekly-status:
     -launchctl print gui/$(id -u)/dev.katajamaki.kajo.weekly
     -tail -5 $HOME/kajo-weekly/weekly.log
+
+# The nightly run by hand (the slow gates on the tree as checked out, ~/kajo-nightly/<date>/summary.md; refuses beside a process of Kajo or a weekly run)
+nightly:
+    scripts/nightly.sh
+
+# The nightly LaunchAgent (Tuesday to Sunday 02:00) copied to ~/Library/LaunchAgents/ with this checkout's paths; prints the launchctl commands, loads nothing
+nightly-install:
+    #!/bin/zsh
+    set -euo pipefail
+    src=scripts/launchd/dev.katajamaki.kajo.nightly.plist
+    dst=$HOME/Library/LaunchAgents/dev.katajamaki.kajo.nightly.plist
+    mkdir -p $HOME/kajo-nightly $HOME/Library/LaunchAgents
+    sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$PWD|g" $src > $dst
+    plutil -lint $dst
+    print "installed $dst (not loaded). To load it:"
+    print "  launchctl bootstrap gui/$(id -u) $dst"
+    print "To unload it:"
+    print "  launchctl bootout gui/$(id -u)/dev.katajamaki.kajo.nightly"
+
+# The nightly log's last lines and the last night's first line (GREEN or RED)
+nightly-status:
+    #!/bin/zsh
+    r=${KAJO_NIGHTLY_ROOT:-$HOME/kajo-nightly}
+    tail -5 $r/nightly.log 2>/dev/null || print "no night yet ($r/nightly.log)"
+    s=($r/*/summary.md(N.om[1]))
+    [[ -n $s ]] && print -r -- "$s: $(head -1 $s)" || print "no summary yet"
 
 # Module 11b: Kajo-<version>.dmg (the Kajo app, the checkout, the prebuilt frameworks), signed, notarized when KAJO_NOTARY_PROFILE names a profile
 dist VERSION:

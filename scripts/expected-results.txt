@@ -1,0 +1,48 @@
+# The expected results (docs/modules/process-2.md, step D): what a gate or a
+# test compares with. scripts/check-tier.sh prints `EXPECTED RESULTS CHANGED:
+# <file>` for each file of a diff that matches an entry, and the nightly run
+# lists them for the commits since the last green night. Nothing fails by it.
+#
+# An entry is a path or a glob (`*` also matches `/`). Where the expected
+# numbers live inside a script or a large test file, ` :: ` and an extended
+# regular expression follow: the file counts only when the diff adds or
+# removes a line that matches. scripts/check-tier-test.sh fails on an entry
+# that names no file, or lines the file does not have.
+
+# golden, linux's golden piece (it reads golden.sh), native-golden and
+# native-late: the kernels' published checksums; the test gates: the same.
+scripts/golden.sh :: [a-z]+:[0-9]{6,}
+scripts/native-check.sh :: [a-z]+:[0-9]{6,}
+Tests/KajoVMTests/Loader/Fixtures.swift :: ^ *\("[a-z]+", [0-9_]+\)
+
+# native-golden: the native sends of each kernel.
+scripts/native-sends.txt
+
+# native-cc: the size ceilings of the lowering's product module.
+scripts/native-check.sh :: KAJO_SIZE_CEILING_(KERNEL|SAMPLE):-[0-9]+
+
+# arc-check: the retain and release sites a C call's functions may have.
+scripts/check-hot-path-arc.sh :: '[A-Za-z]+\(' [0-9]+
+
+# broken-variants: how each by-hand broken variant must end.
+scripts/broken-variants.sh :: ^ *"[A-Za-z-]+\|(fail|pass)\|
+
+# check-tier-test: the outputs compared byte for byte.
+Tests/KajoCompilerTests/Fixtures/ab-table/*
+Tests/KajoCompilerTests/Fixtures/margins/*
+
+# The test gates: the generated app project and the performance report, byte
+# for byte; the native records' offsets (lower-test reads them too).
+Tests/KajoCompilerTests/Fixtures/app-project/*
+Tests/KajoCompilerTests/Fixtures/perf/*
+lower/record-offsets.txt
+
+# The test gates and linux: the tests that are sized, skipped or excused.
+Tests/KajoCompilerTests/TestSize.swift
+Tests/KajoVMTests/LinuxRows.swift
+Tests/KajoCompilerTests/DescriptorTests.swift :: ^    "Kajo[A-Za-z]+/[^"]+":
+Tests/KajoCompilerTests/ClosedShellCallsTests.swift :: ^    "[A-Za-z]+": "
+Tests/KajoVMTests/PlatformRuleTests.swift :: ^    "[A-Za-z/]+\.swift": "
+
+# seeded: the seeds at which each broken variant must be found.
+Tests/KajoVMTests/Seeded/SeededVariantTests.swift :: \.[A-Za-z]+: \[[0-9, ]+\]

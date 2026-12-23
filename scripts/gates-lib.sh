@@ -1,5 +1,5 @@
 # Gate tiers (docs/modules/gate-tiers.md): how one gate runs, sourced by
-# scripts/check-tier.sh and scripts/weekly.sh. Each gate is a name with a
+# scripts/check-tier.sh, scripts/nightly.sh and scripts/weekly.sh. Each gate is a name with a
 # command line, a bound and a check of its output; the command runs in the
 # repository root under `gtimeout` into <out>/<gate>.txt, and gates.log gets
 # a start line naming the commit and the toolchain and an end line with the
@@ -237,34 +237,142 @@ gl_skip() {
   gl_log "end $id rc=skip 0s"
 }
 
-# gl_weekly_ab_base <weekly.log> <head>: the commit of the last weekly run
-# that finished (a `weekly done` line after its `weekly start`, quick runs
-# not counted), or nothing when there is none or it is head (gate speed,
-# change 6: the weekly's A/B base).
-gl_weekly_ab_base() {
-  local log=$1 head=$2 c
+# gl_last_run <log> <kind> <counted> [<self dir>] [<word>]: "<commit> <dir>"
+# of the last run of <kind> (weekly, nightly) in its log that finished (a
+# `<kind> done <dir>` line after its `<kind> start <dir> commit <c>
+# <counted>` line), other than <self dir>; with <word> only a done line whose
+# next word it is (the night's GREEN). Nothing when there is none.
+gl_last_run() {
+  local log=$1
   [[ -r $log ]] || return 0
-  c=$(awk '$3 == "weekly" && $4 == "start" && $8 == "quick=0" { commit[$5] = $7 }
-           $3 == "weekly" && $4 == "done" && ($5 in commit) { last = commit[$5] }
-           END { print last }' $log)
+  awk -v kind="$2" -v counted="$3" -v self="${4:-}" -v word="${5:-}" '
+    $3 == kind && $4 == "start" { delete commit[$5]; if ($8 == counted) commit[$5] = $7 }
+    $3 == kind && $4 == "done" && ($5 in commit) && $5 != self && (word == "" || $6 == word) { last = commit[$5] " " $5 }
+    END { if (last != "") print last }' $log
+}
+
+# gl_base_commit <commit> <head>: the commit when this repository has it and
+# it is not head, else nothing (an A/B's base).
+gl_base_commit() {
+  local c=$1 head=$2
   [[ -n $c ]] || return 0
-  [[ $(git -C $GL_ROOT rev-parse -q --verify "$c^{commit}" 2>/dev/null) == $(git -C $GL_ROOT rev-parse -q --verify "$head^{commit}" 2>/dev/null) ]] && return 0
   git -C $GL_ROOT rev-parse -q --verify "$c^{commit}" > /dev/null 2>&1 || return 0
+  [[ $(git -C $GL_ROOT rev-parse -q --verify "$c^{commit}") == $(git -C $GL_ROOT rev-parse -q --verify "$head^{commit}" 2>/dev/null) ]] && return 0
   print -r -- $c
 }
+
+# gl_weekly_ab_base <weekly.log> <head>: the commit of the last weekly run
+# that finished (quick runs not counted), or nothing when there is none or it
+# is head (gate speed, change 6: the weekly's A/B base).
+gl_weekly_ab_base() { gl_base_commit "${$(gl_last_run $1 weekly quick=0)%% *}" $2 }
 
 # gl_weekly_previous_dir <weekly.log> <this run's dir>: the directory of the
 # last weekly run that finished before this one (quick runs not counted, as
 # for the A/B base), or nothing when there is none or it is gone (the weekly
 # margins: summary.md's --previous).
 gl_weekly_previous_dir() {
-  local log=$1 self=$2 d
-  [[ -r $log ]] || return 0
-  d=$(awk -v self="$self" '$3 == "weekly" && $4 == "start" && $8 == "quick=0" { started[$5] = 1 }
-           $3 == "weekly" && $4 == "done" && ($5 in started) && $5 != self { last = $5 }
-           END { print last }' $log)
-  [[ -n $d && -d $d ]] && print -r -- $d
+  local last=$(gl_last_run $1 weekly quick=0 $2)
+  local d=${last#* }
+  [[ -n $last && -d $d ]] && print -r -- $d
   return 0
+}
+
+# gl_weekly_open <weekly.log>: "<dir> since <date> <time>" when the last
+# `weekly start` has no `weekly done` (a run in progress, or one killed).
+gl_weekly_open() {
+  [[ -r $1 ]] || return 0
+  awk '$3 == "weekly" && $4 == "start" { open = $5; at = $1 " " $2 }
+       $3 == "weekly" && $4 == "done" && $5 == open { open = "" }
+       END { if (open != "") print open " since " at }' $1
+}
+
+# gl_busy: the processes of Kajo of this user outside this process's group,
+# by exact executable name, as "name(pid), ..."; nothing when none runs.
+# Under swiftly `swift build` and `swift test` are swift-package and
+# swiftpm-testing-helper (which ps cuts to swiftpm-testing-). GL_BUSY_PS
+# names a file with the list to read in place of ps (pid pgid name; the
+# tests').
+gl_busy() {
+  local own=$(ps -o pgid= -p $$ | tr -d ' ')
+  { if [[ -n ${GL_BUSY_PS:-} ]]; then cat $GL_BUSY_PS; else ps -U $(id -u) -o pid=,pgid=,ucomm=; fi } | awk -v own=$own '
+    { n = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", n); sub(/ +$/, "", n)
+      if ($2 != own && (n == "kajo" || n == "swift-build" || n == "swift-test" || n == "xcodebuild" ||
+                        n == "swift-package" || n ~ /^swiftpm-testing/ ||
+                        n == "KajoShell" || n == "Kajo" || n == "Sample" || n == "yes")) { printf "%s%s(%s)", sep, n, $1; sep = ", " } }'
+}
+
+# gl_gates_table <gates.log> <commit>: a run's gates as a Markdown table, one
+# row a gate from its last end line (weekly's and nightly's summaries).
+gl_gates_table() {
+  print "| gate | result | time | note |"
+  print "|---|---|--:|---|"
+  grep -E " $2 (end|skip) " $1 | awk '
+      $4 == "skip" { name = $5; sub(":$", "", name); why = $0; sub(/.* skip [^ ]*: /, "", why); reason[name] = why; next }
+      { name = $5; rc = $6; sub("rc=", "", rc); t = $7; note = ""
+        for (i = 8; i <= NF; i++) note = note (i > 8 ? " " : "") $i
+        r = (rc == "0") ? "pass" : (rc == "3" ? "skipped (codesign waited on a prompt)" : (rc == "skip" ? "skipped" : "FAIL (rc=" rc ")"))
+        res[name] = r; tm[name] = t; nt[name] = note; if (!(name in seen)) { seen[name] = 1; order[++n] = name } }
+      END { for (i = 1; i <= n; i++) { k = order[i]; x = nt[k]; if (k in reason) x = reason[k]
+              printf "| %s | %s | %s | %s |\n", k, res[k], tm[k], x } }'
+}
+
+# gl_env_file: <out>/env.txt, what the run was made with: PATH and the tools'
+# versions. Never the output of `env`: it holds the session's token.
+gl_env_file() {
+  { date '+%F %T'
+    print -r -- "PATH $PATH"
+    print -r -- ".swift-version $(cat $GL_ROOT/.swift-version 2>/dev/null)"
+    local t
+    for t in swift clang just gtimeout docker cargo; do print -r -- "$t $(command -v $t || print none)"; done
+    swift --version 2>&1
+    clang --version 2>&1 | head -1
+    print -r -- "xcode $(gl_xcode)"
+    print -r -- "rust pin $(sed -n 's/^channel *= *//p' $GL_ROOT/lower/rust-toolchain.toml 2>/dev/null)"
+    print -r -- "macOS $(sw_vers -productVersion) $(sw_vers -buildVersion)"
+  } > $GL_OUT/env.txt 2>&1
+}
+
+# The expected results (docs/modules/process-2.md, step D). An entry of
+# scripts/expected-results.txt is `<glob>` or `<glob> :: <ERE>`; the second
+# form counts only a file whose diff adds or removes a line the ERE matches.
+# gl_expected_entries: the entries, comments and blank lines left out.
+gl_expected_entries() { grep -vE '^[[:space:]]*(#|$)' $GL_ROOT/scripts/expected-results.txt }
+# gl_expected <repository> [<git diff arguments, one string each>...]: of the
+# files named on stdin, "changed <file>" for each that matches an entry, once;
+# with no diff to read, "unread <file>" for one only a line entry names.
+gl_expected() {
+  local repo=$1 f e glob re d hit unread; shift
+  local -a entries=("${(@f)$(gl_expected_entries)}")
+  while read -r f; do
+    hit=0 unread=0
+    for e in $entries; do
+      glob=${e%% :: *} re=
+      [[ $e == *" :: "* ]] && re=${e#* :: }
+      [[ $f == ${~glob} ]] || continue
+      if [[ -z $re ]]; then hit=1; break; fi
+      (( $# )) || { unread=1; continue }
+      for d in "$@"; do
+        git -C $repo diff --no-renames --no-color --no-ext-diff -U0 ${=d} -- $f 2>/dev/null \
+          | sed -n '/^@@/,$p' | sed -n 's/^[+-]//p' | grep -qE -- "$re" && { hit=1; break 2 }
+      done
+    done
+    if (( hit )); then print -r -- "changed $f"; elif (( unread )); then print -r -- "unread $f"; fi
+  done
+}
+# gl_expected_stale: each entry that names no tracked file, or lines its file
+# does not have.
+gl_expected_stale() {
+  local e glob re f ok
+  local -a files=("${(@f)$(git -C $GL_ROOT ls-files)}")
+  for e in "${(@f)$(gl_expected_entries)}"; do
+    glob=${e%% :: *} re= ok=0
+    [[ $e == *" :: "* ]] && re=${e#* :: }
+    for f in ${(M)files:#${~glob}}; do
+      [[ -z $re ]] && { ok=1; break }
+      grep -qE -- "$re" $GL_ROOT/$f && { ok=1; break }
+    done
+    (( ok )) || print -r -- "$e"
+  done
 }
 
 # jit-default: both runs' summaries name the hot JIT and no fallback, and

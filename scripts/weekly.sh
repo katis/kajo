@@ -88,14 +88,11 @@ mkdir -p $WROOT
 wlog() { print -r -- "$(date '+%F %T') $*" | tee -a $WROOT/weekly.log }
 
 # Anything of Kajo running, by exact executable name, outside our group.
-own=$(ps -o pgid= -p $$ | tr -d ' ')
-busy=$(ps -U $(id -u) -o pid=,pgid=,ucomm= | awk -v own=$own '
-  { n = $0; sub(/^ *[0-9]+ +[0-9]+ +/, "", n); sub(/ +$/, "", n)
-    if ($2 != own && (n == "kajo" || n == "swift-build" || n == "swift-test" || n == "xcodebuild" ||
-                      n == "swift-package" || n ~ /^swiftpm-testing/ ||
-                      n == "KajoShell" || n == "Kajo" || n == "Sample" || n == "yes")) { printf "%s %s(%s)", sep, n, $1; sep = "," } }')
+GL_ROOT=$root
+source $root/scripts/gates-lib.sh
+busy=$(gl_busy)
 if [[ -n $busy ]]; then
-  wlog "weekly refused: Kajo is running:$busy"
+  wlog "weekly refused: Kajo is running: $busy"
   exit 0
 fi
 
@@ -112,9 +109,7 @@ note=
 wlog "weekly start $out commit $(git rev-parse --short HEAD) quick=$QUICK devices=$DEVICES${note:+ NOTE:$note}"
 
 export KAJO_TEST_SIZE=full
-GL_ROOT=$root
 GL_OUT=$out
-source $root/scripts/gates-lib.sh
 GL_FUZZ_SECS=$(( QUICK ? 60 : 600 ))
 GL_RUNS=$(( QUICK ? 1 : 3 ))
 gl_init
@@ -174,16 +169,7 @@ fi
   [[ -n $note ]] && print "\nNOTE:$note"
   [[ -n $nodevice ]] && print "\n$nodevice"
   print "\n## Gates\n"
-  print "| gate | result | time | note |"
-  print "|---|---|--:|---|"
-  grep -E " $GL_COMMIT (end|skip) " $GL_LOG | awk '
-      $4 == "skip" { name = $5; sub(":$", "", name); why = $0; sub(/.* skip [^ ]*: /, "", why); reason[name] = why; next }
-      { name = $5; rc = $6; sub("rc=", "", rc); t = $7; note = ""
-        for (i = 8; i <= NF; i++) note = note (i > 8 ? " " : "") $i
-        r = (rc == "0") ? "pass" : (rc == "3" ? "skipped (codesign waited on a prompt)" : (rc == "skip" ? "skipped" : "FAIL (rc=" rc ")"))
-        res[name] = r; tm[name] = t; nt[name] = note; if (!(name in seen)) { seen[name] = 1; order[++n] = name } }
-      END { for (i = 1; i <= n; i++) { k = order[i]; x = nt[k]; if (k in reason) x = reason[k]
-              printf "| %s | %s | %s | %s |\n", k, res[k], tm[k], x } }'
+  gl_gates_table $GL_LOG $GL_COMMIT
   print "\n## Test sizes\n"
   print "KAJO_TEST_SIZE=$KAJO_TEST_SIZE for every gate. The size each suite printed:\n"
   for f in $out/*.txt(N); do
