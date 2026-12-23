@@ -2,7 +2,7 @@
 
 ## Status
 
-Briefed 2026-12-23 by the main session, after decision 135. The owner the
+Built and recorded 2026-12-23 (decision 136). Briefed the same day by the main session, after decision 135. The owner the
 same day, asked "Are there updates to Swift?" and told what the move takes:
 "Yeah, update Swift after". The main session installed the toolchain and
 pulled the Linux image at that word; this module changes the pins, measures
@@ -374,3 +374,38 @@ Not verified: a dmg or a hardened signature with a `kajo` built by 6.4.4;
 the iPad; why eight functions differ; the four words of the kernel image.
 The weekly run of 2026-12-28 is the first with 6.4.4, and its A/B's base
 builds with 6.4.2.
+
+## The main session's check
+
+Under a rule written before the agent started
+(`~/kajo-scratch/swift-644/verify/rule.txt`); outputs in
+`~/kajo-scratch/swift-644/verify/out/`.
+
+ - The diff from 8aaf7ff2 is the pins and this doc (eight files); the tree
+   was clean and nothing was pushed.
+ - A reader of its own (`verify/rd.py`) over the 360 raw launches of
+   `part1/speed-aligned/bench.txt` gives the agent's verdict kernel by
+   kernel: at 1 worker eight LEVEL and `st-closures` FASTER (0.9825 to
+   0.9844 in cycles, instructions equal), at 8 workers nine LEVEL, every
+   checksum the same. Its largest control is 0.0034 (`alloc`, the two
+   6.4.4 clones) where the agent's verdict file says 0.0019; the bound is
+   0.015 either way.
+ - Warnings counted with the colour codes stripped: the release builds 0
+   and the debug builds with tests 14, the same 14 under both compilers,
+   all in test files. The agent's table says 0 for the debug builds; its
+   grep met an escape code between the position and the word.
+ - `gates.log`: every start line names 6.4.4; the one failed gate is
+   `tsan-load` on `aSavedImageKeepsItsStops`; the margins table has one
+   PAST, that test's own wait.
+ - The test read: `answersVM` starts no protocol, so the image is saved
+   with no protocol Process and the resumed target's `DevProtocol start`
+   makes its Mutex new. The protocol Process then waited inside
+   `Mutex>>critical:` on its first use. Which Process took the Mutex, or
+   whether its Semaphore began with no signal, is not known.
+ - By the main session on 9902d11b: a release build (rc 0, 69 s), the
+   kernel image, `kajo test --jit off` (300 of 300, 13.7 s), `kajo test`
+   with the lowering's library named (engine `jit-hot`, 300 of 300,
+   11.4 s, 608 methods lowered), `just arc-check` (rc 0, 162 of 162
+   names; 7 s, a warm build of the tier's).
+ - Not repeated: the sanitizer, seeded and Linux runs, the padded block,
+   the 46 counted runs of the failed test.
