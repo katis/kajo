@@ -7,7 +7,8 @@ the owner was away. Part 1 is briefed and builds nothing of the product.
 Parts 2 to 4 waited for the owner's answers to three questions asked on
 2026-12-22; the owner answered on 2026-12-23, as recommended (the last
 section). They are sketched here and each is briefed after part 1's
-results; part 1 is still first.
+results. Part 1 is done (decision 135; "As measured" and "The main
+session's check of part 1" at the end).
 
 The order is the owner's: "then apps, then structures" (decisions 121 and
 122). The goal is the owner's of 2026-12-07: "I would like for it to be
@@ -286,3 +287,54 @@ Not met, or met with something:
 
 The starting positions: 1 and 2 right with the internal import; 3 right for
 the table, wrong for the request; 4 right; 5 right.
+
+## The main session's check of part 1
+
+2026-12-23, under `~/kajo-scratch/ffi/apps/verify/rule.txt`, written before
+the agent started. The record is
+`docs/decisions/135-calling-c-part-5-part-1.md`.
+
+What is not as it should be, first:
+
+- The main session began this check on a "completed" notice. The agent had
+  only ended its turn while its gates ran, and it was continued when they
+  ended. It removed builds while the main session launched its app beside
+  it. Nothing collided.
+- The agent could not run the Linux gate: the main session's prompt named
+  the tier and forbade Docker. The main session ran the Swift tier's four
+  Linux pieces on 9eeff164: `build golden kernel-test stop`, each rc 0.
+- Nothing on the phone was checked by the main session. The devices are
+  listed "available (paired)"; what is installed is the agent's word and
+  its two kept listings.
+- The agent's builds were read, not repeated.
+
+What was checked:
+
+- The diff 6e302d2b..9eeff164 touches `experiments/ffi-apps/` and this file
+  and nothing else. The tree was clean and nothing was pushed.
+- Each verdict against its file: the frameworks' logs (0 lines with
+  `warning:`, `BUILD SUCCEEDED`, libffi's sources and the engine's among
+  the C compiles for each platform), the symbol counts, the client's error
+  as printed, the launches' lines, the link errors as printed.
+- T3's and T5's counts counted again from their files: 53 712 and 70 176
+  bytes; 13 bindings, 11 functions, 3 libraries, 9 in the kernel's test
+  classes, 2 that cannot link.
+- The table, linked again by the main session for the Mac with a `main` of
+  its own under `-dead_strip` (`verify/out/v4.txt`): the section is 16
+  bytes with `libz/_crc32` and `libSystem/_getpid` bound; the control
+  without the used mark has no section; the missing function fails the
+  link by name; the two request objects link with nothing on the line.
+- The app, launched twice more by the main session with bindings of its
+  own (`verify/out/v3-on.txt`, `v3-none.txt`): `getpid` is the launch's
+  pid, `abs: -7` is 7, `crc32` of 'hello' is 907060870, and a declared
+  length of 6 for 5 bytes is refused before C is called. With the engine
+  not handed every call is the host's refusal.
+- The four patches apply to 6e302d2b, T2's after T1's, and all together
+  (`verify/out/v8.txt`).
+- The gates: `failed=0` in 8755 s, 0 issues, 0 sanitizer reports, no THIN
+  or PAST margin. Nothing of the agent's runs, no simulator is booted, and
+  the kept files hold no token and no output of `env`.
+
+Next: the owner's answer of 2026-12-23 ("Yeah, update Swift after") puts a
+small module that moves the repository to Swift 6.4.4 first; then part 2
+is briefed from these results.
