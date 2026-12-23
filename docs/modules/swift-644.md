@@ -250,3 +250,127 @@ are history and not pins: `Sources/CFFI/README.md` says in which container
 the Linux headers were made, and the example line at the top of
 `gates-lib.sh` is a log line of 2026-11-07. The compiler asked for no
 change.
+
+### Part 3, the gates
+
+**Not met: the core tier reads `failed=1`** in 15 556 s on d3cceb52 (code
+e1fd5d0a; d3cceb52 adds this file only) and was not run again. The failure
+is one test of `tsan-load`'s tools phase,
+`DevelopmentAnswersTests.aSavedImageKeepsItsStops`: no reply to
+`session.open` in 60 s on a resumed image with a stop standing. The same
+test failed the same way under 6.4.2 on 2026-12-13 (decision 114, cause
+not known), so the fault is older than this compiler. Under a clause
+written before the count (`~/kajo-scratch/swift-644/thin/clause.txt`), in
+the gate's own sanitizer build beside twelve loops (12 of 12 alive in
+every run), it failed 0 of 3 runs of the whole tools phase and 0 of 20
+runs alone with 6.4.2, and 0 of 3 and 0 of 20 with 6.4.4: no difference
+seen, and nothing learned about the rate or the cause (`counts.txt`).
+
+The failure's line is new, since decision 114's run printed none. The
+protocol Process stood in
+`DevProtocol class>>take:` at `lock critical:`, waiting on the Mutex's
+Semaphore, and the image's only other live Process was the stopped one,
+waiting in `DebugStop>>serve`. So no live Process held the lock, though
+`DevProtocol class>>start` makes a new Mutex in the resumed image. Read in
+`kernel/Development/DevProtocol.class.st`, no path takes that lock before
+the first request. That is a reading: nothing here forced the state, and
+whether the Semaphore lost its signal or a Process ended inside the lock
+is not known (`check/bundles/tsan-load.tools.txt`, line 170).
+
+The other 23 gates pass, each `leftover=0`:
+
+```
+2026-12-23 13:59:46 d3cceb52 check-tier core: 8 files from origin/master...HEAD (8aaf7ff2...d3cceb52) and the working tree (xcode=27.3/27C47)
+2026-12-23 13:59:46 d3cceb52 start check-tier-test (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=900s
+2026-12-23 14:00:21 d3cceb52 end check-tier-test rc=0 35s leftover=0
+2026-12-23 14:00:21 d3cceb52 start clean-build (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 14:00:42 d3cceb52 end clean-build rc=0 21s leftover=0
+2026-12-23 14:00:42 d3cceb52 start swift-test-load (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 14:17:09 d3cceb52 end swift-test-load rc=0 987s leftover=0
+2026-12-23 14:17:09 d3cceb52 start tsan-load (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=10800s
+2026-12-23 16:16:00 d3cceb52 end tsan-load rc=1 7131s leftover=0
+2026-12-23 16:16:00 d3cceb52 start ios-check (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:16:23 d3cceb52 end ios-check rc=0 23s leftover=0
+2026-12-23 16:16:23 d3cceb52 start arc-check (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:18:47 d3cceb52 end arc-check rc=0 144s leftover=0
+2026-12-23 16:18:47 d3cceb52 start seeded (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=2400s
+2026-12-23 16:23:38 d3cceb52 end seeded rc=0 291s leftover=0
+2026-12-23 16:23:38 d3cceb52 start golden (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:24:08 d3cceb52 end golden rc=0 30s leftover=0
+2026-12-23 16:24:08 d3cceb52 start native-golden (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:27:08 d3cceb52 end native-golden rc=0 180s leftover=0
+2026-12-23 16:27:08 d3cceb52 start native-kernel-test (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:28:59 d3cceb52 end native-kernel-test rc=0 111s leftover=0
+2026-12-23 16:28:59 d3cceb52 start native-cc (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:31:26 d3cceb52 end native-cc rc=0 147s leftover=0
+2026-12-23 16:31:26 d3cceb52 start native-jit (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:33:48 d3cceb52 end native-jit rc=0 142s leftover=0
+2026-12-23 16:33:48 d3cceb52 start test-release (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:41:10 d3cceb52 end test-release rc=0 442s leftover=0
+2026-12-23 16:41:10 d3cceb52 start model-check (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:42:31 d3cceb52 end model-check rc=0 81s leftover=0
+2026-12-23 16:42:31 d3cceb52 start soak (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 16:47:51 d3cceb52 end soak rc=0 320s leftover=0
+2026-12-23 16:47:51 d3cceb52 start fuzz (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=4200s
+2026-12-23 16:59:22 d3cceb52 end fuzz-kasm rc=0 601s runs=2041880 build=ok
+2026-12-23 16:59:22 d3cceb52 end fuzz-snapshot rc=0 601s runs=3168506 build=ok
+2026-12-23 16:59:22 d3cceb52 end fuzz-syntax rc=0 601s runs=706797 build=ok
+2026-12-23 16:59:22 d3cceb52 end fuzz-protocol rc=0 601s runs=1764463 build=ok
+2026-12-23 16:59:22 d3cceb52 end fuzz rc=0 691s leftover=0
+2026-12-23 16:59:22 d3cceb52 start apps (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) xcode=27.3/27C47 bound=3600s
+2026-12-23 17:02:37 d3cceb52 end apps rc=0 195s leftover=0
+2026-12-23 17:02:37 d3cceb52 start kernel-test (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 17:04:59 d3cceb52 end kernel-test rc=0 142s leftover=0
+2026-12-23 17:04:59 d3cceb52 start jit-default (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 17:07:22 d3cceb52 end jit-default rc=0 143s leftover=0
+2026-12-23 17:07:22 d3cceb52 start linux (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=3600s
+2026-12-23 17:36:08 d3cceb52 end linux rc=0 1726s leftover=0
+2026-12-23 17:36:08 d3cceb52 start new-check (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) xcode=27.3/27C47 bound=3600s
+2026-12-23 17:42:54 d3cceb52 end new-check rc=0 406s leftover=0
+2026-12-23 17:42:54 d3cceb52 start ab (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) bound=7200s
+2026-12-23 17:48:51 d3cceb52 end ab rc=0 357s leftover=0
+2026-12-23 17:48:51 d3cceb52 start matrix-mac (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) xcode=27.3/27C47 bound=21600s
+2026-12-23 18:03:23 d3cceb52 end matrix-mac rc=0 872s leftover=0
+2026-12-23 18:03:23 d3cceb52 start matrix-iphone (swift: Apple Swift version 6.4.4 (swift-6.4.4-RELEASE)) xcode=27.3/27C47 bound=25200s
+2026-12-23 18:19:02 d3cceb52 end matrix-iphone rc=0 939s leftover=0
+2026-12-23 18:19:02 d3cceb52 check-tier done core failed=1 15556s
+```
+
+By hand after the tier, on the same commit (`byhand/gates.log`):
+
+```
+2026-12-23 18:21:50 d3cceb52 end native-late rc=0 167s leftover=0
+2026-12-23 18:23:35 d3cceb52 end native-memory rc=0 105s leftover=0
+2026-12-23 18:23:36 d3cceb52 end lower-test rc=0 1s leftover=0
+```
+
+- **The Linux `tsan` piece**, one try: it does under 6.4.4 what it did under
+  6.4.2 (decision 63). The VM tests die in the sanitizer's own check
+  (`tsan_rtl.cpp:261`), the random programs then stop making progress, and
+  the piece was ended by its own bound at 10 830 s (`rc=137`). Not chased.
+  The changed `scripts/linux.sh` was run once alone before the tier (`build
+  golden kernel-test stop`, all rc 0), and `check-tier-test` too (283
+  checks).
+- **Warnings.** 0 in the clean build, `ios-check`, `apps` and every product of
+  `new-check`. The Linux build is not at 0 and was not before: a build from
+  the start gives 55 warning lines, 39 of them in `KajoVM`, the same 55
+  lines with 6.4.2 and 6.4.4 (`part2/warn-642.txt`, `warn-644.txt`). The
+  tier's own line reads 0 because its build was warm. Decision 63 had 36 in
+  `KajoVM`; the three more came between, with 6.4.2.
+- **The fuzzers.** "libFuzzer build: ok (Apple Swift version 6.4.4)" for all
+  four.
+- **The tier's A/B** compares the compilers again, its base built with 6.4.2
+  by the base commit's `.swift-version`: every row is 0.984 to 1.006 in
+  milliseconds with instructions at 1.000 and equal checksums.
+  `st-closures` reads 0.984 and 0.988, the row part 1 gives to placement.
+- **Gate times** against decision 134's tier (6.4.2, macOS 27.2): most are
+  within 10 s. `tsan-load` 7131 s against 6462, but 7071 in decision 135's
+  run with 6.4.2 on macOS 27.3.1, so the step came before this move.
+  `swift-test-load` 987 s against 854: 25 s more of build and the random
+  shard 884 s against 778 (850 in part 4d's tier), one run, not explained.
+  `model-check` 81 s against 61 and `linux` 1726 against 1831.
+
+Not verified: a dmg or a hardened signature with a `kajo` built by 6.4.4;
+the iPad; why eight functions differ; the four words of the kernel image.
+The weekly run of 2026-12-28 is the first with 6.4.4, and its A/B's base
+builds with 6.4.2.
