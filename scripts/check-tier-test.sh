@@ -270,7 +270,7 @@ rm -rf $dl
 # fails): a failed gate with that line, never a skip.
 n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop vm-tests vm-tests-load "* ]] \
   || { print "FAIL: the core tier's linux gate does not run its pieces"; fail=1 }
-n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop "* ]] \
+n=$((n + 1)); [[ $(print Package.swift | $root/scripts/check-tier.sh --full --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop [bound "* ]] \
   || { print "FAIL: the Swift tier's linux gate does not run its pieces"; fail=1 }
 # The weekly run's pieces (GL_LINUX_PIECES unset): the tests plain and
 # loaded, and no sanitizer piece (docs/decisions/63-linux.md).
@@ -772,7 +772,7 @@ check_fast "$fx" scripts/no-such-gate-script.sh
 n=$((n + 1)); [[ $(print scripts/no-such-gate-script.sh | $root/scripts/check-tier.sh --dry-run --paths -) == *"UNKNOWN script: scripts/no-such-gate-script.sh"* ]] \
   || { print "FAIL: the fast gate does not say an unknown script"; fail=1 }
 # The fast gate's linux is the four short pieces; the mode is said in both.
-n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop "* ]] \
+n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-tier.sh --dry-run --paths - | grep '^  linux: ') == "  linux: scripts/linux.sh build golden kernel-test stop [bound "* ]] \
   || { print "FAIL: the fast gate's linux gate does not run its four pieces"; fail=1 }
 mode() { print Package.swift | $root/scripts/check-tier.sh "$@" --dry-run --paths - | sed -n 's/^mode: \([a-z]*\).*/\1/p' }
 n=$((n + 1)); [[ "$(mode) $(mode --full) $(mode --tier core) $(mode --only 'soak seeded')" == "fast full full only" ]] \
@@ -915,7 +915,11 @@ n=$((n + 1)); [[ $(print scripts/golden.sh | $root/scripts/check-tier.sh --dry-r
   || { print "FAIL: a list of paths does not say it cannot judge scripts/golden.sh"; fail=1 }
 # In gates.log, over a run whose one gate is stood in for (it fails over no
 # rows, so the run's status is the gate's).
-print scripts/native-sends.txt | GL_MAC_SHELL=true GL_SHELL_MATRIX=true KAJO_CHECK_OUT=$er/out $root/scripts/check-tier.sh --only matrix-mac --paths - > $er/run.txt 2>&1; rc=$?
+# Only when the dry run names that one gate: with --only broken this would
+# start the tier's own gates.
+rc=-
+[[ $(print scripts/native-sends.txt | $root/scripts/check-tier.sh --only matrix-mac --dry-run --paths - | grep -c '^  [a-z0-9-]*: ') == 1 ]] \
+  && { print scripts/native-sends.txt | GL_MAC_SHELL=true GL_SHELL_MATRIX=true KAJO_CHECK_OUT=$er/out gtimeout 60 $root/scripts/check-tier.sh --only matrix-mac --paths - > $er/run.txt 2>&1; rc=$? }
 n=$((n + 1)); [[ $rc == 1 && $(grep -c ' EXPECTED RESULTS CHANGED: scripts/native-sends.txt$' $er/out/gates.log) == 1 && -s $er/out/env.txt ]] \
   || { print "FAIL: gates.log lacks the expected results' line: rc=$rc $(cat $er/out/gates.log 2>/dev/null | tr '\n' '/')"; fail=1 }
 rm -rf $er
