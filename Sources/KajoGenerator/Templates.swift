@@ -34,6 +34,12 @@ struct Templates {
         "\"-Wl,-force_load,$(KAJO_LOWERING)\" " + loweringEntries.map { "-Wl,-u,_kajo_lower_\($0)" }.joined(separator: " ")
     }
 
+    /// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): what makes a C
+    /// call (libffi and the engine over it), by the same rule again: a
+    /// `link: false` product of the Mac target, named by its Debug flags, and
+    /// there only when the project's KAJO_FOREIGN is YES.
+    static let foreignFrameworks = "-framework KajoForeign -framework CFFI"
+
     /// AOT 2 (docs/modules/aot-product.md): the native module's options. Since
     /// the Release module's part 4 (docs/modules/cranelift-release-part-4.md)
     /// the lowering makes the module, and its default is its product
@@ -88,7 +94,7 @@ struct Templates {
           prebuilt `kajo`, which has the lowering in it; no C compiler runs).
           The project's setting `KAJO_NATIVE` turns it off: `NO` in
           `project.yml`, or `KAJO_NATIVE=NO` on one `xcodebuild` line, and the
-          app runs its methods interpreted. Debug links no native module either way.
+          app runs its methods interpreted. Debug links no native module either way.\(macForeignReadme)
 
         Develop live from the Mac: run the Debug build, read the token off its
         pairing screen, and connect the tools or the CLI to `bonjour:<name>`;
@@ -110,6 +116,20 @@ struct Templates {
           runs); the launch argument `kajo-jit=off` runs them interpreted
           (`kajo-jit=hot|all|product|off`). Every Release build and the iOS
           builds carry no compiler.
+        """
+    }
+
+    /// The README's sentence on calling C (none without a Mac target).
+    var macForeignReadme: String {
+        guard spec.has(.macOS) else { return "" }
+        return """
+
+        - The app calls no C function unless you say so: `KAJO_FOREIGN: YES` in
+          `project.yml` (then `xcodegen generate`), or `KAJO_FOREIGN=YES` on one
+          `xcodebuild` line, and the Mac's Debug build calls any C function a
+          method binds. So can everyone who holds its pairing token, with all
+          that you may do on this Mac. Release and iOS builds call no C yet;
+          `Foreign whyNot` says why an app does not.
         """
     }
 
@@ -142,20 +162,26 @@ struct Templates {
         // The app's whole Swift, the same for every target: the bundled image
         // to Kajo. Debug adds the development half, which serves the
         // development protocol from launch, and on the Mac the compiler, which
-        // runs the hot JIT; Release links none of it.
+        // runs the hot JIT, and with the project's KAJO_FOREIGN what calls C;
+        // Release links none of it.
 
         import KajoApp
         #if DEBUG
         import KajoAppDevelopment
         #if os(macOS)
         import KajoAppJit
+        #if KAJO_FOREIGN
+        import KajoForeign
+        #endif
         #endif
         #endif
 
         @main enum Main {
             static func main() {
                 let app = KajoAppConfiguration(name: "\(name)", appClass: "\(name)App")
-                #if DEBUG && os(macOS)
+                #if DEBUG && os(macOS) && KAJO_FOREIGN
+                KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: KajoForeign.engine)
+                #elseif DEBUG && os(macOS)
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
                 #elseif DEBUG
                 KajoApplication.main(app, development: Development())
@@ -186,7 +212,8 @@ struct Templates {
 
     /// The dependencies both targets have: the prebuilt runtime, and the
     /// development half built for the compiler but linked by Debug alone;
-    /// the Mac target's also the compiler, the same way (`mac`).
+    /// the Mac target's also the compiler and what calls C, the same way
+    /// (`mac`).
     func dependencies(mac: Bool) -> String {
         """
             dependencies:
@@ -194,7 +221,7 @@ struct Templates {
                 product: KajoApp
               - package: Kajo
                 product: KajoAppDevelopment
-                link: false\(mac ? "\n      - package: Kajo\n        product: KajoAppJit\n        link: false" : "")
+                link: false\(mac ? "\n      - package: Kajo\n        product: KajoAppJit\n        link: false\n      - package: Kajo\n        product: KajoForeign\n        link: false" : "")
             preBuildScripts:
               - name: Build the native module
                 basedOnDependencyAnalysis: false
@@ -234,7 +261,12 @@ struct Templates {
                   # debug dylib), where the lowering's entries are looked up.
                   ENABLE_DEBUG_DYLIB: NO
                   KAJO_LOWERING: \(checkout)/Prebuilt/lib/libkajo_lower.a
-                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) \(Templates.compilerFrameworks) \(Templates.loweringFlags)
+                  # What KAJO_FOREIGN (above) turns on: the frameworks that call
+                  # C, and the condition Sources/App.swift hands them in under.
+                  KAJO_FOREIGN_LDFLAGS_YES: \(Templates.foreignFrameworks)
+                  KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
+                  SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
+                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) \(Templates.compilerFrameworks) \(Templates.loweringFlags) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
                 Release:
                   INFOPLIST_FILE: Info-macOS-Release.plist
                   OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
@@ -267,6 +299,19 @@ struct Templates {
         """ + dependencies(mac: false)
     }
 
+    /// The project's word that its Mac Debug build may call C (none without
+    /// a Mac target).
+    var foreignSetting: String {
+        guard spec.has(.macOS) else { return "" }
+        return """
+
+            # YES lets the Mac's Debug build call C functions, for everyone who
+            # holds its pairing token too; NO (the default) links nothing that
+            # can. Release and iOS builds call no C either way.
+            KAJO_FOREIGN: NO
+        """
+    }
+
     var projectYML: String {
         """
         # Generated by kajo new: the \(name) app \(platformsLine), over one Tonel directory (src/). `xcodegen generate`
@@ -290,7 +335,7 @@ struct Templates {
             # interpreted. Debug builds link no native module either way.
             KAJO_NATIVE: \(spec.native ? "YES" : "NO")
             KAJO_NATIVE_LDFLAGS_YES: -Wl,-force_load,$(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
-            KAJO_NATIVE_LDFLAGS_NO: ""
+            KAJO_NATIVE_LDFLAGS_NO: ""\(foreignSetting)
             GENERATE_INFOPLIST_FILE: NO
             PRODUCT_NAME: \(name)
             PRODUCT_BUNDLE_IDENTIFIER: \(spec.bundleIdentifier)

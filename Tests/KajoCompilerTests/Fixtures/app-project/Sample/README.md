@@ -31,6 +31,12 @@ bundled image to Kajo.
   The project's setting `KAJO_NATIVE` turns it off: `NO` in
   `project.yml`, or `KAJO_NATIVE=NO` on one `xcodebuild` line, and the
   app runs its methods interpreted. Debug links no native module either way.
+- The app calls no C function unless you say so: `KAJO_FOREIGN: YES` in
+  `project.yml` (then `xcodegen generate`), or `KAJO_FOREIGN=YES` on one
+  `xcodebuild` line, and the Mac's Debug build calls any C function a
+  method binds. So can everyone who holds its pairing token, with all
+  that you may do on this Mac. Release and iOS builds call no C yet;
+  `Foreign whyNot` says why an app does not.
 
 Develop live from the Mac: run the Debug build, read the token off its
 pairing screen, and connect the tools or the CLI to `bonjour:<name>`;

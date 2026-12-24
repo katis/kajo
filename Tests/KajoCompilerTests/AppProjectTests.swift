@@ -64,9 +64,9 @@ func scratchDirectory(_ tag: String) -> String {
         // Debug links the development objects, Release does not; neither
         // links the development product through Xcode.
         #expect(yml.components(separatedBy: "-framework KajoAppDevelopment -framework KajoDev").count == 3)
-        // The development product in both targets, the compiler's in the
-        // Mac target (part B).
-        #expect(yml.components(separatedBy: "link: false").count == 4)
+        // The development product in both targets, the compiler's (part B)
+        // and what calls C (calling C, part 5) in the Mac target.
+        #expect(yml.components(separatedBy: "link: false").count == 5)
     }
 
     @Test func thePinIsTheCheckoutsPrebuiltPackageInBothConfigurations() throws {
@@ -88,7 +88,7 @@ func scratchDirectory(_ tag: String) -> String {
         // The build phase compiles nothing: no swift, no toolchain.
         #expect(!script.contains("swift build") && !script.contains("swiftly"))
         let app = try #require(files.first { $0.path == "Sources/App.swift" }).text
-        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#endif\n#endif"))
+        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n"))
         #expect(files.contains { $0.path == "src/NotesApp.class.st" })
     }
 
@@ -109,7 +109,12 @@ func scratchDirectory(_ tag: String) -> String {
                   # debug dylib), where the lowering's entries are looked up.
                   ENABLE_DEBUG_DYLIB: NO
                   KAJO_LOWERING: /path/to/kajo/Prebuilt/lib/libkajo_lower.a
-                  OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT \(lowering)
+                  # What KAJO_FOREIGN (above) turns on: the frameworks that call
+                  # C, and the condition Sources/App.swift hands them in under.
+                  KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI
+                  KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
+                  SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
+                  OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT \(lowering) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
 
         """
         #expect(yml.contains(macDebug), "the Mac target's Debug configuration")
@@ -129,9 +134,11 @@ func scratchDirectory(_ tag: String) -> String {
             #expect(!config.contains("KajoAppJit") && !config.contains("KajoAOT") && !config.contains("kajo_lower"), "\(config)")
         }
         let app = try #require(files.first { $0.path == "Sources/App.swift" }).text
-        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#endif\n#endif\n"))
+        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#if KAJO_FOREIGN\nimport KajoForeign\n#endif\n#endif\n#endif\n"))
         #expect(app.contains("""
-                #if DEBUG && os(macOS)
+                #if DEBUG && os(macOS) && KAJO_FOREIGN
+                KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: KajoForeign.engine)
+                #elseif DEBUG && os(macOS)
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
                 #elseif DEBUG
                 KajoApplication.main(app, development: Development())
@@ -146,6 +153,32 @@ func scratchDirectory(_ tag: String) -> String {
             // (build-native.sh names KAJO_LOWER_LIB's libkajo_lower.dylib, a
             // tool's library for kajo aot, as before.)
             #expect(!f.text.contains("KajoAppJit") && !f.text.contains("_kajo_lower_") && !f.text.contains("KAJO_LOWERING"), "\(f.path)")
+        }
+    }
+
+    /// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): one setting, NO
+    /// as written, that the Mac target's Debug configuration alone reads;
+    /// the iOS target, every Release configuration and an iOS-only project
+    /// name nothing of what calls C.
+    @Test func callingCIsOneSettingOffAndOfTheMacDebugBuildAlone() throws {
+        let files = try generated(fixtureSpec)
+        let yml = try #require(files.first { $0.path == "project.yml" }).text
+        #expect(yml.components(separatedBy: "\n    KAJO_FOREIGN: NO\n").count == 2)
+        #expect(!yml.contains("KAJO_FOREIGN: YES"))
+        for once in ["-framework KajoForeign -framework CFFI", "$(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))",
+                     "$(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))", "product: KajoForeign\n        link: false"] {
+            #expect(yml.components(separatedBy: once).count == 2, "\(once) once")
+        }
+        let ios = try #require(yml.range(of: "Sample-iOS:"))
+        #expect(!yml[ios.lowerBound...].contains("FOREIGN") && !yml[ios.lowerBound...].contains("KajoForeign"))
+        for release in yml.components(separatedBy: "Release:").dropFirst() {
+            let config = release.components(separatedBy: "dependencies:").first ?? ""
+            #expect(!config.contains("FOREIGN") && !config.contains("KajoForeign"), "\(config)")
+        }
+        var spec = fixtureSpec
+        spec.platforms = [.iOS]
+        for f in try generated(spec) {
+            #expect(!f.text.contains("FOREIGN") && !f.text.contains("KajoForeign"), "\(f.path)")
         }
     }
 

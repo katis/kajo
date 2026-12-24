@@ -24,6 +24,10 @@ settings:
     KAJO_NATIVE: YES
     KAJO_NATIVE_LDFLAGS_YES: -Wl,-force_load,$(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
     KAJO_NATIVE_LDFLAGS_NO: ""
+    # YES lets the Mac's Debug build call C functions, for everyone who
+    # holds its pairing token too; NO (the default) links nothing that
+    # can. Release and iOS builds call no C either way.
+    KAJO_FOREIGN: NO
     GENERATE_INFOPLIST_FILE: NO
     PRODUCT_NAME: Sample
     PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.sample
@@ -46,7 +50,12 @@ targets:
           # debug dylib), where the lowering's entries are looked up.
           ENABLE_DEBUG_DYLIB: NO
           KAJO_LOWERING: /path/to/kajo/Prebuilt/lib/libkajo_lower.a
-          OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT "-Wl,-force_load,$(KAJO_LOWERING)" -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats
+          # What KAJO_FOREIGN (above) turns on: the frameworks that call
+          # C, and the condition Sources/App.swift hands them in under.
+          KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI
+          KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
+          OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT "-Wl,-force_load,$(KAJO_LOWERING)" -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
         Release:
           INFOPLIST_FILE: Info-macOS-Release.plist
           OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
@@ -58,6 +67,9 @@ targets:
         link: false
       - package: Kajo
         product: KajoAppJit
+        link: false
+      - package: Kajo
+        product: KajoForeign
         link: false
     preBuildScripts:
       - name: Build the native module

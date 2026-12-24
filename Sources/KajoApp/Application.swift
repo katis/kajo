@@ -41,6 +41,10 @@ import UIKit
 // and the app reads `kajo-jit=hot|all|product|off`; with none it takes
 // `KajoApplication.hotByDefault`. No argument, request or image method gives
 // an app a compiler its build does not carry.
+//
+// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): the Mac Debug build
+// of a project whose KAJO_FOREIGN is YES also passes what makes a C call
+// (`foreign: KajoForeign.engine`, under `#if KAJO_FOREIGN`), the same way.
 
 /// What a generated app tells the library: its name, the Smalltalk class
 /// whose class-side `open` starts it, the image it bundles, and the VM's
@@ -74,6 +78,37 @@ public struct KajoAppConfiguration: Sendable {
     func started(_ app: KajoAppRunner)
 }
 
+/// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): what a generated
+/// app hands its VM for calling C. The engine is the developer's word, given
+/// at the build (the project's KAJO_FOREIGN): with it the app calls C, also
+/// while it serves its development session; without it `Foreign whyNot` and
+/// every binding say how to give it. Nothing else is read: no argument, no
+/// environment, no request.
+enum AppForeign {
+    /// Nil for a release build without the engine, which hands its VM
+    /// nothing, as before (its release image refuses first in any case).
+    static func config(engine: ForeignEngine?, development: Bool) -> ForeignConfig? {
+        if let engine { return ForeignConfig(engine: engine) }
+        guard development else { return nil }
+        #if os(iOS)
+        return ForeignConfig(engine: standIn, refusal: refusal(iOS: true))
+        #else
+        return ForeignConfig(engine: standIn, refusal: refusal(iOS: false))
+        #endif
+    }
+
+    /// Why a development build without the engine calls no C.
+    static func refusal(iOS: Bool) -> String {
+        iOS ? "an iOS app calls no C yet; the Debug build of the project's Mac app can (KAJO_FOREIGN in project.yml)"
+            : "this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build Debug again"
+    }
+
+    /// The VM says a host's refusal only for a host that handed it an
+    /// engine. This one prepares nothing and calls nothing, and with a
+    /// refusal the VM never asks it to.
+    private static let standIn = unsafe ForeignEngine(prepare: { _, _ in nil }, release: { _ in }, call: { _, _, _, _ in })
+}
+
 /// One app: the runtime over the bundled image on a platform host, the
 /// app class opened, and, after its first frame, the development half told.
 @MainActor public final class KajoAppRunner {
@@ -83,6 +118,9 @@ public struct KajoAppConfiguration: Sendable {
     /// Part B: the compiler the app's build carries (a Debug build on the
     /// Mac), or nil.
     public let compiler: AppJit?
+    /// Calling C, part 5, part 2: what makes a C call, handed in by the Mac
+    /// Debug build of a project whose KAJO_FOREIGN is YES, or nil.
+    public let foreign: ForeignEngine?
     /// The launch's arguments and environment the engine's choice reads
     /// (`kajo-jit=`; the set-up's settings and seams). A test hands its own.
     public var arguments: [String] = CommandLine.arguments
@@ -94,11 +132,12 @@ public struct KajoAppConfiguration: Sendable {
     public var onShake: (() -> Void)?
 
     public init(configuration: KajoAppConfiguration, platform: ShellPlatform, development: AppDevelopment?,
-                compiler: AppJit? = nil) {
+                compiler: AppJit? = nil, foreign: ForeignEngine? = nil) {
         self.configuration = configuration
         self.platform = platform
         self.development = development
         self.compiler = compiler
+        self.foreign = foreign
     }
 
     /// Open the image (the bundled one, or `imagePath`) and run the app
@@ -127,6 +166,7 @@ public struct KajoAppConfiguration: Sendable {
         // name a program gives `Smalltalk snapshot:` goes into the app's
         // own folder, made on the first save.
         o.saves = KajoApplication.saveFolder()
+        o.foreign = AppForeign.config(engine: foreign, development: development != nil)
         // Part B: the engine. A choice the app cannot have is refused with a
         // line and the app runs as it would have; a choice whose set-up
         // fails falls back to the interpreter with one line (part A's rule).
@@ -343,7 +383,7 @@ public enum LaunchTrace {
 public enum KajoApplication {
     /// The running app, once its host exists.
     @MainActor public private(set) static var current: KajoAppRunner?
-    @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?, AppJit?)?
+    @MainActor static var pending: (KajoAppConfiguration, AppDevelopment?, AppJit?, ForeignEngine?)?
     /// Part B: whether a generated app that carries the compiler (a Debug
     /// build on the Mac) runs the hot JIT when no `kajo-jit=` is given,
     /// decided by the rule of docs/modules/mac-apps-jit-part-b.md, step 4,
@@ -361,11 +401,13 @@ public enum KajoApplication {
     /// Run the app: the platform's application object, the host, the
     /// runtime, the app class opened after the first frame. `development`
     /// is a development build's half (nil in a release build); `compiler`
-    /// the compiler a Debug build on the Mac carries (nil elsewhere).
+    /// the compiler a Debug build on the Mac carries (nil elsewhere);
+    /// `foreign` what makes a C call, in a Mac Debug build whose project
+    /// says KAJO_FOREIGN: YES (nil elsewhere).
     @MainActor public static func main(_ configuration: KajoAppConfiguration, development: AppDevelopment? = nil,
-                                       compiler: AppJit? = nil) -> Never {
+                                       compiler: AppJit? = nil, foreign: ForeignEngine? = nil) -> Never {
         if let kernel = KernelBench.requested() { exit(KernelBench.run(kernel)) }
-        pending = (configuration, development, compiler)
+        pending = (configuration, development, compiler, foreign)
         #if os(macOS)
         // No window restoration: after a crash AppKit would ask, in a modal
         // alert at launch, whether to reopen windows (the Smalltalk windows
@@ -388,8 +430,8 @@ public enum KajoApplication {
     /// Make the runner on `platform` and open the app after the first frame
     /// (iOS kills an app that blocks its main thread at launch).
     @MainActor static func launch(on platform: ShellPlatform) -> KajoAppRunner? {
-        guard let (c, d, j) = pending else { return nil }
-        let r = KajoAppRunner(configuration: c, platform: platform, development: d, compiler: j)
+        guard let (c, d, j, f) = pending else { return nil }
+        let r = KajoAppRunner(configuration: c, platform: platform, development: d, compiler: j, foreign: f)
         current = r
         LaunchTrace.step("host-ready")
         DispatchQueue.main.async {
