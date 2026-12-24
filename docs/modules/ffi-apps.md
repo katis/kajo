@@ -565,3 +565,160 @@ space; its setting is changed in `project.yml` as a developer changes it.
 It answers nil, the app's own pid and 891568578. The second project takes
 90 s. Since the two modules are in an app now, a change of `Sources/CFFI/`
 or `Sources/KajoForeign/` owes `new-check` in the fast gate.
+
+## As built, part 3, step 0 (2026-12-24)
+
+Two items from e5a0efdd: 0a in a63f3104, 0b in dfdf3359. The raw files are
+under `~/kajo-scratch/ffi/apps/part3-step0/`. No expected result changed: no
+kernel checksum moved.
+
+What is not met, or not as one might expect:
+
+- **The protocol gates read `failed=2`** (`check-protocol/gates.log`),
+  where the brief asks for 0.
+  - `soak`: one wrong answer in the random programs,
+    `exhaustedReserveOffload`, interpreted, seed 489 of 1000:
+    `doesNotUnderstand #+` in `root` at pc 517, and nil where the model says
+    92194. The program calls no C and serves nothing. Counted under a rule
+    written first (`thin/rule.txt`): the configuration alone, 1000 seeds a
+    run, 0 of 60 runs on this step's code and 0 of 60 on the start; the whole
+    soak 0 of 6 and 0 of 6. So it was seen once, on this step's code, and not
+    reproduced on either side. It is a wrong answer of the VM or of the
+    test's model, its cause is not known, and the soak is not called passed.
+  - `seeded`: its tests did not run. The gate calls `script`, which refuses a
+    standard input that is a socket, as a background shell's is. With
+    `< /dev/null` it reads `rc=0` (`check-seeded/gates.log`).
+- **0b is not the fault behind the missing reply to `session.open`**
+  (decisions 102, 114, 136). That fault stays open; what was read is below.
+- 0b changed two primitives of the host surface beside the kernel. The
+  kernel alone cannot close the time between the resume and the moment the
+  resume list is told: only the host knows that nothing is registered yet.
+- An image of this kernel needs this VM: an older VM refuses primitive 160's
+  argument and serves nothing. An older image in this VM serves as before,
+  without 0b's rule.
+- 0a's rows on the head are 0.1 to 1.6 percent slower than the start's in
+  all twelve time rows, at equal instructions and inside the rule's bound of
+  3 percent. The main loop lies at 56 mod 64 against 28. The rule did not ask
+  for a second layout and none was run.
+
+### 0a: a new test switch moves nothing
+
+`switches` is the last stored field of `ForeignState`, and of
+`ForeignConfig`, whose fields after it a new switch moved as well. A new
+switch goes after `awaySeam`, the last one: a call reads the ones before it
+where they lie. Not chosen: a reference. It needs a load, or a load and a
+retain, at each of the reads on the call's path, and "last" costs nothing.
+
+`ForeignStateLayoutTests` (FFI-31) reads the order in the source, on every
+system; the offsets in the running class, on the Mac; and the places of the
+19 switches a call reads. On the order before a63f3104 it fails
+(`0a/test-first.txt`; that run also shows places not filled in yet). In a
+scratch copy a switch put in the middle fails it (14 places), a field after
+the switches fails it, and a switch put last passes (`0a/plants.txt`).
+
+The rule was written before any number (`0a/rule.txt`); decision 134's
+programs and scripts, seven rounds, the start built in two places as the
+control. Every clause reads yes.
+
+| instructions a call | start | start again | head |
+|---|--:|--:|--:|
+| `labs`, interpreted | 1104.39 | 1104.40 | 1104.40 |
+| a buffer, interpreted | 1882.45 | 1882.46 | 1882.46 |
+| a span, interpreted | 2155.47 | 2155.48 | 2155.47 |
+| `labs`, hot | 1145.81 | 1145.78 | 1146.08 |
+| a buffer, hot | 1836.47 | 1836.55 | 1836.28 |
+| a span, hot | 2108.01 | 2108.06 | 2108.69 |
+
+Five of the 21 launches of the hot `labs` row at eight callers entered no
+compiled code and do not count; without them the row reads 21 670 and 21 814
+µs, inside the bound.
+
+The disassembly (16 objects and `ForeignEngine`, 3774 functions;
+`0a/classify-*.txt`):
+
+- Start against head: `interpret` is the same. On the call's path every
+  difference is an offset, and each function has as many instructions as
+  before. The state's and the config's initializers and deinitializers
+  store and release in another order. `foreignBinding`, which resolves a
+  binding and is not on the call's path, has other registers; it differs
+  between two builds of the start as well when one holds a planted switch.
+- Head against head with one switch planted last: in `ForeignCall.o` only the
+  state's making and size and a default argument that makes the switches
+  differ.
+- The control, the start with the same plant: `foreignArgument` and
+  `foreignSpanArgument` load `checking` one byte further on.
+- `just arc-check` prints the same for both but for the loop's address.
+
+### 0b: a resumed image ends its request Processes
+
+**The rule.** The Semaphore registered with the host names the serving. A
+request carries the one it came under. Primitive 161 takes it as a second
+argument with a reply, and the host sends the line on only while it is the
+registered one; primitive 160 gives a request to the protocol Process of the
+registered one alone. A saved image's Semaphore is registered with nobody.
+
+**Where the image resumes its protocol**
+(`DevProtocol class>>resumeAfterSnapshot`, told by the resume list):
+
+1. The old protocol Process ends. It may stand inside a request.
+2. The sessions and the pending requests are let go.
+3. A new Semaphore is registered, with a protocol Process of its own.
+4. The old request Processes are terminated one after another, each within
+   `Process unwindBudgetMs`. The new host is served meanwhile.
+
+**A request that was half done** unwinds: its `ensure:` blocks run, and it
+answers nobody. One that had not run yet runs nothing. One that ends before
+the list is told ends by itself, and its reply is refused. The request that
+saved the image goes on, because it tells the list. A request stopped for the
+debugger was answered when it stopped and keeps its stop. What a request had
+changed before the save stays changed.
+
+**Two things beside it.** A host's `start` can run before the list is told
+in an image that was saved while it did not serve; the hook then dropped the
+new host's sessions. It leaves such a serving alone now. And a reply is taken
+only once its result is written, so a request that ends while it writes is
+answered with an error, where it was not answered at all.
+
+A release image has no protocol Process, so the hook returns at once, and
+primitives 159 to 161 fail there as before.
+
+**The tests** (`ResumedRequestTests`, DEV-13 and DEV-14): four of the six
+that can run on a63f3104 fail there (`0b/failing-before.txt`): the new client
+is sent the old reply; the held Process waits on for ever; the protocol
+Process answers the request it was taking; the hook drops this host's
+session. The other two hold what must stay. The seventh is the broken
+variant, `ShellBridge.anyRegistrationPasses`: the old reply arrives.
+
+**The models.** None speaks of what changed. `docs/models/save-hold.md`
+models the scheduler up to the save ("What it models", its table of steps)
+and names no resume, Semaphore, request or connection;
+`docs/models/run-slots.md` names none either. No wait, wake, lock order or
+atomic of a protocol is new: the registration is read under the inbox's own
+lock.
+
+### The missing reply to `session.open`: not this fault
+
+- Decision 102's test saves no image.
+- In 114's and 136's test nothing serves when the image is saved, so it holds
+  no request Process. 136's kept line says `requests=0` and names two live
+  Processes: the stopped one and the new protocol Process, on the Mutex in
+  `take:`.
+- 102 and 114 are older than the protocol's place on the resume list (134),
+  so the hook did not cause them.
+- Since 134 the hook could run beside a `start` of the new host and take the
+  same Mutex. That is a second user of the Mutex in 136's test, which its
+  reading did not name. It cannot now. Whether it had a part in 136's
+  failure is not known.
+
+### The gates
+
+On dfdf3359, the last commit of code; this section came after it.
+
+- `just check` (`check/gates.log`): `check-tier done fast failed=0 2046s`,
+  14 gates, every one `rc=0` and `leftover=0`, no margin THIN or PAST.
+- `just check --only tsan-load,seeded,model-check,soak`
+  (`check-protocol/gates.log`): `failed=2 7796s`. `tsan-load` `rc=0` in
+  7113 s with no sanitizer report, `model-check` `rc=0`; `seeded` and `soak`
+  above.
+- Each of the 11 new tests alone: 20 of 20 plain and 20 of 20 under the
+  sanitizer (`runs/count-plain.txt`, `runs/count-tsan.txt`).
