@@ -33,7 +33,7 @@
 # scripts/check-tier-test.sh.
 set -uo pipefail
 root=${0:A:h:h}
-gates=(tsan-load test-release soak seeded model-check fuzz native-golden native-kernel-test native-cc native-jit linux ab matrix-mac)
+gates=(tsan-load test-release soak seeded model-check fuzz native-golden native-kernel-test native-cc native-jit linux apps new-check ab matrix-mac)
 if [[ ${1:-} == --gates ]]; then print -r -- "$gates"; exit 0; fi
 GL_ROOT=$root
 source $root/scripts/gates-lib.sh

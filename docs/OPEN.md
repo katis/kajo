@@ -11,9 +11,7 @@ Nothing here blocks work.
 ## Next, in order
 
 1. The process change (`docs/modules/process-2.md`, 137): steps A to D
-   are built. Left: `apps` and `new-check` into the night, `just check
-   --only` with more than one gate, the invariants list and the status
-   page (step E).
+   are built. Left: the invariants list and the status page (step E).
 2. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
    generated app's Mac Debug build calls C; part 3, a Release app's table;
    part 4, the iPhone. Then structures.
@@ -63,9 +61,8 @@ Nothing here blocks work.
    image ends the request Processes it was saved with (134).
  - The lessons files are sorted by a script; merging duplicates, area by
    area, is not done (process 2).
- - `apps` and `new-check` join the nightly run, about ten minutes (137):
-   with `ios-check`, `arc-check` and `swift-test-load` they are in no night,
-   and a break the fast gate does not give to one of them shows on Monday.
+ - `ios-check`, `arc-check` and `swift-test-load` are in no night: a break
+   the fast gate does not give to one of them shows on Monday (137).
 
  - ThreadSanitizer does not see one thread's copy of a whole struct that
    holds references while another writes it (138). The publisher's state

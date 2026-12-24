@@ -13,7 +13,7 @@ same commit.
 | When | What | Takes |
 |---|---|---|
 | Before a push | `just check [base]`: the fast gate | 19 minutes and the short gates the files owe |
-| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 3.3 hours |
+| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 3.5 hours |
 | Mondays, 02:00 | `scripts/weekly.sh`: every gate, full test sizes, the devices | about 6.3 hours |
 
 `just check [base]` (`scripts/check-tier.sh`) reads `git diff --name-only
@@ -25,9 +25,10 @@ diff owes nothing and exits 0 at once. Its options:
    tier it leaves to the night and to the weekly run.
  - `--full` runs the files' whole tier (below); `--tier
    smalltalk|swift|core` a tier by name.
- - `--only "<gate> ..."` runs the named gates and no others: the core's
-   protocols owe `just check --only "tsan-load seeded model-check soak"`
-   beside the fast gate.
+ - `--only <gate>,<gate>` runs the named gates and no others: the core's
+   protocols owe `just check --only tsan-load,seeded,model-check,soak`
+   beside the fast gate. (With commas: `just` hands a quoted list on as
+   separate words.)
 
 `KAJO_CHECK_OUT` moves the output (a module's goes to
 `~/kajo-scratch/<module>/check`). The output directory holds one file a
@@ -79,7 +80,7 @@ The table `script_owes` in the same file has a row for every file under
 nightly` by hand): `tsan-load` `test-release` `soak` `seeded` `model-check`
 `fuzz` (600 s a target) `native-golden` `native-kernel-test` `native-cc`
 `native-jit` `linux` (build golden kernel-test stop vm-tests vm-tests-load)
-`ab` `matrix-mac`. The A/B's base is the last green night's commit, and
+`apps` `new-check` `ab` `matrix-mac`. The A/B's base is the last green night's commit, and
 `origin/master~1` before there is one.
 
 It writes `~/kajo-nightly/<date>/` with a `summary.md` whose first line is
@@ -96,7 +97,7 @@ finished night. A night over a dirty tree or off master says so in its
 first line and is not counted: the commit is run again.
 
 Not in the night, so found on Monday at the latest: `swift-test-load`,
-`ios-check`, `arc-check`, `apps`, `new-check`, `native-late`,
+`ios-check`, `arc-check`, `native-late`,
 `native-memory`, `lower-test`, plain `tsan`, `broken-variants` and the
 devices, each unless the fast gate ran it for the files it reads.
 

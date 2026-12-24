@@ -31,11 +31,11 @@ The fast gate is `just check`: the build, the plain test gate, the
 kernel's tests, `jit-default` and the gate scripts' own test, with the
 short gates the diff's files owe (`docs/GATES.md` has the table). `just
 check --dry-run` also says what it leaves to the night and to the weekly
-run. The protocol kind's other gates are `just check --only "tsan-load
-seeded model-check soak"`; `just check --full` is the whole tier.
+run. The protocol kind's other gates are `just check --only
+tsan-load,seeded,model-check,soak`; `just check --full` is the whole tier.
 The slow gates (the loaded sanitizer, the release suite, the soak, the
 seeded scheduler, the models, the fuzzers, the native gates, Linux's VM
-tests, the A/B, the Mac matrix) run every night on master's head
+tests, the apps' builds, the A/B, the Mac matrix) run every night on master's head
 (`scripts/nightly.sh`), and everything, with the devices, weekly.
 
 The morning rule: before any work starts, the last night's summary is
@@ -291,7 +291,7 @@ something else is investigated and handed back, not run again and again.
   `~/kajo-weekly/<date>/summary.md` and reports what failed.
 - **The nightly run** (`scripts/nightly.sh`, a LaunchAgent) starts at
   02:00 on Tuesday to Sunday, runs on the tree as checked out when HEAD is
-  not the last finished night's commit, and takes about 3.3 hours. Nothing
+  not the last finished night's commit, and takes about 3.5 hours. Nothing
   of Kajo runs from 01:45 until its `nightly done` line in
   `~/kajo-nightly/nightly.log`, containers included; a process of Kajo
   alive at 02:00 means no night, with a line that names it. The tree is

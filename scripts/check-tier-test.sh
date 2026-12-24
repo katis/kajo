@@ -782,6 +782,14 @@ n=$((n + 1)); [[ $(print Sources/KajoVM/Marking/X.swift | $root/scripts/check-ti
   || { print "FAIL: --only does not run the gates it names"; fail=1 }
 n=$((n + 1)); [[ $(print docs/x.md | $root/scripts/check-tier.sh --only fuzz --dry-run --paths - | grep '^  fuzz: ') == *" 600 "*" kasm snapshot syntax protocol (check: fuzz)"* ]] \
   || { print "FAIL: --only fuzz over a docs diff does not run the four targets whole"; fail=1 }
+# The comma form is the one `just check --only` can carry: just hands the
+# recipe's arguments on unquoted, so "a b" arrives as two words.
+n=$((n + 1)); [[ $(print docs/x.md | $root/scripts/check-tier.sh --only seeded,soak --dry-run --paths - | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ') == "seeded soak " ]] \
+  || { print "FAIL: --only seeded,soak does not run those two gates"; fail=1 }
+if command -v just > /dev/null; then
+  n=$((n + 1)); [[ $(cd $root && just check --only seeded,soak --dry-run 2>/dev/null | sed -n 's/^  \([a-z0-9-]*\): .*/\1/p' | tr '\n' ' ') == "seeded soak " ]] \
+    || { print "FAIL: just check --only seeded,soak does not run those two gates"; fail=1 }
+fi
 print Package.swift | $root/scripts/check-tier.sh --only "no-such-gate" --dry-run --paths - > /dev/null 2>&1; rc=$?
 n=$((n + 1)); [[ $rc == 2 ]] || { print "FAIL: --only with an unknown gate: rc=$rc, want 2"; fail=1 }
 # What the fast gate leaves out of a diff's full list runs in the night or in
@@ -806,7 +814,7 @@ done
 # stand-ins: GL_BUSY_PS a process list (pid pgid name), KAJO_WEEKLY_ROOT the
 # weekly's log, KAJO_NIGHTLY_NOW the clock. KAJO_NIGHTLY_ONLY=nothing in
 # every start here, so a refusal that is broken starts no gate.
-n=$((n + 1)); [[ $night == "tsan-load test-release soak seeded model-check fuzz native-golden native-kernel-test native-cc native-jit linux ab matrix-mac" ]] \
+n=$((n + 1)); [[ $night == "tsan-load test-release soak seeded model-check fuzz native-golden native-kernel-test native-cc native-jit linux apps new-check ab matrix-mac" ]] \
   || { print "FAIL: nightly.sh --gates is '$night'"; fail=1 }
 nt=$(mktemp -d ${TMPDIR:-/tmp}/kajo-nightly-XXXXXX)
 h2=$(git -C $root rev-parse --short HEAD~2)

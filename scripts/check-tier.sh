@@ -11,10 +11,12 @@
 # on a usage error.
 #
 #   scripts/check-tier.sh [--dry-run] [--full] [--tier none|smalltalk|swift|core]
-#                         [--only "<gate>..."] [--paths <file>|-] [base]
+#                         [--only <gate>,<gate>...] [--paths <file>|-] [base]
 #
 # --only runs the named gates and no others (the core's protocols owe
-# tsan-load, seeded, model-check and soak beside the fast gate).
+# tsan-load, seeded, model-check and soak beside the fast gate). The names
+# are parted by commas, or by spaces in one quoted word; `just check` hands
+# its arguments on unquoted, so through it only the commas work.
 #
 # A file of the diff that scripts/expected-results.txt lists is printed as
 # `EXPECTED RESULTS CHANGED: <file>` before the gates and in gates.log; it
@@ -66,7 +68,7 @@ while (( $# )); do
   case $1 in
     --dry-run) dry=1 ;;
     --full) full=1 ;;
-    --only) only=${2:?--only "<gate>..."}; shift ;;
+    --only) only=${2:?--only <gate>,<gate>...}; shift ;;
     --tier) tier=${2:?--tier none|smalltalk|swift|core}; shift ;;
     --paths) paths=${2:?--paths <file>|-}; shift ;;
     -h|--help) sed -n '2,/^set -uo/p' $0 | sed '$d'; exit 0 ;;
@@ -334,7 +336,7 @@ if [[ $mode == fast ]]; then
   print "left to the night: ${tonight:-none}"
   print "left to the weekly run: ${weekly:-none}"
 elif [[ $mode == only ]]; then
-  gates=(${=only})
+  gates=(${=${only//,/ }})
 fi
 
 GL_OUT=${KAJO_CHECK_OUT:-$root/.build/check/$(date +%F)}
