@@ -185,3 +185,16 @@ that ends with an error before its store.
  - `seeded` alone from a background shell whose standard input is a socket
    (`seeded-stdin.txt`): `rc=0`, 17 tests. The run before the change is
    part 3 step 0's `check-protocol/seeded.txt`: no test, `rc=1`.
+ - The new tests and both configurations under ThreadSanitizer beside
+   twelve busy loops: `rc=0`, 0 reports (`tsan-*.txt`).
+
+### Item 2: the hunt
+
+The rule is `rule.txt`, written before the first run. The loop ran the
+soak whole on 8778e875, which has the old heap and item 1's report, since
+only a hit there could say whether the soak's own failure was this one.
+**Not reproduced by nature in 53 runs** (2026-12-24 20:16 to 2026-12-25
+01:08, `hunt/hunt.log`): no wrong answer and no root's error in any
+configuration. So the cause stands on the forced runs. One whole soak of
+71278bd0, the new heap, passed too (`hunt/head-0.short`). Neither calls
+the soak passed.
