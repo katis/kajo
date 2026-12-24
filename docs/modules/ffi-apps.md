@@ -172,6 +172,69 @@ means: `~/kajo-scratch/ffi/apps/rule.txt`.
   becomes "not in this app's table".
 - **Part 4**: the iPhone, if question 3 is answered so.
 
+### Part 2: a generated app's Mac Debug build calls C (briefed 2026-12-24)
+
+Kind of change (`docs/PROCESS.md`): a feature outside the core. If it
+turns out to need a change under `Sources/KajoVM/` beyond a host-surface
+line, stop and say so: that is another kind, with other gates.
+
+What is wanted, from the owner's three answers and trial T2:
+
+1. `kajo new` writes a project with one setting, `KAJO_FOREIGN`, `NO` by
+   default (the trial's name; keep it unless it collides). With `NO` the
+   app is what it is today: its binaries hold no libffi and no
+   `KajoForeign`, and the two gates that read that (`ffi=0
+   KajoForeign=0`) pass unchanged.
+2. With `YES`, the Mac Debug build links the engine and hands it to
+   `KajoApplication.main` as a value, as the compiler is handed. The
+   setting is the developer's word that this app may call C: a Debug app
+   built with it calls C while it serves its development session, with no
+   launch argument. (The trial's `kajo-foreign=on` argument was the
+   trial's, not a design.) Nothing a session's client sends can turn it
+   on: the setting is in the project and decided at the build.
+3. A function is found by name, as in `kajo run` (the owner's answer 1).
+4. `Foreign whyNot` says the truth in each case, in words a developer can
+   act on: the setting is off (and names the setting); a Release build
+   (unchanged: "a release image calls no C", part 3's work); iOS (part 4's
+   work).
+5. The prebuilt frameworks carry what a generated app needs: `CFFI` and
+   `KajoForeign` built for the Mac by the script that builds the others,
+   with `internal import CFFI` in `Sources/KajoForeign/` (trial T1). The
+   iOS and Release products do not change in what they hold; the gates
+   that read their binaries say so.
+6. The Sample and the Kajo app are not turned on. A second generated
+   project in the gate is: `new-check` (or a gate beside it, if that keeps
+   `new-check` under its time) builds a generated app with `KAJO_FOREIGN=YES`
+   under a path with a space, launches its Debug build, defines a class
+   with a binding over the protocol and reads `getpid` and one function of
+   a named library, then reads `Foreign whyNot` in the `NO` build.
+
+Tests and expected results:
+
+ - The generated project is compared byte for byte
+   (`Tests/KajoCompilerTests/Fixtures/app-project/`): it is an expected
+   result, and it changes here. Say so in the commit, the hand-back's
+   first lines and "As built", with the diff of the fixture explained
+   line by line.
+ - A size ceiling or a count that moves is the same: named, never
+   quietly raised.
+ - `docs/STATUS.md`'s cell "C from a generated app, macOS" moves in the
+   same commit if the gate now runs it (you may edit `docs/STATUS.md`,
+   `docs/INVARIANTS.md`, `docs/GATES.md` and `docs/STRUCTURE.md`; not
+   `AGENTS.md`, `docs/PLAN.md`, `docs/OPEN.md`).
+ - A rule that is new (the setting alone decides; a client cannot turn it
+   on) gets its row in `docs/INVARIANTS.md` with the test that holds it.
+
+Not in part 2: the Release table, the iPhone, the Sample calling C,
+structures, callbacks, a package format, any change to how `kajo run` or
+a serving `kajo` decides.
+
+What it owes before the hand-back: `just check` on the final commit
+(`failed=0`; by the files it will run `apps`, `new-check` and `linux`);
+the new gate piece's output; the binaries' `nm` and `otool` lines for the
+`NO` and the `YES` builds; warnings counted on each product (0, or
+quoted); what the `YES` Debug app weighs against the `NO` one.
+
 ## Tests
 
 Part 1 adds no test to the repository. Each trial's evidence is a file
