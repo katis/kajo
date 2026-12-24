@@ -172,3 +172,49 @@ func aFailedProgramSaysWhichTaskAndWhy(_ fault: PlantedTaskFault) throws {
     #expect(try runRandom(p, .eightWorkers) == p.expected)
     withKnownIssue { try runRandom(planted, .eightWorkers) }
 }
+
+/// Old space's blocks, lowest first: `R`/`r` a run's head and the rest of it,
+/// `o` an ordinary block in use, `.` a free one.
+private func blockMap(_ rt: Runtime) -> String {
+    rt.vm.inspect { om in
+        let h = om.heap
+        return String((0..<h.blockCount).map { b in
+            !h.isInUse(b) ? "." : h.kind(b) == BlockKind.head ? "R" : h.kind(b) == BlockKind.continuation ? "r" : "o"
+        })
+    }
+}
+
+/// The exhausted-reserve heap holds what its programs may hold at once
+/// (`exhaustedHeap`): with every task but one keeping its large Array, laid
+/// so that single blocks lie between them, the last task's request finds a
+/// run. Runs never move, so free blocks that lie apart are no run, whatever
+/// their number.
+@Test(arguments: 2...6)
+func theExhaustedHeapHasARunForTheLastTask(_ tasks: Int) throws {
+    let p = RandomProgram(seed: 0, source: """
+    method UndefinedObject root temps=1
+      push_lit @Array
+      push_lit 5000
+      send new: 1
+      size
+      return_top
+    end
+
+    """, expected: 5000, tasks: tasks, answers: [], published: [])
+    let rt = try RandomConfig.exhaustedReserveOffload.runtime(p)
+    // The block of small live objects, then a free block and a run in turns.
+    _ = rt.vm.newArray(3000)
+    var singles: [Oop] = []
+    for _ in 1..<tasks {
+        singles.append(rt.vm.newArray(4000))
+        _ = rt.vm.newArray(5000)
+    }
+    let before = blockMap(rt)
+    for s in singles { rt.vm.release(s) }
+    let root = rt.spawn("root")
+    #expect(rt.waitAllTerminated(underThreadSanitizer ? 600 : 120))
+    let error = rt.vm.error(of: root)
+    print("exhausted heap tasks=\(tasks) before \(before) after \(blockMap(rt)) error \(error.map(String.init(describing:)) ?? "none")")
+    #expect(error == nil && rt.vm.result(of: root) == Oop(smallInteger: 5000))
+    rt.stop()
+}

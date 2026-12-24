@@ -553,7 +553,7 @@ enum RandomConfig: String, CaseIterable, CustomTestStringConvertible {
         var switches = TestSwitches()
         switches.noFusion = self == .plainBytecodes
         let exhausted = self == .exhaustedReserve || self == .exhaustedReserveOffload
-        let heapBlocks = exhausted ? exhaustedHeapBlocks + 2 * p.tasks + 2
+        let heapBlocks = exhausted ? exhaustedHeap(tasks: p.tasks)
             : self == .slowedMarker ? slowedHeapBlocks + 2 * p.tasks : longBytes ? 4096 : 256
         return try Runtime(source, background: workers, heapBlocks: heapBlocks,
                            reserveBlocks: exhausted ? 0 : nil, stress: stress, verify: verify ? .all : .stops,
@@ -720,14 +720,21 @@ func longBytesSource(long: Bool) -> String {
     """
 }
 
-/// The exhausted-reserve configurations' whole heap (the image takes one
-/// block): every program's live data fits, its garbage does not.
-/// Module 10: plus two per task and two more (`runtime`), since each task
-/// may hold a large Array (a run of two blocks) at once in its large-object
-/// step and a run needs two free blocks side by side (the gate's soak saw
-/// one seed in 1000 find none with two per task only); their garbage still
-/// does not fit.
-let exhaustedHeapBlocks = Int(ProcessInfo.processInfo.environment["KAJO_EXHAUSTED_BLOCKS"] ?? "") ?? 3
+/// The exhausted-reserve configurations' whole heap for a program of `k`
+/// tasks: its live data fits however it lies, its garbage does not. Each
+/// task may hold a large Array (a run of two blocks) at once, a run never
+/// moves, and a request needs two free blocks side by side. At worst `k` - 1
+/// runs lie with one free block in each of the `k` gaps about them, beside
+/// the image's block and the block a compaction slides the small objects
+/// into: 3`k` blocks and no run. (It was 2`k` + 5, at or under that from
+/// five tasks on: a task's `new:` failed, the task ended with that error
+/// before it stored its answer, and the root added nil, once in a soak;
+/// docs/modules/soak-wrong-answer.md.) One block more is the least that
+/// always has a run; the second is for small objects past one block.
+func exhaustedHeap(tasks k: Int) -> Int {
+    3 * k + exhaustedHeapBlocks
+}
+let exhaustedHeapBlocks = Int(ProcessInfo.processInfo.environment["KAJO_EXHAUSTED_BLOCKS"] ?? "") ?? 2
 
 /// The slowed-marker configuration's heap: what the programs keep and a
 /// little garbage, so old space reaches its soft limit and workers stall.
