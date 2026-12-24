@@ -235,6 +235,60 @@ the new gate piece's output; the binaries' `nm` and `otool` lines for the
 `NO` and the `YES` builds; warnings counted on each product (0, or
 quoted); what the `YES` Debug app weighs against the `NO` one.
 
+### Part 3, step 0: two things decision 134 left for the next change of the core (briefed 2026-12-24)
+
+Part 3 changes the core's calling C (a release image looks a function up
+in its app's table) and will add a test switch for that rule. Decision
+134 said what comes first. Kind of change (`docs/PROCESS.md`): the core's
+protocols. Two items, each in commits of its own, each handed back with
+its own "not met".
+
+**0a. A new test switch moves no field of `ForeignState`.**
+`ForeignTestSwitches` sits inline in `ForeignState`; two new switches
+moved the fields after it by 8 bytes, and 40 functions of `ForeignCall.o`
+load them, the call's own closure among them (decision 134). Put the
+switches behind a reference or last, so that the next switch moves
+nothing.
+
+ - A check that fails without it: a test that reads the offsets of the
+   fields a call loads and fails when a switch is added before them (show
+   it failing with a planted switch in a scratch copy), or a test that
+   reads the source for the order. Its row goes into
+   `docs/INVARIANTS.md`.
+ - A call must not get dearer. Write the rule before the numbers, with a
+   control (the same commit built twice): the tool and the rows decision
+   134 and 128 used for a C call's cost, interpreted and under the hot
+   JIT. `just arc-check` reads the same; read the disassembly of the
+   call's path before and after and say what changed.
+ - If "behind a reference" costs a load on the call's path, take "last".
+
+**0b. A resumed image ends the request Processes it was saved with.**
+A request Process that was running when the image was saved goes on in
+the resumed image and may reply to a connection number the new host gave
+to another client (decision 134, "read and not tested").
+
+ - First the forcing test, failing before the fix: an image saved while a
+   request Process is held, resumed, a new client given the same
+   connection number; the old Process's reply must not reach it. The test
+   makes the order it asserts.
+ - The fix belongs where the image resumes its development protocol; say
+   where, and what it does with a request that was half done (its client
+   is gone: nothing is owed to it). A release image serves nothing and is
+   not changed.
+ - While there: decisions 102, 114 and 136 each met no reply to
+   `session.open` on a resumed target with a stop standing, and 136 left
+   a lead (the resumed image's `DevProtocol start` makes a new Mutex, and
+   the first `critical:` on it waited, at `DevProtocol class>>take:`).
+   Say whether 0b's fault is that fault. If it is, the forcing test shows
+   it; if it is not, say what you read and leave it.
+ - `kernel/` changes here: the kernel's checksums in `scripts/golden.sh`
+   and beside it may be expected results that move. Name each.
+
+What it owes before the hand-back: `just check` on the final commit
+(`failed=0`), then `just check --only tsan-load,seeded,model-check,soak`
+(`failed=0`); the rule's reading for 0a; each new test alone 20 times,
+plain and under the sanitizer; the failing runs kept.
+
 ## Tests
 
 Part 1 adds no test to the repository. Each trial's evidence is a file
