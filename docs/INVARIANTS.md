@@ -285,7 +285,7 @@ work.
 | PLAT-1 | Every call the core makes to the operating system goes through `Sources/KajoVM/Platform/`. | AGENTS.md, foundations.md | `test PlatformRuleTests.swift noOperatingSystemCallOutsideThePlatformModule` |
 | PLAT-2 | In `Platform/`, each system's imports sit in that system's own branch. | linux.md | `test PlatformRuleTests.swift eachSystemsImportsSitInItsOwnBranch` |
 | PLAT-3 | The VM core builds with strict memory safety and with no warning, for macOS and for iOS: every unsafe construct carries `unsafe`. | AGENTS.md | `gate clean-build`, `gate ios-check` |
-| PLAT-4 | Nothing in the core outside the object memory, the collectors and the interpreter needs `unsafe`. | AGENTS.md | none |
+| PLAT-4 | The compilers and the generator hold no `unsafe`, and code outside the core should not need it. | AGENTS.md | none |
 
 ## TEST: rules about tests and gates
 

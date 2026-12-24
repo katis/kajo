@@ -152,6 +152,10 @@ would want" is the agent's sentence.
      `docs/STRUCTURE.md` when a directory or an entry point appears: each
      states the present, so a change replaces text and never adds a
      "since";
+   - `docs/INVARIANTS.md` gains a row in the commit that adds a rule, with
+     the check that holds it; `docs/STATUS.md` changes in the commit
+     that moves a cell (a line that leaves `docs/OPEN.md`, a gate that
+     gains a platform, a trial that becomes a product);
    - `docs/PLAN.md`: the module's row and the Status sentence;
    - `AGENTS.md` changes only when a rule that binds every change does.
      It never gains a list that grows with the modules, and

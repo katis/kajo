@@ -10,9 +10,7 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The process change (`docs/modules/process-2.md`, 137): steps A to D
-   are built. Left: the invariants list and the status page (step E).
-2. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
+1. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
    generated app's Mac Debug build calls C; part 3, a Release app's table;
    part 4, the iPhone. Then structures.
 
@@ -59,6 +57,12 @@ Nothing here blocks work.
  - The 14 warnings in test files (136).
  - The calling-C test switches where a new one moves no field; a resumed
    image ends the request Processes it was saved with (134).
+ - `LiveClassTest>>testTheReleaseFlagRefusesClassChanges` returns at once
+   in a development image and no gate runs it in a release image, so
+   IMG-13 has no check (139; it passed once by hand). `LiveInstallTests`
+   is to select it in the sealed image too.
+ - The other ten rules with no check: the rows that say `none` in
+   `docs/INVARIANTS.md` (139).
  - The lessons files are sorted by a script; merging duplicates, area by
    area, is not done (process 2).
  - `ios-check`, `arc-check` and `swift-test-load` are in no night: a break
@@ -72,8 +76,6 @@ Nothing here blocks work.
    counters in `ShellVM.counters`, the workers' counters in
    `Headless.test`'s summary; `NativePublisher.thread` when one host
    thread reads while another closes the VM (138).
- - `jitReportReadsOwn`'s sentence goes into `docs/INVARIANTS.md` when
-   that file is written (138).
 
 ## Thin or unexplained
 
@@ -126,5 +128,8 @@ the compiler went into the products. Calling C on the iPhone is one trial
 (135). The weekly run with Swift 6.4.4 is first on 2026-12-28.
 No night started by launchd and no green night yet; the weekly run has
 not run whole since its functions moved to `scripts/gates-lib.sh` (137).
+Three cells of `docs/STATUS.md` are `unknown`: `onMainDo:` on Linux, the
+type checker on iOS and on Linux (139). No night or weekly run has run
+`InvariantsTests`.
 No night has run with decision 138's fix; no device and no Linux VM test
 has run it.

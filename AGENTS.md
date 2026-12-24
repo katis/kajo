@@ -56,9 +56,9 @@ vocabulary; use its terms.
 ## Rules that bind every change
 
  - The VM core (`Sources/KajoVM/`) is raw pointer code. It builds with
-   strict memory safety: every unsafe construct carries `unsafe`, and
-   nothing outside the object memory, the collectors and the interpreter
-   should need it. Warnings are counted on a clean build.
+   strict memory safety: every unsafe construct carries `unsafe`. The
+   compilers and the generator have none, and code outside the core
+   should not need it. Warnings are counted on a clean build.
  - The hot paths (the dispatch loop, sends, primitives, allocation, the
    collectors' copy and mark loops) have no ARC traffic, no classes and no
    existentials; one opcode per `case`; a slow path is one out-of-line
@@ -76,14 +76,15 @@ vocabulary; use its terms.
    Method and MethodDict are sealed from Smalltalk; a method enters a
    class only through the verifier; every development-protocol request is
    checked in the target; a release image does not serve. A token never
-   enters the image, a file or a log. A place the host writes is decided
+   enters the image or a log, and a kept one lies in a file only its user
+   can read. A place the host writes is decided
    by the host.
  - A change to a concurrent protocol (safepoints, the collectors, binding
    native code, workers in C) starts in its model (`models/`,
    `docs/models/`) and the model changes in the same commit.
  - A new rule in the VM has a test that fails without it (a broken
    variant behind a test switch), and a new invariant gets its row in
-   `docs/INVARIANTS.md` when that file exists.
+   `docs/INVARIANTS.md` in the same commit.
  - A test waits on progress, never on a clock; makes the order it
    asserts; and prints what it compared.
  - A speed claim or a default is decided by a rule written before the
@@ -114,5 +115,7 @@ vocabulary; use its terms.
 Before changing an area, read its record: `docs/decisions/INDEX.md` has
 one line per record. What is open with the owner, thin or unexplained is
 `docs/OPEN.md`; the order of work is `docs/PLAN.md`; why the verification
-layers exist is `docs/VERIFICATION.md`. What the long sections of this
+layers exist is `docs/VERIFICATION.md`. What must stay true, each rule
+with the check that holds it, is `docs/INVARIANTS.md`; what is solid on
+which platform is `docs/STATUS.md`. What the long sections of this
 file said until 2026-12-23 is kept, unchanged, in `docs/history/`.
