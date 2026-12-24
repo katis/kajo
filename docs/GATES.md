@@ -135,7 +135,7 @@ log before starting anything on a Monday.
 |---|---|
 | `check-tier-test` | The tier tool, the gate library, the margins table, the nightly run's and the weekly's lists and refusals, on fixtures; AGENTS.md's size. Run it alone: a process of Kajo beside it fails two checks |
 | `clean-build` | A build from an empty scratch path, no warning and no error |
-| `swift-test`, `swift-test-load` | The Swift test suite as four shards side by side, then the tests that talk to a target (`scripts/test-bundles.sh`); `-load` runs beside twelve busy loops |
+| `swift-test`, `swift-test-load` | The Swift test suite as four shards side by side, then the tests that talk to a target (`scripts/test-bundles.sh`); `-load` runs beside twelve busy loops. `InvariantsTests` in it compares `docs/INVARIANTS.md` and `docs/STATUS.md` with the tree; a docs-only diff runs no gate, so after an edit of either run `swift test --filter InvariantsTests` |
 | `tsan`, `tsan-load` | The same under ThreadSanitizer. In a tier it leaves the tests of `sizedTests` to the weekly run |
 | `test-release` | The suite in a release build with the full-size kernels and every verifier (`verify=all`) |
 | `soak` | The random programs and stress configurations, longer |

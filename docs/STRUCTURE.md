@@ -24,7 +24,7 @@ A new directory or entry point changes this file in the same commit.
 | `Sources/KajoShellCore/` | The shells' modes (tests, golden, scenario, demo, dev, devsession, serve), telemetry, the Kajo app's product mode |
 | `Sources/kajo/` | The command line: `run`, `test`, `build-image`, `aot`, `new`, `mcp`, `eval`, `compile`, `browse`, `debug` |
 | `Sources/fuzz-*/` | The four libFuzzer targets |
-| `Tests/KajoVMTests/` | The VM's tests, by module directory; the random programs in `Workers/`; the seeded suites in `Seeded/` |
+| `Tests/KajoVMTests/` | The VM's tests, by module directory; the random programs in `Workers/`; the seeded suites in `Seeded/`; at its top the tests that read the sources and the docs (`SwitchTableTests`, `PlatformRuleTests`, `InvariantsTests`) |
 | `Tests/KajoCompilerTests/` | Compiler, kernel image, protocol, tools, shells, apps and calling-C tests; fixtures in `Fixtures/` |
 | `Tests/ForeignTestFunctions/` | The C functions the calling-C tests call |
 | `models/` | A package of its own: the interleaving models (`cd models && swift test`) |
@@ -84,6 +84,8 @@ measurements: `device.sh`, `device-rows.sh`, `mac-shell.sh`,
 | `docs/PROCESS.md` | How work is done |
 | `docs/PLAN.md` | The order of work and the ideas |
 | `docs/GATES.md`, `docs/STRUCTURE.md`, `docs/OPEN.md` | The current state: gates, this map, what is open |
+| `docs/INVARIANTS.md` | What must stay true, area by area, each with the check that holds it; `none` is a known gap |
+| `docs/STATUS.md` | What can be relied on: feature by platform, in five words |
 | `docs/CONTEXT.md` | The vocabulary |
 | `docs/VERIFICATION.md` | Why the verification layers exist |
 | `docs/adr/` | Architecture decisions 0001 to 0017 |

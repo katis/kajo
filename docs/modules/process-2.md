@@ -11,7 +11,7 @@ four." And, told that the app's 306.8K tokens of "Memory files" are
 AGENTS.md itself: "Cool, proceed when the agent is done". The owner's
 words as noted: `~/kajo-scratch/process-2/owner-note.md`.
 
-Steps A to D are built (below). Step E is not.
+Steps A to E are built (below).
 
 ## What it is
 
@@ -245,7 +245,7 @@ out on purpose: tables that only list what exists (`coreWordTable`,
 expectation, and inputs (the kernels, the fuzz seeds, the corpus both
 compilers read).
 
-### E. Invariants and status (not built)
+### E. Invariants and status (built 2026-12-24, a build agent)
 
  - `docs/INVARIANTS.md`: numbered by area, one sentence each, with the
    verifier, test, model claim or broken variant that holds it; "none" is
@@ -253,6 +253,27 @@ compilers read).
    exist.
  - `docs/STATUS.md`: feature by platform (macOS, iOS, Linux): solid,
    works, experimental or not built, with what each lacks.
+
+#### E as built
+
+ - `docs/INVARIANTS.md`: 201 rows in 14 areas, 44 KB. Ten rows say `none`:
+   those are the known gaps. Each switch of `SwitchTableTests`' table that
+   is a broken variant is in a row; the 27 that are not (hooks, comparisons,
+   limits) are a table in the test, each with what it is.
+ - `docs/STATUS.md`: 24 features by three platforms. A fifth word was
+   needed, `unknown`: the feature is there and no file says that it ran.
+   By the definitions a feature with one unexplained number is `works`, the
+   interpreter among them.
+ - `Tests/KajoVMTests/InvariantsTests.swift` reads both, in `swift-test`
+   and in Linux's VM tests. A check in a row is a kind and a name, so
+   nothing in that column is prose. Planted faults are tested in the suite,
+   and by hand through `KAJO_INVARIANTS_MD` and `KAJO_STATUS_MD`.
+
+What the test cannot see: whether a sentence is true, whether the named
+check would fail without the rule, whether an id was used before by a row
+that is gone, and whether a status word still fits. A docs-only diff runs no
+gate, so an edit of the two files alone is read by the next push that is not
+docs only, or by hand.
 
 ## What this reverses
 
