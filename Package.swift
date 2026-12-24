@@ -120,7 +120,9 @@ let package = Package(
         ),
         // Calling C, part 1: the engine a host hands the VM (`ForeignEngine`
         // in Sources/KajoVM/Foreign/): prepare a signature, make a call.
-        // Linked by `kajo` and the tests only; no shell and no app carries it.
+        // Linked by `kajo` and the tests, and by the Mac Debug build of a
+        // generated app whose project says KAJO_FOREIGN: YES (prebuilt); no
+        // shell and no other app carries it.
         .target(
             name: "KajoForeign",
             dependencies: ["KajoVM", "CFFI"],

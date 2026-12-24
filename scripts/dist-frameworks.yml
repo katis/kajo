@@ -4,7 +4,8 @@
 # package gives them in a release build (-O, whole module, strict memory
 # safety, Swift 6) plus library evolution, so the frameworks carry module
 # interfaces any later compiler can read. Three slices: macOS, iOS and the
-# iOS Simulator, arm64 each. __SRC__ is the checkout's
+# iOS Simulator, arm64 each; the compiler's two and what calls C (CFFI,
+# KajoForeign) for macOS alone. __SRC__ is the checkout's
 # Sources directory. Not a project anyone opens.
 name: KajoFrameworks
 options:
@@ -72,10 +73,39 @@ targets:
     sources: [{path: __SRC__/KajoAppJit}]
     settings: {PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.appjit, DEFINES_MODULE: NO}
     dependencies: [{target: KajoApp, link: false}, {target: KajoAOT, link: false}, {target: KajoVM, link: false}]
+  # Calling C, part 5, part 2 (docs/modules/ffi-apps.md): libffi with Kajo's
+  # functions over it, and the engine. The C sources are named one by one, as
+  # Package.swift's: libffi has three ffi.h, and a header in the project
+  # would be copied into the framework. The paths are quoted for a checkout
+  # under a path with a space.
+  CFFI:
+    type: framework
+    supportedDestinations: [macOS]
+    sources:
+      - {path: __SRC__/CFFI/kajo_ffi.c}
+      - path: __SRC__/CFFI/libffi/src
+        includes: [prep_cif.c, types.c, closures.c, tramp.c, aarch64/ffi.c, aarch64/sysv.S]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.cffi
+      DEFINES_MODULE: NO
+      # As SwiftPM builds it for the kajo beside it.
+      GCC_OPTIMIZATION_LEVEL: "2"
+      HEADER_SEARCH_PATHS: ['"__SRC__/CFFI/include"', '"__SRC__/CFFI/made"', '"__SRC__/CFFI/libffi/include"', '"__SRC__/CFFI/libffi/src/aarch64"']
+  KajoForeign:
+    type: framework
+    supportedDestinations: [macOS]
+    sources: [{path: __SRC__/KajoForeign}]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.katajamaki.kajo.foreign
+      DEFINES_MODULE: NO
+      # CFFI's module map, which dist.sh writes beside this project. The
+      # import is internal, so no client needs it.
+      SWIFT_INCLUDE_PATHS: '"$(PROJECT_DIR)/CFFI"'
+    dependencies: [{target: KajoVM, link: false}, {target: CFFI, link: false}]
 schemes:
   KajoFrameworks:
     build:
       targets: {KajoVM: all, KajoDev: all, KajoApp: all, KajoAppDevelopment: all}
   KajoFrameworksMac:
     build:
-      targets: {KajoAOT: all, KajoAppJit: all}
+      targets: {KajoAOT: all, KajoAppJit: all, CFFI: all, KajoForeign: all}

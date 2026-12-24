@@ -722,3 +722,14 @@ product` and stop when its code region was refused. `new-check` holds
 the same on the checkout's `kajo`, with the copy signed without the
 file as its control. Notarization with the entitlement has not been
 tried.
+
+## Since a generated app calls C (2026-12-24)
+
+`Prebuilt/` holds two more frameworks, for macOS arm64 alone:
+`CFFI.xcframework` (libffi and Kajo's C functions over it, `-O2`) and
+`KajoForeign.xcframework` (the engine), one product, `KajoForeign`. A
+generated app's Mac Debug build links them when its project says
+`KAJO_FOREIGN: YES` (`docs/modules/ffi-apps.md`, part 2). `dist.sh` stops
+when the C was not compiled `-O2` or when the engine's interface names the
+C module, which no client has. libffi's licence is in the checkout
+(`Sources/CFFI/libffi/LICENSE`).
