@@ -538,6 +538,8 @@ overlapping ranges (alloc on eight: 440 to 505 against 434 to 497).
   run of two blocks live per task at once, three blocks could not hold the
   live data the configuration promises to fit, and with two per task only
   one seed in a thousand found no two free blocks side by side.
+  (Since decision 142 the heap is 3k + 2 blocks for k tasks: with two per
+  task and five more, five or six tasks could still find no run.)
 - **Three earlier tests got the sanitizer's bound or a repeated round**
   (Gates): `PhoneTransportTests`' wait for the end of a listener's pause
   and the protocol tests' evaluate under ThreadSanitizer, and the

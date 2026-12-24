@@ -704,3 +704,16 @@ the next person does.
  - A table test is run after the declaration it tables is added, before
    the hour-long run it would fail. A new `Atomic` with no row in the core
    words' table failed a clause run of 103 minutes in both gates.
+ - A test that joins on Processes prints each one's error, not only the
+   root's. The soak's one wrong answer was read for a day as the root's
+   own error: the output said that the count of process errors was not 0
+   and printed the root's `doesNotUnderstand`. A task had ended with
+   `primitiveFailed #new:` before its store; one line for each task would
+   have named it at once (decision 142). The report is taken while the VM is
+   still open, and its planted faults are kept as tests.
+ - A heap sized "so the live data fits" counts what cannot move. The
+   exhausted-reserve programs' heap had two blocks per task for a run of
+   two; runs never move, so k - 1 runs with one free block in each gap
+   leave no run in 3k blocks. The test that shows it lays that worst
+   case out by hand: its first two forms left two free blocks side by
+   side and passed at every size (decision 142).

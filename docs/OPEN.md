@@ -10,15 +10,18 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The soak's one wrong answer (`docs/modules/soak-wrong-answer.md`,
-   141): the failure says more, a bounded hunt, a reading.
-2. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140, 141): part
+1. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140, 141): part
    3, a Release app's table; part 4, the iPhone. Then structures.
 
 ## With the owner
 
  - Task groups (`docs/modules/task-groups.md`): a proposal; nothing is
    built before the owner has read it. Three questions there.
+ - Remote messages and confined code (the owner's ideas of 2026-12-24):
+   a study with the owner's answers lies on the branch
+   `claude/rpc-isolation-study-a9975b`, not in master; it comes in on the
+   owner's word. Its step 0 (a primitive number only in a kernel class)
+   is a draft brief there, not yet reviewed by the main session.
  - The words "Release image" and "native"; the JIT as a shipped Mac app's
    default. The owner is thinking about it (117).
  - The view wrappers on C bindings later: recommended no, an Objective-C
@@ -58,8 +61,6 @@ Nothing here blocks work.
    the resume hook could run beside the host's `start` under the same
    Mutex, part in it not known.
  - The 14 warnings in test files (136).
- - `scripts/seeded.sh` runs no test from a shell whose standard input is
-   a socket (141); in the soak's job.
  - A protocol server stopped and started again in one running app keeps
    its registration and numbers connections from 1: an old request could
    answer a new client (141; read, not tested). The `run:` check for a
@@ -91,16 +92,26 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
-A wrong answer, seen once:
+A wrong answer, seen once; a cause forced, not seen by nature:
 
  - `randomProgramsAgreeWithTheirModel(exhaustedReserveOffload)`,
-   interpreted, seed 489, in the soak of dfdf3359: the root added nil.
-   0 of 60 runs of the configuration and 0 of 6 soaks on that code and
-   on the commit before the step; in no kept weekly or nightly output
-   (141). A fault of the VM or of the test's model, cause not known.
+   interpreted, seed 489, in the soak of dfdf3359: the root added nil
+   (141). A cause is found in the test's heap (142): 2k + 5 blocks could
+   hold no run of two for the last of five or six tasks, the task's
+   `new:` failed, it ended before its store. Forced with a yield in each
+   task, 4 of 1826 runs; 0 hits in 53 whole soaks at the old size. The
+   heap is 3k + 2 now. That the soak's own hit was this one is inferred:
+   its output printed no task's error. A second hit with a task that
+   ended with no error would be another fault.
 
 Tests that can fail a gate with no fault in the change:
 
+ - `ForeignAwayTests.twoProcessesMeetInC`, the case of 8 workers and 8
+   readers under the start's rule (a broken variant), hung once in the
+   fast gate's `swift-test` (142): 0 percent CPU for twenty minutes,
+   after its "started" line and before the line its bounded wait for
+   the readers prints. Which wait is not known. Alone it passed 20 of 20; in the
+   whole bundle it is not counted.
  - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
