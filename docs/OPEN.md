@@ -10,9 +10,8 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
-   generated app's Mac Debug build calls C; part 3, a Release app's table;
-   part 4, the iPhone. Then structures.
+1. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140): part 3, a
+   Release app's table; part 4, the iPhone. Then structures.
 
 ## With the owner
 
@@ -57,6 +56,11 @@ Nothing here blocks work.
  - The 14 warnings in test files (136).
  - The calling-C test switches where a new one moves no field; a resumed
    image ends the request Processes it was saved with (134).
+ - At the next change of the core's calling C: the VM says a host's
+   refusal without an engine handed (an app hands a stand-in today), and
+   the comment in `ForeignEngine.swift` that says no app hands one (140).
+ - A project made before 2026-12-24 has no `KAJO_FOREIGN`, and over a new
+   checkout its refusal names a setting it lacks (140).
  - `LiveClassTest>>testTheReleaseFlagRefusesClassChanges` returns at once
    in a development image and no gate runs it in a release image, so
    IMG-13 has no check (139; it passed once by hand). `LiveInstallTests`
@@ -128,6 +132,9 @@ the compiler went into the products. Calling C on the iPhone is one trial
 (135). The weekly run with Swift 6.4.4 is first on 2026-12-28.
 No night started by launchd and no green night yet; the weekly run has
 not run whole since its functions moved to `scripts/gates-lib.sh` (137).
+With the two frameworks that call C in the prebuilt Kajo, no dmg was
+made; a `YES` app was not run under the hardened runtime or closed while
+a call was in C (140).
 Three cells of `docs/STATUS.md` are `unknown`: `onMainDo:` on Linux, the
 type checker on iOS and on Linux (139). No night or weekly run has run
 `InvariantsTests`.
