@@ -22,8 +22,10 @@ swift build $F --build-tests || { print "seeded: FAIL: the seeded build"; exit 1
 t1=$(date +%s)
 print "seeded: build $(( t1 - t0 ))s"
 log=$scratch/seeded-tests.txt
-# Under `script` so the output is not held in blocks (AGENTS.md).
-script -q $log swift test $F --skip-build --filter 'Seeded(Toy|VM|Variant|Word)Tests' > /dev/null
+# Under `script` so the output is not held in blocks. `script` refuses a
+# standard input that is a socket, as a background shell's is: it gets
+# /dev/null (docs/modules/soak-wrong-answer.md, item 4).
+script -q $log swift test $F --skip-build --filter 'Seeded(Toy|VM|Variant|Word)Tests' < /dev/null > /dev/null
 rc=$?
 t2=$(date +%s)
 grep -E '^seeded |Test run with|✘' $log
