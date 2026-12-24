@@ -55,9 +55,8 @@ summary() {
   if (( ${#failed} )); then print -r -- "RED $c: $failed${mark:+ ($mark)}"
   elif [[ $mark == only* ]]; then print -r -- "PARTIAL $c: $mark"
   else print -r -- "GREEN $c${mark:+ ($mark, not counted)}"; fi
-  print
-  sed -n 's/^.* NOTE: */NOTE: /p' $log
-  print "\n## Commits since ${green:--}\n"
+  sed -n 's/^.* NOTE: */\nNOTE: /p' $log
+  if [[ $green == none* ]]; then print "\n## Commits\n"; else print "\n## Commits since the last green night, $green\n"; fi
   if [[ $green == none* ]]; then range="origin/master~1..$c"; else range="$green..$c"; fi
   [[ $green == none* ]] && print "No green night before this one: the commits since origin/master~1.\n"
   git log --oneline $range 2>&1
@@ -157,6 +156,9 @@ for g in $wanted; do
   if [[ $g == ab && -z $GL_AB_BASE ]]; then gl_skip ab "no base: the last green night's commit is this one or is gone"; continue; fi
   gl_gate $g
 done
+# The A/B's two builds and images (360 MB a night); its raw lines, logs and
+# table stay.
+rm -rf $out/ab/{base,head}-build $out/ab/img-{base,head}
 gl_log "nightly took $(( $(date +%s) - t0 ))s$(gl_xcode_change)"
 if [[ -n $prev && -d ${prev#* } ]]; then $root/scripts/margins.py $out --previous ${prev#* }; else $root/scripts/margins.py $out; fi > $out/margins.md 2>&1
 summary $out > $out/summary.md 2>&1
