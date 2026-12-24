@@ -7,8 +7,9 @@ fit. References are for ideas, not for copying.
 The proposal's part 4 was rewritten twice the day this was written:
 first when the owner narrowed isolation to an agent's code confined
 inside the running image, then when the owner asked for the Newspeak
-direction as the main line. The facts here did not change. The "Kajo
-can take" lines that speak of part 4, and section 5, were brought in
+direction as the main line. The owner then answered the proposal's
+questions (its part 8). The facts here did not change. The "Kajo can
+take" lines that speak of the proposal, and section 5, were brought in
 line with it.
 
 Every claim about another system has a link to the page it was read on.
@@ -154,6 +155,8 @@ proposal argues it need not get them. Explicit disposal as the only
 way: Kajo owns its collector and has Ephemerons, so it can add a net,
 but Cap'n Web's two reasons hold for Kajo too. The wire form itself is
 young and carries JavaScript's values (`undefined`, property paths).
+The owner's answer to that: "Kajo's own format". The proposal takes the
+message set and the ideas, and designs the wire for Kajo.
 
 ### Cap'n Proto RPC
 
@@ -535,9 +538,11 @@ for ever. One difference is worth having: Joe-E's list is applied
 before a program runs, and Kajo's would be checked at the send, so a
 method nobody has judged is an error and not a hole.
 
-*Does not fit*: "no mutable static state" as a rule for all code, for
-now. Kajo's kernel has class-side state, and the proposal leaves it
-where a module cannot name it.
+*Kajo also takes*, by the owner's later answer: "no mutable static
+state" as a rule for all code. The kernel's class-side state goes
+early (the proposal's stage 1b).
+
+*Does not fit*: a verifier over source as the place where trust lies.
 
 ## 3. A heap for each
 

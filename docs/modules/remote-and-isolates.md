@@ -3,7 +3,7 @@
 For the owner to read. Nothing is built and nothing of Kajo was run for
 this. The names are not decided. What other systems do, with a link for
 each claim, is in `docs/modules/remote-and-isolates-survey.md`; this file
-says what Kajo could do and asks its questions at its end.
+says what Kajo could do, and its part 8 has the owner's answers.
 
 ## Status
 
@@ -27,8 +27,16 @@ the words at the head of part 4. The second version confined the
 agent's code with a list of opened kernel methods. The owner's answer
 to that: "I dunno, seems like a lot of work for an approach that is not
 very general. Wouldn't the Newspeak approach be more of a general
-solution?" This third version makes the Newspeak direction the main
-line of parts 4 to 7. Parts 1 to 3 are as they were.
+solution?" The third version made the Newspeak direction the main
+line.
+
+**The owner has then answered its questions** (part 8 has the answers
+in the owner's words). This fourth version records them, takes the
+task-groups proposal into part 2, gives Kajo a wire of its own and
+lists the channels that move onto it (part 1), makes the end of
+class-side state a stage (part 5), checks the design against the
+owner's "pit of success" (part 6), and has two experiments done on
+paper in `docs/modules/remote-and-isolates-paper.md`.
 
 ## The idea
 
@@ -55,34 +63,36 @@ This is the Newspeak direction, cut for Kajo. It is a change to the
 language, made in stages, and the agent is one of the things it
 serves.
 
-## What I recommend, in short
+## What is decided, in short
+
+The owner's answers of 2026-12-24 (part 8), and what this study decided
+under the owner's delegation (part 2, D1 to D11).
 
 1. **Remote messages are a library in Smalltalk** over transports the
-   host owns, as the development protocol is. A remote reference is an
-   ordinary object with a small protocol of its own. It is not a
-   `doesNotUnderstand:` proxy.
-2. **An eventual send is syntax**: `receiver <- message`. It answers a
+   host owns. A remote reference is an ordinary object with a small
+   protocol of its own. It is not a `doesNotUnderstand:` proxy.
+2. **The wire is Kajo's own**, with no compatibility goal. **Every
+   ad-hoc channel moves onto remote messages in the end**; the timing
+   waits for a measurement.
+3. **Work is owned.** A task group owns what it starts, `fork` starts
+   a task in the current group, and what a task answers is a promise
+   (part 2, which now holds the task-groups proposal).
+4. **An eventual send is syntax**: `receiver <- message`. It answers a
    promise. A promise takes eventual sends (pipelining) and `value`
-   (wait).
-3. **The type checker gets one rule for the eventual send** and one
-   generic class, `Promise[T]`. No intersection types, no mapped types.
-4. **The Newspeak direction is the main line for confining an agent**,
-   in four stages: only the kernel makes a method with a primitive;
-   code can be a module that names only what it is handed; reflection
-   moves to mirrors; methods are public or not, checked at the send.
-   The agent is confined at the third and fails closed at the fourth.
-5. **In Kajo's own cut**: a name is fixed when a module is made, there
-   is one level of modules, the image stays, and class-side state
-   stays in the kernel for now. Not names as message sends, not
-   nesting, not mixins.
-6. **Powers are handles**: an object for files under one directory, a
-   front that can be cut, a gateway that is handed over. A harness is
-   built from them. Kajo does not ship a harness.
-7. **Two experiments before anything is locked**: one module written
-   by hand, and Object's protocol sorted on paper.
-8. **A heap for each isolate is a later option**, for the day memory
-   limits or hostile code are wanted.
-9. **Task groups come first.** Promises stand on them.
+   (wait), except on the UI's event loop.
+5. **The type checker gets one rule for the eventual send** and one
+   generic class, `Promise[T]`.
+6. **The Newspeak direction, in Kajo's own cut, is the way to confine
+   an agent**, in stages: only the kernel makes a method with a
+   primitive (0); code can be a module that names only what it is
+   handed (1); class-side state goes (1b); reflection moves to mirrors
+   (2); methods are public or not, checked at the send (3). The agent
+   is confined at stage 2 and fails closed at stage 3.
+7. **Powers are handles**, and the short form of a handle narrows the
+   most. A harness is built from them. Kajo does not ship a harness.
+8. **Two experiments, then stage 0.** Both experiments are done on
+   paper; one needs a build agent to finish.
+9. **A heap for each isolate is a later option.**
 
 Each has its reasons below, with what is not known said first.
 
@@ -210,7 +220,7 @@ fixed and retried.
 A lost connection breaks every promise and every reference of that
 connection with `Disconnected`. Nothing reconnects by itself. What to
 do then is the caller's choice, with `ifUnavailable:` and
-`retry:within:` of the task-groups proposal: only the caller knows
+`retry:within:` of part 2: only the caller knows
 whether running a call twice is the same as running it once (the
 development protocol's "not-retried" kinds are this knowledge, written
 into a client).
@@ -218,8 +228,8 @@ into a client).
 ### Cancelling
 
 Cancelling a promise sends a cancel. The called side terminates the
-Process of that call, which runs its `ensure:` blocks. This is the
-task-groups rule, "cancelling is not an error", across the wire. The
+Process of that call, which runs its `ensure:` blocks. This is part
+2's rule, "cancelling is not an error", across the wire. The
 caller does not wait for the other side to confirm: it cannot trust it
 to.
 
@@ -236,8 +246,9 @@ Each side of a connection keeps two tables: what it has given out
   crosses the host surface" holds as it is.
 - The same object exported twice gets the same number and a count, so
   `==` between two references to one remote object is true.
-- A reference is released by `release`, by the end of its connection,
-  or by the end of the task group it was made in (an idea).
+- A reference is released by `release` or by the end of its
+  connection. Releasing with the end of the task group it arrived in
+  is an idea, not a rule: it would break a reference that was kept.
   Releasing sends the count back, and the exporter drops the object
   when its count is zero.
 - The collector is the net, not the plan. An Ephemeron per `Remote`
@@ -291,70 +302,301 @@ that asks whether it needs one. A first version sends every message to
 a promise the long way for the promise's whole life: slow in that one
 case, and ordered.
 
-### The wire and the transports
+### The wire
 
-The wire is the development protocol's: one JSON object a line, read by
-the host's bounded parser, the image handed only the canonical text of
-what passed. Its limits (1 MiB a line, depth 16, 4096 elements) become
-the limits of a remote message, which is what an untrusted sender
-needs. A value that JSON lacks is a tagged array, as in Cap'n Web
-(`["ref", 7]`, `["bytes", "..."]`).
+The owner's answer 14: "Kajo's own format". The ideas are E's and Cap'n
+Web's. The wire is designed for Kajo and need not match any other.
 
-The messages are Cap'n Web's set: call (the result gets the next
-number, which is what lets a later message name it), want the answer,
-resolve, reject, release, abort. A binary form is a later question, by
-a rule written before the numbers.
+The messages are the small set that Cap'n Web arrived at: call (the
+result gets the next number, which is what lets a later message name
+it), want the answer, resolve, reject, release, cancel, abort.
 
-Transports, each owned by the host:
+What a wire of its own can do that a borrowed one cannot:
+
+- **Kajo's values as they are.** A SmallInteger and a LargeInteger
+  exactly; a Float bit for bit; a Character; a Symbol that is not a
+  String; a ByteArray as bytes. No `undefined` and no property paths:
+  the one thing that can be done to a reference is to send it a
+  message.
+- **Selectors as numbers.** A selector is a Symbol. The first time one
+  crosses, it gets a number for the connection; after that a call is a
+  few small integers. The receiver checks the argument count against
+  the selector's spelling before it looks anything up.
+- **A class that passes by copy crosses with its module's name and its
+  shape.** The receiver refuses an instance that it would build wrong,
+  where a wire of plain maps would build a look-alike.
+- **Tables that fit the collector.** An oop never changes, so an
+  export's number can be the index of a plain Array for the
+  connection's life, with the count beside it. Nothing is pinned and
+  nothing is looked up by hash.
+- **Sizes first.** Every message begins with its length and every
+  string and array with its count, so the host refuses what is too
+  large before the image allocates anything. The limits are the
+  image's own.
+- **Two forms of one wire.** Lines of text first: the host has a
+  bounded reader for JSON lines today, with a fuzzer, and the tools
+  can show such a line. A binary form later, by a rule written before
+  the numbers. The messages are the same.
+- **A version in the first message**, with the kernel's, as the
+  Bonjour record carries today.
+
+What is given up. A Kajo app cannot call a Cap'n Web server, or be
+called from a browser, without an adapter on one side. Nobody else
+finds this wire's faults: Cap'n Web's is exercised by its maker's own
+products, and its open questions (the embargo is one) are worked on by
+other people. There is no second implementation to test against, so
+every test of the wire is Kajo's, and its document is Kajo's to keep.
+
+### The transports
+
+Each is owned by the host:
 
 - inside one image, for tests and for the local target;
-- between two VMs in one process, if a heap for each isolate is ever
-  wanted (part 4's last section): the protocol inbox's design, a queue
-  and one external signal a message;
 - the Unix socket and TCP that the development protocol has;
-- a WebSocket from an app to a server. This needs the HTTP client for
-  apps that the task-groups proposal also lacks.
+- a WebSocket from an app to a server of Kajo's own. This needs the
+  HTTP client for apps that is missing today;
+- between two VMs in one process, if a heap for each isolate is ever
+  wanted (part 4's last section).
 
 No token passes through the image. A connection reaches the image
 already opened, or not at all.
 
-### Should the development protocol become a client of it
+### Every ad-hoc channel moves here, in the end
 
-Not now. It is the right end state and the wrong first step.
+The owner's answer 12: "Not now, measure first. But I do want to move
+all possible ad-hoc communication to the RPC eventually". So the
+direction is decided and only the timing waits. The channels, found in
+the repository, and what each would need:
 
-For it: the development protocol is already half of this. A session is
-a connection opened with a token. A handle is an export number
-(`inspect`, `inspect.release`). An event is a call back to the client.
-With pipelining the inspector could follow a path of three slots in
-one round trip to the phone, where today each step is a request.
+| Channel | What it is today | What moving it needs |
+|---|---|---|
+| The development protocol | JSON lines of requests, replies and events (`Sources/KajoDev`, `kernel/Development`). Its clients are the tools' `DevClient` and the `kajo` commands `eval`, `compile`, `browse`, `debug`, `test --target`, `request` | A session is a connection and `DevSession` its first object. A handle becomes a reference (`inspect.release` is a release already). An event becomes a call on a listener that the client hands over. A Swift side of the wire, for the commands. The fourteen DEV rules proved again, each with its test, and the fuzzer on the new reader |
+| The event stream of a run | NDJSON events (`run.*`, `test.*`, `transcript`, `gc`), written through primitive 140, which is on Object, to the host's `events` callback; `kajo test` prints them, and `tests.ndjson` and the JUnit file are made from them | The host as a receiver of messages: the image is handed a reference to the host's sink. This is also what replaces `Transcript`'s class-side state (stage 1b) and takes `emitEvent:fields:` off Object (stage 2). The files that gates read stay as what the sink writes: they are expected results |
+| The client transport | Operations named by Strings through primitive 164 (`'connect'`, `'close'`, `'targets'`, `'pairing'`, `'chooseProject'`), answered as UI events (`line`, `linePart`, `lost`, `targets`) | It becomes the transport under remote messages. What is left, pairing and choosing a project directory, is messages to an object of the host. Tokens stay in the host |
+| The view calls | Primitive 150, with operation and property names as Strings (`'width'`) and a handle for each native view; events come back through the event queue | A native view is a handle to an object of the host already. As messages it needs a form with no text in it, and the hop to the main thread. It is on the path of every frame, so it moves only if a rule on frame time says that it costs nothing. The last to move, and the one that may turn out not possible |
+| MCP | JSON-RPC, a standard from outside | It stays. It is an adapter over whatever the tools speak |
 
-Against it now: the protocol is a trust boundary with fourteen
-invariants (DEV-1 to DEV-14), all but one with a test, and a fuzzer.
-MCP wants flat tools, which it has. Moving it buys nothing until the
-phone's link is shown to be the slow part.
+Not channels in this sense, and left alone: the launch arguments and
+result lines of the shells (a command line and a log), the lowering's
+interface (C functions and a text of facts inside one process), the
+Bonjour record and the targets file (discovery), and the counters a
+host reads.
 
-The way there, if the numbers ask for it: the new messages travel on
-the same connection under the same session, beside the old kinds, and
-tools move one at a time. First count, from a recorded session, how
-many requests one inspector and one debugger step send.
+The measurement that the timing waits for: from a recorded session, how
+many requests one inspector and one debugger step send, and what they
+cost on the phone's link. With pipelining the inspector could follow a
+path of three slots in one round trip, where today each step is a
+request. The development protocol moves when that number says the link
+is the slow part, and by tools one at a time: the new messages travel
+on the same connection under the same session, beside the old kinds.
 
-## 2. Promises and syntax
+## 2. Tasks, promises and the arrow
 
-Not known: how the arrow reads after a week of use; whether an eventual
-send to a local object should run at once. The grammar was not tried in
-either parser. One fact was checked by search: `<-` occurs nowhere in
-`kernel/`, `tools/`, `types/` or `apps/Shared/smalltalk` today.
+This part now holds the task-groups proposal too
+(`docs/modules/task-groups.md`). The owner on 2026-12-24: "Merge the
+proposals, I think I'm not needed here. Just make sure the design makes
+it easy to do the right thing. 'Pit of success' and all that." So the
+open questions of that proposal, and the points where it met promises,
+are decided here. Each such decision is listed once, under the heading
+"Decided under the owner's delegation", with a number (D1 to D11), and
+the text points at the number where it uses one. Part 6 states the
+rule they were decided by and checks the whole design against it.
 
-### Two ways
+Not known: how the arrow reads after a week of use; where a line for
+each object deadlocks; what a group costs when a screen starts a
+dozen. The task-groups examples were tried as throwaway classes on
+today's kernel (about 130 lines, one worker); promises and the arrow
+were not tried at all, and the grammar was not tried in either parser.
+One fact was checked by search: `<-` occurs nowhere in `kernel/`,
+`tools/`, `types/` or `apps/Shared/smalltalk` today.
 
-**A. An eventual send is syntax.** E writes `receiver <- message(args)`
-and Newspeak `receiver <-: message`. In Kajo:
+### The idea
+
+Today `[...] fork` starts something that nobody owns. If the screen
+that started it closes, it goes on. If it fails, whoever started it
+never hears.
+
+A **task group** owns what it starts. Two promises, in the plain
+sense of the word:
+
+1. When the group ends, everything in it has ended. Nothing is left
+   behind.
+2. An error in a task always reaches somebody.
+
+A **promise**, in this proposal's sense, is what a task answers: a
+value that is not known yet. `value` waits for it. The same object is
+what a message to another image answers. So there is one way to say
+"not yet", whether the work is a Process here or a method there.
+
+### Four words
+
+- `TaskGroup run: [:group | ...]` runs the block with a group and
+  answers when everything in it has ended. If one task fails, the
+  others are stopped and the error is raised here. `TaskGroup
+  independent` is the other kind, where each task ends on its own.
+- `group spawn: [...]` starts a task in that group and answers its
+  promise. `[...] fork` does the same in the group that the running
+  Process belongs to (D1).
+- `receiver <- message` is an **eventual send**. It answers a promise
+  at once. To a remote reference it sends the message across. To a
+  promise it sends the message to whatever the promise becomes
+  (pipelining).
+- A promise takes `value` (wait, and raise its error here),
+  `valueWithin: 10 seconds`, `cancel`, `whenResolved: [:v | ...]`,
+  `whenBroken: [:e | ...]`, `isResolved`, and `<-`.
+
+### Waiting for a few things together
 
 ```smalltalk
-user := api <- fetchUser.           "a promise; nothing waited for"
-name := user <- name.               "sent to the promise: pipelined"
-(api <- log: 'hello') value.        "wait here; an error is raised here"
+TaskGroup run: [:group |
+    user := group spawn: [database loadUser].
+    balance := api <- fetchBalance.
+    self show: user value balance: balance value]
 ```
+
+One is a task here and one is a call to another image. Both are on
+their way before either is waited for. If one fails, the other is
+stopped (the call is cancelled, D5), and the error is raised where
+`run:` was sent, like any other error.
+
+### A screen with a dozen calls
+
+Here one failure must not take the rest down, so the screen uses the
+other kind:
+
+```smalltalk
+DashboardScreen >> open
+    tasks := TaskGroup independent.
+    tasks onError: NotSignedIn do: [:e | tasks cancel. self askToSignIn].
+    sections do: [:section | tasks spawn: [self load: section]]
+
+DashboardScreen >> load: section
+    [section show: (api <- fetch: section name) value]
+        on: NetworkError
+        do: [:e | section showRetry: [tasks spawn: [self load: section]]]
+
+DashboardScreen >> close
+    tasks cancel.
+    super close
+```
+
+Each call decides what its own failure looks like, where the call is
+made:
+
+```smalltalk
+messages show: ([(api <- messages) value] ifUnavailable: [#()]).
+weather  show: ([(api <- weather) value] ifUnavailable: [cache weather]).
+balance  show: ([(api <- balance) value] retry: 3 within: 10 seconds).
+```
+
+What concerns the whole screen goes up once: twelve calls that all find
+the user signed out ask for a sign-in one time. Closing the screen
+stops what is still loading, here and on the other side, and no late
+answer arrives at a screen that is gone.
+
+### The rules
+
+- **Cancelling is not an error.** A cancelled task runs its `ensure:`
+  blocks and ends; no `on:do:` sees it. A cancelled call is told to
+  the other side, which ends that call's Process the same way.
+- **A time limit is a cancel with a clock.** The one who asked gets a
+  `TimedOut` error. No wait for another image is without a limit
+  (D9).
+- **A group can limit how many run at once** (`tasks atMost: 4`).
+- **Groups nest.** Cancelling a group cancels the groups its tasks
+  made, the calls they sent (D5) and their timers.
+- **A task inside a C function ends when the C function returns.**
+  Nobody can safely stop C halfway. The group waits for it. A task
+  that waits for another image does not make its group wait: it ends
+  at once, and the cancel is sent after it (D6).
+- **A group asks all its tasks to stop before it waits for any.** The
+  try showed that stopping one Process waits for that one to end.
+- **A connection is a group** (D7). Each call that arrives runs as a
+  task of the connection's group. A lost connection cancels it, so
+  nothing a peer started goes on after the peer is gone.
+- **An error somebody handles goes to them. An error nobody handles
+  is a bug.** In development the debugger stops in that very task
+  while the rest of the app keeps running. In a released app the task
+  ends, the error is written to the log and goes to the group, and
+  the rest lives (D2). A broken promise that nobody asked is such an
+  error (D8).
+- **Waiting is for tasks, never for the UI's event loop.** `value`
+  blocks its Process, which is cheap in Kajo. On the event loop it
+  would freeze the app, so there it is an error in development (the
+  owner's answer 10), and the form is `promise whenResolved: [:v |
+  ...]`, which runs the block as an event, as `DevClient`'s replies
+  arrive today.
+
+### Decided under the owner's delegation
+
+Each of these was decided by this study under the owner's delegation
+of 2026-12-24, by the pit-of-success rule (part 6). Each is the
+owner's to overturn.
+
+- **D1. `fork` starts a task in the current group.** The task-groups
+  proposal recommended keeping plain `fork` for "the few things that
+  belong to the whole app". That leaves the old, short word doing the
+  wrong thing: work that nobody owns. Decided the other way, which
+  that proposal named as its alternative: every Process belongs to a
+  group; `[...] fork` is `spawn:` in the current one and answers its
+  promise; the app has a root group. Work that must outlive the group
+  that starts it is spawned in a longer-lived group that the code was
+  handed, by name. There is no way to start work that nobody owns.
+- **D2. A released app does not end when a task hits a bug.** The task
+  ends, the error is written to the log and handed to the group, the
+  rest of the screen lives, and the group can be given a block that
+  shows something in the broken section. As that proposal recommended.
+  Ending the app is louder and loses the user's work.
+- **D3. The words are `TaskGroup` and `spawn:`,** and what a task
+  answers is a `Promise`. `Scope` says too little, `Nursery` is the
+  collector's.
+- **D4. One promise.** A task's result and a remote answer are the
+  same kind of object with the same protocol. Code that waits does not
+  need to know which it holds.
+- **D5. A call belongs to the group it was sent in.** A Process knows
+  its group, and a promise from `<-` is registered there. Cancelling
+  the group cancels the call. So closing a screen stops its calls
+  without the screen keeping a list.
+- **D6. A cancelled group does not wait for another image.** It cannot
+  trust it to answer.
+- **D7. A connection is a group** for the calls that arrive on it.
+- **D8. A broken promise that nobody asked is the group's error.** If
+  a promise breaks and nothing has sent it `value`, `whenResolved:` or
+  `whenBroken:` by the time its group ends, the group treats it as a
+  task's unhandled error. `log <- add: line` with the answer thrown
+  away cannot fail silently.
+- **D9. A wait for another image has a limit by default.** A
+  connection is made with a time limit for an answer, a call can
+  change its own, and reaching it is `TimedOut`. A peer that is alive
+  and silent cannot hold a task for ever.
+- **D10. An eventual send to a local object runs at once** and answers
+  a promise that is already resolved, or broken if the method
+  signalled an Error. It must work, or no test can stand a fake in for
+  a server (`FakeDevClient` is this pattern). E runs it later, after
+  the current turn; Kajo has no turns to wait for. A starting
+  position: step R1 tries it.
+- **D11. The short form of a handle narrows the most** (part 4):
+  `files / 'notes'` is read-only, and a writable one is asked for by
+  name.
+
+### The arrow, and why it is syntax
+
+The owner answered yes to the arrow (answer 9). The reasons, kept
+short. The other way is an ordinary send to a proxy, as Cap'n Web and
+SqueakElib do (`api fetchUser`, or `api eventual fetchUser`).
+
+| | `<-` | A proxy |
+|---|---|---|
+| Which sends are remote | Seen in the source | Known only from the receiver |
+| `value`, `size`, `printString`, `=` | Go to the promise. `p <- size` goes across | Stay local, silently, or need a class with no superclass |
+| `isNil`, `==`, `class` | The promise's own, as written | The proxy's own, not what was meant |
+| Types | One rule (part 3) | A type that copies another's protocol |
+| The compilers | Both change; the Tonel form; the colourer | Nothing |
+| Code written for a local object | Must be written with `<-` to take a remote one | Works by accident until it fails |
+
+Kajo's types compile to nothing, so a type can never decide whether a
+send is remote; it has to be the syntax or the receiver's class. The
+syntax is the one a reader can see.
 
 The arrow marks the one message after it, which keeps its own
 precedence: `api <- at: 1 put: x` is one keyword message, and `session
@@ -362,79 +604,32 @@ precedence: `api <- at: 1 put: x` is one keyword message, and `session
 turn it into an ordinary send of one selector with the message as its
 argument. No new bytecode, nothing in the VM.
 
-**B. Ordinary sends to a promise.** Cap'n Web's way, and
-SqueakElib's: `api fetchUser` answers a promise because `api` is a
-proxy, or `api eventual fetchUser` does because `eventual` answers
-one. No new syntax.
+### What it is made of
 
-### How each reads, and what each costs
+Ordinary Kajo classes on top of the Processes there are. Processes are
+already cheap and already spread over the cores, so there is no new
+engine under this. Two things came first and are done: a Process that
+is stopped now finishes the cleanup it had begun, so cancelling leaves
+no lock taken; and C calls that run long no longer hold up others. New
+in the kernel: a Process knows its group (D1, D5).
 
-| | A: `<-` | B: proxy |
-|---|---|---|
-| Which sends are remote | Seen in the source | Known only from the receiver |
-| `value`, `size`, `printString`, `=` | Go to the promise. `p <- size` goes across | Stay local, silently, or need a class with no superclass |
-| `isNil`, `==`, `class` | The promise's own, as written | The proxy's own, not what was meant |
-| Types | One rule (part 3) | A type that copies another's protocol (part 3) |
-| The compilers | Both change; the Tonel form; the colourer | Nothing |
-| Code written for a local object | Must be written with `<-` to take a remote one | Works by accident until it fails |
+Missing today and not part of this: an HTTP client for apps. The
+examples need one, or a remote reference, to be real.
 
-I recommend A. Kajo's types compile to nothing, so a type can never
-decide whether a send is remote; it has to be the syntax or the
-receiver's class. The syntax is the one a reader can see.
+### What was tried, and what was not
 
-### An eventual send to a local object
+Tried, for the task-groups proposal, in
+`~/kajo-scratch/structured-concurrency/try/`: two calls of 80 ms
+together in under 150 ms; a failure that stops a slow sibling and is
+raised by `run:`; twelve sections of which two fail, each showing its
+own thing; a sign-out that is asked about once; a close that ends
+twelve loading tasks at once with no late answer; at most three at a
+time.
 
-It must work, or no test can stand a fake in for a server
-(`FakeDevClient` is this pattern). Starting position: it sends the
-message at once and answers a promise that is already resolved, or
-broken if the method signalled an Error. A local object is then a
-remote one with no delay. E instead runs it later, after the current
-turn; Kajo has no turns to wait for. To be tried.
-
-### Where this meets the task-groups proposal
-
-`docs/modules/task-groups.md` says a task's result is asked with
-`value`, that cancelling is not an error, and that a time limit is a
-cancel with a clock. A promise takes all three as they are. Five points
-where the two meet, three of which change that proposal:
-
-1. **What `spawn:` answers is a promise** (a change: the proposal does
-   not name it). One protocol for "not known yet": `value`, `cancel`,
-   `isResolved`, `whenResolved:`. A task's promise takes no `<-`
-   pipelining across a wire, because there is no wire; it takes `<-`
-   as any local promise does.
-2. **A pending call belongs to the group it was sent in** (a change: a
-   Process must know its group). Then the first example needs no
-   `spawn:` at all:
-
-   ```smalltalk
-   TaskGroup run: [:group |
-       user := api <- fetchUser.
-       balance := api <- fetchBalance.
-       self show: user value balance: balance value]
-   ```
-
-   Both calls are on their way before either is waited for. If one
-   fails, `value` raises it here and the group cancels the other.
-   Closing the screen cancels the calls it has in flight.
-3. **A group does not wait for the far side** (a change to one rule).
-   "A task inside a C function ends when the C function returns. The
-   group waits for it." A task that waits for a remote answer ends at
-   once when cancelled, and the cancel is sent after it.
-4. **A connection is a group.** Each call that arrives runs as a task
-   of the connection's group. A lost connection cancels the group, so
-   nothing a peer started goes on after the peer is gone. Promise 1 of
-   that proposal ("when the group ends, everything in it has ended")
-   becomes true across the wire for free.
-5. **Waiting is for tasks, never for the event loop.** `value` blocks
-   its Process, which is cheap in Kajo and is how the task-groups
-   examples read. On the UI's event loop it would freeze the app. There
-   the form is `promise whenResolved: [:v | ...]`, which runs the block
-   as an event, as `DevClient`'s replies arrive today. In a development
-   image `value` on the event loop's Process is an error that says so.
-
-The task-groups proposal's question 3 (the words) gains a candidate:
-if `spawn:` answers a promise, `Promise` is taken.
+Not tried: time limits, nested groups, a real screen, `ifUnavailable:`
+and `retry:within:`, the debugger stopping in a task, many workers;
+`fork` as a spawn in the current group; and everything about promises
+and the arrow.
 
 ## 3. Types
 
@@ -518,7 +713,8 @@ providers", and the checker already takes protocol types made by code.
 
 ## 4. An agent in the running image
 
-Written three times on 2026-12-24 (Status). The first version gave each
+Written three times on 2026-12-24 (Status), and since then the owner
+has said yes to its main line (part 8). The first version gave each
 isolate a VM of its own. The second confined the agent's code with a
 list of opened kernel methods and a check at the send (kept below as
 the alternative not chosen). The owner asked whether the Newspeak
@@ -563,8 +759,7 @@ Three cautions belong beside the yes, and the rest of this part is
 about them. Newspeak itself has not finished this in twenty years and
 does not claim it. The general route does not make the audit smaller;
 it makes it serve all code. And the agent is confined later than on the
-narrow route, at the third of five stages, and fails closed only at the
-fourth.
+narrow route: at stage 2, and it fails closed only at stage 3.
 
 ### What a harness author would write
 
@@ -581,7 +776,7 @@ Module {
 The harness makes the module with what it chooses to hand over:
 
 ```smalltalk
-notes := (files / 'notes') readOnly.    "files: what the app itself was handed"
+notes := files / 'notes'.     "read-only; files is what the app was handed"
 door := Revocable on: notes.
 agent := source instantiateWith: {
     #files -> door front.
@@ -599,7 +794,7 @@ Kajo in the one heap, and `summarize` is a plain send.
 
 The parts a harness is built from: a **module** and the way to make
 one; a **handle**, an object that is a power (`files / 'notes'` reaches
-less than `files`; `readOnly` less again); a **revocable** front; and
+less than `files`, and cannot write: D11); a **revocable** front; and
 the **mirrors**, which a harness simply does not hand over.
 
 Two facts of today make the handles smaller than they sound. The file
@@ -613,7 +808,9 @@ every image now. When a network comes, it comes as a handle.
 
 Read from `kernel/` and from `Sources/KajoVM` at 8778e875. The stages
 are part 5's: 0 the rule on primitives, 1 modules, 2 mirrors, 3
-visibility.
+visibility. Stage 1b, the end of class-side state, closes no row by
+itself; it makes the fourth row true of a class as well as of a
+module.
 
 | The way | What it reaches today | What closes it | Stage |
 |---|---|---|---|
@@ -710,8 +907,11 @@ send) and none yet in practice. Kajo would add four things, each one a
 test that a gate runs:
 
 1. **Object's protocol cut to a core that is audited and listed.**
-   Object has 82 methods today. The core is an expected result: a test
-   fails when a method is added to Object, as a size ceiling fails.
+   Object has 82 methods today. Sorted on paper
+   (`docs/modules/remote-and-isolates-paper.md`), 59 stay, 48 of them
+   public; 13 go to a mirror; 10 go elsewhere. The core is an expected
+   result: a test fails when a method is added to Object, as a size
+   ceiling fails.
 2. **An escape suite.** Every row of the table above is a test in
    which a module with nothing handed tries that way and must fail, and
    each has its row in `docs/INVARIANTS.md` and a broken variant that
@@ -759,14 +959,16 @@ Where I differ from what was put to the owner:
   caller.
 - "More general" is true. "Less work to audit" is not, as above.
 - It is not Newspeak as Newspeak is. Part 5 leaves out names as
-  message sends, mixins, nesting to any depth, the end of the image
-  and, for now, the end of class-side state. Those cost the most and
-  the use case needs none of them.
+  message sends, mixins, nesting to any depth and the end of the
+  image. Those cost the most and the use case needs none of them. (It
+  also left out the end of class-side state; the owner has since
+  chosen to take that early, answer 5.)
 - The agent is confined later. On the narrow route one module of the
   core confined it and failed closed from the first day. On this route
   it is confined at stage 2, with tests as the net, and fails closed
-  at stage 3. For development images, with a developer watching, I
-  think that order is acceptable. It is the owner's to say.
+  at stage 3. The owner has said that this order is acceptable for the
+  first agents, in development, with the escape suite in a gate
+  (answer 6).
 
 ### How the agent's code is written and loaded
 
@@ -813,7 +1015,9 @@ harness author must think about instead:
   nothing.** `class` stays public in this design, so a handed
   `Directory` also hands `Directory`'s class side. Its constructors
   must start from a handle (`files / 'notes'`), never from a path
-  alone. Newspeak closes this by making `class` protected; question 4.
+  alone. Newspeak closes this by making `class` protected; the owner
+  chose to keep it public (answer 4). With class-side state gone
+  (answer 5), a class holds nothing but its constructors.
 - A front that must be cut is a `Revocable`. `shallowCopy` is a
   mirror's, so a copy cannot outlive the cut.
 - An object that forwards what it does not understand forwards for
@@ -895,8 +1099,9 @@ literals and sends `value` (`docs/modules/kernel-live.md`), which is
 most of what a module's name needs. A package is a directory of class
 files, and a session already names its package.
 
-What is ambient today: every class name; class-side variables in 14 of
-the kernel's 154 class files outside its tests; `class` on any object;
+What is ambient today: every class name; class-side variables in 13 of
+the kernel's 154 class files outside its tests (earlier versions said
+14; one was a match in a comment); `class` on any object;
 the reflective primitives on Object; any primitive number in any
 method; extension methods, which change a class for everybody.
 
@@ -1008,7 +1213,7 @@ new` and `isKindOf:` as they are, which most Smalltalk code uses. Its
 price: a handed object hands its class's constructors too, so a class
 that is a power must not make power from nothing (part 4). Making
 `class` protected, as Newspeak does, closes that for good and breaks
-those idioms for sends to others. Question 4.
+those idioms for sends to others. The owner chose public (answer 4).
 
 **7. Access control: public, protected, private; and `perform:`.**
 *Newspeak*: three levels, the default protected, decided by the form of
@@ -1040,14 +1245,56 @@ the kernel's are named `prim...`.
 **8. No class-side state, no singletons.**
 *Newspeak*: none at all. A class side has methods only. What must be
 shared lives in a module's slot, and a true singleton in the platform.
-*Kajo*: not now. After pieces 2 and 5 a module cannot reach a kernel
-singleton by name or through `class`. What is left is public methods
-of ordinary objects that use one for the caller (`printNl` writes to
-the Transcript), and those are few and found by a reading test.
-*Needed*: no.
-*Costs if taken*: the kernel's 14 class files with class-side
-variables, and the idiom `Transcript show:` from anywhere. It comes
-with splitting the kernel into modules, if that is ever done.
+*Kajo*: the owner's answer 5, against the recommendation to wait:
+"Remove it early". So it is a stage of its own, 1b, right after
+modules, which it needs.
+
+What there is. 13 class files of the kernel have class-side variables,
+and 5 of the tools and the checker (`ToolWindow`, `DevTools`,
+`BrowserWindow`, `DevClient`, `TypeService`). Two of the 13 hold
+constants: `Float`'s `Infinity`, `NegativeInfinity` and `NaN`, and
+`Exception`'s `RetryMarker`. The other 11 hold the system's state:
+`Smalltalk` (15 variables: the sources, the class names, the
+definitions, the packages, the resume list, the class types),
+`Transcript`, `DevProtocol`, `Debugger`, `PragmaIndex`, `Delay`,
+`Ephemeron`, `Unwinding`, `UIEventLoop`, `View` and `Compiler`.
+
+What replaces the idiom. Each of the 11 becomes an ordinary object,
+made once when the image is built, and held under a name of the root
+module. So in the root module `Transcript show: 'x'` reads as it does
+today. `Transcript` is then a name that holds an object, where it was
+a class with state. 45 lines outside its own file name `Transcript`,
+and 263 name `Smalltalk`; they need not change. What changes is the 11
+classes (class side to instance side, one instance each) and the image
+build, which makes the instances. A module that was not handed
+`Transcript` has no such name.
+
+What it does to the root module. It gains names that are not classes;
+the kernel has "no globals but classes" today, and piece 2 gives every
+module such names anyway. The root module becomes what Newspeak calls
+the platform: the one place that the system's objects hang from, and
+the thing a harness takes pieces of to hand on. The image's entry
+point (special object 7, the class `Smalltalk` today) can stay a class
+with methods and no state.
+
+The rule in the language: a class has no class-side variables, and no
+class variable that changes. A constant stays, as a class variable that
+is set when its class is made and is read-only after. This last point
+is this study's and small; part 8 lists it for the owner.
+
+*Needed*: no. Chosen by the owner.
+*What it buys early*: a class is only a way to make instances, which
+makes "`class` stays public" (answer 4) safe by construction; two
+makings of a module share nothing hidden; a test makes the system
+objects it needs; and the system's state is in one place that an
+object database could one day store.
+*Costs*: the 13 and 5 files. The image build. The resume list, which
+classes join today. Both Tonel readers and the class rules, which
+refuse `#classInstVars` from then on; the VM's support for class-side
+slots can stay unused at first. And every class-side singleton in code
+that people and agents write (`Foo default`, `Foo current`) is gone:
+the object is passed, or imported. Agents write that idiom often, so
+the error for it must say what to do instead.
 
 ### What Kajo would not take
 
@@ -1060,8 +1307,10 @@ with splitting the kernel into modules, if that is ever done.
   class's subclass.** Bracha himself says this "occurs pretty rarely".
 - **The end of the image.** Newspeak ships a serialized app object.
   Kajo's image, with its saved Processes, stays.
-- **`class` protected** and **the end of class-side state**, unless the
-  owner chooses them (questions 4 and 5).
+
+Taken after all, by the owner's answer 5: the end of class-side state
+(piece 8).
+- **`class` protected.** The owner chose public (answer 4).
 
 ### The path, in stages
 
@@ -1071,17 +1320,19 @@ Each stage leaves a working image and is worth having alone.
 |---|---|---|---|
 | 0. The rule on primitives | The make refuses a primitive outside the kernel and a C binding in a module without C | Closing the widest hole there is, for all code; C for chosen modules only | Not confined |
 | 1. Modules | The global table is the root module's names, with the present kernel, tools and checker in it unchanged. New code can be a module with an import list, made with what it is handed | Dependencies that are written down; a test made with a fake platform; two versions of a module side by side | Cannot name what it was not handed. Still not confined: reflection on any object it holds is whole |
+| 1b. No class-side state | The kernel's 11 classes with state become objects under names of the root module; a class keeps constants only; `#classInstVars` is refused | One place for the system's state; a class that is only a way to make instances; tests that make their own system objects | No change. It makes stage 2's class safe to hand over |
 | 2. Mirrors | Reflection leaves Object and its neighbours; `thisContext` only in the kernel; Object's core listed; the escape suite and the reading tests in a gate | A smaller Object for everybody; tools that state what they reflect on | **Confined, for the first time.** Open by default: a forgotten method is a hole until a test finds it |
 | 3. Visibility | Public and protected, checked at the send; the kernel's five tags with power sorted | Encapsulation for all Kajo code; completion that offers the public protocol; remote callers and modules see one face | **Fails closed.** A harness hands objects without fronts |
-| 4. The kernel as modules | The kernel split; class-side state into module slots; perhaps nesting | A kernel that can exist twice; least power inside the kernel too | No change |
+| 4. The kernel as modules | The kernel split; perhaps nesting | A kernel that can exist twice; least power inside the kernel too | No change |
 
 Before stage 2 nothing is confined. Stage 0 closes the first two rows
 of part 4's table and stage 1 the next three, and an agent's module can
 still walk from any object to anything. That is the honest cost of the general
 route against the narrow one.
 
-Stage 4 is not recommended now and may never be. Stages 0 to 3 are the
-proposal.
+Stage 4 is not recommended now and may never be. With class-side state
+gone at 1b, what is left of it is only the split of the kernel into
+several modules. Stages 0 to 3, with 1b, are the proposal.
 
 ### What else the route buys
 
@@ -1107,9 +1358,10 @@ Briefly, and each is a claim to test, not a result:
 ### What it costs that the narrow route did not
 
 - **Size.** The narrow route was one module of the core and marks on
-  some 600 methods. This is four stages, two of them in both compilers
-  and the tools. No estimate in days is honest before step 1 below.
-- **Time before an agent is confined**: three stages against one.
+  some 600 methods. This is five stages, two of them in both compilers
+  and the tools. No estimate in days is honest before step N1 of part
+  7.
+- **Time before an agent is confined**: four stages against one.
 - **Tooling.** A browser, a workspace and a protocol that know modules;
   a debugger that reflects through mirrors.
 - **A language that is less like the Smalltalk agents know.** Import
@@ -1133,46 +1385,123 @@ Briefly, and each is a claim to test, not a result:
   Within the root module they stay.
 - Every method callable. From stage 3 a method not marked public is
   the object's own.
+- Class-side state, from stage 1b: `Foo default` and `Foo current` as
+  a place to keep the one instance.
+- `at:`, `size` and `copy` on every object (the paper experiment):
+  they move to the classes that mean them.
 - Brevity. A module begins by listing what it needs. The authors of
   Grace and of Wyvern both name this as the design's cost.
 - Some of what an AI agent knows, as above.
 
-## 6. Steps
+## 6. The pit of success
 
-A step or two, then ideas. Each experiment names what it decides, and
-nothing is locked before the first two.
+The owner: "Just make sure the design makes it easy to do the right
+thing. 'Pit of success' and all that." The rule this part holds the
+design to: the short, plain thing to write is the right thing, and the
+wrong thing is longer and can be seen. AGENTS.md has the same rule for
+one case already: "make it hard to lock up the UI thread by accident".
+
+### The rules, and the design checked against each
+
+| The rule | The short thing to write | What the other thing takes | Held by |
+|---|---|---|---|
+| Work cannot outlive its owner by accident | `[...] fork` and `group spawn:` start owned work | A longer-lived group that the code was handed, named at the call | D1 |
+| An error cannot be dropped silently | Nothing: an error nobody handles reaches the group, and in development the debugger | An `on:do:` that says what to do with it | D2, D8 |
+| Cancelling reaches everything that was started | `tasks cancel` | Nothing opts out but a C call, which is waited for | D5, D6, D7 |
+| The UI thread is hard to block by accident | `value` in a task; `whenResolved:` on the event loop; a view call hops by itself | `value` on the event loop is an error in development | The owner's answer 10 |
+| A send to another image is seen | `api <- fetchUser` | Nothing makes it look local: a remote reference refuses a plain send | Part 1 |
+| No wait for another image is for ever | `value`, with the connection's limit | A longer limit, written at the call | D9 |
+| A request is answered or broken, never lost | Nothing | | DEV-8; D8 |
+| A module reaches nothing by default | An import list | Each further power is one more line, which a reviewer reads | Stage 1 |
+| A handle is narrow by default | `files / 'notes'`, which only reads | `files writableAt: 'notes'` | D11 |
+| A power is not made from nothing | A handle comes from a handle | No constructor takes a path alone | The owner's answer 4 |
+| Reflection is asked for | Nothing: there is none on an object | A mirror among the imports | Stage 2 |
+| State is not shared by accident | An object holds its state; a module is handed what it shares | There is no class-side variable to put it in | The owner's answer 5 |
+| A method is the object's own unless it says otherwise | Write the method | `public`, on the ones meant for others | Stage 3 |
+| A caller from outside reaches only what was meant | The same mark | | Part 1; stage 3 |
+| A front that must be cut stays cut | `Revocable on:` | A copy cannot outlive it: an object does not copy unless its class says it does | The paper experiment |
+
+### Where the wrong thing was the easy one, and what changed
+
+- **`fork`.** The task-groups proposal kept plain `fork` for work that
+  nobody owns. The short old word then did the wrong thing. Changed:
+  D1.
+- **An answer thrown away.** `log <- add: line` could fail and nobody
+  would hear. Changed: D8.
+- **A wait with no end.** `value` on a call to a peer that is alive
+  and silent waited for ever. Changed: D9.
+- **A handle that gave too much.** The earlier versions wrote `(files
+  / 'notes') readOnly`. Leaving out the last word handed over writing.
+  Changed: D11.
+- **`copy` on every object.** A copy of a front, taken before it is
+  cut, is never cut, and every class with a switch had to remember to
+  refuse `copy`. Changed by the paper experiment: `copy` moves to the
+  classes that are data.
+- **Handing over everything.** The shortest harness would hand the
+  agent the root module. Changed here: a module is made from a list,
+  entry by entry, and nothing stands for "all of it".
+
+### Where it does not hold yet
+
+Said plainly, so that nobody takes the table for more than it is.
+
+- **Between stages 2 and 3 a method is callable unless somebody moved
+  it.** That is the wrong default, accepted by the owner for the first
+  agents (answer 6), with the escape suite as the net.
+- **`class` is public.** A handed object hands its class's
+  constructors. "A power is not made from nothing" is then a rule for
+  the author of a handle, not something the VM checks. Stage 1b makes
+  it smaller: a class holds no state.
+- **A line for each exported object can deadlock** (part 1). There the
+  short thing, a call that waits on a call back to the same object, is
+  the wrong thing. Open, for step R1.
+- **A local eventual send runs at once** (D10), so code that was only
+  ever run against a fake has not met the order of a real peer.
+- **A reference that is never released** is held until its connection
+  ends. Forgetting is a leak with a bound, not an error.
+- **An import list can grow long**, and a long list is read less
+  carefully than a short one.
+
+## 7. Steps
+
+The owner's answer 7: the two experiments, then stage 0.
 
 ### The general route
 
-**Step N1: one module by hand, and a way to make it, as throwaway
-classes.** Write the module file and the classes for two real pieces:
-an agent's small program against handed objects, and one model of the
-tools (the test runner's, which already talks only through
-`DevClient`). Make each with throwaway code on today's kernel: the
-imports as class variables of the module's classes, which is the
-mechanism piece 2 would use and needs no change to the VM or the
-compilers. Test one with a fake platform. As the task-groups try was.
-It decides: whether module code reads right, which is the owner's to
-judge with the two examples in hand; how long an import list is; what
-the browser and the workspace must show; and so whether stage 1 is
-built. It is not a boundary and says so: reflection is whole.
+**Step N2, done on paper for Object.** Its 82 methods are sorted in
+`docs/modules/remote-and-isolates-paper.md`: 59 stay (48 public, 11
+the object's own), 13 go to a mirror, 10 go elsewhere. Outside the
+tests, 34 lines send the 13. What it found beyond the count: `at:`,
+`at:put:`, `size` and `copy` are on Object and should not be; `slotAt:`
+cannot be closed before stage 3; the VM's own sends need a rule in
+stage 3. Left of N2: the other methods of the five tags with power in
+them, sorted into public and own, and the escape suite as a list of
+test names. Reading only.
 
-**Step N2, by reading: the core, the mirrors and the marks.** Sort the
-82 methods of Object, and the methods of BlockClosure, Exception,
-Context, Process, Behavior and Class, into three heaps: stays, goes to
-a mirror, goes to the class that owns it. Count who sends each. Sort
-the kernel's five tags with power in them into public and protected on
-paper. Write the escape suite as a list of test names, one for each row
-of part 4's table. It decides: how large stages 2 and 3 are, with
-numbers in place of this proposal's guesses; whether "about the same
-surface" holds; and whether stage 3's marks are bearable. No build.
+**Step N1, written by hand; the loader is a build agent's.** One
+module, `NotesAgent`, is in the same file as source that no compiler
+has seen: handed one folder to read, and no network. Writing it found
+one thing for stage 3: a constructor that fills a new object with a
+setter (`self new setName: ...`), which the kernel does on about 74
+lines, is refused if "the object's own" is by object as in Newspeak,
+and allowed if it is by class. The file says exactly what the build
+agent builds (a loader over class variables, the make's rule played by
+Smalltalk, a stand-in `Directory`, two modules each made twice, one
+measurement) and what it decides: whether module code reads right, how
+long a real import list is, what a name through a Binding costs, and
+what the browser must show. No change to the VM, the compilers or
+`kernel/`.
 
 **Then the first thing built: stage 0.** The rule on primitives is
 needed on every route, is small, and breaks nothing today. It is a
 change of the make and of the image loader, so it is the core's by
 `docs/PROCESS.md`'s table, with a test that fails without it.
 
-### Remote messages
+### Tasks and remote messages
+
+**Task groups as kernel classes**, from the try, with D1 to D9: a
+Process that knows its group, `fork` as a spawn in it, a promise as
+what a task answers. Smalltalk and the kernel's Process; no wire.
 
 **Step R1: remote messages inside one image, as throwaway classes.**
 Two connections joined by a queue in one development image, ordinary
@@ -1180,98 +1509,99 @@ Kajo, no VM change and no compiler change (the eventual send written
 out as a message, `api send: #fetchUser`). It decides: whether the two
 tables, the counts and the Ephemeron release work as described; how
 the line for each object behaves, and where it deadlocks; whether a
-local eventual send should run at once; what one call costs in the
-image. Smalltalk only.
+local eventual send should run at once (D10); what one call costs in
+the image. Smalltalk only.
 
 **Step R1b, on paper beside it: the arrow in the grammar.** Both
 parsers' rules read, the `<` of a typed pattern and a negative literal
 after the arrow (`x <-1`) checked, every corpus entry scanned. It
-decides whether `<-` is the spelling. No build.
+decides how `<-` is parsed. No build.
 
 ### Ideas after these, in no order
 
-- Stages 1, 2 and 3, each briefed from what N1 and N2 found.
+- Stages 1, 1b, 2 and 3, each briefed from what N1 and N2 found.
 - A second kind of development session, so an agent through MCP works
   in one module.
 - Completion and a diagnostic from the type checker that know what is
   public.
 - The rule in the type checker for the eventual send (part 3).
 - The arrow in both compilers. No VM core.
-- Task groups built first, with a Process that knows its group.
+- The wire written down, in its text form first.
+- The count of the inspector's and the debugger's requests on the
+  phone's link, which the development protocol's move waits for.
 - A wider disk and a network for images, born as handles. Host work.
-- An HTTP and WebSocket client for apps; then a Kajo app as a client of
-  a Cap'n Web server.
-- The inspector's round trips counted on the phone's link (part 1).
+- An HTTP and WebSocket client for apps.
 - `collect:` by record and replay.
 - What a second VM costs in one process, if a heap for each isolate is
   ever wanted (part 4's last section).
 
 What touches the VM core: stage 0 (the make, the loader), stage 1 (the
-make's rule on literals), stage 2 (about thirty primitives and one rule
-of the verifier), stage 3 (the send's miss path, a method flag, the
-image format, native code's sends). Steps N1, N2, R1 and R1b touch
-nothing.
+make's rule on literals), stage 1b (the class rules), stage 2 (some
+thirty primitives and one rule of the verifier), stage 3 (the send's
+miss path, a method flag, the image format, native code's sends). The
+steps above touch nothing in it.
 
-## 7. Questions for you
+## 8. The owner's answers
 
-On the agent in the image:
+Given on 2026-12-24. The numbers are the questions of this proposal's
+third version. Words in quotation marks are the owner's; the others
+were picked from choices that the main session put.
 
-1. **The general route as the main line: modules, mirrors, the rule on
-   primitives, then visibility, in stages 0 to 3?** I recommend yes,
-   changed from the second version. The reason is in part 4: the narrow
-   route's two mechanisms are stages 0 and 3 under other names, and
-   what it adds of its own would be thrown away. The alternative is
-   the narrow route, which confines an agent sooner and fails closed
-   from its first day, and gives nothing else.
-2. **Kajo's own cut of Newspeak?** I recommend it: a name is fixed when
-   a module is made, one level of modules, the image kept, class-side
-   state left in the root module. The alternative is Newspeak as it
-   is: names as sends, nesting, mixins. That is the form its own
-   project has not finished, and its typechecker names the cost.
-3. **Visibility on methods (stage 3)?** I recommend yes in principle
-   and the decision after step N2. It is what makes the design fail
-   closed, and it is the change every Kajo programmer will see: a
-   method not marked public is the object's own. The alternative is to
-   stop at stage 2 and rely on the tests, which is Squeak's Islands
-   with a better net.
-4. **Does `class` stay public?** I recommend yes, with a class cut down
-   to making instances, and the rule that a class which is a power
-   cannot make that power from nothing. The alternative is Newspeak's:
-   `class` protected. It is safer and it breaks `x class == Foo`.
-5. **Class-side state stays in the kernel for now?** I recommend yes.
-   The use case does not need it gone, and it is 14 files and an idiom.
-6. **Is "confined, open by default" between stages 2 and 3 acceptable
-   for the first agents?** I recommend yes, in development images with
-   a developer present, with the escape suite in a gate. If not, the
-   narrow route's send check can be built first and later widened into
-   stage 3.
-7. **Stage 0 built first, after the two experiments?** I recommend yes.
-   It is needed on every route.
-8. **Development images only, at first?** I recommend yes. A release
-   image defines no class today. Agent code in a Release app is a
-   separate decision, about that rule and about Apple's.
+### Answered
 
-On remote messages, unchanged:
+1. **The general route, in stages 0 to 3.** Yes.
+2. **Kajo's own cut of Newspeak** (one level of modules, import lists,
+   names fixed when a module is made). Yes.
+3. **Visibility on methods.** Yes in principle; the details after the
+   experiment on Object's methods.
+4. **`class` stays public**, with a class cut down to making
+   instances, and the rule that a class which is a power cannot make
+   that power from nothing. Yes.
+5. **Class-side state.** Not as recommended (to leave it for now):
+   "Remove it early". It is stage 1b (part 5, piece 8).
+6. **"Confined, open by default" between stages 2 and 3**, for the
+   first agents, in development, with the escape suite in a gate.
+   Acceptable.
+7. **The two experiments, then stage 0 built first.** Yes.
+8. **Development images only, at first.** Yes.
+9. **The eventual send is syntax, `<-`.** Yes.
+10. **A Process may wait with `value`**, except on the UI's event
+    loop, where it is an error in development. Yes.
+11. **One type rule for the eventual send.** Yes.
+12. **The development protocol on remote messages.** "Not now, measure
+    first. But I do want to move all possible ad-hoc communication to
+    the RPC eventually". The channels are listed in part 1.
+13. **A heap for each isolate.** A later option.
+14. **Cap'n Web's wire protocol.** Not as recommended (its shape now,
+    its form later): "Kajo's own format". Part 1.
+15. **Task groups first, or what.** "Merge the proposals, I think I'm
+    not needed here. Just make sure the design makes it easy to do the
+    right thing. 'Pit of success' and all that." Part 2 holds them;
+    D1 to D11 are decided there under this delegation; part 6 is the
+    check.
 
-9. **Is the eventual send syntax, and is it `<-`?** I recommend yes to
-   both. The alternatives: `<-:` (Newspeak's), a word (`api eventual
-   fetchUser`), or proxies with no syntax (Cap'n Web's way).
-10. **May a Process wait for a promise with `value`?** I recommend yes,
-    except on the UI's event loop, where it is an error in development.
-    The alternative is E's: never wait.
-11. **The types: one rule for the eventual send?** I recommend yes
-    (option 1 of part 3).
-12. **Does the development protocol move onto remote messages?** I
-    recommend not now, and a count of the inspector's requests on the
-    phone's link before any decision.
+### Still with the owner
 
-Three smaller ones:
+Nothing here blocks a step.
 
-13. **A heap for each isolate stays a later option?** I recommend yes.
-14. **Should a Kajo app speak Cap'n Web's own wire protocol?** I
-    recommend its shape now and its exact form later.
-15. **Task groups first?** I recommend reading that proposal before
-    this one is decided: points 1 to 3 of part 2 change it.
+- **To overturn, if any reads wrong: D1 to D11** (part 2). The two
+  that change the most code are D1 (`fork` means "in the current
+  group") and D8 (a broken promise nobody asked is an error).
+- **`copy`, `at:` and `size` leave Object** (the paper experiment).
+  This was not in any question. It touches everyday code: a new class
+  does not copy unless it says it does.
+- **May a class keep constants?** Under "remove it early" this study
+  let a class keep a class variable that is set once and read-only
+  after (`Float`'s `Infinity`). Recommended: yes. The alternative is
+  none at all, and a method that answers the constant.
+- **Is "the object's own" by object or by class?** Found by writing
+  the module by hand. By class keeps the constructor idiom that about
+  74 lines use; by object is Newspeak's and is stricter. Recommended:
+  by class. It can wait for stage 3's brief.
+- **Reading the two modules**, when the build agent has made them
+  (step N1). Only the owner can say whether module code reads right.
+- **Agent code in a Release app** stays a later decision, about the
+  release image's rule and about Apple's.
 
 ## What this study did, and did not
 
@@ -1293,7 +1623,10 @@ sealed-extension check, the file primitive, the method flags and the
 class format, and how a class variable's Binding is compiled. That is
 reading. A way past a handle that the table does not have may exist;
 the table is a list to test, not a proof. The cut of Newspeak in part 5
-is a design on paper: no module has been written in it.
+is a design on paper: one module has been written in it by hand, and
+none compiled. For the fourth version it read the 13 class files with
+class-side variables, the client transport and the view calls, and
+sorted Object's methods from its source.
 
 It ran no code of Kajo. The examples were not compiled. The grammar was
 not tried. No cost was measured. The counts (methods in a tag, lines
