@@ -414,10 +414,10 @@ specification and implemented. It answers a promise; sends to a promise
 queue; the order is E's; there is no construct to wait with
 (specification 3.7, 5.6). An actor is made from a top-level class,
 because only a deeply immutable value may cross. In the Primordial
-Soup VM the actors shared "one shared heap", and isolation held "because the library only ever
-eventual-sends"; the 2026 design for the new VM gives each actor a heap
-of its own so that isolation holds "by construction, not by library
-discipline"
+Soup VM the actors shared "one shared heap", and isolation held
+"because the library only ever eventual-sends"; the 2026 design for the
+new VM gives each actor a heap of its own so that isolation holds "by
+construction, not by library discipline"
 ([design note](https://raw.githubusercontent.com/newspeaklanguage/newspeak/master/EURASIA_ACTORS_DESIGN_2026-11-17.md)).
 
 **Types.** Optional and pluggable by design. The specification still
