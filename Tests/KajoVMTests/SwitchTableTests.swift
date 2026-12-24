@@ -90,6 +90,7 @@ let switchTable: [String: SwitchRow] = [
     "NativeCompileTestSwitches.jitNoFlushAfterPublication": .test("HotTests.swift", "withoutTheFlushABoundMethodInTheCacheIsNeverEntered"),
     "NativeCompileTestSwitches.jitEntryIgnoresStepping": .test("HotTests.swift", "theBrokenEntryWhileSteppingIsCounted"),
     "NativeCompileTestSwitches.jitEntryInsideNative": .test("HotTests.swift", "theBrokenEntryInsideNativeCodeIsCounted"),
+    "NativeCompileTestSwitches.jitReportReadsOwn": .test("CompileRecordOwnerTests.swift", "ownerRound"),
     "ForeignTestSwitches.answerFails": .test("ForeignCallTests.swift", "anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall"),
     "ForeignTestSwitches.answerFailsSoftly": .test("ForeignCallTests.swift", "anAnswerTheHeapCannotHoldEndsTheProcessAfterOneCall"),
     "ForeignTestSwitches.keyNotRooted": .test("ForeignCallTests.swift", "withTheKeyNotKeptAliveANewBindingFindsTheOldFunction"),
