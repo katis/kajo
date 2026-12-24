@@ -10,8 +10,10 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140): part 3, a
-   Release app's table; part 4, the iPhone. Then structures.
+1. The soak's one wrong answer (`docs/modules/soak-wrong-answer.md`,
+   141): the failure says more, a bounded hunt, a reading.
+2. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140, 141): part
+   3, a Release app's table; part 4, the iPhone. Then structures.
 
 ## With the owner
 
@@ -52,10 +54,16 @@ Nothing here blocks work.
 
  - The no-reply of `session.open` on a target with a stop standing gets a
    forcing reading (136; lead: the first `critical:` on a new Mutex
-   waited).
+   waited). It is not a resumed image's old requests (141); until 141
+   the resume hook could run beside the host's `start` under the same
+   Mutex, part in it not known.
  - The 14 warnings in test files (136).
- - The calling-C test switches where a new one moves no field; a resumed
-   image ends the request Processes it was saved with (134).
+ - `scripts/seeded.sh` runs no test from a shell whose standard input is
+   a socket (141); in the soak's job.
+ - A protocol server stopped and started again in one running app keeps
+   its registration and numbers connections from 1: an old request could
+   answer a new client (141; read, not tested). The `run:` check for a
+   request forked and not yet started has no forcing test (141).
  - At the next change of the core's calling C: the VM says a host's
    refusal without an engine handed (an app hands a stand-in today), and
    the comment in `ForeignEngine.swift` that says no app hands one (140).
@@ -82,6 +90,14 @@ Nothing here blocks work.
    thread reads while another closes the VM (138).
 
 ## Thin or unexplained
+
+A wrong answer, seen once:
+
+ - `randomProgramsAgreeWithTheirModel(exhaustedReserveOffload)`,
+   interpreted, seed 489, in the soak of dfdf3359: the root added nil.
+   0 of 60 runs of the configuration and 0 of 6 soaks on that code and
+   on the commit before the step; in no kept weekly or nightly output
+   (141). A fault of the VM or of the test's model, cause not known.
 
 Tests that can fail a gate with no fault in the change:
 
@@ -140,3 +156,5 @@ type checker on iOS and on Linux (139). No night or weekly run has run
 `InvariantsTests`.
 No night has run with decision 138's fix; no device and no Linux VM test
 has run it.
+No resumed image was served from an app or on a device with decision
+141's rule; no image of the new kernel was tried in an older VM.
