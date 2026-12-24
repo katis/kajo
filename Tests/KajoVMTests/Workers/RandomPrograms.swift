@@ -31,6 +31,10 @@ struct RandomProgram {
     let source: String
     let expected: Int64
     let tasks: Int
+    /// The model's parts of `expected`, a task each: what the task answers
+    /// (global 12) and the sum of what it published (global 10; nil: nothing).
+    let answers: [Int64]
+    let published: [Int64?]
 }
 
 private enum ModelValue { case none, int(Int64), object(Int) }
@@ -356,7 +360,8 @@ func randomProgram(_ seed: UInt64) -> RandomProgram {
         src += "method Object = temps=0\n  push_self\n  push_temp 0\n  identical\n  return_top\nend\n"
         src += "method Object value temps=0\n  push_self\n  return_top\nend\n"
     }
-    return RandomProgram(seed: seed, source: src, expected: expected, tasks: k)
+    return RandomProgram(seed: seed, source: src, expected: expected, tasks: k,
+                         answers: answers, published: published.map { $0.map(sumTree) })
 }
 
 /// `nil sum: x`: x itself for a SmallInteger, 0 for nil, the sum over the
@@ -865,7 +870,13 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
         print("seed \(p.seed) \(config): stops \(rt.vm.counters.stops)")
     }
     let v = rt.vm.result(of: root)
-    if let e = rt.vm.error(of: root) { Issue.record("seed \(p.seed) \(config): \(e)") }
+    let rootError = rt.vm.error(of: root)
+    if let e = rootError { Issue.record("seed \(p.seed) \(config): \(e)") }
+    // The soak answered nil once (docs/modules/soak-wrong-answer.md): what
+    // the VM holds, beside the model, while it is still there.
+    if rootError != nil || !v.isSmallInteger || v.smallIntegerValue != p.expected {
+        print(randomFailureReport(rt, p, root: root).map { "\($0) config=\(config) native=\(native)" }.joined(separator: "\n"))
+    }
     if native {
         // AOT 1: the native engine bound every method and ran them; under
         // a subset (AOT 2, KAJO_AOT_OPTIONS) the rest run interpreted beside
