@@ -1466,6 +1466,13 @@ Said plainly, so that nobody takes the table for more than it is.
 
 The owner's answer 7: the two experiments, then stage 0.
 
+Prepared on paper for the build agent, 2026-12-24: the brief of stage
+0 in draft (`docs/modules/kernel-primitives.md`); the module try as
+files that were never compiled (`experiments/module-try/`, with what
+to run and what each outcome decides); and the escape suite as a list
+of 24 rows that a gate's tests will be written from
+(`docs/modules/remote-and-isolates-escapes.md`).
+
 ### The general route
 
 **Step N2, done on paper for Object.** Its 82 methods are sorted in

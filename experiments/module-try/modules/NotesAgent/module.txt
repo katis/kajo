@@ -1,0 +1,11 @@
+NEVER COMPILED OR RUN. The import list of the module NotesAgent, for a person to read.
+The try's loader does not read this file: the test gives the same names in code.
+
+Module {
+	#name : #NotesAgent,
+	#imports : [ 'Notes', 'OrderedCollection', 'WriteStream', 'String', 'Error' ]
+}
+
+In the design (docs/modules/remote-and-isolates-paper.md) the first import is written
+notes, with a type: 'notes <Directory>'. Today a class variable's name is capitalized, and
+the try carries the imports as class variables, so here it is Notes.
