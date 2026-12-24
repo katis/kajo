@@ -23,16 +23,19 @@ position for an experiment, not a finding.
 
 The owner read the first version's summary the same day and narrowed
 what isolation is for: "Is the isolate approach mandatory?", and then
-the words at the head of part 4. Part 4 is rewritten around them, and
-the idea, the short recommendation and parts 5 to 7 follow it. Parts 1
-to 3 are as they were.
+the words at the head of part 4. The second version confined the
+agent's code with a list of opened kernel methods. The owner's answer
+to that: "I dunno, seems like a lot of work for an approach that is not
+very general. Wouldn't the Newspeak approach be more of a general
+solution?" This third version makes the Newspeak direction the main
+line of parts 4 to 7. Parts 1 to 3 are as they were.
 
 ## The idea
 
-Two ideas, one rule. The rule: code can do what the objects it holds
-let it do, and nothing else. Nobody has to list what is forbidden. This
-is the object-capability model, and it is how E, Cap'n Proto, Cap'n Web
-and Hardened JavaScript work.
+One rule: code can do what the objects it holds let it do, and nothing
+else. Nobody has to list what is forbidden. This is the
+object-capability model, and it is how E, Newspeak, Cap'n Proto, Cap'n
+Web and Hardened JavaScript work.
 
 Across images the rule is a **remote reference**. It stands for an
 object that lives somewhere else: in another image on this Mac, on the
@@ -40,17 +43,17 @@ phone, on a server. You send it messages. Each answer is a **promise**:
 a value that is not known yet. You can send messages to a promise at
 once, and they travel together with the first one (pipelining).
 
-Inside one image the rule is **confined code**. An agent's code is
-loaded into a compartment of the running image. It is handed ordinary
-objects and sends them ordinary messages. It cannot name a class it was
-not given, and it cannot reach behind an object by reflection.
+Inside one image the rule is a **module**: code that names nothing but
+what it defines and what it was handed. An agent's code is a module
+that was handed few things. For the rule to hold, an object must not
+be a way to everything else, so reflection moves off objects into
+**mirrors** that are handed over or not, only the kernel may make a
+method with a primitive, and a method is public or it is the object's
+own.
 
-The first version of this proposal made these one mechanism: an isolate
-with a heap of its own that held only remote references. The owner's
-goal is nearer than that: the agent in the running image, with the
-image's own objects handed to it. So there are two mechanisms now, with
-one rule and one mark between them: a method that a caller you do not
-trust may call.
+This is the Newspeak direction, cut for Kajo. It is a change to the
+language, made in stages, and the agent is one of the things it
+serves.
 
 ## What I recommend, in short
 
@@ -63,21 +66,23 @@ trust may call.
    (wait).
 3. **The type checker gets one rule for the eventual send** and one
    generic class, `Promise[T]`. No intersection types, no mapped types.
-4. **Confined code is held by the VM, inside the one image.** A method
-   of a confined class has no primitive and names only what its
-   compartment lists; the make refuses anything else. A send from
-   confined code finds only methods that were opened to it. What is
-   not opened fails as an error: it fails closed.
-5. **Powers are handles**: an object for files under one directory, a
+4. **The Newspeak direction is the main line for confining an agent**,
+   in four stages: only the kernel makes a method with a primitive;
+   code can be a module that names only what it is handed; reflection
+   moves to mirrors; methods are public or not, checked at the send.
+   The agent is confined at the third and fails closed at the fourth.
+5. **In Kajo's own cut**: a name is fixed when a module is made, there
+   is one level of modules, the image stays, and class-side state
+   stays in the kernel for now. Not names as message sends, not
+   nesting, not mixins.
+6. **Powers are handles**: an object for files under one directory, a
    front that can be cut, a gateway that is handed over. A harness is
    built from them. Kajo does not ship a harness.
-6. **The Newspeak direction is not taken as a whole now.** Confined
-   code takes three of its ideas where they are cheap: a module that
-   names only what it is given, methods that are public or not, and
-   powers that are handed over.
-7. **A heap for each isolate is a later option**, for the day memory
+7. **Two experiments before anything is locked**: one module written
+   by hand, and Object's protocol sorted on paper.
+8. **A heap for each isolate is a later option**, for the day memory
    limits or hostile code are wanted.
-8. **Task groups come first.** Promises stand on them.
+9. **Task groups come first.** Promises stand on them.
 
 Each has its reasons below, with what is not known said first.
 
@@ -511,21 +516,22 @@ could be made by code from what the other side describes, as
 `protocol.describe` lists the requests today. That is the owner's "type
 providers", and the checker already takes protocol types made by code.
 
-## 4. Confined code in the running image
+## 4. An agent in the running image
 
-Rewritten on 2026-12-24, after the owner narrowed what isolation is for
-(Status). The first version of this part recommended a second VM for
-each isolate. That answered limits on memory and time and hostile code,
-which the owner is not asking for. It is kept at the end of this part
-as a later option.
+Written three times on 2026-12-24 (Status). The first version gave each
+isolate a VM of its own. The second confined the agent's code with a
+list of opened kernel methods and a check at the send (kept below as
+the alternative not chosen). The owner asked whether the Newspeak
+approach is not the more general answer. This version makes it the
+main line, says what it does and does not give, and says where I still
+differ.
 
-Not known, and it decides this part: how many kernel methods an agent's
-code needs, and so how long the list of opened methods is; whether the
-check on a send can live where a send misses its cache, with nothing
-added to the path of a hit (read from `docs/modules/interpreter.md`,
-not tried); whether native code can run confined methods or they stay
-interpreted. The table of holes below was read from the kernel's source
-and the core's primitives. None of it was tried.
+Not known, and it decides this part: whether code written as a module
+reads right in Kajo (nobody has written one); how many methods must
+leave Object and its neighbours, and who sends them; whether a check
+of a method's visibility can live where a send misses its cache.
+Everything below is read from the kernel's source, the core's
+primitives and the survey. None of it was tried.
 
 ### The goal
 
@@ -537,335 +543,345 @@ build their own AI harness, they have the primitives to build things
 like 'only touch files under this dir' or 'you don't have network
 access, expect this RPC gateway provided to you'."
 
-So:
+So: one image, one heap; the agent's code reaches what it was handed
+and nothing else; Kajo gives the parts of a harness, not a harness;
+"no reflection magic" is the hard requirement. Not goals: a limit on
+memory or time, code from strangers, a cloud service.
 
-- One image, one heap. The agent's code reaches what it was handed and
-  nothing else.
-- What Kajo gives is the parts of a harness, not a harness.
-- "No reflection magic" is the hard requirement.
-- Not goals: a limit on memory or time, code from strangers, a cloud
-  service.
+### The answer in one paragraph
+
+Yes: the Newspeak approach is the general solution, and with no users
+this is the time for it. Code is written as a **module**: it names
+nothing but what it defines and what it is handed. Reflection is not on
+objects; it is in **mirrors** that must be handed over. Only the kernel
+may make a method with a primitive. And a method is **public** or not,
+checked by the VM at the send. An agent's code is then simply a module
+that was handed few things. Nothing is special about it, and the same
+four rules serve packages, tests and remote messages.
+
+Three cautions belong beside the yes, and the rest of this part is
+about them. Newspeak itself has not finished this in twenty years and
+does not claim it. The general route does not make the audit smaller;
+it makes it serve all code. And the agent is confined later than on the
+narrow route, at the third of five stages, and fails closed only at the
+fourth.
 
 ### What a harness author would write
 
+The agent sends a module: a list of what it needs, and classes.
+
+```
+Module {
+    #name : #NotesAgent,
+    #imports : [ 'files <Directory>', 'ask <Gateway>',
+                 'OrderedCollection', 'String' ]
+}
+```
+
+The harness makes the module with what it chooses to hand over:
+
 ```smalltalk
-box := Compartment new.
-box load: source.                              "the agent's classes"
-notes := (Directory under: 'notes') readOnly.  "one directory, no writes"
+notes := (files / 'notes') readOnly.    "files: what the app itself was handed"
 door := Revocable on: notes.
-agent := (box classNamed: 'Agent') new.
-answer := agent summarize: door front askingThrough: gateway.
+agent := source instantiateWith: {
+    #files -> door front.
+    #ask -> gateway.
+    #OrderedCollection -> OrderedCollection.
+    #String -> String }.
+answer := (agent at: #Agent) new summarize.
 door revoke
 ```
 
-Every line is ordinary Kajo in the one heap, and `summarize:
-askingThrough:` is a plain send. Four parts:
+Inside the module `files`, `ask`, `OrderedCollection` and `String` are
+the only names there are, beside its own classes. `Smalltalk` is not a
+name there. Neither is `Mirror`. Every line of the harness is ordinary
+Kajo in the one heap, and `summarize` is a plain send.
 
-- A **compartment**: the agent's classes, and the names their code may
-  use.
-- A **handle**: an object that is a power. `Directory under: 'notes'`
-  reaches files under one directory. `readOnly` answers a weaker one.
-- A **revocable** front for any object, which the harness can cut.
-- Whatever else the harness hands over: here a gateway, the one way to
-  the network. It can be an object the harness wrote, or a `Remote` of
-  part 1.
+The parts a harness is built from: a **module** and the way to make
+one; a **handle**, an object that is a power (`files / 'notes'` reaches
+less than `files`; `readOnly` less again); a **revocable** front; and
+the **mirrors**, which a harness simply does not hand over.
 
 Two facts of today make the handles smaller than they sound. The file
 primitives reach one directory, the sources directory the host opened
-the VM with, and nowhere else (HOST-9): a `Directory` narrows that; a
-wider disk is host work that is not in this proposal. And an image has
-no network at all today, but for the development client's own
-transport: "no network" is true of every image now. The rule for the
-day a network arrives is the one from part 5: it arrives as a handle
-that the host gives the app, never as a class anybody can name.
+the VM with (HOST-9): a `Directory` narrows that, and a wider disk is
+host work outside this proposal. And an image has no network today but
+the development client's own transport, so "no network" is true of
+every image now. When a network comes, it comes as a handle.
 
-### Every way past a handle today
+### Every way past a handle today, and what closes it
 
-Read from `kernel/` and from `Sources/KajoVM` at 8778e875. "Open" is
-this part's word for a method that confined code may call; a method
-that is not opened cannot be called from confined code, whatever it is.
+Read from `kernel/` and from `Sources/KajoVM` at 8778e875. The stages
+are part 5's: 0 the rule on primitives, 1 modules, 2 mirrors, 3
+visibility.
 
-| The way | What it reaches today | What closes it for confined code | Held by |
+| The way | What it reaches today | What closes it | Stage |
 |---|---|---|---|
-| A primitive number in a method (`<primitive: 148>`) | Everything. The make primitive (143) accepts any number, and a primitive checks its arguments, not who calls it: the file primitive would write for a method of any class | A method of a confined class has no primitive and no `<cfunction:>` | The make |
-| A class name. The compiler binds the class itself into the method's literals | Every class, and through it most of the rows below | A confined method's literals name only its compartment's classes and the classes the compartment lists | The make, which reads the literals |
-| Class-side state: `Smalltalk`, `Processor`, `Transcript`, `Ephemeron`, `DevProtocol`, `Foreign`, the pragma index; 14 class files have class-side variables | Sources of every method, every class (`classAt:`, 118), every Process, the finalization queue, snapshots (142) | The names (above), and no class-side method is open unless marked | The make; the send |
-| `class`, answered inline for every receiver | The class of anything held, then `superclass`, `subclasses`, `allInstances`, `compile:`, `>>`, `basicNew`, `subclass:` | `class` stays. Of Behavior and Class only `new`, `new:`, `name` and the tests are open | The send |
-| `instVarAt:`, `instVarAt:put:`, `slotAt:`, `basicAt:`, `basicAt:put:`, `shallowCopy`, `become:`, `beWritable` on Object (91, 92, 117, 1, 2, 96, 8, 93) | The inside of any object held; a copy of a revocable front made before it is cut; two objects swapped | Not open | The send |
-| `perform:` and its forms (86 to 89), `Symbol>>value:`, `Message>>sendTo:`, `respondsTo:` | Any method by a name made at run time | Not open. And no open method sends a selector that it was given as data | The send; the audit |
-| `thisContext`, then `sender` up the stack (100 to 111) | The harness's own frames: their receivers and their temporaries | The `push_this_context` instruction is refused in a confined method; Context's methods are not open | The verifier; the send |
-| An exception caught by confined code: `signalerContext`, `signalContext`, `handlerContext`, `receiver`, `frames` | The same frames, and the object that signalled | Not open. `messageText`, `return:`, `retry`, `pass`, `signal` are | The send |
-| A block that was handed over: `receiver`, `home`, `method` (113 to 115) | The object that made the block, and its frame | Not open. `value` and its forms, `numArgs`, `ensure:`, `on:do:` are | The send |
-| Processes: `Processor activeProcess` (33), `primAllProcesses` (162), `terminate`, `primInterrupt:` (155), `primStep:` (158); `fork:with:priority:main:exit:` (20) on Object | Any Process stopped, stepped or ended; a Process started on the main thread | `Processor` by its name; Process's methods and the fork on Object not open | The make; the send |
-| The compiler and the installers: `Compiler evaluate:`, `Behavior>>compile:`, `addSelector:withMethod:` (97), the make (143), `valueWithReceiver:arguments:` (85), define, redefine and remove (145 to 147), `Class>>subclass:` | New code with any primitive, in any class | Not open. A compartment's own loader is the one way in, and it is harness-side code | The send |
-| A subclass of a handle's class | The handle's instance variables, by name | A confined class inherits from Object, from a confined class, or from a class that says it may be inherited | The class rules of define and redefine |
-| The instance walks: `pointersTo`, `pointersTo:`, `pointerCount` on Object, `allInstances`, `instanceCount` (167 to 170) | From a handle, whoever points to it: the harness | Not open | The send |
-| Files (148, 149) and the image save (142), on `Smalltalk`'s class side | Any file under the sources directory | The name, and not open. Offered as a `Directory` handle | The make; the send |
-| Calling C: `<cfunction:>` (173), `Foreign` (174 to 181), a binding class, an `ExternalAddress` | Anything | The first row; the names; no address is handed over. And the host's own switch (`--foreign`, `KAJO_FOREIGN`) | The make; the send; the host |
-| The development protocol: `DevProtocol`, `DevSession`, `ClientTransport`, `Debugger` (159 to 161, 164, 165, 172) | The developer's rights | The names. And the agent's own session must be of a confined kind (below) | The make; the host |
-| The Transcript and events: `emitEvent:fields:` (140) is on Object | A line to every development session | Not open. A stream is handed over if the harness wants one | The send |
-| Timers and the clock: `delay:signal:` (25) on Object, `microsecondClock` (141), `Delay` | Time | Not open unless the harness lists `Delay` | The send |
-| Views: `View class>>primCall:` (150) | Any native view | The name. A view that is handed over is a handle | The make |
-| A literal object of any kind (the make keeps "any other object kept as it is", which is how a class variable's Binding enters) | An object slipped into a method's literals | A confined method's literals are literal kinds, and Bindings of its own compartment | The make |
+| A primitive number in a method (`<primitive: 148>`) | Everything. The make primitive (143) accepts any number, and a primitive checks its arguments, not who calls it: the file primitive would write for a method of any class | The make refuses a primitive in a class that is not the kernel's | 0 |
+| A C binding (`<cfunction:>`, 173), `Foreign` (174 to 181) | Anything | The make refuses a C binding in a module that was not given C. The host's switch stays above that | 0 |
+| A class name. The compiler binds the class itself into the method's literals | Every class, and through it most rows below | A module's method names only the module's own names. They are Bindings, as a class variable is; the make refuses any other literal object | 1 |
+| Class-side state by name: `Smalltalk`, `Processor`, `Transcript`, `Ephemeron`, `DevProtocol`, `Foreign`, the pragma index | Every method's source, every class (118), every Process, the finalization queue, files (148, 149), the image save (142), views (150), the development protocol (159 to 161, 164, 165, 172) | Not a name in a module unless it was handed over | 1 |
+| A literal object of any kind (the make keeps "any other object kept as it is") | An object slipped into a method's literals | The same rule of the make | 1 |
+| `instVarAt:`, `instVarAt:put:`, `slotAt:`, `basicAt:`, `basicAt:put:`, `shallowCopy`, `become:`, `beWritable` on Object (91, 92, 117, 1, 2, 96, 8, 93) | The inside of any object held; a copy of a revocable front made before it is cut | They leave Object for a mirror, and the primitive takes the object as an argument of the mirror's method | 2 |
+| `class`, answered inline, then `superclass`, `subclasses`, `allInstances`, `compile:`, `>>`, `basicNew`, `subclass:` | From anything held: its class, every class, new code | `class` stays. A class keeps `new`, `new:`, `name`, the tests and what its author wrote on its class side. The rest moves to a class mirror | 2 |
+| `thisContext`, then `sender` up the stack (100 to 111) | The harness's own frames: receivers and temporaries | The verifier refuses the instruction outside the kernel; Context's protocol moves to a mirror | 2 |
+| A caught exception: `signalerContext`, `signalContext`, `handlerContext`, `receiver`, `frames` | The same frames, and the object that signalled | To a mirror. `messageText`, `return:`, `retry`, `pass`, `signal` stay | 2 |
+| A handed block: `receiver`, `home`, `method` (113 to 115) | The object that made the block, and its frame | To a mirror. `value` and its forms, `numArgs`, `ensure:`, `on:do:` stay | 2 |
+| The instance walks: `pointersTo`, `pointersTo:`, `pointerCount` on Object; `allInstances`, `instanceCount` (167 to 170) | From a handle, whoever points to it: the harness | To a mirror | 2 |
+| On Object for no reason of the object's own: `emitEvent:fields:` (140), `delay:signal:` (25), `fork:with:priority:main:exit:` (20) | A line to every development session; timers; a Process on the main thread | They leave Object for the classes that own them, which are names | 2 |
+| The compiler and the installers: `Compiler evaluate:`, `Behavior>>compile:`, `addSelector:withMethod:` (97), the make (143), `valueWithReceiver:arguments:` (85), define, redefine and remove (145 to 147), `Class>>subclass:` | New code in any class | `Compiler` is a name; the rest is the class mirror's | 1, 2 |
+| `perform:` and its forms (86 to 89), `Symbol>>value:`, `Message>>sendTo:`, `respondsTo:` | Any method by a name made at run time | They stay. After stage 2 there is nothing left for them to reach that a plain send could not. After stage 3 they reach public methods only | 2, 3 |
+| A method of a handed object that its author did not mean for the agent | Whatever it does | Until stage 3 the harness hands a front with only the methods meant. From stage 3 the method is not public | 3 |
+| A method of a kernel object that was forgotten in stage 2 | Whatever it does | Until stage 3, the escape suite and the reading tests below. From stage 3 a method is callable from outside only if it says public | 3 |
 
-Three things this table does not close, by design. A handed object
-gives what its open methods give, and what they answer: the harness
-author decides that. A confined block that is called by the harness can
-return through the harness's frames (their `ensure:` blocks run). And
-`==`, `isNil` and arithmetic stay inline: they reach nothing. `class`
-stays inline too, and what it answers is closed by the fourth row.
+Not closed, by design: a handed object gives what its public methods
+give and what they answer. A handed class gives its constructors, and
+its inside to a subclass. A block of the agent's that the harness
+calls can return through the harness's frames (their `ensure:` blocks
+run).
 
 ### What a compiler cannot hold
 
-A compiler rule can keep a name out of source text. That is the second
-row's first half and `thisContext`, and no more.
+A compiler can keep a name out of source text. It cannot hold stage 0:
+the primitive number is in the method the make is given, and the make
+is the boundary for code from Smalltalk today
+(`docs/modules/kernel-live.md`). It cannot hold stage 2 or 3: what a
+send finds is decided when it runs. What holds each stage is in the VM,
+at places that are trust boundaries already:
 
-It cannot hold the first row. The primitive number is in the method
-that the make is given; the make is the boundary for code from
-Smalltalk today (`docs/modules/kernel-live.md`), and it takes the
-number as it comes.
+- **Stage 0, the make.** It refuses a primitive in a class that is not
+  the kernel's, and a C binding in a module without C. Today no class
+  outside `kernel/` declares either (searched: `tools/`, `types/`,
+  `apps/Shared/smalltalk`), so the rule breaks nothing. The image
+  loader runs the same check, because every saved word is untrusted.
+- **Stage 1, the make.** A module's method has no class in its
+  literals: only literal kinds and Bindings of its own module. The
+  sealed-class rule is the precedent for the make reading a method's
+  literals (`sealedExtensionProblem`).
+- **Stage 2, by absence.** A reflective method that is not on Object
+  cannot be found on an object. Its primitive takes the object as an
+  argument of a mirror's method. The verifier refuses
+  `push_this_context` outside the kernel.
+- **Stage 3, the send.** An ordinary send finds public methods only. A
+  send to `self` or `super` finds any. Starting position for where the
+  check lives: nothing on a hit; the two kinds of send use cache lines
+  of their own, and the check runs in `lookupMiss`, one out-of-line
+  call already. How the verifier knows that a send is to `self` (an
+  instruction of its own, or the operand traced) is to be designed, and
+  the dispatch loop's layout is sensitive (`docs/OPEN.md`).
 
-It cannot hold any row marked "the send". What a send finds is decided
-when it runs, by the receiver. A selector put together from two
-Strings and performed, `{handle} collect: #pointersTo`, an error's
-`signalerContext`: no source rule sees these.
+### The fail-closed worry
 
-What holds them is in the VM, at three places that are trust
-boundaries already:
+The second version of this part turned "mirrors and names" down because
+it fails silently: forget one reflective method on an ordinary object
+and the hole is there, and nothing says so. That criticism stands for
+stages 1 and 2 taken alone. So: in a real Newspeak kernel, what keeps a
+handed object from leading to more?
 
-1. **The make and the bytecode verifier**, for what is fixed when a
-   method is made. A class has a new bit in its format word,
-   *confined*, beside *sealed* (the document lists bits 0 to 22 as
-   taken). For a confined class the make refuses a primitive, a C
-   binding, the `push_this_context` instruction, and any literal that
-   is not a literal kind, a class of the compartment's list or a
-   Binding of the compartment. The sealed-class rule is the precedent:
-   it already refuses a primitive and four selectors there
-   (`sealedExtensionProblem`). The image loader runs the same checks,
-   because every saved word is untrusted.
-2. **The class rules** of define and redefine (145, 146), for the
-   superclass of a confined class.
-3. **The send**, for everything else. When a method of a confined class
-   sends, the method it finds must be marked open, or be a method of a
-   confined class. Otherwise the send fails in the sender, with an
-   error that names the method. The receiver's `doesNotUnderstand:` is
-   held to the same rule: it runs for a confined sender only if it is
-   open, so an object that forwards what it does not understand does
-   not forward for the agent by accident.
+What Newspeak has (sources in the survey):
 
-The third is the new mechanism, and where it lives matters, because the
-dispatch loop is the hottest code in Kajo. Starting position: nothing
-changes on a hit. The lookup cache's line is `{class index, selector,
-method}`; the make gives a confined method selectors of a kind of their
-own, so that a confined sender's lines are never an ordinary sender's.
-The check then runs only in `lookupMiss`, which is one out-of-line call
-already. The special sends' slow tier needs the same check. Confined
-methods are interpreted until the native tier is taught. All of this is
-a reading of the documents, and its experiment is step C2.
+- **Its class.** `class` is protected, "to make it easier to separate
+  the authority of an instance from the authority of its class". From
+  outside you cannot ask.
+- **Its collaborators.** A slot is reached through accessors, and the
+  default is protected. Imports are private by habit.
+- **What it inherits.** Object's public protocol in the Primordial
+  Soup kernel is `=`, `hash`, `isNil`, `out`, `printString`, `yourself`.
+  No `perform:`, no `instVarAt:`.
+- **The default.** A method is protected unless it says public, and the
+  interpreter checks it in its sends. This is what fails closed.
+- **No static state**, so a class is not a way to a singleton.
 
-### Three ways to get there
+How far it got:
 
-**A. The Newspeak direction for the whole language**, staged (part 5).
-No global names; modules made with a platform; reflection in mirrors
-that are handed over; methods public or not, checked at the send.
+- Not to a claim. 2010: "does not provide any security guarantees".
+  The 2025 tutorial repeats the sentence.
+- Bracha, 2010: "mirrors have not really been used for security ... a
+  working API has yet to be demonstrated".
+- The VM's own design note names a hole that Kajo has too: the compiler
+  marks a method primitive from its source, "providing an ambient
+  authority". The 2026 plan moves that to the image builder.
+- Calling out is whole or nothing: holding `platform js` is holding the
+  browser. The specification warns that the FFI can undo isolation.
+- Nobody outside the project was found to have tried to break it.
 
-**B. Confined code only.** The table above: confined classes, the three
-places in the VM, and marks on the kernel methods that confined code
-may call. The rest of the image stays as it is.
+So the worry has an answer in the design (the default, checked at the
+send) and none yet in practice. Kajo would add four things, each one a
+test that a gate runs:
 
-**C. Between: mirrors for the whole kernel, and names for confined
-code.** The reflective methods leave Object, BlockClosure, Exception
-and Behavior for mirror classes that only named code can reach. A
-compartment controls names (the make reads the literals). No check at
-the send: every public method is callable.
+1. **Object's protocol cut to a core that is audited and listed.**
+   Object has 82 methods today. The core is an expected result: a test
+   fails when a method is added to Object, as a size ceiling fails.
+2. **An escape suite.** Every row of the table above is a test in
+   which a module with nothing handed tries that way and must fail, and
+   each has its row in `docs/INVARIANTS.md` and a broken variant that
+   shows the test can fail.
+3. **Reading tests**, as `PlatformRuleTests` reads the sources today:
+   no class outside the kernel has a primitive; no method of a class
+   that crosses to a module names a kernel singleton unless it is
+   listed.
+4. **Stage 3 itself**, held by the VM.
 
-| | A: Newspeak | B: confined only | C: mirrors and names |
-|---|---|---|---|
-| The kernel | All 154 classes become members of modules; the 14 files with class-side state change; a mirror library; access marks on every method | A mark on each method opened (first guess: the Numbers, Collections, Text and Streams tags, 604 of the kernel's 2093 methods, and a few dozen of Object, BlockClosure and Exception); new classes `Compartment`, `Directory`, `Revocable` | The reflective methods move, and their users with them: 24 lines of the kernel name `perform:`, 31 `slotAt:`, 23 `thisContext`, 9 `pointersTo` |
-| The VM | Nested classes, enclosing objects, a visibility check on every send of every method | One class bit, two method flags, three checks; nothing on a send's hit | The make's literal check only |
-| The image | One file a module; the format changes | A format with the new bit and flags: a new image version, so the golden results change once | As today |
-| Live development | Atomic install across module instances; a doit needs a scope | As today. A confined class is browsed, changed and reshaped like any class, under its rules | As today |
-| The tools | The browser, the workspace and the protocol's `className` change | A confined kind of session; the browser shows which methods are open | The inspector and debugger use mirrors; they sit behind the protocol already |
-| The type checker | Needs a namespace of its own (Newspeak's does) | As today. It can say "not open" as a diagnostic before the code runs | As today |
-| The audit | Small at the end: nothing is ambient. Until the last stage, nothing is confined | Every mark is a judgement, and the list grows for ever. It is a list one can read: a test can hold it as an expected result | Every public method of every class that confined code can reach, now and in future: the whole kernel |
-| What is lost | Part 5's list | Confined code is a smaller dialect: no reflection, no `perform:`, only what was opened. An agent that writes Pharo-style code meets "not open" and must adapt | `x instVarAt:` and its kin for everyone |
-| How a mistake shows | After the last stage, mostly as an error (a name not handed is not there) | A method not marked: an error that names it. A method marked wrongly: a silent hole, in a short list | A silent hole, anywhere in the kernel |
-
-C is what Squeak's Islands did, and its author's report is the survey's
-plainest lesson: the capabilities were the easy part, the libraries
-the hard part. A is the only one that removes the cause, and it gives
-no confinement at all until it is finished; Newspeak's own documents
-still do not claim it. B is the one whose mistakes mostly fail closed.
+**Is the audited surface smaller or larger than the list of opened
+methods? About the same, and for one reason: the same objects cross.**
+An agent's code holds numbers, strings, collections, streams, blocks
+and exceptions on either route. On the narrow route that was a list of
+some 600 opened methods and a rule about deputies. On the general
+route, before stage 3, it is every method of those classes and of
+Object: more, and open by default. After stage 3 it is the public
+marks. The kernel's five tags with power in them (Objects, Classes,
+Methods, Exceptions, Processes) are 532 methods to sort once; four
+without (Numbers, Collections, Text, Streams, 604 methods) can be
+public whole, held by the reading test. The general route does not audit
+less. It audits once, for every caller, and the deputy rule goes: when
+no caller is more trusted than another, kernel code cannot be made to
+do for the agent what the agent may not.
 
 ### What I recommend
 
-B, with two things taken from A at once: powers are handles that are
-handed over (the `Directory`, the future network), and "open" is
-Newspeak's "public", for one kind of caller.
+The general route, in a form cut for Kajo (part 5 says which pieces of
+Newspeak and which not), in stages, with two experiments before
+anything is locked.
 
-B is not a detour from A. A compartment is a module that names only
-what it was given. An open method is a public one. A handle is the
-platform, for the outside. If the owner later goes the whole way, these
-three stay, and the audit done for B is most of the audit A needs.
+I changed my recommendation, and for a reason beyond the owner's
+question. Working the narrow route out showed that its two mechanisms
+are stages of the general one under other names: its rule on
+primitives is stage 0, and its "opened method, checked at the send" is
+Newspeak's "public", for one kind of caller. What the narrow route adds
+of its own (a kind of class that is confined, a kind of caller that is
+not trusted) is the part that would be thrown away.
 
-B's honest weakness is the one the survey warns of. Opening the kernel
-method by method is what Joe-E calls taming, and its authors call it
-"a substantial weakness in our approach". Three things make it
-bearable here. It fails closed. It is held by the VM and not by a
-compiler. And the list is as long as what agents' code needs, not as
-long as the kernel.
+Where I differ from what was put to the owner:
 
-One danger stays inside any allowlist, and it needs its own rule and
-its own test: **the deputy**. An open kernel method runs with the
-kernel's power, and it sends messages to its arguments. `collect:`
-sends `value:` to whatever it is given. `Symbol>>value:` answers that
-with a `perform:`, so `{handle} collect: #pointersTo` would make the
-kernel do the reflective send for the agent. The rule: no opened method
-sends a selector that came to it as data, and no method that confined
-code must not reach has a selector that opened methods send to their
-arguments. The second half can be checked by a test that reads the
-sources.
+- "A list of 600 opened methods and a send check would be thrown
+  away." Not quite. The same classes must be read on either route, and
+  the send check is what stage 3 is. What goes is the idea of a special
+  caller.
+- "More general" is true. "Less work to audit" is not, as above.
+- It is not Newspeak as Newspeak is. Part 5 leaves out names as
+  message sends, mixins, nesting to any depth, the end of the image
+  and, for now, the end of class-side state. Those cost the most and
+  the use case needs none of them.
+- The agent is confined later. On the narrow route one module of the
+  core confined it and failed closed from the first day. On this route
+  it is confined at stage 2, with tests as the net, and fails closed
+  at stage 3. For development images, with a developer watching, I
+  think that order is acceptable. It is the owner's to say.
 
-### How confined code is written and loaded
+### How the agent's code is written and loaded
 
-- **The agent sends source.** Classes as Tonel text, or one method, or
-  an expression.
-- **The kernel's compiler compiles it**, as trusted code on the
-  agent's behalf, with the compartment as the place it looks names up.
-  That makes good error messages. It is not the boundary.
-- **The make is the boundary.** The method is made for a confined
-  class, and the make applies its rules to what it is given, whoever
-  compiled it.
-- **What it may name** is the compartment's list: its own classes, and
-  the kernel classes the harness allowed (`Array`, `String`,
-  `OrderedCollection`, and so on). Not `Smalltalk`, not `Compartment`.
-- **An expression** is a doit in a confined class, so it is confined
-  too. The same holds when the developer evaluates in a confined frame
-  in the debugger: the doit is of the frame's class.
+- **The agent sends a module**: an import list and classes, as Tonel
+  text; or one method or an expression for a module that exists.
+- **The kernel's compiler compiles it**, with the module as the only
+  place it looks names up. That gives good error messages. It is not
+  the boundary.
+- **The make is the boundary**: no primitive, no C binding, no literal
+  that is not the module's.
+- **What it may name** is what the harness handed when it made the
+  module. A class is handed like any object.
+- **An expression** is a doit in a class of the module, so it sees the
+  module's names and no others. The same holds when the developer
+  evaluates in one of its frames in the debugger.
 - **The session.** Today an agent that connects through MCP has the
-  developer's rights (ADR 0011). A confined kind of session sends its
-  `method.compile`, `class.define` and `evaluate` into a compartment,
-  and its browsing shows that compartment and what is open to it. The
-  host decides the kind when the session opens, as it decides the
-  project directory (DEV-11).
-- **Development images only, at first.** A release image makes no
-  method (IMG-5). Agent code in a Release app needs the owner's word
-  on that rule, and Apple's on theirs.
-
-Not decided: whether a compartment's classes have names of their own or
-share the image's one table of class names. Sharing is today's
-mechanism and refuses a clash; names of their own are part 5's first
-real step.
+  developer's rights (ADR 0011). A session of a second kind sends its
+  `method.compile`, `class.define` and `evaluate` into one module and
+  browses that module. The host decides the kind when the session
+  opens, as it decides the project directory (DEV-11).
+- **Development images only, at first.** Making a module defines
+  classes, and a release image defines none (IMG-13). A Release app
+  gets its modules made when its image is built. Agent code in a
+  Release app needs the owner's word on that rule, and Apple's on
+  theirs.
 
 ### How it talks to the host
 
-By plain sends to the objects it was handed, in the one heap. No copy,
-no promise, no wire. The remote-message design of part 1 is for another
-image.
+By plain sends to the objects it was handed. No copy, no promise, no
+wire. Part 1's remote messages are for another image, and they follow
+the same model: a remote reference is one more handed object, and a
+gateway to the network can be one.
 
-What carries over from part 1:
+Part 1's "only marked methods can be called" becomes, at stage 3, "only
+public methods": a remote caller and a module in the image see the
+same face of an object. Until stage 3, part 1 needs its `<remote>`
+mark. Part 1's "nothing passes by reference unless its class says so"
+has no meaning in one heap, where everything is a reference. What a
+harness author must think about instead:
 
-- **Only marked methods can be called.** This is the same rule, and I
-  would make it the same mark: a method that a caller you do not trust
-  may call. Part 1 writes it `<remote>` and this part says "open"; one
-  word for both is question 3.
-- **The promise.** An agent can use `<-` on a handed object as on any
-  local one (part 2). Code written so runs unchanged when the harness
-  later moves the agent to another image.
-- **A gateway can be a `Remote`.** "You have no network, expect this
-  gateway" is a remote reference that the harness hands over.
-
-What does not carry over: "nothing passes by reference unless its class
-says so". In one heap everything is a reference. What takes its place
-is what a harness author must think about:
-
-- An opened method's answer is handed to the agent with all its opened
-  methods. `document author` hands over the author.
-- A handle's class closes its own class side: a `new` that confined
-  code may not call, or an instance that reaches nothing until it is
-  given its root.
-- A front that must be cut is a `Revocable`; `shallowCopy` is not open,
-  so a copy cannot outlive the cut. A `Revocable` forwards with the
-  same check as a direct send, so it does not widen what is open.
-- An object of the harness's own that forwards messages, and opens its
-  `doesNotUnderstand:`, forwards anything. That is its author's
-  choice, and it should be a rare one.
+- A method's answer is handed over too. `document author` hands over
+  the author.
+- **A class that is a power has no way to make that power from
+  nothing.** `class` stays public in this design, so a handed
+  `Directory` also hands `Directory`'s class side. Its constructors
+  must start from a handle (`files / 'notes'`), never from a path
+  alone. Newspeak closes this by making `class` protected; question 4.
+- A front that must be cut is a `Revocable`. `shallowCopy` is a
+  mirror's, so a copy cannot outlive the cut.
+- An object that forwards what it does not understand forwards for
+  anybody who holds it.
 
 ### What this does not protect against
 
-One list, and it is short.
-
-- **Memory and time.** Confined code can allocate until the image is
-  out of memory, and loop for ever. The harness can end its Process.
+- **Memory and time.** A module can allocate until the image is out of
+  memory, and loop for ever. The harness can end its Process.
 - **A fault in a primitive or in the VM.** The core is the trusted
   base.
-- **A wrong mark.** An opened method that hands out more than it
-  should is a hole, and nothing but review and the deputy test finds
-  it.
+- **A forgotten method, before stage 3.** The tests above are the net,
+  and a net has holes.
 - **What the harness hands over.** A handle is as safe as its class.
 - **Side channels**, and anything a developer does on the agent's
   behalf in the debugger.
-- **Code from someone who means harm.** With the first three rows, that
-  needs the next section.
+- **Code from someone who means harm.** With the first three, that
+  needs a heap of its own (below).
+
+### Not chosen: a list of opened methods
+
+The second version of this part. The agent's classes were of a
+*confined* kind; the make refused them a primitive and any class
+outside a list; a send from a confined method found only kernel
+methods marked open, and anything else was an error. The rest of Kajo
+stayed as it was.
+
+What it had: one module of the core, and failing closed from its first
+day. Why it is not chosen: it is a mechanism for one kind of caller,
+its list is audited for that caller only, and it needs a rule of its
+own against deputies (an open method that sends `value:` to an argument
+can be handed `#pointersTo`, because `Symbol>>value:` performs). It
+would be the right choice in one case: agents must be confined soon,
+and the language must not change. The owner has said the opposite of
+the second.
 
 ### Later: a heap for each isolate
 
-Not a first step any more. It becomes necessary when one of these is
-wanted: a limit on memory or time; code from strangers; agent code in
-a Release app without unsealing the app's own image; or a second wall
-behind the marks.
+The first version of this part, and still the answer when one of these
+is wanted: a limit on memory or time; code from strangers; a second
+wall behind the language's own. It is a second VM in the same process,
+with its own heap, image and threads, handed one connection, talking
+through part 1's remote references. It needs no rule about reflection:
+nothing of the app's is in its heap.
 
-It is a second VM in the same process: its own heap, image and threads,
-handed one connection, and it talks to its host through part 1's remote
-references. It keeps the trust boundary at the primitives and the
-hosts, and needs no marks: inside its own heap the code may reflect as
-it likes, because nothing of the app's is there.
+Kajo is near it (everything hangs off one VM state struct, and the
+tests run many VMs side by side in one process). Not known: its cost on
+an iPhone in memory, threads, start time and address space (a heap is
+at most 4 GiB and concurrent relocation maps it twice); and whether any
+path that Smalltalk code can reach ends the process instead of the
+Process (a search finds 26 `fatalError` and `preconditionFailure` lines
+in the core, not sorted by who can reach them). Every system in the
+survey that confines code inside one heap says it cannot limit memory
+there and points at this, and Newspeak's 2026 design gives each actor a
+heap for the same reason.
 
-| | Confined in the image (B) | A heap each |
-|---|---|---|
-| A call across | A send | A copy and a change of thread; not measured |
-| Memory limit | None: one heap. E, Hardened JavaScript and Joe-E each say so of themselves | The VM's own limit |
-| Stop it | Its Processes. Its objects stay | Close its VM (HOST-4) |
-| The trusted part | The make, the send check, and the marks | The primitives and what the host hands |
-| The agent sees | Live objects of the running image | Copies, and references it must send messages to |
-| Cost | The marks, kept right | A kernel's worth of memory and some threads for each; not measured |
+## 5. The Newspeak direction, piece by piece
 
-Kajo is near it: everything hangs off one VM state struct, the tests
-already run many VMs side by side in one process, and "a host that
-hands nothing has a VM that calls no C" (ADR 0017). What is not known
-is the cost on an iPhone (memory, threads, start time, and address
-space: a heap is at most 4 GiB and concurrent relocation maps it
-twice), and whether any path that Smalltalk code can reach ends the
-process instead of the Process: a search finds 26 `fatalError` and
-`preconditionFailure` lines in the core, not sorted by who can reach
-them. Process stacks are outside the heap (up to 8 MiB each), so a
-limit for one VM would need a cap on them too.
+Not known: how module code reads and feels in Kajo; what a name read
+through a Binding costs against a class in the literals; how the tools
+look when a class has a module before its name. Nobody has tried any
+of it on a slice of Kajo.
 
-Every system in the survey that confines code inside one heap says it
-cannot limit memory there and points at this. Newspeak's 2026 design
-gives each actor a heap for the same reason. So this option is the
-known next step, if the goal ever grows.
-
-## 5. The Newspeak direction
-
-Not known: how Kajo's tools and the type checker would look without
-class names that mean one thing everywhere; nobody has tried it on a
-slice.
-
-What Newspeak itself reports, with the sources in the survey. Three
-findings bear on the choice:
-
-- Its tools keep a namespace of top-level classes after all, outside
-  the language, and a workspace finds names there.
-- Its specification says no typechecker is implemented. One is in work
-  in its repository in 2026, and its first lines say: "Newspeak has no
-  global namespace, but a nominal typechecker needs one". Kajo's
-  checker is nominal.
-- It never claimed security. Its 2025 tutorial still says the system
-  "does not provide any security guarantees". And for isolation its
-  2026 design gives each actor a heap of its own, so that isolation
-  holds "by construction, not by library discipline". After twenty
-  years the language with no globals chose a heap each for isolation.
+"The Newspeak approach" is eight changes that can be taken apart. This
+part says for each what Newspeak does, what Kajo would do, whether the
+owner's use case needs it, and what it costs. Then a path in stages,
+what the route buys beside confinement, and what it costs that the
+narrow route did not.
 
 ### Where Kajo stands
 
@@ -873,259 +889,388 @@ Closer than most Smalltalks. The kernel has "no globals but classes":
 `Processor`, `Transcript` and `Smalltalk` are classes with class-side
 state (`docs/modules/kernel-image.md`). There is no `Smalltalk at:put:`
 of a value. The tools reach their target only through `DevClient`,
-never through `DevSession` directly (ADR 0013), which is what Newspeak
-calls reflection through mirrors.
+never through `DevSession` directly (ADR 0013), which is the mirror
+idea already. A class variable is a Binding that a method holds in its
+literals and sends `value` (`docs/modules/kernel-live.md`), which is
+most of what a module's name needs. A package is a directory of class
+files, and a session already names its package.
 
-What is ambient today: every class name, bound by the compiler to the
-class itself (`Compiler`, `Smalltalk classNamed:`); class-side
-variables in 14 of the kernel's 154 class files outside its tests;
-`class` on any object; the reflective primitives on Object; extension
-methods, which change a class for everybody.
+What is ambient today: every class name; class-side variables in 14 of
+the kernel's 154 class files outside its tests; `class` on any object;
+the reflective primitives on Object; any primitive number in any
+method; extension methods, which change a class for everybody.
 
-### What the full change would be
+### The pieces
 
-Newspeak has no global names. A top-level class is a module: it names
-nothing outside itself, and it is instantiated with a platform object
-from which it takes what it needs. Classes nest. Every name is a
-message send, looked up in the enclosing classes and then the
-superclasses. Reflection is an object (a mirror) that you are handed or
-not.
+**1. Who may declare a primitive or a C binding.**
+*Newspeak*: its weak spot. The compiler marked methods primitive from
+their source; the 2026 plan has the image builder bestow them. A
+foreign call is a message to an alien that must be held.
+*Kajo*: the make refuses a primitive in a class that is not the
+kernel's, and a C binding in a module that was not given C.
+*Needed*: yes, first, and on any route.
+*Costs*: the make and the image loader; one mark on a class or a
+module that only the image build sets. Nothing in the compilers, the
+file format, the tools or the type checker. For calling C it replaces
+"any package, when the host says yes" with "this module, when it was
+given C". No class outside the kernel declares either today, so
+nothing breaks.
 
-In Kajo that would change:
+**2. No global namespace: a name is the enclosing module's.**
+*Newspeak*: every name is a message send, looked up in the enclosing
+classes and then the superclasses, at run time.
+*Kajo*: a module's code looks a name up in its temporaries, its
+instance variables, its class variables, then its module's names (the
+module's own classes and its imports), and nowhere else. A module name
+is a Binding in the module's pool, held in the method's literals, as a
+class variable is today: the same instructions, no new one. The
+present global table becomes the names of one root module, in which
+the kernel, the tools and the type checker live as they are and bind
+classes directly as now.
+*Needed*: yes, for the agent's module. Not for the kernel.
+*Costs*: both compilers get one more place to look (and must agree,
+IMG-11); the make gets the rule on literals; a package gets one file
+with its imports and their types, and class files do not change; the
+image saves a module as ordinary objects, and a class knows its
+module; adding an import is a change like adding a class variable
+(the undeclared Binding exists already); the browser lists modules
+above classes, where it lists packages now, and a doit runs in a
+module's names; a request of the protocol that names a class names
+its module too; the type checker resolves a type's name through the
+module, and an import says its type. Reading a module name is a send
+of `value` to a Binding in place of a literal: not measured.
 
-- **The language and both compilers**: nested classes; a name becomes a
-  send to an enclosing object; no class literal in a method. The two
-  compilers must still agree on every method (IMG-11).
-- **The kernel**: its 154 classes become members of a module that is
-  made once at start with a platform. Class-side state moves into
-  that module's instance. Literals keep working: a number or a String
-  is made by the VM from one of its 27 well-known classes, as now.
-- **The VM**: a class gets an enclosing object. A module made twice is
-  two sets of classes over one set of methods, where today a method
-  names its one class (for `super`) and the lookup cache and native
-  code key on a class index. Making a module at run time defines
-  classes, which a release image forbids (IMG-13) and ahead-of-time
-  native code assumes away.
-- **The image and Tonel**: one file a class, byte for byte from the
-  image (IMG-10), becomes one file a module with its nested classes.
-- **Live development**: a method change must reach every instance of
-  its module at once (Newspeak's "atomic install"). The browser lists
-  definitions, not classes. To show a live value the tools need an
-  instance, and an instance of a module needs its arguments. A doit
-  needs a scope to find a name in; Newspeak's own tools keep a
-  namespace for exactly this, which is a global by another name.
-- **The development protocol**: the `className` of its requests becomes
-  a path; a session's package becomes a module.
-- **The type checker**: a type names a class by its global name today.
-  It would need a namespace of its own beside the language's lookup, as
-  Newspeak's does, and a generic class inside a module made twice is
-  two types.
-- **Calling C**: here it pays. Today C is on or off for the whole image
-  (`--foreign on`, `KAJO_FOREIGN`), and any package in an image with C
-  on can declare `<cfunction: 'unlink'>`. With modules, the app hands
-  the C capability to the binding package it chose and to no other.
+**3. A module is made with what it is handed.**
+*Newspeak*: a top-level class is instantiated with a platform object;
+its nested classes exist once for each instance, over shared mixins.
+*Kajo*: making a module loads its classes anew with a new pool, and
+fills the imports from what was handed. Two makings are two sets of
+classes and two sets of methods. That spends memory where Newspeak
+shares, and it keeps a method's one class (which `super`, the lookup
+cache and native code all rest on).
+*Needed*: yes: it is how the agent gets its handed objects.
+*Costs*: a `Module` class and its loader in the kernel, over the Tonel
+loader there is; nothing new in the VM, since the define primitive
+exists. Making one at run time defines classes, so development images
+only; a Release app's modules are made when its image is built, which
+keeps the closed set of classes that ahead-of-time native code needs.
+A change to a module's source reaches each making of it: the tools
+compile it in each, one after another or in one stop. The protocol
+gets "make this module". The type checker checks the source once
+against the imports' declared types.
+
+**4. Nested classes.**
+*Newspeak*: to any depth, each class belonging to an instance of its
+enclosing class, with sends to `outer`.
+*Kajo*: not taken now. A module holds classes; that is one level, and
+it is piece 3. A module inside a module can follow the directories
+that tags already are.
+*Needed*: no.
+*Costs if taken in full*: an enclosing object for every class, a
+lookup rule in both compilers and the VM, and a file format that is
+no longer one class a file. This is the most expensive piece and it
+serves elegance, not the use case.
+
+**5. Reflection only through mirrors.**
+*Newspeak*: yes; a platform hands the mirrors or does not.
+*Kajo*: mirror classes in the kernel, which are names in the root
+module and are handed to a module or not. An object mirror takes the
+slot reads and writes, `become:`, the read-only bit, the shallow copy
+and the instance walks. A class mirror takes `compile:`, the method
+dictionary, `subclasses`, `allInstances` and the definers. Mirrors for
+a Context, a Process, a block and an exception take what the debugger
+needs. Each reflective primitive takes the object as an argument of
+the mirror's method, so nothing reflective is left to find on an
+object. `thisContext` compiles only in the kernel.
+*Needed*: yes. It is the "no reflection magic" requirement.
+*Costs*: Object's 82 methods shrink to a core; BlockClosure, Exception,
+Context, Process, Behavior and Class lose their meta protocol to
+mirrors. Their users change: in the kernel, 24 lines name `perform:`
+(which stays), 31 `slotAt:`, 23 `thisContext` (in seven files, all
+of the kernel's own machinery), 9 `pointersTo`, 3 `instVarAt:`; in the
+tools and the type checker, 15 lines name `pointersTo` and little
+else, because they work through the protocol. About thirty primitives
+change their receiver for an argument, in the core. The verifier gets
+the rule on `thisContext`. The file format, the image and the
+compilers otherwise do not change. `x instVarAt: 1` in a workspace
+becomes `(Mirror on: x) slotAt: 1`.
+
+**6. What `anObject class` answers, and what a class can do.**
+*Newspeak*: `class` is protected. From outside an object you cannot
+get its class. A class object has its factory methods; the rest is a
+class mirror's.
+*Kajo*: `class` stays public and inline, and answers the class. A
+class keeps `new`, `new:`, `name`, the tests and what its author wrote
+on its class side. The rest is piece 5.
+*Needed*: yes, as part of piece 5.
+*Costs*: keeping `class` public keeps `x class == Foo`, `self class
+new` and `isKindOf:` as they are, which most Smalltalk code uses. Its
+price: a handed object hands its class's constructors too, so a class
+that is a power must not make power from nothing (part 4). Making
+`class` protected, as Newspeak does, closes that for good and breaks
+those idioms for sends to others. Question 4.
+
+**7. Access control: public, protected, private; and `perform:`.**
+*Newspeak*: three levels, the default protected, decided by the form of
+the send and checked by the interpreter. An ordinary send reaches
+public members only; a send to self reaches protected ones; it is for
+each object, not for each class. A message object's `sendTo:` is an
+ordinary send.
+*Kajo*: two levels to begin with. A method is public or protected. A
+send to another object finds public methods only; a send to `self` or
+`super` finds any. `perform:` is an ordinary send, so it reaches public
+methods only. A module's methods are protected unless they say public.
+The kernel's methods are sorted tag by tag.
+*Needed*: not for the first agent that is confined. Needed for the
+design to fail closed, and it is what lets a harness hand over an
+object without a front.
+*Costs*: this is the piece every Kajo programmer meets. A method's
+metadata gains a key (both Tonel readers ignore keys they do not know,
+so old files read). Both compilers mark a send to self. The verifier
+must know that such a send is to self. The send's miss path checks. A
+method gets a flag, so the image format moves once and the golden
+results with it. Native code's inlined sends must learn it. The
+browser shows it, and completion can offer public methods only, which
+serves the type checker's first goal (documentation). The kernel's
+five tags with power in them (Objects, Classes, Methods, Exceptions,
+Processes) are 532 methods to sort; today 16 methods of the kernel,
+the tools and the checker are in a category named private, and 40 of
+the kernel's are named `prim...`.
+
+**8. No class-side state, no singletons.**
+*Newspeak*: none at all. A class side has methods only. What must be
+shared lives in a module's slot, and a true singleton in the platform.
+*Kajo*: not now. After pieces 2 and 5 a module cannot reach a kernel
+singleton by name or through `class`. What is left is public methods
+of ordinary objects that use one for the caller (`printNl` writes to
+the Transcript), and those are few and found by a reading test.
+*Needed*: no.
+*Costs if taken*: the kernel's 14 class files with class-side
+variables, and the idiom `Transcript show:` from anywhere. It comes
+with splitting the kernel into modules, if that is ever done.
+
+### What Kajo would not take
+
+- **Names as message sends.** Newspeak's names can be overridden in a
+  subclass, and its own typechecker says what that costs: "Newspeak has
+  no global namespace, but a nominal typechecker needs one". A name
+  fixed when the module is made keeps Kajo's checker, its literal
+  frames and its ahead-of-time native code.
+- **Mixins, and classes that inherit from a class of an enclosing
+  class's subclass.** Bracha himself says this "occurs pretty rarely".
+- **The end of the image.** Newspeak ships a serialized app object.
+  Kajo's image, with its saved Processes, stays.
+- **`class` protected** and **the end of class-side state**, unless the
+  owner chooses them (questions 4 and 5).
+
+### The path, in stages
+
+Each stage leaves a working image and is worth having alone.
+
+| Stage | What changes | Useful alone for | The agent |
+|---|---|---|---|
+| 0. The rule on primitives | The make refuses a primitive outside the kernel and a C binding in a module without C | Closing the widest hole there is, for all code; C for chosen modules only | Not confined |
+| 1. Modules | The global table is the root module's names, with the present kernel, tools and checker in it unchanged. New code can be a module with an import list, made with what it is handed | Dependencies that are written down; a test made with a fake platform; two versions of a module side by side | Cannot name what it was not handed. Still not confined: reflection on any object it holds is whole |
+| 2. Mirrors | Reflection leaves Object and its neighbours; `thisContext` only in the kernel; Object's core listed; the escape suite and the reading tests in a gate | A smaller Object for everybody; tools that state what they reflect on | **Confined, for the first time.** Open by default: a forgotten method is a hole until a test finds it |
+| 3. Visibility | Public and protected, checked at the send; the kernel's five tags with power sorted | Encapsulation for all Kajo code; completion that offers the public protocol; remote callers and modules see one face | **Fails closed.** A harness hands objects without fronts |
+| 4. The kernel as modules | The kernel split; class-side state into module slots; perhaps nesting | A kernel that can exist twice; least power inside the kernel too | No change |
+
+Before stage 2 nothing is confined. Stage 0 closes the first two rows
+of part 4's table and stage 1 the next three, and an agent's module can
+still walk from any object to anything. That is the honest cost of the general
+route against the narrow one.
+
+Stage 4 is not recommended now and may never be. Stages 0 to 3 are the
+proposal.
+
+### What else the route buys
+
+Briefly, and each is a claim to test, not a result:
+
+- **Modules without global names.** Two packages can each have a class
+  named `Parser`. A package's dependencies are its import list, which a
+  tool can read and a package manager would need anyway.
+- **Two versions side by side**, for a migration or a comparison.
+- **Tests with a fake platform.** A module that takes its clock, its
+  files and its network as imports is tested by handing it fakes. The
+  tools' `FakeDevClient` does this by hand today.
+- **Remote messages on the same model.** A remote reference is one
+  more handed object, and after stage 3 "what a remote caller may call"
+  is "what is public".
+- **Calling C by module**: a binding package is given C; its users are
+  not.
+- **A base for the owner's other ideas.** A module's source with its
+  import list is a unit that an object database can store and version
+  without a global table to merge. A type provider is an import whose
+  type is made by code. Both are guesses from the shape, not designs.
+
+### What it costs that the narrow route did not
+
+- **Size.** The narrow route was one module of the core and marks on
+  some 600 methods. This is four stages, two of them in both compilers
+  and the tools. No estimate in days is honest before step 1 below.
+- **Time before an agent is confined**: three stages against one.
+- **Tooling.** A browser, a workspace and a protocol that know modules;
+  a debugger that reflects through mirrors.
+- **A language that is less like the Smalltalk agents know.** Import
+  lists and public marks are not in the Pharo code that agents learned
+  from. An agent will write `Transcript show:` and `x instVarAt:` and
+  be told no. The error messages matter more than usual.
+- **Newspeak's own state.** Twenty years, four hosts, no security
+  claim, a typechecker still in work, and its authors' own list of what
+  is unsolved (the mirror API, the primitives, the FFI). Kajo would be
+  finishing something its inventors have not. The cut-down form above
+  is chosen to avoid their three hardest parts (names as sends, nesting
+  and the missing image), and that choice is itself untested.
 
 ### What is lost
 
-- `Foo new` typed anywhere, and found. The explorer's feel of a flat
-  world is most of why a Smalltalk is easy to begin with.
-- Extension methods, or their convenience.
-- Class-side state, all of it. Newspeak has none; a singleton needs a
-  place in the platform object. `Transcript show:` from anywhere goes.
-- One class a file, and diffs that read as classes.
-- The closed world that ahead-of-time native code and a sealed release
-  image rest on, unless modules are made only at build time, and then
-  two instances of one module, Newspeak's best trick, are lost too.
-- Brevity. Every module begins by taking what it needs from the
-  platform. The authors of Grace and of Wyvern both name this as the
-  design's cost.
-- What an AI agent knows. Agents write Pharo-style Smalltalk well
-  because there is much of it to learn from. There is very little
-  Newspeak. For a system whose first use case names an agent, this is
-  a cost of its own.
-
-### A staged way, against a narrow one
-
-The narrow one is part 4's B: confine the agent's code only, with the
-VM holding it. The language does not change.
-
-A staged way toward Newspeak, each stage useful alone and each one a
-place to stop:
-
-1. **No new ambient power** (now, a rule, no code): what a package may
-   do to the outside arrives as an object that the app hands it. The
-   host surface already works so.
-2. **Compartments** (part 4's B): the first code in Kajo that names
-   only what it was given, with methods that are open or not, and
-   handles for the outside.
-3. **A package says what it uses**: an import list in the package, and
-   a diagnostic (never a refusal: trust is never a compiler's) when its
-   code names a class of a package it did not list. This makes every
-   dependency visible and costs no semantics.
-4. **Reflection moves to mirrors** (part 4's C, as a cleanup): it
-   shortens the list of what must never be opened.
-5. **Class-side state goes**: the kernel's 14 files, one at a time,
-   toward objects that are passed.
-6. **Modules as objects**: nested classes and a platform. The big one.
-
-I recommend stages 1 and 2 now, stage 3 as an experiment on paper when
-packages are next worked on, stage 4 when the list of opened methods
-shows how much it would save, and no decision on 5 and 6 until
-compartments have been used.
-
-The owner has said twice that the Newspeak approach is of interest.
-Part 4's B is the cheapest way to find out whether Kajo wants it. A
-compartment is a small Newspeak inside the image: code that begins
-with nothing and is handed its world. If writing for a compartment
-feels right, stages 3 to 6 carry it to the whole language. If it feels
-like a cage, that is known for the price of one module, and the rest of
-Kajo is as it was.
-
-The case for going all the way now is real and is the owner's to weigh:
-there are no users, and every month the kernel and the tools grow, the
-change costs more. What would change my recommendation: a need for
-least power in all code and not only an agent's, such as packages from
-strangers that call C.
+- `Foo new` typed anywhere, and found, for code in a module. In the
+  root module, where the workspace lives, it stays.
+- `x instVarAt: 1` and `thisContext` in ordinary code.
+- Extension methods across modules: a module that changes another's
+  class changes it for everybody, which is what a module must not do.
+  Within the root module they stay.
+- Every method callable. From stage 3 a method not marked public is
+  the object's own.
+- Brevity. A module begins by listing what it needs. The authors of
+  Grace and of Wyvern both name this as the design's cost.
+- Some of what an AI agent knows, as above.
 
 ## 6. Steps
 
-A step or two, then ideas. Each experiment names what it decides. There
-are two tracks; which goes first is question 6.
+A step or two, then ideas. Each experiment names what it decides, and
+nothing is locked before the first two.
 
-### Confined code
+### The general route
 
-**Step C1, on paper and as throwaway classes: the list and the parts.**
-Three small programs of the kind an agent writes against handed
-objects (read some files, change a collection, call a gateway). List
-every method they send: that is the first list to open. Read each one
-for what it answers and for selectors it was given as data. Scan the
-kernel for the selectors that opened methods send to their arguments:
-the deputy set. Beside it, `Compartment`, `Directory` and `Revocable`
-as throwaway classes on today's kernel, with the compiler's name lookup
-only, which is not a boundary and is said not to be. It decides: how
-long B's list is, and so B against C against A; and what a harness
-author writes. No VM change. Smalltalk and reading only.
+**Step N1: one module by hand, and a way to make it, as throwaway
+classes.** Write the module file and the classes for two real pieces:
+an agent's small program against handed objects, and one model of the
+tools (the test runner's, which already talks only through
+`DevClient`). Make each with throwaway code on today's kernel: the
+imports as class variables of the module's classes, which is the
+mechanism piece 2 would use and needs no change to the VM or the
+compilers. Test one with a fake platform. As the task-groups try was.
+It decides: whether module code reads right, which is the owner's to
+judge with the two examples in hand; how long an import list is; what
+the browser and the workspace must show; and so whether stage 1 is
+built. It is not a boundary and says so: reflection is whole.
 
-**Step C2, a module of the core: the three places.** The make's rules
-for a confined class, the class rule for its superclass, the check at a
-send's miss, the image format with the new bit and flags. Every row of
-part 4's table becomes a test that fails with its rule switched off (a
-broken variant), and a row of a new area in `docs/INVARIANTS.md`. The
-rule written before the numbers: nothing on a send's hit, read in the
-disassembly, and no change in the aligned A/B. It touches the object
-format and the image format, so it is a change of the core's protocols
-by `docs/PROCESS.md`'s table, with those gates. A build agent's work.
+**Step N2, by reading: the core, the mirrors and the marks.** Sort the
+82 methods of Object, and the methods of BlockClosure, Exception,
+Context, Process, Behavior and Class, into three heaps: stays, goes to
+a mirror, goes to the class that owns it. Count who sends each. Sort
+the kernel's five tags with power in them into public and protected on
+paper. Write the escape suite as a list of test names, one for each row
+of part 4's table. It decides: how large stages 2 and 3 are, with
+numbers in place of this proposal's guesses; whether "about the same
+surface" holds; and whether stage 3's marks are bearable. No build.
+
+**Then the first thing built: stage 0.** The rule on primitives is
+needed on every route, is small, and breaks nothing today. It is a
+change of the make and of the image loader, so it is the core's by
+`docs/PROCESS.md`'s table, with a test that fails without it.
 
 ### Remote messages
 
 **Step R1: remote messages inside one image, as throwaway classes.**
 Two connections joined by a queue in one development image, ordinary
 Kajo, no VM change and no compiler change (the eventual send written
-out as a message, `api send: #fetchUser`). As the task-groups try was.
-It decides: whether the two tables, the counts and the Ephemeron
-release work as described; how the line for each object behaves, and
-where it deadlocks; whether a local eventual send should run at once;
-what one call costs in the image. Smalltalk only.
+out as a message, `api send: #fetchUser`). It decides: whether the two
+tables, the counts and the Ephemeron release work as described; how
+the line for each object behaves, and where it deadlocks; whether a
+local eventual send should run at once; what one call costs in the
+image. Smalltalk only.
 
 **Step R1b, on paper beside it: the arrow in the grammar.** Both
 parsers' rules read, the `<` of a typed pattern and a negative literal
-after the arrow (`x <-1`) checked, every corpus entry scanned. As the
-types experiment did for `Array[E]`. It decides whether `<-` is the
-spelling. No build.
+after the arrow (`x <-1`) checked, every corpus entry scanned. It
+decides whether `<-` is the spelling. No build.
 
 ### Ideas after these, in no order
 
-- A confined kind of development session, so an agent through MCP
-  works in a compartment.
-- The type checker's "not open" diagnostic for confined classes.
-- The rule in the type checker for the eventual send (part 3), on step
-  R1's code. Smalltalk only.
-- The syntax in both compilers. No VM core.
+- Stages 1, 2 and 3, each briefed from what N1 and N2 found.
+- A second kind of development session, so an agent through MCP works
+  in one module.
+- Completion and a diagnostic from the type checker that know what is
+  public.
+- The rule in the type checker for the eventual send (part 3).
+- The arrow in both compilers. No VM core.
 - Task groups built first, with a Process that knows its group.
 - A wider disk and a network for images, born as handles. Host work.
 - An HTTP and WebSocket client for apps; then a Kajo app as a client of
   a Cap'n Web server.
 - The inspector's round trips counted on the phone's link (part 1).
 - `collect:` by record and replay.
-- A package's import list (part 5, stage 3).
-- One kernel tag rewritten by hand as a Newspeak-style module, to feel
-  the cost. Paper only.
-- What a second VM costs in one process, on the Mac and the iPhone
-  (part 4's last section), if a heap for each isolate is ever wanted.
+- What a second VM costs in one process, if a heap for each isolate is
+  ever wanted (part 4's last section).
 
-What touches the VM core: step C2 only. The remote messages, the
-promises, the syntax and the types do not.
+What touches the VM core: stage 0 (the make, the loader), stage 1 (the
+make's rule on literals), stage 2 (about thirty primitives and one rule
+of the verifier), stage 3 (the send's miss path, a method flag, the
+image format, native code's sends). Steps N1, N2, R1 and R1b touch
+nothing.
 
 ## 7. Questions for you
 
-On confined code:
+On the agent in the image:
 
-1. **Confine the agent's code only, with the VM holding it (B)?** I
-   recommend yes. It fails closed, it leaves the rest of Kajo as it
-   is, and it is a first stage of the Newspeak direction and not a
-   detour. The alternatives: the whole language Newspeak's way (A),
-   which removes the cause and confines nothing until it is finished;
-   or mirrors and names with no check at the send (C), which changes
-   least in the VM and whose mistakes are silent.
-2. **Is "only what was opened" acceptable for an agent's code?** I
-   recommend yes. Confined code is then a smaller dialect: no
-   reflection, no `perform:`, and an error for every kernel method
-   nobody has opened yet. The alternative is "everything but a list",
-   which reads better on the first day and hides its holes.
-3. **One mark for "a caller you do not trust may call this", for a
-   remote caller and for confined code alike, and its word?** I
-   recommend one mark. The words so far: `<remote>` in part 1, "open"
-   in part 4. I would take `<open>` for both.
-4. **Powers as handles, also for what comes later?** I recommend that
-   every new reach to the outside (a wider disk, a network) is born as
-   an object that the host hands the app, and never as a class anybody
-   can name. It costs nothing now and is the one rule that keeps
-   confinement cheap.
-5. **Development images only, at first?** I recommend yes. A release
-   image makes no method today. Agent code in a Release app is a
+1. **The general route as the main line: modules, mirrors, the rule on
+   primitives, then visibility, in stages 0 to 3?** I recommend yes,
+   changed from the second version. The reason is in part 4: the narrow
+   route's two mechanisms are stages 0 and 3 under other names, and
+   what it adds of its own would be thrown away. The alternative is
+   the narrow route, which confines an agent sooner and fails closed
+   from its first day, and gives nothing else.
+2. **Kajo's own cut of Newspeak?** I recommend it: a name is fixed when
+   a module is made, one level of modules, the image kept, class-side
+   state left in the root module. The alternative is Newspeak as it
+   is: names as sends, nesting, mixins. That is the form its own
+   project has not finished, and its typechecker names the cost.
+3. **Visibility on methods (stage 3)?** I recommend yes in principle
+   and the decision after step N2. It is what makes the design fail
+   closed, and it is the change every Kajo programmer will see: a
+   method not marked public is the object's own. The alternative is to
+   stop at stage 2 and rely on the tests, which is Squeak's Islands
+   with a better net.
+4. **Does `class` stay public?** I recommend yes, with a class cut down
+   to making instances, and the rule that a class which is a power
+   cannot make that power from nothing. The alternative is Newspeak's:
+   `class` protected. It is safer and it breaks `x class == Foo`.
+5. **Class-side state stays in the kernel for now?** I recommend yes.
+   The use case does not need it gone, and it is 14 files and an idiom.
+6. **Is "confined, open by default" between stages 2 and 3 acceptable
+   for the first agents?** I recommend yes, in development images with
+   a developer present, with the escape suite in a gate. If not, the
+   narrow route's send check can be built first and later widened into
+   stage 3.
+7. **Stage 0 built first, after the two experiments?** I recommend yes.
+   It is needed on every route.
+8. **Development images only, at first?** I recommend yes. A release
+   image defines no class today. Agent code in a Release app is a
    separate decision, about that rule and about Apple's.
-6. **Which track first?** I recommend step C1, because it is what you
-   asked for and it is paper and throwaway classes; step R1 beside it
-   or after it. Neither touches the VM.
 
-On remote messages, unchanged from the first version:
+On remote messages, unchanged:
 
-7. **Is the eventual send syntax, and is it `<-`?** I recommend yes to
-   both. A reader sees which sends can fail and wait, the inline
-   `isNil` and `==` stay honest, and the types need one rule. The
-   alternatives: `<-:` (Newspeak's), a word (`api eventual
-   fetchUser`), or proxies with no syntax (Cap'n Web's way), which read
-   lightest and hide the most.
-8. **May a Process wait for a promise with `value`?** I recommend yes,
-   except on the UI's event loop, where it is an error in development.
-   Kajo's Processes are cheap and the task-groups examples read this
-   way. The alternative is E's: never wait, only `whenResolved:`. It
-   cannot deadlock and it turns every method that calls out inside
-   out.
-9. **The types: one rule for the eventual send?** I recommend yes
-   (option 1). The alternatives are a built-in lifted type (option 2,
-   if you choose proxies) and intersection with mapped types (option
-   3), which I would not add for this alone.
-10. **Does the development protocol move onto remote messages?** I
+9. **Is the eventual send syntax, and is it `<-`?** I recommend yes to
+   both. The alternatives: `<-:` (Newspeak's), a word (`api eventual
+   fetchUser`), or proxies with no syntax (Cap'n Web's way).
+10. **May a Process wait for a promise with `value`?** I recommend yes,
+    except on the UI's event loop, where it is an error in development.
+    The alternative is E's: never wait.
+11. **The types: one rule for the eventual send?** I recommend yes
+    (option 1 of part 3).
+12. **Does the development protocol move onto remote messages?** I
     recommend not now, and a count of the inspector's requests on the
     phone's link before any decision.
-11. **The rest of the Newspeak direction?** I recommend deciding it
-    after compartments have been used (part 5). The alternative is to
-    change the language now, while there are no users. It is the
-    cheapest moment it will ever have, and it would stop most other
-    work for a long time and cost the tools, the type checker and the
-    agents' fluency.
 
 Three smaller ones:
 
-12. **A heap for each isolate stays a later option?** I recommend yes:
-    it is the answer when memory limits or hostile code are wanted,
-    and not before.
-13. **Should a Kajo app speak Cap'n Web's own wire protocol**, so that
-    it can call existing servers? I recommend its shape now and its
-    exact form later: it is at version 0.13, it has changed since its
-    launch, and it carries JavaScript's values.
-14. **Task groups first?** I recommend reading that proposal before
+13. **A heap for each isolate stays a later option?** I recommend yes.
+14. **Should a Kajo app speak Cap'n Web's own wire protocol?** I
+    recommend its shape now and its exact form later.
+15. **Task groups first?** I recommend reading that proposal before
     this one is decided: points 1 to 3 of part 2 change it.
 
 ## What this study did, and did not
@@ -1140,13 +1285,15 @@ workers, the saved Processes and calling C. And it read public sources
 on the systems in the survey, through four research passes whose notes
 it then read in full.
 
-For part 4's table it listed every primitive number that `kernel/`
-uses with the methods that use it, read the method lists of Object,
-Behavior, Class, BlockClosure, Exception, Symbol, Message and the
-scheduler, and read in `Sources/KajoVM` the make primitive, the
+For part 4's table and part 5's pieces it listed every primitive number
+that `kernel/` uses with the methods that use it, read the method lists
+of Object, Behavior, Class, BlockClosure, Exception, Symbol, Message
+and the scheduler, and read in `Sources/KajoVM` the make primitive, the
 sealed-extension check, the file primitive, the method flags and the
-class format. That is reading. A way past a handle that the table does
-not have may exist; the table is a list to test, not a proof.
+class format, and how a class variable's Binding is compiled. That is
+reading. A way past a handle that the table does not have may exist;
+the table is a list to test, not a proof. The cut of Newspeak in part 5
+is a design on paper: no module has been written in it.
 
 It ran no code of Kajo. The examples were not compiled. The grammar was
 not tried. No cost was measured. The counts (methods in a tag, lines

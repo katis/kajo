@@ -4,10 +4,12 @@ The research beside `docs/modules/remote-and-isolates.md`, the proposal.
 For each system: what it does, what Kajo can take, and what does not
 fit. References are for ideas, not for copying.
 
-The proposal's part 4 was rewritten the day this was written, when the
-owner narrowed isolation to an agent's code confined inside the running
-image. The facts here did not change. The "Kajo can take" lines that
-speak of part 4, and section 5, were brought in line with it.
+The proposal's part 4 was rewritten twice the day this was written:
+first when the owner narrowed isolation to an agent's code confined
+inside the running image, then when the owner asked for the Newspeak
+direction as the main line. The facts here did not change. The "Kajo
+can take" lines that speak of part 4, and section 5, were brought in
+line with it.
 
 Every claim about another system has a link to the page it was read on.
 The pages were read on 2026-12-24, by four research passes whose notes
@@ -281,9 +283,10 @@ uncoordinated local interactions, with no global analysis"
 *Kajo can take*: the eventual send as syntax, and a reference that
 refuses an ordinary send; broken promises that spread; the four ways as
 the test of any design ("how did this code get that power?"); the
-loader that supplies every free name, which is the proposal's
-compartment; the vat as the unit of limits, which is why a heap for
-each isolate stays the proposal's later option; counts without cycles.
+loader that supplies every free name, which is the proposal's module
+made with what it is handed; the vat as the unit of limits, which is
+why a heap for each isolate stays the proposal's later option; counts
+without cycles.
 
 *Does not fit*: no waiting. E has one thread a vat and must never
 block. Kajo has cheap Processes that block, a debugger that stops one,
@@ -456,19 +459,21 @@ December 2026 for two new VMs
 Bracha in 2010: "Newspeak would still be a niche language"
 ([post](https://gbracha.blogspot.com/2010/07/converting-smalltalk-to-newspeak.html)).
 
-*Kajo can take*: power as an object that is handed over, most of all
-for calling C; imports listed at the top of a package; reflection
-through an object for the tools, which Kajo's tools already do through
-`DevClient`; `class` and the reflective methods off the public protocol
-as an idea for later; the eventual send's spelling.
+*Kajo can take*: most of it, and the proposal's third version does:
+code as a module that names only what it is handed; power as an object
+that is handed over, most of all for calling C; reflection through
+mirrors; methods public or not, checked at the send; the eventual
+send's spelling. Part 5 of the proposal takes these piece by piece.
 
 *Does not fit, or costs much*: Newspeak ships a serialized app, Kajo an
 image with its Processes. Kajo's release image and its ahead-of-time
 native code rest on a fixed set of classes; a module made at run time
-makes classes. Kajo's type checker is nominal and names classes
-globally, the very thing Newspeak's checker says it misses. And twenty
-years on, Newspeak's own project gives each actor a heap for isolation
-and still does not claim security inside one.
+makes classes. Kajo's type checker is nominal, and names that are
+message sends are the very thing Newspeak's checker says it cannot
+work from; the proposal fixes a module's names when the module is made
+for that reason, and leaves out nesting and mixins. And twenty years
+on, Newspeak's own project gives each actor a heap for isolation and
+still does not claim security inside one.
 
 ### Hardened JavaScript (SES)
 
@@ -499,8 +504,9 @@ Its types are mapped types over the target's methods, as Cap'n Web's
 are
 ([E.js](https://raw.githubusercontent.com/endojs/endo/master/packages/eventual-send/src/E.js)).
 
-*Kajo can take*: the compartment, in name and in kind: code with names
-of its own that is given what it may use. And the honest split.
+*Kajo can take*: the compartment in kind: code with names of its own
+that is given what it may use, which is the proposal's module. And the
+honest split.
 Confinement in one heap gives integrity; limits and ending need a unit
 with its own heap. Kajo's read-only bit is `harden` for one object.
 
@@ -523,15 +529,15 @@ limits on the purely computational power of untrusted code". The ban on
 "in a temporarily inconsistent state", and code that runs on after it
 could use that.
 
-*Kajo can take*: a warning that lands on the proposal itself. The
-kernel methods that part 4 opens to confined code are a taming list,
-kept right for ever. One difference is worth having: Joe-E's list is
-applied before a program runs, and Kajo's would be checked at the
-send, so a method nobody has judged is an error and not a hole.
+*Kajo can take*: a warning that lands on the proposal itself. Sorting
+the kernel's methods into public and not is a taming list, kept right
+for ever. One difference is worth having: Joe-E's list is applied
+before a program runs, and Kajo's would be checked at the send, so a
+method nobody has judged is an error and not a hole.
 
-*Does not fit*: "no mutable static state" as a rule for all code.
-Kajo's kernel has class-side state, and the proposal confines only the
-agent's code.
+*Does not fit*: "no mutable static state" as a rule for all code, for
+now. Kajo's kernel has class-side state, and the proposal leaves it
+where a module cannot name it.
 
 ## 3. A heap for each
 
@@ -783,10 +789,12 @@ every library method callable unless it was removed, and the libraries
 are where it stopped. From SqueakElib: what goes wrong when promises
 look like ordinary objects to the tools.
 
-*Does not fit*: the retrofit as it was done there. The proposal closes
-the same holes in the VM, and a method is not callable unless it was
-opened. It is a retrofit all the same, and Miller's verdict is the
-warning that stands over it.
+*Does not fit*: the retrofit as it was done there. The proposal moves
+the reflective methods off objects, holds the rules in the VM and not
+in the compiler, and in its fourth stage makes a method callable from
+outside only if it says public. It is a retrofit all the same, and
+Miller's verdict is the warning that stands over it: Islands is what
+the proposal's third stage would be without the fourth.
 
 ### Croquet
 
@@ -862,11 +870,12 @@ Both attempts to make an existing Smalltalk capability-safe stopped at
 the libraries.
 
 The proposal as rewritten confines code inside one heap all the same,
-because the owner's goal is authority and not limits. The evidence then
-reads so. It can be done for integrity: E, Hardened JavaScript and
-Joe-E each do it. It has not been finished as a retrofit of a
-Smalltalk. And it gives no limit on memory or time, which the proposal
-says in one place.
+because the owner's goal is authority and not limits, and it takes the
+Newspeak direction to do it. The evidence then reads so. It can be
+done for integrity: E, Hardened JavaScript and Joe-E each do it. It
+has not been finished as a retrofit of a Smalltalk, and Newspeak, which
+was designed for it from the start, does not claim it yet. And it gives
+no limit on memory or time, which the proposal says in one place.
 
 Nobody was found who types a pipelined promise without mapped types,
 except by making the eventual send its own syntax, and nobody was found
