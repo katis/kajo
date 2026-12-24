@@ -10,11 +10,13 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The process change (`docs/modules/process-2.md`, approved 2026-12-23):
-   the rules by kind of change, the fast gate and the nightly run, the
-   flag for changed expected results, the invariants list and the status
-   page.
-2. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
+1. The first night's failure (137): a host copies the compile thread's
+   record while the thread writes it, and the release suite crashed once
+   (`docs/modules/jit-report-race.md`). The first job by the morning rule.
+2. The process change (`docs/modules/process-2.md`, 137): steps A to D
+   are built. Left: `apps` and `new-check` into the night, the invariants
+   list and the status page (step E).
+3. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
    generated app's Mac Debug build calls C; part 3, a Release app's table;
    part 4, the iPhone. Then structures.
 
@@ -63,6 +65,9 @@ Nothing here blocks work.
    image ends the request Processes it was saved with (134).
  - The lessons files are sorted by a script; merging duplicates, area by
    area, is not done (process 2).
+ - `apps` and `new-check` join the nightly run, about ten minutes (137):
+   with `ios-check`, `arc-check` and `swift-test-load` they are in no night,
+   and a break the fast gate does not give to one of them shows on Monday.
 
 ## Thin or unexplained
 
@@ -99,9 +104,19 @@ Numbers with no cause:
  - The kernel image differs from build to build, on the Mac (136) and on
    Linux (63).
  - The Linux build's 55 warning lines (63, 136).
+ - `stall.idle.rings` read 548 of 600 s in the first night's loaded
+   sanitizer; at most 440 in the kept tables since 2026-12-15 (137).
+ - Each sanitizer run leaves one crash report of a test helper that aborts
+   while the sanitizer starts (`tsan.module_ctor`), and the gate reads
+   rc 0; eleven since 2026-12-17 (137). Not looked at.
+ - Why the loaded sanitizer never reported the read of the compile
+   thread's record (137).
 
 ## Not verified, said once
 
 No dmg signed with the Developer ID or notarized since the lowering and
 the compiler went into the products. Calling C on the iPhone is one trial
 (135). The weekly run with Swift 6.4.4 is first on 2026-12-28.
+No night started by launchd and no green night yet; the weekly run has
+not run whole since its functions moved to `scripts/gates-lib.sh` (137).
+A session started before 2026-12-23 still carries the old AGENTS.md.
