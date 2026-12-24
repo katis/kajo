@@ -4,6 +4,11 @@ The research beside `docs/modules/remote-and-isolates.md`, the proposal.
 For each system: what it does, what Kajo can take, and what does not
 fit. References are for ideas, not for copying.
 
+The proposal's part 4 was rewritten the day this was written, when the
+owner narrowed isolation to an agent's code confined inside the running
+image. The facts here did not change. The "Kajo can take" lines that
+speak of part 4, and section 5, were brought in line with it.
+
 Every claim about another system has a link to the page it was read on.
 The pages were read on 2026-12-24, by four research passes whose notes
 this file is written from. Words in quotation marks are the source's
@@ -275,9 +280,10 @@ uncoordinated local interactions, with no global analysis"
 
 *Kajo can take*: the eventual send as syntax, and a reference that
 refuses an ordinary send; broken promises that spread; the four ways as
-the test of any design ("how did this code get that power?"); the vat
-as the unit of limits, which is the proposal's reason for a heap for
-each isolate; counts without cycles.
+the test of any design ("how did this code get that power?"); the
+loader that supplies every free name, which is the proposal's
+compartment; the vat as the unit of limits, which is why a heap for
+each isolate stays the proposal's later option; counts without cycles.
 
 *Does not fit*: no waiting. E has one thread a vat and must never
 block. Kajo has cheap Processes that block, a debugger that stops one,
@@ -332,7 +338,8 @@ with certificates is far past the proposal's first step.
 ### Newspeak
 
 A descendant of Smalltalk by Gilad Bracha and others, first built on
-Squeak at Cadence and released in 2009. Read from "Modules as Objects in Newspeak" (ECOOP 2010,
+Squeak at Cadence and released in 2009. Read from "Modules as Objects
+in Newspeak" (ECOOP 2010,
 [PDF](https://bracha.org/newspeak-modules.pdf)), the specification
 (draft 0.106 of May 2026,
 [PDF](https://newspeaklanguage.org/spec/newspeak-spec.pdf)), the 2025
@@ -405,8 +412,8 @@ The 2025 tutorial repeats the 2010 sentence.
 **Actors and eventual sends.** `receiver <-: message` is in the
 specification and implemented. It answers a promise; sends to a promise
 queue; the order is E's; there is no construct to wait with
-(specification 3.7, 5.6). An actor is made from a top-level class, because only a deeply
-immutable value may cross. In the Primordial Soup VM the actors shared
+(specification 3.7, 5.6). An actor is made from a top-level class,
+because only a deeply immutable value may cross. In the Primordial Soup VM the actors shared
 "one shared heap", and isolation held "because the library only ever
 eventual-sends"; the 2026 design for the new VM gives each actor a heap
 of its own so that isolation holds "by construction, not by library
@@ -492,9 +499,10 @@ Its types are mapped types over the target's methods, as Cap'n Web's
 are
 ([E.js](https://raw.githubusercontent.com/endojs/endo/master/packages/eventual-send/src/E.js)).
 
-*Kajo can take*: the honest split. Confinement in one heap gives
-integrity; limits and ending need a unit with its own heap. Kajo's
-read-only bit is `harden` for one object.
+*Kajo can take*: the compartment, in name and in kind: code with names
+of its own that is given what it may use. And the honest split.
+Confinement in one heap gives integrity; limits and ending need a unit
+with its own heap. Kajo's read-only bit is `harden` for one object.
 
 *Does not fit*: freezing the whole kernel so that it can be shared with
 an enemy. Kajo's kernel has class-side state and reflective methods on
@@ -515,13 +523,15 @@ limits on the purely computational power of untrusted code". The ban on
 "in a temporarily inconsistent state", and code that runs on after it
 could use that.
 
-*Kajo can take*: a warning with numbers behind it. A subset and a
-verifier over an existing library means an allowlist of the library,
-kept right for ever.
+*Kajo can take*: a warning that lands on the proposal itself. The
+kernel methods that part 4 opens to confined code are a taming list,
+kept right for ever. One difference is worth having: Joe-E's list is
+applied before a program runs, and Kajo's would be checked at the
+send, so a method nobody has judged is an error and not a hole.
 
-*Does not fit*: for Kajo it would put the trust in the compiler's scope
-and an audit of the kernel, against the rule that trust boundaries are
-primitives and hosts.
+*Does not fit*: "no mutable static state" as a rule for all code.
+Kajo's kernel has class-side state, and the proposal confines only the
+agent's code.
 
 ## 3. A heap for each
 
@@ -569,8 +579,8 @@ No memory limit for one isolate was found.
 
 *Kajo can take*: the warning in 2.15. Dart began with a heap each, paid
 for it in start time and memory, and moved to a shared heap with the
-rule kept by the VM. If step 2 of the proposal finds a second VM too
-heavy, this is the known way out, and it costs the limit.
+rule kept by the VM. If a second VM is ever wanted for Kajo and proves
+too heavy, this is the known way out, and it costs the limit.
 
 *Does not fit*: Kajo answered Flutter's question another way. Its
 workers share a heap and its main thread runs Smalltalk only in turns.
@@ -589,8 +599,9 @@ with an empty file system, no native code, a clock that stands still
 while code runs, no threads, and V8 patches within a day
 ([security model](https://developers.cloudflare.com/workers/reference/security-model/)).
 
-*Kajo can take*: this is the proposal's isolate, on a larger scale: an
-engine instance in the same process, a limit, a stop, and messages. And
+*Kajo can take*: this is the proposal's later option, on a larger
+scale: an engine instance in the same process, a limit, a stop, and
+messages. And
 its lesson for hostile code: the isolate is one layer, and a process
 around it is the next.
 
@@ -765,11 +776,17 @@ proved hard, because the work is taking the other parts out
 ([post](https://lists.squeakfoundation.org/pipermail/squeak-dev/2006-October/110110.html)).
 
 *Kajo can take*: Islands' list is the list of Kajo's own holes, nearly
-item for item, and it is the cost estimate for the shared-heap design.
-Its inspector object is the mirror idea in Smalltalk. From SqueakElib:
-what goes wrong when promises look like ordinary objects to the tools.
+item for item; part 4's table is that list read from Kajo's kernel.
+Its inspector object is the mirror idea in Smalltalk. Its lesson on
+where to close a hole: Islands closed them in the compiler and left
+every library method callable unless it was removed, and the libraries
+are where it stopped. From SqueakElib: what goes wrong when promises
+look like ordinary objects to the tools.
 
-*Does not fit*: the retrofit itself. Both authors say so.
+*Does not fit*: the retrofit as it was done there. The proposal closes
+the same holes in the VM, and a method is not callable unless it was
+opened. It is a retrofit all the same, and Miller's verdict is the
+warning that stands over it.
 
 ### Croquet
 
@@ -843,6 +860,13 @@ does the same.
 
 Both attempts to make an existing Smalltalk capability-safe stopped at
 the libraries.
+
+The proposal as rewritten confines code inside one heap all the same,
+because the owner's goal is authority and not limits. The evidence then
+reads so. It can be done for integrity: E, Hardened JavaScript and
+Joe-E each do it. It has not been finished as a retrofit of a
+Smalltalk. And it gives no limit on memory or time, which the proposal
+says in one place.
 
 Nobody was found who types a pipelined promise without mapped types,
 except by making the eventual send its own syntax, and nobody was found
