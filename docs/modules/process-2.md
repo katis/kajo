@@ -108,6 +108,16 @@ was mapped differently from the brief, and why.
 
 Not met, said first:
 
+ - The first night is red: `test-release` ended with signal 11 after 94 s
+   in a fault of the product, older than this change and not fixed here
+   (no file under `Sources/` is touched). `ShellVM.jitWindow()` copies the
+   compile thread's own record in a host stop (`nativeInlineReport`,
+   `Sources/KajoVM/Native/NativeHot.swift:651`, sorts the dictionary
+   `inlineNot`), and a host stop does not stop the compile thread, which
+   writes that dictionary while it lowers (`NativeCompile.swift:888`). Read
+   from the crash report and the code, not forced; the test was
+   `ForeignSliceTests.twoLoopersGiveWayToTheHelper`. The first such
+   crash in the kept `test-release` outputs since 2026-12-01.
  - `apps`, `new-check`, `ios-check`, `arc-check` and `swift-test-load` are
    in no night. A change that breaks one of them and that the fast gate
    does not give to it (a core change that breaks the generated app's
@@ -171,6 +181,37 @@ had; a night over a dirty tree or off master is not counted; a weekly
 start with no done that is older than 18 hours stops no night; a second
 night of a day gets a directory of its own; `check-tier.sh` writes
 `env.txt`, which `docs/GATES.md` already said it did.
+
+Measured on e52e385b, 2026-12-24, the machine quiet (work files in
+`~/kajo-scratch/process-2/cd/`):
+
+ - The fast gate over this change's own diff (scripts and docs): 1128 s,
+   `failed=0`: `check-tier-test` 41, `clean-build` 21, `swift-test` 782,
+   `kernel-test` 140, `jit-default` 143 (`check/gates.log`). The gates a
+   Swift diff outside the core adds, run after it (`extra/gates.log`):
+   `linux` 172, `apps` 173, `new-check` 400. So 24.6 minutes for
+   `Sources/KajoDev/` and 28.4 for `Sources/KajoApp/` and the generator, by
+   those sums: inside 30. By the last kept times a core file is 25 minutes,
+   `kernel/` 23, `Package.swift` 34.
+ - A Smalltalk diff waited about 17 minutes before and waits about 23 now:
+   it runs the clean build and the Swift suite, which its tier did not.
+ - The first night: 11 872 s (3.3 hours), started by hand and detached, not
+   by launchd (`night/2026-12-24/summary.md`): `tsan-load` 7179,
+   `test-release` 94 (failed), `soak` 312, `seeded` 57, `model-check` 63,
+   `fuzz` 607, `native-golden` 237, `native-kernel-test` 112, `native-cc`
+   146, `native-jit` 142, `linux` 1759, `ab` 354, `matrix-mac` 810. One
+   THIN margin: `stall.idle.rings` 548 of 600 s under the loaded sanitizer,
+   where the kept tables since 2026-12-15 read at most 440.
+ - After that night the script changed in two small things (the summary's
+   heading, the A/B's builds removed) and ran once more with
+   `KAJO_NIGHTLY_ONLY=ab` on 414b3603.
+ - Each of the 40 broken variants of the new checks failed as wanted
+   (`variants.txt`, `variants-first.txt`, `variants/`). Two found a check
+   that was too weak, tightened in 6c257f37.
+ - The tiers' lists under `--full` and `--tier` are the ones before the
+   change, for 18 kinds of diff and the three tiers (`lists/before/`,
+   `lists/after-full/`): the only differing lines are the new `mode:` and
+   expected-results ones.
 
 Shared with the weekly run through `scripts/gates-lib.sh`: the list of
 Kajo's processes (`gl_busy`), the last finished run (`gl_last_run`), the

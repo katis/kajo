@@ -13,7 +13,7 @@ same commit.
 | When | What | Takes |
 |---|---|---|
 | Before a push | `just check [base]`: the fast gate | 19 minutes and the short gates the files owe |
-| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 3.5 hours |
+| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 3.3 hours |
 | Mondays, 02:00 | `scripts/weekly.sh`: every gate, full test sizes, the devices | about 6.3 hours |
 
 `just check [base]` (`scripts/check-tier.sh`) reads `git diff --name-only

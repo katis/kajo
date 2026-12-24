@@ -291,7 +291,7 @@ something else is investigated and handed back, not run again and again.
   `~/kajo-weekly/<date>/summary.md` and reports what failed.
 - **The nightly run** (`scripts/nightly.sh`, a LaunchAgent) starts at
   02:00 on Tuesday to Sunday, runs on the tree as checked out when HEAD is
-  not the last finished night's commit, and takes about 3.5 hours. Nothing
+  not the last finished night's commit, and takes about 3.3 hours. Nothing
   of Kajo runs from 01:45 until its `nightly done` line in
   `~/kajo-nightly/nightly.log`, containers included; a process of Kajo
   alive at 02:00 means no night, with a line that names it. The tree is
