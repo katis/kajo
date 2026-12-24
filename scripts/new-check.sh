@@ -36,6 +36,13 @@
 # part B's rule read YES); every Release row and
 # the iOS Debug rows (a device and a generic simulator, built again) hold
 # none of it.
+# Calling C, part 5, part 2 (docs/modules/ffi-apps.md): the Sample's Mac
+# Debug build (KAJO_FOREIGN is NO as written) is launched and asked over the
+# protocol to call C, and says why it does not; a second project, over a
+# checkout and in a directory whose paths have a space, with KAJO_FOREIGN
+# set to YES as a developer sets it, calls getpid and zlib's crc32 in its
+# Mac Debug build, and its Release and iOS builds hold nothing of what calls
+# C, as every product of the first project.
 #
 #   scripts/new-check.sh [outdir]      (DD overrides the DerivedData root)
 #   KAJO_CHECKOUT=<dir> scripts/new-check.sh [outdir]
@@ -76,12 +83,13 @@ else
     || { cat $out/new.log; print "new-check: kajo new failed"; exit 1; }
 fi
 proj=$work/Sample
+xcode=$proj/Sample.xcodeproj
 [[ -f $proj/Sample.xcodeproj/project.pbxproj ]] || { cat $out/new.log; print "new-check: no Xcode project (is xcodegen on PATH?)"; exit 1; }
 
 build() {
   local scheme=$1 config=$2 tag=$3; shift 3
   local log=$out/build-$tag.log t0=$(date +%s)
-  gtimeout 3600 xcodebuild -project $proj/Sample.xcodeproj -scheme $scheme -configuration $config -derivedDataPath $DD "$@" build > $log 2>&1
+  gtimeout 3600 xcodebuild -project $xcode -scheme $scheme -configuration $config -derivedDataPath $DD "$@" build > $log 2>&1
   local rc=$? secs=$(( $(date +%s) - t0 ))
   local errors=$(grep -cE "(^|: )error:" $log)
   local warnings=$(grep -E "^/.*: warning:" $log | sort -u | wc -l | tr -d ' ')
@@ -106,8 +114,9 @@ strs() {
   print -n "lower_entries=$(nm -gU $1 2>/dev/null | grep -c ' _kajo_lower_') "
 }
 plistkeys() { plutil -p $1 | grep -cE "NSBonjourServices|NSLocalNetworkUsageDescription" }
-# Calling C, part 1 (docs/modules/ffi-call.md): no app calls C yet, so no
-# product holds libffi's or KajoForeign's symbols.
+# Calling C, part 1 (docs/modules/ffi-call.md): no product holds libffi's
+# or KajoForeign's symbols, but (part 5, part 2) the Mac Debug build of a
+# project whose KAJO_FOREIGN is YES.
 foreign() { print -n "ffi=$(nm $1 2>/dev/null | grep -c -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z]+)$') KajoForeign=$(nm $1 2>/dev/null | grep -c '[0-9]KajoForeign') " }
 # Types 2 (docs/modules/types-2.md): the type checker's classes and the
 # kernel's signatures without a method (the type table's text) in an
@@ -135,7 +144,11 @@ check() {
   local sy=$(symbols $bin) st=$(strs $bin) pk=$(plistkeys $plist) rf=$(refuses $img) ty=$(types $img) fo=$(foreign $bin)
   local bytes=$(stat -f %z $bin) imgbytes=$(stat -f %z $img)
   print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}${fo}plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
-  [[ $fo == "ffi=0 KajoForeign=0 " ]] || { print "$tag: FAILED the foreign check (an app holds libffi or KajoForeign)"; fail=1; }
+  if [[ $want == debug-foreign ]]; then
+    [[ $fo != "ffi=0 "* && $fo != *" KajoForeign=0 " ]] || { print "$tag: FAILED the foreign check (KAJO_FOREIGN is YES and the app lacks libffi or KajoForeign)"; fail=1; }
+  else
+    [[ $fo == "ffi=0 KajoForeign=0 " ]] || { print "$tag: FAILED the foreign check (an app holds libffi or KajoForeign)"; fail=1; }
+  fi
   if [[ $want == release ]]; then
     [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 KajoAppJit=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 lower_entries=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
       || { print "$tag: FAILED the release checks"; fail=1; }
@@ -143,7 +156,7 @@ check() {
     [[ $sy != *"KajoDev=0 "* && $sy != *"KajoAppDevelopment=0 "* && $sy == *"KajoCompiler=0 KajoShellCore=0 "* && $st != *"DNSServiceRegister=0 "* && $ty != *"checker_classes=0 "* && $ty != *"signature_text=0 "* && $pk == 2 && $rf == 0 ]] \
       || { print "$tag: FAILED the debug checks"; fail=1; }
     # Part B: the compiler in a Mac Debug product, none in an iOS one.
-    if [[ $want == debug-compiler ]]; then
+    if [[ $want == (debug-compiler|debug-foreign) ]]; then
       [[ $sy != *"KajoAOT=0 "* && $sy != *"KajoAppJit=0 "* && $st == *" lower_entries=8 "* && $st != *" lowering=0 "* ]] \
         || { print "$tag: FAILED the compiler checks (the Mac Debug product holds the compiler)"; fail=1; }
     else
@@ -198,6 +211,39 @@ lowered=$(print -r -- $fl | grep -oE ' jit_lowered=[0-9]+' | cut -d= -f2); enter
 print "macos-debug: launch (the default) $(grep -m1 '^mode=app run=engine' $out/launch-debug-hot.txt) eval=$(grep -c '1688895' $out/launch-debug-hot.txt.eval 2>/dev/null) jit_lowered=${lowered:--} jit_entered=${entered:--}"
 [[ $fl == *" engine=jit-hot "* && $(grep -c 'fallback=' $out/launch-debug-hot.txt) == 0 && ${lowered:-0} -gt 0 && ${entered:-0} -gt 0 ]] \
   || { print "macos-debug: FAILED the Debug app under its default (the hot JIT) did not compile what it ran"; fail=1; }
+# Calling C, part 5, part 2: launch the Mac Debug app $1, define two classes
+# of bindings and compile them over its protocol, and print what it answers:
+# whether it calls C, the C library's getpid (`pid`, when it is the app's
+# own) and crc32 of a library named by its class. Every wait is bounded and
+# the app is ended by its path.
+callsc() {  # <binary> <out>
+  local bin=$1 o=$2 i=0 port app tokf="$HOME/Library/Application Support/dev.katajamaki.kajo.sample/kajo-pairing-token"
+  ( gtimeout 120 $bin > $o 2>&1 & )
+  while (( i < 300 )) && ! grep -q '^serving=tcp' $o 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+  port=$(sed -n 's/^serving=tcp port=\([0-9]*\).*/\1/p' $o | head -1)
+  [[ -n $port && -s $tokf ]] || { pkill -f "^$bin" 2>/dev/null; print "not serving"; return; }
+  app=$(pgrep -f "^$bin" | head -1)
+  (umask 077; printf 'app\ttcp://127.0.0.1:%s\t%s\n' $port "$(cat $tokf)" > $work/targets-c)
+  k() { KAJO_TARGETS=$work/targets-c gtimeout 60 $kajo "$@" >> $o.requests 2>&1 || print "FAILED: $1 $4" >> $o.requests; }
+  ask() { KAJO_TARGETS=$work/targets-c gtimeout 60 $kajo eval --target app "[$1] on: Error do: [:e | e class name , ': ' , e messageText]" 2>&1 | tee -a $o.requests | sed -n 's/.*"value":"\(.*\)","class".*/\1/p' }
+  : > $o.requests
+  local c
+  for c in OverC OverZ; do k request --target app class.define "{\"name\": \"$c\", \"superclass\": \"Object\"}"; done
+  k compile --target app OverC --side class --source $'library\n\t<library: \'\'>'
+  k compile --target app OverC --side class --source $'getpid ^<Int32>\n\t<cfunction: \'getpid\'>'
+  k compile --target app OverZ --side class --source $'library\n\t<library: \'z\' macOS: \'libz.dylib\' linux: \'libz.so.1\'>'
+  k compile --target app OverZ --side class --source $'crc32: crc <UInt64> bytes: buf <ByteArray> length: n <UInt32> ^<UInt64>\n\t<cfunction: \'crc32\'>\n\t<length: #n of: #buf>'
+  local why=$(ask 'Foreign whyNot') pid=$(ask 'OverC getpid') crc=$(ask "OverZ crc32: 0 bytes: 'abc' length: 3")
+  [[ -n $app && $pid == $app ]] && pid=pid
+  print -r -- "whyNot=[$why] getpid=[$pid] crc32=[$crc]"
+  rm -f $work/targets-c
+  pkill -f "^$bin" 2>/dev/null
+}
+offwords="this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build Debug again"
+said=$(callsc $mac/MacOS/Sample $out/launch-foreign-no.txt)
+print -r -- "macos-debug: foreign $said"
+[[ $said == "whyNot=['$offwords'] getpid=['ForeignError: $offwords'] crc32=['ForeignError: $offwords']" ]] \
+  || { print "macos-debug: FAILED a Debug app built with KAJO_FOREIGN=NO does not say so, or called C"; fail=1; }
 # Incremental: nothing changed, then one source touched (the image is built
 # again, nothing else).
 build Sample-macOS Debug macos-debug-again
@@ -364,6 +410,48 @@ print "ios-simulator-release: native_section=$(section $sim/Sample) $(platform $
 build Sample-iOS Release ios-simulator-release-off -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO KAJO_NATIVE=NO
 print "ios-simulator-release-off: native_section=$(section $sim/Sample) binary_bytes=$(stat -f %z $sim/Sample) on_bytes=$snbytes no_files=$(nofiles iphonesimulator)"
 [[ $(section $sim/Sample) == 0 && $(nofiles iphonesimulator) == 1 ]] || { print "ios-simulator-release-off: FAILED a KAJO_NATIVE=NO build has the section or a library"; fail=1; }
+# Calling C, part 5, part 2: the second project. Its checkout and itself
+# lie under paths with a space (the Kajo app keeps its checkout under
+# Application Support); the setting is changed in project.yml and the Xcode
+# project made again, as a developer does it. The same bundle identifier as
+# the Sample's, whose token file it uses.
+t0=$(date +%s)
+mkdir -p "$work/a checkout" "$work/a project" && cp -Rc $ck "$work/a checkout/Kajo"
+(cd "$work/a project" && $kajo new Sample --bundle-id dev.katajamaki.kajo.sample --team BDN6M642M2 --kajo "$work/a checkout/Kajo") > $out/new-foreign.log 2>&1 \
+  || { cat $out/new-foreign.log; print "new-check: kajo new failed for the second project"; fail=1; }
+fproj="$work/a project/Sample"
+sed -i '' 's/^    KAJO_FOREIGN: NO$/    KAJO_FOREIGN: YES/' $fproj/project.yml
+(cd $fproj && xcodegen generate --quiet) >> $out/new-foreign.log 2>&1
+print "foreign: setting=$(grep -c '^    KAJO_FOREIGN: YES$' $fproj/project.yml) project=$fproj"
+firstdd=$DD xcode=$fproj/Sample.xcodeproj DD="$work/a project/dd"
+fapp=$DD/Build/Products/Debug/Sample.app/Contents
+build Sample-macOS Debug foreign-macos-debug
+check foreign-macos-debug $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resources/kajo/app.img debug-foreign
+fbytes=$(stat -f %z $fapp/MacOS/Sample)
+nm $fapp/MacOS/Sample | grep -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z_]+)$' > $out/foreign-yes-nm.txt
+otool -L $fapp/MacOS/Sample > $out/foreign-yes-otool.txt
+said=$(callsc $fapp/MacOS/Sample $out/launch-foreign-yes.txt)
+print -r -- "foreign-macos-debug: foreign $said"
+[[ $said == "whyNot=[nil] getpid=[pid] crc32=[891568578]" ]] || { print "foreign-macos-debug: FAILED a Debug app built with KAJO_FOREIGN=YES does not call C"; fail=1; }
+# The same project with the setting off on the xcodebuild line: linked
+# again without it, and what it weighs.
+build Sample-macOS Debug foreign-macos-debug-off KAJO_FOREIGN=NO
+check foreign-macos-debug-off $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resources/kajo/app.img debug-compiler
+nm $fapp/MacOS/Sample | grep -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z_]+)$' > $out/foreign-no-nm.txt
+otool -L $fapp/MacOS/Sample > $out/foreign-no-otool.txt
+print "foreign: yes_bytes=$fbytes no_bytes=$(stat -f %z $fapp/MacOS/Sample) more=$(( fbytes - $(stat -f %z $fapp/MacOS/Sample) )) same_libraries=$(cmp -s $out/foreign-yes-otool.txt $out/foreign-no-otool.txt && print 1 || print 0)"
+# Release and iOS hold nothing of it with the setting on.
+build Sample-macOS Release foreign-macos-release KAJO_NATIVE=NO
+fapp=$DD/Build/Products/Release/Sample.app/Contents
+check foreign-macos-release $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resources/kajo/app.img release
+build Sample-iOS Debug foreign-ios-debug -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+fapp=$DD/Build/Products/Debug-iphoneos/Sample.app
+check foreign-ios-debug $fapp/Sample.debug.dylib $fapp/Info.plist $fapp/kajo/app.img debug
+build Sample-iOS Release foreign-ios-release -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO KAJO_NATIVE=NO
+fapp=$DD/Build/Products/Release-iphoneos/Sample.app
+check foreign-ios-release $fapp/Sample $fapp/Info.plist $fapp/kajo/app.img release
+DD=$firstdd xcode=$proj/Sample.xcodeproj
+print "foreign: seconds=$(( $(date +%s) - t0 ))"
 # The image build phase alone: first (no kajo built for the project yet),
 # again with nothing changed, and with one source touched.
 phase() {

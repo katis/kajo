@@ -907,8 +907,10 @@ Nothing else: no C, no Swift.
   VM's memory to the process. Make long waits in C end on a signal you
   control (a pipe, a timeout).
 - **Where it runs.** `kajo run` and `kajo test` call C on a development
-  image; a serving `kajo` only when started with `--foreign on`; nothing
-  calls C in an app or a release image yet. `Foreign isAvailable` and
+  image; a serving `kajo` only when started with `--foreign on`; an app made
+  by `kajo new` in its Mac Debug build, when its project says
+  `KAJO_FOREIGN: YES` (`docs/modules/ffi-apps.md`, part 2); nothing calls C
+  in a release image or on iOS yet. `Foreign isAvailable` and
   `Foreign whyNot` say whether and why not.
 - **Overriding.** A binding may be overridden in a subclass and called
   through super; the call is the method's own, made once.

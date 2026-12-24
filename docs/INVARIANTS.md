@@ -225,8 +225,9 @@ work.
 | FFI-25 | A main turn made of C calls ends at its deadline. | ffi-main-thread.md | `variant ForeignTestSwitches.noDeadlineAfterCall` |
 | FFI-26 | A binding marked `<mainThread>` is called on the process's main thread or refused before C is called. | ffi-main-thread.md | `variant ForeignTestSwitches.mainThreadNotChecked`, `variant ForeignTestSwitches.mainThreadThreadNotChecked` |
 | FFI-27 | The VM's counts of calls are the sum over every worker. | ffi-views-errno.md | `variant ForeignTestSwitches.countersOneWorker` |
-| FFI-28 | A target that serves a development session calls no C unless it was started with `--foreign on`. | ADR 0017 | `test ForeignCallTests.swift aServingTargetCallsNoCWithoutTheFlag` |
-| FFI-29 | No app and no shell holds the C-call engine. | ADR 0017, ffi-call.md | `gate new-check`, `gate apps` |
+| FFI-28 | A `kajo` that serves a development session calls no C unless it was started with `--foreign on`. | ADR 0017 | `test ForeignCallTests.swift aServingTargetCallsNoCWithoutTheFlag` |
+| FFI-29 | No shell and no app holds the C-call engine, but the Mac Debug build of a project whose `KAJO_FOREIGN` is `YES`. | ADR 0017, ffi-apps.md | `gate new-check`, `gate apps` |
+| FFI-30 | Whether a generated app calls C is decided by its project's `KAJO_FOREIGN` at the build: no launch argument, environment variable or request of a session turns it on. | ADR 0017, ffi-apps.md | `test AppForeignTests.swift onlyTheBuildTurnsCallingCOn`, `test AppProjectTests.swift callingCIsOneSettingOffAndOfTheMacDebugBuildAlone`, `gate new-check` |
 
 ## IMG: images, the kernel, live classes
 

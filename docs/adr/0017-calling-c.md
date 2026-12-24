@@ -30,7 +30,7 @@ Nothing is built yet. The design and its history are
    copies the values and keeps the table of resolved functions; what
    prepares and makes the call is handed to it by the host, as the
    compiler is handed to an app. A host that hands nothing has a VM that
-   calls no C: every app today.
+   calls no C: every shell, and every app but the one of "Built", part 5.
 7. **An app calls only the functions its build found in its image**; that
    is a later part. A release image calls nothing until then.
 8. **A target that serves a development session calls no C unless it was
@@ -200,3 +200,15 @@ A C call made on the main worker now counts against its turn, a close
 from another thread gives up on it by name instead of freeing the VM
 under it, and a serving `kajo` ends on a signal while its main worker is
 in C.
+
+Part 5, part 2 (2026-12-24, `docs/modules/ffi-apps.md`, with the owner's
+answers of 2026-12-23): a generated app's Mac Debug build calls C when its
+project says `KAJO_FOREIGN: YES`. The setting, `NO` by default, links the
+engine and hands it to `KajoApplication.main` as a value; with `NO` the
+binary holds none of it. This is decision 8 for an app: the person who
+builds the app decides, not the person who starts it, and nothing a session
+sends, no argument and no environment variable changes it. An app with
+`YES` gives up ADR 0011's promise about files for whoever holds its pairing
+token. Decision 7 is narrowed by the owner's word: a Debug app finds a
+function by name, as `kajo run` does; only a Release app is held to the
+table its build made, and that is not built: a release image calls no C.

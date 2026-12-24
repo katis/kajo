@@ -401,3 +401,113 @@ What was checked:
 Next: the owner's answer of 2026-12-23 ("Yeah, update Swift after") puts a
 small module that moves the repository to Swift 6.4.4 first; then part 2
 is briefed from these results.
+
+## As built, part 2 (2026-12-24)
+
+A generated app's Mac Debug build calls C when its project says so. The raw
+files are under `~/kajo-scratch/ffi/apps/part2/`; the numbers below are from
+`newcheck1/` and `newcheck1.txt` there.
+
+What is not met, or not as one might expect:
+
+- **The generated project's fixture changed** (an expected result): three
+  files, below.
+- The VM says a host's own refusal only for a host that handed it an engine
+  (`foreignUnavailable`). To say "the setting is off" without a change in the
+  VM's core, `KajoApp` hands a stand-in engine that prepares and calls
+  nothing, with the refusal. The VM asks a refused engine nothing and makes
+  no spare worker for it.
+- `Sources/KajoVM/Foreign/ForeignEngine.swift` still says in a comment that
+  every app hands nothing. A core file was not touched for a comment.
+- The iOS words of `Foreign whyNot` are tested as text. No iOS app was
+  launched.
+- A project made by an earlier `kajo new` has no such setting: its build
+  hands nothing over, and over a new checkout its `Foreign whyNot` names a
+  setting its `project.yml` lacks. The remedy is a new project, or the
+  lines of the fixture's diff.
+
+### What a developer does
+
+1. In `project.yml`, `KAJO_FOREIGN: NO` becomes `KAJO_FOREIGN: YES`.
+2. `xcodegen generate` in the project's folder. (Or, for one build and with
+   neither step: `KAJO_FOREIGN=YES` on the `xcodebuild` line.)
+3. Build and run the Mac target's Debug configuration.
+4. Write a class with a class-side `library` method and a method for each C
+   function (`docs/modules/ffi-call.md`), in `src/` or in the running app.
+   A function is found by name, as in `kajo run`.
+
+With `YES`, whoever holds the app's pairing token can call any C function
+as the user who runs the app. The project's README and the comment above
+the setting say so.
+
+### What `Foreign whyNot` says
+
+| The app | The answer |
+|---|---|
+| Mac Debug, `YES` | nil |
+| Mac Debug, `NO` | this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build Debug again |
+| Release, either | a release image calls no C |
+| iOS Debug, either | an iOS app calls no C yet; the Debug build of the project's Mac app can (KAJO_FOREIGN in project.yml) |
+
+Every binding that is sent raises a `ForeignError` with the same words. The
+shells say what they said.
+
+### How it is made
+
+- **The setting** is read by the Mac target's Debug configuration alone: it
+  picks the two frameworks for the link line and a compilation condition,
+  under which `Sources/App.swift` hands `KajoForeign.engine` to
+  `KajoApplication.main(_:development:compiler:foreign:)`. Any value but
+  `YES` is off.
+- **The frameworks**: `CFFI` and `KajoForeign` for macOS arm64 alone, in
+  the scheme that builds the compiler's two (`scripts/dist-frameworks.yml`,
+  `dist.sh`), 0 warnings. `KajoForeign` imports `CFFI` internally. `dist.sh`
+  stops when the C is not `-O2` (Xcode's own default is `-Os`; SwiftPM
+  builds `kajo`'s with `-O2`) or when the engine's interface names `CFFI`.
+- **Nothing but the build turns it on**: `KajoAppRunner` reads no argument
+  and no environment variable for it (INVARIANTS, FFI-30). With a variant
+  that reads the trial's argument, `onlyTheBuildTurnsCallingCOn` fails
+  (`variant.txt`).
+
+### The fixture's diff, line by line
+
+- `project.yml`: the setting with its comment (4 lines); in the Mac target's
+  Debug configuration a comment (2), the frameworks, the condition's name
+  and the line that sets it (3), and the frameworks' variable at the end of
+  the link line (1 changed); the `KajoForeign` product with `link: false` (3).
+- `Sources/App.swift`: the import under the condition (3), the call that
+  hands the engine (2, with the old call's `#if` now an `#elseif`), the
+  header's comment (1 line became 2).
+- `README.md`: one item (6 lines).
+
+An iOS-only project has none of these lines.
+
+### What the products hold
+
+The second project of `new-check`, one project built with `YES` and again
+with `KAJO_FOREIGN=NO` on the line:
+
+| Mac Debug | `YES` | `NO` |
+|---|---|---|
+| `nm`: `_ffi_call`, `_ffi_prep_cif`, `_kajo_ffi_prepare`, `_release`, `_call`, `_call_errno` | all six | none |
+| the gate's counts | `ffi=5 KajoForeign=22` | `ffi=0 KajoForeign=0` |
+| bytes | 11 064 144 | 10 994 080 |
+
+`YES` weighs 70 064 bytes more; the trial read 53 712 with the C at `-Os`,
+and a segment grows by whole pages of 16 384. `otool -L` is the same for
+both: no dynamic library is added. With `YES`, the Release, iOS Debug and
+iOS Release products read `ffi=0 KajoForeign=0`. Every product built with 0
+errors and 0 compiler warnings; a log that links holds Xcode's own line
+"Metadata extraction skipped, no AppIntents.framework dependency found",
+which the gate does not count.
+
+### The gate
+
+`new-check` launches the first project's Mac Debug app (`NO`) and asks it,
+over its protocol, `Foreign whyNot`, `getpid` and `crc32` of zlib through
+two classes defined and compiled there: three refusals that name the
+setting. The second project lies, with its checkout, under paths with a
+space; its setting is changed in `project.yml` as a developer changes it.
+It answers nil, the app's own pid and 891568578. The second project takes
+90 s. Since the two modules are in an app now, a change of `Sources/CFFI/`
+or `Sources/KajoForeign/` owes `new-check` in the fast gate.

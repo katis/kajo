@@ -178,7 +178,8 @@ fast_owes() {
     Sources/KajoCompiler/*) print golden linux apps ;;
     Sources/kajo/*) print golden linux ;;
     Sources/KajoDev/*) print linux apps ;;
-    Sources/(CFFI|KajoForeign)/*) print linux ;;
+    # And what a generated app links with KAJO_FOREIGN: YES.
+    Sources/(CFFI|KajoForeign)/*) print linux new-check ;;
     # What a generated app links, and what writes it.
     Sources/KajoGenerator/*) print linux new-check ;;
     Sources/KajoApp*/*) print apps new-check ;;

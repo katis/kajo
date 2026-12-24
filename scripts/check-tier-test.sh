@@ -756,7 +756,7 @@ check_fast "$fx model-check" models/Package.swift
 check_fast "$fx linux apps" Sources/KajoDev/Client.swift
 check_fast "$fx golden linux apps" Sources/KajoCompiler/Compiler.swift
 check_fast "$fx golden linux" Sources/kajo/main.swift
-check_fast "$fx linux" Sources/KajoForeign/Engine.swift
+check_fast "$fx linux new-check" Sources/KajoForeign/Engine.swift
 check_fast "$fx linux new-check" Sources/KajoGenerator/Generator.swift
 for d in KajoApp KajoAppDevelopment KajoAppJit; do check_fast "$fx apps new-check" Sources/$d/X.swift; done
 check_fast "$fx apps" Sources/KajoShellCore/Runtime.swift

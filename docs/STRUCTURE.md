@@ -15,7 +15,7 @@ A new directory or entry point changes this file in the same commit.
 | `Sources/KajoCompiler/` | The bootstrap compiler in Swift: Smalltalk and Tonel to bytecodes, the image build, the test harness |
 | `Sources/KajoAOT/` | Native code's Swift half: options, the facts, the lowering's two fronts (object file, memory), the JIT's set-up. Never linked by a Release app |
 | `lower/` | The lowering in Rust over Cranelift (`kajo-lower`); built only through `scripts/lower-build.sh` |
-| `Sources/CFFI/`, `Sources/KajoForeign/` | libffi 3.8.3 from source and the C-call engine a host hands the VM |
+| `Sources/CFFI/`, `Sources/KajoForeign/` | libffi 3.8.3 from source and the C-call engine a host hands the VM: `kajo`, and a generated app's Mac Debug build with `KAJO_FOREIGN: YES` |
 | `Sources/KajoDev/` | The development protocol's host side: server, client, token, MCP, the image's client transport, descriptors |
 | `Sources/KajoApp/` | What a generated app links: the runtime on the main run loop, the AppKit and UIKit hosts, the engine seam |
 | `Sources/KajoAppDevelopment/` | Serving and pairing; Debug apps and the shells only |
