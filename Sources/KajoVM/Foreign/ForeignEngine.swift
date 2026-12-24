@@ -43,6 +43,8 @@
 }
 
 /// The test switches of calling C (each with its row in `SwitchTableTests`).
+/// A new switch goes last, after `awaySeam`: the ones before it are read by
+/// a call where they lie (`ForeignStateLayoutTests`).
 public struct ForeignTestSwitches: Sendable, Equatable {
     /// Every answer of a call is made as if the heap had no room for it
     /// (the exactly-once test holds the state rather than filling a heap).
@@ -213,8 +215,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// Every span takes an ordinary pending root under the lock, as before
     /// the follow-up (the rows' arm, and the tests' control).
     public var spanSlotsUnused = false
-    /// Calling C, part 4e, step 0e (last, so that no earlier switch
-    /// moves): part 4d's `VM.shutdown`, which waits
+    /// Calling C, part 4e, step 0e: part 4d's `VM.shutdown`, which waits
     /// with no bound while the main worker is inside a turn and not in C.
     public var mainTurnUnbounded = false
     /// Calling C, part 4e (W): the start's watcher, which gives a runner
@@ -315,7 +316,6 @@ public final class ForeignConfig: Sendable {
     /// their addresses (the tests' `kajo-test`): looked up before the
     /// system's loader.
     public let libraries: [String: [String: UInt]]
-    public let switches: ForeignTestSwitches
     /// Calling C, part 2, part 5: the checking mode (`--foreign check`).
     /// Every byte argument is copied whatever its size, between guards of
     /// known bytes, and a `ByteArray` or `CString` argument's copy is
@@ -339,6 +339,9 @@ public final class ForeignConfig: Sendable {
     /// call); a host whose turning thread stands in for it says so here
     /// (the tests, whose turns run on a thread of their own).
     public let mainThreadStandsIn: Bool
+    /// The last stored field, as in `ForeignState`: a new switch moves
+    /// nothing before it.
+    public let switches: ForeignTestSwitches
 
     public init(engine: ForeignEngine?, refusal: String? = nil, stamp: Int64? = nil,
                 libraries: [String: [String: UInt]] = [:], switches: ForeignTestSwitches = ForeignTestSwitches(),

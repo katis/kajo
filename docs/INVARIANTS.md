@@ -228,6 +228,7 @@ work.
 | FFI-28 | A `kajo` that serves a development session calls no C unless it was started with `--foreign on`. | ADR 0017 | `test ForeignCallTests.swift aServingTargetCallsNoCWithoutTheFlag` |
 | FFI-29 | No shell and no app holds the C-call engine, but the Mac Debug build of a project whose `KAJO_FOREIGN` is `YES`. | ADR 0017, ffi-apps.md | `gate new-check`, `gate apps` |
 | FFI-30 | Whether a generated app calls C is decided by its project's `KAJO_FOREIGN` at the build: no launch argument, environment variable or request of a session turns it on. | ADR 0017, ffi-apps.md | `test AppForeignTests.swift onlyTheBuildTurnsCallingCOn`, `test AppProjectTests.swift callingCIsOneSettingOffAndOfTheMacDebugBuildAlone`, `gate new-check` |
+| FFI-31 | A new test switch of calling C moves no field a call loads: the switches are the last stored field of the state and of the config, and a new one goes after the ones a call reads. | ffi-apps.md | `test ForeignStateLayoutTests.swift theSwitchesAreTheLastStoredField`, `test ForeignStateLayoutTests.swift everyOtherFieldLiesBeforeTheSwitches`, `test ForeignStateLayoutTests.swift aNewSwitchGoesAfterTheOnesACallReads` |
 
 ## IMG: images, the kernel, live classes
 

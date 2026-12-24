@@ -212,9 +212,8 @@ struct ForeignTable {
     /// Every body C holds now (a stop asks, with the world stopped).
     func heldBodies() -> Set<UInt64> { unsafe heldLock.withLock { Set($0.values.joined()) } }
 
-    /// The host's test switches and the checking mode (part 5), read once
-    /// at the VM's start (part 7: a call reads them several times).
-    let switches: ForeignTestSwitches
+    /// The checking mode (part 5), read once at the VM's start (part 7: a
+    /// call reads it several times).
     let checking: Bool
 
     /// The entry for `method`, if its root still names it.
@@ -296,8 +295,6 @@ struct ForeignTable {
 
     /// Calling C, part 4c: the engine's call for a binding marked `<errno>`
     /// (nil: the engine reads no errno; such a binding is not resolved).
-    /// The state's last stored field, so no offset of the fields before it
-    /// moves (`awayCallsNow` reads `awayRules` through the state).
     let engineCallErrno: (@Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
                                      UnsafeMutablePointer<UnsafeMutableRawPointer?>, UnsafeMutablePointer<Int32>) -> Void)?
 
@@ -311,6 +308,13 @@ struct ForeignTable {
     /// pending count holds (it can be fewer for a moment, which reads "not
     /// quiescent"). Not on a call's path: a binding is resolved once.
     let tableRoots = Atomic<Int>(0)
+
+    /// The host's test switches, read once at the VM's start (part 7: a
+    /// call reads them several times). They lie inline and grow with every
+    /// new switch, so they are the state's last stored field: a new switch
+    /// moves no field a call loads (docs/modules/ffi-apps.md, part 3, step
+    /// 0a; `ForeignStateLayoutTests`). A new field goes before them.
+    let switches: ForeignTestSwitches
 
     /// Give back a binding's root and take it off `tableRoots` first.
     func giveBackRoot(_ vm: VMPointer, _ handle: Int) {
