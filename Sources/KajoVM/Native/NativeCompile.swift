@@ -339,12 +339,12 @@ struct NativeSpans {
     }
 }
 
-/// The compile thread's own state (in `NativePublisherOwn`): its spans, the
-/// arenas of the units it made (released at the VM's end), why it stopped
-/// compiling, and what the run line says of it.
-struct NativeCompileOwn {
-    var spans = NativeSpans()
-    var handles: [UInt] = []
+/// What the run line and a running host's reports say of the compile thread
+/// (docs/modules/jit-report-race.md). The thread writes its own copy
+/// (`NativeCompileOwn.record`) and hands copies over whole
+/// (`handOverRecord`); every reader takes the one handed over last
+/// (`compileRecord`).
+struct NativeCompileRecord: Sendable {
     /// The line that says why compiling stopped (a full or refused region,
     /// no span, no unit slot); nil while it compiles.
     var stopped: String? = nil
@@ -359,6 +359,10 @@ struct NativeCompileOwn {
     var unpublished = 0
     /// Part 3a: the gathering waits.
     var gatherWaits = 0
+    /// The span allocator's numbers (`NativeSpans`), as of the hand-over.
+    var spansGiven = 0
+    var spansGivenBack = 0
+    var spanHigh = 0
     var codeBytes = 0
     var dataBytes = 0
     var regionBytes = 0
@@ -384,8 +388,40 @@ struct NativeCompileOwn {
     /// Inlined sends, part 3, step 4: block methods added to a batch with
     /// the method whose literal frame named them.
     var blocksAdded = 0
+}
+
+/// The compile thread's own state (in `NativePublisherOwn`): its spans, the
+/// arenas of the units it made (released at the VM's end) and its record
+/// as it writes it.
+struct NativeCompileOwn {
+    var spans = NativeSpans()
+    var handles: [UInt] = []
+    var record = NativeCompileRecord()
     /// The QoS to restore after a participation (raised for it).
     var restore: UInt32? = nil
+}
+
+/// The compile thread hands its record over, outside the VM and holding no
+/// lock: at its start, once a batch is lowered and counted and before its
+/// first group is published (whoever sees a group published reads the
+/// batch that made it), at every batch's end, when it stops compiling, when
+/// a retired unit's span came back, and at its own end (so after the join
+/// the record handed over is all of it).
+func handOverRecord(_ ps: UnsafeMutablePointer<NativePublisher>) {
+    let own = unsafe ps.own
+    unsafe own.pointee.compile.record.spansGiven = own.pointee.compile.spans.given
+    unsafe own.pointee.compile.record.spansGivenBack = own.pointee.compile.spans.givenBack
+    unsafe own.pointee.compile.record.spanHigh = own.pointee.compile.spans.high
+    var r = unsafe own.pointee.compile.record
+    // Swapped, so that the record it replaces is freed after the lock.
+    unsafe ps.pointee.handed.withLock { swap(&$0, &r) }
+}
+
+/// The compile thread's record for a reader on any thread, in a stop or
+/// not: the one handed over last. The broken variant reads the thread's own.
+func compileRecord(_ vm: VMPointer, _ ps: UnsafeMutablePointer<NativePublisher>) -> NativeCompileRecord {
+    if unsafe vm.pointee.config.nativeCompileSwitches.jitReportReadsOwn { return unsafe ps.own.pointee.compile.record }
+    return unsafe ps.pointee.handed.withLock { $0 }
 }
 
 // MARK: - the facts from the running heap
@@ -579,7 +615,7 @@ func releaseCompiledUnits(_ jit: NativeJitConfig, _ own: inout NativeCompileOwn)
 func compileLoop(_ vm: VMPointer) {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher, unsafe b.pointee.jit != nil else { return }
     let sh = unsafe b.pointee.shared
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     let c0 = Clock.threadCPUNs()
     while unsafe !sh.pointee.shutdown.load(ordering: .relaxed) {
         // Part 3a: with requests coming a few at a time (`--jit hot`), a
@@ -601,7 +637,8 @@ func compileLoop(_ vm: VMPointer) {
         unsafe b.pointee.queue.pointee.wake = false
         unsafe b.pointee.requestLock.unlock()
     }
-    unsafe own.pointee.compile.cpuNs = Clock.threadCPUNs() &- c0
+    unsafe own.pointee.compile.record.cpuNs = Clock.threadCPUNs() &- c0
+    unsafe handOverRecord(ps)
 }
 
 /// Part 3a: wait while fewer requests than a batch are queued and the first
@@ -610,7 +647,7 @@ func compileLoop(_ vm: VMPointer) {
 /// waited. Not with requests of the bind's left, nor a test's hold.
 private func gatherWait(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>) -> Bool {
     guard let jit = unsafe b.pointee.jit, jit.hot, jit.gatherUs > 0, let ps = unsafe b.pointee.publisher,
-          unsafe ps.pointee.own.pointee.ready.isEmpty else { return false }
+          unsafe ps.own.pointee.ready.isEmpty else { return false }
     unsafe b.pointee.requestLock.lock()
     defer { unsafe b.pointee.requestLock.unlock() }
     let n = unsafe b.pointee.queue.pointee.items.count
@@ -619,7 +656,7 @@ private func gatherWait(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding
     let limit = UInt64(jit.gatherUs) &* 1000
     guard age < limit else { return false }
     unsafe b.pointee.requestCond.wait(b.pointee.requestLock, relativeNs: limit &- age)
-    unsafe ps.pointee.own.pointee.compile.gatherWaits += 1
+    unsafe ps.own.pointee.compile.record.gatherWaits += 1
     return true
 }
 
@@ -629,13 +666,13 @@ private func gatherWait(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding
 /// runs (`VM.compileNativeNext`).
 func compileStep(_ vm: VMPointer) -> Bool {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher, let jit = unsafe b.pointee.jit else { return false }
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     unsafe serviceRetired(vm, b, ps)
     var batch: [NativeRequest] = []
     let hold = unsafe vm.pointee.config.nativeCompileSwitches.holdRunTimeRequests
     while batch.count < jit.batch, let rq = unsafe takeRequest(b, ps, hold: hold) { batch.append(rq) }
     guard !batch.isEmpty else { return false }
-    if unsafe own.pointee.compile.stopped != nil {
+    if unsafe own.pointee.compile.record.stopped != nil {
         // Compiling stopped (a full or refused region, no span, no slot): a
         // request's slot is freed and the program goes on.
         for rq in batch { unsafe releaseRequest(b, rq) }
@@ -650,9 +687,12 @@ func compileStep(_ vm: VMPointer) -> Bool {
 /// it lowers (the brief; a stop it is the last parker of is measured).
 func startCompileThread(_ vm: VMPointer) {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher, unsafe b.pointee.jit != nil else { return }
-    unsafe ps.pointee.own.pointee.compile.startNs = nanoseconds()
+    unsafe ps.own.pointee.compile.record.startNs = nanoseconds()
+    unsafe handOverRecord(ps)
+    unsafe ps.pointee.owner.pointee.thread.store(NativePublisherOwner.starting, ordering: .relaxed)
     let (t, rc) = unsafe PlatformThread.create(priority: .utility, arg: UnsafeMutableRawPointer(vm)) { arg in
         let vm = unsafe arg.assumingMemoryBound(to: VMState.self)
+        unsafe ownPublisherState(vm)
         unsafe compileLoop(vm)
         return nil
     }
@@ -666,7 +706,7 @@ func startCompileThread(_ vm: VMPointer) {
 /// to park: under twelve busy loops at utility the compile thread was the
 /// last parker of the stops with the longest times to a safepoint
 /// (9.6 and 13.9 ms where the median read 0.01; part 2c's measurement,
-/// docs/modules/native-tier-compile.md "Part 2c as built").
+/// docs/modules/native-tier-compile.record.md "Part 2c as built").
 private func enterTimed(_ vm: VMPointer, _ pw: WorkerPointer, _ own: UnsafeMutablePointer<NativePublisherOwn>) -> UInt64 {
     let cur = ThreadPriority.current()
     if cur < .userInitiated {
@@ -680,8 +720,8 @@ private func enterTimed(_ vm: VMPointer, _ pw: WorkerPointer, _ own: UnsafeMutab
 
 private func leaveTimed(_ vm: VMPointer, _ pw: WorkerPointer, _ own: UnsafeMutablePointer<NativePublisherOwn>, since t: UInt64) {
     let dt = nanoseconds() &- t
-    unsafe own.pointee.compile.insideNs &+= dt
-    if unsafe dt > own.pointee.compile.insideMaxNs { unsafe own.pointee.compile.insideMaxNs = dt }
+    unsafe own.pointee.compile.record.insideNs &+= dt
+    if unsafe dt > own.pointee.compile.record.insideMaxNs { unsafe own.pointee.compile.record.insideMaxNs = dt }
     unsafe leaveVM(vm, pw)
     if let r = unsafe own.pointee.compile.restore {
         ThreadPriority.setCurrent(ThreadPriority(rawValue: r))
@@ -690,24 +730,27 @@ private func leaveTimed(_ vm: VMPointer, _ pw: WorkerPointer, _ own: UnsafeMutab
 }
 
 /// Stop compiling with a line (the run goes on; requests are dropped).
-private func stopCompiling(_ vm: VMPointer, _ own: UnsafeMutablePointer<NativePublisherOwn>, cause: String, _ why: String) {
-    guard unsafe own.pointee.compile.stopped == nil else { return }
-    unsafe own.pointee.compile.stopped = why
-    unsafe own.pointee.compile.stoppedCause = cause
+private func stopCompiling(_ vm: VMPointer, _ ps: UnsafeMutablePointer<NativePublisher>, cause: String, _ why: String) {
+    let own = unsafe ps.own
+    guard unsafe own.pointee.compile.record.stopped == nil else { return }
+    unsafe own.pointee.compile.record.stopped = why
+    unsafe own.pointee.compile.record.stoppedCause = cause
+    unsafe handOverRecord(ps)
     unsafe vm.count(.nativeJitStopped)
 }
 
 /// One batch: the facts, the lowering, the publication (above).
 func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>,
                   _ jit: NativeJitConfig, _ batch: [NativeRequest]) {
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
     let om = unsafe vm.pointee.om
     let csw = unsafe vm.pointee.config.nativeCompileSwitches
     let hook = unsafe ps.pointee.hook
     func at(_ p: NativePublishPoint, _ m: UInt64) { if let f = unsafe hook.at { unsafe f(hook.context, p.rawValue, m) } }
-    unsafe own.pointee.compile.batches += 1
+    unsafe own.pointee.compile.record.batches += 1
     unsafe vm.count(.nativeJitBatches)
+    defer { unsafe handOverRecord(ps) }
     // 1. The facts. The broken variant reads every slot and every method's
     // facts outside a participation (a stop can fall between the slot and
     // the entry's bytes).
@@ -764,7 +807,7 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
             continue
         }
         guard let info = liveNativeMethodInfo(om, Oop(raw: m)) else {
-            unsafe own.pointee.compile.unreadable += 1
+            unsafe own.pointee.compile.record.unreadable += 1
             unsafe releaseRequest(b, rq)
             continue
         }
@@ -781,7 +824,7 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
                 unsafe releaseRequestSlot(b, gs)
             }
         }
-        unsafe own.pointee.compile.inlineGuesses += cands.count
+        unsafe own.pointee.compile.record.inlineGuesses += cands.count
         if !cands.isEmpty { candidates[m] = cands }
         var kept = rq
         kept.clearGuesses()
@@ -806,14 +849,14 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
                     reqs.append(NativeRequest(slot: unsafe takeRequestSlot(b, l), unit: -1, group: 0, atRunTime: true))
                 }
                 infos.append(bi)
-                unsafe own.pointee.compile.blocksAdded += 1
+                unsafe own.pointee.compile.record.blocksAdded += 1
                 work.append(contentsOf: bi.literals)
             }
         }
     }
     if !outside { unsafe leaveTimed(vm, pw, own, since: t) }
-    unsafe own.pointee.compile.factsNs &+= nanoseconds() &- tf
-    unsafe own.pointee.compile.methodsRead += infos.count
+    unsafe own.pointee.compile.record.factsNs &+= nanoseconds() &- tf
+    unsafe own.pointee.compile.record.methodsRead += infos.count
     // Part 1b: the guesses' slots of a batch that is not published.
     func dropCandidates() { for (_, cs) in candidates { for c in cs { unsafe releaseRequestSlot(b, c.slot) } } }
     guard !infos.isEmpty else { dropCandidates(); return }
@@ -825,13 +868,13 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     let bound = infos.reduce(1) { $0 + $1.instructions.count }
     let u = unsafe b.pointee.made.pointee.load(ordering: .relaxed)
     guard unsafe u < b.pointee.unitCapacity else {
-        unsafe stopCompiling(vm, own, cause: "slots", "every one of the \(b.pointee.unitCapacity) unit slots is used")
+        unsafe stopCompiling(vm, ps, cause: "slots", "every one of the \(b.pointee.unitCapacity) unit slots is used")
         dropAll()
         return
     }
     let reusedBefore = unsafe own.pointee.compile.spans.reusedFromRetired
     guard let base = unsafe own.pointee.compile.spans.take(bound, capacity: nativeResumeCapacity) else {
-        unsafe stopCompiling(vm, own, cause: "spans", "the resume table has no span of \(bound) entries left")
+        unsafe stopCompiling(vm, ps, cause: "spans", "the resume table has no span of \(bound) entries left")
         dropAll()
         return
     }
@@ -844,30 +887,30 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
                                       specials: vm.pointee.image.specialSelectors.map(\.raw))
     let tl = nanoseconds()
     let l = lowerIntoMemory(jit, text, inline: jit.inline)
-    unsafe own.pointee.compile.lowerNs &+= nanoseconds() &- tl
-    unsafe own.pointee.compile.regionBytes = max(own.pointee.compile.regionBytes, l.regionBytes)
-    unsafe own.pointee.compile.regionCodeHigh = max(own.pointee.compile.regionCodeHigh, l.regionCodeHigh)
-    unsafe own.pointee.compile.regionDataHigh = max(own.pointee.compile.regionDataHigh, l.regionDataHigh)
+    unsafe own.pointee.compile.record.lowerNs &+= nanoseconds() &- tl
+    unsafe own.pointee.compile.record.regionBytes = max(own.pointee.compile.record.regionBytes, l.regionBytes)
+    unsafe own.pointee.compile.record.regionCodeHigh = max(own.pointee.compile.record.regionCodeHigh, l.regionCodeHigh)
+    unsafe own.pointee.compile.record.regionDataHigh = max(own.pointee.compile.record.regionDataHigh, l.regionDataHigh)
     guard let d = unsafe UnsafeRawPointer(bitPattern: l.descriptor) else {
         unsafe own.pointee.compile.spans.give(base, bound)
         dropAll()
         if l.cause == "full" || l.cause == "refused" {
-            unsafe stopCompiling(vm, own, cause: l.cause, l.message)
+            unsafe stopCompiling(vm, ps, cause: l.cause, l.message)
         } else {
-            unsafe own.pointee.compile.batchesFailed += 1
-            unsafe own.pointee.compile.declinedReasons.append("a batch of \(infos.count): \(l.message)")
+            unsafe own.pointee.compile.record.batchesFailed += 1
+            unsafe own.pointee.compile.record.declinedReasons.append("a batch of \(infos.count): \(l.message)")
         }
         return
     }
     unsafe own.pointee.compile.handles.append(l.handle)
-    unsafe own.pointee.compile.codeBytes += l.codeBytes
-    unsafe own.pointee.compile.dataBytes += l.dataBytes
+    unsafe own.pointee.compile.record.codeBytes += l.codeBytes
+    unsafe own.pointee.compile.record.dataBytes += l.dataBytes
     let module = unsafe NativeModule(descriptor: d)
-    unsafe own.pointee.compile.lowered += Int(module.methodsGenerated)
-    unsafe own.pointee.compile.declined += Int(module.methodsDeclined)
-    unsafe own.pointee.compile.failed += l.declined.filter { $0.contains(": the lowering failed:") }.count
-    if unsafe own.pointee.compile.declinedReasons.count < 64 {
-        unsafe own.pointee.compile.declinedReasons += l.declined.filter { !$0.hasPrefix("inline") }.prefix(8)
+    unsafe own.pointee.compile.record.lowered += Int(module.methodsGenerated)
+    unsafe own.pointee.compile.record.declined += Int(module.methodsDeclined)
+    unsafe own.pointee.compile.record.failed += l.declined.filter { $0.contains(": the lowering failed:") }.count
+    if unsafe own.pointee.compile.record.declinedReasons.count < 64 {
+        unsafe own.pointee.compile.record.declinedReasons += l.declined.filter { !$0.hasPrefix("inline") }.prefix(8)
     }
     // Part 1b: what the lowering inlined into each group (by its hash) and
     // why it did not inline the other guesses. A group's dependencies are
@@ -883,12 +926,12 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
             let n = Int(f[4]) ?? 0
             inlinedBy[key, default: ([], 0)].oops.insert(o)
             inlinedBy[key, default: ([], 0)].sites += n
-            unsafe own.pointee.compile.inlineSites += n
+            unsafe own.pointee.compile.record.inlineSites += n
         } else if f[0] == "inline-no:" {
-            unsafe own.pointee.compile.inlineNot[String(f[4]), default: 0] += 1
+            unsafe own.pointee.compile.record.inlineNot[String(f[4]), default: 0] += 1
         }
     }
-    unsafe own.pointee.compile.inlineGroups += inlinedBy.count
+    unsafe own.pointee.compile.record.inlineGroups += inlinedBy.count
     var groupDeps: [NativeHashKey: [NativeReqDep]] = [:]
     var keptSlots: [Int] = []
     for info in infos {
@@ -918,7 +961,8 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
     unsafe nu.range = u
     unsafe nu.atRunTime = true
     unsafe (b.pointee.units + u).initialize(to: nu)
-    // 4. The publication, method by method.
+    // 4. The publication, method by method; the lowering's numbers first.
+    unsafe handOverRecord(ps)
     var registered = false
     for (info, rq) in zip(infos, reqs) {
         at(.lowered, info.oop)
@@ -932,7 +976,7 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
         withDeps.deps = groupDeps[key] ?? []
         if unsafe publishCompiled(vm, b, ps, withDeps, unit: u, group: UInt(bitPattern: g), registered: &registered,
                                   inlineSites: inlinedBy[key]?.sites ?? 0) == .published {
-            unsafe own.pointee.compile.lastPublishedNs = nanoseconds()
+            unsafe own.pointee.compile.record.lastPublishedNs = nanoseconds()
         }
     }
     if !registered {
@@ -940,7 +984,7 @@ func compileBatch(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ p
         // back now (no line ever named it).
         unsafe (b.pointee.units + u).deinitialize(count: 1)
         unsafe own.pointee.compile.spans.give(base, module.resumeCount)
-        unsafe own.pointee.compile.unpublished += 1
+        unsafe own.pointee.compile.record.unpublished += 1
         unsafe vm.count(.nativeJitUnitsUnpublished)
     }
 }
@@ -954,7 +998,7 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
                      _ rq: NativeRequest, unit u: Int, group: UInt, registered: inout Bool, inlineSites: Int = 0) -> NativePublishOutcome {
     let sw = unsafe vm.pointee.config.testSwitches
     let pw = unsafe ps.pointee.worker.unsafelyUnwrapped
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     let t = unsafe enterTimed(vm, pw, own)
     func out(_ o: NativePublishOutcome) -> NativePublishOutcome {
         unsafe leaveTimed(vm, pw, own, since: t)
@@ -1046,7 +1090,7 @@ func publishCompiled(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
     // Part 3a: workers flush their lookup caches at their next budget check
     // (a method in a cache from before is not entered at a send).
     unsafe b.pointee.shared.pointee.published.wrappingAdd(1, ordering: .relaxed)
-    if unsafe own.pointee.compile.firstPublishedNs == 0 { unsafe own.pointee.compile.firstPublishedNs = nanoseconds() }
+    if unsafe own.pointee.compile.record.firstPublishedNs == 0 { unsafe own.pointee.compile.record.firstPublishedNs = nanoseconds() }
     unsafe releaseRequestSlot(b, rq.slot)
     unsafe vm.count(.nativeGroupsPublished)
     if running { unsafe vm.count(.nativePublishedWhileRunning) }
@@ -1070,19 +1114,20 @@ func othersInsideCount(_ vm: VMPointer) -> Int {
     return n
 }
 
-/// The run line's fields of the compile thread (`jit=` and the rest), read
-/// after the thread ended.
+/// The run line's fields of the compile thread (`jit=` and the rest): its
+/// record as handed over last, whole after the thread ended; while it lives,
+/// from a host stop (the workers' counters beside it are plain words).
 func nativeJitReport(_ vm: VMPointer) -> [(String, String)] {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher, let jit = unsafe b.pointee.jit else { return [] }
-    let c = unsafe ps.pointee.own.pointee.compile
+    let c = unsafe compileRecord(vm, ps)
     func ms(_ ns: UInt64) -> String { String(Double(Int((Double(ns) / 1e5).rounded())) / 10) }
     let toLast = c.lastPublishedNs > c.startNs ? c.lastPublishedNs &- c.startNs : 0
     let hot = unsafe nativeHotReport(vm, jit, c)
     return [("jit", jit.mode), ("jitBatch", "\(jit.batch)"), ("jitBatches", "\(c.batches)"), ("jitMethodsRead", "\(c.methodsRead)"),
             ("jitLowered", "\(c.lowered)"), ("jitDeclined", "\(c.declined)"), ("jitFailed", "\(c.failed)"),
             ("jitUnreadable", "\(c.unreadable)"), ("jitBatchesFailed", "\(c.batchesFailed)"),
-            ("jitUnitsUnpublished", "\(c.unpublished)"), ("jitSpans", "\(c.spans.given)"), ("jitSpansGivenBack", "\(c.spans.givenBack)"),
-            ("jitSpanHigh", "\(c.spans.high)"), ("jitCodeBytes", "\(c.codeBytes)"), ("jitDataBytes", "\(c.dataBytes)"),
+            ("jitUnitsUnpublished", "\(c.unpublished)"), ("jitSpans", "\(c.spansGiven)"), ("jitSpansGivenBack", "\(c.spansGivenBack)"),
+            ("jitSpanHigh", "\(c.spanHigh)"), ("jitCodeBytes", "\(c.codeBytes)"), ("jitDataBytes", "\(c.dataBytes)"),
             ("jitRegionBytes", "\(c.regionBytes)"), ("jitRegionCodeHigh", "\(c.regionCodeHigh)"),
             ("jitRegionDataHigh", "\(c.regionDataHigh)"), ("jitCpuMs", ms(c.cpuNs)), ("jitFactsMs", ms(c.factsNs)),
             ("jitLowerMs", ms(c.lowerNs)), ("jitInsideMs", ms(c.insideNs)), ("jitInsideMaxMs", ms(c.insideMaxNs)),
@@ -1094,11 +1139,11 @@ func nativeJitReport(_ vm: VMPointer) -> [(String, String)] {
 /// Why compiling stopped, for the host's line; nil while it compiled.
 func nativeJitStoppedLine(_ vm: VMPointer) -> String? {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher else { return nil }
-    return unsafe ps.pointee.own.pointee.compile.stopped
+    return unsafe compileRecord(vm, ps).stopped
 }
 
 extension VM {
-    /// Part 2c: the compile thread's run-line fields (read after it ended).
+    /// Part 2c: the compile thread's run-line fields (`nativeJitReport`).
     var nativeJitFields: [(String, String)] {
         var f = unsafe nativeJitReport(state)
         guard !f.isEmpty else { return f }
@@ -1131,9 +1176,9 @@ extension VM {
         defer { unsafe b.pointee.requestLock.unlock() }
         return unsafe b.pointee.queue.pointee.list.live
     }
-    /// Part 2c: the compile thread's numbers for the tests.
-    var nativeJitOwn: NativeCompileOwn? {
+    /// Part 2c: the compile thread's numbers for the tests, as handed over.
+    var nativeJitRecord: NativeCompileRecord? {
         guard let b = unsafe state.pointee.native, let ps = unsafe b.pointee.publisher, unsafe b.pointee.jit != nil else { return nil }
-        return unsafe ps.pointee.own.pointee.compile
+        return unsafe compileRecord(state, ps)
     }
 }

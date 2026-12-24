@@ -109,7 +109,7 @@ struct BlocksWithMethodTests {
             rt.vm.shutdown()
             let value1 = rt.vm.nativeSlowSpecialCalls(Int(Opcode.value1.rawValue - Opcode.add.rawValue))
             let line = "blocks-with-method on=\(on) blocks=\(blocks.count) bound=\(bound) answer=\(answer) "
-                + "added=\(rt.vm.nativeJitOwn?.blocksAdded ?? -1) vtSpecialValue1=\(value1) \(rt.jitLine)"
+                + "added=\(rt.vm.nativeJitRecord?.blocksAdded ?? -1) vtSpecialValue1=\(value1) \(rt.jitLine)"
             lines.append(line)
             print(line)
             if on {
@@ -167,7 +167,7 @@ func blockDiesRound(raw: Bool) throws -> (fired: Bool, dead: UInt64, failures: U
     rt.vm.withWorldStopped {}
     let fired = hook.fired.load(ordering: .relaxed)
     let line = "blocks-with-method death raw=\(raw) fired=\(fired) dead=\(rt.counter(.nativeRequestsDead)) "
-        + "dropped=\(rt.counter(.nativeRequestsDropped)) added=\(rt.vm.nativeJitOwn?.blocksAdded ?? -1) "
+        + "dropped=\(rt.counter(.nativeRequestsDropped)) added=\(rt.vm.nativeJitRecord?.blocksAdded ?? -1) "
         + "failures=\(rt.nativeVerifierFailures) \(rt.jitLine)"
     print(line)
     let failures = rt.nativeVerifierFailures, dead = rt.counter(.nativeRequestsDead)

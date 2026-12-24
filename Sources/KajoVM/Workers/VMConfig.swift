@@ -482,6 +482,13 @@ struct NativeCompileTestSwitches: Sendable {
     /// native code runs; the check that fails is the entry's own count of
     /// entries made inside native code).
     var jitEntryInsideNative = false
+    /// The broken variant of the compile thread's handed-over record
+    /// (docs/modules/jit-report-race.md): the reports read the thread's own
+    /// record while it lives, as they did. A data race when the thread
+    /// writes; its test holds the thread still, and the check of who uses
+    /// the state (`NativePublisherOwner`, a native verifier failure) is what
+    /// fails.
+    var jitReportReadsOwn = false
 }
 
 /// C-convention hooks the shell sets before any worker starts, so no

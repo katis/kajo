@@ -260,7 +260,7 @@ func nativeRebindWait(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>,
 
 /// A request deferred until the code epoch passes `e` (the publisher only).
 func nativeRebindDefer(_ vm: VMPointer, _ ps: UnsafeMutablePointer<NativePublisher>, _ rq: NativeRequest, _ e: UInt64) {
-    unsafe ps.pointee.own.pointee.rebindDeferred.append((rq, e))
+    unsafe ps.own.pointee.rebindDeferred.append((rq, e))
     unsafe vm.count(.nativeRebindDeferred)
 }
 
@@ -268,7 +268,7 @@ func nativeRebindDefer(_ vm: VMPointer, _ ps: UnsafeMutablePointer<NativePublish
 /// passed are ready again; answers the smallest E still waited for (0:
 /// none). The publisher only, outside participation (the words are atomics).
 func nativeRebindService(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) -> UInt64 {
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     guard unsafe !own.pointee.rebindDeferred.isEmpty else { return 0 }
     let s = unsafe smallestCodeEpochWord(vm, b).word
     var wanted: UInt64 = 0

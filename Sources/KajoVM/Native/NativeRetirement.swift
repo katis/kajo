@@ -288,7 +288,7 @@ func nativeDeathsBeforeBound(_ vm: VMPointer, _ mk: MarkingPointer) {
 /// retirement's (module 6's rule, every pause frees). The publisher only.
 func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>) {
     let n = unsafe b.pointee.made.pointee.load(ordering: .acquiring)
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     let sw = unsafe vm.pointee.config.nativeTestSwitches
     var wanted: UInt64 = 0
     var once: (word: UInt64, worker: Int)? = nil
@@ -370,6 +370,7 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         unsafe b.pointee.lives[u].state.store(NativeUnitState.released, ordering: .releasing)
         unsafe nativeVerifyEvent(b)
         unsafe leaveVM(vm, pw)
+        if atRunTime { unsafe handOverRecord(ps) }
         if let waiting = unsafe own.pointee.deferred.removeValue(forKey: range) { unsafe own.pointee.ready += waiting }
     }
     // Part 1b, step 0, item 1: requests that wait for the code epoch.
@@ -384,7 +385,10 @@ func serviceRetired(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _
         let dt = unsafe now &- own.pointee.epochWaitStart
         unsafe own.pointee.epochWaitStart = 0
         unsafe vm.count(.nativeCodeEpochWaitNs, dt)
-        if unsafe dt > own.pointee.epochWaitMaxNs { unsafe own.pointee.epochWaitMaxNs = dt }
+        let longest = unsafe b.pointee.shared
+        if unsafe dt > longest.pointee.epochWaitMaxNs.load(ordering: .relaxed) {
+            unsafe longest.pointee.epochWaitMaxNs.store(dt, ordering: .relaxed)
+        }
     }
 }
 

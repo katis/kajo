@@ -190,6 +190,8 @@ let coreWordTable: [String: CoreWordRow] = [
     "ShellBridge.failAllocations": .notPoint("a test knob of the host"),
     "ShellVM.closed": .notPoint("the host's"),
     "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
+    "NativeUnitsShared.epochWaitMaxNs": .notPoint("the publishing thread's number for the reports: relaxed, one writer"),
+    "NativePublisherOwner.thread": .notPoint("a check of who uses the publishing thread's own state (docs/modules/jit-report-race.md): relaxed, no protocol reads it"),
     "NativeUnitsShared.unbinds": .notPoint("inlined sends, part 1a: relaxed only, bumped in a stop and read by a worker's poll after it lived through the stop (the stop's mutex orders them)"),
     // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the run slots.
     "WorkerShared.exited": .notPoint("calling C, part 3, the follow-up: stored once (release) when a worker's thread leaves its loop, read (acquire) by shutdown before it joins"),

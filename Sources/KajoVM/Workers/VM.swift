@@ -226,7 +226,7 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         return unsafe b.pointee.codeEpochWords[i].pointee.load(ordering: .acquiring)
     }
     var nativeCodeEpoch: UInt64 { unsafe state.pointee.native?.pointee.codeEpochNow.pointee.load(ordering: .acquiring) ?? 0 }
-    var nativeCodeEpochWaitMaxNs: UInt64 { unsafe state.pointee.native?.pointee.publisher?.pointee.own.pointee.epochWaitMaxNs ?? 0 }
+    var nativeCodeEpochWaitMaxNs: UInt64 { unsafe state.pointee.native?.pointee.shared.pointee.epochWaitMaxNs.load(ordering: .relaxed) ?? 0 }
     var nativeVerifierMessages: [String] {
         guard let b = unsafe state.pointee.native else { return [] }
         var m: [String] = []

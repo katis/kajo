@@ -93,11 +93,15 @@ struct NativeUnitsShared: ~Copyable {
     /// (`NativePollCounters.unbindsSeen`) and leaves for the driver when it
     /// moved or the frame's line is empty.
     let unbinds: Atomic<UInt64>
+    /// The longest wait for the code epoch so far, nanoseconds: stored by
+    /// the publishing thread alone, read by a host at any time (a report).
+    let epochWaitMaxNs: Atomic<UInt64>
     init() {
         live = VMWord(0)
         shutdown = Atomic(false)
         published = Atomic(0)
         unbinds = Atomic(0)
+        epochWaitMaxNs = Atomic(0)
     }
 }
 
@@ -372,16 +376,16 @@ struct NativeRequestQueue {
 }
 
 /// Part 3: the publisher thread's own state (only the publishing thread
-/// writes it): the next request of the bind's, the unit that holds each
-/// range now, the requests made at run time that wait for a range's next
-/// generation, and the start of the current wait for the code epoch.
+/// reads or writes it while it lives: `NativePublisherOwner`): the next
+/// request of the bind's, the unit that holds each range now, the requests
+/// made at run time that wait for a range's next generation, and the start
+/// of the current wait for the code epoch.
 struct NativePublisherOwn {
     var next = 0
     var holder: [Int] = []
     var deferred: [Int: [NativeRequest]] = [:]
     var ready: [NativeRequest] = []
     var epochWaitStart: UInt64 = 0
-    var epochWaitMaxNs: UInt64 = 0
     /// Inlined sends, part 1b, step 0, item 1: requests deferred until the
     /// code epoch passed the stop that unbound their method (the E each
     /// waits past); `serviceRetired` makes them ready again.
@@ -444,6 +448,29 @@ enum NativePublishPoint: Int32 {
     var at: (@convention(c) (UnsafeMutableRawPointer?, Int32, UInt64) -> Void)? = nil
 }
 
+/// Whose the publishing thread's own state is now
+/// (docs/modules/jit-report-race.md). While that thread lives no other
+/// thread reads or copies the state: a host stop does not park the compile
+/// thread outside the VM, where it writes most of its record, so a stop is
+/// no permission to read it. A host reads `NativePublisher.handed` and the
+/// atomics of `NativeUnitsShared`. The one way to the state, `own` on the
+/// publisher's pointer, asks here. ThreadSanitizer is no substitute: it does
+/// not see the copy of a whole struct that holds references (the compiler's
+/// outlined copy carries no instrumentation).
+struct NativePublisherOwner: ~Copyable {
+    /// The publishing thread's port; `starting` from before the thread is
+    /// made until it runs; 0 when there is none (before the start, after the
+    /// join, a test that drives the steps on its own thread).
+    let thread = Atomic<UInt64>(0)
+    static let starting = UInt64.max
+
+    /// The calling thread may use the state.
+    var mayUse: Bool {
+        let t = thread.load(ordering: .relaxed)
+        return t == 0 || t == UInt64(ThisThread.port())
+    }
+}
+
 /// The publisher's state. Written before the publisher thread starts (the
 /// worker, the interval, a test's hook) or by the host alone (`thread`);
 /// the cursor the publishing thread moves is an allocation of its own, so
@@ -452,8 +479,18 @@ enum NativePublishPoint: Int32 {
 /// access race when both were fields here).
 @unsafe struct NativePublisher {
     let requests: [NativeRequest]
-    /// The next request and the rest of the publishing thread's own state.
-    let own: UnsafeMutablePointer<NativePublisherOwn>
+    /// The next request and the rest of the publishing thread's own state,
+    /// reached through `own` on the publisher's pointer (below) only.
+    fileprivate let ownState: UnsafeMutablePointer<NativePublisherOwn>
+    let owner: UnsafeMutablePointer<NativePublisherOwner>
+    fileprivate let vm: VMPointer?
+    /// The compile thread's record as it last handed it over
+    /// (`handOverRecord`), for any thread. The lock is a leaf: it is held
+    /// for one assignment or one copy, never across a safepoint, a
+    /// participation, a wait or the lowering, and nothing is taken under it.
+    /// The compile thread takes it holding no lock and outside the VM; a
+    /// host takes it inside its stop or with none.
+    let handed: LockedState<NativeCompileRecord>
     /// Its worker: a VM participant outside the worker table (index
     /// workerCount + 2), made at `VM.init`.
     var worker: WorkerPointer? = nil
@@ -462,13 +499,45 @@ enum NativePublishPoint: Int32 {
     /// Microseconds between two publications of the publisher thread.
     var intervalUs = 0
 
-    init(requests: [NativeRequest], ranges: Int) {
+    init(requests: [NativeRequest], ranges: Int, vm: VMPointer?) {
         unsafe self.requests = requests
-        unsafe own = .allocate(capacity: 1)
+        unsafe self.vm = vm
+        unsafe ownState = .allocate(capacity: 1)
         var o = NativePublisherOwn()
         o.holder = Array(0..<ranges)
-        unsafe own.initialize(to: o)
+        unsafe ownState.initialize(to: o)
+        unsafe owner = .allocate(capacity: 1)
+        unsafe owner.initialize(to: NativePublisherOwner())
+        unsafe handed = .make(NativeCompileRecord())
     }
+
+    /// Free what `init` allocated (no publishing thread lives).
+    func free() {
+        unsafe ownState.deinitialize(count: 1)
+        unsafe ownState.deallocate()
+        unsafe owner.deinitialize(count: 1)
+        unsafe owner.deallocate()
+        unsafe handed.free()
+    }
+}
+
+extension UnsafeMutablePointer where Pointee == NativePublisher {
+    /// The publishing thread's own state, for that thread alone while it
+    /// lives (`NativePublisherOwner`): any other caller is a native verifier
+    /// failure (counted; a trap in a build that traps). On the pointer, so
+    /// that only the fields read here are loaded, never `thread`, which the
+    /// host writes.
+    var own: UnsafeMutablePointer<NativePublisherOwn> {
+        if unsafe !pointee.owner.pointee.mayUse { unsafe publisherStateMisused(pointee.vm) }
+        return unsafe pointee.ownState
+    }
+}
+
+@inline(never)
+private func publisherStateMisused(_ vm: VMPointer?) {
+    let what = "the publishing thread's own state used by another thread while it lives"
+    guard let vm = unsafe vm else { preconditionFailure("kajo verify: native: \(what)") }
+    unsafe verifierFailed(vm, .nativeVerifierFailures, "native: " + what)
 }
 
 /// Write unit `u`'s resume entries into its range of the one table (plain
@@ -578,7 +647,7 @@ func requestNamesAMethod(_ om: ObjectMemory, _ m: UInt64) -> Bool {
 /// Part 3: the next request: a run-time request a reuse made ready again,
 /// the bind's next, or the next made at run time.
 func takeRequest(_ b: UnsafeMutablePointer<NativeBinding>, _ ps: UnsafeMutablePointer<NativePublisher>, hold: Bool = false) -> NativeRequest? {
-    let own = unsafe ps.pointee.own
+    let own = unsafe ps.own
     if unsafe !own.pointee.ready.isEmpty { return unsafe own.pointee.ready.removeFirst() }
     if unsafe own.pointee.next < ps.pointee.requests.count {
         let rq = unsafe ps.pointee.requests[own.pointee.next]
@@ -608,7 +677,7 @@ private func resolve(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, 
                      _ rq: NativeRequest) -> NativeTarget {
     let sw = unsafe vm.pointee.config.testSwitches
     let r = unsafe b.pointee.units[rq.unit].range
-    let h = unsafe ps.pointee.own.pointee.holder[r]
+    let h = unsafe ps.own.pointee.holder[r]
     if unsafe !sw.publishLineBeforeUnit && h < b.pointee.generation0 { unsafe registerUnits(vm, b, upTo: h) }
     let st = unsafe b.pointee.lives[h].state.load(ordering: .acquiring)
     let next = unsafe b.pointee.units[h].next
@@ -653,7 +722,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
         case .later(let r, let h):
             var w = rq
             w.waitedPast = h
-            unsafe ps.pointee.own.pointee.deferred[r, default: []].append(w)
+            unsafe ps.own.pointee.deferred[r, default: []].append(w)
             unsafe vm.count(.nativeRequestsDeferred)
             continue
         case .nowhere:
@@ -679,7 +748,7 @@ func publishNext(_ vm: VMPointer) -> NativePublishOutcome {
         if st != NativeUnitState.registered && !(sw.publishLineBeforeUnit && st == NativeUnitState.unregistered) {
             if inside { unsafe leaveVM(vm, pw) }
             let r = unsafe b.pointee.units[unit].range
-            unsafe ps.pointee.own.pointee.deferred[r, default: []].append(rq)
+            unsafe ps.own.pointee.deferred[r, default: []].append(rq)
             unsafe vm.count(.nativeRequestsDeferred)
             continue
         }
@@ -804,13 +873,21 @@ func publisherLoop(_ vm: VMPointer) {
 /// `VMConfig.nativePublisherThread`).
 func startPublisherThread(_ vm: VMPointer) {
     guard let b = unsafe vm.pointee.native, let ps = unsafe b.pointee.publisher else { return }
+    unsafe ps.pointee.owner.pointee.thread.store(NativePublisherOwner.starting, ordering: .relaxed)
     let (t, rc) = unsafe PlatformThread.create(priority: .userInitiated, arg: UnsafeMutableRawPointer(vm)) { arg in
         let vm = unsafe arg.assumingMemoryBound(to: VMState.self)
+        unsafe ownPublisherState(vm)
         unsafe publisherLoop(vm)
         return nil
     }
     precondition(rc == 0, "pthread_create failed: \(rc)")
     unsafe ps.pointee.thread = t
+}
+
+/// The publishing thread's first act: its own state is its own.
+func ownPublisherState(_ vm: VMPointer) {
+    guard let ps = unsafe vm.pointee.native?.pointee.publisher else { return }
+    unsafe ps.pointee.owner.pointee.thread.store(UInt64(ThisThread.port()), ordering: .relaxed)
 }
 
 /// Ask the publisher thread to end and join it (`VM.shutdown`).
@@ -819,6 +896,7 @@ func stopPublisherThread(_ vm: VMPointer) {
     unsafe b.pointee.shared.pointee.shutdown.store(true, ordering: .relaxed)
     unsafe wakePublisher(b)
     unsafe t.join()
+    unsafe ps.pointee.owner.pointee.thread.store(0, ordering: .relaxed)
     unsafe ps.pointee.thread = nil
 }
 

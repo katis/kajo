@@ -710,9 +710,10 @@ public final class ShellVM: @unchecked Sendable {
     /// jit_pri=<base>/<current>` under a compile thread (its CPU and
     /// priority from the kernel, by its thread's port) (leading space), else
     /// the empty string. Read in a host stop: the workers are parked and
-    /// their counters still; the compile thread is parked or outside the VM,
-    /// so its own counters may be a batch's in progress (a report, not a
-    /// check). The priority is the kernel's for its thread, as the process's
+    /// their counters still. A stop does not hold the compile thread, which
+    /// writes its record outside the VM, so its numbers are of the record it
+    /// handed over last (`handOverRecord`; docs/modules/jit-report-race.md):
+    /// whole batches' lowering. The priority is the kernel's for its thread, as the process's
     /// ceiling let it be.
     public func engineReport() -> String {
         checkOpen("engineReport")
@@ -735,8 +736,10 @@ public final class ShellVM: @unchecked Sendable {
     /// thread's and the workers' counters as they stand, for a host that
     /// reads them at the two ends of a window and subtracts (nil without a
     /// compile thread). Read in a host stop, as `engineReport` reads: the
-    /// workers are parked; the compile thread's own counters may be a
-    /// batch's in progress. Nothing here is on a hot path.
+    /// workers are parked; the compile thread's numbers are of the record it
+    /// handed over last. `groups` counts publications as they happen; the
+    /// batch that made a group is in `lowered` before the group is
+    /// published. Nothing here is on a hot path.
     public func jitWindow() -> ShellJitWindow? {
         checkOpen("jitWindow")
         guard vm.config.nativeJit != nil else { return nil }

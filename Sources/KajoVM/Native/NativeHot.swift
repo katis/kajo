@@ -42,7 +42,10 @@ import Synchronization
 // worker takes it in `jitAsk` holding no other lock (the end of
 // `pollSlow`, after its own `schedLock` was let go; a native wrapper's
 // `nativeContinue`). Stops take it inside the stop (the death pass, the
-// forward), where no worker that could hold it runs.
+// forward), where no worker that could hold it runs. The lock of the
+// compile thread's handed-over record (`NativePublisher.handed`) is a leaf
+// too: the thread takes it outside the VM holding no lock, a host inside
+// its stop or with none, each for one assignment or copy.
 //
 // The flush. A method bound while a worker holds it in its lookup cache
 // stays interpreted for that worker until the cache is flushed, and the
@@ -610,8 +613,9 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
     }
 }
 
-/// The run line's part 3a fields (`--jit`; after the workers ended).
-func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileOwn) -> [(String, String)] {
+/// The run line's part 3a fields (`--jit`; after the workers ended, or in a
+/// host stop), `c` the compile thread's record as it handed it over.
+func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileRecord) -> [(String, String)] {
     let t = unsafe nativeJitWorkerTotals(vm)
     let inline = unsafe nativeInlineReport(vm, jit, c)
     let slow = unsafe nativeSlowReport(vm) + nativeSpecialReport(vm, jit)
@@ -641,7 +645,7 @@ func nativeHotReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompile
 /// groups with inlined code, guesses not inlined by reason, inlined sends
 /// run, sends at an inlined site that took the plain way, ways out by
 /// cause.
-func nativeInlineReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileOwn) -> [(String, String)] {
+func nativeInlineReport(_ vm: VMPointer, _ jit: NativeJitConfig, _ c: NativeCompileRecord) -> [(String, String)] {
     var ran: UInt64 = 0, plain: UInt64 = 0
     for i in unsafe 0..<vm.pointee.workerCount {
         unsafe ran &+= vm.pointee.workers[i].pointee.inlined.ran

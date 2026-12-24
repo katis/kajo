@@ -194,7 +194,7 @@ extension Runtime {
         rt.compileAll()
         rt.vm.withWorldStopped {}
         print("hot twice bound=\(rt.vm.isNativeBound(f1)) \(rt.hotLine)")
-        #expect(rt.counter(.nativeJitDuplicates) == 1 && rt.vm.nativeJitOwn?.methodsRead == 1)
+        #expect(rt.counter(.nativeJitDuplicates) == 1 && rt.vm.nativeJitRecord?.methodsRead == 1)
         #expect(rt.counter(.nativeGroupsPublished) == 1 && rt.vm.isNativeBound(f1))
         #expect(rt.nativeVerifierFailures == 0, "\(rt.nativeMessages)")
         rt.stop()

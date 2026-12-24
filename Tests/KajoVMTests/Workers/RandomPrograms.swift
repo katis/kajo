@@ -892,16 +892,16 @@ func runRandom(_ p: RandomProgram, _ config: RandomConfig, native: Bool = false)
                 randomPart4Words.add(config, rt.vm.nativePart4Words)
             } else if NativeTest.hot && NativeTest.jitPart3 {
                 randomPart3Counts.add(config, rt.vm.nativeJitWorkerCounters)
-                randomPart3Words.add(config, rt.vm.nativePart3Words, blocksAdded: UInt64(rt.vm.nativeJitOwn?.blocksAdded ?? 0))
+                randomPart3Words.add(config, rt.vm.nativePart3Words, blocksAdded: UInt64(rt.vm.nativeJitRecord?.blocksAdded ?? 0))
             } else if NativeTest.hot && NativeTest.jitSpecial {
                 randomSpecialCounts.add(config, rt.vm.nativeJitWorkerCounters)
-                randomSpecialWords.add(config, rt.vm.nativeInlined, sites: UInt64(rt.vm.nativeJitOwn?.inlineSites ?? 0),
+                randomSpecialWords.add(config, rt.vm.nativeInlined, sites: UInt64(rt.vm.nativeJitRecord?.inlineSites ?? 0),
                                        unbound: v[.nativeDepUnboundDeath] &+ v[.nativeDepUnboundForward])
                 randomSpecialForms.add(config, rt.vm.nativeSpecialWords)
             } else if NativeTest.hot && NativeTest.jitInline {
                 (NativeTest.replacing ? randomInlineReplacingCounts : randomInlineCounts).add(config, rt.vm.nativeJitWorkerCounters)
                 (NativeTest.replacing ? randomInlineReplacingWords : randomInlineWords).add(config, rt.vm.nativeInlined,
-                                                                                          sites: UInt64(rt.vm.nativeJitOwn?.inlineSites ?? 0),
+                                                                                          sites: UInt64(rt.vm.nativeJitRecord?.inlineSites ?? 0),
                                                                                           unbound: v[.nativeDepUnboundDeath] &+ v[.nativeDepUnboundForward])
             } else if NativeTest.hot { (NativeTest.replacing ? randomHotReplacingCounts : randomHotCounts).add(config, rt.vm.nativeJitWorkerCounters) }
         } else if NativeTest.lateBinding {

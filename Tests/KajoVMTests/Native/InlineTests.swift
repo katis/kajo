@@ -179,7 +179,7 @@ extension Runtime {
     }
     var inlineLine: String {
         let w = vm.nativeInlined
-        let o = vm.nativeJitOwn
+        let o = vm.nativeJitRecord
         return "inlined=\(w.ran) plain=\(w.plain) guesses=\(o?.inlineGuesses ?? 0) sites=\(o?.inlineSites ?? 0) groups=\(o?.inlineGroups ?? 0) "
             + "not=\(o?.inlineNot ?? [:]) outRead=\(counter(.nativeInlineOutRead)) outStore=\(counter(.nativeInlineOutStore)) "
             + "outBarriers=\(counter(.nativeInlineOutBarriers)) outConflict=\(counter(.nativeInlineOutConflict)) "
@@ -249,7 +249,7 @@ struct InlineTests {
         // missed (the first of each, and again after a cache flush).
         let w = rt.vm.nativeInlined
         #expect(w.ran + w.plain == UInt64(3 * n) && w.ran >= UInt64(3 * n - 12), "\(line)")
-        #expect(rt.vm.nativeJitOwn?.inlineSites == 3 && rt.vm.nativeJitOwn?.inlineGroups == 1, "\(line)")
+        #expect(rt.vm.nativeJitRecord?.inlineSites == 3 && rt.vm.nativeJitRecord?.inlineGroups == 1, "\(line)")
         #expect(rt.counter(.nativeDepGroups) == 1 && rt.nativeVerifierFailures == 0, "\(line)")
         rt.stop(shutdown: false)
     }
@@ -266,7 +266,7 @@ struct InlineTests {
         rt.vm.shutdown()
         let line = "inline off answer=\(rt.result(p)) \(rt.inlineLine)"
         print(line)
-        #expect(rt.result(p) == 100 * 99 / 2 + 700 && rt.vm.nativeInlined.ran == 0 && rt.vm.nativeJitOwn?.inlineSites == 0, "\(line)")
+        #expect(rt.result(p) == 100 * 99 / 2 + 700 && rt.vm.nativeInlined.ran == 0 && rt.vm.nativeJitRecord?.inlineSites == 0, "\(line)")
         rt.stop(shutdown: false)
     }
 

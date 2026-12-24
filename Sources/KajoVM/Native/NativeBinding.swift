@@ -426,14 +426,14 @@ func bindNative(_ image: Image, _ units: [NativeModule], late: Bool = false, vm:
     var publisher: UnsafeMutablePointer<NativePublisher>? = nil
     if late {
         let p = UnsafeMutablePointer<NativePublisher>.allocate(capacity: 1)
-        unsafe p.initialize(to: NativePublisher(requests: requestOrder.arrange(Array(requests.prefix(generation0))), ranges: units.count))
+        unsafe p.initialize(to: NativePublisher(requests: requestOrder.arrange(Array(requests.prefix(generation0))), ranges: units.count, vm: vm))
         unsafe publisher = p
     } else if jit != nil {
         // Part 2c: the compile thread is the publisher; its spans start past
         // every range of the bind's units.
         let p = UnsafeMutablePointer<NativePublisher>.allocate(capacity: 1)
-        unsafe p.initialize(to: NativePublisher(requests: jitRequests, ranges: units.count))
-        unsafe p.pointee.own.pointee.compile.spans.high = units.map { $0.resumeBase + $0.resumeCount }.max() ?? 0
+        unsafe p.initialize(to: NativePublisher(requests: jitRequests, ranges: units.count, vm: vm))
+        unsafe p.own.pointee.compile.spans.high = units.map { $0.resumeBase + $0.resumeCount }.max() ?? 0
         unsafe publisher = p
     }
     // Part 3: the code epoch and each worker's word (late binding only: a
@@ -499,9 +499,8 @@ func unbindNative(_ image: Image, _ b: NativeBinding) {
     if let p = unsafe b.publisher {
         // Part 2c: the arenas of the units the compile thread made, now that
         // no thread can run their code.
-        if let jit = unsafe b.jit { unsafe releaseCompiledUnits(jit, &p.pointee.own.pointee.compile) }
-        unsafe p.pointee.own.deinitialize(count: 1)
-        unsafe p.pointee.own.deallocate()
+        if let jit = unsafe b.jit { unsafe releaseCompiledUnits(jit, &p.own.pointee.compile) }
+        unsafe p.pointee.free()
         unsafe p.deinitialize(count: 1)
         unsafe p.deallocate()
     }

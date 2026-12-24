@@ -43,8 +43,8 @@ extension Runtime {
 
     /// The compile thread's counters on one line.
     var jitLine: String {
-        let o = vm.nativeJitOwn
-        return "batches=\(o?.batches ?? 0) read=\(o?.methodsRead ?? 0) lowered=\(o?.lowered ?? 0) unpublished=\(o?.unpublished ?? 0) spans=\(o?.spans.given ?? 0) givenBack=\(o?.spans.givenBack ?? 0) high=\(o?.spans.high ?? 0) stopped=\(o?.stopped ?? "-") units=\(vm.nativeUnitCount) published=\(counter(.nativeGroupsPublished)) dead=\(counter(.nativeRequestsDead)) dropped=\(counter(.nativeRequestsDropped)) alreadyBound=\(counter(.nativeRequestsAlreadyBound)) registered=\(counter(.nativeUnitsRegistered)) retired=\(counter(.nativeUnitsRetired)) released=\(counter(.nativeRangesReleased)) atRunTime=\(counter(.nativeRequestsAtRunTime)) failures=\(nativeVerifierFailures)"
+        let o = vm.nativeJitRecord
+        return "batches=\(o?.batches ?? 0) read=\(o?.methodsRead ?? 0) lowered=\(o?.lowered ?? 0) unpublished=\(o?.unpublished ?? 0) spans=\(o?.spansGiven ?? 0) givenBack=\(o?.spansGivenBack ?? 0) high=\(o?.spanHigh ?? 0) stopped=\(o?.stopped ?? "-") units=\(vm.nativeUnitCount) published=\(counter(.nativeGroupsPublished)) dead=\(counter(.nativeRequestsDead)) dropped=\(counter(.nativeRequestsDropped)) alreadyBound=\(counter(.nativeRequestsAlreadyBound)) registered=\(counter(.nativeUnitsRegistered)) retired=\(counter(.nativeUnitsRetired)) released=\(counter(.nativeRangesReleased)) atRunTime=\(counter(.nativeRequestsAtRunTime)) failures=\(nativeVerifierFailures)"
     }
 }
 
@@ -330,7 +330,7 @@ end
         hook.install(rt.vm)
         rt.compileAll()
         rt.vm.withWorldStopped {}
-        let o = rt.vm.nativeJitOwn
+        let o = rt.vm.nativeJitRecord
         print("jit unpublished \(rt.jitLine)")
         #expect(hook.fired.load(ordering: .relaxed) && (o?.unpublished ?? 0) == 1)
         #expect(rt.vm.nativeUnitCount == 1 + Int(rt.counter(.nativeUnitsRegistered)), "no slot taken by the unpublished unit")
@@ -463,7 +463,7 @@ end
         let p = rt.spawn("loopP:", [Oop(smallInteger: 100_000)])
         rt.waitAllTerminated(underThreadSanitizer ? 600 : 120, margin: "jit.full.end")
         let answer = rt.result(p)
-        let o = rt.vm.nativeJitOwn
+        let o = rt.vm.nativeJitRecord
         print("jit full answer=\(answer) \(rt.jitLine) afterStop=\(rt.counter(.nativeJitRequestsAfterStop))")
         #expect(answer == 100_000)
         #expect(o?.stoppedCause == "full" && (o?.stopped ?? "").contains("is full"), "\(o?.stopped ?? "-")")
