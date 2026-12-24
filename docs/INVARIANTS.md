@@ -5,7 +5,7 @@ One row an invariant. Read it when you are about to change an area, or when
 a check fails and you want the rule behind it. The rules' reasons are in the
 places the third column names.
 
-Rows with no check (`none`): 10.
+Rows with no check (`none`): 11.
 
 How to read a row:
 
@@ -236,7 +236,7 @@ work.
 | IMG-2 | Every saved Process's frames, lists and Contexts agree with its methods, or the image is refused. | image-processes.md | `verifier verifySavedProcesses`, `test SavedProcessLoaderTests.swift theLoaderRefusesASavedProcess` |
 | IMG-3 | A method enters a class only through the bytecode verifier. | AGENTS.md, ADR 0009 | `verifier verifyHeapMethod`, `kernel LiveCompileTest>>testMakeVerifiesAndCopies`, `test LoaderV1Tests.swift theLoaderRejectsMalformedV1Constructs` |
 | IMG-4 | Class, Method and MethodDict are sealed: no primitive makes, reads, writes or exchanges an instance, and they take only methods that send. | AGENTS.md, object-model.md | `kernel LiveCompileTest>>testSealedClassesStayClosed`, `test PrimitiveTests.swift primitivesCheckTheirArguments` |
-| IMG-5 | A release image installs no method and changes no class, and nothing clears its flag. | ADR 0009, kernel-live.md | `test LiveInstallTests.swift installingWorksInADevelopmentImageAndIsForbiddenInTheSameImageSealed`, `kernel LiveClassTest>>testTheReleaseFlagRefusesClassChanges` |
+| IMG-5 | A release image installs no method, and nothing clears its flag. | ADR 0009, kernel-live.md | `test LiveInstallTests.swift installingWorksInADevelopmentImageAndIsForbiddenInTheSameImageSealed` |
 | IMG-6 | A class is not reshaped or removed while a frame of any Process runs one of its methods. | ADR 0009, live-classes.md | `kernel LiveClassTest>>testARunningMethodRefusesTheReshape`, `test JitProtocolTests.swift aClassIsNotReshapedOrRemovedUnderItsCompiledLoop` |
 | IMG-7 | A class change is made whole or not at all, and no method in the heap names a slot its class lacks. | ADR 0009, live-classes.md | `kernel LiveClassTest>>testARemovalThatBreaksAMethodChangesNothing`, `kernel ClassFuzzTest>>testSeededReshapesAreRefusedOrAccepted`, `test LiveClassTests.swift aClassDefinedAndReshapedAtRunTimeSavesAndLoads` |
 | IMG-8 | The literals of a method made at run time are remembered like any store. | verifier-faults.md | `test VerifierFaultsKernelTests.swift aMadeMethodsYoungLiteralIsRememberedAndSurvivesAScavenge` |
@@ -244,6 +244,7 @@ work.
 | IMG-10 | `kernel/` written out by the image is `kernel/`, byte for byte. | ADR 0009 | `test TonelRoundTripTests.swift theKernelWrittenOutIsTheKernelByteForByte` |
 | IMG-11 | The two compilers accept, refuse and compile alike. | ADR 0009, review-fixes.md | `test ReviewFixesPart2Tests.swift bothCompilersAgreeOnTheCorpus`, `test ReviewFixesPart2Tests.swift bothCompilersRefuseAtEveryEncodingLimit` |
 | IMG-12 | Types compile to nothing, and a release image holds no checker and no signature. | types-2.md, types-3.md | `test TypesTests.swift typesCompileToNothing`, `test TypeCheckerTests.swift aReleaseImageHoldsNoCheckerAndNoSignature`, `gate new-check` |
+| IMG-13 | A release image defines, reshapes and removes no class. (The kernel has a test of it, and no gate runs it in a release image.) | ADR 0009, live-classes.md | none |
 
 ## HOST: the host surface, shells, apps
 
@@ -253,7 +254,7 @@ work.
 | HOST-2 | Once objects move, host code never reads a heap object outside the VM. | AGENTS.md | none |
 | HOST-3 | A closed shell refuses every call of its host; none reads freed memory. | closed-shell-calls.md | `test ClosedShellCallsTests.swift everyPublicMemberIsCheckedOrExempt`, `test ClosedShellCallsTests.swift theGuardRefusesEveryCheckedCallAfterClose`, `by-hand closed-shell-runTurn`, `by-hand closed-shell-spawn`, `by-hand closed-shell-liveProcessCount` |
 | HOST-4 | `ShellVM.close` frees the VM, whatever Delay, event or request is pending. | shell-close.md | `test ShellCloseTests.swift aShellClosedWithADelayPendingFreesItsVM`, `by-hand shell-close` |
-| HOST-5 | A descriptor is closed exactly once and never under an operation, and no system call is made on a raw number outside its type. | descriptor.md | `test DescriptorTests.swift closeTwiceFromTwoThreadsClosesOnce`, `test DescriptorTests.swift closeUnderAnOperationWaitsForItToLeave`, `test DescriptorTests.swift noSystemCallOnARawNumberOutsideTheType` |
+| HOST-5 | A descriptor of the development protocol's host side is closed exactly once and never under an operation, and no system call is made on its raw number outside its type. | descriptor.md | `test DescriptorTests.swift closeTwiceFromTwoThreadsClosesOnce`, `test DescriptorTests.swift closeUnderAnOperationWaitsForItToLeave`, `test DescriptorTests.swift noSystemCallOnARawNumberOutsideTheType` |
 | HOST-6 | A view call off the main thread moves its Process to the main worker, and the host makes it on the main thread. | ADR 0004, ADR 0010 | `test ShellTests.swift aViewCallOffMainHopsToTheMainThread` |
 | HOST-7 | A native view is released when its wrapper dies. | ADR 0010 | `test ShellTests.swift deadWrappersReleaseTheirHandles` |
 | HOST-8 | The image names a file to save, never a folder; the host decides where it lands, and no link moves the write. | AGENTS.md, image-save-path.md | `test SavePathTests.swift everyNameTheRuleRefusesIsAValueAndNothingIsWritten`, `test SavePathTests.swift aLinkPlantedDuringASaveDoesNotMoveTheWrite` |

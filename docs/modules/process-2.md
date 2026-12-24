@@ -256,7 +256,7 @@ compilers read).
 
 #### E as built
 
- - `docs/INVARIANTS.md`: 201 rows in 14 areas, 44 KB. Ten rows say `none`:
+ - `docs/INVARIANTS.md`: 202 rows in 14 areas, 45 KB. Eleven rows say `none`:
    those are the known gaps. Each switch of `SwitchTableTests`' table that
    is a broken variant is in a row; the 27 that are not (hooks, comparisons,
    limits) are a table in the test, each with what it is.
