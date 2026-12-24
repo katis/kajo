@@ -35,8 +35,10 @@ written first (`~/kajo-scratch/process-2/verify-cd/rule.txt`). The owner,
  - One margin is THIN in the night's loaded sanitizer: `stall.idle.rings`
    548 of 600 s (at most 440 in the kept tables since 2026-12-15). Cause
    not known.
- - The saving in tokens reaches a session only when it starts: this one,
-   and the agents it starts, still carry the old AGENTS.md.
+ - The saving in tokens reaches a running session only when its context
+   is rebuilt: the agent of steps C and D started with the old AGENTS.md
+   (350 000 tokens), the next one, after this session's context was
+   summarized, with the new (46 000).
  - Step E (`docs/INVARIANTS.md`, `docs/STATUS.md`) is not built. The
    lessons are sorted by keyword, with duplicates not merged.
 

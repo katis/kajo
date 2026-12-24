@@ -5,6 +5,14 @@ finding of one module; the decision records in `docs/decisions/` hold the story.
 A new lesson goes into the file of its area, and only when it would change what
 the next person does.
 
+ - ThreadSanitizer does not see the copy of a whole struct that holds
+   references (a dictionary, an array, a string): the compiler copies it
+   through an outlined function whose loads carry no instrumentation, so
+   a thread that copies such a struct while another writes it crashes
+   with no report, and a clean sanitizer run says nothing about it (read
+   for one struct on Swift 6.4.4, debug; decision 138). A single field
+   read directly is reported. State one thread owns is kept from the
+   others by a check of who calls, not by the sanitizer.
  - ThreadSanitizer cannot see that two mappings of the same memory alias.
    Any protocol built on a double mapping is covered by tests and the
    ordering argument only; say so where the mapping is created.

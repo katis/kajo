@@ -10,13 +10,11 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The first night's failure (137): a host copies the compile thread's
-   record while the thread writes it, and the release suite crashed once
-   (`docs/modules/jit-report-race.md`). The first job by the morning rule.
-2. The process change (`docs/modules/process-2.md`, 137): steps A to D
-   are built. Left: `apps` and `new-check` into the night, the invariants
-   list and the status page (step E).
-3. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
+1. The process change (`docs/modules/process-2.md`, 137): steps A to D
+   are built. Left: `apps` and `new-check` into the night, `just check
+   --only` with more than one gate, the invariants list and the status
+   page (step E).
+2. Calling C from apps (`docs/modules/ffi-apps.md`, 135): part 2, a
    generated app's Mac Debug build calls C; part 3, a Release app's table;
    part 4, the iPhone. Then structures.
 
@@ -69,6 +67,17 @@ Nothing here blocks work.
    with `ios-check`, `arc-check` and `swift-test-load` they are in no night,
    and a break the fast gate does not give to one of them shows on Monday.
 
+ - ThreadSanitizer does not see one thread's copy of a whole struct that
+   holds references while another writes it (138). The publisher's state
+   is closed; no other state was searched for the same shape.
+ - Plain integers a host reads while a worker may write them:
+   `youngWorkerCounters` in `ShellVM.collectorReport`, the allocation
+   counters in `ShellVM.counters`, the workers' counters in
+   `Headless.test`'s summary; `NativePublisher.thread` when one host
+   thread reads while another closes the VM (138).
+ - `jitReportReadsOwn`'s sentence goes into `docs/INVARIANTS.md` when
+   that file is written (138).
+
 ## Thin or unexplained
 
 Tests that can fail a gate with no fault in the change:
@@ -79,6 +88,9 @@ Tests that can fail a gate with no fault in the change:
    `swift-test-load`: the hold never seen (128, 129).
  - `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest`: no reply
    to `protocol.describe` once under the loaded sanitizer (133).
+ - `ForeignSliceTests.twoLoopersGiveWayToTheHelper` alone under the plain
+   sanitizer: 4 of 4 failed, mostly its case without a compile thread; it
+   passes in the loaded gate (138).
  - `fragmentationIsToldFromAFullHeap` under the sanitizer rests on one
    fallback (77).
  - The relocation kernel tests in the weekly run's layout: fixed by a
@@ -109,8 +121,6 @@ Numbers with no cause:
  - Each sanitizer run leaves one crash report of a test helper that aborts
    while the sanitizer starts (`tsan.module_ctor`), and the gate reads
    rc 0; eleven since 2026-12-17 (137). Not looked at.
- - Why the loaded sanitizer never reported the read of the compile
-   thread's record (137).
 
 ## Not verified, said once
 
@@ -119,4 +129,5 @@ the compiler went into the products. Calling C on the iPhone is one trial
 (135). The weekly run with Swift 6.4.4 is first on 2026-12-28.
 No night started by launchd and no green night yet; the weekly run has
 not run whole since its functions moved to `scripts/gates-lib.sh` (137).
-A session started before 2026-12-23 still carries the old AGENTS.md.
+No night has run with decision 138's fix; no device and no Linux VM test
+has run it.
