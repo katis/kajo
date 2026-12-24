@@ -188,6 +188,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "MarkingShared.rootScanStats": .notPoint("counters"),
     "ShellBridge.stopsForDebugger": .notPoint("the host's setting"),
     "ShellBridge.failAllocations": .notPoint("a test knob of the host"),
+    "ShellBridge.anyRegistrationPasses": .notPoint("a test knob of the host"),
     "ShellVM.closed": .notPoint("the host's"),
     "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
     "NativeUnitsShared.epochWaitMaxNs": .notPoint("the publishing thread's number for the reports: relaxed, one writer"),

@@ -150,6 +150,20 @@ transport routes a line starting `{"v":1,"kind":"reply","conn":N,` to
 connection N and any other line to every open session. The kernel writes
 its replies in exactly that form (`DevProtocol reply:result:`).
 
+The registered Semaphore names the serving (calling C from apps, part 3,
+step 0b). A request carries the one it came under, a reply hands it to
+primitive 161 as a second argument, and the host sends the line on only
+while that Semaphore is the registered one; primitive 160 gives a request
+only to the protocol Process of the registered one. An event carries none
+and goes to every session. When a saved image resumes
+(`DevProtocol class>>resumeAfterSnapshot`), its old protocol Process ends,
+a new Semaphore and a new protocol Process serve the new host, and the
+request Processes the image was saved with are terminated: they unwind and
+answer nobody, before the resume list was told and after. The request that
+saved the image goes on and answers nobody; a request stopped for the
+debugger keeps its stop. A serving the new host's `start` made already is
+left alone. Tests: `ResumedRequestTests`.
+
 ### The transport
 
 `ProtocolServer` (`Sources/KajoDev/Server.swift`) listens on a

@@ -279,6 +279,8 @@ work.
 | DEV-10 | No request can suspend, step or end the protocol's own Process. | review-fixes.md | `test ReviewFixesTransportTests.swift theProtocolProcessIsNotSuspendedOrTerminated` |
 | DEV-11 | The host decides each connection's project directory; the image never names one. | project-directory.md | `test ProjectDirectoryTests.swift aConnectThatNamesADirectoryIsRefusedAndNothingIsWritten`, `test ProjectDirectoryTests.swift eachTargetWritesOnlyIntoItsOwnDirectory` |
 | DEV-12 | A remove in a reply's files never takes a directory. | review-fixes.md | `test ReviewFixesTransportTests.swift aProjectRemoveNeverTakesADirectory` |
+| DEV-13 | A reply goes to a client only from the serving its request came under, and only that serving's protocol Process takes a request: nothing a saved image had begun is answered to a client of the new host. | development-protocol.md, ffi-apps.md | `test ResumedRequestTests.swift anOldRequestsReplyBeforeTheHookReachesNoNewClient`, `test ResumedRequestTests.swift aRequestTheProtocolProcessWasTakingIsNotAnsweredToANewClient`, `test ResumedRequestTests.swift withAnyRegistrationTheOldReplyReachesTheNewClient` |
+| DEV-14 | A resumed image ends the request Processes it was saved with, but for the one that saved it and those stopped for the debugger, and leaves a serving of its own host alone. | development-protocol.md, ffi-apps.md | `test ResumedRequestTests.swift aResumedImageEndsTheRequestItWasSavedWith`, `test ResumedRequestTests.swift aRequestThatSavesGoesOnAndAnswersNobody`, `test ResumedRequestTests.swift aStoppedRequestStaysStopped`, `test ResumedRequestTests.swift theHookLeavesAServingOfThisHostAlone` |
 
 ## PLAT: the platform module, the build
 

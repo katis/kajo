@@ -62,8 +62,8 @@ enum ShellPrimitives {
     static let table: [(number: Int, selector: String, argc: Int)] = [
         (150, "primCall:handle:with:", 3), (151, "hasShell", 0), (152, "releaseHandle:", 1),
         (153, "eventSemaphore:", 1), (154, "nextEvent", 0),
-        (159, "DevProtocol class primRegister:", 1), (160, "DevProtocol class primNextRequest", 0),
-        (161, "DevProtocol class primEmit:", 1), (164, "ClientTransport class primCall:handle:with:", 3),
+        (159, "DevProtocol class primRegister: and primRegistered", -1), (160, "DevProtocol class primNextRequestFor:", -1),
+        (161, "DevProtocol class primEmit: and primEmit:for:", -1), (164, "ClientTransport class primCall:handle:with:", 3),
         (165, "Debugger class primHostStopsErrors", 0), (172, "DevProtocol class primHostEngine", 0),
     ]
 }
@@ -129,6 +129,11 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         return a
     // Module 9b: the development protocol (docs/modules/development-protocol.md).
     case 159:
+        // With no argument: the Semaphore registered now, or nil.
+        if c.argc == 0 {
+            guard let bridge, !m.om.isReleaseImage else { return .none }
+            return bridge.registeredProtocol ?? m.nilObject
+        }
         guard c.argc == 1, let bridge, !m.om.isReleaseImage, c.arg0.isObject,
               m.om.classIndex(of: c.arg0) == WellKnown.semaphore, bridge.isProtocolOpen else { return .none }
         let h = unsafe registerPending(vm, c.arg0)
@@ -141,7 +146,11 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         for _ in 0..<owed { unsafe signalSemaphore(vm, w, c.arg0) }
         return c.receiver
     case 160:
-        guard c.argc == 0, let bridge, !m.om.isReleaseImage else { return .none }
+        // With the Semaphore the caller serves (a kernel before calling C
+        // from apps, part 3, step 0b sends none): nil unless it is the one
+        // registered, and the request waits for the registration.
+        guard c.argc <= 1, let bridge, !m.om.isReleaseImage else { return .none }
+        if c.argc == 1, !bridge.isRegistered(c.arg0) { return m.nilObject }
         guard let (conn, json) = bridge.takeRequest() else { return m.nilObject }
         let text = bridge.failNextAllocation() ? Oop.none : m.newString(json)
         let a = text == .none ? Oop.none : m.allocate(WellKnown.array, slots: 2, keeping: text)
@@ -159,7 +168,13 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         // line break. The host's transport routes replies by their "conn".
         // Module 9c: or an Array of Strings and ByteArrays, joined (a line
         // longer than one object can be: `Json writePieces:`).
-        guard c.argc == 1, let bridge, !m.om.isReleaseImage, bridge.isProtocolOpen, let bytes = lineBytes(m, c.arg0) else { return .none }
+        // A second argument is the Semaphore a reply's request came under:
+        // the line goes on only while that one is registered (calling C
+        // from apps, part 3, step 0b), so a reply of a saved image's request
+        // reaches no client of this host.
+        guard c.argc == 1 || c.argc == 2, let bridge, !m.om.isReleaseImage, bridge.isProtocolOpen else { return .none }
+        if c.argc == 2, !bridge.isRegistered(c.arg1) { return .none }
+        guard let bytes = lineBytes(m, c.arg0) else { return .none }
         guard bytes.first == 123, bytes.last == 125, !bytes.contains(10), !bytes.contains(13),
               String(validating: bytes, as: UTF8.self) != nil else { return .none }
         unsafe vm.count(.protocolReplies)

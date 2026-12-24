@@ -125,6 +125,13 @@ DevProtocol class >> primEmit: aString [
 ]
 
 { #category : #primitives }
+DevProtocol class >> primEmit: aString for: aSemaphore [
+	"primEmit: of a reply to a request that came under aSemaphore's registration (primRegister:). The host sends it on only while aSemaphore is the one registered with it: a request of a saved image is not answered in the resumed one, where its connection number is another client's."
+	<primitive: 161>
+	^ nil
+]
+
+{ #category : #primitives }
 DevProtocol class >> primHostEngine [
 	"The engine the host said runs this VM's code, a String; fails with no shell."
 	<primitive: 172>
@@ -132,8 +139,8 @@ DevProtocol class >> primHostEngine [
 ]
 
 { #category : #primitives }
-DevProtocol class >> primNextRequest [
-	"{connection. canonical JSON} of the oldest request, or nil."
+DevProtocol class >> primNextRequestFor: aSemaphore [
+	"{connection. canonical JSON} of the oldest request, or nil; nil too while aSemaphore is not the one registered with the host (a protocol Process of a saved image takes no request of the new host's)."
 	<primitive: 160>
 	^ nil
 ]
@@ -145,27 +152,42 @@ DevProtocol class >> primRegister: aSemaphore [
 	^ nil
 ]
 
+{ #category : #primitives }
+DevProtocol class >> primRegistered [
+	"The Semaphore registered with the host now, or nil; fails (nil) without a transport or in a release image."
+	<primitive: 159>
+	^ nil
+]
+
 { #category : #replies }
 DevProtocol class >> reply: aReplyTo error: aString [
-	^ self primEmit: '{"v":1,"kind":"reply","conn":' , aReplyTo first printString , ',"id":' , (Json write: aReplyTo last)
-		, ',"ok":false,"error":' , (Json write: aString) , '}'
+	"aReplyTo is {connection. the request's id. the Semaphore the request came under}."
+	^ self primEmit: '{"v":1,"kind":"reply","conn":' , aReplyTo first printString , ',"id":' , (Json write: (aReplyTo at: 2))
+		, ',"ok":false,"error":' , (Json write: aString) , '}' for: (aReplyTo at: 3)
+]
+
+{ #category : #replies }
+DevProtocol class >> reply: aReplyTo pieces: anArray [
+	"The reply whose result is written already."
+	^ self primEmit: {'{"v":1,"kind":"reply","conn":' , aReplyTo first printString , ',"id":' , (Json write: (aReplyTo at: 2)) , ',"ok":true,"result":'}
+		, anArray , #('}') for: (aReplyTo at: 3)
 ]
 
 { #category : #replies }
 DevProtocol class >> reply: aReplyTo result: anObject [
 	"The result is written in pieces (Json writePieces:), so a reply may be longer than one object can be (module 9c)."
-	^ self primEmit: {'{"v":1,"kind":"reply","conn":' , aReplyTo first printString , ',"id":' , (Json write: aReplyTo last) , ',"ok":true,"result":'}
-		, (Json writePieces: anObject) , #('}')
+	^ self reply: aReplyTo pieces: (Json writePieces: anObject)
 ]
 
 { #category : #requests }
 DevProtocol class >> finishActive: aValue [
-	"The active request's reply, unless someone else took it (a stopped Process, a debugger command). A result that cannot be written is an error reply, never no reply (module 9c)."
-	| entry |
+	"The active request's reply, unless someone else took it (a stopped Process, a debugger command). A result that cannot be written is an error reply, never no reply (module 9c). The result is written before the reply is taken, so a request whose Process is ended while it writes still pends: it is answered (run:'s ensure: block, the reaper), and an image saved then ends it when it resumes."
+	| pieces entry |
+	self sessionOfActive isNil ifTrue: [^ nil].
+	pieces := [Json writePieces: aValue] on: Error do: [:e |
+		^ self finishActiveWithError: 'the reply could not be written: ' , e messageText].
 	entry := self takeReplyOf: ProcessorScheduler activeProcess.
-	entry isNil ifFalse: [
-		[self reply: entry first result: aValue]
-			on: Error do: [:e | self reply: entry first error: 'the reply could not be written: ' , e messageText]]
+	entry isNil ifFalse: [self reply: entry first pieces: pieces]
 ]
 
 { #category : #requests }
@@ -193,9 +215,12 @@ DevProtocol class >> reapEndedRequests [
 DevProtocol class >> run: aSelector in: aSession with: anArray replyTo: aReplyTo [
 	"A request's Process: the method, then its reply. Errors are the reply, unless the request is <debuggable>."
 	| value method |
-	lock critical: [
-		pending at: ProcessorScheduler activeProcess put: (Array with: aReplyTo with: aSession).
-		reaper isNil ifTrue: [reaper := [self reapEndedRequests] forkAt: 1]].
+	"A request that came under another registration than this one's (its image was saved before it ran): its client is gone and nothing is run."
+	(lock critical: [
+		(aReplyTo at: 3) == semaphore ifTrue: [
+			pending at: ProcessorScheduler activeProcess put: (Array with: aReplyTo with: aSession).
+			reaper isNil ifTrue: [reaper := [self reapEndedRequests] forkAt: 1].
+			true]]) == true ifFalse: [^ nil].
 	method := DevSession lookupSelector: aSelector.
 	"Types 3: the request's method can be gone since take: chose it (another request removed it): an error reply, never a doesNotUnderstand in the request's Process."
 	method isNil ifTrue: [^ self finishActiveWithError: 'the request''s method ' , aSelector printString , ' is gone'].
@@ -218,32 +243,32 @@ DevProtocol class >> sessionOfActive [
 ]
 
 { #category : #requests }
-DevProtocol class >> take: anArray [
-	"One request from the transport: {connection. canonical JSON}."
+DevProtocol class >> take: anArray under: aSemaphore [
+	"One request from the transport: {connection. canonical JSON}. A reply names the registration the request came under (aSemaphore, this Process's own)."
 	| conn request id kind args session selector names values |
 	conn := anArray first.
-	request := [Json read: (anArray at: 2)] on: Error do: [:e | ^ self reply: (Array with: conn with: nil) error: 'unreadable request: ' , e messageText].
+	request := [Json read: (anArray at: 2)] on: Error do: [:e | ^ self reply: (Array with: conn with: nil with: aSemaphore) error: 'unreadable request: ' , e messageText].
 	id := request at: 'id'.
 	kind := request at: 'kind'.
 	args := (request at: 'args') ifNil: [JsonObject new].
 	kind = 'session.open' ifTrue: [
 		session := DevSession conn: conn client: (args at: 'client') package: (args at: 'package').
 		lock critical: [sessions at: conn put: session].
-		^ self reply: (Array with: conn with: id) result: session info].
+		^ self reply: (Array with: conn with: id with: aSemaphore) result: session info].
 	kind = 'session.close' ifTrue: [
 		lock critical: [sessions removeKey: conn ifAbsent: [nil]].
 		^ nil].
 	session := lock critical: [sessions at: conn ifAbsent: [nil]].
-	session isNil ifTrue: [^ self reply: (Array with: conn with: id) error: 'no session on this connection'].
+	session isNil ifTrue: [^ self reply: (Array with: conn with: id with: aSemaphore) error: 'no session on this connection'].
 	selector := self selectorOf: kind.
-	selector isNil ifTrue: [^ self reply: (Array with: conn with: id) error: 'unknown request ' , kind , ': protocol.describe lists the requests'].
+	selector isNil ifTrue: [^ self reply: (Array with: conn with: id with: aSemaphore) error: 'unknown request ' , kind , ': protocol.describe lists the requests'].
 	names := self argumentNamesOf: selector.
 	args keys do: [:k |
 		(names includes: k) ifFalse: [
-			^ self reply: (Array with: conn with: id)
+			^ self reply: (Array with: conn with: id with: aSemaphore)
 				error: kind , ' has no argument ' , k , ' (its arguments: ' , (names inject: '' into: [:a :n | a isEmpty ifTrue: [n] ifFalse: [a , ', ' , n]]) , ')']].
 	values := (names collect: [:n | args at: n]) asArray.
-	[self run: selector in: session with: values replyTo: (Array with: conn with: id)] forkAt: 1
+	[self run: selector in: session with: values replyTo: (Array with: conn with: id with: aSemaphore)] forkAt: 1
 ]
 
 { #category : #requests }
@@ -261,6 +286,14 @@ DevProtocol class >> critical: aBlock [
 ]
 
 { #category : #serving }
+DevProtocol class >> forkServing [
+	"The protocol Process of the Semaphore just registered, at the highest priority."
+	| s |
+	s := semaphore.
+	^ [self serve: s] forkAt: 2
+]
+
+{ #category : #serving }
 DevProtocol class >> isProtocolProcess: aProcess [
 	"Whether aProcess is the protocol Process (the review fixes, item 15)."
 	^ process notNil and: [process == aProcess]
@@ -272,25 +305,39 @@ DevProtocol class >> isServing [
 ]
 
 { #category : #serving }
-DevProtocol class >> resumeAfterSnapshot [
-	"A saved image resumed in a new VM (calling C, part 4e, step 0b): the protocol Process was saved waiting on a Semaphore registered with the old host, and start answers true while that Process exists, so the new host's requests signalled nothing. Register the same Semaphore with this host when it opened a transport (the requests it took meanwhile are signalled then); the old sessions' connections are gone. With no transport (a plain kajo run) the Process is ended and nothing serves."
-	process isNil ifTrue: [^ self].
-	lock critical: [
-		sessions := Dictionary new.
-		pending := IdentityDictionary new].
-	(self primRegister: semaphore) == self ifTrue: [^ self].
-	process terminate.
-	process := nil.
-	semaphore := nil
+DevProtocol class >> registration [
+	"The Semaphore registered with the host, which names this serving: a request carries the one it came under and only that serving answers it. Nil when nothing serves."
+	^ semaphore
 ]
 
 { #category : #serving }
-DevProtocol class >> serve [
-	"The protocol Process: one request per signal."
+DevProtocol class >> resumeAfterSnapshot [
+	"A saved image resumed in a new VM. The old host's connections are gone and the new host numbers its own from 1 again, so nothing of the old serving goes on (calling C from apps, part 3, step 0b): the protocol Process ends (it may stand inside a request it was taking), the sessions and the pending requests are let go, and a new Semaphore is registered with this host when it opened a transport, with a protocol Process of its own (the requests the host took meanwhile are signalled then). Then the request Processes the image was saved with are ended: they unwind (their ensure: blocks run) and answer nobody. The active Process, a request that saved the image, goes on and answers nobody; a request whose Process stands stopped for the debugger was answered when it stopped and keeps its stop. With no transport (a plain kajo run) nothing serves."
+	| old |
+	process isNil ifTrue: [^ self].
+	"Started in this VM already (the host's start ran before the list was told): this serving is the new host's."
+	self primRegistered == semaphore ifTrue: [^ self].
+	process terminate.
+	lock critical: [
+		old := pending keys asArray.
+		sessions := Dictionary new.
+		pending := IdentityDictionary new.
+		semaphore := nil "no request that has not run yet runs now (run:in:with:replyTo:)"].
+	Smalltalk registry: [
+		semaphore := Semaphore new.
+		(self primRegister: semaphore) == self
+			ifTrue: [process := self forkServing]
+			ifFalse: [process := nil. semaphore := nil]].
+	old do: [:p | p == ProcessorScheduler activeProcess ifFalse: [p terminate]]
+]
+
+{ #category : #serving }
+DevProtocol class >> serve: aSemaphore [
+	"The protocol Process: one request per signal of the Semaphore registered with the host."
 	[true] whileTrue: [
-		semaphore wait.
-		self primNextRequest ifNotNil: [:r |
-			[self take: r] on: Error do: [:e | Transcript show: 'protocol: ' , e printString; cr]]]
+		aSemaphore wait.
+		(self primNextRequestFor: aSemaphore) ifNotNil: [:r |
+			[self take: r under: aSemaphore] on: Error do: [:e | Transcript show: 'protocol: ' , e printString; cr]]]
 ]
 
 { #category : #serving }
@@ -304,6 +351,13 @@ DevProtocol class >> sessionCount [
 DevProtocol class >> start [
 	"Serve the development protocol when the host opened a transport (kajo run --protocol, the macOS shell, a development app): the protocol Process at the highest priority. Whether unhandled errors stop their Process is the host's setting (Debugger stopsErrors), which a serving host makes; it does not depend on this Process. Answers whether it serves; false in a release image or without a transport."
 	Smalltalk isReleaseImage ifTrue: [^ false].
+	"Under the registry, as the resumed image's registration is: a start beside it finds the old serving or the new one, never the moment between."
+	^ Smalltalk registry: [self startServing]
+]
+
+{ #category : #serving }
+DevProtocol class >> startServing [
+	"start's work, sent under Smalltalk registry:."
 	process notNil ifTrue: [^ true].
 	lock := Mutex new.
 	sessions := Dictionary new.
@@ -312,7 +366,7 @@ DevProtocol class >> start [
 	reaper := nil.
 	semaphore := Semaphore new.
 	(self primRegister: semaphore) == self ifFalse: [semaphore := nil. ^ false].
-	process := [self serve] forkAt: 2.
+	process := self forkServing.
 	Smalltalk joinResumeList: self.
 	^ true
 ]

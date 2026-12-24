@@ -179,6 +179,31 @@ import Synchronization
         return (old, requests.count - requestHead)
     }
 
+    /// Tests (calling C from apps, part 3, step 0b): the broken variant of
+    /// the registration rule. A reply is sent on, and a request taken,
+    /// whatever Semaphore it names, as before the step: a request Process
+    /// of a saved image answers a client of the new host.
+    let anyRegistrationPasses = Atomic<Bool>(false)
+
+    /// Primitive 159 with no argument: the protocol's Semaphore registered
+    /// with this host (rooted by the registration), or nil.
+    var registeredProtocol: Oop? {
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
+        return requestSemaphore
+    }
+
+    /// Whether `sem` is the protocol's Semaphore registered with this host.
+    /// A saved image's Semaphore is not until its hook registers one, and
+    /// the hook registers a new one, so what a request of the old serving
+    /// answers never passes (docs/modules/development-protocol.md).
+    func isRegistered(_ sem: Oop) -> Bool {
+        if anyRegistrationPasses.load(ordering: .relaxed) { return true }
+        unsafe protocolLock.lock()
+        defer { unsafe protocolLock.unlock() }
+        return requestSemaphore == sem
+    }
+
     /// Primitive 160: the oldest request.
     func takeRequest() -> (Int, [UInt8])? {
         unsafe protocolLock.lock()

@@ -85,7 +85,7 @@ DevelopmentTest >> testARequestWhoseMethodIsGoneIsAnErrorReply [
 	DevProtocol isServing ifFalse: [DevProtocol start].
 	s := DevSession conn: 0 client: 'developer' package: nil.
 	done := Semaphore new.
-	[[DevProtocol run: #noSuchRequest: in: s with: #(1) replyTo: #(-1 -1).
+	[[DevProtocol run: #noSuchRequest: in: s with: #(1) replyTo: {-1. -1. DevProtocol registration}.
 	  taken := (DevProtocol takeReplyOf: ProcessorScheduler activeProcess) isNil]
 		ensure: [done signal]] fork.
 	done wait.
