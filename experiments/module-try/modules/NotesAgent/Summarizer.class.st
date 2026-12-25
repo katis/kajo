@@ -1,4 +1,4 @@
-"NEVER COMPILED OR RUN. A class of the module NotesAgent (experiments/module-try): data for the try's loader. It reads every file of the directory it was handed as Notes and answers one line for each. Notes, OrderedCollection, WriteStream, String and Error are the module's imports; Note is the module's own class. It names nothing else."
+"A class of the module NotesAgent (experiments/module-try): data for the try's loader. It reads every file of the directory it was handed as Notes and answers one line for each. Notes, OrderedCollection, WriteStream, String and Error are the module's imports; Note is the module's own class. It names nothing else."
 Class {
 	#name : #Summarizer,
 	#superclass : #Object

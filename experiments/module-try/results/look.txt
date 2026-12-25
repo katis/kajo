@@ -1,0 +1,28 @@
+--- the class tree of the package ModuleTry ({id. parent. title})
+#(#(131 0 'ModuleTryTest') #(135 0 'NotesAgent1Base') #(136 135 'NotesAgent1Note') #(137 135 'NotesAgent1Summarizer') #(138 0 'NotesAgent2Base') #(139 138 'NotesAgent2Note') #(140 138 'NotesAgent2Summarizer') #(210 0 'TestRunnerModuleTest') #(229 0 'TryDirectory') #(230 0 'TryFakeDirectory') #(231 0 'TryMakingCost') #(232 0 'TryModule') #(233 0 'TryModuleLoader') #(234 0 'TryModuleSource') #(235 0 'TryNameCost') #(236 0 'TryToolsLook'))
+--- NotesAgent1Note, its definition
+NotesAgent1Base subclass: #NotesAgent1Note
+	instanceVariableNames: 'name firstLine'
+	classVariableNames: ''
+	package: #ModuleTry
+--- NotesAgent1Note, instance side selectors
+#('firstLine' 'name' 'setName:firstLine:')
+--- NotesAgent1Base, its definition
+Object subclass: #NotesAgent1Base
+	instanceVariableNames: ''
+	classVariableNames: 'Notes OrderedCollection WriteStream String Error Note Summarizer'
+	package: #ModuleTry
+--- the status line and the source of noteNamed:
+NotesAgent1Summarizer>>noteNamed: | noteNamed: aName
+	| text |
+	text := [Notes read: aName]
+		on: Error
+		do: [:e | ^ Note name: aName firstLine: '(could not be read)'].
+	^ Note name: aName firstLine: (self firstLineOf: text)
+
+--- implementors of summary
+#('"DebugStop"' '"NotesAgent1Summarizer"' '"NotesAgent2Summarizer"' '"TonelDocument"')
+--- the file the class would be written to
+'NotesAgent1Note.class.st'
+--- accepting a noteNamed: that names Transcript, which the module was not handed
+compiled NotesAgent1Summarizer>>noteNamed:

@@ -1,4 +1,4 @@
-"NEVER COMPILED OR RUN. The tests of experiments/module-try. They need the module's class files as text: start the test with the sources directory set to experiments/module-try/modules (DESIGN.md says how), or the first assertion of each test says so."
+"The tests of experiments/module-try. They need the module's class files as text: start the test with the sources directory set to experiments/module-try/modules (DESIGN.md says how), or the first assertion of each test says so."
 Class {
 	#name : #ModuleTryTest,
 	#superclass : #TestCase,
@@ -23,16 +23,19 @@ ModuleTryTest >> fakeNotes: aDictionary [
 ]
 
 { #category : #private }
-ModuleTryTest >> make: aSource notes: aDirectory [
-	| handed |
-	handed := Dictionary new.
-	handed
+ModuleTryTest >> handedWith: aDirectory [
+	^ Dictionary new
 		at: 'Notes' put: aDirectory;
 		at: 'OrderedCollection' put: OrderedCollection;
 		at: 'WriteStream' put: WriteStream;
 		at: 'String' put: String;
-		at: 'Error' put: Error.
-	^ made add: (TryModuleLoader make: aSource with: handed)
+		at: 'Error' put: Error;
+		yourself
+]
+
+{ #category : #private }
+ModuleTryTest >> make: aSource notes: aDirectory [
+	^ made add: (TryModuleLoader make: aSource with: (self handedWith: aDirectory))
 ]
 
 { #category : #private }
@@ -52,12 +55,19 @@ ModuleTryTest >> notesAgentWith: moreTexts [
 		classTexts: texts , moreTexts
 ]
 
+{ #category : #private }
+ModuleTryTest >> refusalOf: aBlock is: aString [
+	"aBlock signals an Error with this text: a refusal for another reason is not the one the test is about."
+	| text |
+	text := [aBlock value. 'nothing was refused'] on: Error do: [:e | e return: e messageText].
+	self assert: text equals: aString
+]
+
 { #category : #tests }
 ModuleTryTest >> testAModuleSummarizesWhatItWasHanded [
 	| module files expected |
 	files := Dictionary new.
 	files at: 'a.txt' put: 'first of a' , (String with: (Character value: 10)) , 'second of a'; at: 'b.txt' put: 'only of b'.
-	"UNSURE: String with: and Character value: as written here; the kernel's spelling was not checked."
 	module := self make: self notesAgent notes: (self fakeNotes: files).
 	expected := WriteStream on: String new.
 	expected nextPutAll: 'a.txt: first of a'; cr; nextPutAll: 'b.txt: only of b'; cr.
@@ -69,7 +79,7 @@ ModuleTryTest >> testAnImportThatWasNotHandedIsRefused [
 	| handed |
 	handed := Dictionary new.
 	handed at: 'Notes' put: (self fakeNotes: Dictionary new).
-	self should: [TryModuleLoader make: self notesAgent with: handed] raise: Error
+	self refusalOf: [TryModuleLoader make: self notesAgent with: handed] is: 'NotesAgent imports OrderedCollection and was not handed it'
 ]
 
 { #category : #tests }
@@ -87,7 +97,7 @@ Stray >> tell [
 ]
 '.
 	files := Dictionary new.
-	self should: [self make: (self notesAgentWith: (Array with: stray)) notes: (self fakeNotes: files)] raise: Error.
+	self refusalOf: [self make: (self notesAgentWith: (Array with: stray)) notes: (self fakeNotes: files)] is: 'NotesAgent1Stray>>tell names Transcript, which the module was not handed'.
 	self deny: (Smalltalk includesKey: #NotesAgent1Base)
 ]
 
@@ -116,5 +126,6 @@ ModuleTryTest >> testTwoMakingsShareNothing [
 	self deny: (one at: 'Summarizer') == (two at: 'Summarizer').
 	self deny: (one at: 'Note') == (two at: 'Note').
 	self assert: ((one at: 'Summarizer') new summary includesSubstring: 'from one').
-	self assert: ((two at: 'Summarizer') new summary includesSubstring: 'from two')
+	self assert: ((two at: 'Summarizer') new summary includesSubstring: 'from two').
+	self assert: ((one at: 'Summarizer') new summary includesSubstring: 'from one')
 ]

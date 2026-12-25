@@ -1,0 +1,123 @@
+# 2026-12-25 15:33:50 head df8c8724 interpret mod64=0 load { 1.22 2.71 8.32 }
+launch=1 jit=off making=0 image=9748120 added=624
+launch=1 jit=off making=1 us=5933 image=9829728 added=81608 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=2 us=6120 image=9919376 added=89648 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=3 us=6109 image=10008888 added=89512 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=4 us=6131 image=10098400 added=89512 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=5 us=6164 image=10187984 added=89584 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=6 us=6182 image=10277496 added=89512 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=7 us=6214 image=10367144 added=89648 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=8 us=6299 image=10456840 added=89696 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=9 us=6341 image=10546424 added=89584 thermal=nominal/nominal engine=interpreter
+launch=1 jit=off making=10 us=6294 image=10635976 added=89552 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=0 image=9748120 added=624
+launch=2 jit=off making=1 us=5953 image=9829728 added=81608 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=2 us=6115 image=9919376 added=89648 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=3 us=6117 image=10008888 added=89512 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=4 us=6169 image=10098400 added=89512 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=5 us=6205 image=10187984 added=89584 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=6 us=6192 image=10277496 added=89512 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=7 us=6257 image=10367144 added=89648 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=8 us=6320 image=10456840 added=89696 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=9 us=6284 image=10546424 added=89584 thermal=nominal/nominal engine=interpreter
+launch=2 jit=off making=10 us=6338 image=10635976 added=89552 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=0 image=9748120 added=624
+launch=3 jit=off making=1 us=5911 image=9829728 added=81608 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=2 us=6072 image=9919376 added=89648 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=3 us=6120 image=10008888 added=89512 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=4 us=6145 image=10098400 added=89512 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=5 us=6150 image=10187984 added=89584 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=6 us=6176 image=10277496 added=89512 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=7 us=6200 image=10367144 added=89648 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=8 us=6279 image=10456840 added=89696 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=9 us=6261 image=10546424 added=89584 thermal=nominal/nominal engine=interpreter
+launch=3 jit=off making=10 us=6294 image=10635976 added=89552 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=0 image=9748120 added=624
+launch=4 jit=off making=1 us=5912 image=9829728 added=81608 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=2 us=6044 image=9919376 added=89648 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=3 us=6109 image=10008888 added=89512 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=4 us=6161 image=10098400 added=89512 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=5 us=6140 image=10187984 added=89584 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=6 us=6175 image=10277496 added=89512 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=7 us=6185 image=10367144 added=89648 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=8 us=6257 image=10456840 added=89696 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=9 us=6241 image=10546424 added=89584 thermal=nominal/nominal engine=interpreter
+launch=4 jit=off making=10 us=6307 image=10635976 added=89552 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=0 image=9748120 added=624
+launch=5 jit=off making=1 us=5932 image=9829728 added=81608 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=2 us=6080 image=9919376 added=89648 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=3 us=6136 image=10008888 added=89512 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=4 us=6158 image=10098400 added=89512 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=5 us=6157 image=10187984 added=89584 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=6 us=6206 image=10277496 added=89512 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=7 us=6238 image=10367144 added=89648 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=8 us=6791 image=10456840 added=89696 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=9 us=6345 image=10546424 added=89584 thermal=nominal/nominal engine=interpreter
+launch=5 jit=off making=10 us=6339 image=10635976 added=89552 thermal=nominal/nominal engine=interpreter
+launch=1 jit=hot making=0 image=9748120 added=624
+launch=1 jit=hot making=1 us=6139 image=9829728 added=81608 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=2 us=6278 image=9919376 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=3 us=6355 image=10008888 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=4 us=6612 image=10098400 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=5 us=6368 image=10187984 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=6 us=6468 image=10277496 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=7 us=7013 image=10367144 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=8 us=7432 image=10456840 added=89696 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=9 us=7139 image=10546424 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=1 jit=hot making=10 us=6190 image=10635976 added=89552 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=0 image=9748120 added=624
+launch=2 jit=hot making=1 us=6123 image=9829728 added=81608 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=2 us=6291 image=9919376 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=3 us=6307 image=10008888 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=4 us=6356 image=10098400 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=5 us=6370 image=10187984 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=6 us=6476 image=10277496 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=7 us=7038 image=10367144 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=8 us=7450 image=10456840 added=89696 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=9 us=7142 image=10546424 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=2 jit=hot making=10 us=6172 image=10635976 added=89552 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=0 image=9748120 added=624
+launch=3 jit=hot making=1 us=6139 image=9829728 added=81608 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=2 us=6293 image=9919376 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=3 us=6340 image=10008888 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=4 us=6349 image=10098400 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=5 us=6428 image=10187984 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=6 us=6426 image=10277496 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=7 us=6603 image=10367144 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=8 us=7596 image=10456840 added=89696 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=9 us=7551 image=10546424 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=3 jit=hot making=10 us=6782 image=10635976 added=89552 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=0 image=9748120 added=624
+launch=4 jit=hot making=1 us=6147 image=9829728 added=81608 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=2 us=6340 image=9919376 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=3 us=6330 image=10008888 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=4 us=6399 image=10098400 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=5 us=6399 image=10187984 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=6 us=6459 image=10277496 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=7 us=6674 image=10367144 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=8 us=7613 image=10456840 added=89696 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=9 us=7565 image=10546424 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=4 jit=hot making=10 us=6825 image=10635976 added=89552 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=0 image=9748120 added=624
+launch=5 jit=hot making=1 us=6128 image=9829728 added=81608 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=2 us=6298 image=9919376 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=3 us=6323 image=10008888 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=4 us=6366 image=10098400 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=5 us=6361 image=10187984 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=6 us=6417 image=10277496 added=89512 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=7 us=6989 image=10367144 added=89648 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=8 us=7401 image=10456840 added=89696 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=9 us=7142 image=10546424 added=89584 thermal=nominal/nominal engine=jit-hot
+launch=5 jit=hot making=10 us=6325 image=10635976 added=89552 thermal=nominal/nominal engine=jit-hot
+making 0 objects 0
+making 1 objects -3856
+making 2 objects 6224
+making 3 objects 6160
+making 4 objects 6160
+making 5 objects 6192
+making 6 objects 6160
+making 7 objects 6224
+making 8 objects 6264
+making 9 objects 6192
+making 10 objects 6160
+# 2026-12-25 15:36:32 end load { 1.57 2.26 7.17 }

@@ -1,4 +1,4 @@
-"NEVER COMPILED OR RUN. A throwaway of experiments/module-try. A directory that is a Dictionary, with the protocol of TryDirectory that a module uses: the fake platform a test hands a module in place of the real one."
+"A throwaway of experiments/module-try. A directory that is a Dictionary, with the protocol of TryDirectory that a module uses: the fake platform a test hands a module in place of the real one."
 Class {
 	#name : #TryFakeDirectory,
 	#superclass : #Object,

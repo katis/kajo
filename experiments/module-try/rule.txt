@@ -1,0 +1,69 @@
+Written 2026-12-25 15:32:16 EET, before any number was taken.
+
+## The rule for the measurement (written before any number)
+
+`TryNameCost report: n` prints five lines; each has the microseconds
+of a loop of `n` rounds that names a class in the literals, then of
+the same loop naming it through a class variable.
+
+- The control comes first: the same report with both loops naming the
+  literal. Its five ratios give the spread of the machine.
+- **Free**: the median of the five ratios (Binding over literal) is
+  under 1.05, or inside the control's spread.
+- **Dear**: the median is over 1.25.
+- **Not decided**: anything between. Then run it under the hot JIT as
+  well and say both.
+- Interpreted and under the hot JIT are two readings, each with its
+  own verdict. The thermal state is on each line.
+
+## How the rule is run here (written with it, at the time above)
+
+- `scripts/measure.sh` runs it on an aligned release build of `kajo`
+  (`-enable-testing`, the two alignment flags of `scripts/ab.sh`) of the
+  tree's head, one worker, `--slice-ms 0`, n = 100000000.
+- Four rows: control and binding, each interpreted (`--jit off`) and
+  under the hot JIT (`--jit hot`). One launch prints one report of five
+  pairs. Five launches of every row, the four rows interleaved round by
+  round, their order rotated each round. Every line is kept.
+- The control's second loop is a method of its own that names the
+  literal, so it differs from the Binding's in the name alone.
+- A ratio is the second number of a line over its first. The rule reads
+  a report's median of five. With five launches, the verdict is read on
+  each launch; when the launches do not all give one word, the reading is
+  "not decided", and every launch's median is given.
+- "The control's spread" is the lowest to the highest of the 25 control
+  ratios of the same engine.
+- A row counts for the hot JIT only if its run line says engine=jit-hot
+  and `jitLowered` is above 0; both loops must have been lowered, read
+  from `toNativeAtPoll` (each of the two loops enters at a poll the first
+  time it runs) or, when that does not say it, said as not known.
+- Printed beside, deciding nothing: the difference of the two loops for
+  one name, in nanoseconds.
+- `interpret`'s address mod 64 is printed once for the build. There is
+  one layout; a ratio between 1.05 and 1.25 is not called code.
+- Lessons it was read against (docs/lessons/measuring.md): "Read the
+  control first", "A rule names the arm that measures its spread", "A
+  rule has a clause for near" (the rule's own "not decided"), "A rule
+  that decides a JIT's default has a row in which the JIT compiles", "An
+  arm named after an engine is read for the engine's counters", "A rule's
+  rows are long enough for the clock that reads them" (microseconds, rows
+  of 0.05 s and more), "The A/B's alignment flags align a function's
+  blocks from its start".
+
+## Two makings: said, not decided
+
+`TryMakingCost report: 10`, five launches, interpreted, then five under
+the hot JIT. Time: the microseconds of each making; the first and the
+second by their medians over the launches, all printed. Bytes: the size
+of an image saved after a full collection, before the first making and
+after each; the first making's bytes and the second's are the
+differences. "As much memory as the first": the second within 10 percent
+of the first.
+
+## Added 2026-12-25 15:33:12 EET, after one trial launch of the makings and none of the names
+
+The trial saved images that grew by about 90 KB a making, far more than
+the objects of two classes. A second count is added beside the images:
+the bytes of every object in the image, class by class, after a full
+collection. Both are printed, with a control for each (nothing made
+between two counts). The rule for the names is not changed.

@@ -1,0 +1,20 @@
+# --jit off
+passed ModuleTryTest>>testAModuleSummarizesWhatItWasHanded
+passed ModuleTryTest>>testANameTheModuleWasNotHandedIsRefused
+passed ModuleTryTest>>testAnImportThatWasNotHandedIsRefused
+passed ModuleTryTest>>testTheStandInDirectoryNarrows
+passed ModuleTryTest>>testTwoMakingsShareNothing
+passed TestRunnerModuleTest>>testWithAFakeClient
+passed TestRunnerModuleTest>>testWithTheRealClient
+kajo test: 7 tests, 7 passed, 0 failed, 0 errored in 66 ms
+kajo test: engine=interpreter verify=off verifies=0 weakOnlyCopies=0 ycPromoted=0
+# --jit hot
+passed ModuleTryTest>>testAModuleSummarizesWhatItWasHanded
+passed ModuleTryTest>>testANameTheModuleWasNotHandedIsRefused
+passed ModuleTryTest>>testAnImportThatWasNotHandedIsRefused
+passed ModuleTryTest>>testTheStandInDirectoryNarrows
+passed ModuleTryTest>>testTwoMakingsShareNothing
+passed TestRunnerModuleTest>>testWithAFakeClient
+passed TestRunnerModuleTest>>testWithTheRealClient
+kajo test: 7 tests, 7 passed, 0 failed, 0 errored in 69 ms
+kajo test: engine=jit-hot verify=off verifies=0 weakOnlyCopies=0 ycPromoted=0

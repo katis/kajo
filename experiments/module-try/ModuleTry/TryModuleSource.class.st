@@ -1,4 +1,4 @@
-"NEVER COMPILED OR RUN. A throwaway of experiments/module-try (see its DESIGN.md). The source of one module: its name, the names it imports, and the text of each of its class files as Tonel. In the design the names come from a module file; here they are given in code."
+"A throwaway of experiments/module-try (see its DESIGN.md). The source of one module: its name, the names it imports, and the text of each of its class files as Tonel. In the design the names come from a module file; here they are given in code."
 Class {
 	#name : #TryModuleSource,
 	#superclass : #Object,

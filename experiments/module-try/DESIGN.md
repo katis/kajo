@@ -1,6 +1,7 @@
 # The module try: design
 
-**Never compiled, never run.** Every file in this directory was written
+**Run on 2026-12-25: `RESULTS.md`.** What follows is the design as it was
+written before the run. Every file it lists was written
 on 2026-12-24 by a study session that built and ran nothing of Kajo.
 Where the author was not sure that a line compiles under today's
 parser or kernel, a comment at that line says `UNSURE`. A build agent

@@ -1,4 +1,4 @@
-"NEVER COMPILED OR RUN. A throwaway of experiments/module-try. A stand-in for the handle the design calls Directory, over today's file primitives, which reach only the sources directory the host opened the VM with (HOST-9). The primitives cannot list a directory, so the root is made with an index: for each path under the root, the names of its files. In the design the host hands the app its root; here a test makes it. The short form narrows the most: / answers a handle that only reads, and a handle that writes is asked for by name (the proposal's D11)."
+"A throwaway of experiments/module-try. A stand-in for the handle the design calls Directory, over today's file primitives, which reach only the sources directory the host opened the VM with (HOST-9). The primitives cannot list a directory, so the root is made with an index: for each path under the root, the names of its files. In the design the host hands the app its root; here a test makes it. The short form narrows the most: / answers a handle that only reads, and a handle that writes is asked for by name (the proposal's D11)."
 Class {
 	#name : #TryDirectory,
 	#superclass : #Object,

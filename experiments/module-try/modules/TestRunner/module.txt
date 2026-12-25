@@ -1,0 +1,11 @@
+The import list of the module TestRunner, for a person to read.
+The try's loader does not read this file: the test gives the same names in code.
+
+Module {
+	#name : #TestRunner,
+	#imports : [ 'Client', 'Dictionary', 'OrderedCollection' ]
+}
+
+Client is the one power: a connected DevClient, or a FakeDevClient in a test. It is the
+object and not its class, so the module cannot open a connection of its own. In the design
+it would be written client, with a type: 'client <DevClient>'.

@@ -1,4 +1,4 @@
-"NEVER COMPILED OR RUN. A throwaway of experiments/module-try. One making of a module: the classes made for it, by the name each has in the module's source, and the base class whose class variables are the module's names."
+"A throwaway of experiments/module-try. One making of a module: the classes made for it, by the name each has in the module's source, and the base class whose class variables are the module's names."
 Class {
 	#name : #TryModule,
 	#superclass : #Object,
@@ -39,12 +39,14 @@ TryModule >> setBase: aClass classes: aDictionary [
 TryModule >> unload [
 	"Remove what this making defined: the subclasses first, the base last. A class that is another's superclass cannot go before it, so try until nothing is left or nothing moves."
 	| left moved |
+	"The names first: what was handed may hold objects of the module (a client keeps the blocks that listen to it), and a class with an instance is not removed."
+	base classPoolBindings do: [:b | b value: nil].
 	left := classes values asOrderedCollection.
 	moved := true.
 	[left isEmpty not and: [moved]] whileTrue: [
 		moved := false.
 		left copy do: [:each |
-			"UNSURE: that removing a class with a subclass signals an Error (ClassDefinitionError) and leaves it in place. If it removes the subclasses too, the loop still ends."
+			"Removing a class that has a subclass signals a ClassDefinitionError and leaves it in place."
 			[Smalltalk removeClass: each.
 			 left remove: each.
 			 moved := true] on: Error do: [:e | e return: nil]]].
