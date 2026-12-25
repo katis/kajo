@@ -43,9 +43,9 @@
 # set to YES as a developer sets it, calls getpid and zlib's crc32 in its
 # Mac Debug build; its Mac Release build calls the same from the app's own
 # classes, through the table its build made, and not what a test class
-# binds; a function that does not exist fails that build by name; and its
-# iOS builds hold nothing of what calls C, as every product of the first
-# project.
+# binds; a function that does not exist fails that build by name; and
+# (part 4) its iOS builds, for a device and the simulator, hold the same.
+# No product of the first project holds any of it.
 #
 #   scripts/new-check.sh [outdir]      (DD overrides the DerivedData root)
 #   KAJO_CHECKOUT=<dir> scripts/new-check.sh [outdir]
@@ -119,7 +119,7 @@ strs() {
 }
 plistkeys() { plutil -p $1 | grep -cE "NSBonjourServices|NSLocalNetworkUsageDescription" }
 # Calling C, part 1 (docs/modules/ffi-call.md): no product holds libffi's
-# or KajoForeign's symbols, but (part 5, parts 2 and 3) the Mac builds of a
+# or KajoForeign's symbols, but (part 5) the builds of a
 # project whose KAJO_FOREIGN is YES; `table` counts the section of the
 # functions a Release app calls, which is its Release build's alone.
 foreign() { print -n "ffi=$(nm $1 2>/dev/null | grep -c -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z]+)$') KajoForeign=$(nm $1 2>/dev/null | grep -c '[0-9]KajoForeign') " }
@@ -452,57 +452,7 @@ print "foreign: yes_bytes=$fbytes no_bytes=$(stat -f %z $fapp/MacOS/Sample) more
 # a function of the process and one of a named library, and a class in
 # src/Tests/ one that does not exist, which the table leaves out: the link
 # holds. A Release app serves nothing, so the app says what each answered.
-mkdir -p $fproj/src/Tests
-cat > $fproj/src/CProbe.class.st <<'EOF'
-"What new-check asks of a Release app that calls C."
-Class { #name : #CProbe, #superclass : #Object }
-
-{ #category : #calls }
-CProbe class >> library [
-	<library: ''>
-]
-
-{ #category : #calls }
-CProbe class >> getpid ^<Int32> [
-	<cfunction: 'getpid'>
-]
-
-{ #category : #asking }
-CProbe class >> ask: aBlock [
-	^ '[' , ([aBlock value printString] on: Error do: [:e | e class name , ': ' , e messageText]) , ']'
-]
-
-{ #category : #asking }
-CProbe class >> report [
-	Transcript show: 'c-probe whyNot=' , (self ask: [Foreign whyNot]) , ' getpid=' , (self ask: [self getpid])
-		, ' crc32=' , (self ask: [CProbeZ crc32: 0 bytes: 'abc' length: 3]) , ' test=' , (self ask: [CProbeInTests missing]); cr
-]
-EOF
-cat > $fproj/src/CProbeZ.class.st <<'EOF'
-"A binding of a library named by its class."
-Class { #name : #CProbeZ, #superclass : #Object }
-
-{ #category : #calls }
-CProbeZ class >> library [
-	<library: 'z' macOS: 'libz.dylib' linux: 'libz.so.1'>
-]
-
-{ #category : #calls }
-CProbeZ class >> crc32: crc <UInt64> bytes: buf <ByteArray> length: n <UInt32> ^<UInt64> [
-	<cfunction: 'crc32'>
-	<length: #n of: #buf>
-]
-EOF
-cat > $fproj/src/Tests/CProbeInTests.class.st <<'EOF'
-"A test class by its place: its binding is in no Release app's table."
-Class { #name : #CProbeInTests, #superclass : #CProbe }
-
-{ #category : #calls }
-CProbeInTests class >> missing ^<Int32> [
-	<cfunction: 'kajo_no_such_function'>
-]
-EOF
-sed -i '' $'s/^\twindow show\\.$/\twindow show.\\\n\tCProbe report./' $fproj/src/SampleApp.class.st
+$root/scripts/foreign-probe.sh $fproj
 # What a launched Release app's probe said, getpid as `pid` when it is the
 # app's own. Bounded; the app is ended by its path.
 probe() {  # <binary> <out>
@@ -555,13 +505,32 @@ print -r -- "foreign-macos-release-off: foreign $said"
 [[ $said == "whyNot=['$offrelease'] getpid=[ForeignError: $offrelease] crc32=[ForeignError: $offrelease] test=[ForeignError: $offrelease]" ]] \
   || { print "foreign-macos-release-off: FAILED a Release app built with KAJO_FOREIGN=NO does not say so, or called C"; fail=1; }
 print "foreign: release_yes_bytes=$fbytes release_no_bytes=$(stat -f %z $fapp/MacOS/Sample) more=$(( fbytes - $(stat -f %z $fapp/MacOS/Sample) ))"
-# iOS holds nothing of it with the setting on.
-build Sample-iOS Debug foreign-ios-debug -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
-fapp=$DD/Build/Products/Debug-iphoneos/Sample.app
-check foreign-ios-debug $fapp/Sample.debug.dylib $fapp/Info.plist $fapp/kajo/app.img debug
-build Sample-iOS Release foreign-ios-release -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO KAJO_NATIVE=NO
-fapp=$DD/Build/Products/Release-iphoneos/Sample.app
-check foreign-ios-release $fapp/Sample $fapp/Info.plist $fapp/kajo/app.img release
+# Part 4: the same project's iOS products, for a device and for the
+# simulator. Nothing is launched here (scripts/foreign-device.sh does, on a
+# device), so the Release link's own word is read: zlib's function is bound
+# from zlib. The first project's iOS rows are the setting off; Release is
+# built again here with it off on the line, for what it weighs.
+destof() { [[ $1 == iphoneos ]] && print generic/platform=iOS || print 'generic/platform=iOS Simulator' }
+for sdk in iphoneos iphonesimulator; do
+  tag=foreign-ios; [[ $sdk == iphonesimulator ]] && tag=foreign-ios-simulator
+  build Sample-iOS Debug $tag-debug -destination "$(destof $sdk)" CODE_SIGNING_ALLOWED=NO
+  fapp=$DD/Build/Products/Debug-$sdk/Sample.app
+  check $tag-debug $fapp/Sample.debug.dylib $fapp/Info.plist $fapp/kajo/app.img debug-ios-foreign
+  fapp=$DD/Build/Products/Release-$sdk/Sample.app
+  build Sample-iOS Release $tag-release -destination "$(destof $sdk)" CODE_SIGNING_ALLOWED=NO
+  check $tag-release $fapp/Sample $fapp/Info.plist $fapp/kajo/app.img release-foreign
+  fbytes=$(stat -f %z $fapp/Sample)
+  nm -m $fapp/Sample > $out/$tag-release-yes-nm.txt
+  otool -l $fapp/Sample > $out/$tag-release-yes-otool.txt
+  otool -l $fproj/.build/kajo/foreign/$sdk/kajo_foreign.o > $out/$tag-table-otool.txt
+  bound=$(grep -cE '_crc32 \(from libz\)|_getpid \(from libSystem\)' $out/$tag-release-yes-nm.txt)
+  build Sample-iOS Release $tag-release-off -destination "$(destof $sdk)" CODE_SIGNING_ALLOWED=NO KAJO_FOREIGN=NO
+  check $tag-release-off $fapp/Sample $fapp/Info.plist $fapp/kajo/app.img release
+  nm -m $fapp/Sample > $out/$tag-release-no-nm.txt
+  otool -l $fapp/Sample > $out/$tag-release-no-otool.txt
+  print "$tag-release: $(platform $fapp/Sample) bound_by_the_link=$bound yes_bytes=$fbytes no_bytes=$(stat -f %z $fapp/Sample) more=$(( fbytes - $(stat -f %z $fapp/Sample) ))"
+  [[ $bound == 2 ]] || { print "$tag-release: FAILED the link did not bind getpid and zlib's crc32"; fail=1; }
+done
 DD=$firstdd xcode=$proj/Sample.xcodeproj
 print "foreign: seconds=$(( $(date +%s) - t0 ))"
 # The image build phase alone: first (no kajo built for the project yet),

@@ -214,11 +214,11 @@ function by name, as `kajo run` does; only a Release app is held to the
 table its build made.
 
 Part 5, part 3 (2026-12-25, `docs/modules/ffi-apps.md`): decision 7 for a
-Mac Release app. The build lists the functions the release image's methods
-bind, leaves out those of test classes (the owner, 2026-12-24: "Leave them
-out"), and writes them as references into an object the app links; a
-function that does not exist fails the link by name. The host reads the
-table out of its own binary and hands it to the VM, which in a release
-image looks a function up there and nowhere else: a running program can
-add none. A host that hands no table (`kajo` itself) has a release image
-that calls no C. iOS apps call none yet.
+Release app; since part 4 on the iPhone and the iPad as on the Mac. The
+build lists the functions the release image's methods bind, leaves out
+those of test classes (the owner, 2026-12-24: "Leave them out"), and writes
+them as references into an object the app links; a function that does not
+exist fails the link by name. The host reads the table out of its own binary
+and hands it to the VM, which in a release image looks a function up there
+and nowhere else: a running program can add none. A host that hands no table
+(`kajo` itself) has a release image that calls no C.

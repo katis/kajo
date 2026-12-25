@@ -26,8 +26,8 @@
 #      also KajoAOT and KajoAppJit for macOS arm64 alone (the compiler a
 #      generated app's Debug build on the Mac links) and, from step 2,
 #      Prebuilt/lib/libkajo_lower.a (the lowering it links whole); and since
-#      calling C, part 5 (docs/modules/ffi-apps.md) CFFI and KajoForeign for
-#      macOS arm64 alone (what calls C, linked by the Mac's builds when the
+#      calling C, part 5 (docs/modules/ffi-apps.md) CFFI and KajoForeign, in
+#      all three slices (what calls C, linked by an app's builds when the
 #      project's KAJO_FOREIGN is YES)
 #   4. the Kajo app: xcodebuild Release of the checkout's apps/KajoShell-macOS
 #      with MARKETING_VERSION=<version> and only the development image;
@@ -133,11 +133,11 @@ build_frameworks() {
   # The Mac apps under the hot JIT, part B (docs/modules/mac-apps-jit-part-b.md):
   # the compiler's two modules (KajoAOT, KajoAppJit) are a scheme of their
   # own, built for macOS alone: a generated app's Debug build on the Mac
-  # links them; no iOS or simulator build does. So are the two that call C.
+  # links them; no iOS or simulator build does.
   local -A schemes=(macOS KajoFrameworks iOS KajoFrameworks iOSSimulator KajoFrameworks macOS-compiler KajoFrameworksMac)
   local -A destof=(macOS macOS iOS iOS iOSSimulator 'iOS Simulator' macOS-compiler macOS)
-  local -A modules=(macOS "KajoVM KajoApp KajoAppDevelopment KajoDev" iOS "KajoVM KajoApp KajoAppDevelopment KajoDev"
-    iOSSimulator "KajoVM KajoApp KajoAppDevelopment KajoDev" macOS-compiler "KajoAOT KajoAppJit KajoForeign")
+  local -A modules=(macOS "KajoVM KajoApp KajoAppDevelopment KajoDev KajoForeign" iOS "KajoVM KajoApp KajoAppDevelopment KajoDev KajoForeign"
+    iOSSimulator "KajoVM KajoApp KajoAppDevelopment KajoDev KajoForeign" macOS-compiler "KajoAOT KajoAppJit")
   local builds=(macOS iOS iOSSimulator macOS-compiler)
   for p in $builds; do
     t0=$(date +%s)
@@ -168,15 +168,18 @@ build_frameworks() {
   done
   # libffi's C, and that the engine's interface names no C module (a client
   # has none: with a plain import no app could import KajoForeign).
-  line=$(cat $fw/dd/Build/Intermediates.noindex/KajoFrameworks.build/Release/CFFI.build/Objects-normal/arm64/*common-args.resp 2>/dev/null | tr ' ' '\n' | grep -E '^-O' | sort -u | tr '\n' ' ')
-  print "macOS-compiler CFFI (C): $line" >> $work/flags.txt
-  [[ $line == "-O2 " ]] || { log "frameworks CFFI: FAILED the C flags (${line:-none found}): -O2 wanted"; return 1; }
-  local interfaces=($fw/dd/Build/Products/${products[macOS]}/KajoForeign.framework/Modules/KajoForeign.swiftmodule/*.swiftinterface(N))
-  (( ${#interfaces} )) && ! grep -q 'import CFFI' $interfaces || { log "frameworks KajoForeign: FAILED its interface (${#interfaces} files) names CFFI or is not there"; return 1; }
+  local interfaces
+  for p in $slices; do
+    line=$(cat $fw/dd/Build/Intermediates.noindex/KajoFrameworks.build/${products[$p]}/CFFI.build/Objects-normal/arm64/*common-args.resp(N) /dev/null | tr ' ' '\n' | grep -E '^-O' | sort -u | tr '\n' ' ')
+    print "$p CFFI (C): $line" >> $work/flags.txt
+    [[ $line == "-O2 " ]] || { log "frameworks $p CFFI: FAILED the C flags (${line:-none found}): -O2 wanted"; return 1; }
+    interfaces=($fw/dd/Build/Products/${products[$p]}/KajoForeign.framework/Modules/KajoForeign.swiftmodule/*.swiftinterface(N))
+    (( ${#interfaces} )) && ! grep -q 'import CFFI' $interfaces || { log "frameworks $p KajoForeign: FAILED its interface (${#interfaces} files) names CFFI or is not there"; return 1; }
+  done
   for m in KajoVM KajoApp KajoAppDevelopment KajoDev KajoAOT KajoAppJit CFFI KajoForeign; do
     rm -rf $ck/Prebuilt/$m.xcframework
     args=()
-    if [[ $m == (KajoAOT|KajoAppJit|CFFI|KajoForeign) ]]; then
+    if [[ $m == (KajoAOT|KajoAppJit) ]]; then
       args=(-framework $fw/dd/Build/Products/${products[macOS]}/$m.framework)
     else
       for p in $slices; do args+=(-framework $fw/dd/Build/Products/${products[$p]}/$m.framework); done
@@ -195,8 +198,8 @@ build_frameworks() {
 // built for the compiler and linked by Debug alone, and (the Mac apps under
 // the hot JIT, part B) KajoAppJit, macOS only, linked by the Mac target's
 // Debug configuration alone with lib/libkajo_lower.a, and KajoForeign with
-// CFFI (libffi), macOS only, linked by both of the Mac target's when the
-// project's KAJO_FOREIGN is YES.
+// CFFI (libffi), linked by every configuration when the project's
+// KAJO_FOREIGN is YES.
 import PackageDescription
 
 let package = Package(

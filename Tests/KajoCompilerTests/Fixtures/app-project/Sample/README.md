@@ -33,14 +33,14 @@ bundled image to Kajo.
   app runs its methods interpreted. Debug links no native module either way.
 - The app calls no C function unless you say so: `KAJO_FOREIGN: YES` in
   `project.yml` (then `xcodegen generate`), or `KAJO_FOREIGN=YES` on one
-  `xcodebuild` line. The Mac's Debug build then calls any C function a
-  method binds. So can everyone who holds its pairing token, with all
-  that you may do on this Mac. The Mac's Release build calls the
-  functions the methods of `src/` and of Kajo bind and no other
-  (`scripts/build-foreign.sh`): one that does not exist fails the
-  build. It leaves out what the test classes bind: the classes that
-  inherit from `TestCase` and those in `src/Tests/`. iOS builds call no
-  C yet; `Foreign whyNot` says why an app does not.
+  `xcodebuild` line. A Debug build then calls any C function a method
+  binds. So can everyone who holds its pairing token, with all that the
+  app may do where it runs (on a Mac, all that you may do). A Release
+  build calls the functions the methods of `src/` and of Kajo bind and
+  no other (`scripts/build-foreign.sh`): one that does not exist fails
+  the build. It leaves out what the test classes bind: the classes that
+  inherit from `TestCase` and those in `src/Tests/`. `Foreign whyNot`
+  says why an app calls no C.
 
 Develop live from the Mac: run the Debug build, read the token off its
 pairing screen, and connect the tools or the CLI to `bonjour:<name>`;

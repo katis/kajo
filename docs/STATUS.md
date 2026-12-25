@@ -40,8 +40,8 @@ product.
 | Feature | macOS | iOS (iPhone and iPad) | Linux |
 |---|---|---|---|
 | A function by name, from `kajo` | **works**: `swift-test`, `kernel-test`. A thin test under load (128, 129); a call 0.6 ns dearer under the hot JIT, not explained (128) | **not built**: there is no command line there | **works**: `linux` runs the kernel's tests of it. The suites that hold a call in C do not run there |
-| Buffers, spans, `<errno>` | **solid**: `swift-test`, `test-release` | **not built**: no app holds the engine (135) | **works**: `linux` runs a buffer's and errno's tests. No test of a span runs there |
-| `<mainThread>` and `onMainDo:` | **works**: `swift-test`. A thin test of short calls beside the helper (138) | **not built**: no app holds the engine (135) | **unknown**: only the refusals run, in the kernel's tests (133) |
+| Buffers, spans, `<errno>` | **solid**: `swift-test`, `test-release` | **unknown**: an app can hold the engine, and no run is recorded | **works**: `linux` runs a buffer's and errno's tests. No test of a span runs there |
+| `<mainThread>` and `onMainDo:` | **works**: `swift-test`. A thin test of short calls beside the helper (138) | **unknown**: an app can hold the engine, and no run is recorded | **unknown**: only the refusals run, in the kernel's tests (133) |
 | From a generated app | **works**: `new-check`, in a Debug build whose project turns the setting KAJO_FOREIGN on, and in its Release build, which calls the functions its image binds and no other | **experimental**: one launch on the iPhone, a trial (135) | **not built** |
 | Callbacks (C calls Kajo) | **not built** | **not built** | **not built** |
 | Structures | **not built** | **not built** | **not built** |

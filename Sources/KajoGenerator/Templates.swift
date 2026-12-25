@@ -34,14 +34,14 @@ struct Templates {
         "\"-Wl,-force_load,$(KAJO_LOWERING)\" " + loweringEntries.map { "-Wl,-u,_kajo_lower_\($0)" }.joined(separator: " ")
     }
 
-    /// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): what makes a C
-    /// call (libffi and the engine over it), by the same rule again: a
-    /// `link: false` product of the Mac target, named by its Debug flags, and
-    /// there only when the project's KAJO_FOREIGN is YES; since part 3 its
-    /// Release flags name it too, with the table of the functions the
-    /// release image binds.
+    /// Calling C, part 5 (docs/modules/ffi-apps.md): what makes a C call
+    /// (libffi and the engine over it), by the same rule again: a `link:
+    /// false` product, named by every configuration's flags and there only
+    /// when the project's KAJO_FOREIGN is YES; Release's flags name the
+    /// table of the functions the release image binds too, one for each
+    /// platform.
     static let foreignFrameworks = "-framework KajoForeign -framework CFFI"
-    static let foreignTable = ".build/kajo/foreign/kajo_foreign.o"
+    static func foreignTable(_ platform: String) -> String { ".build/kajo/foreign/\(platform)/kajo_foreign.o" }
 
     /// AOT 2 (docs/modules/aot-product.md): the native module's options. Since
     /// the Release module's part 4 (docs/modules/cranelift-release-part-4.md)
@@ -97,7 +97,7 @@ struct Templates {
           prebuilt `kajo`, which has the lowering in it; no C compiler runs).
           The project's setting `KAJO_NATIVE` turns it off: `NO` in
           `project.yml`, or `KAJO_NATIVE=NO` on one `xcodebuild` line, and the
-          app runs its methods interpreted. Debug links no native module either way.\(macForeignReadme)
+          app runs its methods interpreted. Debug links no native module either way.\(foreignReadme)
 
         Develop live from the Mac: run the Debug build, read the token off its
         pairing screen, and connect the tools or the CLI to `bonjour:<name>`;
@@ -122,21 +122,20 @@ struct Templates {
         """
     }
 
-    /// The README's sentence on calling C (none without a Mac target).
-    var macForeignReadme: String {
-        guard spec.has(.macOS) else { return "" }
-        return """
+    /// The README's sentence on calling C.
+    var foreignReadme: String {
+        """
 
         - The app calls no C function unless you say so: `KAJO_FOREIGN: YES` in
           `project.yml` (then `xcodegen generate`), or `KAJO_FOREIGN=YES` on one
-          `xcodebuild` line. The Mac's Debug build then calls any C function a
-          method binds. So can everyone who holds its pairing token, with all
-          that you may do on this Mac. The Mac's Release build calls the
-          functions the methods of `src/` and of Kajo bind and no other
-          (`scripts/build-foreign.sh`): one that does not exist fails the
-          build. It leaves out what the test classes bind: the classes that
-          inherit from `TestCase` and those in `src/Tests/`. iOS builds call no
-          C yet; `Foreign whyNot` says why an app does not.
+          `xcodebuild` line. A Debug build then calls any C function a method
+          binds. So can everyone who holds its pairing token, with all that the
+          app may do where it runs (on a Mac, all that you may do). A Release
+          build calls the functions the methods of `src/` and of Kajo bind and
+          no other (`scripts/build-foreign.sh`): one that does not exist fails
+          the build. It leaves out what the test classes bind: the classes that
+          inherit from `TestCase` and those in `src/Tests/`. `Foreign whyNot`
+          says why an app calls no C.
         """
     }
 
@@ -145,18 +144,26 @@ struct Templates {
             return """
             // The app's whole Swift, the same for every target: the bundled image
             // to Kajo. Debug adds the development half, which serves the
-            // development protocol from launch; Release links none of it.
+            // development protocol from launch; Release links none of it. With the
+            // project's KAJO_FOREIGN both add what calls C.
 
             import KajoApp
             #if DEBUG
             import KajoAppDevelopment
             #endif
+            #if KAJO_FOREIGN
+            import KajoForeign
+            #endif
 
             @main enum Main {
                 static func main() {
                     let app = KajoAppConfiguration(name: "\(name)", appClass: "\(name)App")
-                    #if DEBUG
+                    #if DEBUG && KAJO_FOREIGN
+                    KajoApplication.main(app, development: Development(), foreign: KajoForeign.engine)
+                    #elseif DEBUG
                     KajoApplication.main(app, development: Development())
+                    #elseif KAJO_FOREIGN
+                    KajoApplication.main(app, foreign: KajoForeign.engine)
                     #else
                     KajoApplication.main(app)
                     #endif
@@ -170,7 +177,7 @@ struct Templates {
         // to Kajo. Debug adds the development half, which serves the
         // development protocol from launch, and on the Mac the compiler, which
         // runs the hot JIT; Release links none of it. With the project's
-        // KAJO_FOREIGN both of the Mac's builds add what calls C.
+        // KAJO_FOREIGN every build adds what calls C.
 
         import KajoApp
         #if DEBUG
@@ -190,6 +197,8 @@ struct Templates {
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: KajoForeign.engine)
                 #elseif DEBUG && os(macOS)
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
+                #elseif DEBUG && KAJO_FOREIGN
+                KajoApplication.main(app, development: Development(), foreign: KajoForeign.engine)
                 #elseif DEBUG
                 KajoApplication.main(app, development: Development())
                 #elseif KAJO_FOREIGN
@@ -220,8 +229,8 @@ struct Templates {
     }
 
     /// The dependencies both targets have: the prebuilt runtime, and the
-    /// development half built for the compiler but linked by Debug alone;
-    /// the Mac target's also the compiler and what calls C, the same way
+    /// development half and what calls C built for the compiler but linked
+    /// by flags alone; the Mac target's also the compiler, the same way
     /// (`mac`).
     func dependencies(mac: Bool) -> String {
         """
@@ -230,7 +239,10 @@ struct Templates {
                 product: KajoApp
               - package: Kajo
                 product: KajoAppDevelopment
-                link: false\(mac ? "\n      - package: Kajo\n        product: KajoAppJit\n        link: false\n      - package: Kajo\n        product: KajoForeign\n        link: false" : "")
+                link: false\(mac ? "\n      - package: Kajo\n        product: KajoAppJit\n        link: false" : "")
+              - package: Kajo
+                product: KajoForeign
+                link: false
             preBuildScripts:
               - name: Build the native module
                 basedOnDependencyAnalysis: false
@@ -239,27 +251,20 @@ struct Templates {
                 outputFiles:
                   - $(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
                 script: |
-                  "$PROJECT_DIR/scripts/build-native.sh"\(mac ? foreignPhase : "")
+                  "$PROJECT_DIR/scripts/build-native.sh"
+              - name: Build the table of C functions
+                basedOnDependencyAnalysis: false
+                # The object the Release link takes (KAJO_FOREIGN_TABLE_YES).
+                outputFiles:
+                  - $(PROJECT_DIR)/\(Templates.foreignTable("$(PLATFORM_NAME)"))
+                script: |
+                  "$PROJECT_DIR/scripts/build-foreign.sh"
             postBuildScripts:
               - name: Build the image
                 basedOnDependencyAnalysis: false
                 script: |
                   "$PROJECT_DIR/scripts/build-images.sh"
 
-        """
-    }
-
-    /// The Mac target's phase that writes the table its Release link takes.
-    var foreignPhase: String {
-        """
-
-              - name: Build the table of C functions
-                basedOnDependencyAnalysis: false
-                # The object the Release link takes (KAJO_FOREIGN_TABLE_YES).
-                outputFiles:
-                  - $(PROJECT_DIR)/\(Templates.foreignTable)
-                script: |
-                  "$PROJECT_DIR/scripts/build-foreign.sh"
         """
     }
 
@@ -277,10 +282,6 @@ struct Templates {
                 ENABLE_HARDENED_RUNTIME: NO
                 # The prebuilt Kajo is Apple silicon only.
                 ARCHS: arm64
-                # What KAJO_FOREIGN (above) turns on: the frameworks that call C,
-                # and the condition Sources/App.swift hands them in under.
-                KAJO_FOREIGN_LDFLAGS_YES: \(Templates.foreignFrameworks)
-                KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
                 SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
               configs:
                 Debug:
@@ -292,9 +293,6 @@ struct Templates {
                   OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) \(Templates.compilerFrameworks) \(Templates.loweringFlags) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
                 Release:
                   INFOPLIST_FILE: Info-macOS-Release.plist
-                  # And the table of the C functions the release image binds, the
-                  # only ones a Release app calls (scripts/build-foreign.sh).
-                  KAJO_FOREIGN_TABLE_YES: '"$(PROJECT_DIR)/\(Templates.foreignTable)"'
                   OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE)) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN)) $(KAJO_FOREIGN_TABLE_$(KAJO_FOREIGN))
 
         """ + dependencies(mac: true)
@@ -314,28 +312,33 @@ struct Templates {
                 # The prebuilt Kajo's simulator slice is Apple silicon only
                 # (a generic simulator build would also ask for x86_64).
                 "ARCHS[sdk=iphonesimulator*]": arm64
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
               configs:
                 Debug:
                   INFOPLIST_FILE: Info-iOS-Debug.plist
-                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks)
+                  OTHER_LDFLAGS: $(inherited) \(Templates.developmentFrameworks) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
                 Release:
                   INFOPLIST_FILE: Info-iOS-Release.plist
-                  OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
+                  OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE)) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN)) $(KAJO_FOREIGN_TABLE_$(KAJO_FOREIGN))
 
         """ + dependencies(mac: false)
     }
 
-    /// The project's word that its Mac builds may call C (none without a Mac
-    /// target).
+    /// The project's word that its builds may call C, and what it turns on
+    /// in each target.
     var foreignSetting: String {
-        guard spec.has(.macOS) else { return "" }
-        return """
+        """
 
-            # YES lets the Mac app call C functions: its Debug build any, for
-            # everyone who holds its pairing token too, its Release build those
-            # its image binds; NO (the default) links nothing that can. iOS
-            # builds call no C either way.
+            # YES lets the app call C functions: a Debug build any, for everyone
+            # who holds its pairing token too, a Release build those its image
+            # binds; NO (the default) links nothing that can.
             KAJO_FOREIGN: NO
+            # What YES turns on: the frameworks that call C, the condition
+            # Sources/App.swift hands them in under, and in Release the table of
+            # the functions the release image binds (scripts/build-foreign.sh).
+            KAJO_FOREIGN_LDFLAGS_YES: \(Templates.foreignFrameworks)
+            KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
+            KAJO_FOREIGN_TABLE_YES: '"$(PROJECT_DIR)/\(Templates.foreignTable("$(PLATFORM_NAME)"))"'
         """
     }
 
@@ -475,7 +478,7 @@ struct Templates {
         # serves the development protocol). Release: a release image of the
         # kernel and src/ alone, no checker (sealed; it does not serve, and its
         # methods cannot change), and beside it in the cache the names of its test
-        # classes, which the image does not say (a Mac app's table of C functions
+        # classes, which the image does not say (the table of C functions
         # leaves them out). An image is built again only when src/, the
         # kernel, the checker or kajo is newer. No compiler,
         # no network. By hand: scripts/build-images.sh <resources dir> Debug|Release
@@ -599,10 +602,10 @@ struct Templates {
     var buildForeign: String {
         """
         #!/bin/zsh
-        # Generated by kajo new: the table of the C functions the Mac's Release
-        # build calls. With the project's KAJO_FOREIGN = YES the checkout's prebuilt
+        # Generated by kajo new: the table of the C functions a Release build
+        # calls. With the project's KAJO_FOREIGN = YES the checkout's prebuilt
         # kajo reads the C functions the release image's methods bind and writes
-        # .build/kajo/foreign/kajo_foreign.o, which holds a reference to each and
+        # .build/kajo/foreign/<platform>/kajo_foreign.o, which holds a reference to each and
         # asks the linker for the libraries and frameworks they are in; no compiler
         # runs. What test classes bind (they inherit from TestCase, or lie in a
         # package's directory Tests) is left out. A function that does not exist
@@ -613,7 +616,7 @@ struct Templates {
         kajo_root='\(checkout)'
         kajo=$kajo_root/Prebuilt/bin/kajo
         cache=$project/.build/kajo
-        table=$project/\(Templates.foreignTable)
+        table=$project/\(Templates.foreignTable("$PLATFORM_NAME"))
         if [[ ${CONFIGURATION:-} != Release || ${KAJO_FOREIGN:-NO} != YES ]]; then
           rm -f $table
           exit 0
@@ -635,7 +638,7 @@ struct Templates {
         look -F "${FRAMEWORK_SEARCH_PATHS:-}"
         mkdir -p ${table:h}
         $kajo foreign-table $cache/app-release.img --test-classes $cache/app-release.tests \\
-          --target $ARCHS-apple-$LLVM_TARGET_TRIPLE_OS_VERSION $looks -o $table.new
+          --target $ARCHS-apple-$LLVM_TARGET_TRIPLE_OS_VERSION${LLVM_TARGET_TRIPLE_SUFFIX:-} $looks -o $table.new
         # Xcode does not see that the object changed: the product's executable
         # goes, so the link runs again (as in scripts/build-native.sh).
         if cmp -s $table.new $table; then

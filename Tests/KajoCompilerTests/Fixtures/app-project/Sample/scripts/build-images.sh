@@ -6,7 +6,7 @@
 # serves the development protocol). Release: a release image of the
 # kernel and src/ alone, no checker (sealed; it does not serve, and its
 # methods cannot change), and beside it in the cache the names of its test
-# classes, which the image does not say (a Mac app's table of C functions
+# classes, which the image does not say (the table of C functions
 # leaves them out). An image is built again only when src/, the
 # kernel, the checker or kajo is newer. No compiler,
 # no network. By hand: scripts/build-images.sh <resources dir> Debug|Release

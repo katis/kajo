@@ -2,7 +2,7 @@
 // to Kajo. Debug adds the development half, which serves the
 // development protocol from launch, and on the Mac the compiler, which
 // runs the hot JIT; Release links none of it. With the project's
-// KAJO_FOREIGN both of the Mac's builds add what calls C.
+// KAJO_FOREIGN every build adds what calls C.
 
 import KajoApp
 #if DEBUG
@@ -22,6 +22,8 @@ import KajoForeign
         KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: KajoForeign.engine)
         #elseif DEBUG && os(macOS)
         KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
+        #elseif DEBUG && KAJO_FOREIGN
+        KajoApplication.main(app, development: Development(), foreign: KajoForeign.engine)
         #elseif DEBUG
         KajoApplication.main(app, development: Development())
         #elseif KAJO_FOREIGN

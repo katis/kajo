@@ -5,7 +5,7 @@ import KajoVM
 
 // Calling C, part 1 (docs/modules/ffi-call.md, ADR 0017): the engine a host
 // hands the VM, over libffi (the CFFI target's functions). `kajo`
-// and the tests hand it, and the Mac builds of a generated app whose
+// and the tests hand it, and the builds of a generated app whose
 // project says KAJO_FOREIGN: YES (docs/modules/ffi-apps.md); no shell and
 // no other app links this module.
 

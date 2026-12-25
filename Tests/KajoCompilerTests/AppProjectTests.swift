@@ -64,9 +64,9 @@ func scratchDirectory(_ tag: String) -> String {
         // Debug links the development objects, Release does not; neither
         // links the development product through Xcode.
         #expect(yml.components(separatedBy: "-framework KajoAppDevelopment -framework KajoDev").count == 3)
-        // The development product in both targets, the compiler's (part B)
-        // and what calls C (calling C, part 5) in the Mac target.
-        #expect(yml.components(separatedBy: "link: false").count == 5)
+        // The development product and what calls C (calling C, part 5) in
+        // both targets, the compiler's (part B) in the Mac target.
+        #expect(yml.components(separatedBy: "link: false").count == 6)
     }
 
     @Test func thePinIsTheCheckoutsPrebuiltPackageInBothConfigurations() throws {
@@ -135,6 +135,8 @@ func scratchDirectory(_ tag: String) -> String {
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: KajoForeign.engine)
                 #elseif DEBUG && os(macOS)
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
+                #elseif DEBUG && KAJO_FOREIGN
+                KajoApplication.main(app, development: Development(), foreign: KajoForeign.engine)
                 #elseif DEBUG
                 KajoApplication.main(app, development: Development())
                 #elseif KAJO_FOREIGN
@@ -154,32 +156,40 @@ func scratchDirectory(_ tag: String) -> String {
     }
 
     /// Calling C from apps (docs/modules/ffi-apps.md): one setting, NO as
-    /// written, that the Mac target alone reads: both configurations take
-    /// the frameworks and the condition by it, Release the table its phase
-    /// writes too. The iOS target and an iOS-only project name nothing of
-    /// what calls C.
-    @Test func callingCIsOneSettingOffAndOfTheMacBuildsAlone() throws {
-        let files = try generated(fixtureSpec)
-        let yml = try #require(files.first { $0.path == "project.yml" }).text
-        #expect(yml.components(separatedBy: "\n    KAJO_FOREIGN: NO\n").count == 2)
-        #expect(!yml.contains("KAJO_FOREIGN: YES"))
-        for once in ["-framework KajoForeign -framework CFFI", "$(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))",
-                     "$(KAJO_FOREIGN_TABLE_$(KAJO_FOREIGN))", "product: KajoForeign\n        link: false", "scripts/build-foreign.sh\"\n"] {
-            #expect(yml.components(separatedBy: once).count == 2, "\(once) once")
-        }
-        #expect(yml.components(separatedBy: "$(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))").count == 3, "Debug's link and Release's")
-        // The table is Release's: Debug finds a function by name.
-        let debug = try #require(yml.components(separatedBy: "Debug:").dropFirst().first?.components(separatedBy: "Release:").first)
-        #expect(debug.contains("KAJO_FOREIGN_LDFLAGS") && !debug.contains("KAJO_FOREIGN_TABLE"))
-        let phase = try #require(files.first { $0.path == "scripts/build-foreign.sh" }).text
-        #expect(phase.contains("if [[ ${CONFIGURATION:-} != Release || ${KAJO_FOREIGN:-NO} != YES ]]; then\n  rm -f $table\n  exit 0\n"))
-        for word in ["clang", "swiftc", ".c "] { #expect(!phase.contains(word), "a build phase runs no compiler: \(word)") }
-        let ios = try #require(yml.range(of: "Sample-iOS:"))
-        #expect(!yml[ios.lowerBound...].contains("FOREIGN") && !yml[ios.lowerBound...].contains("KajoForeign"))
-        var spec = fixtureSpec
-        spec.platforms = [.iOS]
-        for f in try generated(spec) {
-            #expect(!f.text.contains("FOREIGN") && !f.text.contains("KajoForeign") && !f.path.contains("foreign"), "\(f.path)")
+    /// written, that every target reads: both configurations take the
+    /// frameworks and the condition by it, Release the table its phase
+    /// writes for the platform too. The same with one target, whichever.
+    @Test func callingCIsOneSettingOffAndOfEveryTarget() throws {
+        for platforms in [[.macOS, .iOS], [.macOS], [.iOS]] as [[AppPlatform]] {
+            var spec = fixtureSpec
+            spec.platforms = platforms
+            let files = try generated(spec)
+            let yml = try #require(files.first { $0.path == "project.yml" }).text
+            func count(_ s: String) -> Int { yml.components(separatedBy: s).count - 1 }
+            for once in ["\n    KAJO_FOREIGN: NO\n", "KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI\n", "KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN\n",
+                         "KAJO_FOREIGN_TABLE_YES: '\"$(PROJECT_DIR)/.build/kajo/foreign/$(PLATFORM_NAME)/kajo_foreign.o\"'\n"] {
+                #expect(count(once) == 1, "\(platforms) \(once) once")
+            }
+            #expect(count("KAJO_FOREIGN: YES") == 0)
+            for each in ["$(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))\n", "$(KAJO_FOREIGN_TABLE_$(KAJO_FOREIGN))\n",
+                         "product: KajoForeign\n        link: false\n", "scripts/build-foreign.sh\"\n",
+                         "          - $(PROJECT_DIR)/.build/kajo/foreign/$(PLATFORM_NAME)/kajo_foreign.o\n"] {
+                #expect(count(each) == platforms.count, "\(platforms) \(each) once a target")
+            }
+            #expect(count("$(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))") == 2 * platforms.count, "Debug's link and Release's")
+            // The table is Release's: Debug finds a function by name.
+            for debug in yml.components(separatedBy: "      Debug:\n").dropFirst() {
+                let flags = debug.components(separatedBy: "      Release:\n")[0]
+                #expect(flags.contains("$(KAJO_FOREIGN_LDFLAGS_") && !flags.contains("KAJO_FOREIGN_TABLE"), "\(platforms)")
+            }
+            let phase = try #require(files.first { $0.path == "scripts/build-foreign.sh" }).text
+            #expect(phase.contains("if [[ ${CONFIGURATION:-} != Release || ${KAJO_FOREIGN:-NO} != YES ]]; then\n  rm -f $table\n  exit 0\n"))
+            #expect(phase.contains("--target $ARCHS-apple-$LLVM_TARGET_TRIPLE_OS_VERSION${LLVM_TARGET_TRIPLE_SUFFIX:-} "), "the simulator's target has a suffix")
+            for word in ["clang", "swiftc", ".c "] { #expect(!phase.contains(word), "a build phase runs no compiler: \(word)") }
+            let app = try #require(files.first { $0.path == "Sources/App.swift" }).text
+            #expect(app.contains("#if KAJO_FOREIGN\nimport KajoForeign\n#endif\n"))
+            #expect(app.contains("KAJO_FOREIGN\n        KajoApplication.main(app, development: Development(), foreign: KajoForeign.engine)\n"))
+            #expect(app.contains("        #elseif KAJO_FOREIGN\n        KajoApplication.main(app, foreign: KajoForeign.engine)\n"))
         }
     }
 

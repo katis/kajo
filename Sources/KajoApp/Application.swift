@@ -42,8 +42,8 @@ import UIKit
 // `KajoApplication.hotByDefault`. No argument, request or image method gives
 // an app a compiler its build does not carry.
 //
-// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): the Mac Debug build
-// of a project whose KAJO_FOREIGN is YES also passes what makes a C call
+// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): the builds
+// of a project whose KAJO_FOREIGN is YES also pass what makes a C call
 // (`foreign: KajoForeign.engine`, under `#if KAJO_FOREIGN`), the same way.
 
 /// What a generated app tells the library: its name, the Smalltalk class
@@ -90,23 +90,17 @@ enum AppForeign {
     static func config(engine: ForeignEngine?, development: Bool,
                        table: () -> [String: [String: UInt]]? = ForeignLinkTable.linkedInMainImage) -> ForeignConfig {
         guard let engine else {
-            #if os(iOS)
-            return ForeignConfig(engine: nil, refusal: iOSRefusal)
-            #else
             return ForeignConfig(engine: nil, refusal: refusal(development: development))
-            #endif
         }
         if development { return ForeignConfig(engine: engine) }
         guard let table = table() else { return ForeignConfig(engine: nil, refusal: noTable) }
         return ForeignConfig(engine: engine, libraries: table)
     }
 
-    /// Why a Mac app without the engine calls no C.
+    /// Why an app without the engine calls no C.
     static func refusal(development: Bool) -> String {
         "this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build \(development ? "Debug" : "Release") again"
     }
-
-    static let iOSRefusal = "an iOS app calls no C yet; the project's Mac app can (KAJO_FOREIGN in project.yml)"
 
     /// A release build with the engine whose link lacks the table: a
     /// project whose build phase (scripts/build-foreign.sh) did not run.
@@ -122,7 +116,7 @@ enum AppForeign {
     /// Part B: the compiler the app's build carries (a Debug build on the
     /// Mac), or nil.
     public let compiler: AppJit?
-    /// Calling C from apps: what makes a C call, handed in by the Mac builds
+    /// Calling C from apps: what makes a C call, handed in by the builds
     /// of a project whose KAJO_FOREIGN is YES, or nil.
     public let foreign: ForeignEngine?
     /// The launch's arguments and environment the engine's choice reads
@@ -406,7 +400,7 @@ public enum KajoApplication {
     /// runtime, the app class opened after the first frame. `development`
     /// is a development build's half (nil in a release build); `compiler`
     /// the compiler a Debug build on the Mac carries (nil elsewhere);
-    /// `foreign` what makes a C call, in a Mac build whose project says
+    /// `foreign` what makes a C call, in a build whose project says
     /// KAJO_FOREIGN: YES (nil elsewhere).
     @MainActor public static func main(_ configuration: KajoAppConfiguration, development: AppDevelopment? = nil,
                                        compiler: AppJit? = nil, foreign: ForeignEngine? = nil) -> Never {

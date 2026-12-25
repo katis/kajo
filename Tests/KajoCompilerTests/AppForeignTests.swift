@@ -1,5 +1,5 @@
 // Calling C, part 5, part 2 (docs/modules/ffi-apps.md): a generated app's
-// Mac Debug build calls C when its build handed the engine in (the project's
+// Debug build calls C when its build handed the engine in (the project's
 // KAJO_FOREIGN), and by nothing else. At the level AppServingTests work at:
 // the app's runner on a host that keeps the views' properties, its session
 // opened on loopback. `just new-check` holds the same on the built apps.
@@ -84,7 +84,9 @@ extension MainThreadSuites {
     @Test func eachRefusalSaysWhatToDo() {
         #expect(AppForeign.refusal(development: true) == Self.off)
         #expect(AppForeign.refusal(development: false) == Self.offRelease)
-        #expect(AppForeign.iOSRefusal == "an iOS app calls no C yet; the project's Mac app can (KAJO_FOREIGN in project.yml)")
+        // No system has words of its own: an iPhone's app has the setting too.
+        #expect(AppForeign.config(engine: nil, development: true).refusal == Self.off)
+        #expect(AppForeign.config(engine: nil, development: false).refusal == Self.offRelease)
     }
 
     /// The table is a release app's alone: a development app with the engine

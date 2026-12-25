@@ -6,8 +6,8 @@
 // values, opens libraries through the platform module and keeps the table
 // of resolved functions; preparing a signature and making the call are the
 // host's (`KajoForeign.engine`, over libffi). A host that hands no engine
-// has a VM that calls no C: the shells, every iOS app, and a Mac app whose
-// project says KAJO_FOREIGN: NO, which hands its refusal alone.
+// has a VM that calls no C: the shells, and an app whose project
+// says KAJO_FOREIGN: NO, which hands its refusal alone.
 
 /// The two questions the VM asks a host about a call: prepare a signature
 /// for argument kinds and a result kind (`ForeignKind`'s raw values),
