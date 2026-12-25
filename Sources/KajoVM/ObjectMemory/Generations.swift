@@ -69,6 +69,10 @@
 ///                  classes, generalised: every metaclass is sealed)
 ///     bit  22      behaviors (module 8): the instances are classes or
 ///                  metaclasses (every metaclass, and Metaclass)
+///     bit  23      kernel (stage 0, docs/modules/kernel-primitives.md):
+///                  the image build marked the class as the kernel's, so its
+///                  methods, on either side, may have a primitive
+///                  (`primitiveProblem`). Never read on a metaclass.
 ///
 /// The header keeps only "pointers or bytes" and the count (bytes for every
 /// non-pointer kind); the element size is the class's. Weak implies
@@ -107,7 +111,8 @@ struct ClassFormat: Hashable, Sendable {
     static let kindMask: UInt64 = 7 << kindShift
     static let sealedBit: UInt64 = 1 << 21
     static let behaviorsBit: UInt64 = 1 << 22
-    static let validMask: UInt64 = namedMask | weakBit | ephemeronBit | kindMask | sealedBit | behaviorsBit
+    static let kernelBit: UInt64 = 1 << 23
+    static let validMask: UInt64 = namedMask | weakBit | ephemeronBit | kindMask | sealedBit | behaviorsBit | kernelBit
 
     /// Module 4's form: weak classes are variable, ephemerons fixed, and
     /// any other class variable (kasm's default; v0 let `basicNew:` add
@@ -133,11 +138,19 @@ struct ClassFormat: Hashable, Sendable {
     var kind: Kind { Kind(rawValue: (raw & ClassFormat.kindMask) &>> ClassFormat.kindShift) ?? .fixed }
     var isSealed: Bool { raw & ClassFormat.sealedBit != 0 }
     var instancesAreBehaviors: Bool { raw & ClassFormat.behaviorsBit != 0 }
+    /// The image build marked the class as the kernel's.
+    var isKernel: Bool { raw & ClassFormat.kernelBit != 0 }
     /// Instances are byte objects (bytes and the 16-, 32-, 64-bit kinds).
     var isBytes: Bool { !kind.isPointers }
 
     func with(sealed: Bool) -> ClassFormat {
         ClassFormat(raw: sealed ? raw | ClassFormat.sealedBit : raw & ~ClassFormat.sealedBit)
+    }
+
+    /// Set by the image build alone: the well-known classes, a kasm
+    /// program's and those of the kernel's directory. No primitive sets it.
+    func with(kernel: Bool) -> ClassFormat {
+        ClassFormat(raw: kernel ? raw | ClassFormat.kernelBit : raw & ~ClassFormat.kernelBit)
     }
 
     /// The rules a format word must follow (the snapshot and image loaders

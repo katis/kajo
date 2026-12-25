@@ -370,10 +370,14 @@ case "build-image":
         i += 1
     }
     if dirs.isEmpty { dirs = ["kernel"] }
-    dirs += with
+    // Stage 0 (docs/modules/kernel-primitives.md): the first plain directory
+    // is the kernel's, by its place in the command and not by what it holds;
+    // no later one and no `--with` directory is.
+    let others = dirs.dropFirst() + with
     do {
         let t0 = Date()
-        let r = try KernelBuild.build(KernelBuild.sources(in: dirs), options: options)
+        let r = try KernelBuild.build(kernel: KernelBuild.sources(in: [dirs[0]]), others: KernelBuild.sources(in: Array(others)),
+                                      options: options)
         for w in r.warnings { FileHandle.standardError.write((w + "\n").data(using: .utf8)!) }
         guard FileManager.default.createFile(atPath: out, contents: Data(r.image)) else { fail("cannot write \(out)") }
         if let testClasses {

@@ -8,7 +8,32 @@ Class {
 LiveCompileTest >> tearDown [
 	Smalltalk isReleaseImage ifTrue: [^ self].
 	#(#liveAnswer #liveValue: #liveValue #liveTagged) do: [:s | LiveSample removeSelector: s].
-	LiveSample class removeSelector: #liveMade
+	LiveSample class removeSelector: #liveMade; removeSelector: #liveAnswer
+]
+
+{ #category : #tests }
+LiveCompileTest >> testAPrimitiveIsTheKernelsOnly [
+	"Stage 0: a method with a primitive is made only in a class the image build marked as the kernel's, on either side. A class defined in the running image has no mark: it takes every other method, and a C binding. A kernel class still takes a primitive, live."
+	| c |
+	Smalltalk isReleaseImage ifTrue: [^ self].
+	c := Object subclass: #LivePrimitiveSample instanceVariableNames: '' classVariableNames: '' package: 'Kernel' tag: 'Tests-Live'.
+	[{c. c class} do: [:b | | refusal |
+		refusal := [b compile: 'probe <primitive: 19> ^ 0'. nil] on: CompileError do: [:e | e messageText].
+		self deny: refusal isNil description: b printString , ' took a primitive'.
+		self assert: (refusal includesSubstring: 'a primitive (19) in a class that is not the kernel''s') description: refusal.
+		self deny: (b includesSelector: #probe).
+		b compile: 'probe ^ 7'.
+		b compile: 'labs: n <Int64> ^<Int64> <cfunction: ''labs''>'.
+		self assert: (b >> #labs:) primitive = 173].
+	self assert: c new probe = 7.
+	self assert: c probe = 7]
+		ensure: [Smalltalk removeClass: c].
+	{LiveSample. LiveSample class} do: [:b |
+		b compile: 'liveAnswer <primitive: 19> ^ 0'.
+		self assert: (b >> #liveAnswer) primitive = 19.
+		b compile: 'liveAnswer <primitive: 19> ^ 1'].
+	self assert: LiveSample new liveAnswer isInteger.
+	self assert: LiveSample liveAnswer = LiveSample identityHash
 ]
 
 { #category : #tests }

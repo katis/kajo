@@ -150,6 +150,10 @@ public enum Headless {
         /// the tests of a serving target under the JIT. No option of `kajo`
         /// sets them.
         var nativeTierSwitches = NativeTierTestSwitches()
+        /// Stage 0 (docs/modules/kernel-primitives.md): the object memory's
+        /// test switches, for the tests that run an image through `test` with
+        /// a rule off. No option of `kajo` sets them.
+        var objectSwitches = TestSwitches()
         /// Calling C, part 1 (docs/modules/ffi-call.md): the engine and the
         /// permission a host hands the VM; nil: the VM calls no C.
         public var foreign: ForeignConfig? = nil
@@ -444,6 +448,7 @@ public enum Headless {
         config.nurseryRegionBytes = vc.nursery.regionBytes(workers: vc.workerSlots)
         config.entryCapacity = options.entries
         config.stress = StressFlags(parsing: options.stress)
+        config.testSwitches = options.objectSwitches
         options.level.apply(&vc, &config)
         config.onVerifyFailure = .trap
         return .success((vc, config))

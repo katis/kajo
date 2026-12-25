@@ -6,13 +6,14 @@
 // broken, and nothing is kept.
 //
 //     word 0   magic "KAJOIMG\0"
-//     word 1   version (6, large bytes: byte objects past the header's
+//     word 1   version (7, stage 0: the kernel's mark in the class
+//              formats; 6 since large bytes: byte objects past the header's
 //              count, their length in the back reference, module 1's
 //              snapshot version 5; 5 since module 10: large objects, runs
 //              of blocks in the snapshot's block table; 4 since 9b: two more VM
 //              selectors, holes in the class table, the source-map method
 //              flag; 3 since 8d: the Metaclass layout gained the class
-//              pool and the header the flags word; versions 1 to 5 are
+//              pool and the header the flags word; versions 1 to 6 are
 //              refused, images are rebuilt from their sources)
 //     word 2   the special-objects Array (`SpecialObjects`), a root
 //     word 3   method count M
@@ -45,7 +46,8 @@
 //    or variable, whole elements); every closure the shape of its block
 //    method;
 //  - the method table equal to the set of CompiledMethods in the heap, and
-//    every method passing `verifyHeapMethod` for its class, pinned for good
+//    every method passing `verifyHeapMethod` for its class (a primitive
+//    only in a class with the kernel's mark, `primitiveProblem`), pinned for good
 //    with its bytecodes and literal Array (the interpreter caches pointers
 //    into them), its bytecodes and literals read-only;
 //  - module 8c: the saved Processes and the scheduler state (special object
@@ -68,7 +70,7 @@ enum ImageError: Error, Equatable, CustomStringConvertible {
     var description: String {
         switch self {
         case .badMagic: "not a Kajo image (bad magic)"
-        case .unsupportedVersion(let v): "unsupported image version \(v)" + (v < ImageFile.version ? " (made before the large-bytes follow-up's long byte objects: rebuild it from its sources)" : "")
+        case .unsupportedVersion(let v): "unsupported image version \(v)" + (v < ImageFile.version ? " (an older image: this kajo reads version \(ImageFile.version); build it again from its sources)" : "")
         case .malformed(let s): "malformed image: \(s)"
         case .snapshot(let e): "image snapshot: \(e)"
         case .rule(let s): "image rejected: \(s)"
@@ -81,9 +83,9 @@ enum ImageError: Error, Equatable, CustomStringConvertible {
 
 enum ImageFile {
     static let magic: UInt64 = 0x0047_4D49_4F4A_414B  // "KAJOIMG\0"
-    /// Large bytes: 6 (long byte objects; module 1's snapshot version 5).
-    /// Module 10's 5, 9b's 4, 8d's 3, 8c's 2 and 8b's 1 are refused.
-    static let version: UInt64 = 6
+    /// Stage 0: 7 (the kernel's mark, bit 23 of a class format). Large
+    /// bytes' 6, module 10's 5, 9b's 4, 8d's 3, 8c's 2 and 8b's 1 are refused.
+    static let version: UInt64 = 7
     static let headerWords = 6
     /// Flags word bits.
     static let releaseFlag: UInt64 = 1
@@ -200,6 +202,19 @@ func verifyImage(_ om: ObjectMemory, special: Oop, methodTable: [Oop], limits: L
     /// A pointer object with at least `n` slots (before any slot is read).
     func slots(_ o: Oop, _ n: Int) -> Bool { o.isObject && used(o) && !om.isBytes(o) && om.count(of: o) >= UInt64(n) }
     func isMethod(_ o: Oop) -> Bool { isA(o, WellKnown.method) && slots(o, MethodLayout.size) }
+    /// `Foo>>bar`, for a refusal: every slot guarded, `?` for what is damaged.
+    func methodName(_ meth: Oop) -> String {
+        func text(_ o: Oop) -> String? {
+            isA(o, WellKnown.symbol) && om.isBytes(o) ? String(decoding: om.bytes(of: o), as: UTF8.self) : nil
+        }
+        var cls = om.load(meth, MethodLayout.methodClass), side = ""
+        if isA(cls, WellKnown.metaclass), slots(cls, MetaclassLayout.size) {
+            cls = om.load(cls, MetaclassLayout.thisClass)
+            side = " class"
+        }
+        let name = slots(cls, ClassLayout.size) ? text(om.load(cls, ClassLayout.name)) : nil
+        return "\(name ?? "?")\(side)>>\(text(om.load(meth, MethodLayout.selector)) ?? "[]")"
+    }
     // Registered classes first (everything below indexes formats by class).
     let classCount = om.classCount
     guard classCount > Int(2 * WellKnown.count) else { throw fail("fewer classes than the well-known ones") }
@@ -360,7 +375,7 @@ func verifyImage(_ om: ObjectMemory, special: Oop, methodTable: [Oop], limits: L
         }
         let ci = UInt64(om.load(mc, ClassLayout.classIndex).smallIntegerValue)
         if let issue = verifyHeapMethod(om, meth, classIndex: ci, nilObject: nilObj, limits: limits) {
-            throw fail("method \(meth): \(issue)")
+            throw fail("method \(methodName(meth)) (\(meth)): \(issue)")
         }
         let bc = om.load(meth, MethodLayout.bytecodes), lits = om.load(meth, MethodLayout.literals)
         guard om.header(meth).isPinnedForGood, om.header(bc).isPinnedForGood, om.header(lits).isPinnedForGood,

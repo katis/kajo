@@ -71,7 +71,7 @@ func runTests(_ args: [String]) -> Never {
         bytes = [UInt8](data)
     } else {
         do {
-            let r = try KernelBuild.build(KernelBuild.sources(in: ["kernel"]))
+            let r = try KernelBuild.build(kernel: KernelBuild.sources(in: ["kernel"]), others: [])
             for w in r.warnings { FileHandle.standardError.write((w + "\n").data(using: .utf8)!) }
             bytes = r.image
         } catch {

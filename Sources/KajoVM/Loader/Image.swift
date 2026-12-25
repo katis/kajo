@@ -316,8 +316,8 @@ package final class Image {
             }
             for c in f.classes {
                 let index = classesByName[c.name]!
-                try fillClass(index, meta: index + 1, name: c.name, superclass: classesByName[c.superclass]!, format: c.format,
-                              metaSlots: c.metaSlots)
+                try fillClass(index, meta: index + 1, name: c.name, superclass: classesByName[c.superclass]!,
+                              format: c.format.with(kernel: true), metaSlots: c.metaSlots)
             }
             for m in f.methods {
                 var cls = classesByName[m.className]!
@@ -499,6 +499,12 @@ package final class Image {
                 if !keys.insert("\(cls) \(m.selector)").inserted {
                     throw LoadError(.duplicateMethod, "\(m.className)>>\(m.selector) defined twice", file: file, line: m.line)
                 }
+                // This load's own classes get the kernel's mark; one that was
+                // there before may have none (defined in a running image).
+                if cls < UInt64(om.classCount),
+                   let why = primitiveProblem(om, m.primitive, methodClass: om.classOop(cls), nilObject: nilObject) {
+                    throw LoadError(.badClass, "\(m.className)\(m.classSide ? " class" : "")>>\(m.selector): \(why)", file: file, line: m.line)
+                }
                 counts[cls, default: 0] += 1
                 if counts[cls]! > limits.maxMethodsPerClass {
                     throw LoadError(.tooManyMethods, "\(m.className) has more than \(limits.maxMethodsPerClass) methods",
@@ -601,9 +607,13 @@ package struct KernelClassDefinition: Sendable {
     package let classVariables: [String]
     package let file: String
     package let line: Int
+    /// Stage 0: the class comes from the kernel's directory, so the image
+    /// build marks it and its methods may have a primitive. Only the image
+    /// build says so: the define primitive's definitions never do.
+    package let isKernel: Bool
 
     package init(name: String, superclass: String?, instSize: Int, kind: String, metaSlots: Int, classVariables: [String] = [],
-                 file: String, line: Int) {
+                 file: String, line: Int, isKernel: Bool = false) {
         self.name = name
         self.superclass = superclass
         self.instSize = instSize
@@ -612,8 +622,10 @@ package struct KernelClassDefinition: Sendable {
         self.classVariables = classVariables
         self.file = file
         self.line = line
+        self.isKernel = isKernel
     }
 
+    /// The format the file names, without the kernel's mark.
     var format: ClassFormat? {
         switch kind {
         case "fixed": ClassFormat(namedSlots: instSize, kind: .fixed)
@@ -716,7 +728,7 @@ extension Image {
             om.setClassFormat(meta, WellKnown.metaclassFormat(classSlots: ClassLayout.size + d.metaSlots))
             om.setClassOop(meta, try allocatePinned(WellKnown.metaclass, slots: MetaclassLayout.size))
             om.setClassOop(index, try allocatePinned(meta, slots: ClassLayout.size + d.metaSlots))
-            try fillClass(index, meta: meta, name: d.name, superclass: si, format: format, metaSlots: d.metaSlots)
+            try fillClass(index, meta: meta, name: d.name, superclass: si, format: format.with(kernel: d.isKernel), metaSlots: d.metaSlots)
         }
         for d in defs where !d.classVariables.isEmpty { try defineClassPool(d) }
         loads += 1
@@ -770,7 +782,10 @@ extension Image {
 
     /// Install compiled methods (the bootstrap compiler's, verified by the
     /// assembler): the instance-variable rules and duplicate checks of the
-    /// kasm loader, then the methods and new method dictionaries.
+    /// kasm loader, and stage 0's: a primitive only in a class with the
+    /// kernel's mark (the build runs what it makes, `initializeKernel`, before
+    /// any loader verifies it, so it is asked here, before a method is made);
+    /// then the methods and new method dictionaries.
     package func installKernelMethods(_ ms: [AssembledMethod]) throws(LoadError) {
         var keys = methodKeys
         var counts: [UInt64: Int] = methods.mapValues(\.count)
@@ -808,6 +823,9 @@ extension Image {
             counts[cls, default: 0] += 1
             if counts[cls]! > limits.maxMethodsPerClass {
                 throw LoadError(.tooManyMethods, "\(m.className) has more than \(limits.maxMethodsPerClass) methods", file: m.file, line: m.line)
+            }
+            if let why = primitiveProblem(om, m.primitive, methodClass: om.classOop(cls), nilObject: nilObject) {
+                throw LoadError(.badClass, "\(m.className)\(m.classSide ? " class" : "")>>\(m.selector): \(why)", file: m.file, line: m.line)
             }
             planned.append((cls, m))
         }

@@ -142,6 +142,10 @@ struct TestSwitches: Sendable {
     /// any save, so a test can compare its answers with the old path's
     /// (the integer tier first, then `floatArith`, behind a save).
     var noSmallFloatPath = false
+    /// Stage 0 (docs/modules/kernel-primitives.md): a method with a primitive
+    /// may be of any class, not only of one the image build marked as the
+    /// kernel's.
+    var anyClassMayCarryAPrimitive = false
 }
 
 /// Module 10: the readers of a body that know runs, each with a broken

@@ -59,7 +59,7 @@ package enum KernelModeFuzz {
     /// A probe over the kernel built from `directory` and its context.
     package static func probe(kernelDirectory directory: String) throws -> (KernelCompilerProbe, ClassContext) {
         let files = try KernelBuild.sources(in: [directory])
-        let built = try KernelBuild.build(files)
+        let built = try KernelBuild.build(kernel: files, others: [])
         let probe = try KernelCompilerProbe(image: built.image, className: CompilerAgreement.className)
         return (probe, CompilerAgreement.context(classNames: probe.classNames))
     }

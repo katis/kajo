@@ -40,8 +40,7 @@ public struct KernelBuild: Sendable {
     /// subdirectories: `kernel/Collections/Array.class.st` is package
     /// `Kernel`, tag `Collections`).
     public static func package(ofFile file: String, tag: String? = nil) -> String {
-        var dir = (file as NSString).deletingLastPathComponent
-        if tag != nil { dir = (dir as NSString).deletingLastPathComponent }
+        let dir = packageDirectory(ofFile: file, tag: tag)
         if let data = FileManager.default.contents(atPath: (dir as NSString).appendingPathComponent("package.st")),
            let text = String(data: data, encoding: .utf8),
            let r = text.range(of: "#name"),
@@ -100,15 +99,43 @@ public struct KernelBuild: Sendable {
         return out
     }
 
+    /// The package directory of a source file: the file's directory, or its
+    /// parent for a file in a tag's subdirectory.
+    static func packageDirectory(ofFile file: String, tag: String?) -> String {
+        let dir = (file as NSString).deletingLastPathComponent
+        return tag == nil ? dir : (dir as NSString).deletingLastPathComponent
+    }
+
+    /// Build an image from the kernel's Tonel sources and the others' (stage
+    /// 0, docs/modules/kernel-primitives.md): the classes `kernel` defines get
+    /// the kernel's mark, those of `others` do not, so a method with a
+    /// primitive in one of them refuses the build. The host says which is
+    /// which: `kajo build-image` gives its first plain directory as the
+    /// kernel, and no other.
+    public static func build(kernel: [(file: String, text: [UInt8], tag: String?)], others: [(file: String, text: [UInt8], tag: String?)],
+                             options: Options = Options()) throws(CompileError) -> Result {
+        try build(kernel + others, kernelFiles: Set(kernel.map(\.file)), options: options)
+    }
+
     /// Build an image from Tonel files at their packages' roots (no tags):
     /// the form the tests' generated files take.
     public static func build(_ files: [(file: String, text: [UInt8])], options: Options = Options()) throws(CompileError) -> Result {
         try build(files.map { ($0.file, $0.text, nil) }, options: options)
     }
 
-    /// Build an image from Tonel sources.
+    /// Build an image from Tonel sources whose kernel nobody names: the
+    /// tests' form. The kernel's files are those in the first file's package
+    /// directory; with an empty kernel directory that would be the next
+    /// directory's, so a host uses `build(kernel:others:)`.
     public static func build(_ files: [(file: String, text: [UInt8], tag: String?)], options: Options = Options()) throws(CompileError) -> Result {
-        let plan = try Plan(files)
+        let first = files.first.map { packageDirectory(ofFile: $0.file, tag: $0.tag) }
+        let kernel = files.filter { packageDirectory(ofFile: $0.file, tag: $0.tag) == first }
+        return try build(files, kernelFiles: Set(kernel.map(\.file)), options: options)
+    }
+
+    private static func build(_ files: [(file: String, text: [UInt8], tag: String?)], kernelFiles: Set<String>,
+                              options: Options) throws(CompileError) -> Result {
+        let plan = try Plan(files, kernelFiles: kernelFiles)
         let image: Image
         do { image = try Image.bootForKernel(heapMiB: options.heapMiB) } catch { throw CompileError(error.message) }
         defer { image.destroyImage() }
@@ -195,7 +222,7 @@ struct Plan {
     /// its superclasses'), by name, with the class that declares it.
     var classVariables: [String: [String: String]] = [:]
 
-    init(_ files: [(file: String, text: [UInt8], tag: String?)]) throws(CompileError) {
+    init(_ files: [(file: String, text: [UInt8], tag: String?)], kernelFiles: Set<String> = []) throws(CompileError) {
         var defs: [TonelClass] = []
         var extensions: [TonelClass] = []
         var fileTags: [String: String] = [:]
@@ -285,7 +312,7 @@ struct Plan {
             }
             definitions.append(KernelClassDefinition(name: c.name, superclass: c.superclass, instSize: all.count, kind: kind,
                                                      metaSlots: allMeta.count, classVariables: c.classVariables, file: c.file,
-                                                     line: c.line))
+                                                     line: c.line, isKernel: kernelFiles.contains(c.file)))
         }
         // Methods: the classes', then the extensions'.
         let known = Set(ordered.map(\.name)).union(wellKnown.keys)

@@ -250,6 +250,7 @@ work.
 | IMG-11 | The two compilers accept, refuse and compile alike. | ADR 0009, review-fixes.md | `test ReviewFixesPart2Tests.swift bothCompilersAgreeOnTheCorpus`, `test ReviewFixesPart2Tests.swift bothCompilersRefuseAtEveryEncodingLimit` |
 | IMG-12 | Types compile to nothing, and a release image holds no checker and no signature. | types-2.md, types-3.md | `test TypesTests.swift typesCompileToNothing`, `test TypeCheckerTests.swift aReleaseImageHoldsNoCheckerAndNoSignature`, `gate new-check` |
 | IMG-13 | A release image defines, reshapes and removes no class. (The kernel has a test of it, and no gate runs it in a release image.) | ADR 0009, live-classes.md | none |
+| IMG-14 | A method with a primitive number is made, installed, remade and loaded only in a class the image builder marked as the kernel's, and the builder refuses one before anything of the build runs; a C binding (173) is the one exception. | kernel-primitives.md | `variant TestSwitches.anyClassMayCarryAPrimitive`, `kernel LiveCompileTest>>testAPrimitiveIsTheKernelsOnly`, `test KernelPrimitiveTests.swift everyWayToAMethodAsksTheRule`, `test KernelPrimitiveTests.swift theBuildRefusesAnAppsPrimitiveBeforeAnythingRuns`, `test PrimitiveRuleTests.swift theLoaderRefusesAPrimitiveInAClassWithoutTheMark`, `test PrimitiveRuleTests.swift installRefusesAPrimitiveInAClassWithoutTheMark`, `verifier verifyHeapMethod` |
 
 ## HOST: the host surface, shells, apps
 

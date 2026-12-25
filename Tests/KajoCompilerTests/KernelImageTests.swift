@@ -28,7 +28,7 @@ final class Lines: Sendable {
     var all: [[UInt8]] { lines.withLock { $0 } }
 }
 
-func runKernelTests(_ image: [UInt8], _ arguments: [String] = []) -> (Result<Int64, Headless.Failure>, [[UInt8]]) {
+func runKernelTests(_ image: [UInt8], _ arguments: [String] = [], switches: TestSwitches = TestSwitches()) -> (Result<Int64, Headless.Failure>, [[UInt8]]) {
     let lines = Lines()
     var o = Headless.Options()
     o.heapMiB = 256
@@ -46,6 +46,7 @@ func runKernelTests(_ image: [UInt8], _ arguments: [String] = []) -> (Result<Int
     // the engine, as `kajo test` does (the kernel's ForeignTest asserts
     // that a headless host calls C).
     o.foreign = ForeignConfig(engine: KajoForeign.engine)
+    o.objectSwitches = switches
     let r = Headless.test(image: image, arguments: arguments, options: o) { lines.add($0) }
     return (r, lines.all)
 }

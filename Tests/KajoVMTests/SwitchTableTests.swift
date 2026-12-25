@@ -48,6 +48,9 @@ let switchTable: [String: SwitchRow] = [
     "TestSwitches.runBlind": .test("LargeObjectVMTests.swift", "largeRuntime"),
     "TestSwitches.noSmallFloatPath": .test("SmallFloatPathTests.swift", "theSmallFloatPathAnswersAsTheOldPath"),
     "TestSwitches.noFusion": .test("FusionTests.swift", "fusedInstructionsAnswerAsThePlainOnes"),
+    // Stage 0: the rule turned off in the kernel's own test and in each way
+    // to a method; the loader's and the install's in PrimitiveRuleTests.
+    "TestSwitches.anyClassMayCarryAPrimitive": .test("KernelPrimitiveTests.swift", "everyWayToAMethodAsksTheRule"),
     "VMTestSwitches.keepResultRegister": .test("ProcessRootsTests.swift", "theResultRegisterIsClearedAtTermination"),
     "VMTestSwitches.countReleasedAsParked": .test("SafepointTests.swift", "backToBackStopsDoNotLetReleasedWorkersRun"),
     "VMTestSwitches.flushAfterStop": .test("ProcessRootsTests.swift", "registersAreFlushedBeforeEveryStop"),

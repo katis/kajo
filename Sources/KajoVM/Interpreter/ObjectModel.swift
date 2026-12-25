@@ -59,6 +59,14 @@ enum WellKnown {
         /// nil: no superclass (Object).
         let superclass: String?
         let format: ClassFormat
+
+        /// A well-known class is the kernel's, whichever file defines it.
+        init(name: String, index: UInt64, superclass: String?, format: ClassFormat) {
+            self.name = name
+            self.index = index
+            self.superclass = superclass
+            self.format = format.with(kernel: true)
+        }
     }
 
     private static func fixed(_ n: Int, sealed: Bool = false) -> ClassFormat {

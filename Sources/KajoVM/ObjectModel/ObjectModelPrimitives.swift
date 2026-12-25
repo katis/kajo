@@ -348,6 +348,9 @@ private func installInDictionary(_ m: Machine, _ cls: Oop, _ sel: Oop, _ method:
 /// as the make primitive leaves a method, installed in its class under its
 /// selector as the install primitive does. World stopped; `w` the stopper.
 /// Answers the copy, or `.none` (a block method, no room, no class).
+/// Not verified again: a copy of a verified method for the same class. A
+/// caller outside the tests would have to ask `verifyHeapMethod`, and with
+/// it stage 0's rule (`primitiveProblem`).
 func replaceMethodInStop(_ vm: VMPointer, _ w: WorkerPointer, _ old: Oop) -> Oop {
     let m = unsafe Machine(state: w.pointer(to: \Worker.interp)!)
     let om = m.om
@@ -438,6 +441,7 @@ func verifyHeapMethod(_ om: ObjectMemory, _ method: Oop, classIndex: UInt64, nil
     guard mc.isObject, om.isUsedReference(mc), om.isBehavior(mc), !om.isBytes(mc), om.count(of: mc) >= UInt64(ClassLayout.size),
           om.load(mc, ClassLayout.classIndex) == Oop(smallInteger: Int64(classIndex))
     else { return "the method class is not the class it is installed in" }
+    if let why = primitiveProblem(om, prim, methodClass: mc, nilObject: nilObject) { return why }
     let bytes = om.bytes(of: bc)
     if bytes.isEmpty && prim == 0 { return "no bytecodes and no primitive" }
     if bytes.isEmpty && isBlock { return "an empty block method" }
