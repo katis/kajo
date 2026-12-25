@@ -431,6 +431,137 @@ to every class here, and the table is tied to no mark on a class).
    `docs/STRUCTURE.md` in the commits that move them; not `AGENTS.md`,
    `docs/PLAN.md`, `docs/OPEN.md`.
 
+### Part 4: the iPhone (briefed 2026-12-25)
+
+Kind of change (`docs/PROCESS.md`): outside the core for the most part
+(the generated project, `KajoApp`'s iOS branch, the prebuilt frameworks,
+the gates), with one function of the core: which file name a library
+pragma gives on which system (`foreignLibraryFile`,
+`Sources/KajoVM/Foreign/ForeignCall.swift`). It changes no concurrent
+protocol. If it turns out to change one, stop and say so.
+
+What is known: trial T6 ("As measured": the builds work and a signed
+Debug app made C calls on the iPhone 13 Pro, the documented zlib binding
+asked for the Linux name), trial T4 (the table's object links for iOS),
+"As built, part 2" and "As built, part 3", decisions 135, 140 and 143.
+Check each before building on it.
+
+#### What is wanted
+
+1. **The setting covers the iOS products.** With `KAJO_FOREIGN: YES` a
+   generated project's iOS builds, for a device and for the simulator,
+   call C as its Mac builds do: Debug finds a function by name, Release
+   calls the functions of its build's table and no other (FFI-32 and
+   FFI-33 hold as they are). With `NO` every product is what it is
+   today (`ffi=0 KajoForeign=0 table=0`). A project with no Mac target
+   too. The Mac products do not change.
+2. **A library's name on an Apple system.** Today the choice is
+   `#if os(macOS)`, and every other system reads the pragma as Linux
+   does: a bare name becomes `lib<name>.so` and `<library: 'z' macOS:
+   ... linux: ...>` gives the iPhone the Linux name. Starting position:
+   every Apple system (iOS, its simulator) takes what macOS takes, the
+   `macOS:` name and `lib<name>.dylib`. No new keyword is added to the
+   pragma: whether it gets an `iOS:` form of its own is the owner's, and
+   goes into the hand-back as a question with what each answer costs.
+   - `kajo foreign-table` runs on the Mac for an iOS target: the name it
+     writes is the target's, not the host's. A test holds that the name
+     the builder writes for a target is the name the VM asks for on that
+     system (one function that takes the system as a value, or say what
+     was done instead).
+3. **Debug, on the device and in the simulator.** Say what looking a
+   library up by its file name does there (the system's libraries are
+   in the shared cache and not in the file system), for a bare name, for
+   the `macOS:` name and for a path. The kernel's documented zlib
+   binding answers on the iPhone with no path.
+4. **Release, on the device and in the simulator.** The table's object
+   is written for the iOS target and for the simulator's, with its link
+   requests; a library that is not where the linker looks is refused as
+   on the Mac, looking in the SDK the build names (its libraries are
+   `.tbd` files). The host finds the table in its own binary
+   (`ForeignLinkTable.linkedInMainImage`): say in which image of an iOS
+   app the section lies (T6 found a Debug app's code in
+   `Sample.debug.dylib`; a Release app's is the question here) and that
+   the look finds it.
+5. **The frameworks.** T1 built `KajoForeign` and libffi for iOS and the
+   simulator. Say what the checkout's prebuilt products hold for them
+   today, what was added, and what each weighs in the iOS Release app.
+6. **The words.** The iOS refusal with the setting off names the
+   setting as the Mac's does; "an iOS app calls no C yet" goes.
+7. **The gate.** `new-check` reads the `YES` project's iOS products as
+   it reads the Mac's (`ffi=`, `KajoForeign=`, `table=`, Debug and
+   Release, device and simulator; the `NO` build of each reads zeros).
+   It launches nothing on iOS. Keep `new-check` under its time or put
+   the piece beside it.
+8. **The devices.** One launch each of the `YES` project's Debug and
+   Release app on the iPhone 13 Pro, and on the iPad if it is attached,
+   through `scripts/device.sh` (its `PROJECT`, `SCHEME`, `CONFIG`,
+   `PRODUCT` and `BUNDLE`): the app's own source holds bindings (a
+   function of the process, one of a named library) and a test class
+   with a binding, and the launch prints what each answered, as the
+   Mac's does in `new-check`. Only the Sample's bundle identifier is
+   used; no new identifier is made. Afterwards the plain Sample is
+   installed again, as T6 did. Say whether this run should be a piece
+   of the weekly run's device part, and build that piece if it is
+   small; it is in no fast gate.
+9. **Small things part 3 left**: the comment of `Foreign
+   class>>isAvailable` in the kernel says "on a development image". Fix
+   it if no expected result moves by it; if one does, name it and leave
+   the comment.
+
+#### The devices' rules, here
+
+`docs/PROCESS.md` and `docs/lessons/devices.md` bind. In short: a device
+is driven only through the repository's scripts (`xcrun devicectl list
+devices` to look), never while a gate or a measurement runs on the mini,
+and never by a script of your own that calls `devicectl` or
+`xcodebuild` for a device. Signing is the automatic development signing
+the scripts use. A prompt of the keychain, of Xcode's accounts or of the
+device (trust, a passcode, developer mode) is not answered: keep what
+was shown, stop the device work, finish the rest and say it in the
+hand-back's first lines. A device that is locked, absent or not ready
+is said the same way. Item 8 is then not met and the part is handed
+back without it.
+
+#### Expected results that change here
+
+ - the generated project's fixture
+   (`Tests/KajoCompilerTests/Fixtures/app-project/`): `project.yml`,
+   `Sources/App.swift`, the scripts, the README, as far as they move;
+ - the counts `new-check` reads for the iOS products of the `YES`
+   project (`ffi=`, `KajoForeign=`, `table=`), and any count of the
+   prebuilt products a gate reads;
+ - the text test of the iOS refusal;
+ - FFI-29's words in `docs/INVARIANTS.md` (no shell and no app holds the
+   engine but the builds of a project whose setting is `YES`);
+ - a golden checksum only by item 9, and then it is named first.
+
+The list of the kernel's bindings by the test-class rule does not
+change. The image's format does not change.
+
+#### Not in part 4
+
+Structures; callbacks; the Sample, the shells or the Kajo app calling C;
+`<mainThread>` beyond what holds today; the App Store's view of libffi
+(nothing is submitted; say what is known and what is not); an `iOS:`
+form of the library pragma; who may make a method with a primitive
+number (`docs/modules/kernel-primitives.md`, which ties nothing to the
+table).
+
+#### What it owes before the hand-back
+
+ - `just check` on the final commit, `failed=0`; the dry run's list of
+   gates and its `EXPECTED RESULTS CHANGED:` lines quoted. Gates the dry
+   run names beyond the fast tier's for the files changed are owed too.
+ - The failing-first runs of the new tests, kept.
+ - `nm` and `otool -l` of the iOS `YES` and `NO` Release products (the
+   section, the link requests), and their bytes.
+ - The device launches' lines, kept, with the device and the
+   configuration of each; or what stopped them.
+ - Warnings counted on a clean build and on each product: 0, or quoted.
+ - `docs/STATUS.md`, `docs/INVARIANTS.md`, `docs/GATES.md`,
+   `docs/STRUCTURE.md` in the commits that move them; not `AGENTS.md`,
+   `docs/PLAN.md`, `docs/OPEN.md`.
+
 ## Tests
 
 Part 1 adds no test to the repository. Each trial's evidence is a file
