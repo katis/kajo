@@ -16,6 +16,7 @@ import Testing
 extension MainThreadSuites {
 @Suite(.serialized) @MainActor struct AppForeignTests {
     private static let off = "this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build Debug again"
+    private static let offRelease = "this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build Release again"
     private static let crc = "[(LibZ crc32: 0 bytes: 'abc' length: 3) printString] on: ForeignError do: [:e | e messageText]"
 
     /// The answers of a serving development app, made with `engine`, to each
@@ -60,9 +61,11 @@ extension MainThreadSuites {
         #expect(got == ["'\(Self.off)'", "'\(Self.off)'", "false"])
     }
 
-    /// A release image refuses first, whatever the host handed.
-    @Test func aReleaseImageCallsNoCWithTheEngineToo() throws {
-        for engine in [nil, KajoForeign.engine] {
+    /// A release app calls C only through the table linked into it, and says
+    /// what is missing: the setting, or the table (this test's process has
+    /// none; `just new-check` launches an app that has one).
+    @Test func aReleaseAppWithoutTheEngineOrItsTableSaysWhichIsMissing() throws {
+        for (engine, want) in [(nil, Self.offRelease), (KajoForeign.engine, AppForeign.noTable)] as [(ForeignEngine?, String)] {
             let platform = PropertyPlatform()
             let app = KajoAppRunner(configuration: KajoAppConfiguration(name: "Sample", appClass: "SampleApp"), platform: platform,
                                     development: nil, foreign: engine)
@@ -73,15 +76,30 @@ extension MainThreadSuites {
             defer { vm.release(p) }
             let end = ShellVM.now() + 120_000_000_000
             while vm.state(of: p) != .terminated && ShellVM.now() < end { usleep(1000) }
-            #expect(vm.result(of: p) == .string("a release image calls no C"))
+            print("app foreign release engine=\(engine != nil): \(String(describing: vm.result(of: p)))")
+            #expect(vm.result(of: p) == .string(want))
         }
     }
 
     @Test func eachRefusalSaysWhatToDo() {
-        #expect(AppForeign.refusal(iOS: false) == Self.off)
-        #expect(AppForeign.refusal(iOS: true) == "an iOS app calls no C yet; the Debug build of the project's Mac app can (KAJO_FOREIGN in project.yml)")
-        // A release build without the engine hands its VM nothing, as before.
-        #expect(AppForeign.config(engine: nil, development: false) == nil)
+        #expect(AppForeign.refusal(development: true) == Self.off)
+        #expect(AppForeign.refusal(development: false) == Self.offRelease)
+        #expect(AppForeign.iOSRefusal == "an iOS app calls no C yet; the project's Mac app can (KAJO_FOREIGN in project.yml)")
+    }
+
+    /// The table is a release app's alone: a development app with the engine
+    /// is not asked for one and hands none, and no app without the engine
+    /// hands an engine.
+    @Test func onlyAReleaseAppWithTheEngineHandsItsTable() {
+        let table = ["libz.dylib": ["crc32": UInt(1)]]
+        let release = AppForeign.config(engine: KajoForeign.engine, development: false, table: { table })
+        #expect(release.libraries == table && release.engine != nil && release.refusal == nil)
+        let debug = AppForeign.config(engine: KajoForeign.engine, development: true, table: { Issue.record("asked for a table"); return table })
+        #expect(debug.libraries.isEmpty && debug.engine != nil && debug.refusal == nil)
+        for development in [false, true] {
+            let off = AppForeign.config(engine: nil, development: development, table: { Issue.record("asked for a table"); return table })
+            #expect(off.engine == nil && off.refusal != nil && off.libraries.isEmpty)
+        }
     }
 }
 }  // extension MainThreadSuites

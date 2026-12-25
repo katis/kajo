@@ -157,7 +157,8 @@ struct ForeignTable {
     let generation = Atomic<UInt64>(1)
 
     /// Calling C, part 4b: whether this VM may call C (the host handed an
-    /// engine and no refusal; a release image is checked at the call), and
+    /// engine and no refusal; what a release image may call is decided when
+    /// a binding is resolved), and
     /// the engine's call. A call reads both through this state used
     /// unretained (`Worker.foreign`), as `let`s of it: no copy of the
     /// engine (three closures) and no reference count of the host's config.
@@ -429,10 +430,19 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
 struct ForeignRefusal: Error { let reason: String }
 
 /// Why this VM may not call C, or nil when it may.
+/// Calling C from apps, part 3: a host's own words need no engine, and a
+/// release image calls C only through the table its host handed.
 func foreignUnavailable(_ m: Machine, _ fs: ForeignState) -> String? {
-    if m.om.isReleaseImage { return "a release image calls no C" }
+    if let config = fs.config, config.engine == nil, let why = config.refusal { return why }
+    if foreignTableOnly(m, fs), fs.config?.engine == nil || fs.config?.libraries.isEmpty == true { return "a release image calls no C" }
     guard let config = fs.config, config.engine != nil else { return "this host calls no C (it handed the VM no engine)" }
     return config.refusal
+}
+
+/// Calling C from apps, part 3 (docs/modules/ffi-apps.md): whether a
+/// function is found in the host's table and nowhere else: a release image.
+func foreignTableOnly(_ m: Machine, _ fs: ForeignState) -> Bool {
+    m.om.isReleaseImage && !fs.switches.releaseFindsByName
 }
 
 // MARK: - resolving
@@ -592,21 +602,21 @@ func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, spanObjectRoom: Bool 
 /// `lib<name>.dylib` or `lib<name>.so`; a name with a `/` or a `.` as it is;
 /// the empty name is the process itself.
 func foreignLibraryName(_ m: Machine, _ names: Oop) -> String? {
-    var base: String? = nil, mine: String? = nil
-    if let s = m.text(names) {
-        base = s
-    } else if names.isObject, m.classIndex(of: names) == WellKnown.array {
-        let n = Int(m.om.count(of: names))
-        if n >= 1 { base = m.text(m.om.load(names, 0)) }
-        #if os(macOS)
-        let at = 1
-        #else
-        let at = 2
-        #endif
-        if n > at { mine = m.text(m.om.load(names, at)) }
-    }
-    if let mine { return mine }
-    guard let base else { return nil }
+    if let s = m.text(names) { return foreignLibraryFile([s]) }
+    guard names.isObject, m.classIndex(of: names) == WellKnown.array else { return nil }
+    return foreignLibraryFile((0..<Int(min(m.om.count(of: names), 3))).map { m.text(m.om.load(names, $0)) })
+}
+
+/// The same from the pragma's arguments as text (nil: not a String), which
+/// the build's list of an image's bindings reads too (`Image.foreignBindings`).
+func foreignLibraryFile(_ names: [String?]) -> String? {
+    #if os(macOS)
+    let at = 1
+    #else
+    let at = 2
+    #endif
+    if names.count > at, let mine = names[at] { return mine }
+    guard let first = names.first, let base = first else { return nil }
     if base.isEmpty || base.contains("/") || base.contains(".") { return base }
     #if os(macOS)
     return "lib\(base).dylib"
@@ -660,7 +670,15 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     let given = m.text(names) ?? (names.isObject && m.classIndex(of: names) == WellKnown.array && m.om.count(of: names) > 0
                                   ? m.text(m.om.load(names, 0)) : nil)
     let fn: UnsafeRawPointer
-    if let given, let table = fs.config?.libraries[given] ?? fs.config?.libraries[lib] {
+    if foreignTableOnly(m, fs) {
+        // Calling C from apps, part 3: a release image calls the functions
+        // its app's build bound and no other. No library is opened and no
+        // symbol looked up, whatever names the running program made.
+        guard let f = fs.config?.libraries[lib]?[b.name], let p = unsafe UnsafeRawPointer(bitPattern: f) else {
+            return .failure(.init(reason: "the function '\(b.name)'\(lib.isEmpty ? "" : " of the library '\(lib)'") is not in this app's table"))
+        }
+        unsafe fn = p
+    } else if let given, let table = fs.config?.libraries[given] ?? fs.config?.libraries[lib] {
         let lib = given
         guard let f = table[b.name], let p = unsafe UnsafeRawPointer(bitPattern: f) else {
             return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
@@ -1353,7 +1371,9 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreign
 
 func foreignCall(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ c: PrimitiveCall) -> Oop {
     // As `foreignUnavailable`, from plain fields (part 4b).
-    guard !m.om.isReleaseImage, fs.mayCall else { return .none }
+    // A release image needs no test here: its bindings were resolved
+    // through its app's table or are not resolved.
+    guard fs.mayCall else { return .none }
     // The method the worker runs the primitive of (`primitiveSend`'s word).
     let method = unsafe w.pointee.primitiveMethod
     // Part 7: the worker's line, when it names this method at the table's

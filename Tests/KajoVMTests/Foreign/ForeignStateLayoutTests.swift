@@ -47,6 +47,8 @@ private var switchPlaces: [(name: String, at: Int?, expected: Int)] {
         ("spanNotRooted", at(\S.spanNotRooted), 81), ("spanLengthOfObject", at(\S.spanLengthOfObject), 82),
         ("errnoAfterDoor", at(\S.errnoAfterDoor), 83), ("spanSlotKept", at(\S.spanSlotKept), 85),
         ("spanSlotsUnused", at(\S.spanSlotsUnused), 86),
+        // Read when a binding is resolved, not by a call.
+        ("releaseFindsByName", at(\S.releaseFindsByName), 112),
     ]
 }
 

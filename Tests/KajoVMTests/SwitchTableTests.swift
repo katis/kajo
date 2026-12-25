@@ -140,6 +140,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.awayCountOnly": .test("ForeignParallelTests.swift", "workMadeReadyBesideAHeldFastCallGetsARunner"),
     "ForeignTestSwitches.watcherActsInStop": .test("ForeignParallelTests.swift", "theWatcherCountsNoCallSeenTwiceInAStop"),
     "ForeignTestSwitches.awaySeam": .test("ForeignFastWayTests.swift", "aStopWhileAThreadIsBetweenItsStoreAndItsLoad"),
+    // Calling C from apps, part 3: a release image that looks a function up by name.
+    "ForeignTestSwitches.releaseFindsByName": .test("ForeignReleaseTests.swift", "aReleaseImageCallsItsTablesFunctionsAndNoOther"),
     // Calling C, part 4c (docs/modules/ffi-views-errno.md): a ByteSpan's
     // broken variants.
     "ForeignTestSwitches.spanWholeWords": .test("ForeignSpanTests.swift", "neighboursWrittenDuringTheCallSurviveTheCopyBack"),

@@ -5,8 +5,9 @@
 // The VM core holds no C code (ADR 0017, 6): it checks and copies the
 // values, opens libraries through the platform module and keeps the table
 // of resolved functions; preparing a signature and making the call are the
-// host's (`KajoForeign.engine`, over libffi). A host that hands nothing has
-// a VM that calls no C: every app.
+// host's (`KajoForeign.engine`, over libffi). A host that hands no engine
+// has a VM that calls no C: the shells, every iOS app, and a Mac app whose
+// project says KAJO_FOREIGN: NO, which hands its refusal alone.
 
 /// The two questions the VM asks a host about a call: prepare a signature
 /// for argument kinds and a result kind (`ForeignKind`'s raw values),
@@ -43,7 +44,7 @@
 }
 
 /// The test switches of calling C (each with its row in `SwitchTableTests`).
-/// A new switch goes last, after `awaySeam`: the ones before it are read by
+/// A new switch goes last, after `releaseFindsByName`: the ones before it are read by
 /// a call where they lie (`ForeignStateLayoutTests`).
 public struct ForeignTestSwitches: Sendable, Equatable {
     /// Every answer of a call is made as if the heap had no room for it
@@ -226,6 +227,10 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// with its context, the worker's index (or the stopper's) and the
     /// point; a test holds a thread there.
     public var awaySeam = ForeignAwaySeam()
+    /// Calling C from apps, part 3 (docs/modules/ffi-apps.md): the broken
+    /// variant of the release image's rule: a binding that is not in the
+    /// app's table is looked up by name, as in a development image.
+    public var releaseFindsByName = false
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
         unsafe a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
@@ -246,7 +251,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.spanLengthOfObject == b.spanLengthOfObject && a.errnoAfterDoor == b.errnoAfterDoor
             && a.countersOneWorker == b.countersOneWorker && a.spanSlotKept == b.spanSlotKept && a.spanSlotsUnused == b.spanSlotsUnused
             && a.mainTurnUnbounded == b.mainTurnUnbounded && a.watcherIgnoresWaitedWork == b.watcherIgnoresWaitedWork
-            && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil)
+            && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil) && a.releaseFindsByName == b.releaseFindsByName
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {
@@ -304,8 +309,9 @@ public enum AwaySeamPoint: Int32, Sendable {
 /// What a host hands the VM for calling C (one reference in
 /// `NativeTierConfig`, the options' class for such things: no struct the
 /// hot path reads grows). `engine` nil: the VM calls no C. `refusal`: why
-/// this host calls no C though it carries the engine (`--foreign off`, a
-/// target serving without `--foreign on`); nil when it may.
+/// this host calls no C, said by every binding and `Foreign whyNot`, with
+/// an engine (`--foreign off`, a target serving without `--foreign on`) or
+/// without one (an app whose build left it out); nil when it may.
 public final class ForeignConfig: Sendable {
     public let engine: ForeignEngine?
     public let refusal: String?
@@ -314,7 +320,11 @@ public final class ForeignConfig: Sendable {
     public let stamp: Int64?
     /// Libraries the host provides by name, each a table of symbols and
     /// their addresses (the tests' `kajo-test`): looked up before the
-    /// system's loader.
+    /// system's loader. In a release image it is all there is (calling C
+    /// from apps, part 3): the table the app's build made
+    /// (`ForeignLinkTable`), each library by the file name its pragma gives
+    /// for this system (`foreignLibraryFile`), and nothing is looked up by
+    /// name. Empty: a release image calls no C.
     public let libraries: [String: [String: UInt]]
     /// Calling C, part 2, part 5: the checking mode (`--foreign check`).
     /// Every byte argument is copied whatever its size, between guards of
