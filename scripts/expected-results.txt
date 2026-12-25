@@ -36,6 +36,9 @@ Tests/KajoCompilerTests/Fixtures/margins/*
 Tests/KajoCompilerTests/Fixtures/app-project/*
 Tests/KajoCompilerTests/Fixtures/perf/*
 lower/record-offsets.txt
+# The kernel's C bindings, those a Release app's table takes and those of
+# test classes, which it leaves out.
+Tests/KajoCompilerTests/Fixtures/foreign-table/*
 
 # The test gates and linux: the tests that are sized, skipped or excused.
 Tests/KajoCompilerTests/TestSize.swift

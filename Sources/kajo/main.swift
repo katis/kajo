@@ -18,12 +18,13 @@ usage: kajo run <file.kasm>... [--workers N] [--heap MiB] [--entries N]
                 [--snapshot-at N --snapshot-to out.img] [--saves dir] [--sources dir] [--delay-timer now|strict|percent]
        kajo run <image.img> [the options above]
        kajo run <image.img> --protocol <socket>|tcp[:port] [--name <Bonjour name>] [the options above]
-       kajo build-image [-o kernel.img] [--no-init] [--release] [--with <dir>]... [<dir or file.st>...]   (default: kernel/)
+       kajo build-image [-o kernel.img] [--no-init] [--release] [--test-classes <file>] [--with <dir>]... [<dir or file.st>...]   (default: kernel/)
        kajo seal <in.img> <out.img>
        kajo test [image.img] [--filter pattern] [--tag tag] [--test Class>>selector]... [--list] [--junit path] [--workers N] [--heap MiB] [--saves dir] [--sources dir] [--verify|--no-verify|--verify-level off|stops|all] [--delay-timer now|strict|percent] [--jit off]
        kajo new <Name> --bundle-id <id> --kajo <checkout> [--team <id>] [--directory <dir>] [--platforms macOS,iOS] [--no-native]
        kajo aot <file.kasm>...|<image.img> -o <dir> [--target <triple>]
                 [--no-float-path] [--no-hot-special] [--no-fuse-compare] [--no-split-store-check] [--no-cold-send-helper] (cranelift)
+       kajo foreign-table <image.img> --test-classes <file> --target <triple> -o <file.o> [-L <dir>]... [-F <dir>]...
        kajo run ... --native <module.dylib> [--native <unit.dylib>]... [--bind-late [--bind-late-us <n>]]
        kajo run|test ... --compile all|product [--compile-verify]
        kajo run|test ... --jit all|product|hot|off [--native <unit 0.dylib>]
@@ -47,7 +48,7 @@ foreign (run, test, run --protocol): a method with a <cfunction: 'name'>
 pragma calls that C function (docs/modules/ffi-call.md). kajo run and
 kajo test allow it on a development image; a serving kajo (--protocol)
 only with --foreign on; --foreign off refuses it anywhere; a release image
-never calls C. --foreign check allows calls as on does and copies every
+calls C only in an app, through the table its build made (foreign-table). --foreign check allows calls as on does and copies every
 byte argument between guards of known bytes, a ByteArray's copy compared
 after the call: each byte C wrote outside its buffer, or into one it may
 only read, is one line on standard error and counted (foreignFindings);
@@ -70,7 +71,9 @@ build-image: compiles Tonel class files (a directory's *.st) with the
 bootstrap compiler into a verified image. --with <dir> (repeatable) adds a
 package directory to kernel/ (or to the directories named): a development
 image is kernel/ --with tools (module 9c), each class recording its
-package.
+package. --test-classes <file> writes the names of the test classes, one a
+line: those that inherit from TestCase and those whose file lies in the
+directory Tests of its package.
 
 run --protocol: a development target (module 9b): the image serves the
 development protocol on the Unix socket until interrupted, prints the
@@ -160,6 +163,15 @@ hardened kajo without the allow-jit entitlement) or a full one is one line,
 compileRefused= on the run line, and the run goes on interpreted. The run
 line and the test's native event carry the compile's fields (compile=,
 compileMethods=, compileCodeBytes=, compileLowerMs= and the rest).
+
+foreign-table (calling C from apps, part 3): writes the object file with the
+table of the C functions a Mac app's Release build may call: every function
+the image's methods bind, but the test classes' (--test-classes, the file
+build-image wrote). The object also asks the linker for the libraries and
+frameworks the bindings name; a function that does not exist fails the
+link, which names it and the method that binds it. Refused with one line a
+fault: a function bound from two libraries, a library the linker would not
+find in the -L and -F directories, a class that names no library.
 
 seal: loads an image (every loader check), marks it a release image and
 saves it to <out.img>. Nothing clears the mark.
@@ -329,6 +341,7 @@ case "build-image":
     var out = "kernel.img"
     var dirs: [String] = []
     var with: [String] = []
+    var testClasses: String? = nil
     var options = KernelBuild.Options()
     var i = 0
     while i < args.count {
@@ -343,6 +356,10 @@ case "build-image":
             with.append(args[i])
         case "--no-init": options.initialize = false
         case "--release": options.release = true
+        case "--test-classes":
+            i += 1
+            guard i < args.count else { fail(usage) }
+            testClasses = args[i]
         case "--heap":
             i += 1
             guard i < args.count, let n = Int(args[i]) else { fail(usage) }
@@ -359,6 +376,10 @@ case "build-image":
         let r = try KernelBuild.build(KernelBuild.sources(in: dirs), options: options)
         for w in r.warnings { FileHandle.standardError.write((w + "\n").data(using: .utf8)!) }
         guard FileManager.default.createFile(atPath: out, contents: Data(r.image)) else { fail("cannot write \(out)") }
+        if let testClasses {
+            let names = r.testClasses.map { $0 + "\n" }.joined()
+            guard FileManager.default.createFile(atPath: testClasses, contents: Data(names.utf8)) else { fail("cannot write \(testClasses)") }
+        }
         print("\(out): \(r.classes) classes, \(r.methods) methods, \(r.image.count) bytes, \(Int((Date().timeIntervalSince(t0) * 1000).rounded())) ms\(options.release ? ", release image" : "")")
     } catch {
         fail("kajo build-image: \(error)", 1)
@@ -395,6 +416,8 @@ case "new":
     }
 case "aot":
     runAOT(args)
+case "foreign-table":
+    runForeignTable(args)
 case "seal":
     guard args.count == 2 else { fail(usage) }
     guard let data = FileManager.default.contents(atPath: args[0]) else { fail("cannot read \(args[0])") }

@@ -3724,6 +3724,10 @@ pub fn lower_all(module: &mut dyn Module, k: K, methods: Vec<Method>) -> Result<
 // memory of the process.
 pub mod memory;
 
+// Calling C from apps, part 3 (docs/modules/ffi-apps.md): the table of C
+// functions a Release app may call, as an object file.
+pub mod foreign;
+
 // MARK: the object file and the C interface
 
 /// What `kajo_lower_object` reports.

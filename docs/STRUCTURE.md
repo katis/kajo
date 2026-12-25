@@ -13,9 +13,9 @@ A new directory or entry point changes this file in the same commit.
 |---|---|
 | `Sources/KajoVM/` | The VM core, one directory a module (below). Strict memory safety |
 | `Sources/KajoCompiler/` | The bootstrap compiler in Swift: Smalltalk and Tonel to bytecodes, the image build, the test harness |
-| `Sources/KajoAOT/` | Native code's Swift half: options, the facts, the lowering's two fronts (object file, memory), the JIT's set-up. Never linked by a Release app |
+| `Sources/KajoAOT/` | Native code's Swift half: options, the facts, the lowering's two fronts (object file, memory), a Release app's table of C functions, the JIT's set-up. Never linked by a Release app |
 | `lower/` | The lowering in Rust over Cranelift (`kajo-lower`); built only through `scripts/lower-build.sh` |
-| `Sources/CFFI/`, `Sources/KajoForeign/` | libffi 3.8.3 from source and the C-call engine a host hands the VM: `kajo`, and a generated app's Mac Debug build with `KAJO_FOREIGN: YES` |
+| `Sources/CFFI/`, `Sources/KajoForeign/` | libffi 3.8.3 from source and the C-call engine a host hands the VM: `kajo`, and a generated app's Mac builds with `KAJO_FOREIGN: YES` |
 | `Sources/KajoDev/` | The development protocol's host side: server, client, token, MCP, the image's client transport, descriptors |
 | `Sources/KajoApp/` | What a generated app links: the runtime on the main run loop, the AppKit and UIKit hosts, the engine seam |
 | `Sources/KajoAppDevelopment/` | Serving and pairing; Debug apps and the shells only |
@@ -41,7 +41,7 @@ A new directory or entry point changes this file in the same commit.
 | `Nursery/`, `YoungCollection/` | Young space, the barrier, scavenges; the collection that does not stop the world |
 | `Marking/`, `Relocation/` | Concurrent marking, the sweep, pacing and stalls; concurrent relocation |
 | `Native/` | Binding native code: the interface, units, publication, retirement, the compile thread, hot counters, dependencies |
-| `Foreign/` | Calling C: bindings, buffers, spans, errno, workers away in C |
+| `Foreign/` | Calling C: bindings, buffers, spans, errno, workers away in C; the bindings of an image and the table a Release app links |
 | `Shell/` | The host surface (`ShellVM`): no oop crosses it |
 | `Headless.swift` | The entry `kajo run` and `kajo test` use |
 

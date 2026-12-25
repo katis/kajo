@@ -301,40 +301,48 @@ package enum AOTLowering {
         return .success(out)
     }
 
+    /// The address of the lowering's function `name` and where the lowering
+    /// is (the library at `library`, or what `entry` finds), once its
+    /// interface is this side's.
+    static func located(_ name: String, library: String?) -> Result<(address: UnsafeRawPointer, entry: LoweringEntry), LoweringError> {
+        guard let found = library.map({ LoweringEntry.library($0) }) ?? entry() else {
+            return unsafe .failure(LoweringError(reason: notFound()))
+        }
+        typealias AbiFn = @convention(c) () -> UInt32
+        let abiAt: UnsafeRawPointer, at: UnsafeRawPointer
+        switch found {
+        case .linked:
+            guard let a = unsafe nativeMainImageSymbol("kajo_lower_abi"), let o = unsafe nativeMainImageSymbol(name) else {
+                return unsafe .failure(LoweringError(reason: "the lowering linked into this kajo lacks its entries"))
+            }
+            unsafe (abiAt, at) = (a, o)
+        case .library(let l):
+            switch unsafe (nativeLibrarySymbol(l, "kajo_lower_abi"), nativeLibrarySymbol(l, name)) {
+            case (.success(let a), .success(let o)):
+                unsafe (abiAt, at) = (a, o)
+            case (.failure(let e), _), (_, .failure(let e)):
+                return unsafe .failure(LoweringError(reason: "the lowering's library does not load: \(e)"))
+            }
+        }
+        let got = unsafe unsafeBitCast(abiAt, to: AbiFn.self)()
+        guard got == abi else {
+            let place = if case .library(let l) = found { "library \(l)" } else { "linked into this kajo" }
+            return unsafe .failure(LoweringError(reason: "the lowering \(place) has interface \(got), this kajo speaks \(abi)"))
+        }
+        return unsafe .success((at, found))
+    }
+
     /// The facts' bytes lowered into the object file at `path` (the tests'
     /// seam: a text of another version, a truncated one). `triple` is read
     /// as clang spells it (`loweringTriple`).
     package static func object(facts: [UInt8], flags: UInt64, triple: String = hostTriple, to path: String,
                                library: String? = nil) -> Result<LoweringReport, LoweringError> {
-        guard let found = library.map({ LoweringEntry.library($0) }) ?? entry() else {
-            return .failure(LoweringError(reason: notFound()))
-        }
-        typealias AbiFn = @convention(c) () -> UInt32
         typealias ObjectFn = @convention(c) (UnsafePointer<UInt8>, Int, UnsafePointer<CChar>, UInt64, UnsafePointer<CChar>,
                                              UnsafeMutableRawPointer, UnsafeMutablePointer<UInt8>, Int) -> Int32
-        let abiAt: UnsafeRawPointer, objectAt: UnsafeRawPointer
-        let lib: String
-        switch found {
-        case .linked:
-            lib = "this kajo"
-            guard let a = unsafe nativeMainImageSymbol("kajo_lower_abi"), let o = unsafe nativeMainImageSymbol("kajo_lower_object") else {
-                return .failure(LoweringError(reason: "the lowering linked into this kajo lacks its entries"))
-            }
-            unsafe abiAt = a
-            unsafe objectAt = o
-        case .library(let l):
-            lib = l
-            switch unsafe (nativeLibrarySymbol(l, "kajo_lower_abi"), nativeLibrarySymbol(l, "kajo_lower_object")) {
-            case (.success(let a), .success(let o)):
-                unsafe abiAt = a
-                unsafe objectAt = o
-            case (.failure(let e), _), (_, .failure(let e)):
-                return .failure(LoweringError(reason: "the lowering's library does not load: \(e)"))
-            }
-        }
-        let got = unsafe unsafeBitCast(abiAt, to: AbiFn.self)()
-        guard got == abi else {
-            return .failure(LoweringError(reason: "the lowering \(found == .linked ? "linked into this kajo" : "library " + lib) has interface \(got), this kajo speaks \(abi)"))
+        let objectAt: UnsafeRawPointer, found: LoweringEntry
+        switch unsafe located("kajo_lower_object", library: library) {
+        case .success(let l): unsafe (objectAt, found) = (l.address, l.entry)
+        case .failure(let e): return .failure(e)
         }
         let triple = loweringTriple(triple)
         let lower = unsafe unsafeBitCast(objectAt, to: ObjectFn.self)

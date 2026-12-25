@@ -27,7 +27,7 @@
 #      generated app's Debug build on the Mac links) and, from step 2,
 #      Prebuilt/lib/libkajo_lower.a (the lowering it links whole); and since
 #      calling C, part 5 (docs/modules/ffi-apps.md) CFFI and KajoForeign for
-#      macOS arm64 alone (what calls C, linked by that build when the
+#      macOS arm64 alone (what calls C, linked by the Mac's builds when the
 #      project's KAJO_FOREIGN is YES)
 #   4. the Kajo app: xcodebuild Release of the checkout's apps/KajoShell-macOS
 #      with MARKETING_VERSION=<version> and only the development image;
@@ -79,7 +79,8 @@ export_tree() {
 
 # The Release CLI of checkout $1 into $1/Prebuilt/bin/kajo, the lowering's
 # static library (the checkout's lower/, through its scripts/lower-build.sh,
-# the one place cargo is called) linked in whole; its two entries are kept
+# the one place cargo is called) linked in whole; its three entries (calling
+# C from apps, part 3: the table of C functions is the third) are kept
 # and exported (-u), and the copy is checked for them. Since the native
 # tier's part 2a (docs/modules/native-tier-compile.md) the memory front's
 # six entries too (`kajo run|test --compile`; a hardened kajo without the
@@ -92,7 +93,7 @@ build_cli() {
     || { tail -20 $work/lower-build.log; return 1; }
   local lowering=$work/lower/release/libkajo_lower.a
   [[ -f $lowering ]] || { print "no $lowering"; return 1; }
-  local link=(-Xlinker -force_load -Xlinker $lowering -Xlinker -u -Xlinker _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object)
+  local link=(-Xlinker -force_load -Xlinker $lowering -Xlinker -u -Xlinker _kajo_lower_abi -Xlinker -u -Xlinker _kajo_lower_object -Xlinker -u -Xlinker _kajo_lower_foreign_table)
   local e
   for e in memory_abi memory memory_release region_new region_free region_stats; do link+=(-Xlinker -u -Xlinker _kajo_lower_$e); done
   gtimeout 3600 swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link > $work/cli.log 2>&1 \
@@ -100,8 +101,8 @@ build_cli() {
   # Quoted (inlined sends, part 1a, step 0): an unquoted command
   # substitution is split at the spaces of a checkout's path.
   cp "$(swift build -c release --package-path $ck --scratch-path $work/cli --product kajo $link --show-bin-path)"/kajo $ck/Prebuilt/bin/kajo
-  [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(abi|object)$') == 2 ]] \
-    || { print "Prebuilt/bin/kajo does not export the lowering's two entries"; return 1; }
+  [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(abi|object|foreign_table)$') == 3 ]] \
+    || { print "Prebuilt/bin/kajo does not export the lowering's three entries"; return 1; }
   [[ $(nm -gU $ck/Prebuilt/bin/kajo | grep -cE ' _kajo_lower_(memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 6 ]] \
     || { print "Prebuilt/bin/kajo does not export the memory front's six entries"; return 1; }
   # The Mac apps under the hot JIT, part B: the same library, for a
@@ -111,8 +112,8 @@ build_cli() {
   # Not stripped (inlined sends, part 1a, step 0): `strip -S` took it from
   # 28.1 to 11.0 MB with its eight entries kept, and a generated app's
   # Debug build on the Mac then failed to link it (duplicate Rust symbols).
-  [[ $(nm -gU $ck/Prebuilt/lib/libkajo_lower.a 2>/dev/null | grep -cE ' _kajo_lower_(abi|object|memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 8 ]] \
-    || { print "Prebuilt/lib/libkajo_lower.a does not define the lowering's eight entries"; return 1; }
+  [[ $(nm -gU $ck/Prebuilt/lib/libkajo_lower.a 2>/dev/null | grep -cE ' _kajo_lower_(abi|object|foreign_table|memory_abi|memory|memory_release|region_new|region_free|region_stats)$') == 9 ]] \
+    || { print "Prebuilt/lib/libkajo_lower.a does not define the lowering's nine entries"; return 1; }
 }
 
 # The frameworks of checkout $1 into $1/Prebuilt, and its manifest.
@@ -194,7 +195,7 @@ build_frameworks() {
 // built for the compiler and linked by Debug alone, and (the Mac apps under
 // the hot JIT, part B) KajoAppJit, macOS only, linked by the Mac target's
 // Debug configuration alone with lib/libkajo_lower.a, and KajoForeign with
-// CFFI (libffi), macOS only, linked by the same configuration when the
+// CFFI (libffi), macOS only, linked by both of the Mac target's when the
 // project's KAJO_FOREIGN is YES.
 import PackageDescription
 

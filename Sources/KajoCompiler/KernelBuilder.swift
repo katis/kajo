@@ -27,6 +27,9 @@ public struct KernelBuild: Sendable {
         public let methods: Int
         /// Compile warnings (unconsumed pragmas), one line each.
         public let warnings: [String]
+        /// The test classes (`Plan.testClasses`): a release image holds no
+        /// sources, so only its build can name them.
+        public let testClasses: [String]
     }
 
     /// Module 9b: the package a source file belongs to: the name its
@@ -150,7 +153,8 @@ public struct KernelBuild: Sendable {
         if options.release { image.seal() }
         let bytes: [UInt8]
         do { bytes = try image.imageBytes() } catch { throw CompileError("saving the image: \(error)") }
-        return Result(image: bytes, classes: plan.classes.count, methods: plan.compiled.count, warnings: plan.warnings)
+        return Result(image: bytes, classes: plan.classes.count, methods: plan.compiled.count, warnings: plan.warnings,
+                      testClasses: plan.testClasses)
     }
 }
 
@@ -179,6 +183,11 @@ struct Plan {
     /// empty otherwise; the pattern's text last), as `sources` are.
     var signatureRecords: [String] = []
     var warnings: [String] = []
+    /// Calling C from apps, part 3 (docs/modules/ffi-apps.md): the classes
+    /// that inherit from `TestCase` and those whose file lies in the
+    /// directory `Tests` of its package, sorted. A Release app's table of C
+    /// functions takes no binding of one.
+    var testClasses: [String] = []
     /// Instance variable names (inherited first) and class-side ones.
     var instanceVariables: [String: [String]] = [:]
     var classInstanceVariables: [String: [String]] = [:]
@@ -220,6 +229,9 @@ struct Plan {
         for c in defs.sorted(by: { $0.name < $1.name }) { try place(c) }
         classes = ordered
         for c in ordered { if let t = fileTags[c.file] { tags[c.name] = t } }
+        var testCases: Set<String> = ["TestCase"]
+        for c in ordered where c.superclass.map(testCases.contains) == true { testCases.insert(c.name) }
+        testClasses = ordered.map(\.name).filter { tags[$0] == "Tests" || $0 != "TestCase" && testCases.contains($0) }.sorted()
 
         // Layouts: inherited names first; the format inherited unless given.
         var kinds: [String: String] = [:]

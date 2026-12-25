@@ -1,0 +1,15 @@
+# The kernel's C bindings, sorted by what a test class is (calling C from
+# apps, part 3): a Release app's table holds the kept ones.
+kept LibC class>>copyInto:from:size: memcpy
+kept LibC class>>copyTo:from:size: memcpy
+kept LibC class>>free: free
+kept LibC class>>malloc: malloc
+left-out ErrnoProbe class>>close: close
+left-out ErrnoProbe class>>closePlain: close
+left-out ForeignNoLibrary class>>f f
+left-out LibZ class>>compress:length:from:size: compress
+left-out LibZ class>>compressBound: compressBound
+left-out LibZ class>>crc32:bytes:length: crc32
+left-out LibZ class>>noSuchFunction kajo_no_such_function
+left-out LibZ class>>uncompress:length:from:size: uncompress
+left-out MainThreadProbe class>>pid getpid
