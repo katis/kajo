@@ -362,13 +362,32 @@ owner may overturn:
    own; an error recorded and not yet reported can be lost. Known, kept
    as a test of the model, not changed in part 3. A cancel by a group
    has no bound.
-5. **Two handlers that cancel the group.** To be modelled before it is
-   built: a block given with `onError:do:` runs in the failing task
-   inside an exit block, so an ask waits for its end; and a `cancel`
-   sent by a task of the group marks and asks and does not wait for
-   anything. The claim to add: a handler that began runs to its end.
-   If the model does not hold with that, part 3 stops there and hands
-   back with the trace.
+5. **Two handlers that cancel the group.** Modelled first as "a handler
+   runs to its end, and a cancel sent by a task of the group does not
+   wait" (2026-12-26, a run that stopped and committed nothing; its
+   patch and probes are in `~/kajo-scratch/task-groups/part3a/`). That
+   deadlocks when a handler cancels another group than its own: each
+   handler waits for the other group's task, and no ask can end a
+   handler. The main session saw the trace in a run of its own. A
+   wider rule of the build agent's ("a cancel from inside any handler
+   waits for nothing") holds in its probes. Decided instead, to be
+   modelled before anything is built, because it needs no knowledge of
+   who sends a cancel and also keeps a cancel off the UI's event loop
+   from waiting:
+    - **`cancel` never waits.** It marks the group, marks and asks
+      every task, and answers, whoever sends it.
+    - **The sender, when it is a task of the group**: in its handler it
+      is not asked (it is failing and ends after the handler);
+      otherwise it is asked last, so it ends in its own `cancel`.
+    - **A handler runs to its end**: the block of `onError:do:` runs in
+      the failing task inside an exit block.
+    - **Waiting is `wait`**, a word of its own: it answers when every
+      task has ended. The exit of `run:` is `cancel` and then the wait.
+      A task that sends `wait` to its own group is refused with an
+      error.
+   Claim 4 becomes: `run:` and `wait` answer last. The fifth claim: a
+   handler that began runs to its end. If the claims do not hold so,
+   the wider rule is the second try, and the run says which held.
 
 Part 3 is then: the model's change for 5 first; `TaskGroup`, `Promise`,
 `TimedOut`, `TaskCancelled` and their tests in `kernel/`, each rule of
