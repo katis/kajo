@@ -10,8 +10,8 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140, 141): part
-   3, a Release app's table; part 4, the iPhone. Then structures.
+1. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140, 141, 143):
+   part 4, the iPhone. Then structures.
 
 ## With the owner
 
@@ -22,6 +22,11 @@ Nothing here blocks work.
    `claude/rpc-isolation-study-a9975b`, not in master; it comes in on the
    owner's word. Its step 0 (a primitive number only in a kernel class)
    is a draft brief there, not yet reviewed by the main session.
+ - Calling C from a Release app (143): should the build check, after the
+   link, that each function came from the library its binding names
+   (recommended: not until someone meets it); may an app bind `malloc`,
+   `free` or `memcpy` from a library of its own, which the kernel's `LibC`
+   binds from the process (recommended: no, the build refuses by name).
  - The words "Release image" and "native"; the JIT as a shipped Mac app's
    default. The owner is thinking about it (117).
  - The view wrappers on C bindings later: recommended no, an Objective-C
@@ -65,11 +70,15 @@ Nothing here blocks work.
    its registration and numbers connections from 1: an old request could
    answer a new client (141; read, not tested). The `run:` check for a
    request forked and not yet started has no forcing test (141).
- - At the next change of the core's calling C: the VM says a host's
-   refusal without an engine handed (an app hands a stand-in today), and
-   the comment in `ForeignEngine.swift` that says no app hands one (140).
  - A project made before 2026-12-24 has no `KAJO_FOREIGN`, and over a new
-   checkout its refusal names a setting it lacks (140).
+   checkout its refusal names a setting it lacks (140). One made before
+   2026-12-25 has no table: its Release app says the setting is off, also
+   when it is `YES` (143).
+ - The comment of `Foreign class>>isAvailable` in the kernel still says
+   "on a development image" (143).
+ - Not tried in a Release app that calls C: the hardened runtime, an
+   archived build, `<mainThread>`, `<errno>`, a framework's link request,
+   a stripped binary (143).
  - `LiveClassTest>>testTheReleaseFlagRefusesClassChanges` returns at once
    in a development image and no gate runs it in a release image, so
    IMG-13 has no check (139; it passed once by hand). `LiveInstallTests`
@@ -104,14 +113,29 @@ A wrong answer, seen once; a cause forced, not seen by nature:
    its output printed no task's error. A second hit with a task that
    ended with no error would be another fault.
 
+A wrong library, not found out:
+
+ - A binding that names one library and a function another linked
+   library holds builds, and the Release app calls the other library's
+   function (143). The table says a function exists, not whose it is.
+
 Tests that can fail a gate with no fault in the change:
+
+ - `ForeignAwayFollowupTests.withTheSparesUsedUpTheWatcherSleeps` and
+   `ForeignFastWayTests.aReadingOfACallIsOfOneCall`, each in its broken
+   case, answered as the fixed rule would, once, in one `tsan-load`
+   (143). Under twelve loops and the sanitizer 20 of 20 passed on that
+   code and on the code before it; the gate once more passed. Leads, not
+   shown: the first counts over a second of the clock; the second pins
+   its reader's worker and not the worker that writes the next record.
 
  - `ForeignAwayTests.twoProcessesMeetInC`, the case of 8 workers and 8
    readers under the start's rule (a broken variant), hung once in the
    fast gate's `swift-test` (142): 0 percent CPU for twenty minutes,
    after its "started" line and before the line its bounded wait for
    the readers prints. Which wait is not known. Alone it passed 20 of 20; in the
-   whole bundle it is not counted.
+   whole bundle it is not counted. Since 143 it prints a line before
+   each entry into the VM, so a second hang names its wait.
  - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
