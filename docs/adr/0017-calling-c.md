@@ -32,7 +32,7 @@ Nothing is built yet. The design and its history are
    compiler is handed to an app. A host that hands nothing has a VM that
    calls no C: every shell, and every app but the one of "Built", part 5.
 7. **An app calls only the functions its build found in its image**; that
-   is a later part. A release image calls nothing until then.
+   is a later part ("Built", part 5, part 3). A release image calls nothing until then.
 8. **A target that serves a development session calls no C unless it was
    started with `--foreign on`** (main session). ADR 0011 promises that a
    client, an agent among them, reaches no file outside the project
@@ -211,4 +211,14 @@ sends, no argument and no environment variable changes it. An app with
 `YES` gives up ADR 0011's promise about files for whoever holds its pairing
 token. Decision 7 is narrowed by the owner's word: a Debug app finds a
 function by name, as `kajo run` does; only a Release app is held to the
-table its build made, and that is not built: a release image calls no C.
+table its build made.
+
+Part 5, part 3 (2026-12-25, `docs/modules/ffi-apps.md`): decision 7 for a
+Mac Release app. The build lists the functions the release image's methods
+bind, leaves out those of test classes (the owner, 2026-12-24: "Leave them
+out"), and writes them as references into an object the app links; a
+function that does not exist fails the link by name. The host reads the
+table out of its own binary and hands it to the VM, which in a release
+image looks a function up there and nowhere else: a running program can
+add none. A host that hands no table (`kajo` itself) has a release image
+that calls no C. iOS apps call none yet.

@@ -46,7 +46,7 @@ func scratchDirectory(_ tag: String) -> String {
         }
         // The same input twice: the same bytes.
         #expect(try generated(fixtureSpec) == files)
-        #expect(files.filter(\.executable).map(\.path) == ["scripts/build-images.sh", "scripts/build-native.sh"])
+        #expect(files.filter(\.executable).map(\.path) == ["scripts/build-foreign.sh", "scripts/build-images.sh", "scripts/build-native.sh"])
     }
 
     @Test func onlyDebugPlistsNameTheLocalNetwork() throws {
@@ -109,11 +109,6 @@ func scratchDirectory(_ tag: String) -> String {
                   # debug dylib), where the lowering's entries are looked up.
                   ENABLE_DEBUG_DYLIB: NO
                   KAJO_LOWERING: /path/to/kajo/Prebuilt/lib/libkajo_lower.a
-                  # What KAJO_FOREIGN (above) turns on: the frameworks that call
-                  # C, and the condition Sources/App.swift hands them in under.
-                  KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI
-                  KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
-                  SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
                   OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT \(lowering) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
 
         """
@@ -134,7 +129,7 @@ func scratchDirectory(_ tag: String) -> String {
             #expect(!config.contains("KajoAppJit") && !config.contains("KajoAOT") && !config.contains("kajo_lower"), "\(config)")
         }
         let app = try #require(files.first { $0.path == "Sources/App.swift" }).text
-        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#if KAJO_FOREIGN\nimport KajoForeign\n#endif\n#endif\n#endif\n"))
+        #expect(app.contains("import KajoApp\n#if DEBUG\nimport KajoAppDevelopment\n#if os(macOS)\nimport KajoAppJit\n#endif\n#endif\n#if KAJO_FOREIGN\nimport KajoForeign\n#endif\n"))
         #expect(app.contains("""
                 #if DEBUG && os(macOS) && KAJO_FOREIGN
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler, foreign: KajoForeign.engine)
@@ -142,6 +137,8 @@ func scratchDirectory(_ tag: String) -> String {
                 KajoApplication.main(app, development: Development(), compiler: KajoAppJit.compiler)
                 #elseif DEBUG
                 KajoApplication.main(app, development: Development())
+                #elseif KAJO_FOREIGN
+                KajoApplication.main(app, foreign: KajoForeign.engine)
                 #else
                 KajoApplication.main(app)
                 #endif
@@ -156,29 +153,33 @@ func scratchDirectory(_ tag: String) -> String {
         }
     }
 
-    /// Calling C, part 5, part 2 (docs/modules/ffi-apps.md): one setting, NO
-    /// as written, that the Mac target's Debug configuration alone reads;
-    /// the iOS target, every Release configuration and an iOS-only project
-    /// name nothing of what calls C.
-    @Test func callingCIsOneSettingOffAndOfTheMacDebugBuildAlone() throws {
+    /// Calling C from apps (docs/modules/ffi-apps.md): one setting, NO as
+    /// written, that the Mac target alone reads: both configurations take
+    /// the frameworks and the condition by it, Release the table its phase
+    /// writes too. The iOS target and an iOS-only project name nothing of
+    /// what calls C.
+    @Test func callingCIsOneSettingOffAndOfTheMacBuildsAlone() throws {
         let files = try generated(fixtureSpec)
         let yml = try #require(files.first { $0.path == "project.yml" }).text
         #expect(yml.components(separatedBy: "\n    KAJO_FOREIGN: NO\n").count == 2)
         #expect(!yml.contains("KAJO_FOREIGN: YES"))
-        for once in ["-framework KajoForeign -framework CFFI", "$(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))",
-                     "$(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))", "product: KajoForeign\n        link: false"] {
+        for once in ["-framework KajoForeign -framework CFFI", "$(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))",
+                     "$(KAJO_FOREIGN_TABLE_$(KAJO_FOREIGN))", "product: KajoForeign\n        link: false", "scripts/build-foreign.sh\"\n"] {
             #expect(yml.components(separatedBy: once).count == 2, "\(once) once")
         }
+        #expect(yml.components(separatedBy: "$(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))").count == 3, "Debug's link and Release's")
+        // The table is Release's: Debug finds a function by name.
+        let debug = try #require(yml.components(separatedBy: "Debug:").dropFirst().first?.components(separatedBy: "Release:").first)
+        #expect(debug.contains("KAJO_FOREIGN_LDFLAGS") && !debug.contains("KAJO_FOREIGN_TABLE"))
+        let phase = try #require(files.first { $0.path == "scripts/build-foreign.sh" }).text
+        #expect(phase.contains("if [[ ${CONFIGURATION:-} != Release || ${KAJO_FOREIGN:-NO} != YES ]]; then\n  rm -f $table\n  exit 0\n"))
+        for word in ["clang", "swiftc", ".c "] { #expect(!phase.contains(word), "a build phase runs no compiler: \(word)") }
         let ios = try #require(yml.range(of: "Sample-iOS:"))
         #expect(!yml[ios.lowerBound...].contains("FOREIGN") && !yml[ios.lowerBound...].contains("KajoForeign"))
-        for release in yml.components(separatedBy: "Release:").dropFirst() {
-            let config = release.components(separatedBy: "dependencies:").first ?? ""
-            #expect(!config.contains("FOREIGN") && !config.contains("KajoForeign"), "\(config)")
-        }
         var spec = fixtureSpec
         spec.platforms = [.iOS]
         for f in try generated(spec) {
-            #expect(!f.text.contains("FOREIGN") && !f.text.contains("KajoForeign"), "\(f.path)")
+            #expect(!f.text.contains("FOREIGN") && !f.text.contains("KajoForeign") && !f.path.contains("foreign"), "\(f.path)")
         }
     }
 
@@ -289,7 +290,7 @@ func scratchDirectory(_ tag: String) -> String {
         let d = scratchDirectory("write")
         defer { try? fm.removeItem(atPath: d) }
         let written = try AppProjectGenerator.write(fixtureSpec, into: d).get()
-        #expect(written.count == 13)
+        #expect(written.count == 14)
         let mode = try fm.attributesOfItem(atPath: d + "/scripts/build-images.sh")[.posixPermissions] as? Int
         #expect(mode == 0o755)
         #expect(fm.contents(atPath: d + "/src/package.st") == Data("Package { #name : #Sample }\n".utf8))
@@ -299,7 +300,7 @@ func scratchDirectory(_ tag: String) -> String {
         let empty = scratchDirectory("empty")
         try fm.createDirectory(atPath: empty, withIntermediateDirectories: true)
         defer { try? fm.removeItem(atPath: empty) }
-        #expect((try? AppProjectGenerator.write(fixtureSpec, into: empty).get())?.count == 13)
+        #expect((try? AppProjectGenerator.write(fixtureSpec, into: empty).get())?.count == 14)
         let file = scratchDirectory("file")
         fm.createFile(atPath: file, contents: Data("x".utf8))
         defer { try? fm.removeItem(atPath: file) }

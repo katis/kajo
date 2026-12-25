@@ -41,8 +41,11 @@
 # protocol to call C, and says why it does not; a second project, over a
 # checkout and in a directory whose paths have a space, with KAJO_FOREIGN
 # set to YES as a developer sets it, calls getpid and zlib's crc32 in its
-# Mac Debug build, and its Release and iOS builds hold nothing of what calls
-# C, as every product of the first project.
+# Mac Debug build; its Mac Release build calls the same from the app's own
+# classes, through the table its build made, and not what a test class
+# binds; a function that does not exist fails that build by name; and its
+# iOS builds hold nothing of what calls C, as every product of the first
+# project.
 #
 #   scripts/new-check.sh [outdir]      (DD overrides the DerivedData root)
 #   KAJO_CHECKOUT=<dir> scripts/new-check.sh [outdir]
@@ -110,14 +113,17 @@ strs() {
   # The Release module's part 2 (docs/modules/cranelift-release.md): no app
   # holds anything of the lowering (lower/, a tool's library).
   print -n "lowering=$(strings -a $1 | grep -c -i -e kajo_lower -e cranelift) "
-  # Part B: the lowering's exported entries (eight in a Mac Debug app).
+  # Part B: the lowering's exported entries (nine in a Mac Debug app,
+  # which links the library whole; it uses eight).
   print -n "lower_entries=$(nm -gU $1 2>/dev/null | grep -c ' _kajo_lower_') "
 }
 plistkeys() { plutil -p $1 | grep -cE "NSBonjourServices|NSLocalNetworkUsageDescription" }
 # Calling C, part 1 (docs/modules/ffi-call.md): no product holds libffi's
-# or KajoForeign's symbols, but (part 5, part 2) the Mac Debug build of a
-# project whose KAJO_FOREIGN is YES.
+# or KajoForeign's symbols, but (part 5, parts 2 and 3) the Mac builds of a
+# project whose KAJO_FOREIGN is YES; `table` counts the section of the
+# functions a Release app calls, which is its Release build's alone.
 foreign() { print -n "ffi=$(nm $1 2>/dev/null | grep -c -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z]+)$') KajoForeign=$(nm $1 2>/dev/null | grep -c '[0-9]KajoForeign') " }
+table() { otool -l $1 2>/dev/null | grep -c "sectname __kajo_ffi" }
 # Types 2 (docs/modules/types-2.md): the type checker's classes and the
 # kernel's signatures without a method (the type table's text) in an
 # image's bytes: none in a Release image, both in a Debug one.
@@ -143,13 +149,15 @@ check() {
   local tag=$1 bin=$2 plist=$3 img=$4 want=$5
   local sy=$(symbols $bin) st=$(strs $bin) pk=$(plistkeys $plist) rf=$(refuses $img) ty=$(types $img) fo=$(foreign $bin)
   local bytes=$(stat -f %z $bin) imgbytes=$(stat -f %z $img)
-  print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}${fo}plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
-  if [[ $want == debug-foreign ]]; then
+  print "$tag: binary_bytes=$bytes image_bytes=$imgbytes ${sy}${st}${ty}${fo}table=$(table $bin) plist_keys=$pk image_refuses_to_serve=$rf $(loop_of $bin)"
+  [[ $(table $bin) == $([[ $want == release-foreign ]] && print 1 || print 0) ]] \
+    || { print "$tag: FAILED the table of C functions is a Release build's with KAJO_FOREIGN on, and no other's"; fail=1; }
+  if [[ $want == *-foreign ]]; then
     [[ $fo != "ffi=0 "* && $fo != *" KajoForeign=0 " ]] || { print "$tag: FAILED the foreign check (KAJO_FOREIGN is YES and the app lacks libffi or KajoForeign)"; fail=1; }
   else
     [[ $fo == "ffi=0 KajoForeign=0 " ]] || { print "$tag: FAILED the foreign check (an app holds libffi or KajoForeign)"; fail=1; }
   fi
-  if [[ $want == release ]]; then
+  if [[ $want == release* ]]; then
     [[ $sy == *"KajoDev=0 KajoAppDevelopment=0 KajoCompiler=0 KajoShellCore=0 KajoAOT=0 KajoAppJit=0 "* && $sy != *"KajoVM=0 "* && $st == "_kajo-dev._tcp=0 kajo-pairing-token=0 DNSServiceRegister=0 lowering=0 lower_entries=0 " && $ty == "checker_classes=0 signature_text=0 " && $pk == 0 && $rf == 1 ]] \
       || { print "$tag: FAILED the release checks"; fail=1; }
   else
@@ -157,7 +165,7 @@ check() {
       || { print "$tag: FAILED the debug checks"; fail=1; }
     # Part B: the compiler in a Mac Debug product, none in an iOS one.
     if [[ $want == (debug-compiler|debug-foreign) ]]; then
-      [[ $sy != *"KajoAOT=0 "* && $sy != *"KajoAppJit=0 "* && $st == *" lower_entries=8 "* && $st != *" lowering=0 "* ]] \
+      [[ $sy != *"KajoAOT=0 "* && $sy != *"KajoAppJit=0 "* && $st == *" lower_entries=9 "* && $st != *" lowering=0 "* ]] \
         || { print "$tag: FAILED the compiler checks (the Mac Debug product holds the compiler)"; fail=1; }
     else
       [[ $sy == *"KajoAOT=0 KajoAppJit=0 "* && $st == *" lowering=0 lower_entries=0 "* ]] \
@@ -301,13 +309,13 @@ bound macos-release $nl
 # copies it to Application Support still lowers.
 cfiles=$(find $proj/.build/kajo -name '*.c' | wc -l | tr -d ' ')
 inscript=$(grep -c -e clang -e '\.c\b' $proj/scripts/build-native.sh)
-entries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(abi|object)$')
+entries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(abi|object|foreign_table)$')
 # The native tier's part 2a: the memory front's six entries (kajo --compile).
 mentries=$(nm -gU $ck/Prebuilt/bin/kajo 2>/dev/null | grep -cE ' _kajo_lower_(memory_abi|memory|memory_release|region_new|region_free|region_stats)$')
 rm -rf $work/support && mkdir -p $work/support && ditto $ck $work/support/copied
 copied=$(env -u KAJO_LOWER_LIB $work/support/copied/Prebuilt/bin/kajo aot $proj/.build/kajo/app-release.img -o $work/support/lowered 2>&1 | grep -o 'lowering=[a-z]*')
 print "macos-release: c_files=$cfiles clang_or_c_in_script=$inscript kajo_lowering_entries=$entries kajo_memory_entries=$mentries copied_checkout_${copied:-lowering=none} checkout_kajo_$(loop_of $ck/Prebuilt/bin/kajo)"
-[[ $cfiles == 0 && $inscript == 0 && $entries == 2 && $mentries == 6 && $copied == lowering=linked ]] \
+[[ $cfiles == 0 && $inscript == 0 && $entries == 3 && $mentries == 6 && $copied == lowering=linked ]] \
   || { print "macos-release: FAILED the phase is not the lowering's alone, or the checkout's kajo does not have it linked in"; fail=1; }
 # The allow-jit entitlement (decision 98's answer; scripts/kajo.entitlements,
 # which scripts/dist.sh signs both copies of kajo with): the checkout's
@@ -440,10 +448,114 @@ check foreign-macos-debug-off $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resource
 nm $fapp/MacOS/Sample | grep -E ' _(ffi_call|ffi_prep_cif|kajo_ffi_[a-z_]+)$' > $out/foreign-no-nm.txt
 otool -L $fapp/MacOS/Sample > $out/foreign-no-otool.txt
 print "foreign: yes_bytes=$fbytes no_bytes=$(stat -f %z $fapp/MacOS/Sample) more=$(( fbytes - $(stat -f %z $fapp/MacOS/Sample) )) same_libraries=$(cmp -s $out/foreign-yes-otool.txt $out/foreign-no-otool.txt && print 1 || print 0)"
-# Release and iOS hold nothing of it with the setting on.
-build Sample-macOS Release foreign-macos-release KAJO_NATIVE=NO
+# Calling C from apps, part 3: the Release build. The app's own classes bind
+# a function of the process and one of a named library, and a class in
+# src/Tests/ one that does not exist, which the table leaves out: the link
+# holds. A Release app serves nothing, so the app says what each answered.
+mkdir -p $fproj/src/Tests
+cat > $fproj/src/CProbe.class.st <<'EOF'
+"What new-check asks of a Release app that calls C."
+Class { #name : #CProbe, #superclass : #Object }
+
+{ #category : #calls }
+CProbe class >> library [
+	<library: ''>
+]
+
+{ #category : #calls }
+CProbe class >> getpid ^<Int32> [
+	<cfunction: 'getpid'>
+]
+
+{ #category : #asking }
+CProbe class >> ask: aBlock [
+	^ '[' , ([aBlock value printString] on: Error do: [:e | e class name , ': ' , e messageText]) , ']'
+]
+
+{ #category : #asking }
+CProbe class >> report [
+	Transcript show: 'c-probe whyNot=' , (self ask: [Foreign whyNot]) , ' getpid=' , (self ask: [self getpid])
+		, ' crc32=' , (self ask: [CProbeZ crc32: 0 bytes: 'abc' length: 3]) , ' test=' , (self ask: [CProbeInTests missing]); cr
+]
+EOF
+cat > $fproj/src/CProbeZ.class.st <<'EOF'
+"A binding of a library named by its class."
+Class { #name : #CProbeZ, #superclass : #Object }
+
+{ #category : #calls }
+CProbeZ class >> library [
+	<library: 'z' macOS: 'libz.dylib' linux: 'libz.so.1'>
+]
+
+{ #category : #calls }
+CProbeZ class >> crc32: crc <UInt64> bytes: buf <ByteArray> length: n <UInt32> ^<UInt64> [
+	<cfunction: 'crc32'>
+	<length: #n of: #buf>
+]
+EOF
+cat > $fproj/src/Tests/CProbeInTests.class.st <<'EOF'
+"A test class by its place: its binding is in no Release app's table."
+Class { #name : #CProbeInTests, #superclass : #CProbe }
+
+{ #category : #calls }
+CProbeInTests class >> missing ^<Int32> [
+	<cfunction: 'kajo_no_such_function'>
+]
+EOF
+sed -i '' $'s/^\twindow show\\.$/\twindow show.\\\n\tCProbe report./' $fproj/src/SampleApp.class.st
+# What a launched Release app's probe said, getpid as `pid` when it is the
+# app's own. Bounded; the app is ended by its path.
+probe() {  # <binary> <out>
+  local app i=0
+  ( gtimeout 60 $1 > $2 2>&1 & )
+  while (( i < 280 )) && ! grep -q '^transcript: c-probe' $2 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+  app=$(pgrep -f "^$1" | head -1)
+  pkill -f "^$1" 2>/dev/null
+  sed -n 's/^transcript: c-probe //p' $2 | sed "s/getpid=\[${app:-none}\]/getpid=[pid]/"
+}
+missing="the function 'kajo_no_such_function' is not in this app's table"
+offrelease=${offwords/build Debug again/build Release again}
 fapp=$DD/Build/Products/Release/Sample.app/Contents
-check foreign-macos-release $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resources/kajo/app.img release
+build Sample-macOS Release foreign-macos-release
+check foreign-macos-release $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resources/kajo/app.img release-foreign
+fbytes=$(stat -f %z $fapp/MacOS/Sample)
+nm -m $fapp/MacOS/Sample > $out/foreign-release-yes-nm.txt
+otool -l $fapp/MacOS/Sample > $out/foreign-release-yes-otool.txt
+otool -l $fproj/.build/kajo/foreign/kajo_foreign.o > $out/foreign-table-otool.txt
+grep -E '^ *(C function |.*functions=)' $out/build-foreign-macos-release.log
+said=$(probe $fapp/MacOS/Sample $out/launch-foreign-release-yes.txt)
+print -r -- "foreign-macos-release: foreign $said"
+[[ $said == "whyNot=[nil] getpid=[pid] crc32=[891568578] test=[ForeignError: $missing]" ]] \
+  || { print "foreign-macos-release: FAILED a Release app built with KAJO_FOREIGN=YES does not call the functions of its table and no other"; fail=1; }
+build Sample-macOS Release foreign-macos-release-again
+print "foreign-macos-release-again: linked=$(grep -c '^Ld ' $out/build-foreign-macos-release-again.log)"
+# A function that does not exist, bound outside the test classes: the build
+# fails and names it and its method. The next build, without it, links.
+cp $fproj/src/CProbeZ.class.st $work/CProbeZ.st
+cat >> $fproj/src/CProbeZ.class.st <<'EOF'
+
+{ #category : #calls }
+CProbeZ class >> gone ^<Int32> [
+	<cfunction: 'kajo_gone_function'>
+]
+EOF
+gtimeout 3600 xcodebuild -project $xcode -scheme Sample-macOS -configuration Release -derivedDataPath $DD build > $out/build-foreign-missing.log 2>&1
+rc=$?
+print "foreign-missing: exit=$rc $(grep -A1 '"_kajo_gone_function"' $out/build-foreign-missing.log | tr -s ' \n' ' ')"
+[[ $rc != 0 ]] && grep -A1 '"_kajo_gone_function", referenced from:' $out/build-foreign-missing.log | grep -q 'CProbeZ class>>gone' \
+  || { print "foreign-missing: FAILED a function that does not exist did not fail the build by its name and its method's"; fail=1; }
+cp $work/CProbeZ.st $fproj/src/CProbeZ.class.st
+# The same project with the setting off on the line: no engine, no table.
+build Sample-macOS Release foreign-macos-release-off KAJO_FOREIGN=NO
+check foreign-macos-release-off $fapp/MacOS/Sample $fapp/Info.plist $fapp/Resources/kajo/app.img release
+nm -m $fapp/MacOS/Sample > $out/foreign-release-no-nm.txt
+otool -l $fapp/MacOS/Sample > $out/foreign-release-no-otool.txt
+said=$(probe $fapp/MacOS/Sample $out/launch-foreign-release-no.txt)
+print -r -- "foreign-macos-release-off: foreign $said"
+[[ $said == "whyNot=['$offrelease'] getpid=[ForeignError: $offrelease] crc32=[ForeignError: $offrelease] test=[ForeignError: $offrelease]" ]] \
+  || { print "foreign-macos-release-off: FAILED a Release app built with KAJO_FOREIGN=NO does not say so, or called C"; fail=1; }
+print "foreign: release_yes_bytes=$fbytes release_no_bytes=$(stat -f %z $fapp/MacOS/Sample) more=$(( fbytes - $(stat -f %z $fapp/MacOS/Sample) ))"
+# iOS holds nothing of it with the setting on.
 build Sample-iOS Debug foreign-ios-debug -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 fapp=$DD/Build/Products/Debug-iphoneos/Sample.app
 check foreign-ios-debug $fapp/Sample.debug.dylib $fapp/Info.plist $fapp/kajo/app.img debug

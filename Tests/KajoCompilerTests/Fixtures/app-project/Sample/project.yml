@@ -24,9 +24,10 @@ settings:
     KAJO_NATIVE: YES
     KAJO_NATIVE_LDFLAGS_YES: -Wl,-force_load,$(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
     KAJO_NATIVE_LDFLAGS_NO: ""
-    # YES lets the Mac's Debug build call C functions, for everyone who
-    # holds its pairing token too; NO (the default) links nothing that
-    # can. Release and iOS builds call no C either way.
+    # YES lets the Mac app call C functions: its Debug build any, for
+    # everyone who holds its pairing token too, its Release build those
+    # its image binds; NO (the default) links nothing that can. iOS
+    # builds call no C either way.
     KAJO_FOREIGN: NO
     GENERATE_INFOPLIST_FILE: NO
     PRODUCT_NAME: Sample
@@ -43,6 +44,11 @@ targets:
         ENABLE_HARDENED_RUNTIME: NO
         # The prebuilt Kajo is Apple silicon only.
         ARCHS: arm64
+        # What KAJO_FOREIGN (above) turns on: the frameworks that call C,
+        # and the condition Sources/App.swift hands them in under.
+        KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI
+        KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
       configs:
         Debug:
           INFOPLIST_FILE: Info-macOS-Debug.plist
@@ -50,15 +56,13 @@ targets:
           # debug dylib), where the lowering's entries are looked up.
           ENABLE_DEBUG_DYLIB: NO
           KAJO_LOWERING: /path/to/kajo/Prebuilt/lib/libkajo_lower.a
-          # What KAJO_FOREIGN (above) turns on: the frameworks that call
-          # C, and the condition Sources/App.swift hands them in under.
-          KAJO_FOREIGN_LDFLAGS_YES: -framework KajoForeign -framework CFFI
-          KAJO_FOREIGN_CONDITION_YES: KAJO_FOREIGN
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(KAJO_FOREIGN_CONDITION_$(KAJO_FOREIGN))
           OTHER_LDFLAGS: $(inherited) -framework KajoAppDevelopment -framework KajoDev -framework KajoAppJit -framework KajoAOT "-Wl,-force_load,$(KAJO_LOWERING)" -Wl,-u,_kajo_lower_abi -Wl,-u,_kajo_lower_object -Wl,-u,_kajo_lower_memory_abi -Wl,-u,_kajo_lower_memory -Wl,-u,_kajo_lower_memory_release -Wl,-u,_kajo_lower_region_new -Wl,-u,_kajo_lower_region_free -Wl,-u,_kajo_lower_region_stats $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN))
         Release:
           INFOPLIST_FILE: Info-macOS-Release.plist
-          OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE))
+          # And the table of the C functions the release image binds, the
+          # only ones a Release app calls (scripts/build-foreign.sh).
+          KAJO_FOREIGN_TABLE_YES: '"$(PROJECT_DIR)/.build/kajo/foreign/kajo_foreign.o"'
+          OTHER_LDFLAGS: $(inherited) $(KAJO_NATIVE_LDFLAGS_$(KAJO_NATIVE)) $(KAJO_FOREIGN_LDFLAGS_$(KAJO_FOREIGN)) $(KAJO_FOREIGN_TABLE_$(KAJO_FOREIGN))
     dependencies:
       - package: Kajo
         product: KajoApp
@@ -80,6 +84,13 @@ targets:
           - $(PROJECT_DIR)/.build/kajo/native/$(PLATFORM_NAME)/libkajo_native.a
         script: |
           "$PROJECT_DIR/scripts/build-native.sh"
+      - name: Build the table of C functions
+        basedOnDependencyAnalysis: false
+        # The object the Release link takes (KAJO_FOREIGN_TABLE_YES).
+        outputFiles:
+          - $(PROJECT_DIR)/.build/kajo/foreign/kajo_foreign.o
+        script: |
+          "$PROJECT_DIR/scripts/build-foreign.sh"
     postBuildScripts:
       - name: Build the image
         basedOnDependencyAnalysis: false

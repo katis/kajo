@@ -21,6 +21,8 @@ import Foundation
 //                             configuration with the checkout's prebuilt kajo
 //   <Name>/scripts/build-native.sh  the build phase before it: a Release
 //                             build's native module, lowered by the same kajo
+//   <Name>/scripts/build-foreign.sh  the Mac target's: the table of the C
+//                             functions its Release build calls (KAJO_FOREIGN)
 //   <Name>/.gitignore, README.md
 
 /// Where the generated project's Kajo comes from: a distribution checkout
@@ -268,6 +270,7 @@ public enum AppProjectGenerator {
             GeneratedFile(path: "README.md", text: t.readme, executable: false),
             GeneratedFile(path: "Sources/App.swift", text: t.mainSwift, executable: false),
             GeneratedFile(path: "project.yml", text: t.projectYML, executable: false),
+        ] + (spec.has(.macOS) ? [GeneratedFile(path: "scripts/build-foreign.sh", text: t.buildForeign, executable: true)] : []) + [
             GeneratedFile(path: "scripts/build-images.sh", text: t.buildImages, executable: true),
             GeneratedFile(path: "scripts/build-native.sh", text: t.buildNative, executable: true),
             GeneratedFile(path: "src/\(spec.name)App.class.st", text: t.appClass, executable: false),
