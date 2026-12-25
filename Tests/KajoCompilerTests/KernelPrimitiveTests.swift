@@ -154,16 +154,33 @@ PrimitiveRuleHolder class >> run [
 ]
 """
 
+/// An app's class whose `initialize` the image build runs.
+private func appSource(_ side: String, _ pragma: String) -> String {
+    """
+    Class { #name : #App, #superclass : #Object, #classInstVars : [ 'ran' ] }
+
+    App class >> initialize [ ran := 41 + 1 ]
+
+    App class >> ran [ ^ ran ]
+
+    App\(side) >> probe [
+        \(pragma)
+        ^ 0
+    ]
+    """
+}
+
 private typealias SourceFile = (file: String, text: [UInt8], tag: String?)
 
 private func source(_ file: String, _ text: String) -> SourceFile { (file, Array(text.utf8), nil) }
 
-/// The kernel, KernelGone with it, and an app's two classes.
+/// The kernel, KernelGone with it, and an app's three classes.
 private let ruleImage: [UInt8] = {
     let kernel = try! KernelBuild.sources(in: [kernelDirectory])
     return try! KernelBuild.build(kernel: kernel + [source(kernelDirectory + "/KernelGone.class.st", goneSource)],
                                   others: [source("src/PrimitiveRuleProbe.class.st", probeSource),
-                                           source("src/PrimitiveRuleHolder.class.st", holderSource)]).image
+                                           source("src/PrimitiveRuleHolder.class.st", holderSource),
+                                           source("src/App.class.st", appSource(" class", ""))]).image
 }()
 
 @Suite(.serialized) struct KernelPrimitiveTests {
@@ -190,10 +207,12 @@ private let ruleImage: [UInt8] = {
         } else {
             #expect(other.isEmpty)
         }
+        // With the rule on, KernelTestParts runs it with the rest of them.
+        guard broken else { return }
         let (_, kernelLines) = runKernelTests(kernelImage, ["--filter", "LiveCompileTest>>testAPrimitiveIsTheKernelsOnly"], switches: switches)
         let kernel = TestReport(kernelLines)
-        print("rule broken=\(broken): the kernel's test: \(kernel.passed) passed, \(kernel.failures)")
-        #expect(kernel.total == 1 && kernel.passed == (broken ? 0 : 1))
+        print("rule broken: the kernel's test: \(kernel.passed) passed, \(kernel.failures)")
+        #expect(kernel.total == 1 && kernel.passed == 0)
     }
 
     /// The development protocol's requests are answered with the reason, and
@@ -226,31 +245,21 @@ private let ruleImage: [UInt8] = {
 
     /// The image build runs what it makes before any loader sees it, so it
     /// refuses the class's method itself, by file and line, before a method
-    /// is made. The control is the same class without the primitive: its
-    /// `initialize` runs in the build and the image holds what it did.
+    /// is made. The control is the same class without the primitive, in
+    /// `ruleImage`: its `initialize` ran in that build and the image holds
+    /// what it did. (The refusals build the small kernel: the whole one is
+    /// compiled once for this suite.)
     @Test(arguments: ["", " class"])
     func theBuildRefusesAnAppsPrimitiveBeforeAnythingRuns(side: String) throws {
-        let app = source("src/App.class.st", """
-        Class { #name : #App, #superclass : #Object, #classInstVars : [ 'ran' ] }
-
-        App class >> initialize [ ran := 41 + 1 ]
-
-        App class >> ran [ ^ ran ]
-
-        App\(side) >> probe [
-            <primitive: 19>
-            ^ 0
-        ]
-        """)
-        let kernel = try KernelBuild.sources(in: [kernelDirectory])
+        let app = source("src/App.class.st", appSource(side, "<primitive: 19>"))
+        let kernel = miniKernel.map { ($0.file, $0.text, nil) as SourceFile }
         var message = "built"
         do { _ = try KernelBuild.build(kernel: kernel, others: [app]) } catch { message = "\(error)" }
         print("the build: \(message)")
         #expect(message.contains("src/App.class.st:7: App\(side)>>probe: \(rule(19))"))
-        // The form that names no kernel takes the first file's directory.
+        // The form that names no kernel: its first file lies elsewhere.
         #expect(throws: CompileError.self) { _ = try KernelBuild.build(kernel + [app]) }
-        let plain = source(app.file, String(decoding: app.text, as: UTF8.self).replacingOccurrences(of: "<primitive: 19>", with: ""))
-        let image = try Image.load(image: KernelBuild.build(kernel: kernel, others: [plain]).image)
+        let image = try Image.load(image: ruleImage)
         defer { image.destroy() }
         #expect(try answerOf(image, "App", "ran") == 42)
     }
