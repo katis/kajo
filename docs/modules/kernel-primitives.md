@@ -5,10 +5,11 @@
 The brief, since 2026-12-25. Written as a draft on 2026-12-24 by the
 study session of `docs/modules/remote-and-isolates.md`; read whole by the
 main session, which folded its five additions into the parts below and
-made it its own. Nothing is built. Nothing of Kajo was run for it: every
-fact below is a reading of the tree at 8778e875, with its file and line,
-and is to be checked before it is built on (calling C from apps, parts 3
-and 4, went into the same area since: decisions 143 and 145).
+made it its own. Built on 2026-12-25 ("As built", at the end). Nothing of
+Kajo was run for the brief: every fact below is a reading of the tree at
+8778e875, with its file and line, and is to be checked before it is built
+on (calling C from apps, parts 3 and 4, went into the same area since:
+decisions 143 and 145).
 
 The owner, 2026-12-24, on that proposal's question 7 (the two
 experiments, then stage 0 built first): yes. Stage 0 is the first of
@@ -461,3 +462,123 @@ each goes to the owner as built, to confirm or change.
   how a release image finds a C function.
 - Whether the native tier reads a method's primitive number in a way
   the mark should be part of. Nothing read suggests it.
+
+## As built (2026-12-25)
+
+Parts 2 to 4, by a build agent, from 7bdb79de. Raw files are in
+`~/kajo-scratch/rpc-study/stage0/build/`.
+
+### Not met, and what is not shown
+
+- The bar's "once by hand through the browser" was done on the browser's
+  own code on a serving image, headless (`browser.txt`, a scratch test that
+  is not committed): it accepted `Object>>identityHash` with its primitive,
+  wrote the file and showed the refusal for a class without the mark. No
+  window was clicked.
+- `process.evaluate` cannot carry a primitive, so it has no refusal of the
+  rule: its text goes into a block, where a pragma is a compile error
+  (`testKeepsAFramesDoitWithoutAPrimitive`).
+- Position 5, "costs nothing a measurement can see", is argued and not
+  measured: the rule runs when a method is made, a class is planned or an
+  image is loaded, and no hot path changed.
+- The rule confines nothing yet, as the brief says: any code can compile
+  into a kernel class, and an app's extension of one may have a primitive.
+
+### The rule
+
+`primitiveProblem` (`Sources/KajoVM/ObjectModel/PrimitiveRule.swift`)
+answers why a method of a class may not have a primitive, or nil. It reads
+the mark of the class the methods are for: `Foo class` has the mark of
+`Foo`. 0 and 173 are free of it. Who asks:
+
+| Asker | Covers |
+|---|---|
+| `verifyHeapMethod` | the make (143) and so every compile, doit, request and Tonel load; install (97); redefine (146); the image loader |
+| `Image.installKernelMethods`, planning | the image build, by file and line, before a method is made |
+| `Image.check`, the kasm loader's planning | a method kasm adds to a class that was there before; a kasm program's own classes all have the mark |
+
+The third was not in the brief. No command reaches it with a class that has
+no mark; it is there so that no way to make a method in an image is without
+the question.
+
+One text for every asker: "a primitive (19) in a class that is not the
+kernel's: write its file under kernel/ and build the image again". The brief
+gave the advice to a class defined in the running image only; the VM cannot
+tell that class from one of the app's build, and the advice holds for both.
+Install answers as it did, without the reason. The image loader now names
+the method (`method P class>>h (@188): ...`) for every refusal of the
+verifier.
+
+### The mark
+
+Bit 23 of the class format (`ClassFormat.kernelBit`), set in three places:
+the well-known definitions, the kasm loader, and `defineKernelClasses` for a
+class the builder says is the kernel's. `KernelBuild.build(kernel:others:)`
+says so by the list a file is in; `kajo build-image` gives its first plain
+directory as the kernel, an empty one too, `kajo test` gives `kernel/`. The
+form without the two lists is the tests': the kernel is the first file's
+package directory. Define makes a class without the mark; redefine keeps it.
+
+### Held after its class is gone
+
+A class-side method with a primitive that is held after its kernel class was
+removed and freed: its metaclass names no class, so there is no mark. The
+rule lets it lie in an image when that metaclass is in no class table and
+its method dictionary is nil. It is safe because nothing can run it: no
+lookup finds it, 85 refuses a primitive, 97 refuses a class that is not in
+the table. Without the exception the saved image does not load
+(`no-exception.txt`). A kernel class removed and defined again has no mark.
+
+`replaceMethodInStop` stays test-only and copies without verifying; its
+comment says what a caller outside the tests would owe.
+
+### Tests
+
+| Path | Test |
+|---|---|
+| Compile, on both sides; 173; a kernel class edited live | kernel `LiveCompileTest>>testAPrimitiveIsTheKernelsOnly` |
+| Compile in a class of the app's build; a doit; a Tonel file and an extension; a redefinition refused whole; a class defined again; a reshape keeps the mark | `KernelPrimitiveTests.everyWayToAMethodAsksTheRule` |
+| `method.compile`, `class.define` and then a compile, `evaluate`; a kernel method edited by a request | `theProtocolsRequestsAskTheRule` |
+| The image build | `theBuildRefusesAnAppsPrimitiveBeforeAnythingRuns`, `theHostSaysWhichFilesAreTheKernels`, `theCommandsFirstDirectoryIsTheKernels` |
+| Install (97) | `PrimitiveRuleTests.installRefusesAPrimitiveInAClassWithoutTheMark` |
+| The image loader, both sides | `theLoaderRefusesAPrimitiveInAClassWithoutTheMark` |
+| kasm onto a class without the mark | `kasmGivesAClassWithoutTheMarkNoPrimitive` |
+| The held method | `aHeldMethodOfAFreedKernelClassDoesNotStopAnImageFromLoading` |
+
+The broken variant is `TestSwitches.anyClassMayCarryAPrimitive`. With it the
+kernel's test, six of the probe's nine, the loader's and the install's
+fail or load, as each asserts; the three others hold with the rule off too
+and say so in their names. On the starting commit the kernel's test fails
+with "LivePrimitiveSample took a primitive" (`before-kernel-test.txt`).
+
+The fuzzer's entry makes methods in a kasm class, which has the mark, so it
+is as it was.
+
+### Expected results that changed
+
+- The image file's version, 7. An older image: "unsupported image version 6
+  (an older image: this kajo reads version 7; build it again from its
+  sources)".
+- `ImageFileTests`: the bad version is the present one plus one; version 6
+  joins the refused ones.
+- Seven fuzz seeds. Against the seeds the starting commit's code writes they
+  differ in the version byte and 29 to 31 mark bits, nothing else
+  (`seed-diff-start-rewritten.txt`). Against the kept files they differ in
+  more: those were written before the fused bytecodes.
+
+No golden checksum, no generated project's fixture, no other fixture.
+
+### The starting positions
+
+1 wrong (part 1). 2, 4, 6, 7 and 8 right. 3 right for fixtures in source,
+wrong for the kept seeds. 5 argued.
+
+### The three questions, as built
+
+1. The mark, not the list. The list would be 191 rows for 158 numbers and
+   rows for 48 test files (part 1's count).
+2. The first plain directory. A `--kernel` option would change the
+   generated project's script and its fixture, an expected result, and every
+   script that names a second directory.
+3. No switch. It would need a host's flag, a field of the VM's
+   configuration and a second path in define, which a session could reach.
