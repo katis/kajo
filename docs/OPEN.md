@@ -16,7 +16,7 @@ Nothing here blocks work.
 2. Meanwhile, as decided (144): task groups as kernel classes and remote
    messages inside one image (`docs/modules/remote-and-isolates.md`).
    Task groups first (`docs/modules/task-groups-kernel.md`): part 1 ran
-   (149); parts 2 and 3, the model and groups that are handed over, are
+   (149), the model is in (150); part 3, the classes in `kernel/`, is
    built next. `fork` as a spawn waits for the owner (below).
 
 ## With the owner
@@ -34,6 +34,11 @@ Nothing here blocks work.
    new variable in the VM (recommended) or by walking the stack. A
    broken promise of a plain `fork` that nobody asked would only be
    reported, never be a group's error (recommended: accept).
+ - Task groups as modelled (150), to overturn if either reads wrong: a
+   failure does not stop the block of `run:` itself, so inside it a task
+   is waited for through its promise only; `terminate` of a Process in
+   `run:` keeps its bound of about a second, after which its tasks end
+   on their own.
  - Stage 0 as built (148), to confirm or overturn: the kernel's mark on a
    class and not a list of primitive numbers; the kernel is the first
    plain directory of `kajo build-image`, with no `--kernel` option; no

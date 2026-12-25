@@ -280,11 +280,14 @@ least "waits before it asks" and "a failure does not stop the others".
 
 ## What it owes
 
-The fast gate on the final commit. Because this is concurrent code in
-the kernel that every Process will run through once D1 is in:
-`tsan-load`, `seeded` and `soak` too, and the new tests alone 20 times,
-plain and under the sanitizer. The rule's reading. `docs/CONTEXT.md`
-gains the words (task group, task, promise, root group).
+Parts 2 and 3: the fast gate on the final commit (with `model-check`,
+which it lists when `models/` changes), and the new tests alone 20
+times, plain and under the sanitizer. `docs/CONTEXT.md` gains the words
+(task group, task, promise). A row in `docs/INVARIANTS.md` for each
+rule the classes keep, with the model's claim and the test.
+
+Part 4, when it is built, because every Process then runs through this:
+`tsan-load`, `seeded` and `soak` too.
 
 ## Open questions, each answered as a starting position
 
@@ -329,3 +332,48 @@ Two things do not hold and are kept as tests: today's `terminate` cuts a
 Process in `run:` off after about 1000 ms, its tasks alive; and two
 handlers that both cancel the group can stop each other before the rest of
 either block runs.
+
+## Part 2 as checked, and what part 3 builds (2026-12-26, decision 150)
+
+The main session ran the model's tests itself and read the traces. Its
+decisions on what the model found, each a starting position that the
+owner may overturn:
+
+1. **The lost error and the wait in order**: as the model has them. The
+   `ensure:` of `run:` reports a recorded error that `run:` does not
+   raise; the wait wakes at any task's end and takes a task that died
+   as a failure.
+2. **The block of `run:` is not stopped by a failure.** It runs in the
+   caller's Process, and the kernel cannot end one block of a Process.
+   Inside `run:` a task is waited for through its promise: `value` in
+   the block of a stopping group raises the group's first error. A
+   block that waits for anything else that a task owed it holds `run:`.
+   The class comment says so. The block is not run as a task of its
+   own, because `^` out of it must go on working.
+3. **A `spawn:` that a stopping or cancelled group refuses answers a
+   promise that is already cancelled**, not an error. `value` of a
+   cancelled promise, in a Process that was not itself asked to stop,
+   signals `TaskCancelled`, an Error; in the block of a group that
+   stopped for an error it signals that error.
+4. **`terminate` from outside keeps its bound.** A Process in `run:`
+   that is terminated is cut off after about 1000 ms, also in the wait
+   of its own cancel. Its tasks have been marked and asked by then
+   (the mark and the asks come first and are quick) and end on their
+   own; an error recorded and not yet reported can be lost. Known, kept
+   as a test of the model, not changed in part 3. A cancel by a group
+   has no bound.
+5. **Two handlers that cancel the group.** To be modelled before it is
+   built: a block given with `onError:do:` runs in the failing task
+   inside an exit block, so an ask waits for its end; and a `cancel`
+   sent by a task of the group marks and asks and does not wait for
+   anything. The claim to add: a handler that began runs to its end.
+   If the model does not hold with that, part 3 stops there and hands
+   back with the trace.
+
+Part 3 is then: the model's change for 5 first; `TaskGroup`, `Promise`,
+`TimedOut`, `TaskCancelled` and their tests in `kernel/`, each rule of
+the model's page as the classes' rule; the unhandled error's send to the
+group; D8 for a group that ends; `value` on the UI's event loop;
+`atMost:` and time limits, which the model leaves out and the tests
+must hold alone.
+
