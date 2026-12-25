@@ -341,11 +341,23 @@ extension ForeignCSuites {
         /// end them.
         @Test(arguments: [(1, 1), (8, 1), (8, 8)], [false, true])
         func twoProcessesMeetInC(_ shape: (workers: Int, readers: Int), startsRule: Bool) throws {
+            // Decision 142: one case of this test hung once and its output did
+            // not say where. A line before each entry into the VM, out of the
+            // buffer at once, so the last one names the wait of a hang.
+            func entering(_ what: String) {
+                print("foreign away pipe workers=\(shape.workers) readers=\(shape.readers) startsRule=\(startsRule) entering: \(what)")
+                fflush(nil)
+            }
             var sw = ForeignTestSwitches()
             sw.awayStillCounted = startsRule
             sw.awayKeepsEpoch = startsRule
+            entering("the shell")
             let vm = try foreignShell(sw, workers: shape.workers, spareWorkers: startsRule ? 0 : 8)
-            defer { _ = vm.close() }
+            defer {
+                entering("the close")
+                _ = vm.close()
+            }
+            entering("FT pipeOpen")
             _ = try fev(vm, "FT pipeOpen")
             defer { kt_pipe_close() }
             kt_count_reset()
@@ -355,6 +367,7 @@ extension ForeignCSuites {
             // reader has its byte: this thread enters the VM for nothing
             // meanwhile (under the start's rule a host entry can wait for
             // what waits for a call).
+            entering("the coordinator's spawn")
             let coordinator = try spawnRaw(vm, """
             | a s | a := Array new: \(n). FT box at: 1 put: a. s := Semaphore new.
             1 to: \(n) do: [:i | [a at: i put: FT pipeRead. s signal] fork].
@@ -362,6 +375,7 @@ extension ForeignCSuites {
             1 to: \(n) do: [:i | FT pipeWrite: i].
             \(n) timesRepeat: [s wait]. FT count. 0
             """)
+            entering("the wait for the readers (no entry; the counts are C's)")
             // The readers in read(2), or already through (the writer can be
             // quick enough that no look sees them all inside).
             try #require(until("foreign.away.pipe.readers") { kt_pipe_readers() == Int32(n) || kt_count_now() >= 1 })
@@ -374,8 +388,10 @@ extension ForeignCSuites {
             }
             let s = Date().timeIntervalSince(t0)
             if !met { for i in 0..<n { _ = kt_pipe_write(UInt8(100 + i)) } }
+            entering("the drive to the coordinator's end")
             #expect(drive(vm, seconds: awayBound, margin: "foreign.away.pipe.end") { vm.state(of: coordinator) == .terminated })
             vm.release(coordinator)
+            entering("FT box")
             let gotText = try fev(vm, "FT box at: 1")
             let got = gotText.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.sorted()
             let slots = vm.vm.runSlotsNow
