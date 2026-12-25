@@ -2,12 +2,21 @@
 
 ## Status
 
-The brief, since 2026-12-25, by the main session. Nothing is built. The
-design is part 2 of `docs/modules/remote-and-isolates.md` (decision 144),
-which holds what is decided: D1 to D11, under the owner's delegation of
-2026-12-24 ("Merge the proposals, I think I'm not needed here. Just make
-sure the design makes it easy to do the right thing"). Where this brief
-and part 2 differ, part 2 holds, and the difference is a finding.
+The brief, since 2026-12-25, by the main session. Nothing is built.
+Part 1 ran (decision 149, "Part 1 as found" below) and stopped the work
+as this brief told it to: no way for a Process to know its group stands
+under the rule for the cost. So the module is cut in two. **The first
+cut, parts 2 and 3 below, is built now: groups that are handed to the
+code that uses them.** `fork` as a spawn, the root group and everything
+that needs "the current group" wait for the owner's answer on the cost.
+
+The design is part 2 of `docs/modules/remote-and-isolates.md` (decision
+144), which holds what is decided: D1 to D11, under the owner's
+delegation of 2026-12-24 ("Merge the proposals, I think I'm not needed
+here. Just make sure the design makes it easy to do the right thing").
+Where this brief and part 2 differ, part 2 holds, and the difference is
+a finding. Where "Part 1 as found" and an older sentence of this brief
+differ, that section holds.
 
 The facts below are a reading of the tree at cb4cd4e7, each with its
 file. Each is checked before it is built on.
@@ -154,20 +163,100 @@ at a depth of 100 is at most 200 ns. If a and b both stand, a is taken
 (no lock, no table). If neither stands and c would, the work stops and
 the main session decides. M3 is reported, with no bound.
 
+## Part 1 as found (2026-12-26, decision 149)
+
+Raw files: `~/kajo-scratch/task-groups/` (`part1.md`, `runs/raw.txt`).
+Medians of 30 runs in ns, release build, each side run inside a task;
+in brackets the ratio to today's `fork` in the same run.
+
+| | interpreted, 1 worker | interpreted, 8 | JIT hot, 1 | JIT hot, 8 |
+|---|---|---|---|---|
+| M1 today's `fork` and its end | 398 | 9961 | 419 | 10073 |
+| M1 group in hand (promise, registration) | 1220 (3.07) | 9657 (0.97) | 1117 (2.67) | 9937 (0.99) |
+| M1 way a, whole | 1413 (3.55) | 9234 (0.93) | 1531 (3.66) | 9299 (0.92) |
+| M1 way b, whole | 2982 (7.49) | 9011 (0.90) | 2460 (5.88) | 9468 (0.94) |
+| M2 way a, depth 5 / 100 | 123 / 337 | 141 / 339 | 118 / 332 | 135 / 334 |
+| M2 way b, depth 5 / 100 | 384 / 384 | 387 / 386 | 162 / 163 | 164 / 164 |
+| M2 a variable of the Process (way c's floor) | 38 | 38 | 18 | 18 |
+| M3 twelve tasks, way a | 20832 (5.03) | 108068 (1.23) | 19497 (4.34) | 109193 (1.21) |
+
+**The rule's reading: no way stands.** Way a fails M2 at depth 100 in
+every setting (the bound is 200 ns) and M1 with one worker. Way b fails
+M1 with one worker and M2 interpreted, and its table keeps a Process
+that ended without unwinding while its task holds it. Way c would meet
+M2, and was not built. On M1 no way can stand as the bound is written:
+a promise and its registration alone cost about three times today's
+`fork` with one worker (0.8 microseconds more) and nothing that shows
+with eight, where handing a Process to another worker costs about 10
+microseconds either way. The rule is not changed after the numbers.
+Whether `fork` may cost that is the owner's (decision 149).
+
+The numbers are of throwaway classes, with a load average of 3 to 4 on
+the machine. The main session computed the medians again from the raw
+rows and ran five rounds of its own (149).
+
+What part 1 found, and what the main session decided on each:
+
+ - **A group made by `run:` needs no "current group".** Its block runs
+   in the caller's Process, and `run:` cancels the group in an `ensure:`.
+   So cancelling the outer task cancels the inner group through the
+   unwinding. Nesting of `run:` is built on that.
+ - **`fork` in the block of `run:` goes to no group** until D1 is built.
+   Said in the class comment; the form is `group spawn:`.
+ - **Position 3 is partly wrong.** Asking all and then waiting works
+   without a helper Process (twelve tasks with a 50 ms `ensure:` each
+   ended in 51 to 60 ms). But: a task that has not had a turn refuses
+   the ask (`primInterrupt:` answers false), so a task reads a
+   "cancelled" mark of its own before its block; and `awaitUnwinding`
+   cuts a Process off after about 1000 ms and does not wait for C, so
+   the group waits on the exit Semaphore the VM signals however a
+   Process ends. A cleanup that never ends then holds its group. That
+   is the first thing a group promises; it is shown, not hidden.
+ - **Position 4 is right for one waiter and wrong for two**: two
+   Processes that signal one exception object at once fail
+   (`PrimitiveFailed` in the first one's `return:`). Each waiter gets a
+   copy, with the frames read as text in the task that failed. Try the
+   copy first.
+ - **Position 5 is right for the stop and wrong for the group**: the
+   group is not told. The unhandled error's path gains one send that
+   finds the task from the failing frame (way a's walk; it is an error's
+   path, not `fork`'s) and tells its group.
+ - A Process that dies of a VM error runs no `ensure:`: its promise is
+   broken from the exit Semaphore.
+ - `fork`'s answer is kept at 28 sites of 105; outside tests at six,
+   which send `terminate`, `isTerminated`, `==` and `id`.
+   `DevProtocol class>>isProtocolProcess:` compares it with `==` and
+   would answer false for a promise, silently. `UIEventLoop` forks
+   directly (`fork:with:priority:main:exit:`). These are D1's, later.
+ - Position 6 (the root group) and D8 in it are D1's, later. D8 can
+   never fire in a group that never ends: said to the owner with D1.
+ - Position 7 is right: `ModelKit` fits, all the group's state is under
+   a lock. The seeded scheduler runs only the assembler programs, so
+   the kernel's tests cannot use it.
+ - While the debugger holds a failed task, in development: the siblings
+   run on and `run:` waits. The failure counts when the developer lets
+   the task go. A starting position.
+
 ## Parts
 
-1. **Count and try, then stop.** Every starting position said right or
-   wrong with its file; every fork site with what it does with the
-   answer; today's path of an unhandled error in a forked Process; the
-   three ways tried as throwaway classes outside the repository and
-   measured under the rule above; which tests and expected results
-   would move. Nothing is committed. The main session decides the way
-   and position 2 from this, and amends this brief.
-2. The model, then the classes and their tests in `kernel/`.
-3. `fork` as a spawn (D1), the root group, and every site of the
-   repository that keeps `fork`'s answer.
-4. The unhandled error in development and in a release image (D2), the
-   promise nobody asked (D8), `value` on the event loop.
+1. Done (above).
+2. **The model** of the group's protocol in `models/`, on `ModelKit`:
+   spawn against cancel, a failure against cancel, the last end against
+   the wait, a task with no turn yet, a task in C, a group inside a
+   task. Its claims: no task of an ended group is alive; every error is
+   raised by `run:`, handled, or reported once; no deadlock. Its rules
+   to turn off: spawn checks "cancelling" under the lock; ask before
+   wait; a failure asks the others; a task with no turn reads its mark;
+   the end is read from the exit Semaphore.
+3. **The classes and their tests in `kernel/`**: `TaskGroup` (`run:`,
+   `independent`, `spawn:`, `cancel`, `atMost:`, `onError:do:`),
+   `Promise`, `TimedOut`, the unhandled error's send to the group (D2),
+   D8 for a group that ends, `value` on the UI's event loop. No change
+   to `fork`, to `Process` or to the VM.
+4. **After the owner's answer on the cost**: `fork` as a spawn (D1), the
+   root group, how a Process knows its group, an `independent` group
+   made inside a task, the sites that keep `fork`'s answer. Not built
+   now. Nothing of parts 2 and 3 may make it harder.
 
 ## Tests
 

@@ -15,9 +15,9 @@ Nothing here blocks work.
    answers (below).
 2. Meanwhile, as decided (144): task groups as kernel classes and remote
    messages inside one image (`docs/modules/remote-and-isolates.md`).
-   Task groups first (`docs/modules/task-groups-kernel.md`, the brief
-   since 2026-12-25): its part 1 counts and measures, then the main
-   session decides how a Process knows its group. Stage 0 is built (148).
+   Task groups first (`docs/modules/task-groups-kernel.md`): part 1 ran
+   (149); parts 2 and 3, the model and groups that are handed over, are
+   built next. `fork` as a spawn waits for the owner (below).
 
 ## With the owner
 
@@ -28,6 +28,12 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
+ - Task groups (149): may every `fork` become owned at about three times
+   today's cost with one worker (0.4 to 1.2 microseconds; nothing shows
+   with eight)? Recommended yes. If yes, a Process knows its group by a
+   new variable in the VM (recommended) or by walking the stack. A
+   broken promise of a plain `fork` that nobody asked would only be
+   reported, never be a group's error (recommended: accept).
  - Stage 0 as built (148), to confirm or overturn: the kernel's mark on a
    class and not a list of primitive numbers; the kernel is the first
    plain directory of `kajo build-image`, with no `--kernel` option; no
@@ -152,6 +158,12 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - `terminate` of a Process stopped in the debugger leaves its stop in
+   `Debugger stops`; at 32 no error stops any more (149). Not fixed.
+ - A release image's line for an unhandled `MessageNotUnderstood` does
+   not name the message (149).
+ - A fork and its end cost about 10 microseconds with eight workers and
+   0.4 with one (149). Not looked into.
  - A class whose class-side `initialize` signals an error fails the
    image build with "stackOverflow #new: ... in WriteStream>>setOn:" and
    not with the error's own text, after about 70 s in a debug build (seen
