@@ -49,3 +49,8 @@ Tests/KajoVMTests/PlatformRuleTests.swift :: ^    "[A-Za-z/]+\.swift": "
 
 # seeded: the seeds at which each broken variant must be found.
 Tests/KajoVMTests/Seeded/SeededVariantTests.swift :: \.[A-Za-z]+: \[[0-9, ]+\]
+
+# The image file's version (an older image is refused) and the snapshot
+# fuzzer's kept seeds, which are rewritten with it.
+Sources/KajoVM/Loader/ImageFile.swift :: static let version: UInt64 = [0-9]+
+Tests/KajoVMTests/Fixtures/fuzz/snapshot/*

@@ -5,7 +5,8 @@
 The brief, since 2026-12-25. Written as a draft on 2026-12-24 by the
 study session of `docs/modules/remote-and-isolates.md`; read whole by the
 main session, which folded its five additions into the parts below and
-made it its own. Built on 2026-12-25 ("As built", at the end). Nothing of
+made it its own. Built on 2026-12-25 ("As built", at the end; decision
+148). Nothing of
 Kajo was run for the brief: every fact below is a reading of the tree at
 8778e875, with its file and line, and is to be checked before it is built
 on (calling C from apps, parts 3 and 4, went into the same area since:

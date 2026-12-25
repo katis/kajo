@@ -13,11 +13,9 @@ Nothing here blocks work.
 1. Calling C, structures (`docs/modules/ffi-structures.md`, a proposal;
    the experiment ran, 146): the build waits for the owner's four
    answers (below).
-2. Meanwhile, as decided (144): stage 0 of confined code, a primitive
-   number only in a class of the kernel
-   (`docs/modules/kernel-primitives.md`, the brief since 2026-12-25;
-   part 1 ran and found the image build outside the verifier, so the
-   rule is also the builder's; parts 2 to 4 follow).
+2. Meanwhile, as decided (144): task groups as kernel classes and remote
+   messages inside one image (`docs/modules/remote-and-isolates.md`); the
+   brief is to be written. Stage 0 is built (148).
 
 ## With the owner
 
@@ -28,6 +26,10 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
+ - Stage 0 as built (148), to confirm or overturn: the kernel's mark on a
+   class and not a list of primitive numbers; the kernel is the first
+   plain directory of `kajo build-image`, with no `--kernel` option; no
+   switch that lets a host mark more classes.
  - The two modules of the module try, to read (147): do they read right?
    `experiments/module-try/modules/NotesAgent/` and
    `modules/TestRunner/` there, the second beside today's
@@ -85,11 +87,8 @@ Nothing here blocks work.
 ## Decided, not done
 
  - Remote messages and confined code (144), after calling C from apps
-   unless the owner wants it sooner: the module try ran (147); next
-   stage 0, a primitive number only in a class of the kernel
-   (`docs/modules/kernel-primitives.md`, briefed 2026-12-25; its three
-   open questions are answered by the main session as starting
-   positions and go to the owner as built). Then task groups as kernel classes
+   unless the owner wants it sooner: the module try ran (147) and stage 0
+   is built (148). Then task groups as kernel classes
    and remote messages inside one image. Stage 1's brief owes, from the
    try: a faster form of a name than a Binding read at every use (dear,
    147); a rule on a method's literals that holds at every install, not
@@ -153,8 +152,9 @@ Nothing here blocks work.
 
  - A class whose class-side `initialize` signals an error fails the
    image build with "stackOverflow #new: ... in WriteStream>>setOn:" and
-   not with the error's own text (seen beside stage 0's part 1,
-   `docs/modules/kernel-primitives.md`). Not looked into.
+   not with the error's own text, after about 70 s in a debug build (seen
+   beside stage 0, `docs/modules/kernel-primitives.md`, 148). Not looked
+   into.
 
  - A saved image grows by about 90 KB for each making of a module whose
    objects are 6.2 KB, and the first making's count of objects is
@@ -208,7 +208,9 @@ Tests that can fail a gate with no fault in the change:
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
    `swift-test-load`: the hold never seen (128, 129).
  - `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest`: no reply
-   to `protocol.describe` once under the loaded sanitizer (133).
+   to `protocol.describe` under the loaded sanitizer, twice: once in 133
+   and in 1 of 2 runs on 2026-12-25 (148), the request's Process running
+   with no frames.
  - `ForeignSliceTests.twoLoopersGiveWayToTheHelper` alone under the plain
    sanitizer: 4 of 4 failed, mostly its case without a compile thread; it
    passes in the loaded gate (138).
