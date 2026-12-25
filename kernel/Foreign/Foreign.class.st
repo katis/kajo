@@ -21,7 +21,7 @@ Foreign class >> functionOf: aMethod [
 
 { #category : #accessing }
 Foreign class >> isAvailable ^<Boolean> [
-	"Whether this VM calls C: a host that handed it the engine and allows it, on a development image."
+	"Whether this VM calls C: a host that handed it the engine and allows it (a Release app's: the functions of its table alone)."
 	^ self whyNot isNil
 ]
 
