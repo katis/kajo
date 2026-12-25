@@ -1,4 +1,4 @@
-// The model checks of docs/models/task-group.md (task groups, part 2): the
+// The model checks of docs/models/task-group.md (task groups): the
 // claims hold in every interleaving of the configurations, and each rule
 // turned off lets the explorer find the claim it protects broken (its
 // shortest trace is printed).
@@ -91,17 +91,6 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
         #expect(check("an ask cuts a cancel's asks", without(\.asksAreWhole, .cancellerTerminated)).violations[.noDeadlock] != nil)
     }
 
-    /// Two tasks that cancel their group would wait for each other; so
-    /// would an inner task that cancels the outer group.
-    @Test func theWaitOfACancelCanBeAsked() {
-        #expect(check("two handlers cancel, their waits whole", without(\.cancelWaitCanBeAsked, .handlerCancels)).violations[.noDeadlock] != nil)
-        #expect(check("inner cancels outer, its wait whole", without(\.cancelWaitCanBeAsked, .innerCancelsOuter)).violations[.noDeadlock] != nil)
-    }
-
-    @Test func aTaskThatCancelsItsGroupDoesNotWaitForItself() {
-        #expect(check("a task's cancel waits for itself", without(\.cancelSkipsItself, .handlerCancels)).violations[.noDeadlock] != nil)
-    }
-
     /// The Process in `run:` is terminated after the first error was
     /// recorded, or its block fails on its own: nobody raises that error.
     @Test func anErrorThatRunDoesNotRaiseIsReported() {
@@ -137,6 +126,54 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
     }
 }
 
+/// The rules for `cancel`, `wait` and handlers (part 3).
+@Suite struct EachRuleOfCancelAndWaitIsNeeded {
+    /// Two handlers whose cancels wait: for each other's task, or for a
+    /// task whose exit block waits for the handler's.
+    @Test func aCancelNeverWaits() {
+        for (name, base) in [("each other", Configuration.handlersCancelEachOther), ("their own group", .handlerCancels),
+                             ("the outer group that waits", .handlerCancelsOuterThatWaits)] {
+            #expect(check("cancel waits, handlers cancel \(name)", without(\.cancelNeverWaits, base)).violations[.noDeadlock] != nil)
+        }
+    }
+
+    @Test func aTaskThatCancelsItsGroupIsAskedToo() {
+        #expect(check("a cancel does not ask its sender", without(\.cancelAsksItsSender, .taskCancelsItsOwn)).violations[.noDeadlock] != nil)
+    }
+
+    @Test func aHandlerIsNotCutByAnAsk() {
+        #expect(check("an ask cuts a handler", without(\.handlerIsWhole, .handlerCancels)).violations[.handlerEnds] != nil)
+        #expect(check("an ask from outside cuts a handler", without(\.handlerIsWhole, .handlerAgainstCancel)).violations[.handlerEnds] != nil)
+    }
+
+    @Test func theExitOfRunWaitsAfterItsCancel() {
+        let r = check("run: leaves without the wait", without(\.leavingWaits, .spawnAgainstCancel))
+        #expect(r.violations[.runAnswersLast] != nil)
+    }
+
+    @Test func aTasksWaitOnItsOwnGroupIsRefused() {
+        #expect(check("a task waits for itself", without(\.waitRefusesItsOwn, .taskWaitsForItsOwn)).violations[.noDeadlock] != nil)
+    }
+
+    @Test func aWaitCanBeAsked() {
+        #expect(check("a wait cannot be asked", without(\.waitCanBeAsked, .waiterIsAsked)).violations[.noDeadlock] != nil)
+    }
+
+    /// Two sentences of the brief follow from other rules: a cancel's asks
+    /// are whole, so the sender's place among them does not matter; a
+    /// handler is whole, so an ask of its task is taken after it.
+    @Test func whomACancelAsksFirstAndAnAskInAHandlerBreakNothing() {
+        for (name, base) in Configuration.all {
+            let r = check("\(name), the sender in its turn", without(\.senderIsAskedLast, base))
+            #expect(r.violations.isEmpty && r.finishedRuns > 0, "\(name): \(r)")
+            let h = check("\(name), a handler's sender asked", without(\.handlersSenderIsNotAsked, base))
+            #expect(h.violations.isEmpty && h.finishedRuns > 0, "\(name): \(h)")
+        }
+        let cut = without(\.handlerIsWhole, without(\.handlersSenderIsNotAsked, .oneHandlerCancels))
+        #expect(check("a handler's sender asked, and cut", cut).violations[.handlerEnds] != nil)
+    }
+}
+
 /// What the protocol does not hold, found by the model and written down
 /// (docs/models/task-group.md, "Does not hold"): a test that fails here
 /// says that something got better.
@@ -149,10 +186,27 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
         #expect(r.violations[.errorOnce] != nil)
     }
 
-    /// Two tasks whose handlers cancel the group stop each other: what
-    /// the handler's block does after its `cancel` runs in neither.
-    @Test func twoHandlersCanStopEachOther() {
-        let r = check("two handlers, both stopped", .handlerCancels)
-        #expect(r.violations.isEmpty && r.witnesses > 0)
+    /// `cancel` and then `wait` in a handler: no ask ends a handler, so two
+    /// that wait for each other's end never do.
+    @Test func handlersThatWaitCanWaitForEachOther() {
+        #expect(check("handlers wait for each other", .handlersWaitForEachOther).violations[.noDeadlock] != nil)
+        #expect(check("a handler waits for the outer group", .handlerWaitsForOuterThatWaits).violations[.noDeadlock] != nil)
+    }
+
+    /// The refusal looks at the sender's own group only: a task of an
+    /// inner `run:` that waits for the outer group waits for itself.
+    @Test func aWaitForAnOuterGroupIsNotRefused() {
+        #expect(check("an inner task waits for the outer group", .innerWaitsForOuter).violations[.noDeadlock] != nil)
+    }
+
+    /// A `wait` in the block of `run:` is not `run:`'s own: it does not
+    /// take a task that died for a failure, and nobody asks the others.
+    @Test func aWaitInTheBlockOfRunDoesNotSeeTheDead() {
+        #expect(check("the block of run: waits, a task dies", .blockWaitsForItsOwn).violations[.noDeadlock] != nil)
+    }
+
+    /// Only `wait` finds a task that died of a VM error.
+    @Test func aDeadTaskNobodyWaitsForIsNotSeen() {
+        #expect(check("a dead task, no wait", .independentDiesUnseen).violations[.errorOnce] != nil)
     }
 }

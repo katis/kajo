@@ -17,19 +17,25 @@
 //  2. an error reaches somebody once: raised by `run:`, handled by the
 //     group or reported, never lost and never twice;
 //  3. no deadlock: when nothing can move, every Process has ended;
-//  4. `run:` answers last: when it answers (and when a `cancel` from outside
-//     the group answers), every task has ended.
+//  4. `run:` and `wait` answer last: when one answers, every task of its
+//     group has ended;
+//  5. a handler that began runs to its end: at the end no block given with
+//     `onError:do:` was begun and not finished.
+//
+// `cancel` waits for nothing, whoever sends it: it marks, asks and answers.
+// Waiting is `wait`, and the exit of `run:` is the one and then the other.
 
 import ModelKit
 
 public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertible {
-    case nothingOutlives, errorOnce, noDeadlock, runAnswersLast
+    case nothingOutlives, errorOnce, noDeadlock, runAnswersLast, handlerEnds
     public var description: String {
         switch self {
         case .nothingOutlives: "1 nothing outlives its group"
         case .errorOnce: "2 an error reaches somebody once"
         case .noDeadlock: "3 no deadlock"
-        case .runAnswersLast: "4 run: answers last"
+        case .runAnswersLast: "4 run: and wait answer last"
+        case .handlerEnds: "5 a handler that began runs to its end"
         }
     }
 }
@@ -55,8 +61,10 @@ public enum Op: Hashable, Sendable {
     case signal, awaitSignal
     /// Waits until a cancel of the group has begun (its mark is set).
     case awaitCancelling(Int)
-    /// `cancel` of a group, by whoever holds it.
+    /// `cancel` of a group, by whoever holds it: it does not wait.
     case cancel(Int)
+    /// `wait` of a group: answers when every task of it has ended.
+    case wait(Int)
     /// The promise's `cancel` of task k (its mark, then the ask).
     case cancelTask(Int)
     /// `terminate`'s ask of a Process that is no task.
@@ -76,9 +84,15 @@ public struct Configuration: Sendable {
     public var kinds: [Kind]
     /// A task whose exit block waits for another task's end, by index.
     public var cleanupWaitsFor: [Int: Int] = [:]
-    /// The independent groups have an `onError:do:` whose block cancels the
-    /// group (it runs in the task that failed); else the error is reported.
-    public var handlerCancels = false
+    /// A task whose exit block sends `cancel` and then `wait` to a group,
+    /// however its block is left (but by an error of its own).
+    public var exitCancels: [Int: Int] = [:]
+    /// An independent group with an `onError:do:`, and the group its block
+    /// cancels before it goes on to its end (it runs in the task that
+    /// failed). A group that is not here reports its errors.
+    public var handlerCancels: [Int: Int] = [:]
+    /// The handlers send `wait` to that group too, after the `cancel`.
+    public var handlersWait = false
 
     // The brief's rules, each on by default and off in a negative test.
     /// Spawn reads "cancelling" under the lock (off: before it takes it).
@@ -102,10 +116,6 @@ public struct Configuration: Sendable {
     public var failureIsWhole = true
     /// A cancel's mark and asks are whole.
     public var asksAreWhole = true
-    /// The wait of a `cancel` that is not `run:`'s own can be asked.
-    public var cancelWaitCanBeAsked = true
-    /// A `cancel` sent by a task of the group does not wait for that task.
-    public var cancelSkipsItself = true
     /// However `run:` is left, an error it did not raise is reported.
     public var leavingReports = true
     /// An error the block of `run:` got from `value` is known as the
@@ -124,10 +134,28 @@ public struct Configuration: Sendable {
     /// that it sees one that died of a VM error.
     public var waitSeesAnyEnd = true
 
-    /// A probe, not a rule: witnesses are the ends at which every task
-    /// that failed was stopped, so that no handler's block ran past its
-    /// `cancel`.
-    public var witnessHandlersStopped = false
+    // The rules for `cancel`, `wait` and handlers (part 3).
+    /// A `cancel` marks and asks, and waits for nothing (off: it waits for
+    /// every task but its sender).
+    public var cancelNeverWaits = true
+    /// A task that cancels its own group, and is not in its handler, is
+    /// asked too, so it ends in its `cancel`.
+    public var cancelAsksItsSender = true
+    /// A block given with `onError:do:` runs in an exit block: an ask of
+    /// its task is taken after it.
+    public var handlerIsWhole = true
+    /// The exit of `run:` waits after its cancel.
+    public var leavingWaits = true
+    /// A `wait` sent by a task to its own group is refused with an error.
+    public var waitRefusesItsOwn = true
+    /// The wait of a `wait` can be asked (`run:`'s own cannot).
+    public var waitCanBeAsked = true
+
+    // Two sentences of the brief that are not rules: off, nothing breaks.
+    /// The sender is asked after the others (off: in its turn).
+    public var senderIsAskedLast = true
+    /// A sender in its handler is not asked.
+    public var handlersSenderIsNotAsked = true
 
     public init(programs: [[Op]], groupOf: [Int], kinds: [Kind] = [.run]) {
         self.programs = programs
@@ -144,8 +172,13 @@ enum Phase: UInt8, Hashable {
     case inC
     /// The task's bottom handler has the error; it asks the others.
     case failing, failAsk
-    /// A cancel: the mark, the asks, the wait; the wait for one (rule off).
-    case cancelMark, cancelAsk, cancelWait, cancelWaitOne
+    /// A cancel: the mark, the asks, the answer; the wait for one (rule
+    /// off).
+    case cancelMark, cancelAsk, cancelAnswers, cancelWaitOne
+    /// `wait`, the wait of `run:`'s exit, and a cancel's (rule off).
+    case waitAll
+    /// What a handler's block does after its `cancel`.
+    case handlerRest
     /// `run:`: waits for all, asks for a dead one, reads the first error,
     /// and its last critical section.
     case runWait, runAsk, take, closing
@@ -171,6 +204,12 @@ struct Proc: Hashable {
     var marked = false
     var flagged = false
     var resolved = false
+    /// In the block of the group's `onError:do:`: begun and not finished.
+    var inHandler = false
+    /// In the exit block of `exitCancels`.
+    var inExit = false
+    /// In a `wait`, not in the wait of a cancel.
+    var sentWait = false
     /// The error `run:` is left by, and whether `value` gave it.
     var leaving: Int8 = -1
     var byCopy = false
@@ -227,13 +266,13 @@ struct Model: ExplorableModel {
 
     /// An ask waits for the end of what Process `p` is in.
     func isWhole(_ p: Proc) -> Bool {
-        if p.inEnsure || p.unwinding { return true }
+        if p.inEnsure || p.unwinding || p.inExit || p.inHandler && c.handlerIsWhole { return true }
         switch p.phase {
         case .made, .ready, .inC, .flag, .ending, .ended, .cleanup, .closing: return true
         case .spawnRegister, .spawnStart, .spawnLetGo: return c.spawnIsWhole
         case .failing, .failAsk, .runAsk: return c.failureIsWhole
         case .cancelMark, .cancelAsk: return c.asksAreWhole
-        case .cancelWait, .cancelWaitOne: return !c.cancelWaitCanBeAsked
+        case .waitAll: return !c.waitCanBeAsked
         default: return false
         }
     }
@@ -274,12 +313,17 @@ struct Model: ExplorableModel {
             var m = s
             let tasks = s.groups[g].tasks
             var i = Int(s.procs[p].index)
-            while i < tasks.count, !s.procs[p].half, Int(tasks[i]) == p || s.procs[Int(tasks[i])].phase == .ended { i += 1 }
+            // A cancel's sender that is a task of the group and is asked.
+            let itself = s.procs[p].phase == .cancelAsk && c.groupOf[p] == g && c.cancelAsksItsSender
+                && !(s.procs[p].inHandler && c.handlersSenderIsNotAsked)
+            func skipped(_ k: Int) -> Bool { k == p ? !itself || c.senderIsAskedLast : s.procs[k].phase == .ended }
+            while i < tasks.count, !s.procs[p].half, skipped(Int(tasks[i])) { i += 1 }
             if i >= tasks.count {
+                if itself { m.procs[p].asked = true }
                 if owner[g] >= 0 && owner[g] != p && c.stopsTheBlock { m.groups[g].blockAsked = true }
                 m.procs[p].index = 0
                 m.procs[p].phase = after
-                add("\(name(p)) has asked every task of group \(g)", m)
+                add("\(name(p)) has asked every task of group \(g)\(itself ? ", itself last" : "")", m)
                 return
             }
             let k = Int(tasks[i])
@@ -316,6 +360,33 @@ struct Model: ExplorableModel {
             m.procs[p].at += 1
             m.procs[p].phase = .block
         }
+        /// The code that a task's block is left to: its exit block or its
+        /// last act.
+        func leaveBlock(_ m: inout State, _ p: Int) {
+            if let g = c.exitCancels[p] {
+                m.procs[p].inExit = true
+                m.procs[p].target = Int8(g)
+                m.procs[p].index = 0
+                m.procs[p].half = false
+                m.procs[p].phase = .cancelMark
+            } else {
+                m.procs[p].phase = m.procs[p].unwinding && c.cleanupWaitsFor[p] != nil ? .cleanup : .flag
+            }
+        }
+        /// Back in the code that sent `cancel` or `wait`.
+        func answered(_ m: inout State, _ p: Int, wait: Bool) {
+            m.procs[p].sentWait = false
+            if !wait && (m.procs[p].inExit || m.procs[p].inHandler && c.handlersWait) {
+                m.procs[p].sentWait = true
+                m.procs[p].phase = .waitAll
+            } else if m.procs[p].inExit {
+                m.procs[p].phase = .flag
+            } else if m.procs[p].inHandler {
+                m.procs[p].phase = .handlerRest
+            } else {
+                goOn(&m, p)
+            }
+        }
         /// An error of `p`'s code: out of its `run:`, or to its handler.
         func fails(_ m: inout State, _ p: Int) {
             if m.procs[p].inRun >= 0 {
@@ -344,7 +415,7 @@ struct Model: ExplorableModel {
                 var m = s
                 for g in s.groups.indices where s.groups[g].lock == Int8(p) { m.groups[g].lock = -1 }
                 m.procs[p].unwinding = true
-                if me.inRun >= 0 { leaveRun(&m, p) } else { m.procs[p].phase = c.cleanupWaitsFor[p] != nil ? .cleanup : .flag }
+                if me.inRun >= 0 { leaveRun(&m, p) } else { leaveBlock(&m, p) }
                 add("\(name(p)) takes the ask and unwinds", m)
                 continue
             }
@@ -369,7 +440,7 @@ struct Model: ExplorableModel {
                 var m = s
                 guard Int(me.at) < c.programs[p].count else {
                     m.procs[p].resolved = true
-                    m.procs[p].phase = .flag
+                    leaveBlock(&m, p)
                     add("\(name(p))'s block ends", m)
                     break
                 }
@@ -452,6 +523,16 @@ struct Model: ExplorableModel {
                     m.procs[p].target = Int8(g)
                     m.procs[p].phase = .cancelMark
                     add("\(name(p)) sends cancel to group \(g)", m)
+                case .wait(let g):
+                    if mine == g && c.waitRefusesItsOwn {
+                        fails(&m, p)
+                        add("\(name(p))'s wait on its own group is refused: an error", m)
+                    } else {
+                        m.procs[p].target = Int8(g)
+                        m.procs[p].sentWait = true
+                        m.procs[p].phase = .waitAll
+                        add("\(name(p)) sends wait to group \(g)", m)
+                    }
                 case .cancelTask(let k):
                     if s.procs[k].phase == .made {
                         goOn(&m, p)
@@ -516,9 +597,15 @@ struct Model: ExplorableModel {
                 var m = s
                 if c.kinds[mine] == .independent {
                     m.reached[p] += 1
-                    m.procs[p].phase = c.handlerCancels ? .cancelMark : .flag
-                    m.procs[p].target = Int8(mine)
-                    add("\(name(p))'s error is \(c.handlerCancels ? "handled by the group, whose block sends cancel" : "reported")", m)
+                    if let g = c.handlerCancels[mine] {
+                        m.procs[p].inHandler = true
+                        m.procs[p].phase = .cancelMark
+                        m.procs[p].target = Int8(g)
+                        add("\(name(p))'s error is handled by group \(mine), whose block begins and sends cancel to group \(g)", m)
+                    } else {
+                        m.procs[p].phase = .flag
+                        add("\(name(p))'s error is reported", m)
+                    }
                 } else if s.groups[mine].first == -1 && !s.groups[mine].cancelling {
                     m.groups[mine].first = Int8(p)
                     m.groups[mine].cancelling = true
@@ -541,7 +628,17 @@ struct Model: ExplorableModel {
                 m.procs[p].phase = .cancelAsk
                 add("\(name(p)) marks group \(g) cancelling", m)
             case .cancelAsk:
-                askLoop(p, Int(me.target), then: .cancelWait)
+                let waits = me.inEnsure ? c.leavingWaits : !c.cancelNeverWaits
+                askLoop(p, Int(me.target), then: waits ? .waitAll : me.inEnsure ? .closing : .cancelAnswers)
+            case .cancelAnswers:
+                var m = s
+                answered(&m, p, wait: false)
+                add("\(name(p))'s cancel of group \(me.target) answers", m)
+            case .handlerRest:
+                var m = s
+                m.procs[p].inHandler = false
+                m.procs[p].phase = .flag
+                add("\(name(p))'s handler runs to its end", m)
             case .cancelWaitOne:
                 let k = Int(s.groups[Int(me.target)].tasks[Int(me.index)])
                 if gone(s, k) {
@@ -550,10 +647,10 @@ struct Model: ExplorableModel {
                     m.procs[p].phase = .cancelAsk
                     add("\(name(p)) has waited for T\(k)", m)
                 }
-            case .cancelWait:
+            case .waitAll:
                 let g = Int(me.target)
-                // run:'s own wait, and a cancel of an independent group,
-                // see to a task that died of a VM error.
+                // run:'s own wait, and one for an independent group, see to
+                // a task that died of a VM error.
                 if me.inEnsure || c.kinds[g] == .independent, let d = deadOne(g) {
                     guard s.groups[g].lock == -1 else { break }
                     var m = s
@@ -562,16 +659,17 @@ struct Model: ExplorableModel {
                     add("\(name(p)) finds T\(d) dead: reported", m)
                     break
                 }
-                guard s.groups[g].tasks.allSatisfy({ gone(s, Int($0)) || c.cancelSkipsItself && Int($0) == p }) else { break }
+                // Under the lock, so not between a spawn's register and start.
+                guard s.groups[g].lock == -1, s.groups[g].tasks.allSatisfy({ gone(s, Int($0)) || !me.sentWait && Int($0) == p }) else { break }
                 var m = s
                 if me.inEnsure {
                     m.procs[p].phase = .closing
                     add("\(name(p)) has waited for every task of group \(g)", m)
                 } else {
-                    let outside = mine != g && c.kinds[g] == .independent
-                    if outside { m.groups[g].ended = true }
-                    if s.reached[p] != 255 { m.procs[p].phase = .flag } else { goOn(&m, p) }
-                    add("\(name(p))'s cancel of group \(g) answers", m, answers: outside ? g : -1)
+                    // A group that was not cancelled can spawn again.
+                    if me.sentWait && c.kinds[g] == .independent && s.groups[g].cancelling { m.groups[g].ended = true }
+                    answered(&m, p, wait: me.sentWait)
+                    add("\(name(p))'s \(me.sentWait ? "wait for" : "cancel of") group \(g) answers", m, answers: me.sentWait ? g : -1)
                 }
             case .runWait:
                 let g = Int(me.inRun)
@@ -645,18 +743,15 @@ struct Model: ExplorableModel {
         return out
     }
 
-    func isWitness(_ s: State) -> Bool {
-        guard c.witnessHandlersStopped, s.procs.allSatisfy({ $0.phase == .ended }) else { return false }
-        let failed = (0..<n).filter { s.reached[$0] != 255 }
-        return !failed.isEmpty && failed.allSatisfy { s.procs[$0].unwinding }
-    }
-
     func terminalViolation(_ s: State) -> Violation<Claim>? {
         if let p = (0..<n).first(where: { alive(s, $0) }) {
             return Violation(claim: .noDeadlock, message: "Process \(p) never ends (\(s.procs[p].phase))")
         }
         if let e = s.reached.firstIndex(of: 0) {
             return Violation(claim: .errorOnce, message: "the error of Process \(e % n) reached nobody")
+        }
+        if let p = (0..<n).first(where: { s.procs[$0].inHandler }) {
+            return Violation(claim: .handlerEnds, message: "the handler that ran in Process \(p) began and never finished")
         }
         return nil
     }

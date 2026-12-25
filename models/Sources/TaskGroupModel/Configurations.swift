@@ -97,15 +97,15 @@ extension Configuration {
         groupOf: [-1, 0, 0, -1])
 
     /// An independent group: a failure is reported, and `cancel` ends a
-    /// task that waits and one in C.
+    /// task that waits and one in C; then `wait`.
     public static let independent = Configuration(
-        programs: [[.spawn(1), .spawn(2), .spawn(3), .cancel(0)], [.fail], [.waitForever], [.callC, .waitForever]],
+        programs: [[.spawn(1), .spawn(2), .spawn(3), .cancel(0), .wait(0)], [.fail], [.waitForever], [.callC, .waitForever]],
         groupOf: [-1, 0, 0, 0], kinds: [.independent])
 
     /// The Process that cancels is terminated from outside once its cancel
     /// has begun (before it, nobody would cancel the group).
     public static let cancellerTerminated = Configuration(
-        programs: [[.spawn(1), .spawn(2), .cancel(0)], [.waitForever], [.waitForever], [.awaitCancelling(0), .terminate(0)]],
+        programs: [[.spawn(1), .spawn(2), .cancel(0), .wait(0)], [.waitForever], [.waitForever], [.awaitCancelling(0), .terminate(0)]],
         groupOf: [-1, 0, 0, -1], kinds: [.independent])
 
     /// Two tasks fail in an independent group whose handler cancels it.
@@ -113,10 +113,139 @@ extension Configuration {
         var c = Configuration(
             programs: [[.spawn(1), .spawn(2), .spawn(3)], [.fail], [.fail], [.waitForever]],
             groupOf: [-1, 0, 0, 0], kinds: [.independent])
-        c.handlerCancels = true
-        c.witnessHandlersStopped = true
+        c.handlerCancels = [0: 0]
         return c
     }
+
+    /// One task fails and its handler cancels the group.
+    public static var oneHandlerCancels: Configuration {
+        var c = Configuration(
+            programs: [[.spawn(1), .spawn(2), .spawn(3)], [.fail], [.waitForever], [.callC, .waitForever]],
+            groupOf: [-1, 0, 0, 0], kinds: [.independent])
+        c.handlerCancels = [0: 0]
+        return c
+    }
+
+    /// The Process that made the group sends `cancel` and then `wait` while
+    /// a handler runs, which cancels the group too.
+    public static var handlerAgainstCancel: Configuration {
+        var c = Configuration(
+            programs: [[.spawn(1), .spawn(2), .spawn(3), .cancel(0), .wait(0)], [.fail], [.fail], [.waitForever]],
+            groupOf: [-1, 0, 0, 0], kinds: [.independent])
+        c.handlerCancels = [0: 0]
+        return c
+    }
+
+    /// A task of a `run:` makes an independent group, whose handler cancels
+    /// it, while `run:`'s Process is terminated.
+    public static var handlerUnderRun: Configuration {
+        var c = Configuration(
+            programs: [[.run(0), .spawn(1), .endRun], [.spawn(2), .spawn(3), .waitForever], [.fail], [.waitForever], [.terminate(0)]],
+            groupOf: [-1, 0, 1, 1, -1], kinds: [.run, .independent])
+        c.handlerCancels = [1: 1]
+        return c
+    }
+
+    /// A task of a `run:` makes an independent group, whose handler cancels
+    /// the outer group; `run:`'s Process is terminated.
+    public static var handlerCancelsOuter: Configuration {
+        var c = Configuration(
+            programs: [[.run(0), .spawn(1), .endRun], [.spawn(2), .waitForever], [.fail], [.terminate(0)]],
+            groupOf: [-1, 0, 1, -1], kinds: [.run, .independent])
+        c.handlerCancels = [1: 0]
+        return c
+    }
+
+    /// The same, and the task that made the inner group has an exit block:
+    /// `ensure: [inner cancel. inner wait]`.
+    public static var handlerCancelsOuterThatWaits: Configuration {
+        var c = handlerCancelsOuter
+        c.exitCancels = [1: 1]
+        return c
+    }
+
+    /// Two independent groups, each with a handler that cancels the other.
+    public static var handlersCancelEachOther: Configuration {
+        var c = Configuration(
+            programs: [[.spawn(1), .spawn(2)], [.fail], [.fail]],
+            groupOf: [-1, 0, 1], kinds: [.independent, .independent])
+        c.handlerCancels = [0: 1, 1: 0]
+        return c
+    }
+
+    /// A handler sends `cancel` and `wait` to another group, which owes it
+    /// nothing.
+    public static var handlerWaitsForAnother: Configuration {
+        var c = Configuration(
+            programs: [[.spawn(1), .spawn(2), .spawn(3)], [.fail], [.waitForever], [.callC, .waitForever]],
+            groupOf: [-1, 0, 1, 1], kinds: [.independent, .independent])
+        c.handlerCancels = [0: 1]
+        c.handlersWait = true
+        return c
+    }
+
+    /// A plain task cancels its own group and then would wait for ever.
+    public static let taskCancelsItsOwn = Configuration(
+        programs: [[.run(0), .spawn(1), .spawn(2), .endRun], [.cancel(0), .waitForever], [.waitForever]],
+        groupOf: [-1, 0, 0])
+
+    /// The same from the block of a `run:` inside the task.
+    public static let taskInRunCancelsItsOwn = Configuration(
+        programs: [[.run(0), .spawn(1), .endRun], [.run(1), .spawn(2), .cancel(0), .waitForever, .endRun], [.waitForever]],
+        groupOf: [-1, 0, 1], kinds: [.run, .run])
+
+    /// A task sends `wait` to its own group.
+    public static let taskWaitsForItsOwn = Configuration(
+        programs: [[.run(0), .spawn(1), .spawn(2), .endRun], [.wait(0)], [.waitForever]],
+        groupOf: [-1, 0, 0])
+
+    /// A task waits for a group that nobody has cancelled; only an ask of
+    /// the task ends that wait, and its exit block then cancels the group.
+    public static var waiterIsAsked: Configuration {
+        var c = Configuration(
+            programs: [[.run(0), .spawn(1), .endRun], [.spawn(2), .wait(1)], [.waitForever], [.terminate(0)]],
+            groupOf: [-1, 0, 1, -1], kinds: [.run, .independent])
+        c.exitCancels = [1: 1]
+        return c
+    }
+
+    /// A task of an independent group dies of a VM error; `wait` finds it.
+    public static let independentDies = Configuration(
+        programs: [[.spawn(1), .spawn(2), .cancel(0), .wait(0)], [.die], [.waitForever]],
+        groupOf: [-1, 0, 0], kinds: [.independent])
+
+    /// Not in `all`: two handlers that `cancel` and `wait` for each other's
+    /// group (docs/models/task-group.md, "Does not hold").
+    public static var handlersWaitForEachOther: Configuration {
+        var c = handlersCancelEachOther
+        c.handlersWait = true
+        return c
+    }
+
+    /// Not in `all`: a handler that waits for the outer group, whose task
+    /// waits for the handler's.
+    public static var handlerWaitsForOuterThatWaits: Configuration {
+        var c = handlerCancelsOuterThatWaits
+        c.handlersWait = true
+        return c
+    }
+
+    /// Not in `all`: a task of an inner `run:` waits for the outer group,
+    /// which is not its own and holds the task that waits for it.
+    public static let innerWaitsForOuter = Configuration(
+        programs: [[.run(0), .spawn(1), .endRun], [.run(1), .spawn(2), .endRun], [.wait(0)]],
+        groupOf: [-1, 0, 1], kinds: [.run, .run])
+
+    /// Not in `all`: the block of `run:` sends `wait` to its own group, and
+    /// a task dies of a VM error beside one that only an ask ends.
+    public static let blockWaitsForItsOwn = Configuration(
+        programs: [[.run(0), .spawn(1), .spawn(2), .wait(0), .endRun], [.die], [.waitForever]],
+        groupOf: [-1, 0, 0])
+
+    /// Not in `all`: a task dies of a VM error and nobody sends `wait`.
+    public static let independentDiesUnseen = Configuration(
+        programs: [[.spawn(1), .cancel(0)], [.die]],
+        groupOf: [-1, 0], kinds: [.independent])
 
     /// `run:`'s Process ended by today's `terminate`, whose wait has a
     /// bound, while a task is in C. Not in `all`: claims 1 and 2 do not
@@ -133,6 +262,16 @@ extension Configuration {
          ("blockFails", blockFails), ("cleanupWaits", cleanupWaits), ("dies", dies),
          ("blockAsksTheDead", blockAsksTheDead), ("blockAsksOneOfTwoFailed", blockAsksOneOfTwoFailed),
          ("failedIsCancelled", failedIsCancelled), ("independent", independent),
-         ("cancellerTerminated", cancellerTerminated), ("handlerCancels", handlerCancels)]
+         ("cancellerTerminated", cancellerTerminated), ("handlerCancels", handlerCancels)] + handlers
+    }
+
+    /// `cancel`, `wait` and handlers (part 3).
+    public static var handlers: [(String, Configuration)] {
+        [("oneHandlerCancels", oneHandlerCancels), ("handlerAgainstCancel", handlerAgainstCancel),
+         ("handlerUnderRun", handlerUnderRun), ("handlerCancelsOuter", handlerCancelsOuter),
+         ("handlerCancelsOuterThatWaits", handlerCancelsOuterThatWaits), ("handlersCancelEachOther", handlersCancelEachOther),
+         ("handlerWaitsForAnother", handlerWaitsForAnother), ("taskCancelsItsOwn", taskCancelsItsOwn),
+         ("taskInRunCancelsItsOwn", taskInRunCancelsItsOwn),
+         ("taskWaitsForItsOwn", taskWaitsForItsOwn), ("waiterIsAsked", waiterIsAsked), ("independentDies", independentDies)]
     }
 }
