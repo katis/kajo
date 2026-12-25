@@ -1141,3 +1141,152 @@ On e7f6b502, the last commit of code; this section came after it.
 - The failing runs: `item5/failing-first.txt` (the tests on the start's
   rule), `item5/rule-taken-out.txt` (the rule taken out: `getpid` answers
   the pid).
+
+## As built, part 4 (2026-12-25)
+
+A generated app's iPhone and iPad builds call C as its Mac builds do, when
+its project says `KAJO_FOREIGN: YES`. The raw files are under
+`~/kajo-scratch/ffi/apps/part4/`; the products' numbers are from
+`newcheck1.txt` and `newcheck1/` there.
+
+What is not met, or not as one might expect:
+
+- **The iPad was not used.** `devicectl` listed it "unavailable". The
+  weekly run launches the app on it when it is there.
+- **Expected results changed**: the generated project's fixture (five
+  files, below), and what `new-check` wants of the `YES` project's iOS
+  products (`ffi=`, `KajoForeign=` and `table=`, all 0 before). No
+  checksum moved, by item 9 neither.
+- **A path to a library works in Debug and seldom in Release.**
+  `/usr/lib/libz.1.dylib` answers by name on the iPhone; in Release it is a
+  file name of its own, whose binding has to be in the table under that
+  name, as on the Mac.
+- Debug's words for a library that is not there hold the loader's whole
+  list of places, over 500 characters on the iPhone.
+- A project made before this part has no iOS lines: its iOS Release says
+  the setting is off, also when it is `YES`. The remedy is a new project,
+  or the lines of the fixture's diff.
+- The Sample stays installed in the simulator "iPhone 17" of the mini.
+  The build agent's removal of it was refused by its harness and not tried
+  again.
+- `new-check` takes 555 s in the fast gate (513 at part 3), under the ten
+  minutes a short gate may take.
+- Not tried: the App Store, an archived build, `<mainThread>`, a span and `<errno>` on a device.
+
+### A library's name
+
+| The pragma | macOS | iPhone, iPad, simulator | Linux |
+|---|---|---|---|
+| `<library: 'z'>` | `libz.dylib` | `libz.dylib` | `libz.so` |
+| `<library: 'z' macOS: 'libz.dylib' linux: 'libz.so.1'>` | `libz.dylib` | `libz.dylib` | `libz.so.1` |
+| a name with a `/` or a `.` | as it is | as it is | as it is |
+| `<library: ''>` | the process | the process | the process |
+
+`foreignLibraryFile` takes the system as a value (`ForeignSystem`). The VM
+asks for the one it runs on; `kajo foreign-table` for its target's
+(FFI-34). Before the change both tests failed with `libz.so.1` for iOS
+(`item2/failing-first.txt`).
+
+### What the loader does with a name (Debug)
+
+One launch on the iPhone 13 Pro and one in the simulator (iOS 27.2), the
+same answers (`device-names/launch-Debug-console.log`,
+`sim/launch-Debug.txt`):
+
+| Asked for | Answer |
+|---|---|
+| `libz.dylib` (a bare name, the `macOS:` name, the kernel's own `LibZ`) | found |
+| `libz.1.dylib`, `/usr/lib/libz.dylib`, `/usr/lib/libz.1.dylib` | found |
+| a framework's path (Security, UIKit) | found |
+| `libz.so.1`, `libkajo-none.dylib` | `no library ...`, with every place looked in |
+
+For a bare name the loader ends at `/usr/lib/<name>` and finds it in the
+shared cache, where no file is. In the simulator it looks under the
+simulator's own root.
+
+### How it is made
+
+- **The project**: what the setting turns on stands once, beside the
+  setting; each target names the condition, the frameworks and, in Release,
+  the table, which lies in a directory for each platform
+  (`.build/kajo/foreign/<platform>/`). The iOS target has the Mac's build
+  phase. Its target triple has the simulator's suffix. A project with no Mac
+  target is the same (built by hand, `manual/`).
+- **The frameworks**: until now the checkout held `CFFI` and `KajoForeign`
+  for macOS alone. Both are built in the three slices now, with 0 warnings;
+  `dist.sh` reads the C's `-O2` and the engine's interface for each. The
+  libraries: `CFFI` 54 552 bytes for a device, `KajoForeign` 8 224.
+- **Where the table lies**: in the app's own executable, for a device and
+  for the simulator. Only Debug has a second image (`Sample.debug.dylib`,
+  which holds the engine there), and Debug has no table.
+  `ForeignLinkTable.linkedInMainImage` finds it as it is: a launch in the
+  simulator and one on the iPhone called through it.
+- **A library that is not in the iOS SDK** is refused by the build step,
+  which looks in the SDK the build names, `.tbd` files included: AppKit's
+  framework and `libkajo-none.dylib` were refused by name, Security's
+  linked, and a missing function failed the link with its method's name
+  (`manual/refuse-appkit.log` and the ones beside it).
+- **The words**: with the setting off an iOS app says what a Mac app says.
+
+### The fixture's diff
+
+- `project.yml`: the setting's comment (shorter, and of every build); the
+  frameworks', the condition's and the table's lines moved from the Mac
+  target to the project; the table's path has the platform in it; the iOS
+  target gains the condition, the variables at the end of both link lines,
+  the `KajoForeign` product and the build phase.
+- `Sources/App.swift`: a Debug call that hands the engine and no compiler
+  (2 lines); a word of the header's comment.
+- `scripts/build-foreign.sh`: the platform in the table's path, the
+  target's suffix, two comments.
+- `scripts/build-images.sh`: a comment.
+- `README.md`: the item on calling C.
+
+An iOS-only project has all of it now.
+
+### What the products hold
+
+The second project of `new-check`, with `YES` and again with
+`KAJO_FOREIGN=NO` on the line:
+
+| iOS Release | device, `YES` | device, `NO` | simulator, `YES` | simulator, `NO` |
+|---|---|---|---|---|
+| `ffi=` `KajoForeign=` `table=` | 5, 22, 1 | 0, 0, 0 | 5, 22, 1 | 0, 0, 0 |
+| section `__DATA_CONST,__kajo_ffi` | 80 bytes, five functions | none | the same | none |
+| bytes | 7 524 136 | 7 504 360 | 7 583 000 | 7 563 096 |
+
+`YES` weighs 19 776 bytes more on a device and 19 904 in the simulator.
+Debug reads 5, 22, 0, in `Sample.debug.dylib`; the first project's (`NO`)
+reads 0, 0, 0. The link binds `_crc32 (from libz)` and `_getpid (from
+libSystem)`; the object asks for `-lz`. Every product built with 0 errors
+and 0 compiler warnings.
+
+Beside the table's functions the link of `YES` binds two that `NO` does not,
+`abort` and `__error`, both public. The app holds no code of libffi's
+closures. That is what is known of the App Store's view; nothing was
+submitted.
+
+### The devices
+
+`scripts/foreign-device.sh <udid> <dir>` makes the project, launches it in
+Debug and in Release through `scripts/device.sh`, reads what its calls
+answered and installs the plain Sample again. It is the weekly run's
+`foreign-<device>`, after the matrices, and in no other gate. The iPhone
+13 Pro (`foreign-iphone.txt`), with no prompt:
+
+| | `whyNot` | `getpid` | `crc32` | the test class's binding |
+|---|---|---|---|---|
+| Debug | nil | 2682 | 891568578 | `no function 'kajo_no_such_function' in the library ''` |
+| Release | nil | 2688 | 891568578 | `the function 'kajo_no_such_function' is not in this app's table` |
+
+Release ran on the native module. No frame was missed in either.
+
+### The gates
+
+On dd2a0452, the last commit of code; this section came after it.
+
+- `just check` (`check/gates.log`): `check-tier done fast failed=0 2596s`,
+  15 gates, every one `rc=0` and `leftover=0`.
+- `just check --only foreign-iphone` (`check-device/gates.log`):
+  `rc=0` in 288 s, `failed=0`, the same answers, the checkout made by the
+  gate itself.
