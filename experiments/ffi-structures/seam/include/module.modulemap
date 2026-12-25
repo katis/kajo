@@ -1,0 +1,5 @@
+module StructureTrial {
+    header "trial_seam.h"
+    header "functions.h"
+    export *
+}

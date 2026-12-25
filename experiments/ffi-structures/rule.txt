@@ -1,0 +1,54 @@
+Written 2026-12-25 14:52:13 EET, before any number of piece 3 was taken.
+
+The rule for "Calling C, structures", the experiment's piece 3. The
+proposal's words: A stays the recommendation unless a call that passes a
+4-field structure costs more than twice the same call passing four scalars.
+
+What is compared
+- S: a call of a C function with four scalars, from a loop in Smalltalk, on
+  an aligned release build of the start commit's `kajo`, one worker. The
+  loop's own time is taken away.
+- A: the same with the four values as the variables of an ordinary object:
+  packed before the call and, passed by pointer, unpacked after it.
+- Two sets of four fields: ints (Int64 x 4) and mixed (Int64, Int32,
+  Double, Double). Two ways of passing: by pointer (pack and unpack; C
+  changes every field, so nothing can be skipped) and by value (pack).
+  Interpreted and under the hot JIT.
+
+How A is made with no change of Sources/KajoVM/
+- The VM has no primitive that packs, and this piece changes none of its
+  files. `cost/StructCall.swift` is compiled into a scratch copy of the
+  module, beside its unchanged files, so that it is optimised as the
+  product's own call is. It holds the product's call (`foreignCallMade`)
+  with a structure as one more kind of argument, and is called from a loop
+  in Swift inside the VM. It gives s (four scalars) and a (a structure).
+- The send is what the product's call from Smalltalk costs over the same
+  call from the Swift loop: send = S - s. Then A = a + send.
+- The copy is checked against the product: P, the product's own
+  `foreignCallByMethod`, in the same Swift loop with the same scalars. If
+  s is under 0.8 of P's time less what P's Array costs it cannot be told
+  from a cheat, so s and P are both printed and the reader sees them.
+
+The verdict
+R1. Seven rounds, the arms' order rotated round by round, five launches or
+    more for each Smalltalk row, every one printed; a value is the median.
+    The control is the same binary twice as two arms: the spread is their
+    difference, never less than 3 percent.
+R2. The ratio A / S is computed for each of the two field sets, the two
+    ways of passing and the two engines: eight ratios. A stands when every
+    one is at most 2.00. One over 2.00 and A is not the recommendation by
+    this rule.
+R3. A ratio within the control's spread of 2.00 is run again once with 15
+    rounds, and the second reading decides.
+R4. a / s, with no send in either, is printed beside each: it is the worst
+    case, and when it is at most 2.00 the verdict does not lean on the
+    subtraction in "How A is made".
+
+Said, not decided
+- Pack and unpack alone for 2, 4 and 20 fields.
+- B: a field read and written: the body alone from the Swift loop, and the
+  send of a primitive that does next to nothing through the same door
+  (`Foreign errno`, primitive 181), interpreted and under the hot JIT.
+- A's reading of a field: a method that answers an instance variable.
+- B's call: the same function given a ByteArray declared InOutBytes, which
+  the product has today.
