@@ -296,3 +296,36 @@ gains the words (task group, task, promise, root group).
    task by way a or b. Part 1 says what a saved and loaded image shows.
 3. Does `forkAt:` keep its priority argument? Starting position: yes,
    and `spawn:` has no priority form until someone needs one.
+
+## The model as built (part 2, 2026-12-26)
+
+`models/Sources/TaskGroupModel/`; the page is
+`docs/models/task-group.md`, with the claims, the state counts and each
+rule's broken variant. The four claims hold in 20 configurations, with the
+brief's five rules and twelve more that the model needed. Three things in
+this brief are not enough as written:
+
+ - **The first error can be lost.** The `ensure:` of `run:` cancels the
+   group. If the Process in `run:` is terminated, or its block fails,
+   after a task's error was recorded, nobody raises that error. The
+   `ensure:` must report it.
+ - **`run:` can wait for ever.** Waiting for the exit Semaphores one after
+   another does not see a later task die of a VM error, so nobody stops
+   the earlier ones. The wait must wake at any task's end.
+ - **The block of `run:` is not stopped by a failure.** It is no task. If
+   it waits for anything but a promise of the group, `run:` never answers.
+   The kernel has no ask that leaves one block. Not solved: a question for
+   the main session. With promises only, the claims hold without it.
+
+What the classes owe beside that, each a rule with a variant in the model:
+register and start, a failure's way to the group with its asks, and a
+cancel's mark and asks each run in an exit block (`[] ensure: [...]`), and
+the wait of a `cancel` does not; the mark comes before the ask; a `cancel`
+sent by a task does not wait for that task; `value` in the block of a
+stopped group raises the group's first error, takes over the error of a
+task that died, and the copy it raises is known as the original.
+
+Two things do not hold and are kept as tests: today's `terminate` cuts a
+Process in `run:` off after about 1000 ms, its tasks alive; and two
+handlers that both cancel the group can stop each other before the rest of
+either block runs.

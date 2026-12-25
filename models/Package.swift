@@ -35,5 +35,9 @@ let package = Package(
         // (docs/models/run-slots.md).
         .target(name: "RunSlotsModel", dependencies: ["ModelKit"], swiftSettings: optimized),
         .testTarget(name: "RunSlotsModelTests", dependencies: ["RunSlotsModel"]),
+        // Task groups, part 2: spawn, failure, cancel and run:
+        // (docs/models/task-group.md).
+        .target(name: "TaskGroupModel", dependencies: ["ModelKit"], swiftSettings: optimized),
+        .testTarget(name: "TaskGroupModelTests", dependencies: ["TaskGroupModel"]),
     ]
 )

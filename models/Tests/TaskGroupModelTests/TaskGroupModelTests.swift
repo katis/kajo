@@ -1,0 +1,158 @@
+// The model checks of docs/models/task-group.md (task groups, part 2): the
+// claims hold in every interleaving of the configurations, and each rule
+// turned off lets the explorer find the claim it protects broken (its
+// shortest trace is printed).
+
+import Testing
+@testable import TaskGroupModel
+
+func check(_ name: String, _ c: Configuration) -> Report {
+    let r = explore(c)
+    print("task-group \(name): \(r)")
+    return r
+}
+
+/// `c` with one rule off.
+func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -> Configuration {
+    var c = c
+    c[keyPath: rule] = false
+    return c
+}
+
+@Suite struct TheTaskGroupClaimsHold {
+    @Test(arguments: Configuration.all.map(\.0))
+    func inEveryConfiguration(_ name: String) {
+        let r = check(name, Configuration.all.first { $0.0 == name }!.1)
+        #expect(r.violations.isEmpty, "\(name): \(r)")
+        #expect(r.finishedRuns > 0, "\(name): no run ended")
+    }
+
+    /// The brief's `run:` does not stop its own block. The claims hold so
+    /// too, as long as the block waits for its tasks by their promises
+    /// only: every configuration but the one that waits for a signal.
+    @Test func withABlockThatIsNotStoppedAndAsksPromisesOnly() {
+        for (name, base) in Configuration.all where name != "blockWaitsForASignal" {
+            let r = check("\(name), the block not stopped", without(\.stopsTheBlock, base))
+            #expect(r.violations.isEmpty && r.finishedRuns > 0, "\(name): \(r)")
+        }
+    }
+}
+
+/// The rules the brief names.
+@Suite struct EachTaskGroupRuleIsNeeded {
+    /// Read before the lock is taken, "cancelling" is old when the task is
+    /// registered: it starts in a group that is ending or has ended.
+    @Test func spawnReadsCancellingUnderTheLock() {
+        let r = check("spawn reads before the lock", without(\.spawnReadsUnderLock, .handedOver))
+        #expect(r.violations[.nothingOutlives] != nil)
+        #expect(r.violations[.runAnswersLast] != nil)
+    }
+
+    /// A task whose exit block waits for one that was not asked yet.
+    @Test func aCancelAsksBeforeItWaits() {
+        #expect(check("waits before it asks", without(\.askBeforeWait, .cleanupWaits)).violations[.noDeadlock] != nil)
+    }
+
+    @Test func aFailureAsksTheOthers() {
+        #expect(check("a failure asks nobody", without(\.failureAsks, .failure)).violations[.noDeadlock] != nil)
+    }
+
+    /// The ask of a task with no turn yet is refused.
+    @Test func aTaskWithNoTurnReadsItsMark() {
+        #expect(check("the first turn reads no mark", without(\.firstTurnReadsMark, .failure)).violations[.noDeadlock] != nil)
+    }
+
+    @Test func theEndIsReadFromTheExitSemaphore() {
+        #expect(check("the end read from a flag", without(\.endFromExit, .failure)).violations[.runAnswersLast] != nil)
+    }
+}
+
+/// The rules the model added: the brief does not state them, and without
+/// each one a claim is broken.
+@Suite struct EachRuleTheModelAddedIsNeeded {
+    @Test func theMarkComesBeforeTheAsk() {
+        #expect(check("the ask before the mark", without(\.markBeforeAsk, .failure)).violations[.noDeadlock] != nil)
+    }
+
+    /// An ask between register and start leaves a task that never starts
+    /// and that the group waits for.
+    @Test func anAskDoesNotCutASpawn() {
+        #expect(check("an ask cuts a spawn", without(\.spawnIsWhole, .spawnAgainstCancel)).violations[.noDeadlock] != nil)
+    }
+
+    /// Cut before the group knows the error, it is lost; cut before the
+    /// others are asked, they run on.
+    @Test func anAskDoesNotCutAFailure() {
+        #expect(check("an ask cuts a failure", without(\.failureIsWhole, .failuresAgainstCancel)).violations[.errorOnce] != nil)
+        #expect(check("a promise's cancel cuts a failure", without(\.failureIsWhole, .failedIsCancelled)).violations[.noDeadlock] != nil)
+    }
+
+    @Test func anAskDoesNotCutACancelsAsks() {
+        #expect(check("an ask cuts a cancel's asks", without(\.asksAreWhole, .cancellerTerminated)).violations[.noDeadlock] != nil)
+    }
+
+    /// Two tasks that cancel their group would wait for each other; so
+    /// would an inner task that cancels the outer group.
+    @Test func theWaitOfACancelCanBeAsked() {
+        #expect(check("two handlers cancel, their waits whole", without(\.cancelWaitCanBeAsked, .handlerCancels)).violations[.noDeadlock] != nil)
+        #expect(check("inner cancels outer, its wait whole", without(\.cancelWaitCanBeAsked, .innerCancelsOuter)).violations[.noDeadlock] != nil)
+    }
+
+    @Test func aTaskThatCancelsItsGroupDoesNotWaitForItself() {
+        #expect(check("a task's cancel waits for itself", without(\.cancelSkipsItself, .handlerCancels)).violations[.noDeadlock] != nil)
+    }
+
+    /// The Process in `run:` is terminated after the first error was
+    /// recorded, or its block fails on its own: nobody raises that error.
+    @Test func anErrorThatRunDoesNotRaiseIsReported() {
+        #expect(check("run: terminated, nothing reported", without(\.leavingReports, .failuresAgainstCancel)).violations[.errorOnce] != nil)
+        #expect(check("the block fails, nothing reported", without(\.leavingReports, .blockFails)).violations[.errorOnce] != nil)
+    }
+
+    /// `value` raises a copy: compared by `==`, it is not the first error.
+    /// Reached only where the block is not stopped (else it is left before
+    /// the failed task has ended).
+    @Test func aCopyIsKnownAsTheFirstError() {
+        let base = without(\.stopsTheBlock, .blockAsksTheFailed)
+        #expect(check("a copy known", base).violations.isEmpty)
+        #expect(check("a copy not known", without(\.copyIsKnown, base)).violations[.errorOnce] != nil)
+    }
+
+    @Test func valueInTheBlockGivesTheFirstError() {
+        #expect(check("value gives the second error", without(\.valueGivesTheFirst, .blockAsksOneOfTwoFailed)).violations[.errorOnce] != nil)
+    }
+
+    @Test func valueTakesTheErrorOfADeadTaskOver() {
+        #expect(check("a dead task found twice", without(\.valueSeesTheDead, .blockAsksTheDead)).violations[.errorOnce] != nil)
+    }
+
+    /// The block waits for a signal that the stopped task owed it.
+    @Test func aStoppedGroupStopsItsBlock() {
+        #expect(check("the block is not stopped", without(\.stopsTheBlock, .blockWaitsForASignal)).violations[.noDeadlock] != nil)
+    }
+
+    /// A task died of a VM error behind one that only an ask ends.
+    @Test func theWaitSeesAnyTasksEnd() {
+        #expect(check("run: waits in order", without(\.waitSeesAnyEnd, .dies)).violations[.noDeadlock] != nil)
+    }
+}
+
+/// What the protocol does not hold, found by the model and written down
+/// (docs/models/task-group.md, "Does not hold"): a test that fails here
+/// says that something got better.
+@Suite struct WhatTheTaskGroupDoesNotHold {
+    /// `Process>>terminate` of the Process in `run:` ends it after about
+    /// 1000 ms wherever it stands: in the wait of its own cancel too.
+    @Test func aRunThatIsCutOffLeavesItsTasksAndAnError() {
+        let r = check("cut off", .cutOff)
+        #expect(r.violations[.nothingOutlives] != nil)
+        #expect(r.violations[.errorOnce] != nil)
+    }
+
+    /// Two tasks whose handlers cancel the group stop each other: what
+    /// the handler's block does after its `cancel` runs in neither.
+    @Test func twoHandlersCanStopEachOther() {
+        let r = check("two handlers, both stopped", .handlerCancels)
+        #expect(r.violations.isEmpty && r.witnesses > 0)
+    }
+}
