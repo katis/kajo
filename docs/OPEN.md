@@ -15,7 +15,9 @@ Nothing here blocks work.
    answers (below).
 2. Meanwhile, as decided (144): stage 0 of confined code, a primitive
    number only in a class of the kernel
-   (`docs/modules/kernel-primitives.md`, the brief since 2026-12-25).
+   (`docs/modules/kernel-primitives.md`, the brief since 2026-12-25;
+   part 1 ran and found the image build outside the verifier, so the
+   rule is also the builder's; parts 2 to 4 follow).
 
 ## With the owner
 
@@ -148,6 +150,11 @@ Nothing here blocks work.
    thread reads while another closes the VM (138).
 
 ## Thin or unexplained
+
+ - A class whose class-side `initialize` signals an error fails the
+   image build with "stackOverflow #new: ... in WriteStream>>setOn:" and
+   not with the error's own text (seen beside stage 0's part 1,
+   `docs/modules/kernel-primitives.md`). Not looked into.
 
  - A saved image grows by about 90 KB for each making of a module whose
    objects are 6.2 KB, and the first making's count of objects is

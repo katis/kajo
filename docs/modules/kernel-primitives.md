@@ -21,6 +21,12 @@ to the class format and so moves an image format.
 Its order: after calling C from apps (done, 145) and the module try
 (run, 147).
 
+Part 1 ran on 2026-12-25 and stopped the work as this brief told it to:
+starting position 1 was wrong. "Part 1 as found" below says what it
+found and what the main session decided on it; parts 2 to 4 are built
+from there. Where that section and an older sentence of this brief
+differ, the section holds.
+
 ## What it is
 
 Today any code that can have a method made can give it any primitive
@@ -197,6 +203,74 @@ new kind of error:
   give today;
 - from the image loader, a load error that names the method.
 
+## Part 1 as found (2026-12-25)
+
+By a build agent on 853caf46, nothing committed; its findings are
+`~/kajo-scratch/rpc-study/stage0/part1.md`, its scratch change
+`instrument.patch` beside it. The main session reproduced the first
+finding on an unchanged `kajo` (`verify/` there) and read the two places
+in the code. The counts are the agent's, from a scratch copy with the
+rule on.
+
+- **Position 1 is wrong: the image build runs methods no verifier saw.**
+  `Image.installKernelMethods` makes the build's methods with the
+  assembler's bytecode check alone, and `KernelBuild.build` then runs
+  `Smalltalk initializeKernel`, which sends `initialize` to every class
+  that has it, an app's too. An app class with `<primitive: 19>` in a
+  second directory was built and its primitive ran in the build. `kajo
+  run x.kasm` makes and runs the same way.
+- **Decided by the main session: the rule is one function, called from
+  two places.** "Why may this class not carry this primitive" is asked
+  by `verifyHeapMethod` and by the builder's planning in
+  `installKernelMethods`, before anything of the build is made or run. A
+  build that wrote such a method would write an image its own loader
+  refuses, so the builder has to refuse it, with the file and the line.
+  The builder is the host's, not a compiler; the compilers stay as they
+  are. A kasm program's classes all have the mark, so nothing changes
+  for `kajo run x.kasm`.
+- **The command decides the kernel from its directory argument**, not
+  from where the first file lies: with an empty first directory "the
+  first file's directory" marked the app. Open question 2's answer
+  stands as written.
+- Positions 2, 4, 5 (by reading), 6, 7 and 8 are right. With the rule on
+  and the builder marking, no method was refused in 1259 Swift tests,
+  the kernel's 300 and the development image's 397; with nothing marked
+  the same check refuses in them. Position 3 is right for fixtures in
+  source and wrong for kept image files. `LiveClassTests`,
+  `RedefineOrderTests` and `ReviewFixesKernelTests` give primitives 145
+  to 149 to classes of their own: they pass when the builder marks the
+  test's first directory, which is what the library's build does for a
+  test as the command does for `kernel/`.
+- The mark is set in three places, not one: the well-known definitions
+  (`verifyImage` compares their format), the kasm loader, and
+  `defineKernelClasses`.
+- **Expected results that move** (named to the owner, 2026-12-25): the
+  image file's version, 6 to 7, with the words an older image gets (they
+  name the large-bytes work today); a bad-version case of
+  `ImageFileTests` that writes 7; seven kept fuzz seeds written again
+  (`class-pool`, `image`, `large-objects`, `live-class`, `long-bytes`,
+  `saved-shapes`, `saved-states`). No golden checksum moves (they are
+  program answers), and not the generated project's fixture.
+- An app's extension of a kernel class may carry any primitive: the mark
+  is the class's. The table above allows it, and stage 1 is what closes
+  it.
+- Two cases read and not run, each owed a test in part 3: a kernel class
+  removed and defined again in a running image has no mark (as the
+  brief says of any class defined in an image); and a class-side method
+  with a primitive that is still held after its kernel class was removed
+  and freed. Starting position for the second: such a method is in no
+  class, can be run by nothing (85 refuses a primitive, 97 verifies
+  against the class it would enter), and must not make a saved image
+  refuse to load; say what the loader does with it and why that is safe.
+- Two test-only seams copy a verified method without verifying
+  (`replaceMethodInStop`, from `VM.replaceMethods`): say that they stay
+  test-only, or put the rule there.
+- The list (the second way) would be 191 rows for 158 numbers, 31 with
+  more than one home, and rows in 48 test files: not small, not built. A
+  `--kernel` option would change every generated project's script. A
+  marking switch needs a host flag and a path in define that a session
+  could reach: not built.
+
 ## Starting positions (to be measured; say where one was wrong)
 
 1. Putting the check into `verifyHeapMethod` covers the make, install,
@@ -248,8 +322,10 @@ new kind of error:
    work stops there and is handed back: the rule's place changes, and
    that is not decided by building.
 2. **The mark and the rule.** The bit in `ClassFormat`; the image
-   builder sets it; the check in the verifier, with the exception for
-   173; the reasons; the image's version.
+   builder sets it; the rule as one function, called by the verifier
+   and by the builder's planning ("Part 1 as found"), with the exception
+   for 173; the reasons, the builder's with the file and the line; the
+   image's version, 7.
 3. **The tests** (below), each failing on the commit before part 2 or
    with the switch.
 4. **The records**: the row for `docs/INVARIANTS.md`, a line in
@@ -309,7 +385,8 @@ whatever image fixtures the tests and the fuzzers keep.
 ## The bar
 
 - Every path of the table refuses a primitive in a class without the
-  mark, and each refusal has a test.
+  mark, the image build among them, and each refusal has a test: the
+  build of an app class with a primitive fails before anything runs.
 - The kernel's tests, the tools' and the checker's pass unchanged, or
   each changed test is named with its reason.
 - A development image still takes a changed kernel method with a
