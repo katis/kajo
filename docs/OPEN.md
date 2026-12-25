@@ -15,13 +15,14 @@ Nothing here blocks work.
 
 ## With the owner
 
- - Task groups (`docs/modules/task-groups.md`): a proposal; nothing is
-   built before the owner has read it. Three questions there.
- - Remote messages and confined code (the owner's ideas of 2026-12-24):
-   a study with the owner's answers lies on the branch
-   `claude/rpc-isolation-study-a9975b`, not in master; it comes in on the
-   owner's word. Its step 0 (a primitive number only in a kernel class)
-   is a draft brief there, not yet reviewed by the main session.
+ - Remote messages, task groups and confined code (144,
+   `docs/modules/remote-and-isolates.md`, part 8, "Still with the
+   owner"): D1 to D11 to overturn if any reads wrong (`fork` means "in
+   the current group"; a broken promise nobody asked is an error);
+   `copy`, `at:` and `size` leave Object; may a class keep constants
+   (recommended yes); is "the object's own" by object or by class
+   (recommended by class); reading the two modules once they are made;
+   agent code in a Release app, later.
  - Calling C from a Release app (143): should the build check, after the
    link, that each function came from the library its binding names
    (recommended: not until someone meets it); may an app bind `malloc`,
@@ -59,6 +60,14 @@ Nothing here blocks work.
  - The owner's alone: the Developer ID signature, notarization, a release.
 
 ## Decided, not done
+
+ - Remote messages and confined code (144), after calling C from apps
+   unless the owner wants it sooner: the module try
+   (`experiments/module-try/`, files no compiler has seen), then stage
+   0, a primitive number only in a class of the kernel
+   (`docs/modules/kernel-primitives.md`, a draft with five additions
+   from the main session's reading). Then task groups as kernel classes
+   and remote messages inside one image.
 
  - The no-reply of `session.open` on a target with a stop standing gets a
    forcing reading (136; lead: the first `critical:` on a new Mutex

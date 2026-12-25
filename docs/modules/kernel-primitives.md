@@ -17,6 +17,13 @@ route needs.
 Kind of change (`docs/PROCESS.md`): the core's protocols. It adds a bit
 to the class format and so moves an image format.
 
+In master since 2026-12-25, on the owner's word. The main session read
+it whole that day and ran nothing: sound as a brief, with five things
+to add before an agent builds from it ("The main session's reading" at
+the end). It is still a draft until those are in its parts. Its order:
+after calling C from apps and the module try, unless the owner wants it
+sooner.
+
 ## What it is
 
 Today any code that can have a method made can give it any primitive
@@ -325,6 +332,35 @@ hand-back map.
    can get the mark?** Recommended: no. Rebuilding the image is rare
    and plain, and a switch would be one more thing an agent's session
    could reach.
+
+## The main session's reading (2026-12-25)
+
+Read whole at 3b3c82c8; checked in the tree only that the verifier's one
+check on a primitive number is its range. The mark on the class, the
+check in the verifier, 173 left free and live editing of the kernel
+kept: agreed. To add before an agent builds from this:
+
+1. **A sixth starting position: no primitive runs a method object that
+   lookup did not find**, except run-once (85), which refuses a method
+   with a primitive. Part 1 shows it with a list of every primitive
+   that takes a method object as an argument (the debugger's restart
+   and step, `process.evaluate`, any `valueWithReceiver:` form), each
+   with what it does with a primitive number. If one runs a hand-made
+   method, the verifier's check is not on every path.
+2. **What a generated app's build passes.** If a project's
+   `scripts/build-images.sh` gives the project's `src/` as a plain
+   argument of `kajo build-image`, the app's classes would get the
+   mark. Open question 2's answer needs that script read first, and the
+   project's fixture is an expected result if it changes.
+3. **kasm.** "Every class of a kasm program has the mark" is right only
+   while kasm is read by a host and never by a primitive. Part 1 says
+   which commands read kasm and that none is reachable from a session.
+4. **Calling C from a Release app** (decision 143) ties its table to no
+   mark on a class and leaves 173 open to every class. The two do not
+   meet in code; this brief and `docs/modules/ffi-apps.md` both say so.
+5. **The image file's version and the golden checksums are expected
+   results.** Part 1 settles whether they move before part 2 is built,
+   and they are named to the owner then.
 
 ## What could not be decided from reading
 

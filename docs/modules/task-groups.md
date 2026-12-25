@@ -1,5 +1,10 @@
 # Task groups: a proposal
 
+Since 2026-12-24 this proposal is part 2 of
+`docs/modules/remote-and-isolates.md` (the owner: "Merge the
+proposals"), which holds what is decided, D1 to D11. This file is kept
+as the proposal read then; where the two differ, part 2 holds.
+
 For the owner to read. Nothing is built. The names are not decided. The
 examples were tried as throwaway classes on today's kernel (about 130 lines
 of ordinary Kajo, no change to the VM, one worker); what was tried and what
