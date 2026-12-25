@@ -117,7 +117,9 @@ an exit block: `[] ensure: [...]`. The wait of a `cancel` must not be in
 one, or `cancelWaitCanBeAsked` is broken.
 
 `stopsTheBlock` is the one rule with no way to build it from what is
-there: the ask ends a Process, and cannot make it leave one block. With
+there: the ask ends a Process, and cannot make it leave one block. (The block
+could run as a task of its own; then a `^` out of it has no frame to
+return to. Not modelled.) With
 the rule off every other configuration holds
 (`withABlockThatIsNotStoppedAndAsksPromisesOnly`): the block of `run:`
 is safe when it waits for its tasks only through their promises.
@@ -148,6 +150,6 @@ Two tests keep these, so that a change is seen.
    steps are there: no configuration has one.
  - An exit block of a task that never ends: it holds its group, as the
    brief says.
- - More than three tasks, two levels of groups or one ask loop a failure.
+ - More than three tasks in a group, or groups more than two deep.
  - That something happens soon. An order the scheduler never makes counts
    here as any other.
