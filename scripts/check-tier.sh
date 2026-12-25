@@ -132,12 +132,14 @@ script_owes() {
     # Mac matrix runs all but the device's own lines of them.
     scripts/(mac-shell.sh|shell-matrix.sh|shell-report.py)) print matrix-mac ;;
     scripts/(device-rows.sh|device.sh)) print matrix-iphone ;;
+    # A generated app that calls C on a device: the weekly run's.
+    scripts/foreign-device.sh) print foreign-iphone ;;
     # Serving under the JIT, step 2: the serving default's check, run by
     # jit-default (every tier that runs the kernel's tests has it).
     scripts/serve-default.sh) print jit-default ;;
     # Run by a gate every Swift and core tier has (apps, new-check, the
     # test gates, linux).
-    scripts/(apps-check.sh|new-check.sh|dist.sh|dist-frameworks.yml|test-bundles.sh|linux.sh|linux-inside.sh)) print none ;;
+    scripts/(apps-check.sh|new-check.sh|foreign-probe.sh|dist.sh|dist-frameworks.yml|test-bundles.sh|linux.sh|linux-inside.sh)) print none ;;
     # The entitlements `dist.sh` signs both copies of kajo with (allow-jit,
     # decision 98's answer); read by `new-check`, a gate of the Swift tier,
     # and by DistributionTests.
@@ -198,7 +200,7 @@ fast_owes() {
     # script_owes says none because every tier has it.
     scripts/golden.sh) print golden linux ;;
     scripts/apps-check.sh) print apps ;;
-    scripts/(new-check.sh|dist.sh|dist-frameworks.yml|kajo.entitlements)) print new-check ;;
+    scripts/(new-check.sh|foreign-probe.sh|dist.sh|dist-frameworks.yml|kajo.entitlements)) print new-check ;;
     scripts/(linux.sh|linux-inside.sh)) print linux ;;
     scripts/mac-shell.sh) print mac-shell-tests ;;
     scripts/*) script_owes $1 ;;
@@ -315,7 +317,7 @@ case $tier in
 esac
 if [[ $tier == (swift|core) ]]; then
   # In the core tier's order, each once, after the tier's own gates.
-  for g in arc-check seeded golden native-golden native-kernel-test native-cc native-late native-memory native-jit lower-test ab matrix-mac matrix-iphone; do
+  for g in arc-check seeded golden native-golden native-kernel-test native-cc native-late native-memory native-jit lower-test ab matrix-mac matrix-iphone foreign-iphone; do
     (( ${owed[(Ie)$g]} )) && ! (( ${gates[(Ie)$g]} )) && gates+=($g)
   done
 fi
@@ -358,7 +360,7 @@ fi
 # The A/B's base and the device, for the core tier and for a Swift tier
 # that owes `ab` or the device rows through a script's change.
 (( ${gates[(Ie)ab]} )) && GL_AB_BASE=$(git merge-base ${base:-origin/master} HEAD 2>/dev/null | cut -c1-7)
-(( ${gates[(Ie)matrix-iphone]} )) && GL_UDID[iphone]=${DEVICE:-00008110-001855C63642801E}
+(( ${gates[(Ie)matrix-iphone]} || ${gates[(Ie)foreign-iphone]} )) && GL_UDID[iphone]=${DEVICE:-00008110-001855C63642801E}
 
 print "gates (${#gates}), output in $GL_OUT:"
 bad=0

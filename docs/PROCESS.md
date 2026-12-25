@@ -221,9 +221,9 @@ The machine and the owner's things:
   `yes`, `fuzz-*`, `clang`, `gtimeout`).
 - The devices are driven only through the repository's own scripts
   (`scripts/device.sh`, `shell-matrix.sh device`, `remote-session.sh
-  device`, `app-roundtrip.sh device`, `device-rows.sh`; `xcrun devicectl
-  list devices` to look), and never while a gate or a measurement runs
-  on the mini.
+  device`, `app-roundtrip.sh device`, `device-rows.sh`,
+  `foreign-device.sh`; `xcrun devicectl list devices` to look), and never
+  while a gate or a measurement runs on the mini.
 - Docker on the mini (OrbStack) is the owner's. Kajo uses one image
   there, `swift:6.4.4`, pulled once at the owner's word (2026-12-23);
   the one before it, `swift:6.4.2` (2026-11-28), stays and runs nothing.

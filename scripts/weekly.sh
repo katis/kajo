@@ -22,7 +22,7 @@
 # the device rows off or on whatever the mode. KAJO_WEEKLY_ONLY="<gate>..."
 # runs only the named steps (gate names as in scripts/gates-lib.sh,
 # matrix-mac, devices for every attached device, matrix-iphone or
-# matrix-ipad for one). KAJO_WEEKLY_ROOT moves ~/kajo-weekly.
+# foreign-ipad for one). KAJO_WEEKLY_ROOT moves ~/kajo-weekly.
 #
 # Gate speed (docs/modules/gate-speed.md, change 6): the weekly is the
 # full set again, every gate of the core tier (the device rows as
@@ -139,8 +139,8 @@ wants matrix-mac && gl_gate matrix-mac
 # none fails the step `devices` and says so in the summary's first lines.
 devices=()
 nodevice=
-device_wanted() { [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *" matrix-$1 "* ]] }
-if (( DEVICES )) && [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *" matrix-"* ]]; then
+device_wanted() { [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *" $1 "* ]] }
+if (( DEVICES )) && [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *" matrix-"* || " $ONLY " == *" foreign-"* ]]; then
   if [[ -n ${KAJO_WEEKLY_DEVICE_LIST:-} ]]; then
     cp $KAJO_WEEKLY_DEVICE_LIST $out/devices.txt
   else
@@ -153,7 +153,8 @@ if (( DEVICES )) && [[ -z $ONLY || " $ONLY " == *" devices "* || " $ONLY " == *"
   done
   gl_log "devices: ${devices:-none attached}"
   measured=0
-  for d in $devices; do device_wanted $d && { gl_gate matrix-$d; measured=$((measured + 1)) }; done
+  # The matrices first, then a generated app that calls C on each device.
+  for g in matrix-$^devices foreign-$^devices; do device_wanted $g && { gl_gate $g; measured=$((measured + 1)) }; done
   if (( measured == 0 )); then
     nodevice="NO DEVICE MEASURED: the run was to measure devices and none was listed connected or available and paired ($out/devices.txt)."
     gl_log "devices: FAILED $nodevice"

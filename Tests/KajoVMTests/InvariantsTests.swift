@@ -93,9 +93,10 @@ struct CheckedTree {
                 scheduled.formUnion(m.1.split(whereSeparator: \.isWhitespace).map(String.init))
             }
         }
-        // The weekly run adds the Mac's matrix and one for each device label.
+        // The weekly run adds the Mac's matrix and, for each device label, one
+        // and a generated app that calls C.
         let weekly = try Self.read("scripts/weekly.sh")
-        for m in weekly.matches(of: /label=([a-z]+)/) { scheduled.insert("matrix-" + m.1) }
+        for m in weekly.matches(of: /label=([a-z]+)/) { scheduled.formUnion(["matrix-" + m.1, "foreign-" + m.1]) }
         if weekly.contains("gl_gate matrix-mac") { scheduled.insert("matrix-mac") }
         let broken = try Self.read("scripts/broken-variants.sh")
         for m in broken.matches(of: /(?m)^  "([A-Za-z-]+)\|/) { byHand.insert(String(m.1)) }

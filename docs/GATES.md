@@ -153,9 +153,10 @@ log before starting anything on a Monday.
 | `linux` | `kajo` and the VM tests in the `swift:6.4.4` container, by pieces (`scripts/linux.sh`) |
 | `apps` | Both shells from clean with xcodebuild, no warning; the compiler in the Mac shell and none of it in the iOS one; the Kajo app launched with its default engine and with `jit=off` |
 | `mac-shell-tests` | The Mac shell's tests mode, interpreted and under the hot JIT |
-| `new-check` | A generated app: its products built from clean, what each binary holds and does not hold, the Debug app launched under its default engine, the signed `kajo` with and without allow-jit; a second one with `KAJO_FOREIGN: YES`, whose Mac Debug build calls C while it serves, whose Mac Release build calls the functions of its table and no other, and whose iOS builds hold nothing that can |
+| `new-check` | A generated app: its products built from clean, what each binary holds and does not hold, the Debug app launched under its default engine, the signed `kajo` with and without allow-jit; a second one with `KAJO_FOREIGN: YES`, whose Mac Debug build calls C while it serves, whose Mac Release build calls the functions of its table and no other, and whose iOS builds, for a device and the simulator, hold the same and are not launched |
+| `foreign-iphone`, `foreign-ipad` | Weekly: a generated app with `KAJO_FOREIGN: YES` launched once in Debug and once in Release on the device (`scripts/foreign-device.sh`), what its calls of C answered, and the plain Sample installed again |
 | `ab` | The aligned A/B of the kernels against the base commit, built where the base's own `.swift-version` applies |
-| `matrix-mac`, `matrix-iphone`, `devices` | The scenario matrix (159 rows) in the shell; `shell-report.py --bar` reads every column |
+| `matrix-mac`, `matrix-iphone`, `devices` | The scenario matrix (159 rows) in the shell; `shell-report.py --bar` reads every column. `devices` is the matrix and then `foreign-<device>` on every attached device |
 | `broken-variants` | Weekly: seven by-hand broken variants, each must fail as recorded |
 
 ## Reading a run

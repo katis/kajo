@@ -146,6 +146,8 @@ check_gates "check-tier-test $sw matrix-mac" scripts/shell-matrix.sh
 check_gates "check-tier-test $sw matrix-mac" scripts/shell-report.py
 check_gates "$sw matrix-iphone" scripts/device-rows.sh
 check_gates "$sw matrix-iphone" scripts/device.sh
+check_gates "$sw foreign-iphone" scripts/foreign-device.sh
+check_gates "$sw" scripts/foreign-probe.sh
 check_gates "$sw arc-check golden ab" scripts/ab.sh scripts/golden.sh scripts/check-hot-path-arc.sh
 check_gates "$sw fuzz arc-check" Sources/KajoDev/Client.swift scripts/check-hot-path-arc.sh
 check_gates "$sw" scripts/new-check.sh
@@ -731,6 +733,8 @@ check_fast "$fx linux" Tests/KajoVMTests/Workers/SafepointTests.swift
 check_fast "$fx golden linux" Tests/KajoVMTests/Fixtures/kernels/fib.kasm
 check_fast "$fx" justfile
 check_fast "$fx" scripts/gates-lib.sh
+check_fast "$fx" scripts/foreign-device.sh
+check_fast "$fx new-check" scripts/foreign-probe.sh
 check_fast "$fx" scripts/expected-results.txt
 check_fast "$fx golden linux" scripts/golden.sh
 check_fast "$fx arc-check" scripts/check-hot-path-arc.sh

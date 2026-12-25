@@ -50,7 +50,7 @@ gl_xcode() {
   print -r -- ${v:-none}
 }
 gl_xcode_gate() {
-  case $1 in apps|new-check|mac-shell-tests|matrix-*) return 0 ;; esac
+  case $1 in apps|new-check|mac-shell-tests|matrix-*|foreign-*) return 0 ;; esac
   return 1
 }
 # gl_xcode_start / gl_xcode_change: the run's Xcode at its start, and at its
@@ -180,6 +180,12 @@ gl_spec() {
                      [[ -n ${GL_UDID[$label]:-} ]] || return 1
                      spec_cmd="RUNS=$GL_RUNS scripts/device-rows.sh ${GL_UDID[$label]} $o/matrix-$label"
                      spec_timeout=$(( 3600 + 7200 * GL_RUNS )) ;;
+    # Calling C from apps, part 4 (docs/modules/ffi-apps.md): a generated app
+    # that calls C, launched on a device.
+    foreign-*)       local label=${id#foreign-}
+                     [[ -n ${GL_UDID[$label]:-} ]] || return 1
+                     spec_cmd="scripts/foreign-device.sh ${GL_UDID[$label]} $o/foreign-$label"
+                     spec_timeout=10800 ;;
     *) return 1 ;;
   esac
   return 0
