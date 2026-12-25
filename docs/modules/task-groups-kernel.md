@@ -389,7 +389,31 @@ owner may overturn:
    handler that began runs to its end. If the claims do not hold so,
    the wider rule is the second try, and the run says which held.
 
-Part 3 is then: the model's change for 5 first; `TaskGroup`, `Promise`,
+   **As modelled (dc414220, decision 151): the four rules hold.** All
+   five claims hold in 32 configurations; the wider rule was not
+   needed. "Asked last" and "not asked in its handler" turned out not
+   to be rules: a cancel's asks are whole, and a handler is whole, so
+   the ask of the sender is simply taken after its handler.
+6. **`wait` is refused with an error for the sender's own group, for
+   every group the sender runs inside, and in the block of a group's
+   own `run:`.** The model has the first; it shows the other two hang
+   (an inner task that waits for the outer group; the block of `run:`
+   that waits while a task dies). A group remembers the task that made
+   it. Modelled before it is built.
+7. **`cancel` and then `wait` inside a handler can wait for ever** (two
+   handlers that do it to each other). Kept as a test of the model. A
+   handler sends `cancel` and leaves the waiting to the group's owner;
+   the class comment says so.
+8. **A task of an independent group that dies of a VM error** is found
+   by `wait` or by whoever asks its promise. With neither, the VM's own
+   line for the death is the only report. Part 3 says what that line is
+   today.
+9. **A task that cancels its own group ends in its `cancel`**, outside
+   a handler. `primInterrupt:` refuses the active Process, so the
+   classes end it by its own `terminate`. Part 3 checks that this
+   unwinds as an ask does.
+
+Part 3 is then: the model's change for 6 first; `TaskGroup`, `Promise`,
 `TimedOut`, `TaskCancelled` and their tests in `kernel/`, each rule of
 the model's page as the classes' rule; the unhandled error's send to the
 group; D8 for a group that ends; `value` on the UI's event loop;

@@ -16,8 +16,9 @@ Nothing here blocks work.
 2. Meanwhile, as decided (144): task groups as kernel classes and remote
    messages inside one image (`docs/modules/remote-and-isolates.md`).
    Task groups first (`docs/modules/task-groups-kernel.md`): part 1 ran
-   (149), the model is in (150); part 3, the classes in `kernel/`, is
-   built next. `fork` as a spawn waits for the owner (below).
+   (149), the model is in (150, 151: `cancel` never waits); part 3, the
+   classes in `kernel/`, is built next. `fork` as a spawn waits for the
+   owner (below).
 
 ## With the owner
 
@@ -222,6 +223,9 @@ Tests that can fail a gate with no fault in the change:
    the readers prints. Which wait is not known. Alone it passed 20 of 20; in the
    whole bundle it is not counted. Since 143 it prints a line before
    each entry into the VM, so a second hang names its wait.
+   A second time on 2026-12-26 in the same gate (151): its last line
+   was "entering: the coordinator's spawn", and the same shape without
+   the start's rule had just passed.
  - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
