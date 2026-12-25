@@ -13,8 +13,9 @@ Nothing here blocks work.
 1. Calling C, structures (`docs/modules/ffi-structures.md`, a proposal;
    the experiment ran, 146): the build waits for the owner's four
    answers (below).
-2. Meanwhile, as decided (144): the module try of remote messages and
-   confined code (`experiments/module-try/`).
+2. Meanwhile, as decided (144): stage 0 of confined code, a primitive
+   number only in a class of the kernel
+   (`docs/modules/kernel-primitives.md`, a draft to finish first).
 
 ## With the owner
 
@@ -24,8 +25,13 @@ Nothing here blocks work.
    the current group"; a broken promise nobody asked is an error);
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
-   (recommended by class); reading the two modules once they are made;
-   agent code in a Release app, later.
+   (recommended by class); agent code in a Release app, later.
+ - The two modules of the module try, to read (147): do they read right?
+   `experiments/module-try/modules/NotesAgent/` and
+   `modules/TestRunner/` there, the second beside today's
+   `tools/Models/TestRunnerModel.class.st`. Stage 1 is built or not by
+   that reading. The second takes a client object where the brief said
+   the class `DevClient` (the build agent's reading).
  - Calling C from a Release app (143): should the build check, after the
    link, that each function came from the library its binding names
    (recommended: not until someone meets it); may an app bind `malloc`,
@@ -77,12 +83,15 @@ Nothing here blocks work.
 ## Decided, not done
 
  - Remote messages and confined code (144), after calling C from apps
-   unless the owner wants it sooner: the module try
-   (`experiments/module-try/`, files no compiler has seen), then stage
-   0, a primitive number only in a class of the kernel
+   unless the owner wants it sooner: the module try ran (147); next
+   stage 0, a primitive number only in a class of the kernel
    (`docs/modules/kernel-primitives.md`, a draft with five additions
    from the main session's reading). Then task groups as kernel classes
-   and remote messages inside one image.
+   and remote messages inside one image. Stage 1's brief owes, from the
+   try: a faster form of a name than a Binding read at every use (dear,
+   147); a rule on a method's literals that holds at every install, not
+   only at the make; a class that has a module before its name in the
+   tools, written back to the module's file.
 
  - The no-reply of `session.open` on a target with a stop standing gets a
    forcing reading (136; lead: the first `critical:` on a new Mutex
@@ -138,6 +147,10 @@ Nothing here blocks work.
    thread reads while another closes the VM (138).
 
 ## Thin or unexplained
+
+ - A saved image grows by about 90 KB for each making of a module whose
+   objects are 6.2 KB, and the first making's count of objects is
+   negative (147; the module try). Not looked into.
 
  - A scalar argument of a C call costs about 11 ns (two cost 63.8 ns,
    four 86.7), and a small primitive's send costs 17.0 ns under the hot

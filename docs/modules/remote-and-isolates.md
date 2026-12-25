@@ -1499,6 +1499,14 @@ long a real import list is, what a name through a Binding costs, and
 what the browser must show. No change to the VM, the compilers or
 `kernel/`.
 
+N1 as run (2026-12-25, decision 147; `experiments/module-try/RESULTS.md`):
+the mechanism works on today's compilers and the module's source
+compiled as written; a name through a Binding is dear (2.0 times a
+literal interpreted, 3.3 under the hot JIT, a worst case), so stage 1
+needs a faster form; the tools' test runner as a module has three
+imports; the tools show a made class as a plain class. Whether the two
+modules read right is still the owner's to say.
+
 **Then the first thing built: stage 0.** The rule on primitives is
 needed on every route, is small, and breaks nothing today. It is a
 change of the make and of the image loader, so it is the core's by
