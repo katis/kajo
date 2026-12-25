@@ -10,8 +10,9 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C from apps (`docs/modules/ffi-apps.md`, 135, 140, 141, 143):
-   part 4, the iPhone. Then structures.
+1. Calling C, structures (`docs/modules/ffi-structures.md`, a proposal):
+   the experiment first, which needs no answer; the build waits for the
+   owner's three answers (below).
 
 ## With the owner
 
@@ -28,6 +29,16 @@ Nothing here blocks work.
    (recommended: not until someone meets it); may an app bind `malloc`,
    `free` or `memcpy` from a library of its own, which the kernel's `LibC`
    binds from the process (recommended: no, the build refuses by name).
+ - Calling C on the iPhone (145): should the library pragma get an `iOS:`
+   form (recommended: no, until a library's file differs between the Mac
+   and iOS; such a library needs a class for each until then); should
+   Debug shorten the loader's message for a missing library, over 500
+   characters on the iPhone (recommended: no).
+ - Structures (`docs/modules/ffi-structures.md`): an ordinary object
+   packed and unpacked at the call, or a view of bytes with a pair of
+   methods a field (recommended: the object); `<TimeVal>` for by value
+   and `<Pointer[TimeVal]>` for by pointer (recommended: yes); the names
+   `CStruct` and `Pointer` (recommended).
  - The words "Release image" and "native"; the JIT as a shipped Mac app's
    default. The owner is thinking about it (117).
  - The view wrappers on C bindings later: recommended no, an Objective-C
@@ -82,12 +93,26 @@ Nothing here blocks work.
  - A project made before 2026-12-24 has no `KAJO_FOREIGN`, and over a new
    checkout its refusal names a setting it lacks (140). One made before
    2026-12-25 has no table: its Release app says the setting is off, also
-   when it is `YES` (143).
- - The comment of `Foreign class>>isAvailable` in the kernel still says
-   "on a development image" (143).
+   when it is `YES` (143). One made before part 4 of that day has no iOS
+   lines, and its iOS Release app says the same (145).
  - Not tried in a Release app that calls C: the hardened runtime, an
    archived build, `<mainThread>`, `<errno>`, a framework's link request,
-   a stripped binary (143).
+   a stripped binary (143). Not tried on a device: `<mainThread>`, a
+   span, `<errno>`, an archived build, the App Store; the words of an iOS
+   app with the setting off are tested on the Mac alone (145).
+ - `new-check` takes 558 s of the 600 a short gate may take (145): the
+   next thing added to it takes it out of the short tier, so it is split
+   or moved first.
+ - The Sample is left installed in the mini's simulator "iPhone 17", and
+   about 1.4 GB of builds under `~/kajo-scratch/ffi/apps/part4/` (145):
+   a build agent's removals were refused by its harness. The owner's to
+   remove, or to say the word.
+ - `foreign-iphone` and `foreign-ipad` wait for their first weekly
+   reading, 2026-12-28; no launch on the iPad exists, and the weekly
+   script's device loop has not run with a device since it changed (145).
+ - 58d57155 and 2dfc07ea do not pass alone (`InvariantsTests`;
+   `check-tier-test`, read): a bisect that lands on either reads a
+   failure that is not its own (145).
  - `LiveClassTest>>testTheReleaseFlagRefusesClassChanges` returns at once
    in a development image and no gate runs it in a release image, so
    IMG-13 has no check (139; it passed once by hand). `LiveInstallTests`
@@ -188,10 +213,12 @@ Numbers with no cause:
 ## Not verified, said once
 
 No dmg signed with the Developer ID or notarized since the lowering and
-the compiler went into the products. Calling C on the iPhone is one trial
-(135). The weekly run with Swift 6.4.4 is first on 2026-12-28.
-No night started by launchd and no green night yet; the weekly run has
-not run whole since its functions moved to `scripts/gates-lib.sh` (137).
+the compiler went into the products. Calling C on the iPhone is five
+launches of one small app on the iPhone 13 Pro and none on the iPad
+(145). What the App Store makes of libffi in an app is not known. The
+weekly run with Swift 6.4.4 is first on 2026-12-28. One night started by
+launchd, green (2026-12-25); the weekly run has not run whole since its
+functions moved to `scripts/gates-lib.sh` (137).
 With the two frameworks that call C in the prebuilt Kajo, no dmg was
 made; a `YES` app was not run under the hardened runtime or closed while
 a call was in C (140).
