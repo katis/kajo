@@ -14,8 +14,10 @@ Nothing here blocks work.
    the experiment ran, 146): the build waits for the owner's four
    answers (below).
 2. Meanwhile, as decided (144): task groups as kernel classes and remote
-   messages inside one image (`docs/modules/remote-and-isolates.md`); the
-   brief is to be written. Stage 0 is built (148).
+   messages inside one image (`docs/modules/remote-and-isolates.md`).
+   Task groups first (`docs/modules/task-groups-kernel.md`, the brief
+   since 2026-12-25): its part 1 counts and measures, then the main
+   session decides how a Process knows its group. Stage 0 is built (148).
 
 ## With the owner
 
