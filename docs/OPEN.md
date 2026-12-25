@@ -10,9 +10,11 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C, structures (`docs/modules/ffi-structures.md`, a proposal):
-   the experiment first, which needs no answer; the build waits for the
-   owner's three answers (below).
+1. Calling C, structures (`docs/modules/ffi-structures.md`, a proposal;
+   the experiment ran, 146): the build waits for the owner's four
+   answers (below).
+2. Meanwhile, as decided (144): the module try of remote messages and
+   confined code (`experiments/module-try/`).
 
 ## With the owner
 
@@ -38,7 +40,9 @@ Nothing here blocks work.
    packed and unpacked at the call, or a view of bytes with a pair of
    methods a field (recommended: the object); `<TimeVal>` for by value
    and `<Pointer[TimeVal]>` for by pointer (recommended: yes); the names
-   `CStruct` and `Pointer` (recommended).
+   `CStruct` and `Pointer` (recommended); a structure that differs
+   between Apple's systems and Linux, 12 of 20 tried (recommended: a
+   class for each system in the first version) (146).
  - The words "Release image" and "native"; the JIT as a shipped Mac app's
    default. The owner is thinking about it (117).
  - The view wrappers on C bindings later: recommended no, an Objective-C
@@ -134,6 +138,14 @@ Nothing here blocks work.
    thread reads while another closes the VM (138).
 
 ## Thin or unexplained
+
+ - A scalar argument of a C call costs about 11 ns (two cost 63.8 ns,
+   four 86.7), and a small primitive's send costs 17.0 ns under the hot
+   JIT against 12.8 interpreted (146; seen beside the structures
+   experiment, not looked into).
+ - The structures experiment's costs are from a copy of the module, not
+   the product's call path (146): they are measured again when
+   structures are built.
 
 A wrong answer, seen once; a cause forced, not seen by nature:
 

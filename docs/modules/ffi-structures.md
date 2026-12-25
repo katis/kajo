@@ -1,8 +1,8 @@
 # Calling C: structures (a proposal, 2026-12-25)
 
-Status: a proposal by the main session. Nothing is built. Three questions
-are the owner's (at the end); an experiment that needs no answer comes
-first. The design this continues is `docs/modules/ffi.md` ("Values":
+Status: a proposal by the main session. Nothing is built. The experiment
+ran on 2026-12-25 (decision 146; "The experiment as run" below). Four
+questions are the owner's (at the end); the build waits for them. The design this continues is `docs/modules/ffi.md` ("Values":
 "Structures are Kajo classes that declare their fields").
 
 ## What C asks of a caller
@@ -144,6 +144,63 @@ Needs no answer from the owner: both ways need what it tries.
 It hands back numbers and a recommendation for the seam's encoding. It
 builds nothing in `Sources/KajoVM/` that stays.
 
+## The experiment as run (2026-12-25, decision 146)
+
+`experiments/ffi-structures/RESULTS.md` has all of it; the raw files are
+under `~/kajo-scratch/ffi/structures/`.
+
+- **libffi is right with structures told as bytes**: 33 structures, each
+  five ways, with `div` and `ldiv`: 167 of 167 on the Mac, in the Linux
+  container and on the iPhone 13 Pro, against the same functions called
+  from C. Three told with wrong kinds read wrong, so the comparison can
+  fail. 3 000 000 random byte strings under the address sanitizer found
+  no fault.
+- **The seam's encoding, proposed**: kinds 0 to 11 as now, one byte each;
+  12 opens a structure and 13 closes it; 14 is a fixed array as a field,
+  a two-byte count and the element's kind. A `CGRect` is `12 12 10 10 13
+  12 10 10 13 13`. A nested structure is not flattened (C pads an inner
+  one's end: 16 bytes flattened where C has 24). `prepare` is told the
+  size the VM computed and refuses a difference; a wrong size ended the
+  process in the trial. 1024 bytes as the limit by value (4096 worked).
+- **The computed layout is the compiler's**: 24 real structures and 147
+  fields on macOS, and for iOS and the simulator (compiled); 20 and 130
+  in the Linux container. One offset moved by one is refused by every
+  compiler.
+- **macOS and iOS agree on all 24. Apple's systems and Linux do not**: of
+  the twenty on both, 7 differ in size (`stat`, `sockaddr_un`, `passwd`,
+  `utsname`, `dirent`, `termios`, `statvfs`), 2 have other offsets
+  (`sockaddr_in`, `sockaddr_in6`), `timeval` has a field of another
+  width, and the report names `rusage` and `addrinfo` too (not checked by
+  the main session). One declaration of those is right on one system
+  only, under A and under B. Question 4 below.
+- **The cost, by the rule written first**: a call that passes a 4-field
+  structure the A way costs 0.89 to 0.96 of the same call with four
+  scalars, where the rule's bound was 2.00: A stands. Pack and unpack
+  alone: 11 and 7 ns for 2 fields, 16 and 13 for 4, 53 and 48 for 20.
+  The nanoseconds are an indication, not a measurement of the product:
+  the VM has no primitive that packs, so the packing ran in a copy of the
+  module, from a loop in Swift, and the send was added from the product's
+  own row. The ratio is taken inside the copy and has room to spare.
+- **Where each way is cheaper**, on those indications: A when most
+  fields are read (a field is a variable: 8 ns interpreted, 2.6 under the
+  hot JIT; B's is a primitive send, about 18); B when a large structure
+  crosses and little of it is read (one field of twenty: about 94 against
+  172 ns).
+- **Where a release image keeps a layout** (for A): a release image keeps
+  no types of variables (the same size with and without them), so the
+  proposal is a ByteArray of the kinds in a class-side variable, filled
+  by the image build before the seal: reckoned at about 59 bytes a
+  structure, with no change of the image's format. Not built. A
+  class-side method for each instead weighed 1.7 KB a structure.
+  `kajo foreign-table` listed the same functions with and without.
+- Beside the brief: each scalar argument of a C call costs about 11 ns
+  today (two cost 63.8 ns, four 86.7), and a small primitive's send is
+  dearer under the hot JIT than interpreted (17.0 against 12.8 ns).
+  Neither was looked into. C's `char` is signed on Apple's systems and
+  unsigned on Linux; Kajo's `Int8` and `UInt8` say which.
+- Not priced: nested structures and array fields, a value that needs a
+  LargeInteger or a boxed Float, several workers, anything on the iPhone.
+
 ## Not in the first version
 
 Unions, bit fields, packed structures, variadic functions, callbacks,
@@ -160,3 +217,8 @@ headers.
 3. **The names**: `CStruct` for the superclass (beside `CString` and
    `CBool`; the design's draft said `ExternalStructure`) and `Pointer`.
    Recommended: `CStruct`, `Pointer`.
+4. **A structure that differs between systems** (12 of the 20 tried
+   differ between Apple's systems and Linux; none between macOS and iOS).
+   Recommended: nothing in the first version; the author writes a class
+   for each system, as for a library whose file differs, and a form in
+   the notation waits for the first binding that needs it.
