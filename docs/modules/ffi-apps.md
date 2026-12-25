@@ -289,6 +289,148 @@ What it owes before the hand-back: `just check` on the final commit
 (`failed=0`); the rule's reading for 0a; each new test alone 20 times,
 plain and under the sanitizer; the failing runs kept.
 
+### Part 3: a Release app calls C through its build's table (briefed 2026-12-25)
+
+Kind of change (`docs/PROCESS.md`): a change of the core (the refusal a
+release image gives, and what a release image may resolve), with a part in
+the lowering (`lower/`: the object writer writes the table) and a part
+outside the core (the generated project, its build phase, `KajoApp`, the
+gates). It changes no concurrent protocol: resolving a binding is one
+worker's slow path under the lock it has today. If it turns out to change
+one (the order of a stop and a resolve, a new lock), stop and say so: that
+starts in a model.
+
+What is known is in "What is known", trials T4 and T5 ("As measured"), "As
+built, part 2" and decisions 135, 140 and 141. Check each before building
+on it.
+
+#### What is wanted
+
+1. **The setting.** With `KAJO_FOREIGN: YES` a generated app's Mac Release
+   build calls C. With `NO` it is what it is today: no libffi, no
+   `KajoForeign`, no table (`ffi=0 KajoForeign=0` and no section). The
+   Debug build does not change: it finds a function by name (the owner's
+   answer 1). The iOS products do not change in what they hold (part 4).
+2. **The table is made by the build, from the image.** The Release build
+   step lists the bindings of the release image it has just built (the
+   methods with primitive 173, read as `kajo aot` reads an image; trial
+   T5's patch is the start), leaves out the bindings of test classes
+   (below), and writes one object through the lowering's own object
+   writer: a pointer for each function in a section of its own, marked
+   used, and beside it what the app needs to find an entry by the
+   binding's library and function. No C compiler runs in an app's build
+   phase. The link requests for the libraries and frameworks the
+   bindings name ride inside the object (T4's load command), so no
+   project file changes with a binding.
+3. **The owner's answer of 2026-12-24** ("Leave them out"): the table
+   takes no binding of a test class. Calling such a binding in a Release
+   app is the ordinary error of a binding that cannot be resolved, and
+   `Foreign whyNot:` says it is not in this app's table. A binding
+   outside test classes whose function does not exist fails the build,
+   and the build's output names the function and the class and selector
+   that bind it (the linker names the symbol; the step knows whose it
+   is).
+4. **What a test class is** must be a rule the build can check, and a
+   test holds it. Starting position: a class is a test class when it
+   inherits from `TestCase` or its source file lies in a directory named
+   `Tests` of its package (`kernel/Tests/`; in a project, wherever `kajo
+   new` puts tests, or `src/Tests/` if it puts them nowhere). A release
+   image holds no sources, so the step that writes the table has to
+   learn this from the build of the image, not from the image: say how.
+   The test compares the kernel's own bindings sorted by the rule with a
+   written list (today 13 bindings: 4 of `LibC` kept, 9 left out). That
+   list is an expected result from then on.
+5. **The VM, in a release image, resolves a binding through the table
+   and through nothing else.** It opens no library by name and looks up
+   no symbol by name (`NativeLoading.librarySymbol` is not reached in a
+   release image). The host finds the table in the app's own binary, as
+   it finds the native module, and hands the VM names and addresses in
+   `ForeignConfig`; no oop crosses, and the VM reads no section itself.
+   `ForeignConfig.libraries` already lets a host provide a library by
+   name: use it or say why another field is needed.
+   - A release image whose host handed no table keeps a refusal a
+     developer can act on (the setting is off, and its name).
+   - A binding not in the table: the refusal names the function and says
+     "not in this app's table".
+   - This is the rule the part is for: **a Release app calls exactly the
+     functions its build bound, and nothing a running program makes can
+     add one.** It gets its row in `docs/INVARIANTS.md` and a test that
+     fails without it: a broken variant behind a test switch in which a
+     release image falls back to the lookup by name, and a test that
+     makes a binding at run time for a function that is in the process
+     and not in the table. A new test switch goes last (FFI-31).
+6. **Two bindings, one function name, two libraries.** A link binds a
+   symbol once. Starting position: the step refuses such a pair and
+   names both. Say what was found.
+7. **A library that does not exist.** T4 and T1 found that a link request
+   for a missing library is ignored when no symbol is missing. Say what
+   a developer sees for a binding outside test classes whose library is
+   wrong and whose function exists elsewhere, and whether the step can
+   refuse it. Do not hide it.
+8. **`KajoApp`'s stand-in engine** (decision 140) was there so the VM
+   could say "the setting is off" with no change in the core. The core
+   changes here: the VM takes a host's refusal without an engine, the
+   stand-in leaves, and the comment in
+   `Sources/KajoVM/Foreign/ForeignEngine.swift` that says every app hands
+   nothing is made true. If removing it costs more than it saves, say so
+   and leave it.
+9. **The gate.** `new-check` builds the second generated project (the
+   `YES` one, under a path with a space) in Release too and launches it:
+   the app's own source holds a class with bindings (a function of the
+   process, one of a named library through the link request) and a test
+   class with a binding; the launch prints what each answered. A Release
+   app serves nothing, so the gate reads the app's own lines, not a
+   session. The `NO` Release app is read as today. Keep `new-check`
+   under its time or put the piece beside it, as part 2 did.
+10. **The hung test says where it stands** (decision 142, a test-only
+    item, first): `ForeignAwayTests.twoProcessesMeetInC` prints a line
+    before each entry into the VM it makes (the shell, `FT pipeOpen`, the
+    coordinator's spawn) so a second hang names its wait. No bound is
+    changed and nothing is retried. If it hangs in one of your gates,
+    keep its output as `~/kajo-scratch/soak-wrong-answer/hang/` did, end
+    your own test process, and say it in the hand-back's first lines.
+
+#### Expected results that change here
+
+Named in the commit, in the hand-back's first lines and in "As built",
+each with its diff explained:
+
+ - the generated project's fixture
+   (`Tests/KajoCompilerTests/Fixtures/app-project/`): the build phase and
+   whatever of `project.yml` moves;
+ - the list of the kernel's bindings by the test-class rule (new);
+ - any size ceiling or symbol count a gate reads (`ffi=`, `KajoForeign=`
+   for the `YES` Release product).
+
+No golden checksum should move: the image's format does not change. If one
+does, stop and say so.
+
+#### Not in part 3
+
+The iPhone and the library pragma's iOS form (part 4); structures;
+callbacks; whether a release image should hold the kernel's tests at all;
+the Sample or the Kajo app calling C; anything about who may make a
+method with a primitive number (a later step: primitive 173 stays open
+to every class here, and the table is tied to no mark on a class).
+
+#### What it owes before the hand-back
+
+ - `just check` on the final commit, `failed=0`; the dry run's list of
+   gates quoted. If the dry run names the protocol gates for the core's
+   files, they are owed too (`just check --only ...`, commas).
+ - `just arc-check` and the disassembly read if a line of the call's hot
+   path moved (resolving is not it; say which lines moved).
+ - The broken variant's failing run, kept. The failing-first runs of the
+   new tests, kept.
+ - `nm`, `otool -l` (the section, the link requests) and the bytes of the
+   `YES` and the `NO` Release products; the control (the table without
+   its used mark is gone under `-dead_strip`).
+ - Warnings counted on a clean build and on each product: 0, or quoted.
+ - One quoted run of each refusal's words.
+ - `docs/STATUS.md`, `docs/INVARIANTS.md`, `docs/GATES.md`,
+   `docs/STRUCTURE.md` in the commits that move them; not `AGENTS.md`,
+   `docs/PLAN.md`, `docs/OPEN.md`.
+
 ## Tests
 
 Part 1 adds no test to the repository. Each trial's evidence is a file
