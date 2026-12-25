@@ -15,7 +15,7 @@ Nothing here blocks work.
    answers (below).
 2. Meanwhile, as decided (144): stage 0 of confined code, a primitive
    number only in a class of the kernel
-   (`docs/modules/kernel-primitives.md`, a draft to finish first).
+   (`docs/modules/kernel-primitives.md`, the brief since 2026-12-25).
 
 ## With the owner
 
@@ -85,8 +85,9 @@ Nothing here blocks work.
  - Remote messages and confined code (144), after calling C from apps
    unless the owner wants it sooner: the module try ran (147); next
    stage 0, a primitive number only in a class of the kernel
-   (`docs/modules/kernel-primitives.md`, a draft with five additions
-   from the main session's reading). Then task groups as kernel classes
+   (`docs/modules/kernel-primitives.md`, briefed 2026-12-25; its three
+   open questions are answered by the main session as starting
+   positions and go to the owner as built). Then task groups as kernel classes
    and remote messages inside one image. Stage 1's brief owes, from the
    try: a faster form of a name than a Binding read at every use (dear,
    147); a rule on a method's literals that holds at every install, not

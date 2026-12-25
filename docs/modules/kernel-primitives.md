@@ -2,12 +2,13 @@
 
 ## Status
 
-A brief in draft, written on 2026-12-24 by the study session of
-`docs/modules/remote-and-isolates.md` for the main session to check,
-make its own and commit as the brief. Nothing is built. Nothing of
-Kajo was run for it: every fact below is a reading of the tree at
-8778e875, with its file and line, and is to be checked before it is
-built on.
+The brief, since 2026-12-25. Written as a draft on 2026-12-24 by the
+study session of `docs/modules/remote-and-isolates.md`; read whole by the
+main session, which folded its five additions into the parts below and
+made it its own. Nothing is built. Nothing of Kajo was run for it: every
+fact below is a reading of the tree at 8778e875, with its file and line,
+and is to be checked before it is built on (calling C from apps, parts 3
+and 4, went into the same area since: decisions 143 and 145).
 
 The owner, 2026-12-24, on that proposal's question 7 (the two
 experiments, then stage 0 built first): yes. Stage 0 is the first of
@@ -17,12 +18,8 @@ route needs.
 Kind of change (`docs/PROCESS.md`): the core's protocols. It adds a bit
 to the class format and so moves an image format.
 
-In master since 2026-12-25, on the owner's word. The main session read
-it whole that day and ran nothing: sound as a brief, with five things
-to add before an agent builds from it ("The main session's reading" at
-the end). It is still a draft until those are in its parts. Its order:
-after calling C from apps and the module try, unless the owner wants it
-sooner.
+Its order: after calling C from apps (done, 145) and the module try
+(run, 147).
 
 ## What it is
 
@@ -180,9 +177,11 @@ second half of the rule waits for stage 1. The other calling-C numbers
 (174 to 181) are methods of `Foreign`, a kernel class, and fall under
 the rule like any other.
 
-This must be checked against master, where calling C from apps is
-being worked on (part 3: a release image looks a function up in its
-app's table): the two changes touch the same area.
+Calling C from a Release app (decisions 143 and 145) ties its table to
+no mark on a class and leaves 173 open to every class: a release image
+finds a function in its host's table, whichever class binds it. The two
+rules do not meet in code. Part 1 checks that against master as it is,
+and FFI-29 to FFI-34 stay true as they are written.
 
 ## The error
 
@@ -212,15 +211,42 @@ new kind of error:
    primitive other than 173.
 5. The check costs nothing that a measurement can see: it runs when a
    method is made and when an image is loaded, never on a send.
+6. No primitive runs a method object that lookup did not find, except
+   run-once (85), which refuses a method with a primitive. If one runs a
+   hand-made method, the verifier's check is not on every path.
+7. kasm is read by a host and never by a primitive: no command that
+   reads kasm is reachable from a session. ("Every class of a kasm
+   program has the mark" is right only while that holds.)
+8. Whoever gives `kajo build-image` more than one plain directory means
+   the first as the kernel and no later one: a generated app's build
+   does (`$kajo_root/kernel $project/src`, read by the main session in
+   the fixture's `scripts/build-images.sh`), and no later plain
+   directory of any script, gate or test declares a primitive other
+   than 173.
 
 ## Parts
 
-1. **Count and decide, build nothing else.** The five positions above,
-   each with its file. For the list (the second way): how many rows,
-   how many numbers have more than one home, which tests would need a
-   row. The expected results that will move, each named (below). A
-   scratch build that cheats (the rule on, the builder marking
-   nothing) to see what breaks first; never committed.
+1. **Count and decide, build nothing else.** The eight positions above,
+   each with its file. For position 6, a list of every primitive that
+   takes a method object as an argument (the debugger's restart and
+   step, `process.evaluate`, any `valueWithReceiver:` form), each with
+   what it does with a primitive number. For position 7, which commands
+   read kasm. For position 8, every caller of `kajo build-image` and of
+   `KernelBuild.sources(in:)` with more than one directory, each with
+   what its later directories declare (the generated project's fixture
+   is an expected result, and is not to change for this).
+   The four things reading could not decide (the last section). For the
+   list (the second way): how many rows, how many numbers have more than
+   one home, which tests would need a row. The expected results that
+   will move, each named (below): whether the image file's version and
+   the golden checksums move is settled here, before part 2. A scratch
+   build that cheats (the rule on, the builder marking nothing) to see
+   what breaks first; never committed. Part 1's findings go to a file in
+   the scratch directory before part 2 starts. **If position 1 or 6 is
+   wrong** (a method can run that the verifier never saw), or position
+   8 is wrong in a way that would give an app's classes the mark, the
+   work stops there and is handed back: the rule's place changes, and
+   that is not decided by building.
 2. **The mark and the rule.** The bit in `ClassFormat`; the image
    builder sets it; the check in the verifier, with the exception for
    173; the reasons; the image's version.
@@ -319,48 +345,30 @@ The code and tests, "As built" at the end of this file with what is
 not met first, the record's raw files in the scratch directory, and a
 hand-back map.
 
-## Open questions
+## Open questions, each answered by the main session as a starting position
 
-1. **The mark, or the list as well?** Recommended: the mark now; the
-   list only if part 1 finds it small.
-2. **What makes a directory the kernel's for the image builder?**
-   Recommended: a directory given as a plain argument of `kajo
-   build-image` (`kernel/` when none is given), never a `--with`
-   directory. The other way, the package name `Kernel`, can be claimed
-   by any directory's `package.st`.
+Built as recommended; the hand-back says where one turned out wrong, and
+each goes to the owner as built, to confirm or change.
+
+1. **The mark, or the list as well?** The mark now; the list only if
+   part 1 finds it small, and then as a question in the hand-back, not
+   built.
+2. **What makes a directory the kernel's for the image builder?** The
+   first plain directory of `kajo build-image` (`kernel/` when none is
+   given); no later plain directory and no `--with` directory. The
+   draft said "any plain argument", but today plain and `--with`
+   directories are one list (`Sources/kajo/main.swift`, `dirs +=
+   with`) and a generated app's build gives its own `src/` as the second
+   plain directory, so that reading would mark an app's classes. Who
+   builds the image says which directory is the kernel, and that is the
+   app's own build, a host. The other ways: an option that names the
+   kernel (`--kernel <dir>`), which changes every generated project's
+   script, an expected result; the package name `Kernel`, which any
+   directory's `package.st` can claim. The hand-back says what the
+   option would cost.
 3. **May a development image be started so that a class defined in it
-   can get the mark?** Recommended: no. Rebuilding the image is rare
-   and plain, and a switch would be one more thing an agent's session
-   could reach.
-
-## The main session's reading (2026-12-25)
-
-Read whole at 3b3c82c8; checked in the tree only that the verifier's one
-check on a primitive number is its range. The mark on the class, the
-check in the verifier, 173 left free and live editing of the kernel
-kept: agreed. To add before an agent builds from this:
-
-1. **A sixth starting position: no primitive runs a method object that
-   lookup did not find**, except run-once (85), which refuses a method
-   with a primitive. Part 1 shows it with a list of every primitive
-   that takes a method object as an argument (the debugger's restart
-   and step, `process.evaluate`, any `valueWithReceiver:` form), each
-   with what it does with a primitive number. If one runs a hand-made
-   method, the verifier's check is not on every path.
-2. **What a generated app's build passes.** If a project's
-   `scripts/build-images.sh` gives the project's `src/` as a plain
-   argument of `kajo build-image`, the app's classes would get the
-   mark. Open question 2's answer needs that script read first, and the
-   project's fixture is an expected result if it changes.
-3. **kasm.** "Every class of a kasm program has the mark" is right only
-   while kasm is read by a host and never by a primitive. Part 1 says
-   which commands read kasm and that none is reachable from a session.
-4. **Calling C from a Release app** (decision 143) ties its table to no
-   mark on a class and leaves 173 open to every class. The two do not
-   meet in code; this brief and `docs/modules/ffi-apps.md` both say so.
-5. **The image file's version and the golden checksums are expected
-   results.** Part 1 settles whether they move before part 2 is built,
-   and they are named to the owner then.
+   can get the mark?** No. Rebuilding the image is rare and plain, and a
+   switch would be one more thing an agent's session could reach.
 
 ## What could not be decided from reading
 
@@ -372,7 +380,7 @@ kept: agreed. To add before an agent builds from this:
 - Whether the golden checksums cover the class format words.
 - Whether an image file needs a new version or the loader can tell an
   older image by its marks being all clear.
-- How this meets the work on master on calling C from apps (part 3),
-  which changes how a release image finds a C function.
+- How this meets calling C from apps as built (143, 145), which changed
+  how a release image finds a C function.
 - Whether the native tier reads a method's primitive number in a way
   the mark should be part of. Nothing read suggests it.
