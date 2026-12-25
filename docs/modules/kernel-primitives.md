@@ -1,0 +1,342 @@
+# Stage 0: a primitive is the kernel's
+
+## Status
+
+A brief in draft, written on 2026-12-24 by the study session of
+`docs/modules/remote-and-isolates.md` for the main session to check,
+make its own and commit as the brief. Nothing is built. Nothing of
+Kajo was run for it: every fact below is a reading of the tree at
+8778e875, with its file and line, and is to be checked before it is
+built on.
+
+The owner, 2026-12-24, on that proposal's question 7 (the two
+experiments, then stage 0 built first): yes. Stage 0 is the first of
+the stages the owner agreed to (0 to 3, with 1b), and the one every
+route needs.
+
+Kind of change (`docs/PROCESS.md`): the core's protocols. It adds a bit
+to the class format and so moves an image format.
+
+## What it is
+
+Today any code that can have a method made can give it any primitive
+number, in any class. The file primitive then writes for it. This
+module makes the make refuse that: a method with a primitive number is
+made, installed, remade and loaded only in a class that the image
+builder marked as the kernel's.
+
+By itself it confines nothing: any code can still compile a method into
+a kernel class. It becomes a wall at stage 1, when code can be a module
+that cannot name a kernel class, and at stage 2, when compiling into a
+class is a mirror's. It is built first because every later stage rests
+on it and because it breaks nothing today.
+
+## The rule, in one sentence
+
+A method carries a primitive number only if its class has the kernel
+mark, which the image builder alone sets; the one number free of the
+rule is 173, a C binding, which stays as it is today under the host's
+own switch.
+
+## What is known (check these before building on them)
+
+Where a method is made and verified:
+
+- **The make.** `primMakeMethod`,
+  `Sources/KajoVM/ObjectModel/LiveMethods.swift:155`, calls
+  `makeMethod` (`:185`) in a stop.
+  `CodeReader.read` takes the primitive number from the CompiledCode
+  at `:241` and checks only that it is a small non-negative integer
+  below 2^20. `makeMethodObjects` stores it
+  (`Sources/KajoVM/Loader/MethodBuilding.swift:141`).
+- **The verifier.** `verifyHeapMethod`,
+  `Sources/KajoVM/ObjectModel/ObjectModelPrimitives.swift:403`. At
+  `:417` it checks `prim < primitiveTableSize` (256,
+  `Sources/KajoVM/Interpreter/Primitives.swift:2`). At `:419` a block
+  method must have none. Nothing ties a number to a class.
+- **A primitive does not check who calls it.** The file primitive
+  (`filePrimitive`, `Sources/KajoVM/ObjectModel/LiveClasses.swift:912`)
+  checks its two arguments and never its receiver.
+- **The one rule about primitives and classes that exists** is for a
+  method added to a sealed class: it has no primitive
+  (`sealedExtensionProblem`, `LiveMethods.swift:118` to `:123`).
+
+Who reaches the make and the verifier (each must hold the rule, and
+`verifyHeapMethod` is on every path but the image build's own):
+
+| Path | Where |
+|---|---|
+| The make primitive, 143 | `LiveMethods.swift:155`; from `CompiledCode>>makeMethodIn:`, `kernel/Compiler/CompiledCode.class.st:144` |
+| The kernel's compiler | `Behavior>>compile:classified:`, `kernel/Classes/Behavior.class.st:104`; doits, `kernel/Compiler/Compiler.class.st:894` and `:831`; a redefinition's methods, `:781` |
+| The development protocol | `method.compile`, `kernel/Development/DevSession.class.st:350`; `class.define`, `:320`; `evaluate`, `:373` to `:383`; `process.evaluate`, `:415` |
+| Loading a Tonel file in the image | `kernel/System/TonelLoader.class.st:8` and `:67` |
+| Install, 97 | `ObjectModelPrimitives.swift:279` verifies the method again |
+| Redefine, 146 | `LiveClasses.swift:507` makes every method of the reshaped classes again; the stub of a removed method has no primitive (`:694` to `:703`) |
+| The image build | `Sources/KajoVM/Loader/Image.swift:327`, `:355`, `:820`, from the bootstrap compiler (`Sources/KajoCompiler/KernelBuilder.swift`) and from kasm (`prim=`, `Sources/KajoVM/Loader/KasmParser.swift:246`) |
+| The image loader | `Sources/KajoVM/Loader/ImageFile.swift:362`, every method of a saved image |
+| The fuzzer's entry | `Sources/KajoVM/Loader/FuzzEntry.swift:125` |
+
+Run-once, 85, refuses a method with a primitive already
+(`docs/modules/kernel-live.md`), so a doit cannot carry one.
+
+The compilers' part. Neither is a boundary. Both take `<primitive: n>`
+for 1 to 255 (`Sources/KajoCompiler/Compiler.swift:1032` to `:1039`;
+`kernel/Compiler/Compiler.class.st:294` to `:303`). Both turn
+`<cfunction: 'name'>` into primitive 173 and a `cfunction:types:`
+pragma (`Compiler.swift:919` to `:1007`; `Compiler.class.st:332` to
+`:389`).
+
+What carries a primitive today (a script over `kernel/`, and searches):
+
+- `kernel/` has 204 methods with a primitive or a C binding, on 159
+  numbers. 195 are outside its tests, in 28 classes. 31 numbers are on
+  more than one method.
+- The other 9 are C bindings in four probe classes of `kernel/Tests`
+  (`LibZ`, `ErrnoProbe`, `MainThreadProbe`, `ForeignNoLibrary`).
+- `tools/`, `types/` and `apps/Shared/smalltalk` declare none.
+- No test of `kernel/Tests` makes a method with a primitive in a class
+  outside the kernel and expects it to work. Three files have such
+  source in a String: `CompilerTest` (`:118`, `:120`) only compiles;
+  `LiveCompileTest` (`:138`) and `DevelopmentTest` (`:294`) expect a
+  refusal for a sealed class.
+- 38 files of `Tests/KajoVMTests` name a kasm `prim=`, and 9 files of
+  `Tests/KajoCompilerTests` name `<primitive:` in a source. Those read
+  compile into `Object` (`ForeignMainThreadTests.swift:237`,
+  `ClassVariableTests.swift:147`). Which of the others make a
+  primitive in a class that would have no mark was not settled by
+  reading (`RedefineOrderTests.swift:17` is one to look at).
+
+The image build knows where a class came from
+(`KernelBuild.package(ofFile:tag:)`, `KernelBuilder.swift:39`), and
+`kajo build-image` takes
+the kernel's directories as plain arguments and every other package
+as `--with <dir>` (`Sources/kajo/main.swift:340`).
+
+The class format word has bits 0 to 22 in use (`ClassFormat`,
+`Sources/KajoVM/ObjectMemory/Generations.swift:108` to `:110`) and is
+saved with an image. The image file's version is 6
+(`ImageFile.swift:86`).
+
+## What "the kernel" means before there are modules
+
+Stage 0 comes before stage 1, so "the kernel's module" is not there to
+ask. Three ways to say which class may carry a primitive:
+
+| | A mark on the class | A list in the VM | The host's switch |
+|---|---|---|---|
+| What it is | One bit of the class format, set by the image builder for a class read from a kernel directory, and for every class of a kasm program | For each number, the classes and selectors that may carry it, kept in the core and compared with `kernel/` by a test | A target makes a method with a primitive only if it was started to (as `--foreign on` is for C) |
+| A primitive in a class of an app or a module | Refused | Refused | Allowed, when the switch is on |
+| A new method in a kernel class that borrows a number (`Object>>myWrite:contents:` with 148) | Allowed | Refused | Allowed, when on |
+| Editing a kernel method that has a primitive, live | Works | Works for the same class, selector and number; a new home for a number needs the core's list changed first | Works, when on |
+| What it costs | One bit; one test in the verifier; the image builder | About 200 rows to keep true, and a test that reads `kernel/` | A flag from the host to the VM; nothing about classes |
+| What stage 1 needs from it | The mark is what "the kernel's module" will mean | The same, and more | Nothing: a module's class is not told from the kernel's |
+
+Recommended: **the mark on the class.** It is the smallest thing that
+tells a module's class from the kernel's, which is what the later
+stages need. The list is stronger and can be laid over the mark later;
+part 1 counts what it would take. The switch alone does not serve: it
+cannot refuse a module while it allows the kernel.
+
+The rule reads the mark of the class the methods are for, as
+`installTarget` reads the sealed bit (`LiveMethods.swift:79`): `Foo
+class` may carry a primitive when `Foo` has the mark.
+
+No primitive sets the mark. Define (145) makes a class without it.
+Redefine (146) keeps a class's mark, since the class keeps its index.
+
+## What happens to live development of the kernel
+
+It must keep working, and with the mark it does:
+
+- Changing a kernel method that has a primitive, adding one to a
+  kernel class, or giving a kernel method a primitive it did not have:
+  allowed in a development image, as today. The class has the mark.
+- A new kernel class that is defined in a running image has no mark.
+  Its methods without primitives work at once. One with a primitive is
+  refused, with a reason that says what to do: write the class's file
+  under `kernel/` (the tools do) and build the image again.
+- A release image makes and installs nothing already (IMG-5). Nothing
+  changes for it but the loader's check, which its marks pass.
+
+## What happens to a C binding
+
+Today any class can hold one, and since 2026-12-24 a generated app's
+Mac Debug build with `KAJO_FOREIGN: YES` calls C from its own classes
+(ADR 0017, part 5). The proposal's rule has a second half, "a C
+binding only in a module that was given C", and no module exists
+before stage 1.
+
+So stage 0 leaves C bindings alone. Primitive 173 is free of the rule,
+in any class, and what decides whether it runs is what decides today:
+whether the host handed an engine (`--foreign`, `KAJO_FOREIGN`). The
+second half of the rule waits for stage 1. The other calling-C numbers
+(174 to 181) are methods of `Foreign`, a kernel class, and fall under
+the rule like any other.
+
+This must be checked against master, where calling C from apps is
+being worked on (part 3: a release image looks a function up in its
+app's table): the two changes touch the same area.
+
+## The error
+
+The reason is the make's String, which the kernel signals as a
+CompileError already (`CompiledCode.class.st:148`), so no path gets a
+new kind of error:
+
+- from the make: "the VM refused the method: a primitive (148) in a
+  class that is not the kernel's";
+- for a class defined in the image, the same with ": write its file
+  under kernel/ and build the image again";
+- from install (97) and redefine (146), through the reasons they
+  give today;
+- from the image loader, a load error that names the method.
+
+## Starting positions (to be measured; say where one was wrong)
+
+1. Putting the check into `verifyHeapMethod` covers the make, install,
+   redefine and the loader, and nothing else makes a method that can
+   run.
+2. No test of the plain gate, the kernel's tests or the compiler tests
+   makes a primitive in a class that would have no mark, but for tests
+   that expect a refusal.
+3. Every kasm fixture and every Tonel build of the tests gets its
+   marks from the builder with no change to the fixture.
+4. No generated app, shell scenario or `--with` package declares a
+   primitive other than 173.
+5. The check costs nothing that a measurement can see: it runs when a
+   method is made and when an image is loaded, never on a send.
+
+## Parts
+
+1. **Count and decide, build nothing else.** The five positions above,
+   each with its file. For the list (the second way): how many rows,
+   how many numbers have more than one home, which tests would need a
+   row. The expected results that will move, each named (below). A
+   scratch build that cheats (the rule on, the builder marking
+   nothing) to see what breaks first; never committed.
+2. **The mark and the rule.** The bit in `ClassFormat`; the image
+   builder sets it; the check in the verifier, with the exception for
+   173; the reasons; the image's version.
+3. **The tests** (below), each failing on the commit before part 2 or
+   with the switch.
+4. **The records**: the row for `docs/INVARIANTS.md`, a line in
+   `docs/STATUS.md` if a cell moves, "As built" here.
+
+## Tests
+
+Before the code where possible.
+
+- **The broken variant**: a test switch, `anyClassMayCarryAPrimitive`,
+  that turns the rule off in the verifier. Named in the switch table.
+- **In the kernel**, `LiveCompileTest>>testAPrimitiveIsTheKernelsOnly`:
+  a class defined in the test (so without the mark) is given `probe
+  <primitive: 19> ^ 0`; the compile must signal a CompileError whose
+  text names the rule; the same source compiles into a kernel class;
+  `<cfunction: 'labs'>` compiles into the class without the mark. With
+  the switch on, the first compile succeeds and the test fails: that
+  is the test failing without the rule.
+- **In Swift**: the image loader refuses an image in which a method of
+  a class without the mark has a primitive (a mutation of a built
+  image, as `ImageFileTests` mutates today); install (97) refuses a
+  hand-made such method; a redefinition that would remake one is
+  refused whole (IMG-7 stays true); a kasm image and the kernel image
+  load as before.
+- **The fuzzers**: the snapshot fuzzer's and the kasm fuzzer's seeds
+  still load or are refused cleanly; say which seeds had to be made
+  again.
+- A test waits on progress, makes the order it asserts, and prints
+  what it compared.
+
+## The row for `docs/INVARIANTS.md`
+
+In IMG, the next free number:
+
+> A method with a primitive number is made, installed, remade and
+> loaded only in a class the image builder marked as the kernel's; a C
+> binding (173) is the one exception. | kernel-primitives.md | `kernel
+> LiveCompileTest>>testAPrimitiveIsTheKernelsOnly`, `test <the Swift
+> test's file and name>`, `verifier verifyHeapMethod`
+
+## What it owes
+
+By `docs/PROCESS.md`'s table for the core's protocols: a brief (this
+one, made the main session's); no model exists for the make and none
+is added (the make's stop is unchanged; `docs/modules/kernel-live.md`
+says why it needed none); the broken variant named; then the fast
+gate (`just check`), and `just check --only
+tsan-load,seeded,model-check,soak`; the new tests alone 20 times,
+plain and under the sanitizer.
+
+Expected results that move, each to be named in the commit, the
+hand-back's first lines and to the owner: the image file's version;
+the kernel image's checksums in `scripts/golden.sh` and
+`scripts/expected-results.txt`, if they cover the class formats;
+whatever image fixtures the tests and the fuzzers keep.
+
+## The bar
+
+- Every path of the table refuses a primitive in a class without the
+  mark, and each refusal has a test.
+- The kernel's tests, the tools' and the checker's pass unchanged, or
+  each changed test is named with its reason.
+- A development image still takes a changed kernel method with a
+  primitive: shown by a test, and once by hand through the browser.
+- A generated app's Debug build with `KAJO_FOREIGN: YES` still calls
+  C: its gate passes.
+- An image built before this module is refused with a reason that says
+  it is older, not that it is damaged.
+- Each starting position is said right or wrong.
+
+## Rules of the house that bind here
+
+- Trust boundaries are primitives and hosts, never compilers: the rule
+  is in the verifier, and the compilers are not changed to enforce it.
+- A new rule in the VM has a test that fails without it, and its row
+  in `docs/INVARIANTS.md` in the same commit.
+- A commit that changes an expected result names it.
+- The hot paths are not touched; if a diff reaches the dispatch loop,
+  a send or a primitive's entry, `just arc-check` and the disassembly.
+- Every loaded word of an image is untrusted: the loader runs the
+  check.
+
+## Not in this module
+
+Modules (stage 1). "A module that was given C". Any change to who may
+compile into a kernel class. The list in the VM, unless part 1 shows it
+is nearly free. A change to either compiler. The development
+protocol's kinds of session.
+
+## Deliverables
+
+The code and tests, "As built" at the end of this file with what is
+not met first, the record's raw files in the scratch directory, and a
+hand-back map.
+
+## Open questions
+
+1. **The mark, or the list as well?** Recommended: the mark now; the
+   list only if part 1 finds it small.
+2. **What makes a directory the kernel's for the image builder?**
+   Recommended: a directory given as a plain argument of `kajo
+   build-image` (`kernel/` when none is given), never a `--with`
+   directory. The other way, the package name `Kernel`, can be claimed
+   by any directory's `package.st`.
+3. **May a development image be started so that a class defined in it
+   can get the mark?** Recommended: no. Rebuilding the image is rare
+   and plain, and a switch would be one more thing an agent's session
+   could reach.
+
+## What could not be decided from reading
+
+- Whether every image the tests build goes through a path that sets
+  class formats in one place, so that the builder's mark needs one
+  edit. `Image.swift` has three call sites that make methods.
+- Which of the 47 test files that name a primitive make one in a class
+  that would have no mark.
+- Whether the golden checksums cover the class format words.
+- Whether an image file needs a new version or the loader can tell an
+  older image by its marks being all clear.
+- How this meets the work on master on calling C from apps (part 3),
+  which changes how a release image finds a C function.
+- Whether the native tier reads a method's primitive number in a way
+  the mark should be part of. Nothing read suggests it.
