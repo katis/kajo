@@ -484,6 +484,13 @@ Parts 2 to 4, by a build agent, from 7bdb79de. Raw files are in
 - The rule confines nothing yet, as the brief says: any code can compile
   into a kernel class, and an app's extension of one may have a primitive.
 
+- `tsan-load` failed once, on the rule's commit (73fab140):
+  `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest`, no reply to
+  `protocol.describe` in 60 s, the shape of decision 133 in the same test.
+  The request's Process was running when the wait gave up. It passed in the
+  run on the final code commit, which the lighter tests owed. That the
+  module has no part in it is not shown.
+
 ### The rule
 
 `primitiveProblem` (`Sources/KajoVM/ObjectModel/PrimitiveRule.swift`)
@@ -551,6 +558,9 @@ fail or load, as each asserts; the three others hold with the rule off too
 and say so in their names. On the starting commit the kernel's test fails
 with "LivePrimitiveSample took a primitive" (`before-kernel-test.txt`).
 
+The refusals of the build use the small kernel of the tests, so the suite
+compiles the whole kernel once.
+
 The fuzzer's entry makes methods in a kasm class, which has the mark, so it
 is as it was.
 
@@ -582,3 +592,14 @@ wrong for the kept seeds. 5 argued.
    script that names a second directory.
 3. No switch. It would need a host's flag, a field of the VM's
    configuration and a second path in define, which a session could reach.
+
+### The gates
+
+On 7f34b2cc, the final code commit: `just check` `failed=0`, 14 gates, 1832 s
+(`check/`); `new-check` and the four fuzzers at 300 s each, `failed=0`
+(`more/`); `tsan-load` `failed=0`, 7334 s, no sanitizer report
+(`protocol/`). On 73fab140, which differs from it by one test file: `seeded`,
+`model-check` and `soak` pass, `tsan-load` fails as said above
+(`protocol-1/`). The new tests alone 20 times: 0 failed plain
+(`twenty-plain.txt`), 0 failed under the sanitizer (`twenty-tsan.txt`). No warning from Swift in a
+clean build; clang prints one about an unused argument, as before.
