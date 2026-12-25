@@ -598,31 +598,60 @@ func foreignLengthRefusal(_ m: Machine, _ e: ForeignEntry, spanObjectRoom: Bool 
 }
 
 /// The library name for this system from a `library:macOS:linux:`
-/// pragma's arguments (or one name): the system's own when given, else
-/// `lib<name>.dylib` or `lib<name>.so`; a name with a `/` or a `.` as it is;
-/// the empty name is the process itself.
+/// pragma's arguments (or one name), as `foreignLibraryFile` reads them.
 func foreignLibraryName(_ m: Machine, _ names: Oop) -> String? {
     if let s = m.text(names) { return foreignLibraryFile([s]) }
     guard names.isObject, m.classIndex(of: names) == WellKnown.array else { return nil }
     return foreignLibraryFile((0..<Int(min(m.om.count(of: names), 3))).map { m.text(m.om.load(names, $0)) })
 }
 
-/// The same from the pragma's arguments as text (nil: not a String), which
-/// the build's list of an image's bindings reads too (`Image.foreignBindings`).
-func foreignLibraryFile(_ names: [String?]) -> String? {
-    #if os(macOS)
-    let at = 1
-    #else
-    let at = 2
-    #endif
+/// A system Kajo runs on, as a library's pragma names files for it: a value,
+/// because an app's build asks for its target's on the Mac it runs on.
+package enum ForeignSystem: Sendable, Equatable, CaseIterable {
+    case macOS
+    /// The iPhone, the iPad and their simulator.
+    case iOS
+    case linux
+
+    package static var running: ForeignSystem {
+        #if os(macOS)
+        .macOS
+        #elseif canImport(Darwin)
+        .iOS
+        #else
+        .linux
+        #endif
+    }
+
+    /// The system a compiler's target names (`arm64-apple-ios18.0-simulator`),
+    /// nil when Kajo has no app or `kajo` there.
+    package init?(target: String) {
+        if target.contains("-apple-macos") {
+            self = .macOS
+        } else if target.contains("-apple-ios") {
+            self = .iOS
+        } else if target.contains("-linux") {
+            self = .linux
+        } else {
+            return nil
+        }
+    }
+}
+
+/// The file `system` is asked for, from the pragma's arguments as text (nil:
+/// not a String): the system's own name when given, else `lib<name>.dylib`
+/// or `lib<name>.so`; a name with a `/` or a `.` as it is; the empty name is
+/// the process itself. The VM's look and the build's list of an image's
+/// bindings (`Image.foreignBindings`) both read it here.
+func foreignLibraryFile(_ names: [String?], on system: ForeignSystem = .running) -> String? {
+    // Every Apple system takes the Mac's name: the pragma has none for iOS
+    // of its own, and the system's libraries have the same names there.
+    let apple = system != .linux
+    let at = apple ? 1 : 2
     if names.count > at, let mine = names[at] { return mine }
     guard let first = names.first, let base = first else { return nil }
     if base.isEmpty || base.contains("/") || base.contains(".") { return base }
-    #if os(macOS)
-    return "lib\(base).dylib"
-    #else
-    return "lib\(base).so"
-    #endif
+    return "lib\(base)" + (apple ? ".dylib" : ".so")
 }
 
 func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ names: Oop,

@@ -33,7 +33,9 @@ func runForeignTable(_ args: [String]) {
     guard let image, let out, let triple, let testClasses else { fail(usage) }
     // One line a fault, as Xcode reads an error.
     func refuse(_ lines: [String]) -> Never { fail(lines.map { "error: " + $0 }.joined(separator: "\n"), 1) }
-    guard triple.contains("-apple-macos") else { refuse(["a table of C functions is made for a Mac app alone, not \(triple)"]) }
+    guard let system = ForeignSystem(target: triple), system != .linux else {
+        refuse(["a table of C functions is made for an app on the Mac, the iPhone or the iPad, not \(triple)"])
+    }
     guard let bytes = FileManager.default.contents(atPath: image) else { refuse(["cannot read \(image)"]) }
     guard let names = try? String(contentsOfFile: testClasses, encoding: .utf8) else {
         refuse(["cannot read \(testClasses), the test classes `kajo build-image --test-classes` named"])
@@ -43,7 +45,7 @@ func runForeignTable(_ args: [String]) {
     case .success(let im): loaded = im
     case .failure(let f): refuse(["\(f)"])
     }
-    let bindings = loaded.foreignBindings()
+    let bindings = loaded.foreignBindings(on: system)
     loaded.close()
     switch ForeignTablePlan.make(bindings, testClasses: Set(names.split(separator: "\n").map(String.init)), libraries: libraries,
                                  frameworks: frameworks) {

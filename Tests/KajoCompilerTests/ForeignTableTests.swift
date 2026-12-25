@@ -8,13 +8,13 @@ import Testing
 @testable import KajoCompiler
 @testable import KajoVM
 
-private func built(_ files: [(file: String, text: [UInt8], tag: String?)]) throws -> (bindings: [ForeignBindingInfo], tests: [String]) {
+private func built(_ files: [(file: String, text: [UInt8], tag: String?)], on system: ForeignSystem = .running) throws -> (bindings: [ForeignBindingInfo], tests: [String]) {
     var o = KernelBuild.Options()
     o.release = true
     let r = try KernelBuild.build(files, options: o)
     let image = try Headless.imageForNative(files: [], image: r.image).get()
     defer { image.close() }
-    return (image.foreignBindings(), r.testClasses)
+    return (image.foreignBindings(on: system), r.testClasses)
 }
 
 private func classFile(_ name: String, _ superclass: String, library: String?, function: String) -> [UInt8] {
@@ -58,6 +58,44 @@ private func binding(_ cls: String, _ function: String, _ library: String?) -> F
         #expect(library("Mine") == .some(foreignLibraryFile(["z", "libz.dylib", "libz.so.1"])))
         #expect(library("Bare") == .some(nil))
         #expect(bindings.first { $0.className == "Mine" }?.method == "Mine class>>f")
+    }
+
+    /// Which file each system is asked for, for each form of the pragma: an
+    /// iPhone, an iPad and their simulator take the Mac's.
+    @Test func aLibrarysNameIsSaidForEachSystem() {
+        let forms: [[String?]] = [["z"], ["z", "libz.dylib", "libz.so.1"], ["/usr/lib/libz.1.dylib"], [""], ["libz.tbd"], ["z", nil, nil], [nil]]
+        let want: [ForeignSystem: [String?]] = [
+            .macOS: ["libz.dylib", "libz.dylib", "/usr/lib/libz.1.dylib", "", "libz.tbd", "libz.dylib", nil],
+            .iOS: ["libz.dylib", "libz.dylib", "/usr/lib/libz.1.dylib", "", "libz.tbd", "libz.dylib", nil],
+            .linux: ["libz.so", "libz.so.1", "/usr/lib/libz.1.dylib", "", "libz.tbd", "libz.so", nil],
+        ]
+        for system in ForeignSystem.allCases {
+            let got = forms.map { foreignLibraryFile($0, on: system) }
+            print("foreign library names \(system): \(got.map { $0 ?? "nil" })")
+            #expect(got == want[system], "\(system)")
+        }
+    }
+
+    /// The build on the Mac writes the name the VM will ask for where the
+    /// app runs: both are `foreignLibraryFile`'s for the target's system.
+    @Test func theBuildersNameIsTheTargetsNotTheHosts() throws {
+        for (target, system) in [("arm64-apple-macos15.0", .macOS), ("arm64-apple-ios18.0", .iOS), ("arm64-apple-ios18.0-simulator", .iOS),
+                                 ("aarch64-unknown-linux-gnu", .linux), ("wasm32-unknown-wasi", nil)] as [(String, ForeignSystem?)] {
+            #expect(ForeignSystem(target: target) == system, "\(target)")
+        }
+        #if os(macOS)
+        #expect(ForeignSystem.running == .macOS)
+        #elseif os(Linux)
+        #expect(ForeignSystem.running == .linux)
+        #endif
+        let pragma = "<library: 'z' macOS: 'libmine.dylib' linux: 'libmine.so.1'>"
+        let files = try KernelBuild.sources(in: [kernelDirectory]) + [("src/Mine.class.st", classFile("Mine", "Object", library: pragma, function: "zlibVersion"), nil)]
+        for system in ForeignSystem.allCases {
+            let file = try #require(try built(files, on: system).bindings.first { $0.className == "Mine" }?.library)
+            print("foreign table \(system): Mine \(file)")
+            #expect(file == foreignLibraryFile(["z", "libmine.dylib", "libmine.so.1"], on: system))
+            #expect(file == (system == .linux ? "libmine.so.1" : "libmine.dylib"))
+        }
     }
 
     @Test func aPlanHoldsEachFunctionOnceAndAsksForEachLibraryOnce() throws {

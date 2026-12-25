@@ -9,9 +9,9 @@ package struct ForeignBindingInfo: Equatable, Sendable {
     package let className: String
     package let method: String
     package let function: String
-    /// The library's file on this system (`foreignLibraryFile`: empty for
-    /// the process itself), as the VM looks it up; nil when the class names
-    /// none.
+    /// The library's file on the system asked about (`foreignLibraryFile`:
+    /// empty for the process itself), as the VM looks it up there; nil when
+    /// the class names none.
     package let library: String?
 
     package init(className: String, method: String, function: String, library: String?) {
@@ -23,8 +23,9 @@ package struct ForeignBindingInfo: Equatable, Sendable {
 }
 
 extension Image {
-    /// Every binding of the image, by its method's name.
-    package func foreignBindings() -> [ForeignBindingInfo] {
+    /// Every binding of the image, by its method's name, each with its
+    /// library's file on `system` (an app's build: its target's).
+    package func foreignBindings(on system: ForeignSystem) -> [ForeignBindingInfo] {
         var methods: [Oop] = []
         var classes = [Bool](repeating: false, count: Int(WellKnown.method) + 1)
         classes[Int(WellKnown.method)] = true
@@ -53,7 +54,7 @@ extension Image {
             let ci = om.load(om.load(m, MethodLayout.methodClass), ClassLayout.classIndex)
             if let librarySelector, ci.isSmallInteger, let l = lookup(UInt64(ci.smallIntegerValue), librarySelector),
                let p = pragmas(l).first(where: { $0.selector == "library:" || $0.selector == "library:macOS:linux:" }) {
-                library = foreignLibraryFile(p.arguments.map { symbolName($0) })
+                library = foreignLibraryFile(p.arguments.map { symbolName($0) }, on: system)
             }
             let holder = name.components(before: ">>")
             out.append(ForeignBindingInfo(className: holder.hasSuffix(" class") ? String(holder.dropLast(6)) : holder, method: name,

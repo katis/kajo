@@ -812,7 +812,7 @@ Nothing else: no C, no Swift.
 
 - **The library.** A class-side method `library` with a `<library:>`
   pragma: the library's base name, and optionally its file name on the Mac
-  and on Linux. A name with a `/` is a path; `''` is the process itself
+  (the iPhone and the iPad take the same) and on Linux. A name with a `/` is a path; `''` is the process itself
   (the C library is always there: `<library: ''>`).
 - **The function.** A method whose body is only `<cfunction: 'name'>`, the
   C name. The pattern's arguments are C's, in C's order (`memchr(p, c, n)`
