@@ -1,0 +1,162 @@
+# Calling C: structures (a proposal, 2026-12-25)
+
+Status: a proposal by the main session. Nothing is built. Three questions
+are the owner's (at the end); an experiment that needs no answer comes
+first. The design this continues is `docs/modules/ffi.md` ("Values":
+"Structures are Kajo classes that declare their fields").
+
+## What C asks of a caller
+
+1. **A structure by pointer, for the length of one call.** The commonest:
+   `gettimeofday(struct timeval *, ...)`, `stat(path, struct stat *)`. C
+   reads it, writes it, or both, and keeps nothing.
+2. **A structure by value**, in or as the result: `CGRect`, `CGPoint`,
+   `div_t`. The system's ABI decides which registers or which memory it
+   travels in, by its fields' kinds. libffi knows the rule when it is told
+   the fields.
+3. **A structure C keeps a pointer to** between calls: zlib's `z_stream`.
+   It has to stay at one address, so it lies in C memory.
+4. **A pointer to a structure as a result**: `localtime` answers a
+   `struct tm *` into memory that is C's.
+5. Inside a structure: another structure, and a fixed array (`char
+   name[16]`). Unions and bit fields stay later, as the design said.
+
+Today a binding's author does all of these by hand: an `ExternalBytes`
+or a `ByteArray`, and bytes read and written at offsets worked out from
+the header. Case 2 cannot be done at all.
+
+## Two ways to give Kajo a structure
+
+Both declare the fields once, with the C types Kajo already has (`Int32`,
+`Double`, `ExternalAddress`, ...).
+
+### A. A structure is an ordinary object; the call packs and unpacks it
+
+    Class {
+        #name : #TimeVal,
+        #superclass : #CStruct,
+        #instVars : [ 'seconds <Int64>', 'microseconds <Int32>' ]
+    }
+
+    LibC class >> now: tv <Pointer[TimeVal]> zone: z <ExternalAddress> ^<Int32> [
+        <cfunction: 'gettimeofday'>
+    ]
+
+    tv := TimeVal new.
+    LibC now: tv zone: nil.
+    tv seconds
+
+- The fields are the class's typed instance variables, a notation Kajo
+  has (`'firstIndex <Integer>'`). Their order is C's order.
+- An instance is a plain object: its variables hold Integers, Floats,
+  addresses, other structures. Methods of the class use them by name; the
+  inspector shows them; the type checker reads them; an image saved with
+  one loads and it is still good, because it holds no address.
+- At a call the VM packs the variables into C's layout (in the call's
+  own memory), and after the call unpacks what C wrote back into the
+  object. A structure result is a new instance.
+- `<TimeVal>` in a pattern is by value; `<Pointer[TimeVal]>` is by
+  pointer, and nil is NULL.
+- Case 3 (C keeps it): the structure is *bound* to C memory once
+  (`ZStream newInC`), which the object then owns as an `ExternalBytes`
+  owns its own. Every call that passes it packs into that memory and
+  unpacks from it. C only runs during calls, so the object and the memory
+  agree whenever Kajo code looks. (A library that writes the structure
+  from another thread is outside this; such a field is read on request,
+  `z refresh`.)
+- Case 4: `^<Pointer[Tm]>` answers a new `Tm` unpacked from where C
+  pointed, or nil; C's memory stays C's.
+
+Costs: a copy of every field at each call that passes the structure,
+even if one field is of interest. Many structures in one block of C
+memory (ten thousand vertices) become ten thousand objects; for that a
+binding keeps using bytes at offsets, as today.
+
+### B. A structure is a view of bytes; each field is a pair of methods
+
+    Class { #name : #TimeVal, #superclass : #CStruct }
+
+    TimeVal >> seconds ^<Int64> [ <cfield: 1> ]
+    TimeVal >> seconds: n <Int64> [ <cfield: 1> ]
+    TimeVal >> microseconds ^<Int32> [ <cfield: 2> ]
+    TimeVal >> microseconds: n <Int32> [ <cfield: 2> ]
+
+- An instance holds bytes (a `ByteArray` of its own, or an address in C
+  memory) and nothing else. A field's method is a primitive that reads or
+  writes at the field's offset, checked against the bytes' size. This is
+  Pharo's and Python's shape, with Kajo's notation for the types (the
+  method's pattern, as a `cfunction` has).
+- Nothing is copied field by field: a call passes the bytes as a byte
+  argument is passed today. A view over C memory reads what is there now.
+- Costs: two methods a field, numbered by hand; every read of a field is a
+  primitive send (about 10 ns interpreted) where A reads a variable; a
+  view over C memory is an address in the image, with the stamp rule and
+  its "used after free" errors; the inspector shows bytes unless taught.
+
+### What both need
+
+- The layout by C's rule (each field at the next multiple of its own
+  alignment; the size a multiple of the largest), the same on arm64 for
+  macOS, iOS and Linux for the kinds Kajo has.
+- The engine seam told of a structure's fields: `prepare` takes kinds as
+  bytes today (`ForeignKind`), and a by-value structure needs a nested
+  kind. It stays bytes: no class and no existential on a call's path.
+- The layout where a release image has it: a release image keeps no
+  types of instance variables (`Smalltalk`'s `classTypes` is empty
+  there), so under A the image build has to keep a structure class's
+  layout as data, and `kajo foreign-table` reads no more than today.
+- Refusals before C is called, as now: a value that does not fit its
+  field, a structure of the wrong class, a nested nil.
+
+## The main session's recommendation: A
+
+It is the one where the easy thing is the right thing: no address in the
+image for cases 1, 2 and 4, no memory to free, no offsets or numbers
+written by hand, and the type checker already reads the declaration. B's
+strength (no copy, live view) matters for big blocks of C data, which a
+binding can still reach with bytes. If the experiment shows packing costs
+more than expected, the answer changes; the rule is written before the
+numbers.
+
+## The experiment (`experiments/ffi-structures/`, throwaway), before any build
+
+Needs no answer from the owner: both ways need what it tries.
+
+1. **libffi and structures through the engine's seam**, on the Mac and
+   once on the iPhone: by value in and out for 8, 16, 24 and 32 bytes of
+   integers; two and four doubles (the registers' rule for floats); a
+   mixed one; a nested one; one with a fixed array. Right or wrong
+   against the same functions called from C. How a nested kind is written
+   in the seam's bytes.
+2. **The layout computed once**: sizes and offsets from the kinds, against
+   `offsetof` and `sizeof` from a C compiler for twenty real structures of
+   the SDK's headers (`timeval`, `stat`, `tm`, `sockaddr_in`, `z_stream`,
+   `CGRect`, ...), on macOS, for iOS and in the Linux container.
+3. **What a field costs each way**, on aligned builds with a control:
+   pack and unpack of 2, 4 and 20 fields at a call (A) against one field
+   read and written by a primitive (B), interpreted and in native code.
+   The rule, written first: A stays the recommendation unless a call that
+   passes a 4-field structure costs more than twice the same call passing
+   four scalars.
+4. **Where a release image keeps a layout** (for A): what the image build
+   would write, and its size for the twenty.
+
+It hands back numbers and a recommendation for the seam's encoding. It
+builds nothing in `Sources/KajoVM/` that stays.
+
+## Not in the first version
+
+Unions, bit fields, packed structures, variadic functions, callbacks,
+structures past a size the experiment names, generating bindings from
+headers.
+
+## Questions for the owner
+
+1. **A or B?** Recommended: A (an ordinary object, packed and unpacked at
+   the call).
+2. **By value and by pointer in a pattern**: `<TimeVal>` for by value and
+   `<Pointer[TimeVal]>` for by pointer. Recommended: yes; it uses the type
+   notation as it is.
+3. **The names**: `CStruct` for the superclass (beside `CString` and
+   `CBool`; the design's draft said `ExternalStructure`) and `Pointer`.
+   Recommended: `CStruct`, `Pointer`.
