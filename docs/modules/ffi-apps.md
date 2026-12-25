@@ -864,3 +864,126 @@ On dfdf3359, the last commit of code; this section came after it.
   above.
 - Each of the 11 new tests alone: 20 of 20 plain and 20 of 20 under the
   sanitizer (`runs/count-plain.txt`, `runs/count-tsan.txt`).
+
+## As built, part 3 (2026-12-25)
+
+A generated Mac app's Release build calls C through a table its build made
+from its release image, and through nothing else. The raw files are under
+`~/kajo-scratch/ffi/apps/part3/`; the products' numbers are from
+`check/new-check.txt` and `newcheck-products/` there.
+
+What is not met, or not as one might expect:
+
+- **Expected results changed**: the generated project's fixture (four files
+  and one new, below); the list of the kernel's bindings, new; and three
+  counts in gate scripts: a Mac Debug app (`new-check`) and the Mac shell
+  (`apps`) have nine entries of the lowering (eight before), the checkout's
+  `kajo` three beside the memory front's six (two before). An app and a
+  shell that carry the compiler link the lowering whole, so they carry the
+  table's writer and never call it. The first run of the fast gate failed
+  at `apps` on that count (`check/`).
+- **A library that exists and lacks the function is not found out** when
+  another library of the link has it. A class that names `sqlite3` and binds
+  zlib's `adler32` built, and the app called zlib's (`manual/elsewhere.log`,
+  `nm -m`: `_adler32 (from libz)`). The table promises that a function
+  exists, not that it is the one its binding's library holds.
+- A library outside the SDK needs its directory in `LIBRARY_SEARCH_PATHS`
+  of `project.yml`: a link request carries no path. The build says where it
+  looked.
+- An app that binds a name the kernel binds from the process itself
+  (`malloc`, `free`, `memcpy`, in `LibC`) from a library of its own does not
+  build: a link binds a name once.
+- A project made before this part has no table: its Release app hands no
+  engine and says the setting is off, also when it is `YES`. The remedy is a
+  new project, or the lines of the fixture's diff.
+- The names of an app's bindings (`CProbe class>>getpid`) are local symbols
+  of its Release binary, as long as it is not stripped.
+- `Foreign class>>isAvailable`'s comment in the kernel still says "on a
+  development image". No kernel file was touched for a comment.
+- No iPhone, no hardened runtime and no App Store build was tried.
+
+### What a developer does
+
+What part 2 says, and builds Release. Nothing else: no project file changes
+with a binding. The build's log has a line for each function with the
+methods that bind it.
+
+| What is wrong | What says so |
+|---|---|
+| A function does not exist | the linker: `"_kajo_gone_function", referenced from: _CProbeZ class>>gone in kajo_foreign.o` |
+| A library is not where the linker looks | the build step: `error: no library 'libkajo-none.dylib' (bound by COther class>>f) where the linker looks: ` and the directories |
+| One function from two libraries | the build step: `error: the function 'crc32' is bound from two libraries, and a link binds a name once: 'libsqlite3.dylib' (bound by COther class>>f), 'libz.dylib' (bound by CProbeZ class>>crc32:bytes:length:). Name one library in all of them` |
+| A class names no library, or one no request can ask for | the build step, by the method's name |
+| A test class's binding is sent | `ForeignError: the function 'kajo_no_such_function' is not in this app's table` |
+| `KAJO_FOREIGN` is `NO` | `Foreign whyNot` and every binding: `this app was built with KAJO_FOREIGN off; to let it call C set KAJO_FOREIGN: YES in project.yml, run xcodegen generate and build Release again` |
+
+### How it is made
+
+- **What a test class is**: a class that inherits from `TestCase`, or whose
+  file lies in the directory `Tests` of its package (its tag). `Plan` in
+  `KernelBuilder.swift` decides it, where the files are known, and `kajo
+  build-image --test-classes <file>` writes the names beside the image; the
+  image does not hold them. A binding an extension file adds is judged by
+  its class.
+- **The list** (`Image.foreignBindings`): the methods with primitive 173,
+  each with the library file the VM would look for on this system, found by
+  the same function (`foreignLibraryFile`).
+- **The table** (`kajo foreign-table`, `ForeignTablePlan`,
+  `lower/src/foreign.rs`): one 16-byte entry a function in
+  `__DATA_CONST,__kajo_ffi`, its address and the address of its names,
+  marked used. An entry's symbol is the names of the methods that bind it,
+  which is how the linker's own error names them. The link requests are
+  trial T4's load commands: `-l<name>` for `lib<name>.dylib`, `-framework
+  <name>` for a path with `<name>.framework`.
+- **The build phase** (`scripts/build-foreign.sh`, the Mac target's) runs
+  before the link and hands the step the directories the linker looks in.
+  When the object changed it removes the product's executable, as
+  `build-native.sh` does; an unchanged build links nothing.
+- **The host** reads the entries by the section (`ForeignLinkTable`, through
+  `Platform/`) and hands them over as `ForeignConfig.libraries`, which was
+  enough: a table of a library's functions by name is what it is.
+- **The VM**, in a release image, looks there and nowhere else (FFI-32), by
+  the file name and the function. No library is opened and no symbol looked
+  up. The check of a release image left the call's path: a binding that is
+  not in the table is never resolved, so nothing is there to call.
+  `foreignCall` lost that check's three loads and its branch (`dis.txt`);
+  `just arc-check` reads the same. No price was measured.
+- **The stand-in engine left.** A host's refusal needs no engine now. A
+  release image whose host hands neither a refusal nor a table (`kajo`
+  itself) says "a release image calls no C", as before.
+
+### The fixture's diff
+
+- `project.yml`: the setting's comment (4 lines); the frameworks' and the
+  condition's lines moved from the Mac target's Debug configuration to the
+  target, since both configurations read them; in Release a comment, the
+  table's object and the two variables at the end of the link line; the new
+  build phase.
+- `Sources/App.swift`: the import of `KajoForeign` left the Debug block; a
+  Release call that hands the engine; the header's comment.
+- `scripts/build-foreign.sh`: new.
+- `scripts/build-images.sh`: a release image is built with
+  `--test-classes`, and again when that file is missing; the comment.
+- `README.md`: the item on calling C.
+
+An iOS-only project gains the lines of `build-images.sh` alone.
+
+### What the products hold
+
+The second project of `new-check`, its Mac Release build with `YES` and
+again with `KAJO_FOREIGN=NO` on the line, both with the native module:
+
+| Mac Release | `YES` | `NO` |
+|---|---|---|
+| the gate's counts | `ffi=5 KajoForeign=22 table=1` | `ffi=0 KajoForeign=0 table=0` |
+| section `__DATA_CONST,__kajo_ffi` | 80 bytes, five functions | none |
+| bound by the link (`nm -m`) | `_crc32 (from libz)`, `_getpid`, `_malloc`, `_free`, `_memcpy (from libSystem)` | |
+| the object's request (`otool -l`) | `LC_LINKER_OPTION`, `-lz` | no object |
+| bytes | 7 708 944 | 7 638 384 |
+| launched | `whyNot=[nil] getpid=[pid] crc32=[891568578]`, the test class's binding refused | four refusals that name the setting |
+
+`YES` weighs 70 560 bytes more. The control, a table without its used mark,
+has no section after a link with `-dead_strip`
+(`ForeignTableTests.theLinkBindsTheTableAndNamesWhatIsMissing`). Every
+product built with 0 errors and 0 warnings. The iOS products and the first
+project's read `ffi=0 KajoForeign=0 table=0`.

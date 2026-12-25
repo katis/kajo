@@ -23,7 +23,7 @@ check macos -project $root/apps/KajoShell-macOS/KajoShell-macOS.xcodeproj -schem
 check ios -project $root/apps/KajoShell-iOS/KajoShell-iOS.xcodeproj -scheme KajoShell -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 # The Mac apps under the hot JIT (docs/modules/mac-apps-jit.md): the Mac
 # shell carries the compiler (KajoAOT and KajoAppJit, the lowering linked
-# in with its eight entries) and the iOS shell nothing of it, read on the
+# in with its nine entries) and the iOS shell nothing of it, read on the
 # binaries as new-check reads an app's (symbols by module name, the
 # lowering's strings); KajoVM is the positive control.
 compiler() {
@@ -47,7 +47,7 @@ fm=$(foreign $mac) fi_=$(foreign $ios)
 print "foreign macos: $fm"
 print "foreign ios: $fi_"
 [[ $fm == "ffi=0 KajoForeign=0" && $fi_ == "ffi=0 KajoForeign=0" ]] || { print "foreign: FAILED a shell holds libffi or KajoForeign"; fail=1; }
-[[ $cm != *"KajoAOT=0 "* && $cm != *"KajoAppJit=0 "* && $cm == *" lower_entries=8 "* && $cm != *"KajoVM=0" ]] \
+[[ $cm != *"KajoAOT=0 "* && $cm != *"KajoAppJit=0 "* && $cm == *" lower_entries=9 "* && $cm != *"KajoVM=0" ]] \
   || { print "compiler macos: FAILED the Mac shell does not carry the compiler"; fail=1; }
 [[ $ci == "KajoAOT=0 KajoAppJit=0 lowering=0 lower_entries=0 KajoVM="* && $ci != *"KajoVM=0" ]] \
   || { print "compiler ios: FAILED the iOS shell carries something of the compiler (or no symbol table)"; fail=1; }
