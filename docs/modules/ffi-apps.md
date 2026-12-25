@@ -987,3 +987,26 @@ has no section after a link with `-dead_strip`
 (`ForeignTableTests.theLinkBindsTheTableAndNamesWhatIsMissing`). Every
 product built with 0 errors and 0 warnings. The iOS products and the first
 project's read `ffi=0 KajoForeign=0 table=0`.
+
+### The gates
+
+On e7f6b502, the last commit of code; this section came after it.
+
+- `just check` (`check2/gates.log`): `check-tier done fast failed=0 2008s`,
+  12 gates, every one `rc=0` and `leftover=0`, no margin THIN or PAST.
+  `new-check` takes 513 s (496 at part 2), its second project 105 s (91).
+- `just check --only tsan-load,seeded,model-check,soak`
+  (`check-protocol/gates.log`): **`failed=1`**. `seeded`, `model-check` and
+  `soak` `rc=0`. `tsan-load` `rc=1`, no sanitizer report, two tests, each in
+  its broken variant alone: `withTheSparesUsedUpTheWatcherSleeps` (the
+  variant's watcher looked 0 times in a second, 100 wanted) and
+  `aReadingOfACallIsOfOneCall` (the variant's reading named `kt_hold`, not
+  `kt_count`). Counted under a rule written first (`thin/rule.txt`,
+  `thin/count.log`), the two tests under the sanitizer: 5 of 5 pass on a
+  quiet machine; under twelve loops 20 of 20 on this code and 20 of 20 on
+  1fdd72c2. The whole gate once more is `rc=0` (`check-tsan2/gates.log`).
+  The cause is not known. The kept nights of 23 to 25 December read the
+  variants' values as wanted. Both cases answered as the fixed rule would.
+- The failing runs: `item5/failing-first.txt` (the tests on the start's
+  rule), `item5/rule-taken-out.txt` (the rule taken out: `getpid` answers
+  the pid).
