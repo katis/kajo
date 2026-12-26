@@ -242,3 +242,176 @@ Build the recommended option; decisions only.
    decides).
  - Whether `youngHeld` and the new word are one. Recommended: one, if
    the rounds' reading of it does not change.
+
+## As measured
+
+Part 1, 2026-12-26 evening, by the build agent, at a9141b8a (its product
+code is 70faa291's). No product code was changed and no seam was needed.
+Files are in `~/kajo-scratch/kept-across-stops/`. The tests are kept there
+as patches (`made-order-test.patch`, `natural-probe.patch`), not committed.
+
+### What the brief had wrong or did not have
+
+- **A program with no stress flag reaches it, soon, and the VM dies.** See
+  "With no stress flag" below. This was the brief's "not known".
+- **A closure's home Context is held by the stack.** `materialize`
+  (`ObjectModel/Frames.swift:104`) stores the Context in its frame's header,
+  a stack word; a block's home is in a closure on the stack.
+  `Closures.swift:32` is not a caller of this fault.
+- **A caller was missing**: an address result of a C call
+  (`Foreign/ForeignCall.swift:1893`). Its object is a LargeInteger only for
+  an address past the SmallInteger range; else it is an immediate.
+- **A stop that frees nothing is dangerous too.** An old object kept (a
+  String past `largeLimit`, 8 KB) is lost to an initial mark: the snapshot
+  has its entry, the roots do not, and the sweep frees it later. Read, and
+  shown in the model; not shown in the VM.
+- **"An oop names an entry" does not cover a forward.** A forwarding stop
+  frees the entry it forwards from.
+- **Starting position 6 cannot be built as written** (below).
+
+### The made order
+
+`made-order.txt`, one debug run. Worker 1 is held at the hook that
+`doesNotUnderstand` already has before its two allocations. The test fills
+its eden with garbage until exactly the arguments' Array fits (24 bytes of
+room), and lets it go when the host's stop is requested. The Array is then
+made by the fast path and the Message takes the slow path, which parks.
+
+| young mode | the host's stop | parked in | `youngHeld` | the Array | the handler reads |
+|---|---|---|---|---|---|
+| offload | full collection | a wait (`waitServicing`) | the Array | freed | another object |
+| offload | scavenge | a wait | the Array | freed | another object |
+| stw | full collection | `stopWorld` | 0 | freed | another object |
+| stw | scavenge | `stopWorld` | 0 | freed | another object |
+| both | none (the control) | | | kept | 41 and 42 |
+
+In offload mode the worker's `youngHeld` names the Array while the stop
+frees it. The test puts the freed entry first in worker 1's stash, so that
+the Message takes it and the wrong answer can be read ("the Message
+itself"). Without that step a debug build ends at the assertion of
+`ObjectMemory.store` (`earlier/made-order-1.txt`).
+
+### With no stress flag
+
+Release builds, six Processes that send a message nothing understands with
+three arguments and compare them. No hook, no filled eden, no stress flag.
+
+| program | nursery | stops | result | file |
+|---|---|---|---|---|
+| kasm loop | 256 KB | none | 600 million sends, 0 wrong | `loop-release-control.txt` |
+| kasm loop | 256 KB | the host's full collection every 3 ms | the 2nd stop (10 ms) freed a kept Array; signal 11 | `loop-release-full.txt` |
+| kasm loop | 256 KB | the host's scavenge every 3 ms | the 8th stop (38 ms) freed one; signal 11 | `loop-release-scavenge.txt` |
+| kasm loop | 4 MB, the default | the host's full collection every 20 ms | the 5th stop (0.15 s) freed two; signal 11 | `loop-release-full-4MB.txt` |
+| kernel image | 256 KB | none | 60 million sends, 0 wrong | `natural-release-control.txt` |
+| kernel image | 256 KB | a Process: `Smalltalk garbageCollect`, 5 ms | signal 11 | `natural-release-gc.txt` |
+| kernel image | 4 MB | the same, 20 ms | signal 11 | `natural-release-gc-4MB.txt` |
+| kernel image | 256 KB | a Process: `FT allInstances`, 5 ms | signal 11, 2 of 2 | `natural-release-instances-256-1.txt`, `-2.txt` |
+| kernel image | 4 MB | the same, 20 ms, 47 times | 0 wrong | `natural-release-instances-4MB.txt` |
+
+The kernel rows are Smalltalk alone. They do not print which object was
+freed, so that their crash is this fault is an inference: the same loop,
+the control beside it, and the kasm rows, which print the freed Array first.
+An earlier `allInstances` run ended at its 150 s bound with five of six
+Processes not done; its cause was not looked at
+(`natural-release-instances-256-first.txt`).
+
+The path: a worker's eden is full at the Message (offload mode). It calls
+`collectOwnNursery`, which sets `youngHeld` and waits in
+`openYoungCollection` because another worker wants or has requested a stop.
+It parks there. The stop scavenges or promotes, does not see the Array, and
+frees it. The stops that do so outside the oracle mode: a full collection
+(asked for, or a fallback), the reserve's scavenge, the instance walks
+(`allInstances`, `pointersTo:`), a save, a class change.
+
+**The sizes decide whether it is seen.** With two arguments the Array and
+the Message are 24 bytes each and the pair divides the 192 KB eden: the
+Array always meets the full eden, never the Message. 6873 stops found no
+Array kept (`two-args/`). A test or a probe of this fault says its sizes.
+
+### The three waits
+
+| The worker, with an object kept | Is the object a root of what runs then? |
+|---|---|
+| Parked for another worker's stop | **No**, in either young mode. `gatherRoots` reads the stack, the registers, `primitiveMethod` and the pending table. Yes only inside `stallForCollector`, whose object is pending |
+| Waiting for the young collections before its own stop (`waitForCollectionsLocked`) | **Only if `youngHeld` is set**, so from `collectOwnNursery` yes, from the allocation's own `stopWorld` no. It matters for the main worker: its allocation flips the eden with the object in it, `collectOwnNursery` returns and clears the word, the table is out of entries, `stopWorld` waits for that very collection and acknowledges H1 without the object. Read; the model shows it; not shown in the VM |
+| Acknowledging a round inside `collectOwnNursery` | **Yes**: `scanOwnStack` reads `youngHeld` |
+
+After a loss the allocation tries again, and its own stop's `keeping` list
+gives the freed entry as a root.
+
+### The callers
+
+Read at 70faa291. "Nothing" is this module's.
+
+| Caller | Keeps | What else holds it there |
+|---|---|---|
+| `Interpreter/Send.swift:474` | the arguments' Array | **nothing** |
+| `ObjectModel/Frames.swift:252` | the arguments' Array | **nothing** |
+| `Shell/ShellPrimitives.swift:156` | the request's String, old when past 8 KB | **nothing** |
+| `Shell/ShellPrimitives.swift:262` | an event's String or boxed Float | **nothing** (an immediate needs nothing) |
+| `Foreign/ForeignCall.swift:1893` | the address as an Integer | **nothing**, when it is a LargeInteger |
+| `Foreign/ForeignStructures.swift:591`, `:593`, `:595` | the Array made ahead | the worker's own pending slot |
+| `ObjectModel/Closures.swift:32` | the home Context | the stack |
+| `ObjectModel/ObjectModelPrimitives.swift:196`, `:203` | the receiver | the stack |
+| `Processes/Debugging.swift:96` | a selector | the method in a frame on the stack |
+| `ObjectModel/Strings.swift:199`, `:243` (`allocateOld`) | the receiver of `asSymbol` | the stack |
+
+The callers of `stopWorld` with `keeping:`:
+
+| Caller | Keeps | What else holds it there |
+|---|---|---|
+| `InterpreterState.swift:301`, `YoungAllocation.swift:164` | nil and the allocation's object | what the allocation's caller has (above) |
+| `YoungAllocation.swift:154` through `:312` (stw mode) | the same | the same: the stall's pending root is gone by then |
+| `YoungCollection/Owner.swift:108`, `:119` | the allocation's object | `youngHeld`, which rounds read and stops do not |
+| `Marking/Pacing.swift:163`, `:244`, `:250` | the stall's object | the pending table |
+| `LargeObjects.swift:255` | the new large object | the pending table |
+| `Strings.swift:285` | the receiver of `asSymbol` | the stack |
+| `LiveClasses.swift:50`, `:56`, `:62`, through `:98` | one or two arguments | the stack |
+| `LiveMethods.swift:164` | the receiver and an argument | the stack |
+| `InstancePrimitives.swift:81`, `:85`, `:96`, `:163`, through `:140` | one argument | the stack |
+| `ObjectModelPrimitives.swift:289` | the receiver and two arguments | the stack |
+
+So the object of every `retry: true` caller outside the allocation is on
+the stack. Three objects is the most, at `ObjectModelPrimitives.swift:289`.
+
+### The starting positions
+
+1. **Held**, and smaller than written: one word is enough. Only the
+   allocation keeps an object nothing else holds, and it keeps one. That
+   word can be `youngHeld`.
+2. **Held by reading**: every line named is in an out-of-line slow path.
+   `just arc-check` was not run.
+3. **Held**: three at most.
+4. **Held if the word is `youngHeld`**: no field is added.
+5. **Held**, and no seam was needed.
+6. **Wrong as written.** A worker parked in a slow allocation has the word
+   set rightly, and the stop cannot tell it from a stray one. The places
+   where the word must be 0 are the worker's own: its poll's park and
+   `leaveVM`.
+
+Decision 90's "`doesNotUnderstand` holds its handler the same way" is
+another fault, and is fixed: the handler is in `primitiveMethod`, which
+every stop reads.
+
+### The model (part 2)
+
+It had no kept word, so it could not refuse the code. It has one now:
+`docs/models/young-collection.md`, "what a worker keeps". The code at
+70faa291 is the switch `stopReadsKept` off, and is refused.
+
+### Proposed for parts 3 and 4
+
+- One word, `youngHeld`, set by `allocateYoungSlow` and `allocateOld` at
+  their start and put back at their end to what it was.
+  `collectOwnNursery` sets it to 0 when it returns, in the middle of
+  `allocateYoungSlow`'s loop: it must put back what it found.
+- `gatherRoots` reads the word of every worker, the test switch beside it.
+- `forwardPendingRoots` rewrites the word, as it does `primitiveMethod`, or
+  a stop may take a freed root. The callers need not read it back today:
+  the product forwards only methods, and no caller of an allocation keeps
+  one. That reason goes beside the code.
+- `stopWorld` stays as it is: its other callers' objects are on the stack.
+- Starting position 6 becomes a check, under `verifyStops`, at the poll's
+  park and in `leaveVM`.
+- The bar's probe gains the three-argument loop under real stops, which
+  ends in a crash today: it must end with 0 wrong.
