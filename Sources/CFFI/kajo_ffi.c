@@ -8,6 +8,8 @@
 typedef struct {
     ffi_cif cif;
     ffi_type *types[KAJO_FFI_MAX_ARGS];
+    // Behind it, in the same block: a structure's node (an ffi_type) for
+    // each, then the lists of their elements.
 } kajo_signature;
 
 static ffi_type *kajo_type(uint8_t kind) {
@@ -28,18 +30,119 @@ static ffi_type *kajo_type(uint8_t kind) {
     }
 }
 
-void *kajo_ffi_prepare(int nargs, const uint8_t *kinds, uint8_t result) {
-    if (nargs < 0 || nargs > KAJO_FFI_MAX_ARGS) return NULL;
-    ffi_type *r = kajo_type(result);
-    if (r == NULL) return NULL;
-    kajo_signature *s = calloc(1, sizeof(kajo_signature));
-    if (s == NULL) return NULL;
-    for (int i = 0; i < nargs; i++) {
-        ffi_type *t = kajo_type(kinds[i]);
-        if (t == NULL || t == &ffi_type_void) { free(s); return NULL; }
-        s->types[i] = t;
+// Calling C, structures (docs/modules/ffi-structures.md): a kind is one
+// byte, or a structure: OPEN, its fields' kinds, CLOSE; a field may be an
+// ARRAY, its count in two bytes (the low one first) and its element's kind.
+// The bytes are read twice by the same two functions: once to refuse what
+// is not well formed and to count what libffi's types need, and again, a
+// structure at a time, for the number of its elements.
+enum { KIND_OPEN = 12, KIND_CLOSE = 13, KIND_ARRAY = 14, MAX_DEPTH = 8 };
+// Each element is a byte or more, so one past this is past the size limit.
+enum { MAX_ELEMENTS = KAJO_FFI_MAX_STRUCTURE };
+
+typedef struct { const uint8_t *at, *end; } reader;
+typedef struct { size_t nodes, slots; } needs;
+
+static size_t read_field(reader *r, needs *n, int depth);
+
+// The fields and the CLOSE of a structure whose OPEN is read: how many
+// elements it has, an array counted as its elements side by side (as C lays
+// it out); 0 when the bytes are wrong.
+static size_t read_structure(reader *r, needs *n, int depth) {
+    size_t elements = 0;
+    if (depth > MAX_DEPTH) return 0;
+    while (r->at < r->end && *r->at != KIND_CLOSE) {
+        size_t k = read_field(r, n, depth);
+        if (k == 0 || k > MAX_ELEMENTS - elements) return 0;
+        elements += k;
     }
+    if (r->at == r->end || elements == 0) return 0;
+    r->at++;
+    n->nodes += 1;
+    n->slots += elements + 1;
+    return elements;
+}
+
+// The elements one field adds to its structure, 0 when the bytes are wrong.
+static size_t read_field(reader *r, needs *n, int depth) {
+    if (r->at == r->end) return 0;
+    uint8_t k = *r->at++;
+    if (k >= 1 && k <= 11) return 1;
+    if (k == KIND_OPEN) return read_structure(r, n, depth + 1) != 0;
+    if (k != KIND_ARRAY || r->end - r->at < 2 || depth >= MAX_DEPTH) return 0;
+    size_t count = r->at[0] | (size_t)r->at[1] << 8;
+    r->at += 2;
+    size_t each = count == 0 ? 0 : read_field(r, n, depth + 1);
+    return each == 0 || each > MAX_ELEMENTS / count ? 0 : count * each;
+}
+
+typedef struct { ffi_type *node, **slot; } builder;
+
+// libffi's type of the kind at the reader, whose bytes are well formed.
+static ffi_type *build(reader *r, builder *b) {
+    uint8_t k = *r->at++;
+    if (k != KIND_OPEN) return kajo_type(k);
+    reader ahead = *r;
+    needs none = { 0, 0 };
+    size_t elements = read_structure(&ahead, &none, 1);
+    ffi_type *t = b->node++, **slot = b->slot;
+    b->slot += elements + 1;  // the last stays NULL, the list's end
+    t->type = FFI_TYPE_STRUCT;
+    t->elements = slot;
+    while (*r->at != KIND_CLOSE) {
+        size_t count = 1;
+        while (*r->at == KIND_ARRAY) {
+            count *= r->at[1] | (size_t)r->at[2] << 8;
+            r->at += 3;
+        }
+        ffi_type *e = build(r, b);
+        while (count-- > 0) *slot++ = e;
+    }
+    r->at++;
+    return t;
+}
+
+// One whole value's kind (void only as a result); its structure counted.
+static int read_value(reader *r, needs *n, int *structures, int is_result) {
+    if (r->at == r->end) return 0;
+    if (*r->at != KIND_OPEN) {
+        uint8_t k = *r->at++;
+        return k <= 11 && (k != 0 || is_result);
+    }
+    r->at++;
+    *structures += 1;
+    return read_structure(r, n, 1) != 0;
+}
+
+void *kajo_ffi_prepare(const uint8_t *kinds, size_t kinds_bytes, const uint8_t *result, size_t result_bytes,
+                       const int64_t *sizes, size_t sizes_count) {
+    needs n = { 0, 0 };
+    int nargs = 0, structures = 0;
+    reader in = { kinds, kinds + kinds_bytes }, out = { result, result + result_bytes };
+    while (in.at < in.end) {
+        if (nargs == KAJO_FFI_MAX_ARGS || !read_value(&in, &n, &structures, 0)) return NULL;
+        nargs++;
+    }
+    if (!read_value(&out, &n, &structures, 1) || out.at != out.end || (size_t)structures != sizes_count) return NULL;
+    kajo_signature *s = calloc(1, sizeof(kajo_signature) + n.nodes * sizeof(ffi_type) + n.slots * sizeof(ffi_type *));
+    if (s == NULL) return NULL;
+    builder b;
+    b.node = (ffi_type *)(s + 1);
+    b.slot = (ffi_type **)(b.node + n.nodes);
+    in.at = kinds;
+    out.at = result;
+    for (int i = 0; i < nargs; i++) s->types[i] = build(&in, &b);
+    ffi_type *r = build(&out, &b);
     if (ffi_prep_cif(&s->cif, FFI_DEFAULT_ABI, (unsigned)nargs, r, s->types) != FFI_OK) { free(s); return NULL; }
+    // The size the VM packs each structure by is the size libffi passes, or
+    // nothing is prepared: with a wrong one C reads a number as an address.
+    size_t k = 0;
+    for (int i = 0; i <= nargs; i++) {
+        const ffi_type *t = i < nargs ? s->types[i] : r;
+        if (t->type != FFI_TYPE_STRUCT) continue;
+        if (t->size > KAJO_FFI_MAX_STRUCTURE || sizes[k] < 0 || (uint64_t)sizes[k] != t->size) { free(s); return NULL; }
+        k++;
+    }
     return s;
 }
 

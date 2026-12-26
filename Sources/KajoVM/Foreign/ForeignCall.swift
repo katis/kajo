@@ -727,7 +727,7 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         case .failure(.noSymbol): return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
         }
     }
-    guard let sig = unsafe engine.prepare(b.types.arguments.map { $0.kind.rawValue }, b.types.result.kind.rawValue) else {
+    guard let sig = unsafe engine.prepare(b.types.arguments.map { $0.kind.rawValue }, [b.types.result.kind.rawValue], []) else {
         return .failure(.init(reason: "the C signature of \(b.name) could not be prepared"))
     }
     var handle = -1

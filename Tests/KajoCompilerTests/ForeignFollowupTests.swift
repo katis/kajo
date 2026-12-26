@@ -280,7 +280,7 @@ private final class RaceLook: Sendable {
             return false
         }
         let engine = unsafe ForeignEngine(
-            prepare: { k, r in
+            prepare: { k, r, sizes in
                 let mine = look.s.withLock { $0.prepares += 1; return $0.prepares }
                 let t = Date()
                 while Date().timeIntervalSince(t) < 10 {
@@ -288,7 +288,7 @@ private final class RaceLook: Sendable {
                     if go { break }
                     usleep(100)
                 }
-                return unsafe real.prepare(k, r)
+                return unsafe real.prepare(k, r, sizes)
             },
             release: { sig in
                 let key = unsafe UInt(bitPattern: sig)

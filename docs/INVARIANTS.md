@@ -232,6 +232,7 @@ work.
 | FFI-32 | A release image calls exactly the functions its host's table holds: it opens no library and looks up no symbol by name, and nothing a running program makes adds one. | ADR 0017, ffi-apps.md | `variant ForeignTestSwitches.releaseFindsByName`, `test ForeignReleaseTests.swift aReleaseImageCallsItsTablesFunctionsAndNoOther`, `gate new-check` |
 | FFI-33 | A Release app's table takes no binding of a test class: one that inherits from `TestCase` or whose file lies in the directory `Tests` of its package. Every other binding is in it or fails the build by name. | ffi-apps.md | `test ForeignTableTests.swift theKernelsBindingsAreSortedAsWritten`, `test ForeignTableTests.swift aTestClassInheritsFromTestCaseOrLiesInTests`, `test ForeignTableTests.swift theLinkBindsTheTableAndNamesWhatIsMissing`, `gate new-check` |
 | FFI-34 | One function says which file a library's pragma names on a system, for the VM's look and for the table an app's build writes for its target; every Apple system takes the Mac's name. | ffi-apps.md | `test ForeignTableTests.swift aLibrarysNameIsSaidForEachSystem`, `test ForeignTableTests.swift theBuildersNameIsTheTargetsNotTheHosts` |
+| FFI-35 | A structure by value is passed only when the VM's size for it is the engine's own, and it is at most 1024 bytes. | ffi-structures.md | `test ForeignStructureSeamTests.swift aWrongSizeIsRefused`, `test ForeignStructureSeamTests.swift eachStructureEachWayAsC` |
 
 ## IMG: images, the kernel, live classes
 

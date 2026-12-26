@@ -10,12 +10,16 @@
 // says KAJO_FOREIGN: NO, which hands its refusal alone.
 
 /// The two questions the VM asks a host about a call: prepare a signature
-/// for argument kinds and a result kind (`ForeignKind`'s raw values),
-/// answering an opaque signature or nil; and make a call with a signature,
-/// a function, an 8-byte result buffer and one pointer to each argument's
-/// value. `release` frees a signature `prepare` made.
+/// for the arguments' kinds, one after another, and the result's (bytes:
+/// `ForeignKind`'s raw values, and a structure's, `ForeignStructureKind`),
+/// told the VM's size of each structure by value (the arguments' in order,
+/// then the result's), answering an opaque signature, or nil, also when a
+/// size is not the engine's own; and make a call with a signature,
+/// a function, a result buffer (8 bytes, or a structure's size when that is
+/// more) and one pointer to each argument's value. `release` frees a
+/// signature `prepare` made.
 @safe public struct ForeignEngine: Sendable {
-    public let prepare: @Sendable (_ kinds: [UInt8], _ result: UInt8) -> UnsafeMutableRawPointer?
+    public let prepare: @Sendable (_ kinds: [UInt8], _ result: [UInt8], _ sizes: [Int64]) -> UnsafeMutableRawPointer?
     public let release: @Sendable (_ signature: UnsafeMutableRawPointer) -> Void
     public let call: @Sendable (_ signature: UnsafeMutableRawPointer, _ function: UnsafeRawPointer,
                                 _ result: UnsafeMutableRawPointer, _ arguments: UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Void
@@ -30,7 +34,7 @@
                                       _ result: UnsafeMutableRawPointer, _ arguments: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
                                       _ number: UnsafeMutablePointer<Int32>) -> Void)?
 
-    public init(prepare: @escaping @Sendable ([UInt8], UInt8) -> UnsafeMutableRawPointer?,
+    public init(prepare: @escaping @Sendable ([UInt8], [UInt8], [Int64]) -> UnsafeMutableRawPointer?,
                 release: @escaping @Sendable (UnsafeMutableRawPointer) -> Void,
                 call: @escaping @Sendable (UnsafeMutableRawPointer, UnsafeRawPointer, UnsafeMutableRawPointer,
                                            UnsafeMutablePointer<UnsafeMutableRawPointer?>) -> Void,

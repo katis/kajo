@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "kajo_test_structures.h"
 
 /// The table the tests hand the VM as the library `kajo-test`: each name
 /// with its function's address, ended by a NULL name.

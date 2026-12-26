@@ -27,7 +27,7 @@ let randomForeignLibrary: [String: UInt] = ["rp_now": 1, "rp_sleep": 2, "rp_yiel
 /// yields the thread; `rp_fill: b n: n seed: s` writes byte i (from 0) as
 /// (s + i) mod 256. An argument's value is the first word its pointer names
 /// (the VM's `ForeignArgument`, as libffi reads it).
-let randomForeignEngine = ForeignEngine(prepare: { _, _ in
+let randomForeignEngine = ForeignEngine(prepare: { _, _, _ in
     UnsafeMutableRawPointer.allocate(byteCount: 8, alignment: 8)
 }, release: { unsafe $0.deallocate() }, call: { _, function, result, args in
     func arg(_ i: Int) -> UInt64 { unsafe args[i]!.load(as: UInt64.self) }

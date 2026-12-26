@@ -1,7 +1,7 @@
 # CFFI: libffi 3.8.3 for calling C
 
 Calling C, part 1 (`docs/modules/ffi-call.md`, ADR 0017). This target is
-libffi's files for arm64, unchanged, its made headers, and Kajo's own three
+libffi's files for arm64, unchanged, its made headers, and Kajo's own
 functions over it (`kajo_ffi.c`, `include/kajo_ffi.h`, the only header
 Swift sees). KajoVM does not depend on it: a host hands the VM the engine
 (`Sources/KajoForeign`) or hands nothing.

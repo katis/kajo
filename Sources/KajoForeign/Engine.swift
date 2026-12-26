@@ -12,8 +12,14 @@ import KajoVM
 public enum KajoForeign {
     /// Prepare a signature and make a call through libffi.
     public static let engine = unsafe ForeignEngine(
-        prepare: { kinds, result in
-            kinds.withUnsafeBufferPointer { k in unsafe kajo_ffi_prepare(Int32(k.count), k.baseAddress, result) }
+        prepare: { kinds, result, sizes in
+            kinds.withUnsafeBufferPointer { k in
+                result.withUnsafeBufferPointer { r in
+                    sizes.withUnsafeBufferPointer { s in
+                        unsafe kajo_ffi_prepare(k.baseAddress, k.count, r.baseAddress, r.count, s.baseAddress, s.count)
+                    }
+                }
+            }
         },
         release: { signature in unsafe kajo_ffi_release(signature) },
         call: { signature, function, result, arguments in

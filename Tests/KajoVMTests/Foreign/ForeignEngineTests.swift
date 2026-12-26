@@ -6,7 +6,8 @@ import KajoForeign
 // Calling C, part 1, part 1 (docs/modules/ffi-call.md): libffi in the
 // package. The engine a host hands the VM (KajoForeign over CFFI) calls ten
 // functions of the tests' C target from Swift, with no VM: the experiment's
-// ten as far as this module goes (no structures, no variadic function), on
+// ten as far as part 1 went (no variadic function; structures are
+// `ForeignStructureSeamTests`), on
 // the Mac and on Linux.
 
 /// A function of `kajo_test_functions` by name.
@@ -26,7 +27,7 @@ private enum ForeignEngineTestError: Error { case missing(String), unprepared(St
 /// 8-byte result.
 private func call(_ name: String, _ kinds: [ForeignKind], _ result: ForeignKind, _ args: [UInt64]) throws -> UInt64 {
     let e = KajoForeign.engine
-    guard let sig = unsafe e.prepare(kinds.map(\.rawValue), result.rawValue) else { throw ForeignEngineTestError.unprepared(name) }
+    guard let sig = unsafe e.prepare(kinds.map(\.rawValue), [result.rawValue], []) else { throw ForeignEngineTestError.unprepared(name) }
     defer { unsafe e.release(sig) }
     let f = try function(name)
     var words = args
@@ -64,10 +65,10 @@ private func call(_ name: String, _ kinds: [ForeignKind], _ result: ForeignKind,
     /// prepared.
     @Test func aSignaturePastSixteenOrOfNoKindIsRefused() {
         let e = KajoForeign.engine
-        #expect(unsafe e.prepare(Array(repeating: ForeignKind.sint64.rawValue, count: 17), ForeignKind.void.rawValue) == nil)
-        #expect(unsafe e.prepare([99], ForeignKind.void.rawValue) == nil)
-        #expect(unsafe e.prepare([ForeignKind.void.rawValue], ForeignKind.void.rawValue) == nil)
-        let ok = unsafe e.prepare(Array(repeating: ForeignKind.sint64.rawValue, count: 16), ForeignKind.void.rawValue)
+        #expect(unsafe e.prepare(Array(repeating: ForeignKind.sint64.rawValue, count: 17), [ForeignKind.void.rawValue], []) == nil)
+        #expect(unsafe e.prepare([99], [ForeignKind.void.rawValue], []) == nil)
+        #expect(unsafe e.prepare([ForeignKind.void.rawValue], [ForeignKind.void.rawValue], []) == nil)
+        let ok = unsafe e.prepare(Array(repeating: ForeignKind.sint64.rawValue, count: 16), [ForeignKind.void.rawValue], [])
         #expect(ok != nil)
         if let ok { unsafe e.release(ok) }
     }
