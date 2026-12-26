@@ -722,3 +722,9 @@ the next person does.
    build and under the sanitizer while 46 of 60 release runs failed: an
    ask landed one send earlier than a debug build ever let it (decision
    152).
+ - A test of what one side hands another looks at what the other side
+   got, not at what comes back through the same code. The test of a
+   structure's class changing under callers read a field back that the
+   same plan had packed and unpacked and C never wrote, so it passed
+   while a fifth of the calls gave C a word of no layout (decision 155;
+   the review agent's probe looked at C's word).

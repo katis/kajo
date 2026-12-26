@@ -10,17 +10,21 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C, structures (`docs/modules/ffi-structures.md`): the owner
-   answered the four questions on 2026-12-26 with the recommendations
-   (an ordinary object packed at the call; `<TimeVal>` and
-   `<Pointer[TimeVal]>`; the names `CStruct` and `Pointer`; a class for
-   each system where a structure differs). The build is next, in parts,
-   the costs measured again on the product's call path (146).
+1. A fault of the core, found beside the structures build (155):
+   `Machine.allocate(_:slots:keeping:)` does not hold the object it is
+   asked to keep while its worker parks for another worker's stop. In
+   `doesNotUnderstand:` the Array of arguments can be freed before the
+   Message is made: 868 of 2400 sends wrong with six workers and a
+   scavenge at every allocation, none with one worker or without the
+   stress. Not shown without the stress. A brief of its own: part 1
+   shows whether a program without the stress can meet it; then the fix
+   where every stop reads it, with a test that fails without it, and
+   every caller of `keeping:` read.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
-   yet. Next for it, a step in the VM with a brief and a rule of its
-   own: `lookupSelector:` as a primitive and the lookup cache measured;
+   yet. Next for it, after the fault above, a step in the VM with a
+   brief and a rule of its own: `lookupSelector:` as a primitive and the lookup cache measured;
    then the call against the same bound. Step R1b (the arrow in both
    parsers, on paper) can go before it. `fork` as a spawn waits for the
    owner (below).
@@ -121,6 +125,12 @@ Nothing here blocks work.
    only at the make; a class that has a module before its name in the
    tools, written back to the module's file.
 
+ - Calling C, structures, the later parts, each a brief of its own
+   (155; `docs/modules/ffi-structures.md`): a structure bound to C's
+   memory (`newInC`, `refresh`); a fixed array as a field (the seam has
+   it; its notation is a question for the owner then); the iPhone; a
+   generated app. A worker keeps no spare objects between calls until a
+   binding shows the 60 ns a call by pointer costs over one by value.
  - The no-reply of `session.open` on a target with a stop standing gets a
    forcing reading (136; lead: the first `critical:` on a new Mutex
    waited). It is not a resumed image's old requests (141); until 141
@@ -230,9 +240,22 @@ Nothing here blocks work.
    four 86.7), and a small primitive's send costs 17.0 ns under the hot
    JIT against 12.8 interpreted (146; seen beside the structures
    experiment, not looked into).
- - The structures experiment's costs are from a copy of the module, not
-   the product's call path (146): they are measured again when
-   structures are built.
+ - A plain result beside a structure (a 64-bit integer, a float, a
+   string, an address) is made after C: with no room left the Process
+   ends after C was called, as for every plain call (155).
+ - A removed structure's class stays held by the table's entry of a
+   binding resolved with it until a binding is resolved again (155).
+ - A file that changes only a field's type, of a structure class with no
+   method: the layout followed five times of five in a probe, but
+   `ClassBuilder redefine:` returns early when no shape, pool or method
+   changes, and why it is not taken there was not found by reading. No
+   test has the case (155).
+ - A Process terminated in the middle of a redefinition's records is
+   not tested (155).
+ - The slow way of an allocation (`Machine.allocateBytes`,
+   `allocateSlow`, `allocateOld`) is compiled in another shape since a
+   structure call is the first to make a byte object with something to
+   keep (155). No reading of it but the cost rule's rows.
 
 A wrong answer, seen once; a cause forced, not seen by nature:
 
@@ -254,6 +277,12 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
+ - `ForeignStructureChangeTests.aClassRemovedAndDefinedAgain`, once, in
+   a run of every foreign suite under the thread sanitizer (155): the
+   removal of the two classes did not answer 0 and the test did not
+   print what it got. It prints it since 43f04fb2. It has not
+   failed since: ten runs, two of them the main session's whole runs of
+   every foreign suite under the address and the thread sanitizer.
  - `ForeignAwayFollowupTests.withTheSparesUsedUpTheWatcherSleeps` and
    `ForeignFastWayTests.aReadingOfACallIsOfOneCall`, each in its broken
    case, answered as the fixed rule would, once, in one `tsan-load`
@@ -343,5 +372,9 @@ type checker on iOS and on Linux (139). No night or weekly run has run
 `InvariantsTests`.
 No night has run with decision 138's fix; no device and no Linux VM test
 has run it.
+Structures for calling C (155) ran on the Mac alone: no device, no
+generated app, and on Linux the kernel's tests and not the Swift suites.
+The new fuzz seed has not been through the fuzzer. No night has run
+with them.
 No resumed image was served from an app or on a device with decision
 141's rule; no image of the new kernel was tried in an older VM.

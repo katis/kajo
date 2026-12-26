@@ -277,3 +277,12 @@ the next person does.
    diff files under `experiments/` as Swift, and the Swift tier has the
    Linux gate. A prompt that forbids a tool says which gate that leaves
    out and who runs it.
+ - A reader with none of the builder's context, before the gates, finds
+   what the builder's own tests cannot: the first review under step 4a
+   took 22 minutes and showed two faults by a probe run that the
+   builder's tests passed over and the fast gate would have (decision
+   155). Its prompt
+   held the brief, the commits and the rules, not the hand-back.
+ - A test that fails once in a long run and passes after a change that
+   should not matter is unexplained, not fixed: say so, and make it
+   print what it compared before anything else (decision 155).

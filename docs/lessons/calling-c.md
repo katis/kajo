@@ -80,3 +80,10 @@ the next person does.
    function from whichever linked library has it. A table can promise
    that a function exists, not that it comes from the library its
    binding names.
+ - A cache told stale by "the object is another one" is only as good
+   as every place that replaces the object: list them and test each.
+   A binding's structure layout had three gaps in the kernel's code:
+   a removed class kept its layout, a file's variables changed a step
+   before its types, and the lock was let go between forgetting and
+   changing (decision 155). The fix is one hold of one lock over the
+   change, its records and the new layout.

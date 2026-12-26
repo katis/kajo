@@ -4,7 +4,8 @@ Status: a proposal by the main session of 2026-12-25, then a brief. The
 experiment ran on 2026-12-25 (decision 146; "The experiment as run"
 below). The owner answered the four questions on 2026-12-26 ("Go with
 your recommendations for the structures question"), and the build is
-briefed the same day: "The build" at this file's end. The design this
+briefed the same day: "The build" below. Built the same day (decision
+155): "As measured" and "As built" at this file's end. The design this
 continues is `docs/modules/ffi.md` ("Values": "Structures are Kajo
 classes that declare their fields").
 
