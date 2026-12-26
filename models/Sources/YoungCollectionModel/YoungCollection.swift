@@ -167,6 +167,10 @@ struct WorkerState: Hashable {
     /// last flushed at (`noteEpoch`).
     var cache = -1
     var seenStop = 0
+    /// What a worker keeps: its kept word, and the local of the VM's code
+    /// that names the same object (-1: none).
+    var kept = -1
+    var local = -1
     var rem: [[Int]]
     var del: [[Int]]
     /// Local: the collection this worker runs inside `collect`.
@@ -290,6 +294,7 @@ struct Model {
             }
         case let .cacheFill(f, s): return "cache := \(ref(f)).s\(s)"
         case .cacheUse: return "send through the cache"
+        case let .slowAllocate(k): return "slow allocation keeping r\(k)"
         }
     }
 
@@ -316,9 +321,15 @@ struct Model {
             && (!config.recordReader || s.readerStep == 3)
     }
 
-    /// Every object a worker can reach: from registers and global roots,
-    /// through slot words in memory and through stores still buffered.
-    func reachable(_ s: State) -> [Bool] {
+    /// What worker `ws` goes on with after its slow allocation.
+    func held(_ ws: WorkerState) -> Int { config.keptReadBack ? ws.kept : ws.local }
+
+    /// Every object a worker can reach: from registers, what its slow
+    /// allocation keeps and global roots, through slot words in memory and
+    /// through stores still buffered. `stop`: what a stop's roots lead to
+    /// instead, where the kept word counts only if the stop reads it;
+    /// `fromOld`: and what any old object leads to (a scavenge).
+    func reachable(_ s: State, stop: Bool = false, fromOld: Bool = false) -> [Bool] {
         var buffered: [Int: [Int]] = [:]
         for b in s.memory.buffers {
             for e in b where e.address < N * layout.slots { buffered[e.address, default: []].append(e.value) }
@@ -328,7 +339,11 @@ struct Model {
         func push(_ v: Int) {
             if v >= 0 && !seen[v] { seen[v] = true; stack.append(v) }
         }
-        for w in s.workers { for r in w.regs { push(r) } }
+        for w in s.workers {
+            for r in w.regs { push(r) }
+            if !stop { push(held(w)) } else if config.stopReadsKept { push(w.kept) }
+        }
+        if fromOld { for o in 0..<N where s.objects[o].entry == .old { push(o) } }
         for (o, spec) in config.objects.enumerated() where spec.root && s.objects[o].entry != .free { push(o) }
         while let o = stack.popLast() {
             for i in 0..<layout.slots {
@@ -445,7 +460,8 @@ struct Model {
             n.workers[w].del[k] = []
         case .h1, .drain:
             if kind == .h1 && scan {
-                let found = n.workers[w].regs.filter { $0 >= 0 && youngIn(n, $0) == k && n.objects[$0].inY }
+                let scanned = n.workers[w].regs + (config.roundReadsKept ? [n.workers[w].kept] : [])
+                let found = scanned.filter { $0 >= 0 && youngIn(n, $0) == k && n.objects[$0].inY }
                 n.nurseries[k].handedRoots += found
                 did.append("stack scan finds \(names(found))")
             }
@@ -782,6 +798,23 @@ struct Model {
                     : nil
                 emit("\(tag) the line names \(name(v))", n, violation)
             }
+
+        case let .slowAllocate(r):
+            if ws.step == 0 {
+                n.workers[w].kept = ws.regs[r]
+                n.workers[w].local = ws.regs[r]
+                n.workers[w].regs[r] = -1
+                n.workers[w].step = 1
+                emit("\(tag) no room: only a local names \(name(ws.regs[r])), the kept word := \(name(ws.regs[r]))", n, nil)
+                return
+            }
+            guard waitSteps(s, w, ready: !s.stwWanted && s.ycActive == 0, tag, emit) else { return }
+            let v = held(ws)
+            n.workers[w].regs[r] = v
+            n.workers[w].kept = -1
+            n.workers[w].local = -1
+            complete(&n, w)
+            emit("\(tag) room: goes on with \(name(v)), the kept word cleared", n, useAfterFree(s, who, v))
         }
     }
 
@@ -1674,6 +1707,17 @@ struct Model {
         }
     }
 
+    /// What a worker keeps: a stop that reads a kept word naming a free
+    /// entry takes a freed root (the heap verifier's "a root names a freed
+    /// entry").
+    func freedRoot(_ s: State) -> Violation? {
+        guard config.stopReadsKept else { return nil }
+        for w in 0..<config.workers where isFree(s, s.workers[w].kept) {
+            return Violation(claim: .noLostObject, message: "O's stop takes \(workerName(w))'s kept word as a root: \(name(s.workers[w].kept)), whose entry is free")
+        }
+        return nil
+    }
+
     /// A stop's work, world stopped: answers what it did.
     func stopWork(_ s: State, _ n: inout State, _ step: OldSpaceStep) -> String {
         let rule = config.deferredEntriesBelongToTheirNursery
@@ -1681,7 +1725,7 @@ struct Model {
             if case .deferred = s.objects[o].entry { return true }
             return false
         }
-        let reach = reachable(s)
+        let reach = reachable(s, stop: true)
         for o in 0..<N where isDeferred(o) { n.objects[o].deferredAcrossPause = true }
         switch step {
         case .snapshot:
@@ -1708,10 +1752,20 @@ struct Model {
                 moved.append(o)
             }
             return "promote-all: \(names(moved)) old"
+        case .scavenge:
+            let live = reachable(s, stop: true, fromOld: true)
+            var freed: [Int] = []
+            for o in 0..<N where youngIn(s, o) != nil && !live[o] {
+                n.objects[o].entry = .free
+                n.objects[o].inY = false
+                freed.append(o)
+            }
+            return "scavenge: frees \(names(freed))"
         case let .forward(from, to):
             for a in 0..<(N * layout.slots) where n.memory.words[a] == from { n.memory.words[a] = to }
             for w in 0..<config.workers {
                 n.workers[w].regs = n.workers[w].regs.map { $0 == from ? to : $0 }
+                if config.forwardRewritesKept && n.workers[w].kept == from { n.workers[w].kept = to }
             }
             n.objects[from].entry = .free
             return "forward \(name(from)) to \(name(to)): every slot and register rewritten, \(name(from)) freed"
@@ -1734,7 +1788,7 @@ struct Model {
             return false
         }
         switch step {
-        case .snapshot, .fullCollection, .promoteAll, .forward:
+        case .snapshot, .fullCollection, .promoteAll, .scavenge, .forward:
             if s.oldSpaceStep == 0 {
                 n.stwWanted = true
                 n.oldSpaceStep = 1
@@ -1747,7 +1801,7 @@ struct Model {
                 n.mainOpenedWhileWanted = false
                 next(&n)
                 let did = stopWork(s, &n, step)
-                emit("O \(did) (world stopped)", n, nil)
+                emit("O \(did) (world stopped)", n, freedRoot(s))
                 return
             }
             // Calling C, part 3: the stop in steps.
@@ -1791,7 +1845,7 @@ struct Model {
             case 2:
                 n.oldSpaceStep = 3
                 let did = stopWork(s, &n, step)
-                emit("O \(did)", n, nil)
+                emit("O \(did)", n, freedRoot(s))
             default:
                 if config.fastAway {
                     guard n.memory.readModifyWrite(oldSpaceThread, layout.flag, { $0 & ~1 }) != nil else { return }

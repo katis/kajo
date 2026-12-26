@@ -57,6 +57,14 @@ public enum Instruction: Hashable, Sendable {
     case cacheFill(from: Ref, slot: Int)
     /// A send that hits the cache line: uses the object the line names.
     case cacheUse
+    /// What a worker keeps (docs/modules/kept-across-stops.md): an
+    /// allocation that finds no room, given the object in register
+    /// `keeping` to keep. The register is dropped at its start: only a local
+    /// of the VM's own code names the object, and the worker's kept word is
+    /// set to it. The worker waits while a stop is wanted or a collection is
+    /// open (parking, servicing the rounds it owes), then goes on with the
+    /// object in the register again and the word cleared.
+    case slowAllocate(keeping: Int)
 }
 
 /// When a C call returns (`Instruction.call`).
@@ -84,6 +92,9 @@ public enum OldSpaceStep: Hashable, Sendable {
     /// Calling C, part 3: a promote-all (every young entry becomes old) in
     /// a stop.
     case promoteAll
+    /// What a worker keeps: a scavenge in a stop: every young entry that
+    /// neither the stop's roots nor an old object leads to is freed.
+    case scavenge
     /// Calling C, part 3: a one-way forward in a stop: every slot and every
     /// word the stop owns (the registers: a parked or away worker's stack
     /// and its held words, `primitiveMethod` among them) that names `from`
@@ -263,6 +274,19 @@ public struct Configuration: Sendable {
     public var recordSecondLook = true
     /// The order of the record's store, before W := away.
     public var recordStoreOrder = Order.release
+
+    // What a worker keeps while it waits (docs/modules/kept-across-stops.md).
+    /// A stop's roots hold every worker's kept word. Claim 1.
+    public var stopReadsKept = true
+    /// A worker's H1 acknowledgement scans its kept word with its stack.
+    /// Claim 1 (and 3).
+    public var roundReadsKept = true
+    /// A forwarding stop rewrites a kept word that names the forwarded
+    /// object. Claim 1.
+    public var forwardRewritesKept = true
+    /// The worker goes on with what its kept word names, not with the local
+    /// it had before the wait. Claim 1, when a stop forwarded the object.
+    public var keptReadBack = true
 
     public init(name: String, mode: Mode, nurseries: Int, objects: [ObjectSpec], workerNames: [String],
                 registers: [[Int?]], programs: [[Instruction]], oldSpace: [OldSpaceStep] = []) {
@@ -567,6 +591,45 @@ extension Configuration {
         var c = awayAcrossStops
         c.name = "away beside stops"
         c.programs[0][2] = .call(returnsAfter: .any)
+        return c
+    }
+
+    private static func stops(_ steps: [OldSpaceStep]) -> String {
+        steps.map { ", \(String(describing: $0))" }.joined()
+    }
+
+    /// What a worker keeps: M's allocation keeps K, which only a local of
+    /// the VM names, while O stops the world; then M reads K. K is young
+    /// (the arguments' Array of a Message) or old (a large String).
+    public static func keptAcrossStops(_ oldSpace: [OldSpaceStep], old: Bool = false) -> Configuration {
+        var c = Configuration(
+            name: "kept across stops, K \(old ? "old" : "young")" + stops(oldSpace), mode: .local, nurseries: 1,
+            objects: [
+                ObjectSpec("K", old ? .old : .young(0), slots: [nil]),
+                ObjectSpec("Y", .old, slots: [nil], root: true),
+            ],
+            workerNames: ["M"],
+            registers: [[0]],
+            programs: [[.slowAllocate(keeping: 0), .load(reg: 0, from: .reg(0), slot: 0)]],
+            oldSpace: oldSpace)
+        c.steppedStops = true
+        return c
+    }
+
+    /// What a worker keeps: M, the main worker, flips its eden with K in it
+    /// and its allocation then waits for the collection of its own nursery
+    /// before its own stop (`waitForCollectionsLocked`), servicing C's
+    /// rounds: its H1 acknowledgement is what must name K. O's stops come
+    /// before, during and after it.
+    public static func keptAcrossRounds(_ oldSpace: [OldSpaceStep] = []) -> Configuration {
+        var c = Configuration(
+            name: "kept across rounds" + stops(oldSpace), mode: .offload, nurseries: 1,
+            objects: [ObjectSpec("K", .young(0), slots: [nil])],
+            workerNames: ["M"],
+            registers: [[0]],
+            programs: [[.flip, .slowAllocate(keeping: 0), .load(reg: 0, from: .reg(0), slot: 0)]],
+            oldSpace: oldSpace)
+        c.steppedStops = true
         return c
     }
 

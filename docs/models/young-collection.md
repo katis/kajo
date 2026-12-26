@@ -758,3 +758,61 @@ What the model does not have: the main worker's turn and its deadline,
 the thread that turns it, the hop of part 4d's `<mainThread>` call (a
 scheduler operation, not a heap protocol: the Process is requeued at a
 poll-free primitive with nothing of the call begun).
+
+## 2026-12-26: what a worker keeps
+
+(`docs/modules/kept-across-stops.md`, part 2, written before the fix.) An
+allocation that finds no room may be given one object to keep, which only a
+local of the VM's own code names. "Stops in steps" above says that a stop
+owns a worker's held words. The model had no such word apart from the
+registers, so it could not refuse the code, whose stop reads neither the
+local nor `youngHeld`.
+
+**New state and steps.** Each worker has a kept word and a local (both none
+outside a slow allocation). `slowAllocate(keeping: r)`: the register is
+dropped, the local and the kept word name its object; the worker waits while
+a stop is wanted or a collection is open, as every wait inside the VM does
+(it services the rounds it owes, then is quiescent, and a stop counts it as
+parked); then it goes on with the object in the register again and the word
+cleared. One stop work is new, `scavenge`: every young entry that neither the
+stop's roots nor an old object leads to is freed. A stop's roots
+(`reachable(stop: true)`) are now told apart from what a worker can reach,
+which includes what its allocation keeps.
+
+**Configurations** (`KeptWordTests.swift`, `WhatAWorkerKeeps`; the run is
+`~/kajo-scratch/kept-across-stops/model.txt`). Every claim holds in each,
+with no deadlock:
+
+| configuration | O's stops | states | longest trace | sequentially consistent |
+|---|---|--:|--:|--:|
+| kept across stops, K young | scavenge | 30 | 8 | 30 |
+| kept across stops, K young | promote-all, full collection | 57 | 12 | 57 |
+| kept across stops, K old | initial mark, then the sweep | 42 | 10 | 42 |
+| kept across stops, K old | forward K to Y, full collection | 62 | 12 | 62 |
+| kept across rounds: M flips, then waits for its own nursery's collection | none | 159 | 46 | 83 |
+| the same | scavenge | 647 | 50 | 342 |
+
+**Each rule off** (claim 1 in every row):
+
+| switch | what is lost |
+|---|---|
+| `stopReadsKept` off: the code at 70faa291 | K, in the first three configurations: freed by the scavenge, by the full collection, or by the sweep after an initial mark that did not mark it |
+| `roundReadsKept` off | K: M's H1 acknowledgement finds nothing and C's sweep frees it, 31 steps |
+| `forwardRewritesKept` off | the word names a freed entry: the next stop takes it as a root, or M goes on with it |
+| `keptReadBack` off | M goes on with its local, which names the entry the forward freed |
+
+**What it says to the code.**
+
+1. The third configuration needs no collection inside the stop. An old K
+   (a String past `largeLimit`) is lost to an initial mark, whose snapshot
+   holds K's entry and whose roots do not.
+2. A word that stops read and rounds do not is not enough, and the reverse.
+   The worker must set it before its first wait of either kind.
+3. The word is a place that names an entry, so a forwarding stop rewrites
+   it. With no forward the local is as good as the word
+   (`withNoForwardTheLocalIsEnough`): a kept entry is not reused.
+
+Not modelled: the table of pending roots, an allocation whose own stop
+collects (its `keeping` list), and more than one kept object. The earlier
+configurations keep their state counts
+(`theEarlierConfigurationsKeepTheirStateCounts`).
