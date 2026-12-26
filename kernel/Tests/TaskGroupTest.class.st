@@ -96,6 +96,69 @@ TaskGroupTest >> leaveARunByReturn: aSharedQueue into: aCollection [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testABrokenPromiseNobodyAskedInAnIndependentGroup [
+	"When the group ends, so not before its cancel; to the group's block, or a report. Once."
+	| reports group heard |
+	reports := SharedQueue new.
+	heard := SharedQueue new.
+	group := TaskGroup independent.
+	group promise breakWith: (self error: 'one' in: reports).
+	self check: reports size is: 0.
+	group cancel.
+	group cancel.
+	self check: (self sorted: reports) is: #('one').
+	group := TaskGroup independent.
+	group onError: Error do: [:e | heard nextPut: e messageText].
+	group promise breakWith: (self error: 'two' in: reports).
+	group cancel.
+	self check: (self sorted: heard) is: #('two').
+	self check: reports size is: 0
+]
+
+{ #category : #tests }
+TaskGroupTest >> testABrokenPromiseNobodyAskedIsTheErrorOfRun [
+	| reports e |
+	reports := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group |
+		group promise breakWith: (self error: 'unasked' in: reports).
+		#notAnswered]].
+	self check: e messageText is: 'unasked'.
+	self check: reports size is: 0
+]
+
+{ #category : #tests }
+TaskGroupTest >> testABrokenPromiseNobodyAskedWhenRunIsLeftIsReported [
+	| reports e |
+	reports := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group |
+		group promise breakWith: (self error: 'unasked' in: reports).
+		self error: 'the block']].
+	self check: e messageText is: 'the block'.
+	self check: (self sorted: reports) is: #('unasked')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testABrokenPromiseSomebodyAskedIsNotTheErrorOfRun [
+	"By value, by whenBroken: and by whenResolved:, each."
+	| reports heard |
+	reports := SharedQueue new.
+	heard := SharedQueue new.
+	self check: (TaskGroup run: [:group | | p |
+		p := group promise.
+		p breakWith: (self error: 'a' in: reports).
+		heard nextPut: (self errorOf: [p value]) messageText.
+		p := group promise.
+		p whenBroken: [:x | heard nextPut: x messageText].
+		p breakWith: (self error: 'b' in: reports).
+		p := group promise.
+		p whenResolved: [:v | heard nextPut: #wrong].
+		p breakWith: (self error: 'c' in: reports).
+		#answered]) is: #answered.
+	self check: (self sorted: heard) is: #('a' 'b').
+	self check: reports size is: 0
+]
+
+{ #category : #tests }
 TaskGroupTest >> testACancelRightAfterASpawnEndsATaskWithNoTurnYet [
 	"The ask is refused by a Process that had no turn; the task reads its mark. Which of them had a turn is the scheduler's: how many is printed."
 	| group ran promises |
@@ -107,6 +170,21 @@ TaskGroupTest >> testACancelRightAfterASpawnEndsATaskWithNoTurnYet [
 		group wait.
 		self assert: (promises allSatisfy: [:p | p isCancelled and: [p task process isTerminated]])].
 	Transcript showLine: 'of 400 tasks cancelled at once ' , ran size printString , ' had begun their block'
+]
+
+{ #category : #tests }
+TaskGroupTest >> testACancelledGroupDoesNotWaitForItsPromises [
+	| group p woke |
+	woke := Semaphore new.
+	group := TaskGroup independent.
+	p := group promise.
+	[self errorOf: [p value]. woke signal] fork.
+	group cancel.
+	group wait.
+	woke wait.
+	self assert: p isCancelled.
+	self deny: (p resolve: 1).
+	self assert: group promise isCancelled
 ]
 
 { #category : #tests }
@@ -640,6 +718,20 @@ TaskGroupTest >> testRunLeftByAnErrorOfItsBlockLeavesNothingBehind [
 	self check: e messageText is: 'the block'.
 	self assert: p task process isTerminated.
 	self check: (self sorted: log) is: #(#task)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testRunWaitsForAPromiseOfItsGroup [
+	| p in answer done |
+	in := Semaphore new.
+	done := Semaphore new.
+	[answer := TaskGroup run: [:group | p := group promise. in signal. #block]. done signal] fork.
+	in wait.
+	20 timesRepeat: [ProcessorScheduler yield].
+	self assert: answer isNil.
+	p resolve: 1.
+	done wait.
+	self check: answer is: #block
 ]
 
 { #category : #tests }

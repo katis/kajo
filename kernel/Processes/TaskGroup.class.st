@@ -16,6 +16,8 @@ What to know:
  - wait is an error for a group the sender runs inside: the group of its task, one whose run: block it is in, and every group around those.
  - Process>>terminate of the Process in run: gives up after Process unwindBudgetMs. Its tasks have been asked to stop by then, and end on their own.
  - An exit block that never ends holds its group.
+ - A run: whose group somebody cancels signals nothing for it: it answers what its block answers. A block that asks a cancelled promise gets TaskCancelled.
+ - promise answers one that somebody else settles, a call that a task did not make. The group waits for it as for a task; cancel cancels it and waits for nobody. When it broke and nobody has sent it value, whenResolved: or whenBroken: by the time the group ends, its error is the group's, as a task's is.
  - An independent group made in a task is not cancelled with the task. Send cancel in an ensure:."
 Class {
 	#name : #TaskGroup,
@@ -31,7 +33,8 @@ Class {
 		'handlers',
 		'runner',
 		'first',
-		'taken'
+		'taken',
+		'promises'
 	]
 }
 
@@ -39,6 +42,20 @@ Class {
 TaskGroup >> outer ^<TaskGroup | Nil> [
 	"The group this one was made in: the one whose run: block its maker was in, or else the one of its maker's task."
 	^ outer
+]
+
+{ #category : #accessing }
+TaskGroup >> promise ^<Promise> [
+	"A promise with no task behind it, that belongs to the group: whoever has it settles it, with resolve: or breakWith:. Cancelled already in a group that has stopped."
+	| p |
+	p := Promise basicNew setSignal: signal group: self task: nil; yourself.
+	[] ensure: [signal critical: [
+		closed
+			ifTrue: [p settle: #cancelled with: nil]
+			ifFalse: [
+				tasks size + promises size >= pruneAt ifTrue: [self prune].
+				promises add: p]]].
+	^ p
 ]
 
 { #category : #accessing }
@@ -51,6 +68,7 @@ TaskGroup >> setIndependent: aBoolean [
 	cancelled := false.
 	taken := false.
 	handlers := #().
+	promises := OrderedCollection new.
 	outer := TaskGroup enclosing
 ]
 
@@ -58,6 +76,12 @@ TaskGroup >> setIndependent: aBoolean [
 TaskGroup >> handlerFor: anException [
 	handlers do: [:each | (each first handles: anException) ifTrue: [^ each last]].
 	^ nil
+]
+
+{ #category : #errors }
+TaskGroup >> hear: anError [
+	"An error that run: does not signal: the group's block for it, or a report."
+	(self handlerFor: anError) ifNil: [anError reportUnhandled] ifNotNil: [:handler | handler cull: anError]
 ]
 
 { #category : #errors }
@@ -101,6 +125,17 @@ TaskGroup >> seeToTheDead [
 ]
 
 { #category : #errors }
+TaskGroup >> seeToTheUnasked [
+	"In an exit block, where the group ends: a promise that broke and that nobody asked is a failure like a task's."
+	| unheard |
+	signal critical: [
+		unheard := (promises select: [:p | p isUnheard]) collect: [:p | p error].
+		promises := promises reject: [:p | p isSettled].
+		unheard := unheard reject: [:e | self record: e]].
+	unheard do: [:e | self hear: e]
+]
+
+{ #category : #errors }
 TaskGroup >> stopsItsBlock ^<Boolean> [
 	"Whether the running Process is in the block of this run: and the group has stopped for an error."
 	^ first notNil and: [runner == ProcessorScheduler activeProcess]
@@ -113,10 +148,7 @@ TaskGroup >> task: aTask failedWith: anError [
 	signal critical: [
 		aTask promise settle: #broken with: anError.
 		raised := self record: anError].
-	raised ifFalse: [
-		(self handlerFor: anError)
-			ifNil: [anError reportUnhandled]
-			ifNotNil: [:handler | handler cull: anError]].
+	raised ifFalse: [self hear: anError].
 	aTask promise react
 ]
 
@@ -124,7 +156,7 @@ TaskGroup >> task: aTask failedWith: anError [
 TaskGroup >> allEnded [
 	"Inside the lock: whether every task has ended. Those that ended are dropped, but for one that died and that nobody has seen to."
 	self prune.
-	^ tasks isEmpty
+	^ tasks isEmpty and: [promises allSatisfy: [:p | p isSettled]]
 ]
 
 { #category : #private }
@@ -135,14 +167,17 @@ TaskGroup >> hasDead [
 { #category : #private }
 TaskGroup >> prune [
 	tasks := tasks reject: [:t | t promise isSettled and: [t hasEnded]].
-	pruneAt := tasks size * 2 max: 32
+	promises := promises reject: [:p | p isSettled and: [p isUnheard not]].
+	pruneAt := tasks size + promises size * 2 max: 32
 ]
 
 { #category : #private }
 TaskGroup >> stop [
-	"Inside the lock, and in an exit block: from now on nothing starts, and every task has its mark and its ask before anybody waits for one."
+	"Inside the lock, and in an exit block: from now on nothing starts, and every task has its mark and its ask before anybody waits for one. A promise with no task is over at once: the signal wakes who waits for it."
 	closed := true.
-	tasks do: [:t | t ask]
+	tasks do: [:t | t ask].
+	promises do: [:p | p settle: #cancelled with: nil].
+	signal semaphore signal
 ]
 
 { #category : #private }
@@ -165,7 +200,8 @@ TaskGroup >> cancel ^<Self> [
 	[] ensure: [signal critical: [
 		cancelled := true.
 		self stop.
-		sender := tasks detect: [:t | t process == ProcessorScheduler activeProcess] ifNone: [nil]]].
+		sender := tasks detect: [:t | t process == ProcessorScheduler activeProcess] ifNone: [nil]].
+		self seeToTheUnasked].
 	"A Process cannot ask itself. This is what an ask makes it run: an exit block it is in, an onError:do: block among them, is finished first."
 	sender ifNotNil: [:t | t process terminateUnwinding]
 ]
@@ -191,6 +227,7 @@ TaskGroup >> close [
 	"The exit of run:, in its ensure:: cancel, and then the wait."
 	signal critical: [self stop].
 	self waitUntil: [self allEnded].
+	self seeToTheUnasked.
 	runner := nil
 ]
 
@@ -220,7 +257,8 @@ TaskGroup >> run: aBlock [
 	runner := ProcessorScheduler activeProcess.
 	^ [
 		[answer := self evaluate: aBlock.
-		self waitUntil: [self allEnded]] ensure: [self close].
+		self waitUntil: [self allEnded].
+		[] ensure: [self seeToTheUnasked]] ensure: [self close].
 		first isNil ifTrue: [answer] ifFalse: [
 			taken := true.
 			first detached signal]]
@@ -231,7 +269,7 @@ TaskGroup >> run: aBlock [
 TaskGroup >> start: aTask [
 	"Inside the lock, and in an exit block: read whether the group has stopped, register, start."
 	closed ifTrue: [^ aTask promise settle: #cancelled with: nil].
-	tasks size >= pruneAt ifTrue: [self prune].
+	tasks size + promises size >= pruneAt ifTrue: [self prune].
 	tasks add: aTask.
 	aTask start: signal semaphore
 ]

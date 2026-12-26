@@ -4,7 +4,7 @@ A promise is settled once: resolved with a value, broken with an error, or cance
 
 whenResolved: and whenBroken: do not wait. The block runs in the Process that settles the promise, or at once in the sender when that has happened.
 
-Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:."
+Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:. One that a group should own is made by TaskGroup>>promise."
 Class {
 	#name : #Promise,
 	#superclass : #Object,
@@ -14,15 +14,23 @@ Class {
 		'task',
 		'state',
 		'value',
-		'reactions'
+		'reactions',
+		'asked'
 	]
 }
+
+{ #category : #accessing }
+Promise >> error ^<Exception | Nil> [
+	"What broke it, or nil. Read it; value signals a copy."
+	^ state == #broken ifTrue: [value] ifFalse: [nil]
+]
 
 { #category : #accessing }
 Promise >> setSignal: aSharedSignal group: aTaskGroupOrNil task: aTaskOrNil [
 	signal := aSharedSignal.
 	group := aTaskGroupOrNil.
-	task := aTaskOrNil
+	task := aTaskOrNil.
+	asked := false
 ]
 
 { #category : #accessing }
@@ -44,6 +52,7 @@ Promise >> value ^<Dynamic> [
 	"Wait until the value is known and answer it. A broken promise signals its error here, a cancelled one TaskCancelled. In the block of a run: whose group has stopped for an error, that error."
 	| own |
 	own := false.
+	signal critical: [asked := true].
 	group isNil
 		ifTrue: [signal waitUntil: [self isOver]]
 		ifFalse: [group waitUntil: [
@@ -102,6 +111,7 @@ Promise >> settleNow: aSymbol with: anObject [
 Promise >> when: aSymbol do: aBlock [
 	| now |
 	signal critical: [
+		asked := true.
 		now := state == aSymbol.
 		state isNil ifTrue: [
 			reactions isNil ifTrue: [reactions := OrderedCollection new].
@@ -157,6 +167,12 @@ Promise >> isResolved ^<Boolean> [
 { #category : #testing }
 Promise >> isSettled ^<Boolean> [
 	^ state notNil
+]
+
+{ #category : #testing }
+Promise >> isUnheard ^<Boolean> [
+	"Whether it broke and nobody has sent value, whenResolved: or whenBroken:."
+	^ state == #broken and: [asked not]
 ]
 
 { #category : #'instance creation' }
