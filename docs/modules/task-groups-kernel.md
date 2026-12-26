@@ -2,7 +2,9 @@
 
 ## Status
 
-The brief, since 2026-12-25, by the main session. Nothing is built.
+The brief, since 2026-12-25, by the main session. **Parts 1 to 3 are
+built (2026-12-26, decisions 149 to 152; "As built (part 3)" at the
+end).** Part 4 waits for the owner.
 Part 1 ran (decision 149, "Part 1 as found" below) and stopped the work
 as this brief told it to: no way for a Process to know its group stands
 under the rule for the cost. So the module is cut in two. **The first

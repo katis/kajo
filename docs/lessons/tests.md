@@ -717,3 +717,8 @@ the next person does.
    leave no run in 3k blocks. The test that shows it lays that worst
    case out by hand: its first two forms left two free blocks side by
    side and passed at every size (decision 142).
+ - A new suite of concurrent code runs in a release build, many times,
+   before its gate. The task group's tests passed 40 of 40 in a debug
+   build and under the sanitizer while 46 of 60 release runs failed: an
+   ask landed one send earlier than a debug build ever let it (decision
+   152).

@@ -15,10 +15,13 @@ Nothing here blocks work.
    answers (below).
 2. Meanwhile, as decided (144): task groups as kernel classes and remote
    messages inside one image (`docs/modules/remote-and-isolates.md`).
-   Task groups first (`docs/modules/task-groups-kernel.md`): part 1 ran
-   (149), the model is in (150, 151: `cancel` never waits); part 3, the
-   classes in `kernel/`, is built next. `fork` as a spawn waits for the
-   owner (below).
+   Task groups for groups that are handed over are built (152:
+   `TaskGroup`, `Promise`, the model in 150 and 151). Next on them, a
+   small step: `wait` and `run:` on the UI's event loop are errors in a
+   development image, and the class comment says that `run:` signals
+   the group's error also after its block handled `value`'s copy. Then
+   step R1, remote messages inside one image. `fork` as a spawn waits
+   for the owner (below).
 
 ## With the owner
 
@@ -35,6 +38,12 @@ Nothing here blocks work.
    new variable in the VM (recommended) or by walking the stack. A
    broken promise of a plain `fork` that nobody asked would only be
    reported, never be a group's error (recommended: accept).
+ - Task groups as built (152): an unhandled error in a task stops the
+   debugger in that task, also when the code around `run:` would have
+   handled it (recommended: keep, look again after some use); `10
+   seconds` is a plain number of milliseconds (recommended: yes for
+   now). The native module grew by a tenth, two thirds of it the new
+   tests, and its size ceilings moved.
  - Task groups as modelled (150), to overturn if either reads wrong: a
    failure does not stop the block of `run:` itself, so inside it a task
    is waited for through its promise only; `terminate` of a Process in
@@ -102,8 +111,8 @@ Nothing here blocks work.
 
  - Remote messages and confined code (144), after calling C from apps
    unless the owner wants it sooner: the module try ran (147) and stage 0
-   is built (148). Then task groups as kernel classes
-   and remote messages inside one image. Stage 1's brief owes, from the
+   is built (148), task groups are (152). Then remote messages inside
+   one image. Stage 1's brief owes, from the
    try: a faster form of a name than a Binding read at every use (dear,
    147); a rule on a method's literals that holds at every install, not
    only at the make; a class that has a module before its name in the
@@ -164,6 +173,24 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - A Process that dies of a VM error prints no line: the VM keeps the
+   error for its host and counts it. A task of an independent group that
+   dies so, with nobody waiting, is silent, and `wait` and `value` cannot
+   name the cause. A line from the VM is wanted (152); it is a change to
+   the core.
+ - `UIEventLoop after:do:` answers nil and does nothing in a release
+   app: only a development host has timer events (152, found while
+   building `soon:`).
+ - `GroupTask>>runTask` and `TaskGroup>>evaluate:` are marked as handler
+   frames so that a walk finds them, and keep `on:do:`'s places for
+   their temporaries by two unused names (152). A change to `on:do:`'s
+   frame must change them.
+ - `mac-shell-tests` loses the name of a test that fails in its first
+   run: the later run overwrites the record (152).
+ - Three rules of the task group (no ask between register and start,
+   the mark before the ask, one cancel's asks whole) are held by the
+   model and an exit block, with no kernel test that forces the order
+   (152).
  - `terminate` of a Process stopped in the debugger leaves its stop in
    `Debugger stops`; at 32 no error stops any more (149). Not fixed.
  - A release image's line for an unhandled `MessageNotUnderstood` does
