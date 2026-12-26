@@ -1,4 +1,4 @@
-"What TaskGroup>>spawn: starts: a block, the Process that runs it, its promise and its group. The Process begins in runTask, so the task that any code runs in is found from its frames (GroupTask active), and nothing is kept for a Process that is no task. Made and asked by its group; code outside holds the promise."
+"What TaskGroup>>spawn: starts: a block, the Process that runs it, its promise and its group. The task that any code runs in is found from the frames of its Process (GroupTask active), and nothing is kept for a Process that is no task. Made and asked by its group; code outside holds the promise."
 Class {
 	#name : #GroupTask,
 	#superclass : #Object,
@@ -70,17 +70,17 @@ GroupTask >> over [
 
 { #category : #running }
 GroupTask >> runTask [
-	"The bottom frame of the task's Process. The handler mark lets GroupTask active find it without looking at every frame between; busy makes the search of a signal pass over it (Exception>>searchFrom:)."
+	"The task's own frame, below everything the block does. The handler mark lets GroupTask active find it without looking at every frame between; busy makes the search of a signal pass over it (Exception>>searchFrom:)."
 	<handler>
 	| unused1 unused2 busy |
 	busy := true.
-	[cancelled ifFalse: [promise resolve: block value]] ensure: [group taskIsOver: self]
+	cancelled ifFalse: [promise resolve: block value]
 ]
 
 { #category : #running }
 GroupTask >> start: aSemaphore [
-	"Inside the group's lock. With the priority of who spawned it: another task may be the one that starts it (atMost:)."
-	process := self fork: #runTask with: nil priority: priority main: false exit: aSemaphore
+	"Inside the group's lock. With the priority of who spawned it: another task may be the one that starts it (atMost:). The Process begins in ensure: itself, so the task's last act is there before the first send, where an ask can already land."
+	process := [self runTask] fork: #ensure: with: [group taskIsOver: self] priority: priority main: false exit: aSemaphore
 ]
 
 { #category : #testing }
@@ -102,7 +102,7 @@ GroupTask >> isDead ^<Boolean> [
 
 { #category : #accessing }
 GroupTask class >> active ^<GroupTask | Nil> [
-	"The task the running Process is, from its bottom frame, or nil."
+	"The task the running Process is, from its frames, or nil."
 	| ctx |
 	ctx := thisContext findNextHandlerContextStarting.
 	[ctx isNil] whileFalse: [

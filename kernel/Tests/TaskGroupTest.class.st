@@ -225,7 +225,8 @@ TaskGroupTest >> testACancelRightAfterASpawnEndsATaskWithNoTurnYet [
 		promises := (1 to: 4) collect: [:i | group spawn: [ran nextPut: i. Semaphore new wait]].
 		group cancel.
 		group wait.
-		self assert: (promises allSatisfy: [:p | p isCancelled and: [p task process isTerminated]])].
+		self assert: (promises allSatisfy: [:p | p task process isTerminated]).
+		promises do: [:p | p isCancelled ifFalse: [self fail: 'cancelled, and taken for a failure: ' , p error printString]]].
 	Transcript showLine: 'of 400 tasks cancelled at once ' , ran size printString , ' had begun their block'
 ]
 
@@ -619,6 +620,17 @@ TaskGroupTest >> testATaskWhoseFirstTurnFindsItsMarkRunsNoBlock [
 	ended wait.
 	self deny: ran.
 	self assert: task promise isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATasksLastActIsThereBeforeItsFirstSend [
+	"An ask can land at the first send of a Process: were the exit block entered a send later, a task cancelled there would end as one that died. So the first frame is the exit's own. (testACancelRightAfterASpawn... met the other order in 46 of 60 runs of a release build.)"
+	| group frames |
+	group := TaskGroup independent.
+	frames := (group spawn: [thisContext stack collect: [:c | c method printString]]) value.
+	self check: frames last is: 'BlockClosure>>ensure:'.
+	group cancel.
+	group wait
 ]
 
 { #category : #tests }

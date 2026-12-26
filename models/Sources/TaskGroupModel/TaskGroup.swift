@@ -130,6 +130,10 @@ public struct Configuration: Sendable {
     public var valueSeesTheDead = true
     /// A group that stops also stops the block of its `run:`.
     public var stopsTheBlock = true
+    /// A task's last act is in an exit block that is there before the
+    /// Process's first send, where an ask can land (off: the task enters it
+    /// a step after its first turn).
+    public var lastActComesFirst = true
     /// `run:`'s wait wakes at any task's end (off: it waits in order), so
     /// that it sees one that died of a VM error.
     public var waitSeesAnyEnd = true
@@ -177,6 +181,9 @@ public struct Configuration: Sendable {
 enum Phase: UInt8, Hashable {
     /// No Process yet; started and never run; in its code.
     case made, ready, block
+    /// The rule `lastActComesFirst` off: it runs, and its exit block is
+    /// not there yet.
+    case entering
     /// Spawn: about to take the lock (the rule off), then under it.
     case spawnLock, spawnRead, spawnRegister, spawnStart, spawnLetGo
     case inC
@@ -465,6 +472,14 @@ struct Model: ExplorableModel {
             // An ask lands.
             if me.asked && !isWhole(me) {
                 var m = s
+                if me.phase == .entering {
+                    // Nothing to unwind: it ends as one that died.
+                    m.reached[p] = 0
+                    m.procs[p].deadUnseen = true
+                    m.procs[p].phase = .ended
+                    add("\(name(p)) takes the ask before its exit block is there, and ends with no last act", m)
+                    continue
+                }
                 for g in s.groups.indices where s.groups[g].lock == Int8(p) { m.groups[g].lock = -1 }
                 m.procs[p].unwinding = true
                 if me.inRun >= 0 { leaveRun(&m, p) } else { leaveBlock(&m, p) }
@@ -486,8 +501,12 @@ struct Model: ExplorableModel {
             case .ready:
                 var m = s
                 let stopped = me.marked && c.firstTurnReadsMark
-                m.procs[p].phase = stopped ? .flag : .block
+                m.procs[p].phase = stopped ? .flag : c.lastActComesFirst ? .block : .entering
                 add("\(name(p))'s first turn\(stopped ? ": it is marked, its block does not run" : "")", m)
+            case .entering:
+                var m = s
+                m.procs[p].phase = .block
+                add("\(name(p)) enters its exit block's scope", m)
             case .block:
                 var m = s
                 guard Int(me.at) < c.programs[p].count else {

@@ -74,6 +74,12 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
         #expect(check("the ask before the mark", without(\.markBeforeAsk, .failure)).violations[.noDeadlock] != nil)
     }
 
+    /// A task that was only cancelled ends as one that died: a failure that
+    /// did not happen, and with nobody to wait one that nobody hears of.
+    @Test func aTasksLastActIsThereBeforeTheFirstAsk() {
+        #expect(check("an ask before the last act is there", without(\.lastActComesFirst, .handlerCancels)).violations[.errorOnce] != nil)
+    }
+
     /// An ask between register and start leaves a task that never starts
     /// and that the group waits for.
     @Test func anAskDoesNotCutASpawn() {

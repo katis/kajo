@@ -426,7 +426,7 @@ must hold alone.
 starts), `SharedSignal` (a wait that any task's end wakes).
 `kernel/Exceptions/`: `TaskCancelled`, `TimedOut`. Tests in
 `kernel/Tests/TaskGroupTest`. Nothing under `Sources/` changed. The rules
-are `TASK-1` to `TASK-15` in `docs/INVARIANTS.md`.
+are `TASK-1` to `TASK-16` in `docs/INVARIANTS.md`.
 
 ### What is not there
 
@@ -459,6 +459,12 @@ are `TASK-1` to `TASK-15` in `docs/INVARIANTS.md`.
    own `terminate` cuts an exit block that has begun; an ask lets it end.
    So a task that cancels its own group is sent `terminateUnwinding`, what
    the VM sends for an ask. Shown: with `terminate` two tests fail.
+ - **The Process of a task begins in `ensure:` itself**
+   (`GroupTask>>start:`). With the exit block entered a send later, an ask
+   could land before it: a task that was only cancelled ended with no last
+   act and was taken for a failure. A debug build never showed it; a
+   release build did in 46 of 60 runs, and in none of 360 since. The model
+   had no such step. It has it now (`lastActComesFirst`).
  - **An error is told once.** `run:` signals it, or a block of
    `onError:do:` gets it, or it is written on the Transcript as `Unhandled`.
    So a release image does not log an error that `run:` signals: if nobody
@@ -486,11 +492,11 @@ are `TASK-1` to `TASK-15` in `docs/INVARIANTS.md`.
 ### Shown
 
  - Each of 27 rules taken out by hand, on a copy of `kernel/`, fails or
-   hangs a test (`~/kajo-scratch/task-groups/part3/mutate-2.txt`, `mutate-3.txt`). Two of
+   hangs a test (`~/kajo-scratch/task-groups/part3/mutate-2.txt`, `mutate-3.txt`, `mutate-4.txt`). Two of
    them are kept as classes in `kernel/Tests/`:
    `TaskGroupThatWaitsBeforeItAsks`, `TaskGroupWhoseFailureStopsNobody`.
  - `TaskGroupTest` alone, 20 times plain and 20 under the thread
-   sanitizer, with 1, 2, 4 and 8 workers: 40 of 40 passed, 69 tests
+   sanitizer, with 1, 2, 4 and 8 workers: 40 of 40 passed, 70 tests
    each, no sanitizer report
    (`~/kajo-scratch/task-groups/part3/twenty.txt`).
  - The native module of the kernel grew by 9.8 percent (4 145 032 bytes of

@@ -14,7 +14,7 @@ cd models && swift test --filter TaskGroupModelTests
 
 It was written before the classes. They are `TaskGroup`, `Promise` and
 `GroupTask` in `kernel/Processes/`; which test holds which rule there is in
-`docs/INVARIANTS.md`, `TASK-1` to `TASK-10`.
+`docs/INVARIANTS.md`, `TASK-1` to `TASK-10` and `TASK-16`.
 
 ## What it models
 
@@ -35,6 +35,7 @@ too.
 | An ask in an exit block that has begun | The block runs to its end first (`Process>>terminateUnwinding`). `run:`'s cancel is in an `ensure:`, so it is such a block |
 | An ask of a task in C | Taken when C returns |
 | An ask of a Process that holds the lock | `Mutex>>critical:` gives the lock back; what the section had done stays |
+| A task's last act | An exit block that is the first frame of its Process: an ask at its first send finds it |
 | A task's end | Its last act, then the end of its Process, when the VM signals the exit Semaphore (`finishLocked`): two steps |
 | A VM error | The Process ends with no act of its own; only the exit Semaphore tells |
 
@@ -96,7 +97,7 @@ and is a new error of that task.
 ## Results
 
 All five claims hold in the 38 configurations with every rule on. The
-whole suite takes 1.6 s (`~/kajo-scratch/task-groups/part3/model-1.txt`).
+whole suite takes 1.6 s (`~/kajo-scratch/task-groups/part3/model-2.txt`).
 
 | Configuration | What it has | States |
 |---|---|---|
@@ -156,6 +157,7 @@ Each is this model's, on by default, and breaks a claim when it is off.
 | Rule off | Finds | What happens |
 |---|---|---|
 | `spawnIsWhole` | claim 3 | An ask lands between register and start. The task never starts and the group waits for it |
+| `lastActComesFirst` | claim 2 | An ask lands at the first send of a task, before the exit block that holds its last act is there. The task was only cancelled and ends as one that died. Found by a test in a release build, not by the model: the model had no such step until then |
 | `failureIsWhole` | claims 2 and 3 | An ask lands in the task's handler. The error is lost, or it is recorded and nobody asks the others |
 | `asksAreWhole` | claim 3 | Who cancels is terminated between two asks. The rest runs on |
 | `markBeforeAsk` | claim 3 | The ask is refused (no turn yet), the task's first turn reads no mark, then the mark is set |
