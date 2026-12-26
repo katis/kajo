@@ -516,7 +516,79 @@ of the two field sets decides each: 170 and 165); C3, 443 and 433. By hand
 means what a binding's author writes today: twelve `at:` and their shifts,
 the buffer made once outside the loop.
 
+## Part 7: the cost rule (2026-12-26, 4159002b against d03eae4b)
+
+`~/kajo-scratch/ffi/structures-build/cost/part7.txt` (every launch, with the
+checksums and the load), `part7-read.txt`. Aligned release builds of both
+commits, one worker, seven rounds from 14:43 to 14:49 with the order rotated
+round by round, nothing else running. Two arms of the start's binary are the
+control. The commits after 4159002b change tests, scripts and docs only:
+`Sources/` and `kernel/` are the final code commit's. The structure rows and the scalar rows they are compared with come
+from one binary and one launch. Medians, ns a call, the empty loop taken
+away. Under `--jit hot` the launches of the rows both commits have lowered
+15 methods, those with the structure rows 31.
+
+**C1, no call without a structure is slower: met.** The final commit over
+the start (the second arm of the start over the first in brackets):
+
+| Row | Interpreted | | Hot JIT | |
+|---|--:|--:|--:|--:|
+| Two scalars | 0.968 | (1.012) | 0.985 | (1.006) |
+| Four scalars, Int64 | 0.968 | (1.004) | 0.995 | (1.000) |
+| Four scalars, mixed | 1.006 | (1.011) | 1.004 | (1.012) |
+| `labs` | 0.957 | (1.002) | 0.973 | (1.002) |
+| Control: `at:put:` of a byte | 0.990 | (0.999) | 0.994 | (1.000) |
+
+The slowest is 1.006. `labs` interpreted is 4.3 percent from the start on
+the fast side, outside the 3 percent read as a band; the call's middle part
+is compiled in another shape since `foreignAcross`
+(`foreignCallMade`'s body is 1896 instructions where it was 1976).
+
+**C2, four fields by value at most 2.00 of four scalars: met.**
+
+| Four fields | Interpreted | | Hot JIT | |
+|---|--:|--:|--:|--:|
+| Int64 x 4 | 105.8 / 84.1 | 1.26 | 108.2 / 83.0 | 1.30 |
+| Int64, Int32, Double x 2 | 104.3 / 85.2 | 1.22 | 107.6 / 82.5 | 1.30 |
+
+**C3, `gettimeofday` through a `TimeVal` by pointer, both fields read, at
+most the by-hand way: met.** 164.7 against 443.2 interpreted, 134.0 against
+432.5 under the hot JIT (part 1's; by hand on the final commit 436.5 and
+430.3).
+
+Read beside it, no rule's: a call by pointer of four Int64, C changing each,
+164.1 and 166.1; of the mixed four 141.9 and 144.6; a structure of four
+Int64 as the result, one field read, 196.8 and 179.5. By pointer costs about
+60 ns more than by value: the fields written back, and the objects made
+ahead of C, eight for four Int64, nearly always for nothing.
+
+### The object code
+
+The dispatch loop, the sends, the primitives, the safepoints, the polls, the
+frames, the scheduling and the native interface are the start's: 953
+functions compared, 3 differ (`disasm/final.txt`), all three the slow way of
+an allocation (`Machine.allocateBytes`, `allocateSlow`, `allocateOld`): a
+structure call is the first to make a byte object with something to keep, so
+the compiler folds them otherwise. `just arc-check` reads no retain and no
+release in a structure's call, its packing, its unpacking, what it makes
+ahead and the comparison of its layouts.
+
 # As built (2026-12-26)
+
+## What is not met, or narrower than the brief
+
+- A plain result beside a structure (an Int64, a Double, a String or an
+  address, from a binding that takes one) is made after C, as every plain
+  call's is: with no room left the Process ends after C was called. A
+  structure's answer and what is written back are made before.
+- A Process terminated between the two steps of a redefinition's records
+  is not tried; the lock is held through them and an `ensure:` puts the
+  layouts of what the image then says.
+- The fuzz seed was compiled by both compilers in the corpus's test and not
+  yet by the fuzzer: that gate is the night's.
+- Nothing ran on the iPhone or in a generated app: each is a brief of its
+  own. `linux` ran the kernel's tests of it (392 of 392) and not the Swift
+  suites.
 
 ## Where a starting position was wrong, or is built otherwise
 
@@ -694,3 +766,21 @@ its Message so: with a scavenge at every allocation and six workers, `e
 message arguments` was another object in a third of 2400 sends; with one
 worker, or without the stress, in none
 (`~/kajo-scratch/ffi/structures-build/keeping-probe*.txt`).
+
+## The gates (43f04fb2, the final code commit)
+
+`~/kajo-scratch/ffi/structures-build/`: `check-2/gates.log`, 21 gates,
+`failed=0` in 3274 s, `native-cc` and the other native gates among them (owed
+by the changed size ceiling: the kernel's native text grew 2.0 percent);
+`arc-check.txt`; the kernel's 392 tests at `--verify-level all`, interpreted
+and under `--jit all` with 5168 methods lowered (`kernel-verify-*.txt`).
+
+Under the sanitizers: every foreign suite once, the address sanitizer on
+903abb31 (`asan.txt`) and the thread sanitizer on 037ba51c (`tsan.txt`), no
+report in either; one test of this part failed in each, both faults of the
+test (work that ran out its bound; a method that named the class another
+test removes). The structure suites again on 43f04fb2, both clean
+(`thread-structures-final.txt`, `address-structures-final.txt`): 30 tests
+under the thread sanitizer, four now left to its weekly run, and all 34, the
+overwritten layouts among them, under the address sanitizer. The first run of the
+gate failed on two tables of tests (`check/`), fixed in 8ccfff6b.
