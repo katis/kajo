@@ -12,7 +12,9 @@ It runs in `just model-check`; alone:
 cd models && swift test --filter TaskGroupModelTests
 ```
 
-It was written before the classes. Nothing in `kernel/` does this yet.
+It was written before the classes. They are `TaskGroup`, `Promise` and
+`GroupTask` in `kernel/Processes/`; which test holds which rule there is in
+`docs/INVARIANTS.md`, `TASK-1` to `TASK-10`.
 
 ## What it models
 

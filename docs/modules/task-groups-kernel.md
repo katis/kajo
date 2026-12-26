@@ -420,3 +420,81 @@ group; D8 for a group that ends; `value` on the UI's event loop;
 `atMost:` and time limits, which the model leaves out and the tests
 must hold alone.
 
+## As built (part 3, 2026-12-26)
+
+`kernel/Processes/`: `TaskGroup`, `Promise`, `GroupTask` (what `spawn:`
+starts), `SharedSignal` (a wait that any task's end wakes).
+`kernel/Exceptions/`: `TaskCancelled`, `TimedOut`. Tests in
+`kernel/Tests/TaskGroupTest`. Nothing under `Sources/` changed. The rules
+are `TASK-1` to `TASK-15` in `docs/INVARIANTS.md`.
+
+### What is not there
+
+ - **A task that dies of a VM error is silent when nobody waits.** Item 8
+   above expects a line of the VM's own. There is none: the VM keeps the
+   error for its host and counts it (`errors=` at the end of `kajo run`).
+   `wait` and `value` find the death, and their text cannot name the cause:
+   no primitive answers it.
+ - The rules that need an ask between two given sends (register and start,
+   the mark and the ask, the asks of one cancel) are held by the model and
+   by the form of the code, an exit block. No test forces that order.
+ - A block of `run:` that handles the error `value` signals and goes on
+   gets the same error again from `run:`. Not modelled.
+ - `wait` and `run:` on the UI's event loop are not refused. `value` and
+   `valueWithin:` are.
+
+### How it is made
+
+ - **Waiting.** One Semaphore is the exit Semaphore of every Process of a
+   group. One waiter waits on it; when it wakes it wakes the others, and
+   each looks again under the group's lock. So `wait`, `value` and `run:`
+   see any end, and a waiter that is terminated leaves nobody asleep.
+ - **The group a Process is in** is found by walking marked frames
+   (`GroupTask>>runTask`, `TaskGroup>>evaluate:`), when a group is made,
+   at `wait` and on an unhandled error's path. Not at `spawn:` or `value`.
+ - **A group remembers the group it was made in, not the task that made
+   it.** The model showed why (`groupRemembersTheBlock`): a `run:` in the
+   block of another, by a Process that is no task, has no such task.
+ - **Item 9: `terminate` is not what an ask does.** The active Process's
+   own `terminate` cuts an exit block that has begun; an ask lets it end.
+   So a task that cancels its own group is sent `terminateUnwinding`, what
+   the VM sends for an ask. Shown: with `terminate` two tests fail.
+ - **An error is told once.** `run:` signals it, or a block of
+   `onError:do:` gets it, or it is written on the Transcript as `Unhandled`.
+   So a release image does not log an error that `run:` signals: if nobody
+   handles it there, it is logged there, with the frames of the task
+   first. An error the group has a block for stops no debugger.
+ - **A copy for each waiter** (`Exception>>detached`) keeps class,
+   variables and, as text, the frames of the task (`origin`).
+ - **In a development image** the task stops; `debug terminate` tells the
+   group, then unwinds. `proceed` lets the task go on and nothing failed.
+   Seen on a serving `kajo run --protocol`, both ways.
+ - **D8** concerns a promise with no task behind it, which
+   `TaskGroup>>promise` makes and step R1 will settle. A task's own error
+   reaches the group when it happens, asked or not.
+ - **Time.** `valueWithin:` and `TaskGroup run:within:` take milliseconds;
+   `10 seconds` is a number of them (`Integer>>seconds`). The clock of
+   `run:within:` is a task of the group. An independent group has no limit
+   of its own.
+ - **`atMost:`** queues what has no place; `spawn:` never waits.
+ - **The event loop's Process** is the one `UIEventLoop` keeps
+   (`isActive`). `whenResolved:` sent there runs its block there through
+   `UIEventLoop class>>soon:`, not `after:do:`: only a development host has
+   timer events, so in a release app `after:do:` answers nil and does
+   nothing. A release image that sends `value` there waits.
+
+### Shown
+
+ - Each of 27 rules taken out by hand, on a copy of `kernel/`, fails or
+   hangs a test (`~/kajo-scratch/task-groups/part3/mutate-2.txt`, `mutate-3.txt`). Two of
+   them are kept as classes in `kernel/Tests/`:
+   `TaskGroupThatWaitsBeforeItAsks`, `TaskGroupWhoseFailureStopsNobody`.
+ - `TaskGroupTest` alone, 20 times plain and 20 under the thread
+   sanitizer, with 1, 2, 4 and 8 workers: 40 of 40 passed, 69 tests
+   each, no sanitizer report
+   (`~/kajo-scratch/task-groups/part3/twenty.txt`).
+ - The native module of the kernel grew by 9.8 percent (4 145 032 bytes of
+   text; 3 895 700 without the new tests, where the night before had
+   3 774 140), so the size ceilings in `scripts/native-check.sh` moved.
+ - The three tests of the event loop do something only where a shell runs
+   (`mac-shell-tests`); `kajo test` prints that it has no loop.
