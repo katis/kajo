@@ -1,4 +1,4 @@
-"What TaskGroup>>spawn: starts: a block, the Process that runs it, its promise and its group. The task that any code runs in is found from the frames of its Process (GroupTask active), and nothing is kept for a Process that is no task. Made and asked by its group; code outside holds the promise."
+"What TaskGroup>>spawn: starts: a block, the Process that runs it, its promise and its group. The task that any code runs in is found from the frames of its Process (GroupTask active), and nothing is kept for a Process that is no task. Made and asked by its group; code outside holds the promise. The group's tasks are a list through the tasks themselves, so that one leaves it in a step however many there are."
 Class {
 	#name : #GroupTask,
 	#superclass : #Object,
@@ -9,13 +9,35 @@ Class {
 		'process',
 		'cancelled',
 		'failing',
-		'priority'
+		'priority',
+		'previous',
+		'next'
 	]
 }
 
 { #category : #accessing }
 GroupTask >> group ^<TaskGroup> [
 	^ group
+]
+
+{ #category : #accessing }
+GroupTask >> next ^<GroupTask | Nil> [
+	^ next
+]
+
+{ #category : #accessing }
+GroupTask >> next: aTaskOrNil [
+	next := aTaskOrNil
+]
+
+{ #category : #accessing }
+GroupTask >> previous ^<GroupTask | Nil> [
+	^ previous
+]
+
+{ #category : #accessing }
+GroupTask >> previous: aTaskOrNil [
+	previous := aTaskOrNil
 ]
 
 { #category : #accessing }
@@ -58,7 +80,9 @@ GroupTask >> ask [
 	"Inside the group's lock: ask the task to stop. The mark comes first: a Process that has had no turn yet refuses the ask, and reads the mark at its first turn. One that waits for its place (atMost:) is over at once."
 	cancelled ifTrue: [^ self].
 	cancelled := true.
-	process isNil ifTrue: [self over] ifFalse: [process primInterrupt: 1]
+	process isNil ifFalse: [^ process primInterrupt: 1].
+	self over.
+	group dequeue: self
 ]
 
 { #category : #running }
@@ -79,8 +103,8 @@ GroupTask >> runTask [
 
 { #category : #running }
 GroupTask >> start: aSemaphore [
-	"Inside the group's lock. With the priority of who spawned it: another task may be the one that starts it (atMost:). The Process begins in ensure: itself, so the task's last act is there before the first send, where an ask can already land."
-	process := [self runTask] fork: #ensure: with: [group taskIsOver: self] priority: priority main: false exit: aSemaphore
+	"Inside the group's lock. With the priority of who spawned it: another task may be the one that starts it (atMost:). The Process begins in ensure: itself, so the task's last act is there before the first send, where an ask can already land. It answers nil: a Process that has ended keeps its answer, and the group keeps it for a moment."
+	process := [self runTask. nil] fork: #ensure: with: [group taskIsOver: self] priority: priority main: false exit: aSemaphore
 ]
 
 { #category : #testing }
@@ -96,8 +120,8 @@ GroupTask >> isAsked ^<Boolean> [
 
 { #category : #testing }
 GroupTask >> isDead ^<Boolean> [
-	"Inside the group's lock: whether the Process ended without a last act: a VM error, or ended where it stood."
-	^ self hasEnded and: [promise isSettled not]
+	"Inside the group's lock, of a task the group still has: whether the Process ended without a last act: a VM error, or ended where it stood."
+	^ process notNil and: [process isTerminated]
 ]
 
 { #category : #accessing }

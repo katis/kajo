@@ -6,7 +6,7 @@ run: answers what its block answers, once every task has ended. The first error 
 
 TaskGroup run: aBlock within: 10 seconds is the same with a limit: when the time has passed the tasks are stopped and TimedOut is signalled. A failure and a limit stop the tasks, never the block of run:.
 
-TaskGroup independent is a group whose tasks fail alone. onError:do: gives a block for their errors; an error with no block is written on the Transcript. Whoever made the group sends cancel when it is no longer wanted, and wait to know that everything has ended.
+TaskGroup independent is a group whose tasks fail alone. onError:do: gives a block for their errors; an error with no block is told to who has asked the task's promise by then, and is written on the Transcript when nobody has. Whoever made the group sends cancel when it is no longer wanted, and wait to know that everything has ended.
 
 What to know:
  - spawn: starts a task and answers its Promise. In a group that has stopped it starts nothing and answers a cancelled promise.
@@ -21,7 +21,8 @@ What to know:
  - atMost: limits how many tasks run at once; the others wait for a place. A task that waits for one that has no place yet can wait for ever: do not spawn in a limited group from its own tasks and then ask the value.
  - An exit block that never ends holds its group.
  - A run: whose group somebody cancels signals nothing for it: it answers what its block answers. A block that asks a cancelled promise gets TaskCancelled.
- - promise answers one that somebody else settles, a call that a task did not make. The group waits for it as for a task; cancel cancels it and waits for nobody. When it broke and nobody has sent it value, whenResolved: or whenBroken: by the time the group ends, its error is the group's, as a task's is.
+ - promise answers one that somebody else settles, a call that a task did not make. The group waits for it as for a task; cancel cancels it and waits for nobody. When it broke and nobody has asked it (value, whenResolved:, whenBroken: or whenOver:) by the time the group ends, its error is the group's, as a task's is. promiseOf: does the same for a subclass of Promise.
+ - A group keeps nothing of a task that has ended, neither the task nor what it answered: whoever holds the promise does.
  - An independent group made in a task is not cancelled with the task. Send cancel in an ensure:."
 Class {
 	#name : #TaskGroup,
@@ -29,7 +30,7 @@ Class {
 	#instVars : [
 		'signal',
 		'tasks',
-		'pruneAt',
+		'leaving',
 		'outer',
 		'independent',
 		'closed',
@@ -62,14 +63,16 @@ TaskGroup >> outer ^<TaskGroup | Nil> [
 { #category : #accessing }
 TaskGroup >> promise ^<Promise> [
 	"A promise with no task behind it, that belongs to the group: whoever has it settles it, with resolve: or breakWith:. Cancelled already in a group that has stopped."
+	^ self promiseOf: Promise
+]
+
+{ #category : #accessing }
+TaskGroup >> promiseOf: aPromiseClass <Promise class> ^<Promise> [
+	"As promise, one of aPromiseClass, a subclass of Promise with variables of its own to set. The group makes it, so it has the group's lock from the start and nobody can ask or settle it with another."
 	| p |
-	p := Promise basicNew setSignal: signal group: self task: nil; yourself.
+	p := aPromiseClass basicNew setSignal: signal group: self task: nil; yourself.
 	[] ensure: [signal critical: [
-		closed
-			ifTrue: [p settle: #cancelled with: nil]
-			ifFalse: [
-				tasks size + promises size >= pruneAt ifTrue: [self prune].
-				promises add: p]]].
+		closed ifTrue: [p settle: #cancelled with: nil] ifFalse: [promises add: p]]].
 	^ p
 ]
 
@@ -77,13 +80,12 @@ TaskGroup >> promise ^<Promise> [
 TaskGroup >> setIndependent: aBoolean [
 	independent := aBoolean.
 	signal := SharedSignal new.
-	tasks := OrderedCollection new.
-	pruneAt := 32.
+	leaving := OrderedCollection new.
 	closed := false.
 	cancelled := false.
 	taken := false.
 	handlers := #().
-	promises := OrderedCollection new.
+	promises := IdentitySet new.
 	running := 0.
 	queue := OrderedCollection new.
 	outer := TaskGroup enclosing
@@ -96,9 +98,11 @@ TaskGroup >> handlerFor: anException [
 ]
 
 { #category : #errors }
-TaskGroup >> hear: anError [
-	"An error that run: does not signal: the group's block for it, or a report."
-	(self handlerFor: anError) ifNil: [anError reportUnhandled] ifNotNil: [:handler | handler cull: anError]
+TaskGroup >> hear: anError told: aBoolean [
+	"An error that run: does not signal: the group's block for it, or a report, but for one that who asked is told."
+	(self handlerFor: anError)
+		ifNil: [aBoolean ifFalse: [anError reportUnhandled]]
+		ifNotNil: [:handler | handler cull: anError]
 ]
 
 { #category : #errors }
@@ -126,19 +130,29 @@ TaskGroup >> record: anError [
 ]
 
 { #category : #errors }
+TaskGroup >> seeTo: aDeadTask [
+	"Inside the lock: the task's place is free and its promise breaks, unless it had its value. The error, when it is to be reported."
+	| e told |
+	self forget: aDeadTask.
+	aDeadTask promise isSettled ifTrue: [^ nil].
+	e := Error new messageText: 'a task ended without unwinding (a VM error, or its Process was ended where it stood)'; yourself.
+	told := self tellsWhoAsked: aDeadTask.
+	aDeadTask promise settle: #broken with: e.
+	^ ((self record: e) or: [told]) ifTrue: [nil] ifFalse: [e]
+]
+
+{ #category : #errors }
 TaskGroup >> seeToTheDead [
-	"A task that died of a VM error, or was ended where it stood, told nobody: it is a failure like any other, found by whoever waits. Whole, as a task's own failure is."
+	"A signal came that nobody had told of. A task that died of a VM error, or was ended where it stood, told nobody: it is a failure like any other, found by whoever waits. Whole, as a task's own failure is. Another waiter may have looked meanwhile."
 	[] ensure: [
 		| dead unheard |
+		dead := OrderedCollection new.
 		unheard := OrderedCollection new.
-		signal critical: [
-			dead := tasks select: [:t | t isDead].
-			dead do: [:t | | e |
-				e := Error new messageText: 'a task ended without unwinding (a VM error, or its Process was ended where it stood)'; yourself.
-				t promise settle: #broken with: e.
-				t == clock ifFalse: [running := running - 1].
-				(self record: e) ifFalse: [unheard add: e]].
-			self startQueued].
+		signal changeInExit: [signal isUnexplained ifTrue: [
+			self tasksDo: [:t | t isDead ifTrue: [dead add: t]].
+			signal explained: dead size.
+			dead do: [:t | (self seeTo: t) ifNotNil: [:e | unheard add: e]].
+			self startQueued]].
 		unheard do: [:e | e reportUnhandled].
 		dead do: [:t | t promise react]]
 ]
@@ -147,11 +161,14 @@ TaskGroup >> seeToTheDead [
 TaskGroup >> seeToTheUnasked [
 	"In an exit block, where the group ends: a promise that broke and that nobody asked is a failure like a task's."
 	| unheard |
-	signal critical: [
-		unheard := (promises select: [:p | p isUnheard]) collect: [:p | p error].
-		promises := promises reject: [:p | p isSettled].
+	promises isEmpty ifTrue: [^ self].
+	unheard := OrderedCollection new.
+	signal changeInExit: [ | open |
+		open := IdentitySet new.
+		promises do: [:p | p isUnheard ifTrue: [unheard add: p error] ifFalse: [open add: p]].
+		promises := open.
 		unheard := unheard reject: [:e | self record: e]].
-	unheard do: [:e | self hear: e]
+	unheard do: [:e | self hear: e told: false]
 ]
 
 { #category : #errors }
@@ -162,68 +179,127 @@ TaskGroup >> stopsItsBlock ^<Boolean> [
 
 { #category : #errors }
 TaskGroup >> task: aTask failedWith: anError [
-	"Run in the task, in an exit block: no ask cuts it. The promise breaks and, in a run:, the first error stops the others, in one step. Any other error goes to the group's block for it, or is reported."
-	| raised |
-	signal critical: [
+	"Run in the task, in an exit block: no ask cuts it. The promise breaks and, in a run:, the first error stops the others, in one step. Any other error goes to the group's block for it, to who asked, or is reported."
+	| raised told |
+	signal changeInExit: [
+		told := self tellsWhoAsked: aTask.
 		aTask promise settle: #broken with: anError.
 		raised := self record: anError].
-	raised ifFalse: [self hear: anError].
+	raised ifFalse: [self hear: anError told: told].
 	aTask promise react
+]
+
+{ #category : #errors }
+TaskGroup >> tellsWhoAsked: aTask ^<Boolean> [
+	"Inside the lock, as the promise breaks: whether somebody has asked it, who is told. In a run: the error is the group's all the same."
+	^ independent and: [aTask promise isAsked]
+]
+
+{ #category : #private }
+TaskGroup >> add: aTask [
+	"Inside the lock."
+	aTask next: tasks.
+	tasks isNil ifFalse: [tasks previous: aTask].
+	tasks := aTask
 ]
 
 { #category : #private }
 TaskGroup >> allEnded [
-	"Inside the lock: whether every task has ended. Those that ended are dropped, but for one that died and that nobody has seen to. The clock of a limit counts only once the group has stopped."
-	self prune.
-	^ (tasks isEmpty or: [closed not and: [tasks size = 1 and: [tasks first == clock]]]) and: [promises allSatisfy: [:p | p isSettled]]
+	"Inside the lock: whether every task has ended. One that died, and that nobody has seen to, has not. The clock of a limit counts only once the group has stopped."
+	(tasks isNil or: [closed not and: [tasks == clock and: [tasks next isNil]]]) ifFalse: [^ false].
+	[leaving isEmpty] whileFalse: [
+		leaving first isTerminated ifFalse: [^ false].
+		leaving removeFirst].
+	^ promises allSatisfy: [:p | p isSettled]
 ]
 
 { #category : #private }
-TaskGroup >> hasDead [
-	^ tasks anySatisfy: [:t | t isDead]
+TaskGroup >> dequeue: aTask [
+	"Inside the lock: one that was cancelled as it waited for a place."
+	self remove: aTask.
+	queue remove: aTask ifAbsent: [nil]
 ]
 
 { #category : #private }
-TaskGroup >> prune [
-	tasks := tasks reject: [:t | t promise isSettled and: [t hasEnded]].
-	promises := promises reject: [:p | p isSettled and: [p isUnheard not]].
-	pruneAt := tasks size + promises size * 2 max: 32
+TaskGroup >> forget: aTask [
+	"Inside the lock: a task whose Process does nothing more; its place is free."
+	self remove: aTask.
+	aTask == clock ifTrue: [clock := nil] ifFalse: [running := running - 1]
+]
+
+{ #category : #private }
+TaskGroup >> letGo: aPromise [
+	"Inside the lock: a promise with no task that is over, and that nobody need hear of at the group's end."
+	promises remove: aPromise ifAbsent: [nil]
+]
+
+{ #category : #private }
+TaskGroup >> remove: aTask [
+	"Inside the lock. Nothing happens for one that is not there."
+	| next previous |
+	next := aTask next.
+	previous := aTask previous.
+	previous isNil ifTrue: [tasks == aTask ifFalse: [^ self]. tasks := next] ifFalse: [previous next: next].
+	next isNil ifFalse: [next previous: previous].
+	aTask next: nil; previous: nil
+]
+
+{ #category : #private }
+TaskGroup >> startNow: aTask [
+	running := running + 1.
+	aTask start: signal semaphore
 ]
 
 { #category : #private }
 TaskGroup >> startQueued [
 	"Inside the lock, and in an exit block: start tasks while there are places."
-	[queue notEmpty and: [limit isNil or: [running < limit]]] whileTrue: [ | t |
-		t := queue removeFirst.
-		t promise isSettled ifFalse: [
-			running := running + 1.
-			t start: signal semaphore]]
+	[queue notEmpty and: [running < limit]] whileTrue: [self startNow: queue removeFirst]
 ]
 
 { #category : #private }
 TaskGroup >> stop [
-	"Inside the lock, and in an exit block: from now on nothing starts, and every task has its mark and its ask before anybody waits for one. A promise with no task is over at once: the signal wakes who waits for it."
+	"Inside the lock, in a step of change:: from now on nothing starts, and every task has its mark and its ask before anybody waits for one. A promise with no task is over at once: the signal wakes who waits for it."
+	| open |
 	closed := true.
-	tasks do: [:t | t ask].
 	queue := OrderedCollection new.
-	promises do: [:p | p settle: #cancelled with: nil].
-	signal semaphore signal
+	self tasksDo: [:t | t ask].
+	open := promises.
+	promises := IdentitySet new.
+	open do: [:p | (p settle: #cancelled with: nil) ifFalse: [promises add: p]].
+	signal wake
 ]
 
 { #category : #private }
 TaskGroup >> taskIsOver: aTask [
-	"In the task's exit block: its place is free."
-	signal critical: [
+	"The task's last act, in its exit block: its place is free, and the group forgets it. Its Process has still to end, and wait answers after that: the group keeps the Process until somebody finds it ended, and it says here that its signal will come."
+	signal changeInExit: [
 		aTask over.
-		aTask == clock ifFalse: [running := running - 1].
+		self forget: aTask.
+		[leaving notEmpty and: [leaving first isTerminated]] whileTrue: [leaving removeFirst].
+		leaving size > 32 ifTrue: [leaving := leaving reject: [:p | p isTerminated]].
+		leaving addLast: aTask process.
+		signal explain.
 		self startQueued]
 ]
 
 { #category : #private }
+TaskGroup >> tasksDo: aBlock [
+	"Inside the lock: with each task whose last act is not done. aBlock may remove the one it gets."
+	| task next |
+	task := tasks.
+	[task isNil] whileFalse: [
+		next := task next.
+		aBlock value: task.
+		task := next]
+]
+
+{ #category : #private }
 TaskGroup >> waitUntil: aBlock [
-	"Wait until aBlock, evaluated inside the lock, and see to a task that died meanwhile: the wait wakes at any task's end."
+	"Wait until aBlock, evaluated inside the lock, and see to a task that died meanwhile. No wait looks at every task for one: a signal that nobody told of says that there is one."
 	| dead |
-	[signal waitUntil: [(dead := self hasDead) or: aBlock].
+	[signal waitUntil: [ | so |
+		so := aBlock value.
+		(dead := signal isUnexplained) or: [so]].
 	dead] whileTrue: [self seeToTheDead]
 ]
 
@@ -231,10 +307,12 @@ TaskGroup >> waitUntil: aBlock [
 TaskGroup >> cancel ^<Self> [
 	"Stop every task, and start no other. Waits for nothing, whoever sends it."
 	| sender |
-	[] ensure: [signal critical: [
-		cancelled := true.
-		self stop.
-		sender := tasks detect: [:t | t process == ProcessorScheduler activeProcess] ifNone: [nil]].
+	[] ensure: [
+		signal changeInExit: [ | me |
+			me := ProcessorScheduler activeProcess.
+			cancelled := true.
+			self tasksDo: [:t | t process == me ifTrue: [sender := t]].
+			self stop].
 		self seeToTheUnasked].
 	"A Process cannot ask itself. This is what an ask makes it run: an exit block it is in, an onError:do: block among them, is finished first."
 	sender ifNotNil: [:t | t process terminateUnwinding]
@@ -260,7 +338,7 @@ TaskGroup >> wait ^<Self> [
 { #category : #'running a block' }
 TaskGroup >> close [
 	"The exit of run:, in its ensure:: cancel, and then the wait."
-	signal critical: [self stop].
+	signal changeInExit: [self stop].
 	self waitUntil: [self allEnded].
 	self seeToTheUnasked.
 	runner := nil
@@ -306,8 +384,8 @@ TaskGroup >> run: aBlock within: millisecondsOrNil [
 TaskGroup >> start: aTask [
 	"Inside the lock, and in an exit block: read whether the group has stopped, register, start if there is a place."
 	closed ifTrue: [^ aTask promise settle: #cancelled with: nil].
-	tasks size + promises size >= pruneAt ifTrue: [self prune].
-	tasks add: aTask.
+	self add: aTask.
+	limit isNil ifTrue: [^ self startNow: aTask].
 	queue addLast: aTask.
 	self startQueued
 ]
@@ -318,8 +396,8 @@ TaskGroup >> startClock: milliseconds [
 	[] ensure: [signal critical: [
 		clock := GroupTask basicNew setGroup: self block: [
 			(Delay forMilliseconds: milliseconds) wait.
-			[] ensure: [signal critical: [self record: (TimedOut new after: milliseconds; yourself)]]] signal: signal; yourself.
-		tasks add: clock.
+			signal change: [self record: (TimedOut new after: milliseconds; yourself)]] signal: signal; yourself.
+		self add: clock.
 		clock start: signal semaphore]]
 ]
 

@@ -761,7 +761,9 @@ as they are understood.
   by `fork` is no task.
 - **Promise**: a value that is not known yet (`Promise`). It is settled
   once: **resolved** with a value, **broken** with an error, or
-  **cancelled**. It need not have a task behind it.
+  **cancelled**; it is **over** when any of the three has happened. It
+  need not have a task behind it. Whoever sent it `value`, `whenResolved:`,
+  `whenBroken:` or `whenOver:` has **asked** it.
 - **Ask** (of a task): the request that a task stops, taken at its next
   send, or after the exit block it is in. **Cancel** marks and asks every
   task and waits for none; **wait** answers when they have ended.

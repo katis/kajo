@@ -6,8 +6,12 @@ Class {
 
 { #category : #'running a block' }
 TaskGroupThatWaitsBeforeItAsks >> close [
-	signal critical: [closed := true].
-	tasks copy do: [:t |
+	| all |
+	all := OrderedCollection new.
+	signal critical: [
+		closed := true.
+		self tasksDo: [:t | all addFirst: t]].
+	all do: [:t |
 		signal critical: [t ask].
 		self waitUntil: [t hasEnded]].
 	super close

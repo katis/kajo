@@ -3,7 +3,8 @@
 ## Status
 
 The brief, since 2026-12-25, by the main session. **Parts 1 to 3 are
-built (2026-12-26, decisions 149 to 152; "As built (part 3)" at the
+built (2026-12-26, decisions 149 to 152; "As built (part 3)"), and what a
+remote call needed of them (153; "As built (what a call needed)" at the
 end).** Part 4 waits for the owner.
 Part 1 ran (decision 149, "Part 1 as found" below) and stopped the work
 as this brief told it to: no way for a Process to know its group stands
@@ -512,3 +513,61 @@ are `TASK-1` to `TASK-16` in `docs/INVARIANTS.md`.
    a failing task in a `run:` will hang there without one.
  - The five tests of the event loop do something only where a shell runs
    (`mac-shell-tests`); `kajo test` prints that it has no loop.
+
+## As built (what a call needed, 2026-12-26)
+
+Step R1 used these classes unchanged and went round five things (decision
+153). Built here, the model first (`docs/models/task-group.md`: claim 6, five
+rules, and "The wait"); rows `TASK-17` to `TASK-21`. Files:
+`~/kajo-scratch/remote-messages/part2/`.
+
+ - **`Promise>>whenOver:`** runs its block once, however the promise ends,
+   with the promise. Who ends it runs the block, in an exit block: a step
+   that can end promises is `SharedSignal>>change:`, which takes what it
+   ended and tells it before it answers. So the block of a task that was
+   cancelled before its first turn runs in the task's last act, that of a
+   promise cancelled with its group in who cancelled it. It should be short:
+   a group waits for it. The blocks of `whenResolved:` and `whenBroken:` are
+   as they were: one of `whenResolved:` can be lost to an ask that lands
+   between the value and the block.
+ - **`TaskGroup>>promiseOf:`** makes a promise of a subclass that the group
+   owns; `promise` is `promiseOf: Promise`. The group makes it, and does not
+   take one that is made already: a promise is read and settled under its
+   group's lock, and one with a lock of its own could have been asked under
+   the other.
+ - **A subclass hears of its cancel** by sending itself `whenOver:`. Nothing
+   was added for it. That counts as asking, so a promise that hears of its
+   own end is never the group's unasked error (D8).
+ - **A group forgets a task at its last act**, and a promise with no task when
+   it is settled (one that broke unasked stays for D8). It keeps the
+   Process until that has ended, because `wait` answers after that, and the
+   Process answers nil. The group's tasks are a list through the tasks.
+ - **No wait looks at every task.** The model's `owed`: a last act tells of
+   the signal that its Process's end will make, and only a signal nobody told
+   of makes a waiter look for a task that died.
+ - **An error is told once in an independent group.** The reading of `hear:`
+   was right, and a test asserted it (`testATaskOfAnIndependentGroupFailsAlone`
+   expected the report of an error it had asked for). The group's
+   `onError:do:` block runs for an error that somebody asked for too: it is
+   what the group does about a failure, not a report.
+
+**The cost**, the rule of `prompt-2.md` written before the numbers.
+`(group spawn: []) value` in an independent group that lives on, release
+build, interpreted, medians of 30 launches, before and after interleaved
+(`runs/b-raw.txt`), microseconds:
+
+| | before | after | the rule | |
+|---|--:|--:|---|---|
+| 1 worker | 13.97 | 4.78 | at most 8 | met |
+| 8 workers | 23.13 | 10.63 | at most 1.05 of before | met (0.46) |
+| 1 worker, 20000 tasks in a launch | 13.87 | 4.74 | within 10 percent of 2000 | met (0.99) |
+
+The controls beside it: `fork` and its end 0.36 and 0.37, a task told by a
+Semaphore 3.25 and 3.19, a promise made, resolved and asked 2.15 and 1.85.
+
+**Shown.** 87 tests. Each of 18 rules taken out by hand on a copy of `kernel/`
+fails or hangs a test (`mutate-1-full.txt`), two more in the Mac shell, for
+the event loop (`mac/mutate.txt`). `TaskGroupTest` passed 300 of 300 release
+runs, 1 to 12 workers, interpreted and `--jit hot`. The first 100 had two
+failures, both of a new test that did not make its order: an ask of a Process
+that runs is taken at a later poll, up to a thousand sends on.
