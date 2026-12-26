@@ -1,9 +1,12 @@
 # Calling C: structures (a proposal, 2026-12-25)
 
-Status: a proposal by the main session. Nothing is built. The experiment
-ran on 2026-12-25 (decision 146; "The experiment as run" below). Four
-questions are the owner's (at the end); the build waits for them. The design this continues is `docs/modules/ffi.md` ("Values":
-"Structures are Kajo classes that declare their fields").
+Status: a proposal by the main session of 2026-12-25, then a brief. The
+experiment ran on 2026-12-25 (decision 146; "The experiment as run"
+below). The owner answered the four questions on 2026-12-26 ("Go with
+your recommendations for the structures question"), and the build is
+briefed the same day: "The build" at this file's end. The design this
+continues is `docs/modules/ffi.md` ("Values": "Structures are Kajo
+classes that declare their fields").
 
 ## What C asks of a caller
 
@@ -226,3 +229,263 @@ four. So A; `<TimeVal>` and `<Pointer[TimeVal]>`; `CStruct` and
    Recommended: nothing in the first version; the author writes a class
    for each system, as for a library whose file differs, and a form in
    the notation waits for the first binding that needs it.
+
+# The build (briefed 2026-12-26)
+
+## What it is
+
+    Class {
+        #name : #TimeVal,
+        #superclass : #CStruct,
+        #instVars : [ 'seconds <Int64>', 'microseconds <Int32>' ]
+    }
+
+    LibC class >> now: tv <Pointer[TimeVal]> zone: z <ExternalAddress> ^<Int32> [
+        <cfunction: 'gettimeofday'>
+    ]
+
+    LibC class >> divide: n <Int32> by: d <Int32> ^<DivResult> [
+        <cfunction: 'div'>
+    ]
+
+`tv := TimeVal new. LibC now: tv zone: nil. tv seconds` answers the
+time. `(LibC divide: 7 by: 2) quotient` is 3. A structure is an ordinary
+object: it holds no address, an image saved with one loads, and the
+inspector shows its fields. A wrong object, a value that does not fit its
+field, and a structure class that changed under a binding are each a
+ForeignError before C is called.
+
+## What is known (check these before building on them)
+
+From decision 146 and `experiments/ffi-structures/RESULTS.md`:
+
+ - libffi is right with structures told as bytes: 167 of 167 on the Mac,
+   in the Linux container and on the iPhone 13 Pro.
+ - The seam's encoding that was tried: kinds 0 to 11 as now; 12 opens a
+   structure, 13 closes it, 14 is a fixed array as a field with a
+   two-byte count. A nested structure is not flattened. A wrong size
+   told to libffi ended the process.
+ - A layout computed from the kinds is the C compiler's for 24 real
+   structures on macOS and for iOS, and 20 on Linux.
+ - A release image keeps no types of instance variables.
+ - The experiment's nanoseconds are from a copy of the module with the
+   send added from another row. They are an indication. The product's
+   call path has not been measured with a structure.
+ - Each scalar argument of a C call costs about 11 ns today, not looked
+   into.
+
+## Starting positions (to be measured or tried; say where one was wrong)
+
+1. **The fields** are the typed instance variables of a subclass of
+   `CStruct`, in their order, those of a structure superclass first. A
+   field's type is one of the integer classes, `Float32`, `Double`,
+   `CBool`, `ExternalAddress`, or another structure class, which is
+   nested by value. Any other type, or none, makes the class no
+   structure: a binding that names it is refused with a line that names
+   the variable.
+2. **The layout is data the VM checks.** The class keeps its fields'
+   kinds as a ByteArray in a class-side variable that `CStruct` declares.
+   The image build fills it before the seal, also for a release image,
+   and a development image fills it when the class is defined or
+   changed. Smalltalk code can write that variable, so the VM trusts
+   nothing in it: when a binding is resolved it reads the bytes, refuses
+   any that are not well formed or that name more or fewer fields than
+   the class's instances have variables, and keeps its own copy with the
+   offsets. A wrong layout can then give C wrong values. It cannot make
+   the VM read or write outside the object or outside the call's memory.
+   This is a constant a class keeps, the question that is still with the
+   owner for stage 1b; if no class-side state at all is the answer one
+   day, the layout moves, and only `CStruct` and the image build know
+   where it lies.
+3. **A changed class never meets an old layout.** A structure class that
+   gains, loses or retypes a variable while a binding that names it is
+   resolved: the next call packs by the new layout or is refused, on
+   every worker, also when another worker holds the binding cached. It
+   uses what makes a cached entry stale today
+   (`docs/modules/ffi-buffers.md`, part 7). At every call the object's
+   class is the layout's class itself; an instance of a subclass is
+   refused in this version.
+4. **The notation**: `<TimeVal>` is by value, `<Pointer[TimeVal]>` by
+   pointer, and nil is NULL there. `^<TimeVal>` answers a new instance.
+   `^<Pointer[Tm]>` answers a new instance unpacked from where C
+   pointed, or nil; C's memory stays C's. Both compilers read it the
+   same and refuse the same things.
+5. **Packing is the call's slow path.** A signature with no structure
+   takes the path it takes today, with at most one more branch that is
+   never taken. A signature with one makes one out-of-line call that
+   packs into the call's own memory, before the VM is left, and one that
+   unpacks after it is entered again.
+6. **Nothing after the call can fail.** What unpacking may need (a
+   LargeInteger, a boxed Float, an `ExternalAddress`, the new instance
+   of a result) is made sure of before C is called, as part 1's rule
+   says. The object is found again after the call the way an
+   `InOutBytes` is: it may have moved.
+7. **By pointer writes back every field** after the call, also the ones
+   C did not touch. A structure object that is read-only is refused by
+   pointer and taken by value.
+8. **The seam** takes the encoding above. `prepare` is told the size the
+   VM computed for each structure by value and refuses a difference. A
+   structure by value is at most 1024 bytes; a larger one is refused
+   when the binding is resolved. The fixed array, kind 14, is built and
+   tested in the seam only: no notation declares one yet.
+9. **Nothing of how a call leaves or enters the VM changes** (the away
+   word, the run slots, the door, the stop's protocol). If the build
+   finds it must, it stops there and says so: that starts in the model.
+
+## Parts
+
+Each part is its own commit or commits, with its tests. The agent hands
+back at the end of a part when the time is short; a part half done is
+not committed.
+
+**1. Measured, nothing built.** On the product's call path, release
+build: the rows the rule below compares with. A call with two and with
+four scalar arguments. The by-hand way of today for `gettimeofday`: a
+16-byte buffer passed and two fields read from it at offsets in
+Smalltalk. A control row that this module will not touch. Interpreted
+and under the hot JIT, with the method count the JIT lowered beside each
+hot row. The numbers go into "As measured" here before part 2 starts.
+
+**2. The seam and the engine**: the encoding, the size check, the limit;
+tests from Swift alone, with the experiment's 33 structures as the
+corpus and the functions called from C as the truth.
+
+**3. The compilers and the verifier**: the notation in both compilers,
+the same refusals, the fuzz seed.
+
+**4. The core**: resolving a binding with a structure (position 2),
+packing and unpacking by pointer and by value, results, the refusals,
+position 3's staleness.
+
+**5. The kernel and the image build**: `CStruct`, `Pointer`, the layout
+filled in a development image and by the image build; a release image
+and a native one call a structure binding; `kajo foreign-table` lists
+what it listed.
+
+**6. The type checker** reads such a binding and a structure's fields as
+it reads any typed class.
+
+**7. The price**: the rule's rows, then the page for the person who
+writes a binding (`docs/modules/ffi-call.md`'s last section) with
+structures in it, tried on a function no test uses.
+
+Briefed after this run, each on its own: a structure bound to C memory
+(`newInC`, `refresh`), a notation for a fixed array field, the iPhone, a
+generated app.
+
+## Tests (before the code where possible)
+
+ - **The seam**: each of the 33 by value in and out and by pointer,
+   against C; a wrong size told is refused and the process lives; 1024
+   bytes passes and 1025 is refused; kind 14 inside a structure; bytes
+   that are not well formed (a 13 with no 12, a 12 never closed, a 14
+   outside a structure, an empty structure, nesting past a depth) are
+   each refused. A fuzz target or a seeded loop over random bytes, with
+   its run count.
+ - **Each refusal**, counted in C that the function was not called: an
+   object of another class; of a subclass; nil by value; nil in a nested
+   field; an integer one past each kind's range at each end; a
+   LargeInteger; a Float where an integer is declared and the other way;
+   a read-only object by pointer; a class with an untyped variable; a
+   class with a field type that is no C type; a structure over the limit
+   by value.
+ - **Values**: every kind at its extremes through a structure in and
+   back, by value and by pointer; a result that needs a LargeInteger and
+   one that needs a boxed Float; `Pointer` results that are NULL; a
+   nested structure two deep; C's padding at an inner structure's end.
+ - **The object moves**: a by-pointer call held in C while a young
+   collection and a relocation run beside it; what C wrote is in the
+   object after. With no reference to the object but the call's.
+ - **Nothing fails after the call**: with the heap made nearly full
+   before the call, the call is refused before C or it answers whole;
+   never C called and then an error. A broken variant that makes the
+   result's instance after the call.
+ - **A changed class**: position 3, with a variable added, removed and
+   retyped, by one worker while another holds the binding cached and
+   while a call is held in C. A broken variant with no staleness. A
+   layout variable overwritten from Smalltalk with garbage, with a
+   shorter and with a longer list: refused at the resolve, and the VM
+   reads nothing outside the object (run under the address sanitizer).
+ - **First call and second call** of each shape, as part 1's rule says.
+ - **An image**: saved with structure objects and a resolved binding,
+   loaded, the call answers. A release image and a native image call
+   `gettimeofday` and `div` through structures.
+ - **Both compilers** agree on each form and each refusal; the type
+   checker reads the kernel's own example.
+ - New primitives take every integer of `ExtremeIntegerTests` and the
+   VM's own objects, and join the list of primitives that write.
+ - Each broken variant is named with the check it fails, and each new
+   rule has its row in `docs/INVARIANTS.md` in the commit that adds it.
+   A test built narrower than its line here is said as narrower.
+
+## The bar
+
+The cost rule, written 2026-12-26 before any number of the product's
+path. Release builds, aligned as `docs/lessons/measuring.md` says, the
+start and the final commit interleaved, medians, a control row beside
+every reading.
+
+ - **C1.** No call without a structure is slower: the two-scalar and
+   four-scalar rows and a call of `labs` are each within 3 percent of
+   the start, interpreted and under the hot JIT. The control moves less
+   than that, or the reading is not taken.
+ - **C2.** A call that passes a 4-field structure by value costs at most
+   2.00 of the same call with four scalars.
+ - **C3.** `gettimeofday` through a `TimeVal` by pointer, both fields
+   read after, costs at most the by-hand way of part 1.
+ - A reading that is not met is said first, with what was found about
+   why. The rule is not changed after the numbers.
+
+And:
+
+ - `just arc-check` passes, and `interpret` and each checked function of
+   the hot path are the start's, or each difference is named with its
+   reason.
+ - Both kernel test runs at `--verify-level all` right, interpreted and
+   under `--jit all`.
+ - Every test above exists or is named as not built, with the reason.
+ - The fast gate `failed=0` on the final code commit, with the plain
+   thread sanitizer and the address sanitizer over the foreign suites.
+   `tsan-load`, `linux`, the apps and the devices are the night's and
+   the week's, and said as not run.
+
+## Rules of the house that bind here
+
+`docs/PROCESS.md`'s constraints, and `AGENTS.md`'s rules for the core:
+`unsafe` on every unsafe construct, no ARC traffic, class or existential
+on a call's path, every call to the system through
+`Sources/KajoVM/Platform/`, no oop across the host surface. From the
+earlier parts of calling C: the first use of a binding is a path of its
+own; a primitive that writes a slot refuses what `instVarAt:put:`
+refuses; a thing is marked before it is released; nothing after a call
+can fail the primitive. The trust boundary is the primitive: what
+Smalltalk can write is checked where the VM reads it.
+
+## Not in this module
+
+Unions, bit fields, packed structures, variadic functions, callbacks,
+generating bindings from headers, a form for a structure that differs
+between systems (the author writes a class for each), a view of bytes
+(way B).
+
+## Deliverables
+
+The code and its tests; "As measured" and "As built" at this file's
+end, what is not met first; the author's page; ADR 0017's "Built" note;
+the rows in `docs/INVARIANTS.md`; `docs/STATUS.md` and
+`docs/STRUCTURE.md` where a cell or an entry point moves; the files
+under `~/kajo-scratch/ffi/structures-build/`; the hand-back's map.
+
+## Open questions (build the recommended option; decisions only)
+
+1. Is an instance of a subclass of the declared structure accepted?
+   Recommended: no in this version, refused with a line that says so.
+2. Does by pointer write back when C took the structure as `const`?
+   Recommended: every field is written back; a notation for "in only"
+   waits for a binding that needs it.
+3. Where does the layout lie in a release image? Recommended: position
+   2. If it does not work with the seal, say what does and build that.
+4. Is a structure result's instance made by `basicNew`, with no
+   `initialize` sent? Recommended: yes; the VM sends nothing during a
+   call.
+
