@@ -48,7 +48,7 @@ Exception >> frames [
 	[ctx notNil and: [out size < 64]] whileTrue: [
 		out add: ctx method printString.
 		ctx := ctx sender].
-	origin isNil ifTrue: [^ out asArray].
+	(origin isNil or: [origin isEmpty]) ifTrue: [^ out asArray].
 	out isEmpty ifTrue: [^ origin].
 	^ origin , #('(signalled again in)') , out asArray
 ]

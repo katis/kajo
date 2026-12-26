@@ -8,7 +8,8 @@ Class {
 		'promise',
 		'process',
 		'cancelled',
-		'failing'
+		'failing',
+		'priority'
 	]
 }
 
@@ -33,6 +34,7 @@ GroupTask >> setGroup: aTaskGroup block: aBlock signal: aSharedSignal [
 	block := aBlock.
 	cancelled := false.
 	failing := false.
+	priority := ProcessorScheduler activeProcess priority.
 	promise := Promise basicNew setSignal: aSharedSignal group: aTaskGroup task: self; yourself
 ]
 
@@ -53,10 +55,10 @@ GroupTask >> handles: anException ^<Boolean> [
 
 { #category : #running }
 GroupTask >> ask [
-	"Inside the group's lock: ask the task to stop. The mark comes first: a Process that has had no turn yet refuses the ask, and reads the mark at its first turn."
+	"Inside the group's lock: ask the task to stop. The mark comes first: a Process that has had no turn yet refuses the ask, and reads the mark at its first turn. One that waits for its place (atMost:) is over at once."
 	cancelled ifTrue: [^ self].
 	cancelled := true.
-	process primInterrupt: 1
+	process isNil ifTrue: [self over] ifFalse: [process primInterrupt: 1]
 ]
 
 { #category : #running }
@@ -77,14 +79,14 @@ GroupTask >> runTask [
 
 { #category : #running }
 GroupTask >> start: aSemaphore [
-	"Inside the group's lock."
-	process := self fork: #runTask with: nil priority: nil main: false exit: aSemaphore
+	"Inside the group's lock. With the priority of who spawned it: another task may be the one that starts it (atMost:)."
+	process := self fork: #runTask with: nil priority: priority main: false exit: aSemaphore
 ]
 
 { #category : #testing }
 GroupTask >> hasEnded ^<Boolean> [
-	"With no Process it was never started, and never will be."
-	^ process isNil or: [process isTerminated]
+	"With no Process it waits for its place (atMost:), or was never started and never will be."
+	^ process isNil ifTrue: [promise isSettled] ifFalse: [process isTerminated]
 ]
 
 { #category : #testing }

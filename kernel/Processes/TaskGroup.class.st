@@ -4,6 +4,8 @@
 
 run: answers what its block answers, once every task has ended. The first error of a task stops the others and is signalled where run: was sent. However the block is left (an error, a return, a terminate), the tasks are stopped and waited for.
 
+TaskGroup run: aBlock within: 10 seconds is the same with a limit: when the time has passed the tasks are stopped and TimedOut is signalled. A failure and a limit stop the tasks, never the block of run:.
+
 TaskGroup independent is a group whose tasks fail alone. onError:do: gives a block for their errors; an error with no block is written on the Transcript. Whoever made the group sends cancel when it is no longer wanted, and wait to know that everything has ended.
 
 What to know:
@@ -15,6 +17,7 @@ What to know:
  - The block of onError:do: runs in the task that failed, and no cancel cuts it. It may send cancel, to its own group or another. It should not send wait: two such blocks that cancel and then wait for each other's group wait for ever. Leave the wait to who owns the group.
  - wait is an error for a group the sender runs inside: the group of its task, one whose run: block it is in, and every group around those.
  - Process>>terminate of the Process in run: gives up after Process unwindBudgetMs. Its tasks have been asked to stop by then, and end on their own.
+ - atMost: limits how many tasks run at once; the others wait for a place. A task that waits for one that has no place yet can wait for ever: do not spawn in a limited group from its own tasks and then ask the value.
  - An exit block that never ends holds its group.
  - A run: whose group somebody cancels signals nothing for it: it answers what its block answers. A block that asks a cancelled promise gets TaskCancelled.
  - promise answers one that somebody else settles, a call that a task did not make. The group waits for it as for a task; cancel cancels it and waits for nobody. When it broke and nobody has sent it value, whenResolved: or whenBroken: by the time the group ends, its error is the group's, as a task's is.
@@ -34,9 +37,20 @@ Class {
 		'runner',
 		'first',
 		'taken',
-		'promises'
+		'promises',
+		'clock',
+		'limit',
+		'running',
+		'queue'
 	]
 }
+
+{ #category : #accessing }
+TaskGroup >> atMost: aNumber <Integer> ^<Self> [
+	"At most so many tasks run at once from now on; the others start as places come free, in the order they were spawned."
+	aNumber < 1 ifTrue: [^ self error: 'atMost: takes a number of 1 or more'].
+	[] ensure: [signal critical: [limit := aNumber. self startQueued]]
+]
 
 { #category : #accessing }
 TaskGroup >> outer ^<TaskGroup | Nil> [
@@ -69,6 +83,8 @@ TaskGroup >> setIndependent: aBoolean [
 	taken := false.
 	handlers := #().
 	promises := OrderedCollection new.
+	running := 0.
+	queue := OrderedCollection new.
 	outer := TaskGroup enclosing
 ]
 
@@ -119,7 +135,9 @@ TaskGroup >> seeToTheDead [
 			dead do: [:t | | e |
 				e := Error new messageText: 'a task ended without unwinding (a VM error, or its Process was ended where it stood)'; yourself.
 				t promise settle: #broken with: e.
-				(self record: e) ifFalse: [unheard add: e]]].
+				t == clock ifFalse: [running := running - 1].
+				(self record: e) ifFalse: [unheard add: e]].
+			self startQueued].
 		unheard do: [:e | e reportUnhandled].
 		dead do: [:t | t promise react]]
 ]
@@ -154,9 +172,9 @@ TaskGroup >> task: aTask failedWith: anError [
 
 { #category : #private }
 TaskGroup >> allEnded [
-	"Inside the lock: whether every task has ended. Those that ended are dropped, but for one that died and that nobody has seen to."
+	"Inside the lock: whether every task has ended. Those that ended are dropped, but for one that died and that nobody has seen to. The clock of a limit counts only once the group has stopped."
 	self prune.
-	^ tasks isEmpty and: [promises allSatisfy: [:p | p isSettled]]
+	^ (tasks isEmpty or: [closed not and: [tasks size = 1 and: [tasks first == clock]]]) and: [promises allSatisfy: [:p | p isSettled]]
 ]
 
 { #category : #private }
@@ -172,17 +190,32 @@ TaskGroup >> prune [
 ]
 
 { #category : #private }
+TaskGroup >> startQueued [
+	"Inside the lock, and in an exit block: start tasks while there are places."
+	[queue notEmpty and: [limit isNil or: [running < limit]]] whileTrue: [ | t |
+		t := queue removeFirst.
+		t promise isSettled ifFalse: [
+			running := running + 1.
+			t start: signal semaphore]]
+]
+
+{ #category : #private }
 TaskGroup >> stop [
 	"Inside the lock, and in an exit block: from now on nothing starts, and every task has its mark and its ask before anybody waits for one. A promise with no task is over at once: the signal wakes who waits for it."
 	closed := true.
 	tasks do: [:t | t ask].
+	queue := OrderedCollection new.
 	promises do: [:p | p settle: #cancelled with: nil].
 	signal semaphore signal
 ]
 
 { #category : #private }
 TaskGroup >> taskIsOver: aTask [
-	signal critical: [aTask over]
+	"In the task's exit block: its place is free."
+	signal critical: [
+		aTask over.
+		aTask == clock ifFalse: [running := running - 1].
+		self startQueued]
 ]
 
 { #category : #private }
@@ -251,12 +284,13 @@ TaskGroup >> evaluate: aBlock [
 ]
 
 { #category : #'running a block' }
-TaskGroup >> run: aBlock [
+TaskGroup >> run: aBlock within: millisecondsOrNil [
 	"The block, the wait, the exit. An error that was recorded and that nobody was given, because this was left another way, is reported."
 	| answer |
 	runner := ProcessorScheduler activeProcess.
 	^ [
-		[answer := self evaluate: aBlock.
+		[millisecondsOrNil ifNotNil: [:ms | self startClock: ms].
+		answer := self evaluate: aBlock.
 		self waitUntil: [self allEnded].
 		[] ensure: [self seeToTheUnasked]] ensure: [self close].
 		first isNil ifTrue: [answer] ifFalse: [
@@ -267,11 +301,23 @@ TaskGroup >> run: aBlock [
 
 { #category : #'running a block' }
 TaskGroup >> start: aTask [
-	"Inside the lock, and in an exit block: read whether the group has stopped, register, start."
+	"Inside the lock, and in an exit block: read whether the group has stopped, register, start if there is a place."
 	closed ifTrue: [^ aTask promise settle: #cancelled with: nil].
 	tasks size + promises size >= pruneAt ifTrue: [self prune].
 	tasks add: aTask.
-	aTask start: signal semaphore
+	queue addLast: aTask.
+	self startQueued
+]
+
+{ #category : #'running a block' }
+TaskGroup >> startClock: milliseconds [
+	"The limit of run:within: is a task of the group that waits, so that the exit of run: stops it and waits for it like any other. It fails for the group without an error of its own: no debugger stops."
+	[] ensure: [signal critical: [
+		clock := GroupTask basicNew setGroup: self block: [
+			(Delay forMilliseconds: milliseconds) wait.
+			[] ensure: [signal critical: [self record: (TimedOut new after: milliseconds; yourself)]]] signal: signal; yourself.
+		tasks add: clock.
+		clock start: signal semaphore]]
 ]
 
 { #category : #'instance creation' }
@@ -288,7 +334,13 @@ TaskGroup class >> new [
 { #category : #'instance creation' }
 TaskGroup class >> run: aBlock <[TaskGroup, ^Dynamic]> ^<Dynamic> [
 	"Evaluate aBlock with a group and answer its value when everything in the group has ended. The first error of a task stops the others and is signalled here."
-	^ (self basicNew setIndependent: false; yourself) run: aBlock
+	^ (self basicNew setIndependent: false; yourself) run: aBlock within: nil
+]
+
+{ #category : #'instance creation' }
+TaskGroup class >> run: aBlock <[TaskGroup, ^Dynamic]> within: milliseconds <Integer> ^<Dynamic> [
+	"As run:, for at most so long (10 seconds is a number of milliseconds): then every task is stopped and TimedOut is signalled here, once they have ended."
+	^ (self basicNew setIndependent: false; yourself) run: aBlock within: milliseconds
 ]
 
 { #category : #private }

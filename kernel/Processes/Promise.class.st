@@ -2,6 +2,8 @@
 
 A promise is settled once: resolved with a value, broken with an error, or cancelled. value answers when the task has ended, its exit blocks run. Each Process that asks a broken promise gets a copy of the error of its own: the same class and variables, and frames that begin with those of the task that failed. A cancelled one signals TaskCancelled to who asks; no whenResolved: or whenBroken: block runs for it.
 
+valueWithin: gives up after a time: a limit is a cancel with a clock, so the promise is cancelled, for whoever else asks it too, and who gave the limit gets TimedOut.
+
 whenResolved: and whenBroken: do not wait. The block runs in the Process that settles the promise, or at once in the sender when that has happened.
 
 Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:. One that a group should own is made by TaskGroup>>promise."
@@ -50,16 +52,35 @@ Promise >> answer [
 { #category : #asking }
 Promise >> value ^<Dynamic> [
 	"Wait until the value is known and answer it. A broken promise signals its error here, a cancelled one TaskCancelled. In the block of a run: whose group has stopped for an error, that error."
-	| own |
+	self waitUnless: [false].
+	^ self answer
+]
+
+{ #category : #asking }
+Promise >> valueWithin: milliseconds <Integer> ^<Dynamic> [
+	"As value, for at most so long (10 seconds is a number of milliseconds). Then the promise is cancelled and this signals TimedOut; it does not wait for the task to end."
+	| limit answered |
+	limit := Delay forMilliseconds: milliseconds.
+	answered := [
+		limit start: signal semaphore.
+		self waitUnless: [limit hasPassed]] ensure: [limit stop].
+	answered ifTrue: [^ self answer].
+	self cancel.
+	^ TimedOut new after: milliseconds; signal
+]
+
+{ #category : #asking }
+Promise >> waitUnless: aBlock [
+	"Wait until there is something to answer, and answer true; or until aBlock, looked at with each signal, is true, and answer false."
+	| own answered |
 	own := false.
 	signal critical: [asked := true].
-	group isNil
-		ifTrue: [signal waitUntil: [self isOver]]
-		ifFalse: [group waitUntil: [
-			(own := task notNil and: [task process == ProcessorScheduler activeProcess])
-				or: [self isOver or: [group stopsItsBlock]]]].
+	self waitUntil: [
+		own := task notNil and: [task process == ProcessorScheduler activeProcess].
+		answered := self isOver or: [group notNil and: [group stopsItsBlock]].
+		own or: [answered or: aBlock]].
 	own ifTrue: [^ self error: 'a task cannot wait for its own value'].
-	^ self answer
+	^ answered
 ]
 
 { #category : #asking }
@@ -108,6 +129,12 @@ Promise >> settleNow: aSymbol with: anObject [
 ]
 
 { #category : #private }
+Promise >> waitUntil: aBlock [
+	"With a group, its wait: that sees to a task that died."
+	^ group isNil ifTrue: [signal waitUntil: aBlock] ifFalse: [group waitUntil: aBlock]
+]
+
+{ #category : #private }
 Promise >> when: aSymbol do: aBlock [
 	| now |
 	signal critical: [
@@ -131,7 +158,7 @@ Promise >> cancel ^<Self> [
 	[] ensure: [signal critical: [
 		task isNil
 			ifTrue: [(self settle: #cancelled with: nil) ifTrue: [signal semaphore signal]]
-			ifFalse: [self isSettled ifFalse: [task ask]]]].
+			ifFalse: [self isSettled ifFalse: [task ask. signal semaphore signal]]]].
 	(task notNil and: [task process == ProcessorScheduler activeProcess and: [self isSettled not]])
 		ifTrue: [ProcessorScheduler activeProcess terminateUnwinding]
 ]

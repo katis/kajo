@@ -93,6 +93,12 @@ Integer >> asFraction ^<Fraction> [
 	^ Fraction numerator: self denominator: 1
 ]
 
+{ #category : #coercion }
+Integer >> seconds ^<Integer> [
+	"In milliseconds, as time limits and Delays take it: promise valueWithin: 10 seconds."
+	^ self * 1000
+]
+
 { #category : #printing }
 Integer >> asString ^<String> [
 	^ self printString

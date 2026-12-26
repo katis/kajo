@@ -16,6 +16,12 @@ Class {
 }
 
 { #category : #accessing }
+Delay >> hasPassed ^<Boolean> [
+	"After start:. True by the time its signal comes: the timer is armed after deadline is read, on the same clock."
+	^ Smalltalk microsecondClock >= deadline
+]
+
+{ #category : #accessing }
 Delay >> milliseconds [
 	^ milliseconds
 ]
@@ -41,13 +47,25 @@ Delay >> setMilliseconds: n [
 ]
 
 { #category : #accessing }
-Delay >> wait [
-	semaphore := Semaphore new.
+Delay >> start: aSemaphore [
+	"Signal aSemaphore once when the time has passed, for a Process that waits for something else too (Promise>>valueWithin:). Whoever sends this sends stop."
+	semaphore := aSemaphore.
 	deadline := Smalltalk microsecondClock + (milliseconds * 1000).
 	remaining := milliseconds * 1000.
 	self class register: self.
-	self delay: milliseconds signal: semaphore.
-	[semaphore wait] ensure: [self class unregister: self]
+	self delay: milliseconds signal: semaphore
+]
+
+{ #category : #accessing }
+Delay >> stop [
+	"The time matters no more. The VM's timer runs on: its signal may still come."
+	self class unregister: self
+]
+
+{ #category : #accessing }
+Delay >> wait [
+	self start: Semaphore new.
+	[semaphore wait] ensure: [self stop]
 ]
 
 { #category : #snapshots }
@@ -65,9 +83,9 @@ Delay >> pendingFor: microseconds [
 
 { #category : #snapshots }
 Delay >> rearm [
-	"Arm the VM's timer again for the time left at the save, from now."
+	"Arm the VM's timer again for the time left at the save, from now; up to a whole millisecond, so that hasPassed is true at its signal."
 	deadline := Smalltalk microsecondClock + remaining.
-	self delay: remaining // 1000 signal: semaphore
+	self delay: remaining + 999 // 1000 signal: semaphore
 ]
 
 { #category : #accessing }

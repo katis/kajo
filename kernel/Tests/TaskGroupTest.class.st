@@ -29,6 +29,12 @@ TaskGroupTest >> errorOf: aBlock [
 ]
 
 { #category : #private }
+TaskGroupTest >> hasNothingLeft: aTaskGroup [
+	"The group's list of tasks, the clock of a limit among them (its second variable)."
+	^ (aTaskGroup instVarAt: 2) allSatisfy: [:t | t hasEnded]
+]
+
+{ #category : #private }
 TaskGroupTest >> sorted: aSharedQueue [
 	| out |
 	out := OrderedCollection new.
@@ -280,6 +286,23 @@ TaskGroupTest >> testAHandlerThatCancelsItsGroupRunsToItsEnd [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testALimitOnOneWaiterLeavesTheOthersWaiting [
+	| p gate others done early |
+	p := Promise new.
+	done := SharedQueue new.
+	gate := TaskGroup independent.
+	others := (1 to: 4) collect: [:i | [done nextPut: p value] fork].
+	self await: [others allSatisfy: [:o | o state == #waiting]].
+	early := gate spawn: [Semaphore new wait].
+	self check: (self errorOf: [early valueWithin: 5]) class is: TimedOut.
+	self assert: (others allSatisfy: [:o | o isTerminated not]).
+	p resolve: 3.
+	self check: {done next. done next. done next. done next} is: #(3 3 3 3).
+	gate cancel.
+	gate wait
+]
+
+{ #category : #tests }
 TaskGroupTest >> testANestedRunIsCancelledFromOutside [
 	| log group in inner outer |
 	log := SharedQueue new.
@@ -355,6 +378,32 @@ TaskGroupTest >> testAPromisesCancelEndsItsTaskAlone [
 	self deny: b isSettled.
 	group cancel.
 	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAQueuedTaskIsCancelledWithoutABeginning [
+	"By its promise, by its group, and by the failure of another; who waits for it wakes."
+	| group first second woke e |
+	woke := Semaphore new.
+	group := TaskGroup independent.
+	group atMost: 1.
+	first := group spawn: [Semaphore new wait].
+	second := group spawn: [self error: 'must not run'].
+	[e := self errorOf: [second value]. woke signal] fork.
+	second cancel.
+	woke wait.
+	self check: e class is: TaskCancelled.
+	self assert: second task process isNil.
+	second := group spawn: [self error: 'must not run'].
+	group cancel.
+	group wait.
+	self assert: (first isCancelled and: [second isCancelled and: [second task process isNil]]).
+	e := self errorOf: [TaskGroup run: [:g |
+		g atMost: 1.
+		g spawn: [1 / 0].
+		second := g spawn: [Semaphore new wait]]].
+	self check: e class is: ZeroDivide.
+	self assert: second isCancelled
 ]
 
 { #category : #tests }
@@ -477,6 +526,20 @@ TaskGroupTest >> testATaskThatCancelsItsOwnGroupInAnExitBlockFinishesTheBlock [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testATaskThatDiedGivesItsPlaceBack [
+	| group first second |
+	group := TaskGroup independent.
+	group atMost: 1.
+	first := group spawn: [Semaphore new wait].
+	second := group spawn: [7].
+	self await: [first task process state == #waiting].
+	first task process primTerminate.
+	self check: second value is: 7.
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
 TaskGroupTest >> testATaskThatWasEndedWhereItStoodStopsTheOthers [
 	"The one before it only an ask ends, so a wait for the tasks in order would never see it."
 	| e first |
@@ -592,6 +655,46 @@ TaskGroupTest >> testAnInnerTaskCancelsTheOuterGroup [
 	group wait.
 	self assert: p isCancelled.
 	self check: (self sorted: log) is: #(#outer)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAtMostRaisedStartsThoseThatWait [
+	| group first second |
+	group := TaskGroup independent.
+	group atMost: 1.
+	first := group spawn: [Semaphore new wait].
+	second := group spawn: [8].
+	self assert: second task process isNil.
+	group atMost: 2.
+	self check: second value is: 8.
+	self should: [group atMost: 0] raise: Error.
+	group cancel.
+	group wait.
+	self assert: first isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAtMostRunsNoMoreAtOnce [
+	"Three have begun before one may go on; the most that ran together is counted by the tasks."
+	| in gate lock now most answers |
+	in := Semaphore new.
+	gate := Semaphore new.
+	lock := Mutex new.
+	now := 0.
+	most := 0.
+	answers := TaskGroup run: [:group | | promises |
+		group atMost: 3.
+		promises := (1 to: 12) collect: [:i | group spawn: [
+			lock critical: [now := now + 1. most := most max: now].
+			in signal.
+			gate wait.
+			lock critical: [now := now - 1].
+			i]].
+		3 timesRepeat: [in wait].
+		12 timesRepeat: [gate signal].
+		(promises collect: [:p | p value]) asArray].
+	self check: answers is: (1 to: 12) asArray.
+	self check: most is: 3
 ]
 
 { #category : #tests }
@@ -750,6 +853,32 @@ TaskGroupTest >> testRunWhoseProcessIsTerminatedLeavesNothingBehind [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testRunWithinAnswersWhatCameInTime [
+	"The clock does not hold the group, and has ended with it."
+	| group e |
+	self check: (TaskGroup run: [:g | group := g. (g spawn: [5]) value] within: 600 seconds) is: 5.
+	self assert: (self hasNothingLeft: group).
+	e := self errorOf: [TaskGroup run: [:g | group := g. g spawn: [1 / 0]] within: 600 seconds].
+	self check: e class is: ZeroDivide.
+	self assert: (self hasNothingLeft: group)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testRunWithinStopsTheTasksAndSignalsTimedOut [
+	| log e p group |
+	log := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:g |
+		group := g.
+		p := self spawnWaiting: g log: log as: #task.
+		#notAnswered] within: 20].
+	self check: e class is: TimedOut.
+	self check: e milliseconds is: 20.
+	self assert: p task process isTerminated.
+	self check: (self sorted: log) is: #(#task).
+	self assert: (self hasNothingLeft: group)
+]
+
+{ #category : #tests }
 TaskGroupTest >> testTheErrorKeepsTheFramesOfTheTaskThatFailed [
 	| frames |
 	frames := [TaskGroup run: [:group | group spawn: [3 foo]]] on: Error do: [:e | e frames].
@@ -854,6 +983,13 @@ TaskGroupTest >> testTwoWaitersOfABrokenPromiseEachGetACopy [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testValueInTheBlockOfARunWhoseLimitPassed [
+	| e |
+	e := self errorOf: [TaskGroup run: [:g | (g spawn: [Semaphore new wait]) value] within: 20].
+	self check: e class is: TimedOut
+]
+
+{ #category : #tests }
 TaskGroupTest >> testValueInTheBlockOfAStoppedRunSignalsTheFirstError [
 	"The block waits for one task while another fails; the error counts once."
 	| reports e |
@@ -879,6 +1015,45 @@ TaskGroupTest >> testValueOfATaskThatWasEndedWhereItStood [
 	self assert: p isBroken.
 	group cancel.
 	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testValueWithinAnswersWhatCameInTime [
+	"The value, the error, and of a promise with no task; the limit is far off."
+	| group gate p |
+	group := TaskGroup independent.
+	group onError: Error do: [:e | nil].
+	gate := Semaphore new.
+	p := group spawn: [gate wait. 5].
+	gate signal.
+	self check: (p valueWithin: 600 seconds) is: 5.
+	self check: (self errorOf: [(group spawn: [1 / 0]) valueWithin: 600 seconds]) class is: ZeroDivide.
+	p := Promise new.
+	[p resolve: 6] fork.
+	self check: (p valueWithin: 600 seconds) is: 6.
+	p := Promise new.
+	self check: (self errorOf: [p valueWithin: 1]) class is: TimedOut.
+	self assert: p isCancelled.
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testValueWithinGivesUpAndCancels [
+	"The task never answers, so the limit is what ends the wait. Another that asks gets TaskCancelled."
+	| group p e other done |
+	done := Semaphore new.
+	group := TaskGroup independent.
+	p := group spawn: [Semaphore new wait].
+	[other := self errorOf: [p value]. done signal] fork.
+	e := self errorOf: [p valueWithin: 20].
+	self check: e class is: TimedOut.
+	self check: e messageText is: 'not done after 20 ms'.
+	done wait.
+	self check: other class is: TaskCancelled.
+	group wait.
+	self assert: p isCancelled.
+	group cancel
 ]
 
 { #category : #tests }
