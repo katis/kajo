@@ -194,8 +194,9 @@ DebugStop >> terminate [
 
 { #category : #commands }
 DebugStop >> terminateReplyTo: aReplyTo session: aSession [
-	"The stopped Process ends after its unwind blocks; the request's Process that queued this waits for it (terminate)."
+	"The stopped Process ends after its unwind blocks; the request's Process that queued this waits for it (terminate). An error that stopped a task of a TaskGroup counts from here: the developer lets the task go, and its group is told before the unwinding."
 	self leave.
+	exception ifNotNil: [:e | GroupTask active ifNotNil: [:t | t fail: e]].
 	process unwindToEnd
 ]
 

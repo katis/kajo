@@ -1,0 +1,835 @@
+"TaskGroup, Promise and the path of a task's error (docs/modules/task-groups-kernel.md, part 3; the model, docs/models/task-group.md). Every order asserted is made with Semaphores, and every wait is for progress. What was compared is printed on each run. With the workers the run has: the forced orders hold with any number, and what depends on the scheduler (a task with no turn yet, the runners terminated anywhere) prints how often it was met."
+Class {
+	#name : #TaskGroupTest,
+	#superclass : #TestCase
+}
+
+{ #category : #private }
+TaskGroupTest >> await: aBlock [
+	"Progress, never a clock: a test that hangs here is ended by its gate."
+	[aBlock value] whileFalse: [ProcessorScheduler yield]
+]
+
+{ #category : #private }
+TaskGroupTest >> check: actual is: expected [
+	"Compare, and print what was compared on every run."
+	Transcript showLine: testSelector , ': ' , actual printString.
+	self assert: actual equals: expected
+]
+
+{ #category : #private }
+TaskGroupTest >> error: aString in: aCollection [
+	^ TaskGroupProbeError new reports: aCollection; messageText: aString; yourself
+]
+
+{ #category : #private }
+TaskGroupTest >> errorOf: aBlock [
+	"The error aBlock signals, or its value."
+	^ aBlock on: Error do: [:e | e]
+]
+
+{ #category : #private }
+TaskGroupTest >> sorted: aSharedQueue [
+	| out |
+	out := OrderedCollection new.
+	[aSharedQueue isEmpty] whileFalse: [out add: aSharedQueue next].
+	^ out asArray sort: [:a :b | a <= b]
+]
+
+{ #category : #private }
+TaskGroupTest >> spawnWaiting: aGroup log: aCollection as: aSymbol [
+	"A task that only an ask ends, in its wait when this answers."
+	| in p |
+	in := Semaphore new.
+	p := aGroup spawn: [[in signal. Semaphore new wait] ensure: [aCollection nextPut: aSymbol]].
+	in wait.
+	^ p
+]
+
+{ #category : #private }
+TaskGroupTest >> stop: aProcess [
+	"Ask it to end, as terminate does, and wait for its end without terminate's bound: a clock."
+	self await: [aProcess isTerminated or: [aProcess primInterrupt: 1]].
+	self await: [aProcess isTerminated]
+]
+
+{ #category : #scenarios }
+TaskGroupTest >> isTheOtherAskedWhenATaskHasFailed: aTaskGroupClass [
+	"The failed task has ended: was the other one asked? The release lets the broken variant end."
+	| failing other release ready done asked |
+	release := Semaphore new.
+	ready := Semaphore new.
+	done := Semaphore new.
+	[[aTaskGroupClass run: [:group |
+		other := group spawn: [release wait].
+		failing := group spawn: [self error: 'the first'].
+		ready signal]] on: Error do: [:e | nil].
+	done signal] fork.
+	ready wait.
+	self await: [failing task process isTerminated].
+	asked := other task isAsked.
+	release signal.
+	done wait.
+	^ asked
+]
+
+{ #category : #scenarios }
+TaskGroupTest >> isTheSecondAskedWhenTheFirstUnwinds: aTaskGroupClass [
+	"The exit block of the first task looks whether the second was asked. Its own cancel of the second lets the broken variant end."
+	| first second in asked |
+	in := Semaphore new.
+	[aTaskGroupClass run: [:group |
+		first := group spawn: [[in signal. Semaphore new wait] ensure: [asked := second task isAsked. second cancel]].
+		second := group spawn: [in signal. Semaphore new wait].
+		in wait.
+		in wait.
+		self error: 'leave the block']] on: Error do: [:e | nil].
+	^ asked
+]
+
+{ #category : #scenarios }
+TaskGroupTest >> leaveARunByReturn: aSharedQueue into: aCollection [
+	TaskGroup run: [:group |
+		aCollection add: (self spawnWaiting: group log: aSharedQueue as: #task).
+		^ #returned].
+	^ #notReturned
+]
+
+{ #category : #tests }
+TaskGroupTest >> testACancelRightAfterASpawnEndsATaskWithNoTurnYet [
+	"The ask is refused by a Process that had no turn; the task reads its mark. Which of them had a turn is the scheduler's: how many is printed."
+	| group ran promises |
+	ran := SharedQueue new.
+	100 timesRepeat: [
+		group := TaskGroup independent.
+		promises := (1 to: 4) collect: [:i | group spawn: [ran nextPut: i. Semaphore new wait]].
+		group cancel.
+		group wait.
+		self assert: (promises allSatisfy: [:p | p isCancelled and: [p task process isTerminated]])].
+	Transcript showLine: 'of 400 tasks cancelled at once ' , ran size printString , ' had begun their block'
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAFailureAfterACancelOfARunIsReported [
+	| reports in go p runner |
+	reports := SharedQueue new.
+	in := Semaphore new.
+	go := Semaphore new.
+	runner := [TaskGroup run: [:group |
+		p := group spawn: [[1] ensure: [in signal. go wait. (self error: 'late' in: reports) signal]].
+		Semaphore new wait]] fork.
+	in wait.
+	runner primInterrupt: 1.
+	self await: [p notNil and: [p task isAsked]].
+	go signal.
+	self await: [runner isTerminated].
+	self assert: p task process isTerminated.
+	self check: (self sorted: reports) is: #('late')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAFailureAfterACancelReachesTheGroup [
+	"The cancel finds the task in its exit block, which then fails."
+	| log group in go p |
+	log := SharedQueue new.
+	in := Semaphore new.
+	go := Semaphore new.
+	group := TaskGroup independent.
+	group onError: Error do: [:e | log nextPut: e messageText].
+	p := group spawn: [[1] ensure: [in signal. go wait. self error: 'late']].
+	in wait.
+	group cancel.
+	go signal.
+	group wait.
+	self check: (self sorted: log) is: #('late').
+	self assert: p isBroken
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAFailureAsksTheOthersBeforeItsTaskEnds [
+	self check: (self isTheOtherAskedWhenATaskHasFailed: TaskGroup) is: true
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAFailureAsksTheOthersFailsWithoutTheRule [
+	self check: (self isTheOtherAskedWhenATaskHasFailed: TaskGroupWhoseFailureStopsNobody) is: false
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAFailureBeforeACancelIsHandledOnce [
+	"The group's block has begun when the cancel comes, and runs to its end."
+	| log group in go p |
+	log := SharedQueue new.
+	in := Semaphore new.
+	go := Semaphore new.
+	group := TaskGroup independent.
+	group onError: Error do: [:e | log nextPut: #begun. in signal. go wait. log nextPut: #ended].
+	p := group spawn: [self error: 'failed'].
+	in wait.
+	group cancel.
+	go signal.
+	group wait.
+	self check: (self sorted: log) is: #(#begun #ended).
+	self assert: p isBroken
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAForkInTheBlockOfRunGoesToNoGroup [
+	"Known, and said in the class comment: the form is group spawn:."
+	| gate p |
+	gate := Semaphore new.
+	TaskGroup run: [:group | p := [gate wait] fork].
+	self deny: p isTerminated.
+	gate signal
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAHandlerThatCancelsItsGroupRunsToItsEnd [
+	"Two failures whose block cancels the group: neither block cuts the other."
+	| log group in go |
+	log := SharedQueue new.
+	in := Semaphore new.
+	go := Semaphore new.
+	group := TaskGroup independent.
+	group onError: Error do: [:e | log nextPut: #begun. in signal. go wait. group cancel. log nextPut: #ended].
+	2 timesRepeat: [group spawn: [self error: 'x']].
+	in wait.
+	in wait.
+	go signal.
+	go signal.
+	group wait.
+	self check: (self sorted: log) is: #(#begun #begun #ended #ended)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testANestedRunIsCancelledFromOutside [
+	| log group in inner outer |
+	log := SharedQueue new.
+	in := Semaphore new.
+	group := TaskGroup independent.
+	outer := group spawn: [TaskGroup run: [:g |
+		inner := self spawnWaiting: g log: log as: #inner.
+		in signal.
+		inner value]].
+	in wait.
+	group cancel.
+	group wait.
+	self assert: outer isCancelled.
+	self assert: inner task process isTerminated.
+	self check: (self sorted: log) is: #(#inner)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAProcessTerminatedInItsWaitStopsWaiting [
+	"Nobody cancelled the group. The others that wait are not left asleep, whichever of them led."
+	| group gate waiters done p |
+	group := TaskGroup independent.
+	gate := Semaphore new.
+	done := Semaphore new.
+	p := group spawn: [gate wait].
+	waiters := (1 to: 6) collect: [:i | [group wait. done signal] fork].
+	self await: [waiters allSatisfy: [:w | w state == #waiting]].
+	#(1 3 5) do: [:i | self stop: (waiters at: i)].
+	self deny: p task process isTerminated.
+	gate signal.
+	3 timesRepeat: [done wait].
+	self await: [waiters allSatisfy: [:w | w isTerminated]].
+	group cancel
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAPromiseWithNoTaskBehindIt [
+	"D4: step R1 resolves this class from a message's answer."
+	| p log done |
+	log := SharedQueue new.
+	done := Semaphore new.
+	p := Promise new.
+	p whenResolved: [:v | log nextPut: v]; whenBroken: [:e | log nextPut: #broken].
+	3 timesRepeat: [[log nextPut: p value. done signal] fork].
+	self deny: p isResolved.
+	self assert: (p resolve: 7).
+	3 timesRepeat: [done wait].
+	self deny: (p resolve: 8).
+	p whenResolved: [:v | log nextPut: v + 1].
+	self check: (self sorted: log) is: #(7 7 7 7 8).
+	p := Promise new.
+	p whenResolved: [:v | log nextPut: #resolved]; whenBroken: [:e | log nextPut: e class name asString].
+	self assert: (p breakWith: ZeroDivide new).
+	self check: (self errorOf: [p value]) class is: ZeroDivide.
+	self check: (self sorted: log) is: {'ZeroDivide'}.
+	p := Promise new.
+	p whenResolved: [:v | log nextPut: v]; whenBroken: [:e | log nextPut: e].
+	p cancel.
+	self check: (self errorOf: [p value]) class is: TaskCancelled.
+	self assert: log isEmpty
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAPromisesCancelEndsItsTaskAlone [
+	| log group a b |
+	log := SharedQueue new.
+	group := TaskGroup independent.
+	a := self spawnWaiting: group log: log as: #a.
+	b := self spawnWaiting: group log: log as: #b.
+	a cancel.
+	self check: (self errorOf: [a value]) class is: TaskCancelled.
+	self check: (self sorted: log) is: #(#a).
+	self deny: b isSettled.
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testASpawnAfterACancelStartsNothing [
+	| group p ran |
+	ran := false.
+	group := TaskGroup independent.
+	group cancel.
+	p := group spawn: [ran := true].
+	group wait.
+	self assert: p isCancelled.
+	self assert: p task process isNil.
+	self deny: ran.
+	self check: (self errorOf: [p value]) class is: TaskCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testASpawnBeforeACancelIsCancelled [
+	| group p |
+	group := TaskGroup independent.
+	p := group spawn: [Semaphore new wait].
+	group cancel.
+	group wait.
+	self assert: p isCancelled.
+	self assert: p task process isTerminated
+]
+
+{ #category : #tests }
+TaskGroupTest >> testASpawnFromOutsideAfterRunHasAnsweredStartsNothing [
+	| group p |
+	TaskGroup run: [:g | group := g].
+	p := group spawn: [1].
+	self assert: p isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskInACCallEndsWhenTheCallReturns [
+	"The group waits for it. Tried until the task was seen in C both before and after the cancel."
+	| source target cell tries met |
+	Foreign isAvailable ifFalse: [^ self].
+	source := ByteArray new: 4000000.
+	1 to: source size by: 7 do: [:i | source at: i put: i \\ 251].
+	target := ByteArray new: (LibZ compressBound: source size).
+	tries := 0.
+	met := false.
+	[met or: [tries = 50]] whileFalse: [ | group p log stop |
+		tries := tries + 1.
+		stop := false.
+		log := SharedQueue new.
+		cell := ByteArray new: 8.
+		group := TaskGroup independent.
+		p := group spawn: [[[stop] whileFalse: [
+			1 to: 8 do: [:i | cell at: i put: ((target size bitShift: (i - 1) * -8) bitAnd: 255)].
+			LibZ compress: target length: cell from: source size: source size]] ensure: [log nextPut: #ensure]].
+		self await: [(Foreign primCallOf: p task process) notNil].
+		group cancel.
+		met := (Foreign primCallOf: p task process) notNil.
+		stop := true.
+		group wait.
+		self assert: p task process isTerminated.
+		self assert: p isCancelled.
+		self check: (self sorted: log) is: #(#ensure)].
+	Transcript showLine: 'in C when it was cancelled: ' , met printString , ' at try ' , tries printString.
+	self assert: met
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskInARunCancelsItsOwnGroup [
+	| log group p |
+	log := SharedQueue new.
+	group := TaskGroup independent.
+	p := group spawn: [TaskGroup run: [:inner |
+		self spawnWaiting: inner log: log as: #inner.
+		group cancel.
+		log nextPut: #after]].
+	group wait.
+	self assert: p isCancelled.
+	self check: (self sorted: log) is: #(#inner)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskOfAnIndependentGroupFailsAlone [
+	| reports group a b gate |
+	reports := SharedQueue new.
+	gate := Semaphore new.
+	group := TaskGroup independent.
+	a := group spawn: [gate wait. 5].
+	b := group spawn: [(self error: 'alone' in: reports) signal].
+	self check: (self errorOf: [b value]) messageText is: 'alone'.
+	self deny: a task isAsked.
+	gate signal.
+	self check: a value is: 5.
+	self check: (self sorted: reports) is: #('alone').
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskThatCancelsItsOwnGroupEndsInItsCancel [
+	| log group other |
+	log := SharedQueue new.
+	group := TaskGroup independent.
+	other := self spawnWaiting: group log: log as: #other.
+	group spawn: [[group cancel. log nextPut: #after] ensure: [log nextPut: #ensure]].
+	group wait.
+	self check: (self sorted: log) is: #(#ensure #other).
+	self assert: other isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskThatCancelsItsOwnGroupInAnExitBlockFinishesTheBlock [
+	"As an ask would have it. The Process's own terminate would cut the block."
+	| log group p |
+	log := SharedQueue new.
+	group := TaskGroup independent.
+	p := group spawn: [[1] ensure: [group cancel. log nextPut: #restOfTheBlock]. log nextPut: #after].
+	group wait.
+	self check: (self sorted: log) is: #(#restOfTheBlock).
+	self assert: p isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskThatWasEndedWhereItStoodStopsTheOthers [
+	"The one before it only an ask ends, so a wait for the tasks in order would never see it."
+	| e first |
+	e := self errorOf: [TaskGroup run: [:group | | dead in |
+		first := group spawn: [Semaphore new wait].
+		in := Semaphore new.
+		dead := group spawn: [in signal. Semaphore new wait].
+		in wait.
+		dead task process primTerminate]].
+	self assert: (e messageText beginsWith: 'a task ended without unwinding').
+	self assert: first isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATaskWhoseFirstTurnFindsItsMarkRunsNoBlock [
+	"The same order made by hand, with any number of workers: marked before it is started."
+	| group task ended ran |
+	ran := false.
+	ended := Semaphore new.
+	group := TaskGroup independent.
+	task := GroupTask basicNew setGroup: group block: [ran := true] signal: SharedSignal new; yourself.
+	task instVarAt: 5 put: true.
+	self assert: task isAsked.
+	task start: ended.
+	ended wait.
+	self deny: ran.
+	self assert: task promise isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testATasksOwnValueIsAnError [
+	| group e |
+	group := TaskGroup independent.
+	e := Promise new.
+	group spawn: [e resolve: (self errorOf: [GroupTask active promise value])].
+	self check: e value messageText is: 'a task cannot wait for its own value'.
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAnErrorCountsWhenTheDeveloperLetsTheTaskGo [
+	"The path of a development image, whose host this one need not be: the task stops, the other runs on, and the terminate of the stop tells the group."
+	| reports e other failing done gate |
+	Smalltalk isReleaseImage ifTrue: [^ self].
+	reports := SharedQueue new.
+	gate := Semaphore new.
+	done := Semaphore new.
+	[e := self errorOf: [TaskGroup run: [:group |
+		other := group spawn: [gate wait. #ranOn].
+		failing := group spawn: [[(self error: 'stopped' in: reports) signal] on: Error do: [:x | Debugger stop: x]]]].
+	done signal] fork.
+	self await: [failing notNil and: [failing task process notNil and: [(Debugger stopOf: failing task process) notNil]]].
+	self await: [failing task process state == #waiting].
+	self deny: other task isAsked.
+	gate signal.
+	self await: [other task process isTerminated].
+	self assert: other isResolved.
+	self deny: failing isSettled.
+	self assert: (Debugger stopOf: failing task process) terminate notNil.
+	done wait.
+	self check: e messageText is: 'stopped'.
+	self check: reports size is: 0
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAnErrorOfAHandlerIsReported [
+	| reports group p |
+	reports := SharedQueue new.
+	group := TaskGroup independent.
+	group onError: Error do: [:e | (self error: 'the handler' in: reports) signal].
+	p := group spawn: [(self error: 'the task' in: reports) signal].
+	self check: (self errorOf: [p value]) messageText is: 'the task'.
+	self check: (self sorted: reports) is: #('the handler').
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAnErrorThatATerminatedRunRecordedIsReported [
+	| reports p in runner |
+	reports := SharedQueue new.
+	in := Semaphore new.
+	runner := [TaskGroup run: [:group |
+		p := group spawn: [(self error: 'the task' in: reports) signal].
+		self await: [p task process isTerminated].
+		in signal.
+		Semaphore new wait]] fork.
+	in wait.
+	self stop: runner.
+	self check: (self sorted: reports) is: #('the task')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAnErrorThatRunDoesNotSignalIsReported [
+	"The block fails on its own after a task's error was recorded: both reach somebody."
+	| reports e p |
+	reports := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group |
+		p := group spawn: [(self error: 'the task' in: reports) signal].
+		self await: [p task process isTerminated].
+		self error: 'the block']].
+	self check: e messageText is: 'the block'.
+	self check: (self sorted: reports) is: #('the task')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testAnInnerTaskCancelsTheOuterGroup [
+	| log group p |
+	log := SharedQueue new.
+	group := TaskGroup independent.
+	p := group spawn: [[TaskGroup run: [:inner | inner spawn: [group cancel]. Semaphore new wait]] ensure: [log nextPut: #outer]].
+	group wait.
+	self assert: p isCancelled.
+	self check: (self sorted: log) is: #(#outer)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testCancelWaitsForNothing [
+	"The task's exit block waits for this Process, so a cancel that waited would never answer."
+	| gate group p in |
+	gate := Semaphore new.
+	in := Semaphore new.
+	group := TaskGroup independent.
+	p := group spawn: [[in signal. Semaphore new wait] ensure: [gate wait]].
+	in wait.
+	group cancel.
+	self deny: p task process isTerminated.
+	gate signal.
+	group wait.
+	self assert: p task process isTerminated.
+	self assert: p isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testCancellingIsNotAnError [
+	| log group in |
+	log := SharedQueue new.
+	in := Semaphore new.
+	group := TaskGroup independent.
+	group onError: Error do: [:e | log nextPut: #handler].
+	group spawn: [
+		[[in signal. Semaphore new wait] on: Error do: [:e | log nextPut: #onDo]] ensure: [log nextPut: #ensure]].
+	in wait.
+	group cancel.
+	group wait.
+	self check: (self sorted: log) is: #(#ensure)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testEveryTaskIsAskedBeforeAnyIsWaitedFor [
+	self check: (self isTheSecondAskedWhenTheFirstUnwinds: TaskGroup) is: true
+]
+
+{ #category : #tests }
+TaskGroupTest >> testEveryTaskIsAskedBeforeAnyIsWaitedForFailsWithoutTheRule [
+	self check: (self isTheSecondAskedWhenTheFirstUnwinds: TaskGroupThatWaitsBeforeItAsks) is: false
+]
+
+{ #category : #tests }
+TaskGroupTest >> testManyGroupsWithFailuresAndTerminatesLeaveNothingAlive [
+	"Forty runners, each with six tasks and a nested run:; a third of the runners fail, a third are terminated by another Process, which may find them anywhere. When a runner has ended, every task it registered has."
+	| runners all lock alive kills |
+	lock := Mutex new.
+	all := (1 to: 40) collect: [:k | OrderedCollection new].
+	runners := (1 to: 40) collect: [:k | [
+		[TaskGroup run: [:group |
+			1 to: 5 do: [:i | | p |
+				p := group spawn: [i even ifTrue: [Semaphore new wait] ifFalse: [i]].
+				lock critical: [(all at: k) add: p]].
+			group spawn: [TaskGroup run: [:inner | | p |
+				p := inner spawn: [Semaphore new wait].
+				lock critical: [(all at: k) add: p].
+				p value]].
+			k \\ 3 = 0 ifTrue: [group spawn: [(self error: 'one' in: SharedQueue new) signal]].
+			k \\ 3 = 1 ifTrue: [self error: 'the block'].
+			Semaphore new wait]] on: Error do: [:e | nil]] fork].
+	kills := 0.
+	runners doWithIndex: [:r :k | k \\ 3 = 2 ifTrue: [kills := kills + 1. self stop: r]].
+	runners doWithIndex: [:r :k | k \\ 3 = 0 ifTrue: [self stop: r]].
+	self await: [runners allSatisfy: [:r | r isTerminated]].
+	alive := 0.
+	all do: [:each | each do: [:p | (p task process isNil or: [p task process isTerminated]) ifFalse: [alive := alive + 1]]].
+	Transcript showLine: 'terminated ' , kills printString , ' runners, tasks registered ' , (all inject: 0 into: [:n :each | n + each size]) printString.
+	self check: alive is: 0
+]
+
+{ #category : #tests }
+TaskGroupTest >> testOnErrorDoIsRefusedInRun [
+	self should: [TaskGroup run: [:group | group onError: Error do: [:e | nil]]] raise: Error
+]
+
+{ #category : #tests }
+TaskGroupTest >> testOnErrorDoRunsInTheTaskThatFailed [
+	| group got p other |
+	group := TaskGroup independent.
+	group onError: ZeroDivide do: [:e | got := {e class. GroupTask active}].
+	group onError: Error do: [:e | other := e class].
+	p := group spawn: [1 / 0].
+	group wait.
+	self check: got first is: ZeroDivide.
+	self assert: got last == p task.
+	p := group spawn: [3 foo].
+	group wait.
+	self check: other is: MessageNotUnderstood.
+	group cancel
+]
+
+{ #category : #tests }
+TaskGroupTest >> testRunAnswersItsBlocksValueOnceEveryTaskHasEnded [
+	| gate promises answer |
+	gate := Semaphore new.
+	answer := TaskGroup run: [:group |
+		promises := (1 to: 5) collect: [:i | group spawn: [gate wait. i * i]].
+		5 timesRepeat: [gate signal].
+		#block].
+	self check: answer is: #block.
+	self assert: (promises allSatisfy: [:p | p task process isTerminated]).
+	self check: (promises collect: [:p | p value]) asArray is: #(1 4 9 16 25)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testRunLeftByAReturnLeavesNothingBehind [
+	| log all |
+	log := SharedQueue new.
+	all := OrderedCollection new.
+	self check: (self leaveARunByReturn: log into: all) is: #returned.
+	self assert: all first task process isTerminated.
+	self check: (self sorted: log) is: #(#task)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testRunLeftByAnErrorOfItsBlockLeavesNothingBehind [
+	| log e p |
+	log := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group |
+		p := self spawnWaiting: group log: log as: #task.
+		self error: 'the block']].
+	self check: e messageText is: 'the block'.
+	self assert: p task process isTerminated.
+	self check: (self sorted: log) is: #(#task)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testRunWhoseProcessIsTerminatedLeavesNothingBehind [
+	| log in p runner |
+	log := SharedQueue new.
+	in := Semaphore new.
+	runner := [TaskGroup run: [:group |
+		p := self spawnWaiting: group log: log as: #task.
+		in signal.
+		Semaphore new wait]] fork.
+	in wait.
+	self stop: runner.
+	self assert: p task process isTerminated.
+	self check: (self sorted: log) is: #(#task)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testTheErrorKeepsTheFramesOfTheTaskThatFailed [
+	| frames |
+	frames := [TaskGroup run: [:group | group spawn: [3 foo]]] on: Error do: [:e | e frames].
+	self check: frames first is: 'Object>>doesNotUnderstand:'.
+	self check: (frames at: 2) is: 'TaskGroupTest>>[]'.
+	self assert: (frames includes: 'GroupTask>>runTask').
+	self assert: (frames indexOf: 'TaskGroup class>>run:') > (frames indexOf: 'GroupTask>>runTask')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testTheFirstErrorStopsTheOthersAndIsSignalledWhereRunWasSent [
+	| log e other |
+	log := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group |
+		other := self spawnWaiting: group log: log as: #other.
+		group spawn: [3 foo].
+		#notAnswered]].
+	self check: e class is: MessageNotUnderstood.
+	self check: e message selector is: #foo.
+	self check: (self sorted: log) is: #(#other).
+	self assert: other task process isTerminated.
+	self assert: other isCancelled
+]
+
+{ #category : #tests }
+TaskGroupTest >> testTheSecondErrorIsReportedAndNotSignalled [
+	"In one order: the second is in its exit block when the first stops the group, and then fails."
+	| reports e in go second |
+	reports := SharedQueue new.
+	in := Semaphore new.
+	go := Semaphore new.
+	e := self errorOf: [TaskGroup run: [:group |
+		second := group spawn: [[1] ensure: [in signal. go wait. (self error: 'second' in: reports) signal]].
+		in wait.
+		group spawn: [(self error: 'first' in: reports) signal].
+		self await: [second task isAsked].
+		go signal]].
+	self check: e messageText is: 'first'.
+	self check: (self sorted: reports) is: #('second')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testTwoFailuresTellSomebodyOnceEach [
+	"Both tasks are about to fail, in an exit block so that the first failure's ask ends neither before it has: run: signals one and the other is reported, whichever was first."
+	| reports e in go |
+	10 timesRepeat: [
+		reports := SharedQueue new.
+		in := Semaphore new.
+		go := Semaphore new.
+		e := self errorOf: [TaskGroup run: [:group |
+			#('a' 'b') do: [:name | group spawn: [[1] ensure: [in signal. go wait. (self error: name in: reports) signal]]].
+			in wait.
+			in wait.
+			go signal.
+			go signal]].
+		self check: ({e messageText. reports next} sort: [:x :y | x <= y]) is: #('a' 'b').
+		self assert: reports isEmpty]
+]
+
+{ #category : #tests }
+TaskGroupTest >> testTwoHandlersThatCancelEachOthersGroup [
+	| log a b in go |
+	log := SharedQueue new.
+	in := Semaphore new.
+	go := Semaphore new.
+	a := TaskGroup independent.
+	b := TaskGroup independent.
+	a onError: Error do: [:e | in signal. go wait. b cancel. log nextPut: #a].
+	b onError: Error do: [:e | in signal. go wait. a cancel. log nextPut: #b].
+	a spawn: [self error: 'x'].
+	b spawn: [self error: 'y'].
+	in wait.
+	in wait.
+	go signal.
+	go signal.
+	a wait.
+	b wait.
+	self check: (self sorted: log) is: #(#a #b)
+]
+
+{ #category : #tests }
+TaskGroupTest >> testTwoWaitersOfABrokenPromiseEachGetACopy [
+	"Both are in their handler at once: one exception for both would fail in the first one's return."
+	| group p in out got go |
+	group := TaskGroup independent.
+	in := Semaphore new.
+	go := Semaphore new.
+	out := Semaphore new.
+	got := SharedQueue new.
+	group onError: Error do: [:e | nil].
+	p := group spawn: [1 / 0].
+	2 timesRepeat: [[got nextPut: ([p value] on: ZeroDivide do: [:e | in signal. go wait. e return: e]). out signal] fork].
+	in wait.
+	in wait.
+	go signal.
+	go signal.
+	out wait.
+	out wait.
+	self deny: got next == got next.
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testValueInTheBlockOfAStoppedRunSignalsTheFirstError [
+	"The block waits for one task while another fails; the error counts once."
+	| reports e |
+	reports := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group | | waiting |
+		waiting := group spawn: [Semaphore new wait].
+		group spawn: [(self error: 'the other' in: reports) signal].
+		waiting value.
+		#notReached]].
+	self check: e messageText is: 'the other'.
+	self check: reports size is: 0
+]
+
+{ #category : #tests }
+TaskGroupTest >> testValueOfATaskThatWasEndedWhereItStood [
+	| group p e |
+	group := TaskGroup independent.
+	p := group spawn: [Semaphore new wait].
+	self await: [p task process state == #waiting].
+	p task process primTerminate.
+	e := self errorOf: [p value].
+	self assert: (e messageText beginsWith: 'a task ended without unwinding').
+	self assert: p isBroken.
+	group cancel.
+	group wait
+]
+
+{ #category : #tests }
+TaskGroupTest >> testWaitIsNotRefusedForAGroupMadeInside [
+	| p |
+	TaskGroup run: [:group |
+		p := group spawn: [ | own |
+			own := TaskGroup independent.
+			own spawn: [1].
+			own wait.
+			#waited].
+		self check: p value is: #waited]
+]
+
+{ #category : #tests }
+TaskGroupTest >> testWaitIsRefusedInsideTheGroup [
+	"By a task of it, in the block of its run:, by a task further in, and by a task of a run: sent in its block by a Process that is no task."
+	| refused |
+	refused := OrderedCollection new.
+	TaskGroup run: [:group |
+		(group spawn: [refused add: (self errorOf: [group wait]) messageText]) value.
+		refused add: (self errorOf: [group wait]) messageText.
+		(group spawn: [TaskGroup run: [:inner | (inner spawn: [refused add: (self errorOf: [group wait]) messageText]) value]]) value.
+		(group spawn: [TaskGroup run: [:middle | (middle spawn: [
+			TaskGroup run: [:inner | (inner spawn: [refused add: (self errorOf: [group wait]) messageText]) value]]) value]]) value.
+		TaskGroup run: [:inner | (inner spawn: [refused add: (self errorOf: [group wait]) messageText]) value]].
+	self check: refused size is: 5.
+	self assert: (refused allSatisfy: [:text | text beginsWith: 'wait: the sender runs inside'])
+]
+
+{ #category : #tests }
+TaskGroupTest >> testWhenResolvedAndWhenBrokenOfATask [
+	| group log gate a b |
+	group := TaskGroup independent.
+	group onError: Error do: [:e | nil].
+	log := SharedQueue new.
+	gate := Semaphore new.
+	a := group spawn: [gate wait. 5].
+	b := group spawn: [gate wait. 1 / 0].
+	a whenResolved: [:v | log nextPut: v printString]; whenBroken: [:e | log nextPut: #wrong].
+	b whenResolved: [:v | log nextPut: #wrong]; whenBroken: [:e | log nextPut: e class name asString].
+	gate signal.
+	gate signal.
+	group wait.
+	self check: (self sorted: log) is: #('5' 'ZeroDivide')
+]

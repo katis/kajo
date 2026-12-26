@@ -18,7 +18,7 @@ ReflectionTest >> testHierarchy [
 { #category : #accessing }
 ReflectionTest >> testInstanceVariableNames [
 	self assert: (Smalltalk instanceVariableNamesOf: Association) = #(#key #value).
-	self assert: (Smalltalk instanceVariableNamesOf: KeyNotFound) = #(#messageText #signalContext #handlerContext #outerContext #key).
+	self assert: (Smalltalk instanceVariableNamesOf: KeyNotFound) = #(#messageText #signalContext #handlerContext #outerContext #origin #key).
 	self assert: (Smalltalk instanceVariableNamesOf: Transcript class) = #(#stream #lock).
 	self assert: Association allInstVarNames = #(#key #value)
 ]

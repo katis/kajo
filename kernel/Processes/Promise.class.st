@@ -1,0 +1,165 @@
+"A value that is not known yet. value waits for it and answers it, or signals the error that came instead. TaskGroup>>spawn: answers the promise of what its block answers.
+
+A promise is settled once: resolved with a value, broken with an error, or cancelled. value answers when the task has ended, its exit blocks run. Each Process that asks a broken promise gets a copy of the error of its own: the same class and variables, and frames that begin with those of the task that failed. A cancelled one signals TaskCancelled to who asks; no whenResolved: or whenBroken: block runs for it.
+
+whenResolved: and whenBroken: do not wait. The block runs in the Process that settles the promise, or at once in the sender when that has happened.
+
+Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:."
+Class {
+	#name : #Promise,
+	#superclass : #Object,
+	#instVars : [
+		'signal',
+		'group',
+		'task',
+		'state',
+		'value',
+		'reactions'
+	]
+}
+
+{ #category : #accessing }
+Promise >> setSignal: aSharedSignal group: aTaskGroupOrNil task: aTaskOrNil [
+	signal := aSharedSignal.
+	group := aTaskGroupOrNil.
+	task := aTaskOrNil
+]
+
+{ #category : #accessing }
+Promise >> task ^<GroupTask | Nil> [
+	^ task
+]
+
+{ #category : #asking }
+Promise >> answer [
+	"What value answers or signals, once the promise is over or its group has stopped the block of run: that asks."
+	group ifNotNil: [:g | g raiseInBlock ifNotNil: [:e | ^ e signal]].
+	state == #resolved ifTrue: [^ value].
+	state == #broken ifTrue: [^ value detached signal].
+	^ TaskCancelled new signal
+]
+
+{ #category : #asking }
+Promise >> value ^<Dynamic> [
+	"Wait until the value is known and answer it. A broken promise signals its error here, a cancelled one TaskCancelled. In the block of a run: whose group has stopped for an error, that error."
+	| own |
+	own := false.
+	group isNil
+		ifTrue: [signal waitUntil: [self isOver]]
+		ifFalse: [group waitUntil: [
+			(own := task notNil and: [task process == ProcessorScheduler activeProcess])
+				or: [self isOver or: [group stopsItsBlock]]]].
+	own ifTrue: [^ self error: 'a task cannot wait for its own value'].
+	^ self answer
+]
+
+{ #category : #asking }
+Promise >> whenBroken: aBlock <[Exception, ^Dynamic]> ^<Self> [
+	"Run aBlock with the error if the promise breaks. The error is a copy that was not signalled: read it, or signal it."
+	self when: #broken do: aBlock
+]
+
+{ #category : #asking }
+Promise >> whenResolved: aBlock <[Object, ^Dynamic]> ^<Self> [
+	"Run aBlock with the value once it is known."
+	self when: #resolved do: aBlock
+]
+
+{ #category : #private }
+Promise >> react [
+	"Run the blocks that waited for this, once the promise is settled."
+	| blocks |
+	signal critical: [blocks := reactions. reactions := nil].
+	blocks ifNotNil: [:all | all do: [:each | each first == state ifTrue: [self run: each last]]]
+]
+
+{ #category : #private }
+Promise >> run: aBlock [
+	aBlock cull: (state == #broken ifTrue: [value detached] ifFalse: [value])
+]
+
+{ #category : #private }
+Promise >> settle: aSymbol with: anObject [
+	"Inside the signal's lock. False when it was settled before."
+	state isNil ifFalse: [^ false].
+	value := anObject.
+	state := aSymbol.
+	^ true
+]
+
+{ #category : #private }
+Promise >> settleNow: aSymbol with: anObject [
+	"For who settles a promise from outside: whole, so that no terminate leaves it settled and its waiters asleep. The end of a task's Process is what wakes those of a task."
+	| done |
+	[] ensure: [
+		signal critical: [done := self settle: aSymbol with: anObject].
+		(done and: [task isNil]) ifTrue: [signal semaphore signal]].
+	done ifTrue: [self react].
+	^ done
+]
+
+{ #category : #private }
+Promise >> when: aSymbol do: aBlock [
+	| now |
+	signal critical: [
+		now := state == aSymbol.
+		state isNil ifTrue: [
+			reactions isNil ifTrue: [reactions := OrderedCollection new].
+			reactions add: {aSymbol. aBlock}]].
+	now ifTrue: [self run: aBlock]
+]
+
+{ #category : #settling }
+Promise >> breakWith: anException <Exception> ^<Boolean> [
+	"The error that came instead of the value. False, and nothing changes, when the promise was settled before."
+	^ self settleNow: #broken with: anException detached
+]
+
+{ #category : #settling }
+Promise >> cancel ^<Self> [
+	"Nobody wants the value any more. The task is asked to stop, and this does not wait for it: its exit blocks run, and a C function it is in returns first. Nothing happens when the promise is settled."
+	[] ensure: [signal critical: [
+		task isNil
+			ifTrue: [(self settle: #cancelled with: nil) ifTrue: [signal semaphore signal]]
+			ifFalse: [self isSettled ifFalse: [task ask]]]].
+	(task notNil and: [task process == ProcessorScheduler activeProcess and: [self isSettled not]])
+		ifTrue: [ProcessorScheduler activeProcess terminateUnwinding]
+]
+
+{ #category : #settling }
+Promise >> resolve: anObject <Object> ^<Boolean> [
+	"The value is anObject. False, and nothing changes, when the promise was settled before."
+	^ self settleNow: #resolved with: anObject
+]
+
+{ #category : #testing }
+Promise >> isBroken ^<Boolean> [
+	^ state == #broken
+]
+
+{ #category : #testing }
+Promise >> isCancelled ^<Boolean> [
+	^ state == #cancelled
+]
+
+{ #category : #testing }
+Promise >> isOver ^<Boolean> [
+	"Inside the signal's lock: whether value need not wait: a promise with a task is over when its Process has ended."
+	^ state notNil and: [task isNil or: [task hasEnded]]
+]
+
+{ #category : #testing }
+Promise >> isResolved ^<Boolean> [
+	"Whether the value is known. Not true of a broken or a cancelled promise."
+	^ state == #resolved
+]
+
+{ #category : #testing }
+Promise >> isSettled ^<Boolean> [
+	^ state notNil
+]
+
+{ #category : #'instance creation' }
+Promise class >> new ^<Promise> [
+	^ self basicNew setSignal: SharedSignal new group: nil task: nil; yourself
+]

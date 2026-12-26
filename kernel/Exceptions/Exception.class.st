@@ -6,7 +6,8 @@ Class {
 		'messageText <String | Nil>',
 		'signalContext',
 		'handlerContext',
-		'outerContext'
+		'outerContext',
+		'origin'
 	],
 	#classVars : [
 		'RetryMarker'
@@ -24,8 +25,22 @@ Exception >> description ^<String> [
 ]
 
 { #category : #defaults }
+Exception >> detached ^<Self> [
+	"A copy to signal in another Process, or in this one again: the same class and variables, none of the contexts, and the frames so far as text. One exception signalled by two Processes at once fails in the first (its handlerContext is the second's), so each waiter of a broken promise signals a copy of its own."
+	^ self copy forgetContexts: self frames
+]
+
+{ #category : #defaults }
+Exception >> forgetContexts: anArray ^<Self> [
+	signalContext := nil.
+	handlerContext := nil.
+	outerContext := nil.
+	origin := anArray
+]
+
+{ #category : #defaults }
 Exception >> frames [
-	"The methods from the signaling frame down, as 'Class>>selector' Strings."
+	"The methods from the signaling frame down, as 'Class>>selector' Strings. Of a copy that detached made: first those of the original."
 	| out ctx |
 	out := OrderedCollection new.
 	ctx := self signalerContext.
@@ -33,7 +48,9 @@ Exception >> frames [
 	[ctx notNil and: [out size < 64]] whileTrue: [
 		out add: ctx method printString.
 		ctx := ctx sender].
-	^ out asArray
+	origin isNil ifTrue: [^ out asArray].
+	out isEmpty ifTrue: [^ origin].
+	^ origin , #('(signalled again in)') , out asArray
 ]
 
 { #category : #defaults }
@@ -55,6 +72,13 @@ Exception >> messageText: aString <String> ^<Self> [
 Exception >> printOn: aStream <WriteStream> ^<Self> [
 	aStream nextPutAll: self class name.
 	messageText ifNotNil: [:t | aStream nextPutAll: ': '; nextPutAll: t]
+]
+
+{ #category : #defaults }
+Exception >> reportUnhandled [
+	"Nobody handled the receiver: the error and its frames on the Transcript."
+	Transcript showLine: 'Unhandled ' , self printString.
+	self frames do: [:f | Transcript showLine: '	' , f]
 ]
 
 { #category : #handling }
