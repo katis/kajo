@@ -748,3 +748,20 @@ as they are understood.
 - **Ceiling**: a bound on a loop that ends when another Process says so.
   It turns a hang into a failed check; it is sized under the wait above
   it at the slowest build's speed.
+
+## Task groups (2026-12-26)
+
+- **Task group**: an object that owns the Processes it starts
+  (`TaskGroup`). When it ends, everything in it has ended, and an error in
+  it reaches somebody. One made by `run:` stops at the first error and
+  signals it where `run:` was sent; in an **independent** one each task
+  fails alone.
+- **Task**: what `spawn:` starts in a task group: a block, the Process that
+  runs it and the promise of what it answers (`GroupTask`). A Process made
+  by `fork` is no task.
+- **Promise**: a value that is not known yet (`Promise`). It is settled
+  once: **resolved** with a value, **broken** with an error, or
+  **cancelled**. It need not have a task behind it.
+- **Ask** (of a task): the request that a task stops, taken at its next
+  send, or after the exit block it is in. **Cancel** marks and asks every
+  task and waits for none; **wait** answers when they have ended.

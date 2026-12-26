@@ -403,13 +403,14 @@ TaskGroupTest >> testAPromisesCancelEndsItsTaskAlone [
 { #category : #tests }
 TaskGroupTest >> testAQueuedTaskIsCancelledWithoutABeginning [
 	"By its promise, by its group, and by the failure of another; who waits for it wakes."
-	| group first second woke e |
+	| group first second woke e waiter |
 	woke := Semaphore new.
 	group := TaskGroup independent.
 	group atMost: 1.
 	first := group spawn: [Semaphore new wait].
 	second := group spawn: [self error: 'must not run'].
-	[e := self errorOf: [second value]. woke signal] fork.
+	waiter := [e := self errorOf: [second value]. woke signal] fork.
+	self await: [waiter state == #waiting].
 	second cancel.
 	woke wait.
 	self check: e class is: TaskCancelled.
