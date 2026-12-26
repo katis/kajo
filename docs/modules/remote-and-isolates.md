@@ -294,6 +294,16 @@ the other way (a call that waits lets the next one in) and pay with
 state that changes under a method. I would start with lines and no
 re-entry.
 
+**Step R1 broke this (2026-12-26, decision 153).** Five short programs
+stand still under a line with no re-entry, two of them the ones this
+study's own examples lead to (a block passed by reference that asks the
+object back, a listener). The default is now a line with re-entry for
+the waited chain: a call comes in while the holder waits for an answer
+that the call is part of, and only then, as a plain send in one Process
+can be called back. An object or a method can still say it needs no
+line, and D9's limit ends what still stands. No line at all lost the
+order of sends and whole updates with eight workers, silently.
+
 One known hole, left open on purpose: when a promise's answer turns out
 to be an object in the caller's own image, messages sent before and
 after that moment could take two paths and pass each other. Cap'n Proto
@@ -575,6 +585,13 @@ owner's to overturn.
   a server (`FakeDevClient` is this pattern). E runs it later, after
   the current turn; Kajo has no turns to wait for. A starting
   position: step R1 tries it.
+  **Withdrawn 2026-12-26 by the main session (decision 153), the
+  owner's to restore.** Of nine short programs five gave one answer
+  with a local receiver and another against the peer (an answer nobody
+  waited for, a return out of a passed block, an argument that does not
+  pass, a refusal at the send, an Array changed after it was sent). A
+  fake stands behind a connection inside the image, and a local
+  eventual send goes the same way.
 - **D11. The short form of a handle narrows the most** (part 4):
   `files / 'notes'` is read-only, and a writable one is asked for by
   name.
@@ -1526,6 +1543,22 @@ tables, the counts and the Ephemeron release work as described; how
 the line for each object behaves, and where it deadlocks; whether a
 local eventual send should run at once (D10); what one call costs in
 the image. Smalltalk only.
+
+*As found (2026-12-26, decision 153; the classes and `r1.md` are in
+`~/kajo-scratch/remote-messages/`, outside the repository).* The tables,
+the counts and the Ephemeron work, with four more rules (arguments
+become objects when the message is taken; an export with count zero
+stays while a call is in its line; a `Remote` that comes again while it
+is mourned is watched again; an answer after its cancel gives its
+counts back). The line and D10 did not stand: see "Order" and D10. A
+call and its `value` cost 41 microseconds with one worker and 70 with
+eight, against bounds of 20 and 100 written first; the Process is not
+the main cost. Part 1 also lacks: a message that says an answer will
+not be named again; `Remote` refusing `value`, `size`, `at:`, `at:put:`
+and `copy` itself; that a refusal comes at the send and not at `value`;
+that "one answer comes back" and D8 do not fit together as written; a
+`Remote` handed on to a third side (it works). Next: what a call needed
+of task groups, then the call's cost again, before any wire.
 
 **Step R1b, on paper beside it: the arrow in the grammar.** Both
 parsers' rules read, the `<` of a typed pattern and a negative literal

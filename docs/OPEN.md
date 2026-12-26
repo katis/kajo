@@ -16,11 +16,17 @@ Nothing here blocks work.
 2. Meanwhile, as decided (144): task groups as kernel classes and remote
    messages inside one image (`docs/modules/remote-and-isolates.md`).
    Task groups for groups that are handed over are built (152:
-   `TaskGroup`, `Promise`, the model in 150 and 151). Next on them, a
-   small step: `wait` and `run:` on the UI's event loop are errors in a
-   development image, and the class comment says that `run:` signals
-   the group's error also after its block handled `value`'s copy. Then
-   step R1, remote messages inside one image. `fork` as a spawn waits
+   `TaskGroup`, `Promise`, the model in 150 and 151), and `wait` and
+   `run:` on the UI's event loop are errors in development (153, not
+   pushed: see the tests below). Step R1 ran (153). Next, one build
+   agent, three parts: the two tests that failed `swift-test` say where
+   they stand and wait on progress; task groups get what a call needed
+   of them (`whenOver:`, a promise a group did not make, no ended task
+   kept, a wait that does not look at every task, an error told once
+   in an independent group), under a cost rule written first; then the
+   call again in the try against the same bound, with re-entry as the
+   line's default and no D10. No wire before that reads. Step R1b (the
+   arrow in both parsers, on paper) after it. `fork` as a spawn waits
    for the owner (below).
 
 ## With the owner
@@ -32,6 +38,11 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
+ - D10 is withdrawn by the main session after step R1 (153), to restore
+   if it reads wrong: an eventual send to a local object no longer runs
+   at once, because a test with a local stand-in passed where the real
+   peer fails (five of nine short programs). A stand-in goes behind a
+   connection inside the image.
  - Task groups (149): may every `fork` become owned at about three times
    today's cost with one worker (0.4 to 1.2 microseconds; nothing shows
    with eight)? Recommended yes. If yes, a Process knows its group by a
@@ -111,8 +122,8 @@ Nothing here blocks work.
 
  - Remote messages and confined code (144), after calling C from apps
    unless the owner wants it sooner: the module try ran (147) and stage 0
-   is built (148), task groups are (152). Then remote messages inside
-   one image. Stage 1's brief owes, from the
+   is built (148), task groups are (152), step R1 ran (153). Stage 1's
+   brief owes, from the
    try: a faster form of a name than a Binding read at every use (dear,
    147); a rule on a method's literals that holds at every install, not
    only at the make; a class that has a module before its name in the
@@ -187,6 +198,16 @@ Nothing here blocks work.
    frame must change them.
  - `mac-shell-tests` loses the name of a test that fails in its first
    run: the later run overwrites the record (152).
+ - A call inside one image costs 41 microseconds with one worker
+   against a bound of 20 written first (153); about 21 of it is not
+   split, and the Process is not the main cost. No wire until it is
+   read again.
+ - `(group spawn: []) value` costs 13.8 microseconds with one worker in
+   a group that lives on, 3.2 when a Semaphore tells the end (153).
+   Part 3 measured no cost. By reading, each wait looks at every kept
+   task.
+ - An Ephemeron cannot be given up: after a `release` it stays
+   registered until a collection (153).
  - Three rules of the task group (no ask between register and start,
    the mark before the ask, one cancel's asks whole) are held by the
    model and an exit block, with no kernel test that forces the order
@@ -253,6 +274,18 @@ Tests that can fail a gate with no fault in the change:
    A second time on 2026-12-26 in the same gate (151): its last line
    was "entering: the coordinator's spawn", and the same shape without
    the start's rule had just passed.
+ - `ForeignFastWayTests.aCallThatGoesAwayUnderAStopperWakesIt`, the
+   broken case, in the fast gate's `swift-test` on 2026-12-26 (153): its
+   wait for the worker to be held in C never came, and the case took
+   850 seconds where its waits are bounded by 120. Alone 20 of 20. Not
+   explained.
+ - `CloseBoundTests.aCloseWithAProcessThatCannotEndGivesUpAndSaysWhich`,
+   in the run after that one (153): the close found no live Process. By
+   reading, a host callback holds the Process by sleeping three seconds:
+   a clock, to be made a wait on progress.
+ - Three of four runs of `swift-test` failed on 2026-12-26, each on
+   another test that the change did not reach (151, 153). Whether the
+   bundle's load grew with the task group's tests is not known.
  - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in

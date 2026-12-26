@@ -661,3 +661,8 @@ the next person does.
    first costs minutes: six trials took 26 minutes and found two things
    (the import, the iPhone's library name) that a module built on the
    starting positions would have met in its tier.
+ - A class built from a measured prototype is measured again as built,
+   in its own brief. Part 1 of task groups measured a promise and its
+   registration at 1.2 microseconds; the classes of part 3 cost 13.8 for
+   a spawn and its `value`, found by the next step's control row, and a
+   bound of that step had been set from the 1.2 (decision 153).
