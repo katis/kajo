@@ -145,6 +145,7 @@ let coreWordTable: [String: CoreWordRow] = [
     "ForeignState.generation": .notPoint("relaxed only"),
     // The resume list's follow-up: the pending roots the calling-C table
     // holds, which `VM.isQuiescent` does not count.
+    "ForeignEntry.retired": .notPoint("calling C, structures: stored true once, under the table's lock, before an entry's roots are given back; read by a call that holds the entry, after which its layouts are compared; no model, no switch"),
     "ForeignState.tableRoots": .notPoint("the resume list's follow-up: seq_cst add after a binding's root is registered and subtract before one is given back, read under the pending lock by isQuiescent; no model, no switch"),
     // not taken
     "VMState.externalHead": .notPoint("no model, no switch"),
