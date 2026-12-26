@@ -489,3 +489,29 @@ under `~/kajo-scratch/ffi/structures-build/`; the hand-back's map.
    `initialize` sent? Recommended: yes; the VM sends nothing during a
    call.
 
+# As measured
+
+## Part 1: before the build (2026-12-26, d03eae4b)
+
+`~/kajo-scratch/ffi/structures-build/cost/`: `part1.txt` (every launch),
+`part1-read.txt`; `scripts/build.sh`, `run.sh` and `read.py` beside it. An
+aligned release `kajo` of d03eae4b (swift.org 6.4.4), one worker, seven
+rounds from 12:32 to 12:35 with the order rotated, the machine idle. Both
+columns of a row are one binary, launched as two arms: their ratio is the
+control. A value is the median over the rounds of the nanoseconds a call,
+the empty loop's own launch taken away; 2 000 000 calls, the third time.
+Under `--jit hot` every launch lowered 15 methods.
+
+| Row | Interpreted | the same again | Hot JIT | the same again |
+|---|--:|--:|--:|--:|
+| A call with two scalars (Int64, Int32) | 63.8 | 63.9 | 63.4 | 63.3 |
+| A call with four scalars (Int64 x 4) | 86.0 | 86.6 | 82.7 | 82.6 |
+| A call with four scalars (Int64, Int32, Double x 2) | 84.8 | 85.1 | 82.4 | 82.7 |
+| A call of `labs` | 55.2 | 54.7 | 55.4 | 54.7 |
+| `gettimeofday` by hand: a 16-byte buffer, both fields read after | 443.2 | 443.1 | 432.5 | 432.6 |
+| Control: `at:put:` of a byte | 8.4 | 8.6 | 14.6 | 14.6 |
+
+So the rule's bounds are: C2, 172 ns interpreted and 165 hot (the smaller
+of the two field sets decides each: 170 and 165); C3, 443 and 433. By hand
+means what a binding's author writes today: twelve `at:` and their shifts,
+the buffer made once outside the loop.
