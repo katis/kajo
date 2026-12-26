@@ -222,21 +222,38 @@ extension Configuration {
         return c
     }
 
-    /// Not in `all`: a handler that waits for the outer group, whose task
-    /// waits for the handler's.
+    /// A handler that waits for the outer group, whose task waits for the
+    /// handler's: its `wait` is refused.
     public static var handlerWaitsForOuterThatWaits: Configuration {
         var c = handlerCancelsOuterThatWaits
         c.handlersWait = true
         return c
     }
 
-    /// Not in `all`: a task of an inner `run:` waits for the outer group,
-    /// which is not its own and holds the task that waits for it.
+    /// A task of an inner `run:` waits for the outer group, which is not
+    /// its own and holds the task that waits for it.
     public static let innerWaitsForOuter = Configuration(
         programs: [[.run(0), .spawn(1), .endRun], [.run(1), .spawn(2), .endRun], [.wait(0)]],
         groupOf: [-1, 0, 1], kinds: [.run, .run])
 
-    /// Not in `all`: the block of `run:` sends `wait` to its own group, and
+    /// The same with a group between the two.
+    public static let innermostWaitsForOutermost = Configuration(
+        programs: [[.run(0), .spawn(1), .endRun], [.run(1), .spawn(2), .endRun], [.run(2), .spawn(3), .endRun], [.wait(0)]],
+        groupOf: [-1, 0, 1, 2], kinds: [.run, .run, .run])
+
+    /// A `run:` in the block of another, by a Process that is no task. A
+    /// task of the inner one waits for the outer, where a task dies of a VM
+    /// error beside one that only an ask ends.
+    public static let runInTheBlock = Configuration(
+        programs: [[.run(0), .spawn(1), .spawn(2), .run(1), .spawn(3), .endRun, .endRun], [.die], [.waitForever], [.wait(0)]],
+        groupOf: [-1, 0, 0, 1], kinds: [.run, .run])
+
+    /// The same two groups with failures in both, and P0 terminated.
+    public static let runInTheBlockTerminated = Configuration(
+        programs: [[.run(0), .spawn(1), .run(1), .spawn(2), .endRun, .endRun], [.fail], [.fail], [.terminate(0)]],
+        groupOf: [-1, 0, 1, -1], kinds: [.run, .run])
+
+    /// The block of `run:` sends `wait` to its own group, and
     /// a task dies of a VM error beside one that only an ask ends.
     public static let blockWaitsForItsOwn = Configuration(
         programs: [[.run(0), .spawn(1), .spawn(2), .wait(0), .endRun], [.die], [.waitForever]],
@@ -272,6 +289,9 @@ extension Configuration {
          ("handlerCancelsOuterThatWaits", handlerCancelsOuterThatWaits), ("handlersCancelEachOther", handlersCancelEachOther),
          ("handlerWaitsForAnother", handlerWaitsForAnother), ("taskCancelsItsOwn", taskCancelsItsOwn),
          ("taskInRunCancelsItsOwn", taskInRunCancelsItsOwn),
-         ("taskWaitsForItsOwn", taskWaitsForItsOwn), ("waiterIsAsked", waiterIsAsked), ("independentDies", independentDies)]
+         ("taskWaitsForItsOwn", taskWaitsForItsOwn), ("waiterIsAsked", waiterIsAsked), ("independentDies", independentDies),
+         ("innerWaitsForOuter", innerWaitsForOuter), ("innermostWaitsForOutermost", innermostWaitsForOutermost),
+         ("runInTheBlock", runInTheBlock), ("runInTheBlockTerminated", runInTheBlockTerminated),
+         ("blockWaitsForItsOwn", blockWaitsForItsOwn), ("handlerWaitsForOuterThatWaits", handlerWaitsForOuterThatWaits)]
     }
 }

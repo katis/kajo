@@ -1,7 +1,8 @@
 # Model: the task group's protocol
 
 Task groups, part 2 (`docs/modules/task-groups-kernel.md`), 2026-12-26;
-`cancel`, `wait` and handlers as decided after it, the same day.
+`cancel`, `wait` and handlers as decided after it, the same day; the
+refusals of `wait` in part 3, before the classes.
 `models/Sources/TaskGroupModel/` (`TaskGroup.swift` the protocol,
 `Configurations.swift` the programs), tests in
 `models/Tests/TaskGroupModelTests/`, on the shared explorer (`ModelKit`).
@@ -44,8 +45,13 @@ raise; the answer or the error.
 nothing, whoever sends it and to whichever group. A task that cancels its
 own group is asked too, so it ends in its `cancel`; in its handler it goes
 on to the handler's end, and then ends. `wait` answers when every task has
-ended; a task's `wait` on its own group is an error. The block of
-`onError:do:` (the handler) runs in the task that failed, in an exit block.
+ended. It is refused with an error for every group the sender runs inside:
+the group of its own task, one whose `run:` block it is in, and every group
+outside those. For the last, a group remembers the group it was made in: the
+one whose `run:` block its maker was in, or else the one of its maker's
+task. The block of `onError:do:` (the handler) runs in the task that failed,
+in an exit block; an error of its own, such as a refused `wait`, is reported
+and ends the handler.
 
 ## What this means for a caller
 
@@ -62,6 +68,9 @@ ended; a task's `wait` on its own group is an error. The block of
    a handler. It is safe when nothing in the other group waits for the
    handler's task or its group ("Does not hold"). A handler should send
    `cancel` and leave the wait to who owns the group.
+ - `wait` for a group that the sender runs inside is an error, however far
+   out that group is. The block of `run:` waits for a task through its
+   promise.
 
 ## Claims
 
@@ -73,8 +82,9 @@ ended; a task's `wait` on its own group is an error. The block of
 4. **`run:` and `wait` answer last.** At the step in which one answers,
    every task of its group has ended.
 5. **A handler that began runs to its end.** Seen at the end of every
-   run. (A handler whose Process dies of a VM error would be the
-   exception; no configuration has one.)
+   run: no ask cuts it. (An error of the handler's own ends it, and is
+   reported; a handler whose Process dies of a VM error would be the
+   exception, and no configuration has one.)
 
 An error counts from the moment the task's bottom handler has it. An ask
 that lands between the `signal` and that handler is a cancel that came
@@ -83,8 +93,8 @@ and is a new error of that task.
 
 ## Results
 
-All five claims hold in the 32 configurations with every rule on. The
-whole suite takes 1.3 s (`~/kajo-scratch/task-groups/part3b/run-2.txt`).
+All five claims hold in the 38 configurations with every rule on. The
+whole suite takes 1.6 s (`~/kajo-scratch/task-groups/part3/model-1.txt`).
 
 | Configuration | What it has | States |
 |---|---|---|
@@ -120,6 +130,12 @@ whole suite takes 1.3 s (`~/kajo-scratch/task-groups/part3b/run-2.txt`).
 | `taskWaitsForItsOwn` | A task sends `wait` to its own group | 203 |
 | `waiterIsAsked` | A task waits for a group nobody cancelled; P0 terminated | 1318 |
 | `independentDies` | A task dies of a VM error; `cancel` and `wait` | 798 |
+| `innerWaitsForOuter` | A task of an inner `run:` sends `wait` to the outer group | 108 |
+| `innermostWaitsForOutermost` | The same with a group between the two | 342 |
+| `runInTheBlock` | A `run:` in the block of another, in one Process; a task of the inner one waits for the outer, where a task dies | 669 |
+| `runInTheBlockTerminated` | The same two groups, a failure in each; P0 terminated | 8946 |
+| `blockWaitsForItsOwn` | The block of `run:` sends `wait` to its own group; a task dies | 513 |
+| `handlerWaitsForOuterThatWaits` | `handlerCancelsOuterThatWaits`, and the handler sends `wait` after its `cancel` | 3268 |
 
 ### The brief's rules, each off
 
@@ -169,10 +185,17 @@ is safe when it waits for its tasks only through their promises.
 | `handlerIsWhole` | claim 5 | A second handler's `cancel`, or one from outside, stops the first handler |
 | `leavingWaits` | claim 4 | P0 is terminated; `run:` is left after its cancel with a task alive |
 | `waitRefusesItsOwn` | claim 3 | A task waits for its own end |
+| `waitRefusesInTheBlock` | claim 3 | The block of `run:` waits for its group. A task dies of a VM error, which only `run:`'s own wait takes for a failure, and nobody asks the others |
+| `waitRefusesOuter` | claim 3 | An inner task, or a handler, waits for the outer group, whose task waits for the inner group |
+| `waitLooksAllTheWayOut` | claim 3 | The same from two groups further in |
+| `groupRemembersTheBlock` | claim 3 | A Process that is no task sends `run:` in the block of another `run:`. The inner group remembers no task, so its task's `wait` for the outer group is not refused; a task of the outer one dies and P0 is in the inner `run:` |
 | `waitCanBeAsked` | claim 3 | A task waits for a group nobody cancelled. The ask of the task does not end that wait |
 
+The brief says that a group remembers the task that made it. That is not
+enough: the last row is what it misses.
+
 Two sentences of the brief are not rules: off, nothing breaks in any of
-the 32 configurations.
+the 38 configurations.
 
  - "The sender is asked last" (`senderIsAskedLast`). A cancel's asks are
    whole, so the sender takes its own ask after them in any order. That it
@@ -183,7 +206,7 @@ the 32 configurations.
 
 ## Does not hold
 
-Five tests keep these, so that a change is seen.
+Three tests keep these, so that a change is seen.
 
  - **`terminate` of the Process in `run:`** ends it after about 1000 ms
    wherever it stands (`Process>>awaitUnwinding`), in the wait of its own
@@ -191,17 +214,10 @@ Five tests keep these, so that a change is seen.
    claims 1 and 2 (`cutOff`, 4640 states). An outer group's cancel has no
    such bound and is not concerned.
  - **`cancel` and then `wait` in a handler** can wait for ever, claim 3:
-   two handlers that do it to each other's group (`handlersWaitForEachOther`,
-   744 states), or a handler that does it to the outer group while the
-   outer task's exit block waits for the handler's group
-   (`handlerWaitsForOuterThatWaits`, 1987 states).
- - **A `wait` on an outer group** is not refused: the refusal looks at the
-   sender's own group. A task of an inner `run:` that waits for the outer
-   group waits for the task that waits for it, claim 3
-   (`innerWaitsForOuter`, 50 states).
- - **A `wait` in the block of `run:`, on its own group,** does not take a
-   task that died of a VM error for a failure, as `run:`'s own wait does.
-   Nobody asks the others, claim 3 (`blockWaitsForItsOwn`, 38 states).
+   two handlers that do it to each other's group
+   (`handlersWaitForEachOther`, 744 states). Neither runs inside the
+   other's group, so neither `wait` is refused. (A handler that does it to
+   a group it runs inside is refused.)
  - **A task of an independent group that dies of a VM error** is found by
    `wait` only. With `cancel` alone nobody reports it, claim 2
    (`independentDiesUnseen`, 99 states).
@@ -213,10 +229,12 @@ Five tests keep these, so that a change is seen.
    broken promise nobody asked), the debugger's stop in a task.
  - A block of `run:` that handles the error `value` raised and goes on.
  - An ended task dropped from the group's list.
- - A handler that signals an error or dies, or sends `wait` to its own
-   group.
+ - A handler that dies, or that signals another error than a refused
+   `wait`.
+ - An independent group that lives longer than the group it was made in: a
+   `wait` of its task for that group is refused too, though it could end.
  - An exit block of a task that never ends: it holds its group, as the
    brief says.
- - More than three tasks in a group, or groups more than two deep.
+ - More than three tasks in a group, or groups more than three deep.
  - That something happens soon. An order the scheduler never makes counts
    here as any other.

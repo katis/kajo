@@ -155,6 +155,30 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
         #expect(check("a task waits for itself", without(\.waitRefusesItsOwn, .taskWaitsForItsOwn)).violations[.noDeadlock] != nil)
     }
 
+    /// A task of an inner group that waits for the outer one waits for the
+    /// task that waits for it; from a handler too.
+    @Test func aWaitForAGroupTheSenderRunsInsideIsRefused() {
+        for (name, base) in [("a task", Configuration.innerWaitsForOuter), ("a handler", .handlerWaitsForOuterThatWaits)] {
+            #expect(check("\(name) waits for the outer group", without(\.waitRefusesOuter, base)).violations[.noDeadlock] != nil)
+        }
+    }
+
+    @Test func theRefusalLooksAllTheWayOut() {
+        #expect(check("two groups out", without(\.waitLooksAllTheWayOut, .innermostWaitsForOutermost)).violations[.noDeadlock] != nil)
+    }
+
+    /// Made in the block of a `run:` whose Process is no task, a group that
+    /// remembers only the task that made it remembers nothing.
+    @Test func aGroupRemembersTheBlockItWasMadeIn() {
+        #expect(check("a group forgets the block", without(\.groupRemembersTheBlock, .runInTheBlock)).violations[.noDeadlock] != nil)
+    }
+
+    /// A `wait` in the block of `run:` is not `run:`'s own: it does not
+    /// take a task that died for a failure, and nobody asks the others.
+    @Test func aWaitInTheBlockOfRunIsRefused() {
+        #expect(check("the block of run: waits, a task dies", without(\.waitRefusesInTheBlock, .blockWaitsForItsOwn)).violations[.noDeadlock] != nil)
+    }
+
     @Test func aWaitCanBeAsked() {
         #expect(check("a wait cannot be asked", without(\.waitCanBeAsked, .waiterIsAsked)).violations[.noDeadlock] != nil)
     }
@@ -190,19 +214,6 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
     /// that wait for each other's end never do.
     @Test func handlersThatWaitCanWaitForEachOther() {
         #expect(check("handlers wait for each other", .handlersWaitForEachOther).violations[.noDeadlock] != nil)
-        #expect(check("a handler waits for the outer group", .handlerWaitsForOuterThatWaits).violations[.noDeadlock] != nil)
-    }
-
-    /// The refusal looks at the sender's own group only: a task of an
-    /// inner `run:` that waits for the outer group waits for itself.
-    @Test func aWaitForAnOuterGroupIsNotRefused() {
-        #expect(check("an inner task waits for the outer group", .innerWaitsForOuter).violations[.noDeadlock] != nil)
-    }
-
-    /// A `wait` in the block of `run:` is not `run:`'s own: it does not
-    /// take a task that died for a failure, and nobody asks the others.
-    @Test func aWaitInTheBlockOfRunDoesNotSeeTheDead() {
-        #expect(check("the block of run: waits, a task dies", .blockWaitsForItsOwn).violations[.noDeadlock] != nil)
     }
 
     /// Only `wait` finds a task that died of a VM error.

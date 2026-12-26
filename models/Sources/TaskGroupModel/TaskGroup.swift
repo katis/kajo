@@ -148,6 +148,16 @@ public struct Configuration: Sendable {
     public var leavingWaits = true
     /// A `wait` sent by a task to its own group is refused with an error.
     public var waitRefusesItsOwn = true
+    /// So is one sent in the block of the group's own `run:`.
+    public var waitRefusesInTheBlock = true
+    /// And one for a group outside the sender's own: the sender runs
+    /// inside it.
+    public var waitRefusesOuter = true
+    /// That is seen however deep the sender is (off: one group out).
+    public var waitLooksAllTheWayOut = true
+    /// A group remembers the `run:` in whose block it was made (off: only
+    /// the group of the task that made it).
+    public var groupRemembersTheBlock = true
     /// The wait of a `wait` can be asked (`run:`'s own cannot).
     public var waitCanBeAsked = true
 
@@ -197,8 +207,9 @@ struct Proc: Hashable {
     /// The group a cancel is about; whether it is `run:`'s `ensure:`.
     var target: Int8 = -1
     var inEnsure = false
-    /// The group whose `run:` this Process is in.
-    var inRun: Int8 = -1
+    /// The groups whose `run:` this Process is in, the innermost last.
+    var runs: [Int8] = []
+    var inRun: Int8 { runs.last ?? -1 }
     var asked = false
     var unwinding = false
     var marked = false
@@ -241,11 +252,48 @@ struct Model: ExplorableModel {
     let n: Int
     /// The Process in each group's `run:` (-1 for an independent group).
     let owner: [Int]
+    /// The group in which each group was made (-1: none), as it remembers.
+    let outer: [Int]
 
     init(_ c: Configuration) {
         self.c = c
         n = c.programs.count
         owner = c.kinds.indices.map { g in c.programs.firstIndex { $0.contains(.run(g)) } ?? -1 }
+        outer = c.kinds.indices.map { g in Model.whereMade(g, c) }
+    }
+
+    /// A `run:` group is made at its `run`; an independent one by the first
+    /// Process whose code spawns in it, just before that.
+    static func whereMade(_ g: Int, _ c: Configuration) -> Int {
+        for (p, ops) in c.programs.enumerated() {
+            var open: [Int] = []
+            for op in ops {
+                switch op {
+                case .run(g): return c.groupRemembersTheBlock ? open.last ?? c.groupOf[p] : c.groupOf[p]
+                case .spawn(let k) where c.groupOf[k] == g && c.kinds[g] == .independent:
+                    return c.groupRemembersTheBlock ? open.last ?? c.groupOf[p] : c.groupOf[p]
+                case .run(let other): open.append(other)
+                case .endRun: open.removeLast()
+                default: break
+                }
+            }
+        }
+        return -1
+    }
+
+    /// Whether a `wait` of `p` for group `g` is refused.
+    func refuses(_ s: State, _ p: Int, _ g: Int) -> Bool {
+        if s.procs[p].runs.contains(Int8(g)) { return c.waitRefusesInTheBlock }
+        let mine = c.groupOf[p]
+        if mine == g { return c.waitRefusesItsOwn }
+        guard mine >= 0, c.waitRefusesOuter else { return false }
+        var o = outer[mine]
+        while o >= 0 {
+            if o == g { return true }
+            if !c.waitLooksAllTheWayOut { return false }
+            o = outer[o]
+        }
+        return false
     }
 
     func initialState() -> State {
@@ -376,7 +424,11 @@ struct Model: ExplorableModel {
         /// Back in the code that sent `cancel` or `wait`.
         func answered(_ m: inout State, _ p: Int, wait: Bool) {
             m.procs[p].sentWait = false
-            if !wait && (m.procs[p].inExit || m.procs[p].inHandler && c.handlersWait) {
+            if !wait && m.procs[p].inHandler && c.handlersWait && refuses(m, p, Int(m.procs[p].target)) {
+                // The handler's own error: its task reports it.
+                m.reached[n + p] = 1
+                m.procs[p].phase = .handlerRest
+            } else if !wait && (m.procs[p].inExit || m.procs[p].inHandler && c.handlersWait) {
                 m.procs[p].sentWait = true
                 m.procs[p].phase = .waitAll
             } else if m.procs[p].inExit {
@@ -446,7 +498,7 @@ struct Model: ExplorableModel {
                 }
                 switch c.programs[p][Int(me.at)] {
                 case .run(let g):
-                    m.procs[p].inRun = Int8(g)
+                    m.procs[p].runs.append(Int8(g))
                     m.procs[p].at += 1
                     add("\(name(p)) sends run: (group \(g))", m)
                 case .endRun:
@@ -524,9 +576,9 @@ struct Model: ExplorableModel {
                     m.procs[p].phase = .cancelMark
                     add("\(name(p)) sends cancel to group \(g)", m)
                 case .wait(let g):
-                    if mine == g && c.waitRefusesItsOwn {
+                    if refuses(s, p, g) {
                         fails(&m, p)
-                        add("\(name(p))'s wait on its own group is refused: an error", m)
+                        add("\(name(p))'s wait for group \(g), which it runs inside, is refused: an error", m)
                     } else {
                         m.procs[p].target = Int8(g)
                         m.procs[p].sentWait = true
@@ -709,17 +761,25 @@ struct Model: ExplorableModel {
                 let known = first == me.leaving && (c.copyIsKnown || !me.byCopy)
                 if first >= 0 && !known && c.leavingReports { m.reached[Int(first)] += 1 }
                 m.groups[g].ended = true
-                m.procs[p].inRun = -1
+                m.procs[p].runs.removeLast()
                 m.procs[p].inEnsure = false
                 m.procs[p].target = -1
                 m.procs[p].leaving = -1
                 m.procs[p].byCopy = false
                 if me.unwinding {
-                    m.procs[p].phase = .flag
+                    if m.procs[p].inRun >= 0 { leaveRun(&m, p) } else { m.procs[p].phase = .flag }
                 } else if me.leaving >= 0 {
-                    if mine >= 0 { m.reached[p] = 0; m.procs[p].phase = .failing } else { m.procs[p].phase = .flag }
+                    if m.procs[p].inRun >= 0 { fails(&m, p) } else if mine >= 0 { m.reached[p] = 0; m.procs[p].phase = .failing } else { m.procs[p].phase = .flag }
                 } else {
-                    while c.programs[p][Int(m.procs[p].at)] != .endRun { m.procs[p].at += 1 }
+                    var inner = 0
+                    while c.programs[p][Int(m.procs[p].at)] != .endRun || inner > 0 {
+                        switch c.programs[p][Int(m.procs[p].at)] {
+                        case .run: inner += 1
+                        case .endRun: inner -= 1
+                        default: break
+                        }
+                        m.procs[p].at += 1
+                    }
                     goOn(&m, p)
                 }
                 add("\(name(p))'s run: of group \(g) is left \(me.unwinding ? "by the ask" : me.leaving >= 0 ? "by an error" : "with its answer")", m, answers: g)
