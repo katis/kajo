@@ -496,5 +496,10 @@ are `TASK-1` to `TASK-15` in `docs/INVARIANTS.md`.
  - The native module of the kernel grew by 9.8 percent (4 145 032 bytes of
    text; 3 895 700 without the new tests, where the night before had
    3 774 140), so the size ceilings in `scripts/native-check.sh` moved.
+ - In a target that serves, an error that nobody handles stops its task and
+   `run:` waits for the developer. The kernel's tests run there too
+   (`testRunOfTheWholeKernelReplies`), so a Process of the test lets those
+   tasks go: 20 of 20 runs through the protocol passed. Any other test with
+   a failing task in a `run:` will hang there without one.
  - The three tests of the event loop do something only where a shell runs
    (`mac-shell-tests`); `kajo test` prints that it has no loop.

@@ -3,7 +3,9 @@ Class {
 	#name : #TaskGroupTest,
 	#superclass : #TestCase,
 	#instVars : [
-		'startedLoop'
+		'startedLoop',
+		'developer',
+		'letGo'
 	]
 }
 
@@ -38,6 +40,21 @@ TaskGroupTest >> hasNothingLeft: aTaskGroup [
 ]
 
 { #category : #private }
+TaskGroupTest >> isOfThisTest: aDebugStop [
+	"A stop is listed a moment before it has noted its frames: then not yet."
+	| frames |
+	frames := aDebugStop notedSummary at: 'frames' ifAbsent: [#()].
+	^ frames anySatisfy: [:f | (f at: 'method') beginsWith: 'TaskGroupTest>>']
+]
+
+{ #category : #private }
+TaskGroupTest >> letTasksGo [
+	((Debugger stops reject: [:s | letGo includes: s]) select: [:s | self isOfThisTest: s]) do: [:s |
+		letGo add: s.
+		s command: #terminateReplyTo:session: arguments: #() replyTo: {OrderedCollection new. nil}]
+]
+
+{ #category : #private }
 TaskGroupTest >> sorted: aSharedQueue [
 	| out |
 	out := OrderedCollection new.
@@ -62,8 +79,22 @@ TaskGroupTest >> stop: aProcess [
 	self await: [aProcess isTerminated]
 ]
 
+{ #category : #private }
+TaskGroupTest >> stopDeveloper [
+	developer ifNotNil: [:d | self stop: d].
+	developer := nil
+]
+
+{ #category : #running }
+TaskGroupTest >> setUp [
+	"In a target that serves, an error that nobody handles stops its task for a debugger, and run: waits until the developer lets the task go. A Process stands in for the developer here, for the stops of these tests only."
+	letGo := OrderedCollection new.
+	Debugger stopsErrors ifTrue: [developer := [[true] whileTrue: [self letTasksGo. (Delay forMilliseconds: 1) wait]] fork]
+]
+
 { #category : #running }
 TaskGroupTest >> tearDown [
+	self stopDeveloper.
 	startedLoop == true ifTrue: [UIEventLoop stop]
 ]
 
@@ -606,6 +637,7 @@ TaskGroupTest >> testAnErrorCountsWhenTheDeveloperLetsTheTaskGo [
 	"The path of a development image, whose host this one need not be: the task stops, the other runs on, and the terminate of the stop tells the group."
 	| reports e other failing done gate |
 	Smalltalk isReleaseImage ifTrue: [^ self].
+	self stopDeveloper.
 	reports := SharedQueue new.
 	gate := Semaphore new.
 	done := Semaphore new.
@@ -634,7 +666,8 @@ TaskGroupTest >> testAnErrorOfAHandlerIsReported [
 	group onError: Error do: [:e | (self error: 'the handler' in: reports) signal].
 	p := group spawn: [(self error: 'the task' in: reports) signal].
 	self check: (self errorOf: [p value]) messageText is: 'the task'.
-	self check: (self sorted: reports) is: #('the handler').
+	"In a target that serves the developer saw it instead."
+	self check: (self sorted: reports) is: (Debugger stopsErrors ifTrue: [#()] ifFalse: [#('the handler')]).
 	group cancel.
 	group wait
 ]

@@ -29,14 +29,14 @@ UIEventLoop class >> handledCount [
 ]
 
 { #category : #accessing }
-UIEventLoop class >> process [
-	^ process
-]
-
-{ #category : #accessing }
 UIEventLoop class >> isActive ^<Boolean> [
 	"Whether the running Process is the loop's: what waits here stops every event."
 	^ process notNil and: [process == ProcessorScheduler activeProcess]
+]
+
+{ #category : #accessing }
+UIEventLoop class >> process [
+	^ process
 ]
 
 { #category : #actions }
