@@ -146,7 +146,10 @@ TypeTable >> build: aClass [
 					tc superArgs: (ty isClassType ifTrue: [ty args] ifFalse: [nil])]].
 		t instVarTypes keysAndValuesDo: [:n :text |
 			([Parser parseClassType: text] on: CompileError do: [:e | tc addProblem: 'the type of ' , n , ' does not read: ' , e messageText for: key. nil])
-				ifNotNil: [:node | tc ivars at: n asString put: (self typeFrom: node params: tc params vars: #() class: aClass into: tc key: key)]]].
+				ifNotNil: [:node | | ty |
+					ty := self typeFrom: node params: tc params vars: #() class: aClass into: tc key: key.
+					(aClass inheritsFrom: CStruct) ifTrue: [ty := self foreign: ty node: node side: #foreignGives].
+					tc ivars at: n asString put: ty]]].
 	pending do: [:x | self addSignaturesFrom: x into: tc].
 	^ tc
 ]
@@ -161,9 +164,12 @@ TypeTable >> declaredVariablesIn: aTypeNode into: aSet [
 
 { #category : #building }
 TypeTable >> foreign: aType node: aTypeNodeOrNil side: aSelector [
-	"Calling C (docs/modules/ffi-call.md): in a binding a declared C type reads as what its class says it takes (#foreignTakes, for an argument) or gives (#foreignGives, for the result), so a correct call has no diagnostic. The knowledge is the type's own; a class that says nothing is read as written."
+	"Calling C (docs/modules/ffi-call.md): in a binding a declared C type reads as what its class says it takes (#foreignTakes, for an argument) or gives (#foreignGives, for the result), so a correct call has no diagnostic. The knowledge is the type's own; a class that says nothing is read as written. Structures (docs/modules/ffi-structures.md): Pointer[TimeVal] is a TimeVal or nil on both sides, a structure by value is itself, and the field of a structure's class holds what its C type gives."
 	| c names |
-	(aTypeNodeOrNil notNil and: [aTypeNodeOrNil kind == #name and: [aTypeNodeOrNil parts isEmpty]]) ifFalse: [^ aType].
+	(aTypeNodeOrNil notNil and: [aTypeNodeOrNil kind == #name]) ifFalse: [^ aType].
+	(aTypeNodeOrNil name = 'Pointer' and: [aTypeNodeOrNil parts size = 1 and: [aType isClassType]])
+		ifTrue: [^ Type union: {aType args first. Type nilType}].
+	aTypeNodeOrNil parts isEmpty ifFalse: [^ aType].
 	c := Smalltalk classNamed: aTypeNodeOrNil name.
 	(c notNil and: [c class canUnderstand: aSelector]) ifFalse: [^ aType].
 	names := c perform: aSelector.

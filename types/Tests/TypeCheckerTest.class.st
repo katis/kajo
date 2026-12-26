@@ -55,6 +55,21 @@ TypeCheckerTest >> testABindingTakesASpanWhereItTakesABuffer [
 ]
 
 { #category : #tests }
+TypeCheckerTest >> testABindingWithAStructure [
+	"Calling C, structures (docs/modules/ffi-structures.md), over the kernel's own examples: by pointer a TimeVal or nil, as the result a DivResult, whose fields are Integers; another object has a diagnostic, and so has a field misused in a method of the class."
+	| kinds |
+	kinds := [:src | ((checker checkSource: src named: 'test' bindings: Dictionary new) diagnostics collect: [:d | d kind]) asArray].
+	self assert: (kinds value: '| tv | tv := TimeVal new. StructProbe now: tv zone: nil. tv seconds + 1') equals: #().
+	self assert: (kinds value: 'StructProbe now: nil zone: nil') equals: #().
+	self assert: (kinds value: 'StructProbe now: 3 zone: nil') equals: #(#argType).
+	self assert: (kinds value: 'StructProbe now: (StructProbe divide: 7 by: 2) zone: nil') equals: #(#argType).
+	self assert: (kinds value: '(StructProbe divide: 7 by: 2) quotient + 1') equals: #().
+	self assert: (kinds value: '(StructProbe divide: 7 by: 2) zork') equals: #(#dnu).
+	self assert: ((checker check: #seconds in: TimeVal) diagnostics collect: [:d | d text]) asArray equals: #().
+	self assert: (checker table ivarTypeOf: 'seconds' in: TimeVal) printString equals: 'Integer'
+]
+
+{ #category : #tests }
 TypeCheckerTest >> testArgType [
 	self assert: (self kindsOf: #okArgType) equals: #().
 	self assert: (self kindsOf: #badArgType) equals: #(#argType)
