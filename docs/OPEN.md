@@ -29,9 +29,15 @@ Nothing here blocks work.
    method with `verifyHeapMethod` and then call `stopWorld(retry:
    true)`, in which the worker may park for another worker's class
    change; the method is then installed in a class whose shape it was
-   not checked against. Read by the build agent of the item above, not
-   shown, not read by the main session. A trust boundary: a look of its
-   own, with a made order, after item 1.
+   not checked against. Read by the build agent of the item above and
+   then by the main session (`primInstallMethod`,
+   `ObjectModel/ObjectModelPrimitives.swift`: `installTarget` and
+   `verifyHeapMethod` run before the stop, nothing is checked again in
+   it; the primitive's locals for the class and the method are used
+   after the wait as well). Stands by reading, not shown. A trust
+   boundary: a fix of its own after item 1, the checks made inside the
+   stop, with a test that makes the order (a class change in the wait)
+   and fails before the fix.
 3. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
