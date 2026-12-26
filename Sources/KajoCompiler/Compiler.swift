@@ -949,6 +949,13 @@ struct Compiler {
     /// that begins with `mainThread:` (any method: it takes no argument);
     /// `mainThread` outside a binding; a second one in a binding. Kept as
     /// written.
+    ///
+    /// Calling C, structures (docs/modules/ffi-structures.md): a type may
+    /// name a structure's class (by value), and `Pointer[Name]` is a
+    /// structure by pointer, kept as the Symbol `Pointer[Name]`; `Pointer`
+    /// with anything but one plain name is refused in the same words by both
+    /// compilers. Whether the name is a structure is asked when the binding
+    /// is resolved.
     func foreignForm(_ m: MethodNode) throws(CompileError) -> (statements: [Statement], pragmas: [PragmaNode])? {
         if let bad = m.pragmas.first(where: { $0.selector.hasPrefix("cfunction:") && $0.selector != "cfunction:" }) {
             throw fail("cfunction: is a pragma of its own", bad.line)
@@ -977,7 +984,15 @@ struct Compiler {
             guard let t else {
                 throw fail(k < m.arguments.count ? "argument \(k + 1) of a binding has no type" : "a binding's result has no type", p.line)
             }
-            guard case .name(let n, let args) = t.kind, args.isEmpty else { throw fail("a binding's types are plain names", p.line) }
+            guard case .name(let n, let args) = t.kind else { throw fail("a binding's types are plain names", p.line) }
+            if n == "Pointer" {
+                guard args.count == 1, case .name(let s, let inner) = args[0].kind, inner.isEmpty else {
+                    throw fail("Pointer names one structure: Pointer[Name]", p.line)
+                }
+                types.append(.symbol("Pointer[\(s)]"))
+                continue
+            }
+            if !args.isEmpty { throw fail("a binding's types are plain names", p.line) }
             types.append(.symbol(n))
         }
         var lengths: [Literal] = []

@@ -329,7 +329,7 @@ Compiler >> compile: aString [
 
 { #category : #compiling }
 Compiler >> foreignForm: tree [
-	"Calling C, part 1 (docs/modules/ffi-call.md): a method with a <cfunction: 'name'> pragma is a binding. The bootstrap's rule (Compiler.swift, foreignForm) in the same words: nil for a method that is not one, else {statements. pragmas}: the body `^ thisContext foreignCall: {each argument}` and the pragmas with cfunction: replaced by cfunction:types:, the name and an Array of Symbols (each argument's type and the result's). Calling C, part 2, part 4: <length: #n of: #buf> pairs, checked in the bootstrap's words and order, kept by argument index from 1 in cfunction:lengths:; a pragma that begins with cfunction: and is not cfunction: is refused in any method, and length:of: outside a binding. Calling C, part 4c: <errno> is kept as written in a binding; a pragma that begins with errno: is refused in any method, errno outside a binding and a second errno in one, in the bootstrap's words and order. Calling C, part 4d: <mainThread> likewise, after errno's (mainThread: in any method, mainThread outside a binding, a second one)."
+	"Calling C, part 1 (docs/modules/ffi-call.md): a method with a <cfunction: 'name'> pragma is a binding. The bootstrap's rule (Compiler.swift, foreignForm) in the same words: nil for a method that is not one, else {statements. pragmas}: the body `^ thisContext foreignCall: {each argument}` and the pragmas with cfunction: replaced by cfunction:types:, the name and an Array of Symbols (each argument's type and the result's). Calling C, part 2, part 4: <length: #n of: #buf> pairs, checked in the bootstrap's words and order, kept by argument index from 1 in cfunction:lengths:; a pragma that begins with cfunction: and is not cfunction: is refused in any method, and length:of: outside a binding. Calling C, part 4c: <errno> is kept as written in a binding; a pragma that begins with errno: is refused in any method, errno outside a binding and a second errno in one, in the bootstrap's words and order. Calling C, part 4d: <mainThread> likewise, after errno's (mainThread: in any method, mainThread outside a binding, a second one). Structures: a type may name a structure's class, and Pointer[Name] is kept as the Symbol Pointer[Name]; Pointer with anything but one plain name is refused."
 	| p n types line send lengths buffers |
 	tree pragmas do: [:x | ((x first beginsWith: 'cfunction:') and: [x first ~~ #cfunction:])
 		ifTrue: [^ self fail: 'cfunction: is a pragma of its own' line: (x at: 3)]].
@@ -357,8 +357,15 @@ Compiler >> foreignForm: tree [
 		t ifNil: [
 			^ self fail: (k < n ifTrue: ['argument ' , (k + 1) printString , ' of a binding has no type'] ifFalse: ['a binding''s result has no type'])
 				line: (p at: 3)].
-		(t kind == #name and: [t parts isEmpty]) ifFalse: [^ self fail: 'a binding''s types are plain names' line: (p at: 3)].
-		types add: t name asSymbol].
+		t kind == #name ifFalse: [^ self fail: 'a binding''s types are plain names' line: (p at: 3)].
+		t name = 'Pointer'
+			ifTrue: [
+				(t parts size = 1 and: [t parts first kind == #name and: [t parts first parts isEmpty]])
+					ifFalse: [^ self fail: 'Pointer names one structure: Pointer[Name]' line: (p at: 3)].
+				types add: ('Pointer[' , t parts first name , ']') asSymbol]
+			ifFalse: [
+				t parts isEmpty ifFalse: [^ self fail: 'a binding''s types are plain names' line: (p at: 3)].
+				types add: t name asSymbol]].
 	lengths := OrderedCollection new.
 	buffers := Set new.
 	tree pragmas do: [:l | | li bi |

@@ -484,3 +484,33 @@ f ^<Void> <cfunction: 'f'> <mainThread: 1>
 f <mainThread: 1> ^ 1
 
 f ^<Void> <mainThread> <primitive: 60>
+
+now: tv <Pointer[TimeVal]> zone: z <ExternalAddress> ^<Int32> <cfunction: 'gettimeofday'>
+
+divide: n <Int32> by: d <Int32> ^<DivResult> <cfunction: 'div'>
+
+f: r <CRect> p: p <CPoint> ^<Pointer[Tm]> <cfunction: 'f'> <errno> <mainThread>
+
+f: p <Pointer[TimeVal]> b: b <ByteArray> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #n of: #b>
+
+f: p <Pointer[TimeVal]> n: n <UInt32> ^<Void> <cfunction: 'f'> <length: #n of: #p>
+
+f: b <ByteArray> n: n <TimeVal> ^<Void> <cfunction: 'f'> <length: #n of: #b>
+
+f: p <Pointer> ^<Void> <cfunction: 'f'>
+
+f: p <Pointer[A, B]> ^<Void> <cfunction: 'f'>
+
+f: p <Pointer[Pointer[A]]> ^<Void> <cfunction: 'f'>
+
+f: p <Pointer[A | Nil]> ^<Void> <cfunction: 'f'>
+
+f: p <Pointer[A class]> ^<Void> <cfunction: 'f'>
+
+f: p <Pointer[A] | Nil> ^<Void> <cfunction: 'f'>
+
+f ^<Pointer> <cfunction: 'f'>
+
+f ^<TimeVal[Int8]> <cfunction: 'f'>
+
+f: p <Pointer[Int32]> ^<Pointer[Void]> <cfunction: 'f'>
