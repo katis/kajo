@@ -20,7 +20,8 @@
 //  4. `run:` and `wait` answer last: when one answers, every task of its
 //     group has ended;
 //  5. a handler that began runs to its end: at the end no block given with
-//     `onError:do:` was begun and not finished.
+//     `onError:do:` was begun and not finished;
+//  6. a block given with `whenOver:` runs once, however its promise ended.
 //
 // `cancel` waits for nothing, whoever sends it: it marks, asks and answers.
 // Waiting is `wait`, and the exit of `run:` is the one and then the other.
@@ -28,7 +29,7 @@
 import ModelKit
 
 public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertible {
-    case nothingOutlives, errorOnce, noDeadlock, runAnswersLast, handlerEnds
+    case nothingOutlives, errorOnce, noDeadlock, runAnswersLast, handlerEnds, overRunsOnce
     public var description: String {
         switch self {
         case .nothingOutlives: "1 nothing outlives its group"
@@ -36,6 +37,7 @@ public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertibl
         case .noDeadlock: "3 no deadlock"
         case .runAnswersLast: "4 run: and wait answer last"
         case .handlerEnds: "5 a handler that began runs to its end"
+        case .overRunsOnce: "6 a block of whenOver: runs once"
         }
     }
 }
@@ -67,6 +69,15 @@ public enum Op: Hashable, Sendable {
     case wait(Int)
     /// The promise's `cancel` of task k (its mark, then the ask).
     case cancelTask(Int)
+    /// `TaskGroup>>promise`: free promise j (no task behind it), which its
+    /// group owns.
+    case promise(Int)
+    /// `resolve:` of free promise j, by whoever has it.
+    case settle(Int)
+    /// `whenOver:` of task k's promise, or of a free one.
+    case whenOver(Int), whenPromiseOver(Int)
+    /// `whenBroken:` of task k's promise, which counts as asking.
+    case whenBroken(Int)
     /// `terminate`'s ask of a Process that is no task.
     case terminate(Int)
     /// `terminate`'s bound (`awaitUnwinding`, about 1000 ms): a Process
@@ -93,6 +104,8 @@ public struct Configuration: Sendable {
     public var handlerCancels: [Int: Int] = [:]
     /// The handlers send `wait` to that group too, after the `cancel`.
     public var handlersWait = false
+    /// The group of each free promise.
+    public var promiseGroups: [Int] = []
 
     // The brief's rules, each on by default and off in a negative test.
     /// Spawn reads "cancelling" under the lock (off: before it takes it).
@@ -165,6 +178,21 @@ public struct Configuration: Sendable {
     /// The wait of a `wait` can be asked (`run:`'s own cannot).
     public var waitCanBeAsked = true
 
+    // The rules for who asks a promise (the calls' needs, decision 153).
+    /// Whoever ends a promise tells the blocks of `whenOver:`, a cancelled
+    /// task with no turn among them (off: only a value and an error tell).
+    public var everyEndTells = true
+    /// Telling them is whole: an ask is taken after it.
+    public var tellingIsWhole = true
+    /// `whenOver:` reads whether the promise is over and gives its block in
+    /// one step under the lock.
+    public var givesUnderLock = true
+    /// An error of an independent group that somebody asked for is told
+    /// there and not reported.
+    public var askedIsNotReported = true
+    /// Whether somebody asked is read in the step that breaks the promise.
+    public var askedIsReadWithTheBreak = true
+
     // Two sentences of the brief that are not rules: off, nothing breaks.
     /// The sender is asked after the others (off: in its turn).
     public var senderIsAskedLast = true
@@ -233,6 +261,13 @@ struct Proc: Hashable {
     var byCopy = false
     /// Died of a VM error, and nobody has seen it yet.
     var deadUnseen = false
+    /// Somebody sent `whenBroken:` before it broke.
+    var askedFor = false
+    /// What it read of that, a step before it broke (rule off).
+    var readAskedFor = false
+    /// The promises this Process has ended and whose `whenOver:` blocks it
+    /// runs before anything else: a task's index, n + j for a free one.
+    var tells: [Int8] = []
 }
 
 struct Group: Hashable {
@@ -251,6 +286,11 @@ public struct State: Hashable {
     /// a `run:`. How often each reached somebody (255: did not happen).
     var reached: [UInt8]
     var signalled = false
+    /// Free promises: 0 not made, 1 open, 2 settled.
+    var promises: [UInt8] = []
+    /// `whenOver:` blocks, by promise: 0 none, 1 given, then 1 more each
+    /// time it ran.
+    var over: [UInt8]
 }
 
 struct Model: ExplorableModel {
@@ -305,7 +345,8 @@ struct Model: ExplorableModel {
 
     func initialState() -> State {
         var s = State(procs: Array(repeating: Proc(), count: n), groups: Array(repeating: Group(), count: c.kinds.count),
-                      reached: Array(repeating: 255, count: 2 * n))
+                      reached: Array(repeating: 255, count: 2 * n), promises: Array(repeating: 0, count: c.promiseGroups.count),
+                      over: Array(repeating: 0, count: n + c.promiseGroups.count))
         for p in 0..<n where c.groupOf[p] < 0 { s.procs[p].phase = .block }
         return s
     }
@@ -317,10 +358,26 @@ struct Model: ExplorableModel {
     /// Whether a waiter takes task `t` for ended.
     func gone(_ s: State, _ t: Int) -> Bool { s.procs[t].phase == .ended || !c.endFromExit && s.procs[t].flagged }
 
+    /// Whether task `k`'s promise is over: its last act is done, or somebody
+    /// has seen it dead. A spawn that was refused made one that is.
+    func isOver(_ s: State, _ k: Int) -> Bool {
+        s.procs[k].phase == .made || s.procs[k].flagged || s.procs[k].phase == .ended && !s.procs[k].deadUnseen
+    }
+
+    func promisesAreOver(_ s: State, _ g: Int) -> Bool {
+        !c.promiseGroups.indices.contains { c.promiseGroups[$0] == g && s.promises[$0] == 1 }
+    }
+
+    /// Process `p` has ended promise `x`: it has its blocks to run.
+    func ends(_ m: inout State, _ p: Int, _ x: Int) {
+        if m.over[x] == 1 { m.procs[p].tells.append(Int8(x)) }
+    }
+
     func liveTasks(_ s: State, _ g: Int) -> [Int] { (0..<n).filter { c.groupOf[$0] == g && alive(s, $0) } }
 
     /// An ask waits for the end of what Process `p` is in.
     func isWhole(_ p: Proc) -> Bool {
+        if !p.tells.isEmpty { return c.tellingIsWhole }
         if p.inEnsure || p.unwinding || p.inExit || p.inHandler && c.handlerIsWhole { return true }
         switch p.phase {
         case .made, .ready, .inC, .flag, .ending, .ended, .cleanup, .closing: return true
@@ -356,6 +413,9 @@ struct Model: ExplorableModel {
                     }
                 }
             }
+            if let x = next.over.firstIndex(where: { $0 > 2 }) {
+                v = Violation(claim: .overRunsOnce, message: "the whenOver: block of promise \(x) ran twice")
+            }
             if let e = next.reached.firstIndex(where: { $0 != 255 && $0 > 1 }) {
                 v = Violation(claim: .errorOnce, message: "the error of \(name(e % n)) reached somebody twice")
             }
@@ -376,6 +436,10 @@ struct Model: ExplorableModel {
             if i >= tasks.count {
                 if itself { m.procs[p].asked = true }
                 if owner[g] >= 0 && owner[g] != p && c.stopsTheBlock { m.groups[g].blockAsked = true }
+                for j in c.promiseGroups.indices where c.promiseGroups[j] == g && s.promises[j] == 1 {
+                    m.promises[j] = 2
+                    if c.everyEndTells { ends(&m, p, n + j) }
+                }
                 m.procs[p].index = 0
                 m.procs[p].phase = after
                 add("\(name(p)) has asked every task of group \(g)\(itself ? ", itself last" : "")", m)
@@ -457,6 +521,32 @@ struct Model: ExplorableModel {
                 m.procs[p].phase = .failing
             }
         }
+        /// `whenOver:` by `p`: `over` as read under the lock. With the rule
+        /// off the block is given a step after the reading.
+        func give(_ m: inout State, _ p: Int, _ x: Int, over: Bool) {
+            let me = s.procs[p]
+            if !me.half && over {
+                m.over[x] = 1
+                m.procs[p].tells.append(Int8(x))
+            } else if !me.half && !c.givesUnderLock {
+                m.procs[p].half = true
+                add("\(name(p)) reads that promise \(x) is not over", m)
+                return
+            } else {
+                m.over[x] = 1
+                m.procs[p].half = false
+            }
+            goOn(&m, p)
+            add("\(name(p)) gives promise \(x) a whenOver: block\(over && !me.half ? ", and is to run it itself" : "")", m)
+        }
+        /// An error of task `k` in an independent group with no handler:
+        /// who asked is told, or it is reported.
+        func tellOrReport(_ m: inout State, _ k: Int, read: Bool) -> String {
+            let asked = m.procs[k].askedFor
+            if asked { m.reached[k] += 1 }
+            if !read || !c.askedIsNotReported { m.reached[k] += 1 }
+            return asked ? "told to who asked\(!read || !c.askedIsNotReported ? ", and reported" : "")" : "reported"
+        }
         /// A task that died of a VM error and that a wait can see.
         func deadOne(_ g: Int) -> Int? {
             for t in s.groups[g].tasks {
@@ -472,6 +562,11 @@ struct Model: ExplorableModel {
             // An ask lands.
             if me.asked && !isWhole(me) {
                 var m = s
+                if !me.tells.isEmpty {
+                    m.procs[p].tells = []
+                    add("\(name(p)) takes the ask before it has run the whenOver: blocks", m)
+                    continue
+                }
                 if me.phase == .entering {
                     // Nothing to unwind: it ends as one that died.
                     m.reached[p] = 0
@@ -484,6 +579,14 @@ struct Model: ExplorableModel {
                 m.procs[p].unwinding = true
                 if me.inRun >= 0 { leaveRun(&m, p) } else { leaveBlock(&m, p) }
                 add("\(name(p)) takes the ask and unwinds", m)
+                continue
+            }
+            // The blocks of the promises it has ended come first.
+            if let x = me.tells.first {
+                var m = s
+                m.procs[p].tells.removeFirst()
+                m.over[Int(x)] += 1
+                add("\(name(p)) runs the whenOver: block of \(Int(x) < n ? "T\(x)'s promise" : "promise \(Int(x) - n)")", m)
                 continue
             }
             // The group stopped: the block of its run: is left for the wait.
@@ -564,7 +667,10 @@ struct Model: ExplorableModel {
                             m.procs[p].phase = .runWait
                             add("\(name(p))'s value finds the group stopped for another error", m)
                         } else {
-                            if c.valueSeesTheDead { m.procs[k].deadUnseen = false }
+                            if c.valueSeesTheDead {
+                                if s.procs[k].deadUnseen { ends(&m, p, k) }
+                                m.procs[k].deadUnseen = false
+                            }
                             m.procs[p].leaving = Int8(k)
                             m.procs[p].byCopy = true
                             leaveRun(&m, p)
@@ -613,6 +719,32 @@ struct Model: ExplorableModel {
                         m.procs[p].phase = .cancelTaskSecond
                         add("\(name(p)) cancels T\(k): \(c.markBeforeAsk ? "the mark" : "the ask")", m)
                     }
+                case .promise(let j):
+                    guard s.groups[c.promiseGroups[j]].lock == -1 else { break }
+                    m.promises[j] = s.groups[c.promiseGroups[j]].cancelling ? 2 : 1
+                    goOn(&m, p)
+                    add("\(name(p)) makes promise \(j)\(m.promises[j] == 2 ? ", cancelled already" : "")", m)
+                case .settle(let j):
+                    guard s.groups[c.promiseGroups[j]].lock == -1, s.promises[j] > 0 else { break }
+                    if s.promises[j] == 1 {
+                        m.promises[j] = 2
+                        ends(&m, p, n + j)
+                    }
+                    goOn(&m, p)
+                    add("\(name(p)) \(s.promises[j] == 1 ? "resolves" : "is too late to resolve") promise \(j)", m)
+                case .whenOver(let k):
+                    guard s.groups[c.groupOf[k]].lock == -1 else { break }
+                    give(&m, p, k, over: isOver(s, k))
+                case .whenPromiseOver(let j):
+                    guard s.groups[c.promiseGroups[j]].lock == -1, s.promises[j] > 0 else { break }
+                    give(&m, p, n + j, over: s.promises[j] == 2)
+                case .whenBroken(let k):
+                    guard s.groups[c.groupOf[k]].lock == -1 else { break }
+                    // Broken already, its error was reported, and this is a
+                    // copy.
+                    if s.reached[k] == 255 || s.reached[k] == 0 && (s.procs[k].phase == .failing || s.procs[k].deadUnseen) { m.procs[k].askedFor = true }
+                    goOn(&m, p)
+                    add("\(name(p)) sends whenBroken: to T\(k)'s promise", m)
                 case .cutOff(let k):
                     guard s.procs[k].unwinding || !alive(s, k) else { break }
                     if alive(s, k) {
@@ -667,15 +799,23 @@ struct Model: ExplorableModel {
                 guard s.groups[mine].lock == -1 else { break }
                 var m = s
                 if c.kinds[mine] == .independent {
-                    m.reached[p] += 1
+                    if !c.askedIsReadWithTheBreak && !me.half {
+                        m.procs[p].half = true
+                        m.procs[p].readAskedFor = me.askedFor
+                        add("\(name(p)) reads whether somebody asked: \(me.askedFor)", m)
+                        break
+                    }
+                    m.procs[p].half = false
                     if let g = c.handlerCancels[mine] {
+                        m.reached[p] += 1
                         m.procs[p].inHandler = true
                         m.procs[p].phase = .cancelMark
                         m.procs[p].target = Int8(g)
                         add("\(name(p))'s error is handled by group \(mine), whose block begins and sends cancel to group \(g)", m)
                     } else {
                         m.procs[p].phase = .flag
-                        add("\(name(p))'s error is reported", m)
+                        let how = tellOrReport(&m, p, read: c.askedIsReadWithTheBreak ? me.askedFor : me.readAskedFor)
+                        add("\(name(p))'s error is \(how)", m)
                     }
                 } else if s.groups[mine].first == -1 && !s.groups[mine].cancelling {
                     m.groups[mine].first = Int8(p)
@@ -726,12 +866,19 @@ struct Model: ExplorableModel {
                     guard s.groups[g].lock == -1 else { break }
                     var m = s
                     m.procs[d].deadUnseen = false
-                    m.reached[d] += 1
-                    add("\(name(p)) finds T\(d) dead: reported", m)
+                    ends(&m, p, d)
+                    if c.kinds[g] == .independent {
+                        let how = tellOrReport(&m, d, read: s.procs[d].askedFor)
+                        add("\(name(p)) finds T\(d) dead: \(how)", m)
+                    } else {
+                        m.reached[d] += 1
+                        add("\(name(p)) finds T\(d) dead: reported", m)
+                    }
                     break
                 }
                 // Under the lock, so not between a spawn's register and start.
-                guard s.groups[g].lock == -1, s.groups[g].tasks.allSatisfy({ gone(s, Int($0)) || !me.sentWait && Int($0) == p }) else { break }
+                guard s.groups[g].lock == -1, promisesAreOver(s, g),
+                      s.groups[g].tasks.allSatisfy({ gone(s, Int($0)) || !me.sentWait && Int($0) == p }) else { break }
                 var m = s
                 if me.inEnsure {
                     m.procs[p].phase = .closing
@@ -748,6 +895,7 @@ struct Model: ExplorableModel {
                 var m = s
                 if let d = deadOne(g) {
                     m.procs[d].deadUnseen = false
+                    ends(&m, p, d)
                     if s.groups[g].first == -1 && !s.groups[g].cancelling {
                         m.groups[g].first = Int8(d)
                         m.groups[g].cancelling = true
@@ -758,7 +906,7 @@ struct Model: ExplorableModel {
                         m.reached[d] += 1
                         add("\(name(p)) finds T\(d) dead: reported", m)
                     }
-                } else if s.groups[g].tasks.allSatisfy({ gone(s, Int($0)) }) {
+                } else if promisesAreOver(s, g), s.groups[g].tasks.allSatisfy({ gone(s, Int($0)) }) {
                     m.procs[p].phase = .take
                     add("\(name(p)) sees every task of group \(g) ended", m)
                 }
@@ -812,6 +960,7 @@ struct Model: ExplorableModel {
                 var m = s
                 m.procs[p].flagged = true
                 m.procs[p].phase = .ending
+                if mine >= 0 && (c.everyEndTells || me.resolved || s.reached[p] != 255) { ends(&m, p, p) }
                 add("\(name(p))'s last act", m)
             case .ending:
                 var m = s
@@ -828,6 +977,9 @@ struct Model: ExplorableModel {
         }
         if let e = s.reached.firstIndex(of: 0) {
             return Violation(claim: .errorOnce, message: "the error of Process \(e % n) reached nobody")
+        }
+        if let x = s.over.firstIndex(of: 1) {
+            return Violation(claim: .overRunsOnce, message: "the whenOver: block of \(x < n ? "T\(x)'s promise" : "promise \(x - n)") never ran")
         }
         if let p = (0..<n).first(where: { s.procs[$0].inHandler }) {
             return Violation(claim: .handlerEnds, message: "the handler that ran in Process \(p) began and never finished")

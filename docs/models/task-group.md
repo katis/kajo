@@ -2,9 +2,10 @@
 
 Task groups, part 2 (`docs/modules/task-groups-kernel.md`), 2026-12-26;
 `cancel`, `wait` and handlers as decided after it, the same day; the
-refusals of `wait` in part 3, before the classes.
+refusals of `wait` in part 3, before the classes; `whenOver:`, an error
+told once and the wait's own model after decision 153, the same day.
 `models/Sources/TaskGroupModel/` (`TaskGroup.swift` the protocol,
-`Configurations.swift` the programs), tests in
+`Configurations.swift` the programs, `TheWait.swift` the wait), tests in
 `models/Tests/TaskGroupModelTests/`, on the shared explorer (`ModelKit`).
 It runs in `just model-check`; alone:
 
@@ -14,7 +15,8 @@ cd models && swift test --filter TaskGroupModelTests
 
 It was written before the classes. They are `TaskGroup`, `Promise` and
 `GroupTask` in `kernel/Processes/`; which test holds which rule there is in
-`docs/INVARIANTS.md`, `TASK-1` to `TASK-10` and `TASK-16`.
+`docs/INVARIANTS.md`, `TASK-1` to `TASK-10`, `TASK-16`, `TASK-17` and
+`TASK-19` to `TASK-21`.
 
 ## What it models
 
@@ -56,6 +58,16 @@ task. The block of `onError:do:` (the handler) runs in the task that failed,
 in an exit block; an error of its own, such as a refused `wait`, is reported
 and ends the handler.
 
+**A promise with no task** belongs to a group too: its cancel, in one step,
+cancels it, and `wait` and `run:` wait until it is settled. **`whenOver:`**
+gives a promise a block that runs once the promise is over, however it
+ended. Whoever ended it runs the block: the task as its last act, who
+resolved or cancelled it, who stopped the group, who found the task dead;
+or the sender, when it was over already. It does that before anything else,
+and no ask is taken until it has. **`whenBroken:`** stands for every way to
+ask: in an independent group an error that somebody has asked for by then is
+told there, and not reported.
+
 ## What this means for a caller
 
  - After `cancel` nothing has ended yet. Tasks may still run their exit
@@ -88,6 +100,8 @@ and ends the handler.
    run: no ask cuts it. (An error of the handler's own ends it, and is
    reported; a handler whose Process dies of a VM error would be the
    exception, and no configuration has one.)
+6. **A block given with `whenOver:` runs once.** Twice is seen in every
+   state, never at the end.
 
 An error counts from the moment the task's bottom handler has it. An ask
 that lands between the `signal` and that handler is a cancel that came
@@ -96,8 +110,9 @@ and is a new error of that task.
 
 ## Results
 
-All five claims hold in the 38 configurations with every rule on. The
-whole suite takes 1.6 s (`~/kajo-scratch/task-groups/part3/model-2.txt`).
+All six claims hold in the 44 configurations with every rule on. The
+whole suite, the wait's model with it, takes 2.3 s
+(`~/kajo-scratch/remote-messages/part2/model-2.txt`).
 
 | Configuration | What it has | States |
 |---|---|---|
@@ -139,6 +154,12 @@ whole suite takes 1.6 s (`~/kajo-scratch/task-groups/part3/model-2.txt`).
 | `runInTheBlockTerminated` | The same two groups, a failure in each; P0 terminated | 8946 |
 | `blockWaitsForItsOwn` | The block of `run:` sends `wait` to its own group; a task dies | 513 |
 | `handlerWaitsForOuterThatWaits` | `handlerCancelsOuterThatWaits`, and the handler sends `wait` after its `cancel` | 3268 |
+| `overAgainstCancel` | `whenOver:` from outside for a task that only an ask ends and for one that ends, while the group is cancelled | 10316 |
+| `overUnderRun` | The same in the block of `run:`, for a task that fails and one it stops; P0 terminated | 15271 |
+| `overOfTheDead` | `whenOver:` of a task that dies of a VM error | 978 |
+| `overOfAPromise` | A promise with no task: one resolves it, one gives it a block, P0 cancels the group and is terminated | 4822 |
+| `overOfAPromiseUnderRun` | The same in a `run:`; a task fails and resolves, P0 terminated | 13101 |
+| `askedInAnIndependentGroup` | `whenBroken:` from outside for a task that fails and one that dies, before or after | 582 |
 
 ### The brief's rules, each off
 
@@ -199,7 +220,7 @@ The brief says that a group remembers the task that made it. That is not
 enough: the last row is what it misses.
 
 Two sentences of the brief are not rules: off, nothing breaks in any of
-the 38 configurations.
+the 44 configurations.
 
  - "The sender is asked last" (`senderIsAskedLast`). A cancel's asks are
    whole, so the sender takes its own ask after them in any order. That it
@@ -207,6 +228,63 @@ the 38 configurations.
  - "In its handler the sender is not asked" (`handlersSenderIsNotAsked`).
    A handler is whole, so the ask is taken after it. With
    `handlerIsWhole` off too, claim 5 breaks.
+
+### `whenOver:` and an error told once, each rule off
+
+| Rule off | Finds | What happens |
+|---|---|---|
+| `everyEndTells` | claim 6 | The code before: only a value and an error told anybody. A task cancelled before its first turn, or later, and a promise cancelled with its group end in silence |
+| `tellingIsWhole` | claim 6 | An ask lands after the promise is over and before the block has run: it never does |
+| `givesUnderLock` | claim 6 | `whenOver:` reads that the promise is not over, the promise ends, and the block is given to nobody |
+| `askedIsNotReported` | claim 2 | The code before: the error is reported, and who asked is told too |
+| `askedIsReadWithTheBreak` | claim 2 | Whether somebody asked is read a step before the promise breaks; one who asks between the two is told of an error that is reported |
+
+## The wait
+
+The model above takes "a wait sees any end" as one step. `TheWait.swift` is
+that step: the Semaphore that the VM signals at the end of every Process of
+the group, the waiter that leads (it waits on that Semaphore) and those that
+follow (each on one of its own), and how a wait knows that a task has died
+without looking at every task.
+
+**`owed`** is the number of signals that somebody has told of, less the
+number taken. A task's last act tells of the signal of its end; who settles a
+promise or stops a group tells of its own. A Process that died of a VM error
+told nobody. So once `owed` is below zero a signal has come that nobody told
+of, and then, and only then, a waiter looks at every task. A death's signal
+can come while another task has told and not ended: `owed` is then zero, and
+falls below it when that one ends, which wakes who waits.
+
+A clock (`valueWithin:`) signals the same Semaphore and tells nobody. That
+costs a look, no more. Every doubt goes that way: `owed` may be too low, and
+is never too high.
+
+Its claims: **nobody sleeps for ever**; **a wait answers when what it waits
+for is so**; **looks are for the dead** (no more looks than deaths, clocks
+and asks). They hold in nine configurations.
+
+| Configuration | What it has | States |
+|---|---|---|
+| `oneAfterAnother` | Three tasks that end, two asked for by value, and a `wait` | 6422 |
+| `aDeathBesideTwo` | A death, a task that only an ask ends, three waiters | 12721 |
+| `aDeathNobodyAsksFor` | The same; nobody waits for the task that died | 1498 |
+| `twoDeaths` | Two deaths | 2740 |
+| `aLeaderIsAsked` | A waiter is asked at any step, a death's signal in its hands | 2261 |
+| `aFollowerIsAsked` | One of three waiters is asked; no death | 2309 |
+| `aClock` | A clock; no death | 1814 |
+| `aClockAndADeath` | Both | 7309 |
+| `aPromiseAndADeath` | A promise that somebody resolves, and a death | 4058 |
+
+| Rule off | Finds | What happens |
+|---|---|---|
+| `lastActsTell`, `othersTell` | looks | Every end, or every promise settled, looks like a death: the cost comes back |
+| `countsBeforeItTakes` | sleep | A leader takes a signal and is asked before it counts it: `owed` is too high, and a death is never looked for |
+| `countsWhatItDrains` | sleep | A leader that takes the rest of the signals with it does not count them: the same |
+| `askedLeaderCounts` | sleep | A leader is asked with a death's signal in its hands and does not count it: the same |
+| `firstLookReadsTheCount` | sleep | The next waiter goes to sleep beside a count that is below zero |
+| `asksAgainBeforeItLooks` | looks | Two waiters find the same signal, and both look |
+| `aLookSettlesTheCount` | looks | After a clock's signal the count stays below zero, and every wait looks |
+| `leaderWakesTheOthers` | sleep | Those that follow sleep on |
 
 ## Does not hold
 
@@ -229,10 +307,17 @@ Three tests keep these, so that a change is seen.
 ## Not modelled
 
  - That the Smalltalk does what the model says.
- - Time limits, `atMost:`, `whenResolved:` and `whenBroken:`, D8 (a
-   broken promise nobody asked), the debugger's stop in a task.
+ - Time limits (but for a clock's signal in the wait), `atMost:`,
+   `whenResolved:`, D8 (a broken promise nobody asked), the debugger's stop
+   in a task, the UI's event loop.
+ - That a `whenOver:` block fails, or never ends: it holds its Process, as
+   any exit block does.
+ - An error that a handler gets and that somebody has asked for: both are
+   told, on purpose.
  - A block of `run:` that handles the error `value` raised and goes on.
- - An ended task dropped from the group's list.
+ - An ended task dropped from the group's list. The classes drop it at its
+   last act and keep its Process until that has ended; `wait` waits for the
+   Process, which is the rule `endFromExit`.
  - A handler that dies, or that signals another error than a refused
    `wait`.
  - An independent group that lives longer than the group it was made in: a

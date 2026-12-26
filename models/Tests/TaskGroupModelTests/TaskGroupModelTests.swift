@@ -204,6 +204,91 @@ func without(_ rule: WritableKeyPath<Configuration, Bool>, _ c: Configuration) -
     }
 }
 
+/// The rules for who asks a promise: `whenOver:`, and an error of an
+/// independent group told once (decision 153).
+@Suite struct EachRuleOfAskingIsNeeded {
+    /// A task cancelled before its first turn, and any other that was
+    /// cancelled, told nobody.
+    @Test func everyEndRunsTheOverBlocks() {
+        #expect(check("only a value and an error tell", without(\.everyEndTells, .overAgainstCancel)).violations[.overRunsOnce] != nil)
+        #expect(check("a promise's cancel tells nobody", without(\.everyEndTells, .overOfAPromise)).violations[.overRunsOnce] != nil)
+    }
+
+    /// Who cancels, or resolves, is asked after the promise is over and
+    /// before the block has run.
+    @Test func anAskDoesNotCutTheOverBlocks() {
+        #expect(check("an ask cuts who tells", without(\.tellingIsWhole, .overOfAPromise)).violations[.overRunsOnce] != nil)
+        #expect(check("an ask cuts the task that tells", without(\.tellingIsWhole, .overUnderRun)).violations[.overRunsOnce] != nil)
+    }
+
+    @Test func anOverBlockIsGivenUnderTheLock() {
+        #expect(check("read, and then given", without(\.givesUnderLock, .overAgainstCancel)).violations[.overRunsOnce] != nil)
+    }
+
+    /// The code before: reported, though who asked is told.
+    @Test func anErrorSomebodyAskedForIsNotReported() {
+        #expect(check("told and reported", without(\.askedIsNotReported, .askedInAnIndependentGroup)).violations[.errorOnce] != nil)
+    }
+
+    @Test func whetherSomebodyAskedIsReadAsThePromiseBreaks() {
+        #expect(check("read before it breaks", without(\.askedIsReadWithTheBreak, .askedInAnIndependentGroup)).violations[.errorOnce] != nil)
+    }
+}
+
+func checkWait(_ name: String, _ c: WaitConfiguration) -> WaitReport {
+    let r = explore(c)
+    print("task-group the wait, \(name): \(r)")
+    return r
+}
+
+func without(_ rule: WritableKeyPath<WaitConfiguration, Bool>, _ c: WaitConfiguration) -> WaitConfiguration {
+    var c = c
+    c[keyPath: rule] = false
+    return c
+}
+
+/// The wait on one Semaphore, which looks at every task only for a signal
+/// nobody told of (`TheWait.swift`).
+@Suite struct TheWaitOnOneSignal {
+    @Test(arguments: WaitConfiguration.all.map(\.0))
+    func theClaimsHold(_ name: String) {
+        let r = checkWait(name, WaitConfiguration.all.first { $0.0 == name }!.1)
+        #expect(r.violations.isEmpty && r.finishedRuns > 0, "\(name): \(r)")
+    }
+
+    /// Every end would look like a death.
+    @Test func aLastActTellsOfItsEnd() {
+        #expect(checkWait("a last act tells nobody", without(\.lastActsTell, .oneAfterAnother)).violations[.looksAreForTheDead] != nil)
+        #expect(checkWait("who resolves tells nobody", without(\.othersTell, .aPromiseAndADeath)).violations[.looksAreForTheDead] != nil)
+    }
+
+    @Test func aSignalIsCountedBeforeItIsTaken() {
+        #expect(checkWait("taken, and then counted", without(\.countsBeforeItTakes, .aLeaderIsAsked)).violations[.nobodySleepsForEver] != nil)
+    }
+
+    @Test func whatALeaderTakesWithItIsCounted() {
+        #expect(checkWait("the rest not counted", without(\.countsWhatItDrains, .aDeathNobodyAsksFor)).violations[.nobodySleepsForEver] != nil)
+        #expect(checkWait("an asked leader does not count", without(\.askedLeaderCounts, .aLeaderIsAsked)).violations[.nobodySleepsForEver] != nil)
+    }
+
+    @Test func theFirstLookReadsTheCount() {
+        #expect(checkWait("the first look does not read it", without(\.firstLookReadsTheCount, .aLeaderIsAsked)).violations[.nobodySleepsForEver] != nil)
+    }
+
+    @Test func aLookSettlesTheCount() {
+        #expect(checkWait("the count left below zero", without(\.aLookSettlesTheCount, .aClock)).violations[.looksAreForTheDead] != nil)
+    }
+
+    /// Two waiters find the same signal.
+    @Test func oneLookIsEnoughForOneSignal() {
+        #expect(checkWait("each looks", without(\.asksAgainBeforeItLooks, .aDeathNobodyAsksFor)).violations[.looksAreForTheDead] != nil)
+    }
+
+    @Test func aLeaderWakesTheOthers() {
+        #expect(checkWait("the others sleep on", without(\.leaderWakesTheOthers, .oneAfterAnother)).violations[.nobodySleepsForEver] != nil)
+    }
+}
+
 /// What the protocol does not hold, found by the model and written down
 /// (docs/models/task-group.md, "Does not hold"): a test that fails here
 /// says that something got better.

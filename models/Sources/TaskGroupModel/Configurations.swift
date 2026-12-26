@@ -259,6 +259,48 @@ extension Configuration {
         programs: [[.run(0), .spawn(1), .spawn(2), .wait(0), .endRun], [.die], [.waitForever]],
         groupOf: [-1, 0, 0])
 
+    /// Somebody outside gives `whenOver:` blocks to a task that only an ask
+    /// ends and to one that ends by itself, while the group is cancelled.
+    public static let overAgainstCancel = Configuration(
+        programs: [[.spawn(1), .spawn(2), .signal, .cancel(0), .wait(0)], [.waitForever], [], [.awaitSignal, .whenOver(1), .whenOver(2)]],
+        groupOf: [-1, 0, 0, -1], kinds: [.independent])
+
+    /// The blocks of a task that fails and of one the failure stops, given
+    /// in the block of `run:`; its Process is terminated.
+    public static let overUnderRun = Configuration(
+        programs: [[.run(0), .spawn(1), .whenOver(1), .spawn(2), .whenOver(2), .endRun], [.fail], [.waitForever], [.terminate(0)]],
+        groupOf: [-1, 0, 0, -1])
+
+    /// The block of a task that dies of a VM error: who finds it runs it.
+    public static let overOfTheDead = Configuration(
+        programs: [[.spawn(1), .whenOver(1), .spawn(2), .cancel(0), .wait(0)], [.die], [.waitForever]],
+        groupOf: [-1, 0, 0], kinds: [.independent])
+
+    /// A promise with no task: resolved by one, given its block by another,
+    /// cancelled with its group by a third, each of which can be asked.
+    public static var overOfAPromise: Configuration {
+        var c = Configuration(
+            programs: [[.promise(0), .signal, .cancel(0), .wait(0)], [.awaitSignal, .settle(0)], [.awaitSignal, .whenPromiseOver(0)], [.awaitCancelling(0), .terminate(0)]],
+            groupOf: [-1, -1, -1, -1], kinds: [.independent])
+        c.promiseGroups = [0]
+        return c
+    }
+
+    /// The same two in a `run:`, which waits for the promise; a task fails.
+    public static var overOfAPromiseUnderRun: Configuration {
+        var c = Configuration(
+            programs: [[.run(0), .promise(0), .whenPromiseOver(0), .spawn(1), .spawn(2), .endRun], [.fail], [.settle(0)], [.terminate(0)]],
+            groupOf: [-1, 0, 0, -1])
+        c.promiseGroups = [0]
+        return c
+    }
+
+    /// Somebody asks the promise of a task that fails alone, and of one that
+    /// dies, before or after.
+    public static let askedInAnIndependentGroup = Configuration(
+        programs: [[.spawn(1), .spawn(2), .signal, .wait(0)], [.fail], [.die], [.awaitSignal, .whenBroken(1), .whenBroken(2)]],
+        groupOf: [-1, 0, 0, -1], kinds: [.independent])
+
     /// Not in `all`: a task dies of a VM error and nobody sends `wait`.
     public static let independentDiesUnseen = Configuration(
         programs: [[.spawn(1), .cancel(0)], [.die]],
@@ -292,6 +334,13 @@ extension Configuration {
          ("taskWaitsForItsOwn", taskWaitsForItsOwn), ("waiterIsAsked", waiterIsAsked), ("independentDies", independentDies),
          ("innerWaitsForOuter", innerWaitsForOuter), ("innermostWaitsForOutermost", innermostWaitsForOutermost),
          ("runInTheBlock", runInTheBlock), ("runInTheBlockTerminated", runInTheBlockTerminated),
-         ("blockWaitsForItsOwn", blockWaitsForItsOwn), ("handlerWaitsForOuterThatWaits", handlerWaitsForOuterThatWaits)]
+         ("blockWaitsForItsOwn", blockWaitsForItsOwn), ("handlerWaitsForOuterThatWaits", handlerWaitsForOuterThatWaits)] + asking
+    }
+
+    /// Who asks a promise: `whenOver:`, and an error told once.
+    public static var asking: [(String, Configuration)] {
+        [("overAgainstCancel", overAgainstCancel), ("overUnderRun", overUnderRun), ("overOfTheDead", overOfTheDead),
+         ("overOfAPromise", overOfAPromise), ("overOfAPromiseUnderRun", overOfAPromiseUnderRun),
+         ("askedInAnIndependentGroup", askedInAnIndependentGroup)]
     }
 }
