@@ -16,10 +16,11 @@ Nothing here blocks work.
    `doesNotUnderstand:` the Array of arguments can be freed before the
    Message is made: 868 of 2400 sends wrong with six workers and a
    scavenge at every allocation, none with one worker or without the
-   stress. Not shown without the stress. A brief of its own: part 1
-   shows whether a program without the stress can meet it; then the fix
-   where every stop reads it, with a test that fails without it, and
-   every caller of `keeping:` read.
+   stress. Not shown without the stress. Briefed
+   (`docs/modules/kept-across-stops.md`): part 1 shows whether a program
+   without the stress can meet it; then the model, the fix where every
+   stop reads it with a test that fails without it, and every caller of
+   `keeping:` read.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
