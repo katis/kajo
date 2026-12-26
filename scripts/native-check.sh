@@ -481,9 +481,15 @@ cc)
     # 1296 methods and its text from 3 695 724 and 3 696 152 bytes (the
     # follow-up's tier) to 3 757 612 and 3 757 972 (1.7 percent;
     # ~/kajo-scratch/ffi/part4c/part5/native-cc.txt, the list in aot/):
-    # the ceilings are those and 2 percent.
+    # the ceilings are those and 2 percent. Task groups, part 3
+    # (docs/modules/task-groups-kernel.md): TaskGroup, Promise and what
+    # they are made of, and their 69 tests, took the text from 3 774 140
+    # and 3 774 724 bytes (the night of 2026-12-26) to 4 145 032 and
+    # 4 145 248 (9.8 percent, 3.2 of them without the tests;
+    # ~/kajo-scratch/task-groups/part3/native-cc.txt): the ceilings are
+    # those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-3832764} cs=${KAJO_SIZE_CEILING_SAMPLE:-3833131}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-4227932} cs=${KAJO_SIZE_CEILING_SAMPLE:-4228152}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
