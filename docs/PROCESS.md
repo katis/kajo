@@ -65,9 +65,9 @@ agent when the main session can make it in a few edits.
   summaries.
 - **A build agent** (a subagent of the main session, on the strongest
   model available below the main session's own; so far Opus) builds one
-  module from its brief, measures, runs the gates on its final code
-  commit, writes the module doc's "As built" and hands back a map of its
-  files. One build agent at a time: the machine is one Mac mini and
+  module from its brief, measures, stops for the review (step 4a), fixes
+  what the review found, runs the gates on its final code commit, writes
+  the module doc's "As built" and hands back a map of its files. One build agent at a time: the machine is one Mac mini and
   measurements need it quiet.
   The owner names the model (2026-12-22: Opus 5.6). The launch takes
   only the family's name, so after every launch the main session reads
@@ -76,6 +76,12 @@ agent when the main session can make it in a few edits.
   starts nothing else, tells the owner and waits: the owner updates the
   app. A build agent's prompt names the lessons files of its area
   (`docs/lessons/`); AGENTS.md no longer carries them.
+
+- **A review agent** (the owner, 2026-12-26) reads a build agent's
+  commits before any heavy check runs on them (step 4a). It is a new
+  subagent on Opus with none of the build agent's context, its model
+  read from its log as a build agent's is. It edits nothing, commits
+  nothing and runs no gate.
 
 A hand-back carries no authority of the owner. An agent's "the owner
 would want" is the agent's sentence.
@@ -104,7 +110,8 @@ would want" is the agent's sentence.
 2. **Prompt.** A file in the scratch directory (below), not in the
    repository. It names the starting commit, what to read first, where
    work files go, the constraints (the list below, in full or by
-   pointing at this file), the gates to run and the hand-back map.
+   pointing at this file), that it stops for the review before any heavy
+   check, the gates to run after it and the hand-back map.
 3. **Before launching:** read `~/kajo-weekly/weekly.log` (see The
    machine), check `git status --short` is clean and that master is
    pushed.
@@ -112,6 +119,42 @@ would want" is the agent's sentence.
    as it goes, the doc with the work it describes. It does not push.
    The main session does not poll it, does not commit under it, and
    does not push master while its unverified commits sit there.
+4a. **Review, before any heavy check** (the owner, 2026-12-26: "Add a
+   separate opus review agent run after an agent is done with edits to
+   our process. Run before any heavy checks"). A heavy check is the
+   fast gate, any gate of `docs/GATES.md`, a sanitizer run, and the
+   final readings of a cost rule. The tests an agent runs alone while
+   it builds are not, and neither is a part that measures before any
+   code.
+   - When its edits are done and committed, and the tests it wrote pass
+     alone, the build agent stops and says so in a few lines: the
+     commits, and what is not done. It has run no heavy check.
+   - The main session launches the review agent. Its prompt holds the
+     brief, the starting commit and the last one, and the rules that
+     bind the change (`AGENTS.md`, `docs/INVARIANTS.md`, the lessons of
+     the area). It does not hold the build agent's summary or what the
+     main session expects to find.
+   - The review agent reads the diff against the brief and the rules.
+     It looks for: a fault in the code; a rule or an invariant broken;
+     a starting position or a test of the brief left out and not said;
+     a test that cannot fail, waits on a clock or does not make the
+     order it asserts; an expected result changed and not named. It may
+     build and run one test to show a finding. It hands back findings,
+     the worst first, each with its file and line and the input or the
+     order that makes it go wrong. "Nothing found" is an answer.
+   - A review is a report, not proof: the main session reads each
+     finding against the code. The ones that stand go to the same build
+     agent, which still has its context. It fixes each, a fault with a
+     test that fails before the fix, then runs the heavy checks on the
+     final commit and hands back (step 5).
+   - A finding that stands and is not fixed is in the record, with the
+     reason. The review does not replace step 6.
+   - The build agent does nothing while the review agent reads: still
+     one thing at a time on the machine. The build agent ends its edits
+     early enough that the review, the fixes and the gates end before
+     the night's run.
+   A fix the main session makes itself in a few edits has no review
+   agent.
 5. **Hand-back.** The agent's last message is a map: commits, each
    number with its file, gates with their `gates.log`, deviations, not
    done, things found that are not the module's, open questions with
