@@ -148,6 +148,8 @@ let switchTable: [String: SwitchRow] = [
     // Calling C, structures (docs/modules/ffi-structures.md).
     "ForeignTestSwitches.structureNeverStale": .test("ForeignStructureStaleTests.swift", "withNoStalenessTheOldLayoutIsUsed"),
     "ForeignTestSwitches.structureMadeAfter": .test("ForeignStructureHoldTests.swift", "atTheHeapsEndNoCallIsMadeInVain"),
+    "ForeignTestSwitches.structureHeldLate": .test("ForeignStructureStaleTests.swift", "whatIsMadeAheadIsHeldFromTheStart"),
+    "ForeignTestSwitches.structureComparedOnce": .test("ForeignStructureStaleTests.swift", "aClassThatChangesWhileTheCallMakesItsObjects"),
     // Calling C, part 4c (docs/modules/ffi-views-errno.md): a ByteSpan's
     // broken variants.
     "ForeignTestSwitches.spanWholeWords": .test("ForeignSpanTests.swift", "neighboursWrittenDuringTheCallSurviveTheCopyBack"),

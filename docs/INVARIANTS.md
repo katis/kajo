@@ -237,6 +237,9 @@ work.
 | FFI-37 | A structure's class that changed never meets the layout a binding was resolved with: the next call, on any worker, packs by the new one or is refused. | ffi-structures.md | `variant ForeignTestSwitches.structureNeverStale`, `test ForeignStructureStaleTests.swift aChangedClassNeverMeetsTheOldLayout` |
 | FFI-38 | What a call with a structure answers and writes back is made before C is called: after C nothing is allocated for it and nothing can fail. | ffi-structures.md | `variant ForeignTestSwitches.structureMadeAfter`, `test ForeignStructureHoldTests.swift atTheHeapsEndNoCallIsMadeInVain` |
 | FFI-39 | The instances of a structure's class are not reshaped while C has a call that will write into one. | ffi-structures.md | `variant ForeignTestSwitches.heldNotRefused`, `test ForeignStructureHoldTests.swift aChangeOfTheClassWaitsForC` |
+| FFI-40 | What a structure call makes ahead is held in the worker's own slot from the moment it is made, and the slot is empty when the primitive has ended. | ffi-structures.md | `variant ForeignTestSwitches.structureHeldLate`, `test ForeignStructureStaleTests.swift theVerifierStillReportsTheFifthSlot` |
+| FFI-41 | The layouts are compared again after what a call needs is made: a class that changed meanwhile is not packed by the old one. | ffi-structures.md | `variant ForeignTestSwitches.structureComparedOnce` |
+| FFI-42 | A structure class's variables, their types and the layouts made from them change in one hold of the registry's lock, and a removed class has no layout. | ffi-structures.md | `test ForeignStructureChangeTests.swift noLayoutNobodyWroteIsPut`, `test ForeignStructureChangeTests.swift anotherDefinerIsLetInAfterTheChange`, `test ForeignStructureChangeTests.swift aClassRemovedAndDefinedAgain` |
 
 ## IMG: images, the kernel, live classes
 

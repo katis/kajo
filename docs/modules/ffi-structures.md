@@ -537,10 +537,25 @@ the buffer made once outside the loop.
   compares: each class's variable must name the very Array the binding was
   resolved with (kept by a root, so no other Array has its oop) and the
   class must have as many variables. A binding that fails is resolved
-  again, which moves the generation and so every worker's line. While a
-  redefinition changes a structure's variables, the class and every
-  structure that holds it have no layout (`forgetLayoutsWith:`), so a call
-  beside it is refused, never packed by the old one.
+  again, which moves the generation and so every worker's line. The layouts
+  are compared twice: before what the call needs is made, and after it, for
+  the making may stop.
+  A redefinition changes the variables, their types and the layouts in one
+  hold of the registry's lock (`ClassBuilder redefine:...methods:types:`; a
+  file's types come with its variables). In it the class, its subclasses
+  and every structure that holds one have no layout until the new one is
+  put, so a call beside it is refused; and another Process that makes the
+  layouts again waits at the lock until the change is whole. The first
+  build noted a file's types in a later step: between the two the layout
+  was the new variables with the old types, one nobody wrote, and it let
+  the lock go between forgetting and changing (the review of 2026-12-26,
+  findings 2 and 3).
+  A removed class has no layout, so a binding resolved with it asks for the
+  class of that name again. The table's entry holds the removed class by
+  its roots until another binding is resolved, which clears every entry
+  that is no longer current. When none ever is, the class stays: some
+  hundred bytes for a class a programmer removed, not worth a sweep of the
+  table at each removal. A release image removes none.
   With a call in C: a redefinition that reshapes the instances C will write
   into (an argument by pointer, a result) is refused with "C holds an
   instance in a call of ... (try again when the call has returned)", as one
@@ -596,6 +611,11 @@ the buffer made once outside the loop.
 - An address in a field is checked as an argument is (the launch's stamp,
   freed memory, inside its `ExternalBytes`), its memory is counted as in use
   for the call, and `free` waits.
+- The memory cells of address fields are named in the call's own memory; to
+  begin and to end their use an Array is made, out of line and only for a
+  call that names an `ExternalBytes`' memory, as for a plain call
+  (`foreignStructureUses`). The commit message of 488f6ee7 says there is
+  none; that is not so.
 - The checking mode (`--foreign check`) guards a structure by pointer.
 - Both compilers keep `Pointer[Name]` as one Symbol in
   `cfunction:types:`. The bytecode verifier has nothing new to check: what
@@ -632,12 +652,23 @@ argument; the lengths; the memory of its addresses. After C nothing can.
   result by pointer; 173 and 176).
 - **Nothing fails after the call**: `atTheHeapsEndNoCallIsMadeInVain` fills
   a heap with no nursery until a call ends the Process: as many answers
-  kept as calls made. Broken variant `structureMadeAfter`: one call more.
+  kept as calls made, for a result, a result by pointer and a structure by
+  pointer whose fields come back as new objects. Broken variant
+  `structureMadeAfter`: one call more.
+- **What is made ahead**: `whatIsMadeAheadIsHeldFromTheStart` (broken
+  variant `structureHeldLate`: the slot is empty while the objects are
+  made; by hand, `KAJO_STRUCTURE_HELD_LATE=1 swift test --filter
+  callersUnderStress` ends on an assertion at `ObjectMemory.swift:240`);
+  `aClassThatChangesWhileTheCallMakesItsObjects` (broken variant
+  `structureComparedOnce`); `theVerifierStillReportsTheFifthSlot`.
 - **A changed class**: `ForeignStructureStaleTests`, seven changes, directly
   and nested, with worker 1's line holding the binding and worker 2
-  changing the class; four callers beside twelve changes;
+  changing the class; four callers beside twenty-seven changes, each
+  looking at the word C read; `ForeignStructureChangeTests`, which reads
+  from inside a change what a call beside it would meet;
   `aChangeOfTheClassWaitsForC`; `aLayoutOverwrittenIsRefused`. Broken
-  variants `structureNeverStale` and `heldNotRefused`.
+  variants `structureNeverStale` (the callers' last word is then the first
+  version's) and `heldNotRefused`.
 - **An image**: `aSavedImageCalls`; `ForeignStructureReleaseTests` (a
   release image, interpreted and with its own native code, through a host's
   table); `StructureTest` in the kernel.

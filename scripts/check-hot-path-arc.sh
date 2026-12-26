@@ -207,15 +207,21 @@ done
 #    reads, 6 (~/kajo-scratch/ffi/part4c/check-2/arc-check.txt).
 #    Calling C, structures (docs/modules/ffi-structures.md): a call with a
 #    structure, its packing, its unpacking and what it makes ahead
-#    (ForeignStructures.o) have none.
+#    (ForeignStructures.o) have none. `foreignStructureArgument`'s 4 are
+#    the words of a refusal when primitive 175 asks for them; a call that
+#    packs or refuses builds none. `foreignStructureUses`' 2 are its Array
+#    of memory cells, made out of line and only for a call that names an
+#    `ExternalBytes`' memory, as `foreignBeginUses` makes a plain call's.
 #    Families in this order: the first name a symbol holds decides.
 ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer('
       'foreignSpanArgument(' 'foreignSpanRoots(' 'foreignSpanRootsRelease(' 'foreignKeepErrno('
-      'foreignCallStructured(' 'foreignPack(' 'foreignUnpack(' 'foreignUnpackAddress(' 'foreignMakeAhead(' 'foreignStructuresCurrent(')
+      'foreignCallStructured(' 'foreignPack(' 'foreignUnpack(' 'foreignUnpackAddress(' 'foreignMakeAhead(' 'foreignStructuresCurrent('
+      'foreignStructureArgument(' 'foreignStructureUses(')
 typeset -A fmax fgot fsyms
 fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 6 'foreignAnswer(' 3
       'foreignSpanArgument(' 15 'foreignSpanRoots(' 0 'foreignSpanRootsRelease(' 0 'foreignKeepErrno(' 0
-      'foreignCallStructured(' 0 'foreignPack(' 0 'foreignUnpack(' 0 'foreignUnpackAddress(' 0 'foreignMakeAhead(' 0 'foreignStructuresCurrent(' 0)
+      'foreignCallStructured(' 0 'foreignPack(' 0 'foreignUnpack(' 0 'foreignUnpackAddress(' 0 'foreignMakeAhead(' 0 'foreignStructuresCurrent(' 0
+      'foreignStructureArgument(' 4 'foreignStructureUses(' 2)
 for o in $objs/ForeignCall.o $objs/ForeignStructures.o; do
   fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
   fnam=("${(@f)$(print -l -- $fsym | xcrun swift-demangle --simplified --compact)}")

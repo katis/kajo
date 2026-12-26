@@ -573,13 +573,17 @@ func foreignStructureArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntr
 /// `.none`, C not to be called: the heap is full (`Machine.failed`: the
 /// Process ends), no root is left, or a Process changed the Array.
 @inline(never)
-private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ e: ForeignEntry,
+private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
                               _ plan: UnsafeMutablePointer<ForeignStructurePlan>, _ root: inout Int) -> Oop {
     let n = unsafe plan.pointee.ahead.count, room = unsafe n &+ plan.pointee.addresses
     var hold = m.allocate(WellKnown.array, slots: room)
     if hold == .none { return .none }
-    root = unsafe foreignHoldRoot(vm, w, hold)
-    if root < 0 { return .none }
+    let late = fs.switches.structureHeldLate
+    if !late {
+        root = unsafe foreignHoldRoot(vm, w, hold)
+        if root < 0 { return .none }
+    }
+    unsafe fs.awayRules.seam.at(.structureMaking, w.pointee.index)
     for i in 0..<n {
         let a = unsafe plan.pointee.ahead[i]
         let o: Oop
@@ -591,9 +595,15 @@ private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer,
             o = m.allocate(a.classIndex, slots: Int(a.slots), keeping: hold)
         }
         if o == .none { return .none }
-        hold = unsafe foreignHoldNow(m, vm, root, room)
-        if hold == .none { return .none }
+        if !late {
+            hold = unsafe foreignHoldNow(m, vm, root, room)
+            if hold == .none { return .none }
+        }
         m.store(hold, i, o, .atPut)
+    }
+    if late {
+        root = unsafe foreignHoldRoot(vm, w, hold)
+        if root < 0 { return .none }
     }
     return hold
 }
@@ -744,8 +754,9 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
     var hold = Oop.none, root = -1
     defer { unsafe foreignHoldRelease(vm, w, fs, root) }
     if unsafe plan.pointee.ahead.count &+ plan.pointee.addresses > 0 && !fs.switches.structureMadeAfter {
-        hold = unsafe foreignMakeAhead(m, vm, w, e, plan, &root)
-        if unsafe hold == .none || !foreignStructuresCurrent(vm, fs, e) { return .none }
+        hold = unsafe foreignMakeAhead(m, vm, w, fs, e, plan, &root)
+        if hold == .none { return .none }
+        if !fs.switches.structureComparedOnce, unsafe !foreignStructuresCurrent(vm, fs, e) { return .none }
     }
     let argc = e.argc
     return withUnsafeTemporaryAllocation(byteCount: foreignArenaBytes, alignment: 16) { arenaBytes in
@@ -810,7 +821,7 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
             hold = unsafe foreignHoldNow(m, vm, root, plan.pointee.ahead.count &+ plan.pointee.addresses)
         } else if unsafe fs.switches.structureMadeAfter && plan.pointee.ahead.count > 0 {
             // The broken variant: made now, C called.
-            hold = fs.switches.answerFails ? .none : unsafe foreignMakeAhead(m, vm, w, e, plan, &root)
+            hold = fs.switches.answerFails ? .none : unsafe foreignMakeAhead(m, vm, w, fs, e, plan, &root)
             if hold == .none && !m.failed { m.fail(.outOfMemory) }
         }
         var next = 0

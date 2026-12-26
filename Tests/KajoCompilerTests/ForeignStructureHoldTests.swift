@@ -296,19 +296,24 @@ extension ForeignCSuites {
     /// broken variant makes the instance after C: the last call has none.
     @Test(arguments: [false, true]) func atTheHeapsEndNoCallIsMadeInVain(madeAfter: Bool) throws {
         let bodyClock = BodyClock("ForeignStructureHoldTests.atTheHeapsEndNoCallIsMadeInVain.\(madeAfter)"); defer { bodyClock.end() }
-        for call in ["FS make: i b: 1.0 hold: 0", "FS pointer: 9223372036854775807 b: 1.0e300 hold: 0"] {
+        // The last: by pointer, both fields written back as new objects,
+        // into structures that were there before the heap was filled.
+        for (before, call) in [("0", "all at: i put: (FS make: i b: 1.0 hold: 0)"),
+                               ("0", "all at: i put: (FS pointer: 9223372036854775807 b: 1.0e300 hold: 0)"),
+                               ("1 to: all size do: [:i | all at: i put: SPair new]", "FS fill: (all at: i) a: 9223372036854775807 b: 1.0e300 hold: 0")] {
             var sw = ForeignTestSwitches()
             sw.structureMadeAfter = madeAfter
             let vm = try structureShell(sw, heapMiB: 48, nurseryKB: 0)
             defer { _ = vm.close() }
-            _ = try fev(vm, "FS make: 1 b: 1.0 hold: 0. FS pointer: 1 b: 1.0 hold: 0. FS keep. 0")
+            _ = try fev(vm, "FS make: 1 b: 1.0 hold: 0. FS pointer: 1 b: 1.0 hold: 0. FS fill: SPair new a: 1 b: 1.0 hold: 0. FS keep. 0")
             kts_calls_reset()
             let p = try spawn(vm, """
             | all size fill | all := Array new: 200000. fill := Array new: 10000. size := 1048576.
             FS box at: 1 put: all; at: 2 put: fill.
+            \(before).
             1 to: 10000 do: [:i | [size >= 40000 and: [(fill at: i) isNil]] whileTrue: [
                 [fill at: i put: (ByteArray new: size)] on: Error do: [:e | size := size // 2]]].
-            1 to: all size do: [:i | all at: i put: (\(call)). FS keep]. #whole
+            1 to: all size do: [:i | \(call). FS keep]. #whole
             """)
             #expect(ended(vm, p))
             let failure = vm.failure(of: p) ?? "-", calls = kts_calls(), kept = kts_kept()
@@ -321,9 +326,11 @@ extension ForeignCSuites {
     }
 
     /// The same held rather than filled: with every allocation after C
-    /// failing (`answerFails`), a structure's answer and the fields written
-    /// back are whole; made after C (the broken variant) the Process ends
-    /// with C called once and nothing answered.
+    /// failing (`answerFails`), a structure's answer is whole, and so are
+    /// the fields written back by pointer (that call's own plain answer then
+    /// has no room, and the Process ends after they are written); made after
+    /// C (the broken variant) the Process ends with C called once, nothing
+    /// answered and no value written.
     @Test func withNoRoomAfterCTheAnswerIsWhole() throws {
         for madeAfter in [false, true] {
             var sw = ForeignTestSwitches()
@@ -339,6 +346,15 @@ extension ForeignCSuites {
             print("foreign structures no room madeAfter=\(madeAfter) calls=\(kts_calls()) answer=\(String(describing: answer)) failure=\(failure.prefix(60))")
             #expect(kts_calls() == 1)
             if madeAfter { #expect(failure.contains("outOfMemory")) } else { #expect(failure == "-" && answer == .int(1)) }
+            kts_calls_reset()
+            let q = try spawn(vm, "FS box at: 1 put: SPair new. FS fill: (FS box at: 1) a: 9223372036854775807 b: 1.0e300 hold: 0. 0")
+            #expect(ended(vm, q))
+            let ends = vm.failure(of: q) ?? "-"
+            vm.release(q)
+            let fields = try fev(vm, "{(FS box at: 1) a. (FS box at: 1) b}")
+            print("foreign structures no room by pointer madeAfter=\(madeAfter) calls=\(kts_calls()) fields=\(fields) failure=\(ends.prefix(60))")
+            #expect(kts_calls() == 1 && ends.contains("outOfMemory"))
+            #expect(fields == (madeAfter ? "#(nil nil)" : "#(9223372036854775807 1.0e300)"))
         }
     }
 

@@ -48,7 +48,7 @@
 }
 
 /// The test switches of calling C (each with its row in `SwitchTableTests`).
-/// A new switch goes last, after `structureMadeAfter`: the ones before it are read by
+/// A new switch goes last, after `structureComparedOnce`: the ones before it are read by
 /// a call where they lie (`ForeignStateLayoutTests`).
 public struct ForeignTestSwitches: Sendable, Equatable {
     /// Every answer of a call is made as if the heap had no room for it
@@ -243,6 +243,15 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// called": it is made after (with `answerFails`, as if the heap had no
     /// room by then).
     public var structureMadeAfter = false
+    /// The broken variant of "what is made ahead is held from the moment it
+    /// is made": its root is taken when all of it is made, so another
+    /// worker's stop frees it while this worker allocates (under a stress
+    /// it damages memory: by hand, `ForeignStructureTests`).
+    public var structureHeldLate = false
+    /// The broken variant of the second comparison: the layouts are compared
+    /// before what a call needs is made and not after, though the making may
+    /// stop, and a class change meanwhile.
+    public var structureComparedOnce = false
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
         unsafe a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
@@ -265,6 +274,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.mainTurnUnbounded == b.mainTurnUnbounded && a.watcherIgnoresWaitedWork == b.watcherIgnoresWaitedWork
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil) && a.releaseFindsByName == b.releaseFindsByName
             && a.structureNeverStale == b.structureNeverStale && a.structureMadeAfter == b.structureMadeAfter
+            && a.structureHeldLate == b.structureHeldLate && a.structureComparedOnce == b.structureComparedOnce
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {
@@ -302,6 +312,9 @@ public enum AwaySeamPoint: Int32, Sendable {
     /// A reader of the calls in C: after its first look at a worker's
     /// word, before the record.
     case readerFirstLook = 8
+    /// Calling C, structures: a worker inside the VM that has made the Array
+    /// of what its call needs, before it makes the first object of it.
+    case structureMaking = 9
 }
 
 /// A tests' hook with no ARC (a C function and its context): set before

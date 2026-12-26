@@ -86,7 +86,13 @@ ClassBuilder class >> redefine: aClass instanceVariableNames: ivars classVariabl
 
 { #category : #defining }
 ClassBuilder class >> redefine: aClass instanceVariableNames: ivars classVariableNames: cvars classInstanceVariableNames: civars methods: aDictionaryOrNil [
-	"Change aClass's own instance variables, class variables and class-side instance variables to these, keeping every value by name: one primitive call reshapes the instances of aClass and its subclasses, makes every method of theirs again against the new shape and installs them all, and replaces the pool. aDictionaryOrNil maps aClass and its class side to their new methods ({source. category} each, the whole of them: a method not among them goes), compiled in place of the recorded sources (TonelLoader). A method that does not compile refuses the whole change, naming every such method; nothing changes."
+	"The same, the types those the image keeps (types: nil)."
+	^ self redefine: aClass instanceVariableNames: ivars classVariableNames: cvars classInstanceVariableNames: civars methods: aDictionaryOrNil types: nil
+]
+
+{ #category : #defining }
+ClassBuilder class >> redefine: aClass instanceVariableNames: ivars classVariableNames: cvars classInstanceVariableNames: civars methods: aDictionaryOrNil types: aClassTypesOrNil [
+	"Change aClass's own instance variables, class variables and class-side instance variables to these, keeping every value by name: one primitive call reshapes the instances of aClass and its subclasses, makes every method of theirs again against the new shape and installs them all, and replaces the pool. aDictionaryOrNil maps aClass and its class side to their new methods ({source. category} each, the whole of them: a method not among them goes), compiled in place of the recorded sources (TonelLoader). A method that does not compile refuses the whole change, naming every such method; nothing changes. aClassTypesOrNil are the class's types from now on (nil: those it has, without the removed variables')."
 	| d own ownC cv oldCv shapes methods pools sources pending kept added removed newBindings result failures overrides structure |
 	self checkWritable: aClass name.
 	d := Smalltalk definitionOf: aClass.
@@ -121,10 +127,10 @@ ClassBuilder class >> redefine: aClass instanceVariableNames: ivars classVariabl
 		^ ClassDefinitionError new signal: aClass name , ': ' , failures size printString , ' methods do not compile: ' , (failures inject: '' into: [:a :e | a isEmpty ifTrue: [e] ifFalse: [a , '; ' , e]])].
 	(shapes isEmpty and: [pools isEmpty and: [methods isEmpty]]) ifTrue: [^ aClass].
 	"The primitive and the records that follow the image (definitions, sources: the replaced methods were forwarded to their new selves, categories, the pragma index) under the registry's lock: the primitive installs the methods it made, and a Process that finds one and asks for its source waits for the record instead of reading the old table (the tools test's fault, docs/modules/tools-test-fault.md). The class variables follow outside it."
-	"Calling C, structures: while a structure's variables change no binding knows its layout (CStruct forgetLayoutsWith:); after it, or when it is refused, each has the one its types give."
-	structure := shapes notEmpty and: [aClass inheritsFrom: CStruct].
-	structure ifTrue: [CStruct forgetLayoutsWith: aClass].
-	result := [Smalltalk registry: [ | r |
+	"Calling C, structures: the variables, their types and the layouts made from them change in one hold of the lock: while the variables change no binding knows a layout of them (CStruct forgetLayoutsWith:), and a Process that makes the layouts again (any structure defined or removed) waits until they are whole. When the change is refused, each has the one it had."
+	structure := aClass inheritsFrom: CStruct.
+	result := Smalltalk registry: [[ | r |
+		(structure and: [shapes notEmpty]) ifTrue: [CStruct forgetLayoutsWith: aClass].
 		r := Smalltalk primRedefine: {shapes asArray. methods asArray. pools asArray. #methodRemovedByRedefinition. self namesAfter: aClass own: own ownMeta: ownC}.
 		r isString ifFalse: [
 			shapes do: [:s | | b | b := s first.
@@ -132,13 +138,15 @@ ClassBuilder class >> redefine: aClass instanceVariableNames: ivars classVariabl
 					ifTrue: [b == aClass class ifTrue: [d classInstVarNames: ownC]]
 					ifFalse: [b == aClass ifTrue: [d instVarNames: own]]].
 			"Types 1: an instance variable that went takes its type with it."
-			(Smalltalk typesOf: aClass) ifNotNil: [:t | t keepOnly: own. t isEmpty ifTrue: [Smalltalk noteTypes: nil of: aClass]].
+			aClassTypesOrNil
+				ifNil: [(Smalltalk typesOf: aClass) ifNotNil: [:t | t keepOnly: own. t isEmpty ifTrue: [Smalltalk noteTypes: nil of: aClass]]]
+				ifNotNil: [:t | Smalltalk noteTypes: t of: aClass].
 			sources keysAndValuesDo: [:b :srcs | Smalltalk replaceSources: (srcs collect: [:x | x first -> (x at: 2)]) of: b].
 			overrides keysAndValuesDo: [:b :list |
 				Smalltalk forgetCategoriesOf: b.
 				(sources at: b) do: [:x | Smalltalk noteCategory: (x at: 3) of: x first in: b]].
 			methods isEmpty ifFalse: [Pragma rebuildIndex]].
-		r]] ensure: [structure ifTrue: [CStruct refreshLayouts]].
+		r] ensure: [structure ifTrue: [CStruct refreshLayouts]]].
 	result isString ifTrue: [^ ClassDefinitionError new signal: aClass name , ': ' , result].
 	newBindings do: [:b | b isUndeclared ifTrue: [b beDeclared]].
 	removed do: [:n | | b | b := kept at: n. b beUndeclared. Smalltalk noteUndeclared: b in: aClass].
@@ -258,13 +266,17 @@ ClassBuilder class >> remove: aClass [
 	methods := OrderedCollection new.
 	aClass methodsDo: [:m | methods add: m].
 	aClass class methodsDo: [:m | methods add: m].
+	"Calling C, structures: a removed structure has no layout, so a binding resolved with it asks for its class by name again."
 	structure := aClass inheritsFrom: CStruct.
-	result := Smalltalk primRemoveClass: aClass as: ('AnObsolete' , aClass name) asSymbol.
+	result := Smalltalk registry: [[ | r |
+		structure ifTrue: [CStruct forgetLayoutsWith: aClass].
+		r := Smalltalk primRemoveClass: aClass as: ('AnObsolete' , aClass name) asSymbol.
+		r isString ifFalse: [
+			methods do: [:m | Pragma noteRemoved: m].
+			Smalltalk forgetClass: aClass].
+		r] ensure: [structure ifTrue: [CStruct refreshLayouts]]].
 	result isString ifTrue: [^ ClassDefinitionError new signal: result].
-	methods do: [:m | Pragma noteRemoved: m].
-	Smalltalk forgetClass: aClass.
 	Smalltalk leaveResumeList: aClass.
-	structure ifTrue: [CStruct refreshLayouts].
 	"Types 2: the listener hears the name the class had (the class object is AnObsolete<Name> now)."
 	Smalltalk noteChange: #classRemoved of: oldName in: aClass.
 	^ aClass

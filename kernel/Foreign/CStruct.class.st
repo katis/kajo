@@ -53,7 +53,7 @@ CStruct class >> fieldTypes: typesOf [
 
 { #category : #layout }
 CStruct class >> forgetLayoutsWith: aClass [
-	"aClass's variables are about to change: it, its subclasses and every structure that holds one of them have no layout until refreshLayouts, so a call that passes one meanwhile is refused and none packs by the old layout."
+	"aClass's variables are about to change, or it is to go: it, its subclasses and every structure that holds one of them have no layout until refreshLayouts, so a call that passes one meanwhile is refused and none packs by the old layout. Sent by one that holds the registry's lock until it has sent refreshLayouts too, so no other Process makes a layout of a class half changed."
 	| affected |
 	affected := nil.
 	affected := [:c | c == aClass or: [(c inheritsFrom: aClass)

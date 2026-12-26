@@ -57,6 +57,32 @@ ChgProbe class >> first: n [
 ChgProbe class >> first5 [ ^ self first: 5 ]
 
 { #category : #a }
+ChgProbe class >> prepare [
+\t"The class's layout with its first field an Int32, for retypeNow."
+\tKept := SChg new a: -2; b: 7; yourself.
+\tHolder := {#[12 5 7 13] copy beReadOnly} beReadOnly.
+\t^ 0
+]
+
+{ #category : #a }
+ChgProbe class >> retypeNow [
+\t"What a change of a type does to the class, a store: it stops nothing."
+\tSChg setLayout: Holder.
+\t^ 0
+]
+
+{ #category : #a }
+ChgProbe class >> made [
+\t^ (FS make: 3 b: 0.5 hold: 0) a
+]
+
+{ #category : #a }
+ChgProbe class >> collect [
+\tSmalltalk primGarbageCollect.
+\t^ 0
+]
+
+{ #category : #a }
 ChgProbe class >> why [
 \t^ Why
 ]
@@ -117,6 +143,20 @@ private final class Stepped {
     }
 }
 
+/// Something done on worker 1, inside a call that has made the Array of what
+/// it needs and nothing else yet (`AwaySeamPoint.structureMaking`).
+private final class Making: @unchecked Sendable {
+    var act: (() -> Void)? = nil
+    var seam: ForeignAwaySeam {
+        ForeignAwaySeam(hook: { ctx, who, point in
+            guard point == AwaySeamPoint.structureMaking.rawValue, who == 1 else { return }
+            let m = Unmanaged<Making>.fromOpaque(ctx!).takeUnretainedValue(), act = m.act
+            m.act = nil
+            act?()
+        }, context: UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque()))
+    }
+}
+
 extension ForeignCSuites {
 @Suite(.serialized) struct ForeignStructureStaleTests {
     static let as64: Int64 = 0xFFFF_FFFF_FFFE, as32: Int64 = 0xFFFF_FFFE
@@ -170,40 +210,130 @@ extension ForeignCSuites {
         }
     }
 
-    /// Four callers in loops while a fifth Process changes the class twelve
-    /// times: the field every version has comes back as it went, or the
-    /// call is refused, and nothing else goes wrong. The callers end when the changes are done.
-    @Test func callersWhileTheClassChanges() throws {
-        let vm = try structureShell(workers: 5, verify: .stops)
+    /// The class changes while the call makes its objects, after the first
+    /// comparison: worker 1 stands in the call, and worker 2, on a thread
+    /// of its own, retypes the field (a store, which stops nothing). The
+    /// call packs by the new type. The broken variant compares once and
+    /// packs by the old one.
+    @Test(arguments: [false, true]) func aClassThatChangesWhileTheCallMakesItsObjects(comparedOnce: Bool) throws {
+        let making = Making()
+        var sw = ForeignTestSwitches()
+        sw.structureComparedOnce = comparedOnce
+        sw.awaySeam = making.seam
+        let t = try Stepped(sw)
+        defer { t.end() }
+        #expect(try t.answer("prepare") == 0)
+        #expect(try t.answer("word") == Self.as64 && t.answer("word") == Self.as64)
+        #expect(try t.answer("prepare") == 0)
+        nonisolated(unsafe) let vm = t.vm
+        nonisolated(unsafe) let probe = t.probe
+        nonisolated(unsafe) var acted = 0, p: Oop? = nil
+        making.act = {
+            let done = DispatchSemaphore(value: 0)
+            Thread {
+                // Spawned here, so that worker 1 has not run it already.
+                p = vm.spawn(receiver: probe, selector: "retypeNow")
+                for _ in 0..<200_000 where vm.runOneSlice(worker: 2) {}
+                done.signal()
+            }.start()
+            if done.wait(timeout: .now() + awayBound) == .success { acted += 1 }
+        }
+        let resolved = vm.life.foreign.retiredCount
+        let got = try t.answer("word")
+        let changer = try #require(p), ended = vm.state(of: changer) == .terminated, again = vm.life.foreign.retiredCount - resolved
+        vm.release(changer)
+        print("foreign structures compared after the making comparedOnce=\(comparedOnce) acted=\(acted) changed=\(ended) resolvedAgain=\(again) word=\(got)")
+        // The call had passed its first comparison: only the second can
+        // send it back to be resolved again.
+        #expect(acted == 1 && ended && again == (comparedOnce ? 0 : 1))
+        #expect(got == (comparedOnce ? Self.as64 : Self.as32))
+        withExtendedLifetime(making) {}
+    }
+
+    /// While a call makes its objects their Array is in the worker's own
+    /// slot; the broken variant puts it there when all are made.
+    @Test(arguments: [false, true]) func whatIsMadeAheadIsHeldFromTheStart(late: Bool) throws {
+        let making = Making()
+        var sw = ForeignTestSwitches()
+        sw.structureHeldLate = late
+        sw.awaySeam = making.seam
+        let t = try Stepped(sw)
+        defer { t.end() }
+        #expect(try t.answer("made") == 3)
+        nonisolated(unsafe) let vm = t.vm
+        nonisolated(unsafe) var during = -1
+        making.act = { during = vm.foreignSpanSlotsHeldNow }
+        #expect(try t.answer("made") == 3)
+        print("foreign structures held from the start late=\(late) slotsWhileMaking=\(during) after=\(vm.foreignSpanSlotsHeldNow)")
+        #expect(during == (late ? 0 : 1) && vm.foreignSpanSlotsHeldNow == 0)
+        withExtendedLifetime(making) {}
+    }
+
+    /// The stop verifier lets the slot be while its worker runs a primitive,
+    /// and no longer: left holding after the call (`spanSlotKept`), it is
+    /// reported at the next stop.
+    @Test(arguments: [false, true]) func theVerifierStillReportsTheFifthSlot(kept: Bool) throws {
+        var sw = ForeignTestSwitches()
+        sw.spanSlotKept = kept
+        let t = try Stepped(sw)
+        defer { t.end() }
+        #expect(try t.answer("made") == 3 && t.answer("made") == 3)
+        let before = t.vm.counters[.stopVerifierFailures]
+        #expect(try t.answer("collect", worker: 2) == 0)
+        let after = t.vm.counters[.stopVerifierFailures]
+        print("foreign structures fifth slot kept=\(kept) held=\(t.vm.foreignSpanSlotsHeldNow) stopVerifierFailures=\(before)->\(after)")
+        #expect((after > before) == kept)
+        #expect(t.vm.foreignSpanSlotsHeldNow == (kept ? 1 : 0))
+    }
+
+    /// Four callers in loops while a fifth Process changes the class. What
+    /// is looked at is the word C read: each version of the class gives one
+    /// (its first 8 bytes, every variable 0 but b, -1), so a call is refused
+    /// or gives a word some whole version gives. A version is a file that
+    /// changes variables and types at once. Then the changes are over, and
+    /// each caller's last call, from the line it holds, gives the last
+    /// version's. With no staleness (the broken variant) that last word is
+    /// not the last version's.
+    @Test(arguments: [false, true]) func callersWhileTheClassChanges(neverStale: Bool) throws {
+        var sw = ForeignTestSwitches()
+        sw.structureNeverStale = neverStale
+        let vm = try structureShell(sw, workers: 5, verify: .stops)
         defer { _ = vm.close() }
-        // Slots 1 to 4 the callers' {answers. refusals. wrong}, 5 done.
+        let versions: [(fields: [String], word: String)] = [
+            (["a <Int64>", "b <Int64>"], "0"), (["b <Int32>"], "4294967295"), (["a <Int8>", "b <Int64>"], "0"), (["a <Int32>", "b <Int32>"], "18446744069414584320")]
+        // Slots 1 to 4 the callers' {answers. refusals. a wrong word or 0.
+        // the last word}, 5 the changes done.
         let caller = { (k: Int) in """
-        | s n r w v | n := r := w := 0. FS box at: \(k) put: #begun.
+        | n r w v one | n := r := w := 0. FS box at: \(k) put: #begun.
+        one := [[FS word: (SChg new b: -1; yourself)] on: Error do: [:e | (e isKindOf: ForeignError) ifTrue: [nil] ifFalse: [e messageText]]].
         [(FS box at: 5) isNil] whileTrue: [
-            v := [s := SChg new b: 7; yourself. FS word: s. s b] on: Error do: [:e | (e isKindOf: ForeignError) ifTrue: [nil] ifFalse: [e messageText]].
-            v = 7 ifTrue: [n := n + 1] ifFalse: [v isNil ifTrue: [r := r + 1] ifFalse: [w := v]]].
-        FS box at: \(k) put: {n. r. w}
+            v := one value.
+            v isNil ifTrue: [r := r + 1] ifFalse: [(#(0 4294967295 18446744069414584320) includes: v) ifTrue: [n := n + 1] ifFalse: [w := v]]].
+        FS box at: \(k) put: {n. r. w. one value}
         """ }
         let ps = try (1...4).map { k in try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(caller(k))], main: false)) }
         #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.callers.begun") { (try? fev(vm, "((1 to: 4) allSatisfy: [:k | (FS box at: k) == #begun])")) == "true" })
-        let texts = [changes[0].fields, changes[1].fields, changes[6].fields, changes[2].fields].map { "'\(changed($0).replacingOccurrences(of: "'", with: "''"))'" }
         var refused = 0
-        for k in 0..<12 {
+        for k in 1...24 {
             // A change is refused while C holds an instance; tried again.
             for _ in 0..<1000 {
-                let r = try fev(vm, "Smalltalk readTonel: \(texts[k % 4]). 0")
+                let r = try fev(vm, "Smalltalk readTonel: '\(changed(versions[k % 4].fields).replacingOccurrences(of: "'", with: "''"))'. 0")
                 if r == "0" { break }
                 #expect(r.contains("C holds an instance") || r.contains("runs"), "\(r)")
                 refused += 1
             }
         }
+        // The last version is the fourth: another word than the first's.
+        for k in 1...3 { _ = try fev(vm, "Smalltalk readTonel: '\(changed(versions[k].fields).replacingOccurrences(of: "'", with: "''"))'. 0") }
         _ = try fev(vm, "FS box at: 5 put: 1. 0")
         #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.callers.end") { ps.allSatisfy { vm.state(of: $0) == .terminated } })
         ps.forEach { vm.release($0) }
-        let got = try fev(vm, "(FS box copyFrom: 1 to: 4)")
-        let sums = try fev(vm, "{(FS box copyFrom: 1 to: 4) inject: 0 into: [:a :e | a + e first]. (FS box copyFrom: 1 to: 4) allSatisfy: [:e | e last = 0]}")
-        print("foreign structures callers: \(got) changesRefused=\(refused) sums=\(sums)")
-        #expect(sums.hasSuffix(" true)") && !sums.hasPrefix("#(0 "), "\(got)")
+        let got = try fev(vm, "FS box copyFrom: 1 to: 4")
+        let wrong = try fev(vm, "((1 to: 4) detect: [:k | ((FS box at: k) at: 3) ~= 0] ifNone: [0])"), some = try fev(vm, "(1 to: 4) allSatisfy: [:k | (FS box at: k) first > 0]")
+        let last = try fev(vm, "(1 to: 4) allSatisfy: [:k | (FS box at: k) last = \(versions[3].word)]")
+        print("foreign structures callers neverStale=\(neverStale): \(got) changesRefused=\(refused) wrong=\(wrong) last=\(last)")
+        #expect(some == "true", "\(got)")
+        if neverStale { #expect(last == "false", "\(got)") } else { #expect(wrong == "0" && last == "true", "\(got)") }
     }
 
     /// Whatever Smalltalk writes into the variable is refused when the

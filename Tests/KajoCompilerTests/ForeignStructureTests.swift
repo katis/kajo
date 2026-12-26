@@ -375,7 +375,11 @@ extension ForeignCSuites {
     /// every marking cycle: what a call makes ahead and what it writes back
     /// survive the collections its own allocations make.
     @Test(arguments: ["scavenge", "old", "relocation"]) func callersUnderStress(stress: String) throws {
-        let vm = try structureShell(workers: 6, markingStress: stress == "relocation" ? "cycle" : "",
+        // By hand (`KAJO_STRUCTURE_HELD_LATE=1`, "scavenge"): the variant
+        // `structureHeldLate` damages memory here (an assertion).
+        var sw = ForeignTestSwitches()
+        sw.structureHeldLate = ProcessInfo.processInfo.environment["KAJO_STRUCTURE_HELD_LATE"] == "1"
+        let vm = try structureShell(sw, workers: 6, markingStress: stress == "relocation" ? "cycle" : "",
                                     relocationStress: stress == "relocation" ? "everycycle" : "", nurseryStress: stress == "scavenge" ? "scavenge" : "",
                                     nurseryKB: stress == "old" ? 0 : 256)
         defer { _ = vm.close() }
