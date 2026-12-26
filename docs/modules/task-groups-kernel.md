@@ -442,8 +442,9 @@ are `TASK-1` to `TASK-16` in `docs/INVARIANTS.md`.
    by the form of the code, an exit block. No test forces that order.
  - A block of `run:` that handles the error `value` signals and goes on
    gets the same error again from `run:`. Not modelled.
- - `wait` and `run:` on the UI's event loop are not refused. `value` and
-   `valueWithin:` are.
+ - `wait` and `run:` on the UI's event loop were not refused here. They are
+   since the step after this part (decision 152): errors in a development
+   image, as `value` is, and a release image waits.
 
 ### How it is made
 
@@ -509,5 +510,5 @@ are `TASK-1` to `TASK-16` in `docs/INVARIANTS.md`.
    (`testRunOfTheWholeKernelReplies`), so a Process of the test lets those
    tasks go: 20 of 20 runs through the protocol passed. Any other test with
    a failing task in a `run:` will hang there without one.
- - The three tests of the event loop do something only where a shell runs
+ - The five tests of the event loop do something only where a shell runs
    (`mac-shell-tests`); `kajo test` prints that it has no loop.

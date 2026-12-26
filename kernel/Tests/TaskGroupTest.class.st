@@ -910,6 +910,23 @@ TaskGroupTest >> testRunLeftByAnErrorOfItsBlockLeavesNothingBehind [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testRunOnTheEventLoopIsAnError [
+	"Neither block is evaluated, and no clock is started."
+	| ran got |
+	ran := OrderedCollection new.
+	got := self onTheEventLoop: [{
+		UIEventLoop isActive.
+		self errorOf: [TaskGroup run: [:group | ran add: #run. 1]].
+		self errorOf: [TaskGroup run: [:group | ran add: #within. 2] within: 600 seconds]}].
+	got isNil ifTrue: [^ self].
+	self check: got first is: true.
+	Smalltalk isReleaseImage ifTrue: [^ self check: (got copyFrom: 2 to: 3) is: #(1 2)].
+	self check: ran asArray is: #().
+	self check: (got at: 2) messageText is: 'run: would stop the UI''s event loop: send it in another Process'.
+	self check: (got at: 3) messageText is: 'run: would stop the UI''s event loop: send it in another Process'
+]
+
+{ #category : #tests }
 TaskGroupTest >> testRunWaitsForAPromiseOfItsGroup [
 	| p in answer done |
 	in := Semaphore new.
@@ -1182,6 +1199,20 @@ TaskGroupTest >> testWaitIsRefusedInsideTheGroup [
 		TaskGroup run: [:inner | (inner spawn: [refused add: (self errorOf: [group wait]) messageText]) value]].
 	self check: refused size is: 5.
 	self assert: (refused allSatisfy: [:text | text beginsWith: 'wait: the sender runs inside'])
+]
+
+{ #category : #tests }
+TaskGroupTest >> testWaitOnTheEventLoopIsAnError [
+	"Of a group with nothing in it, so that it answers where it is not refused."
+	| group got |
+	group := TaskGroup independent.
+	group wait.
+	got := self onTheEventLoop: [{UIEventLoop isActive. (self errorOf: [group wait])}].
+	got isNil ifTrue: [^ self].
+	self check: got first is: true.
+	Smalltalk isReleaseImage ifTrue: [^ self assert: got last == group].
+	self assert: got last ~~ group.
+	self check: got last messageText is: 'wait would stop the UI''s event loop: send it in another Process'
 ]
 
 { #category : #tests }

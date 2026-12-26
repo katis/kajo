@@ -11,10 +11,11 @@ TaskGroup independent is a group whose tasks fail alone. onError:do: gives a blo
 What to know:
  - spawn: starts a task and answers its Promise. In a group that has stopped it starts nothing and answers a cancelled promise.
  - [...] fork inside the block of run: goes to no group and outlives it. Write group spawn: [...].
- - A failure does not stop the block of run:, which runs in the sender's own Process. Wait there for a task with the value of its promise: in a group that has stopped it signals the first error. A block that waits for anything else a task owed it holds run: for ever.
+ - A failure does not stop the block of run:, which runs in the sender's own Process. Wait there for a task with the value of its promise: in a group that has stopped it signals the first error. A block that handles that error and goes on still gets the group's error from run:, once the block has ended: the group did fail. A block that waits for anything else a task owed it holds run: for ever.
  - cancel waits for nothing. After it tasks may still run their exit blocks, an onError:do: block or a C function; wait answers when they have ended. Cancelling is not an error: ensure: blocks run, no on:do: sees it.
  - A task that cancels its own group ends in its cancel, after the exit block it is in, if any.
  - The block of onError:do: runs in the task that failed, and no cancel cuts it. It may send cancel, to its own group or another. It should not send wait: two such blocks that cancel and then wait for each other's group wait for ever. Leave the wait to who owns the group.
+ - wait, run: and run:within: would stop the app's screen on the UI's event loop, so in a development image they are errors there, as value is; a release image waits. Start a Process that waits, or use whenResolved:.
  - wait is an error for a group the sender runs inside: the group of its task, one whose run: block it is in, and every group around those.
  - Process>>terminate of the Process in run: gives up after Process unwindBudgetMs. Its tasks have been asked to stop by then, and end on their own.
  - atMost: limits how many tasks run at once; the others wait for a place. A task that waits for one that has no place yet can wait for ever: do not spawn in a limited group from its own tasks and then ask the value.
@@ -250,7 +251,8 @@ TaskGroup >> spawn: aBlock <[^Dynamic]> ^<Promise> [
 
 { #category : #running }
 TaskGroup >> wait ^<Self> [
-	"Wait until every task has ended. An error for a group the sender runs inside."
+	"Wait until every task has ended. An error for a group the sender runs inside, and on the UI's event loop."
+	TaskGroup wouldStopTheEventLoop ifTrue: [^ self error: 'wait would stop the UI''s event loop: send it in another Process'].
 	(self encloses: TaskGroup enclosing) ifTrue: [^ self error: 'wait: the sender runs inside this group, which cannot end before it does'].
 	self waitUntil: [self allEnded]
 ]
@@ -287,6 +289,7 @@ TaskGroup >> evaluate: aBlock [
 TaskGroup >> run: aBlock within: millisecondsOrNil [
 	"The block, the wait, the exit. An error that was recorded and that nobody was given, because this was left another way, is reported."
 	| answer |
+	TaskGroup wouldStopTheEventLoop ifTrue: [^ self error: 'run: would stop the UI''s event loop: send it in another Process'].
 	runner := ProcessorScheduler activeProcess.
 	^ [
 		[millisecondsOrNil ifNotNil: [:ms | self startClock: ms].
@@ -359,4 +362,10 @@ TaskGroup class >> enclosing ^<TaskGroup | Nil> [
 		(ctx receiver isKindOf: GroupTask) ifTrue: [^ ctx receiver group].
 		ctx := ctx sender ifNotNil: [:s | s findNextHandlerContextStarting]].
 	^ nil
+]
+
+{ #category : #private }
+TaskGroup class >> wouldStopTheEventLoop ^<Boolean> [
+	"Whether a wait here is refused: on the UI's event loop, in a development image."
+	^ UIEventLoop isActive and: [Smalltalk isReleaseImage not]
 ]
