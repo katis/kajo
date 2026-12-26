@@ -16,12 +16,23 @@ Nothing here blocks work.
    `doesNotUnderstand:` the Array of arguments can be freed before the
    Message is made: 868 of 2400 sends wrong with six workers and a
    scavenge at every allocation, none with one worker or without the
-   stress. Not shown without the stress. Briefed
-   (`docs/modules/kept-across-stops.md`): part 1 shows whether a program
-   without the stress can meet it; then the model, the fix where every
-   stop reads it with a test that fails without it, and every caller of
-   `keeping:` read.
-2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+   stress. Part 1 (2026-12-26,
+   `docs/modules/kept-across-stops.md`, "As measured"): a program with
+   no stress flag reaches it and the VM dies of signal 11, in 0.15 s
+   with the default nursery: six Processes sending a three-argument
+   message nothing understands beside the host's full collection, or
+   beside a Process that calls `Smalltalk garbageCollect`. A class
+   change and a save stop the world the same way. The model refuses the
+   code as it is. Not fixed: parts 3 and 4 start after the night of
+   2026-12-27 is read.
+2. Primitives 97 and 98 (a method installed or removed) check the
+   method with `verifyHeapMethod` and then call `stopWorld(retry:
+   true)`, in which the worker may park for another worker's class
+   change; the method is then installed in a class whose shape it was
+   not checked against. Read by the build agent of the item above, not
+   shown, not read by the main session. A trust boundary: a look of its
+   own, with a made order, after item 1.
+3. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
    yet. Next for it, after the fault above, a step in the VM with a
@@ -187,6 +198,11 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - Six Processes sending a message nothing understands beside a Process
+   that calls `allInstances` every 5 ms (a 256 KB nursery, a release
+   build): one run ended at its 150 s bound with five of six not done,
+   no crash. Not looked at; it may be the fault of item 1 above or
+   another (`~/kajo-scratch/kept-across-stops/natural-release-instances-256-first.txt`).
  - A Process that dies of a VM error prints no line: the VM keeps the
    error for its host and counts it. A task of an independent group that
    dies so, with nobody waiting, is silent, and `wait` and `value` cannot

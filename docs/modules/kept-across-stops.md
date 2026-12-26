@@ -415,3 +415,67 @@ It had no kept word, so it could not refuse the code. It has one now:
   park and in `leaveVM`.
 - The bar's probe gains the three-argument loop under real stops, which
   ends in a crash today: it must end with 0 wrong.
+
+## Parts 3 and 4, amended after part 1
+
+2026-12-26, by the main session, after reading part 1 and part 2 under a
+rule written first (`~/kajo-scratch/kept-across-stops/verify-rule.txt`):
+the made-order test applied from its patch failed 4 of 4 for the main
+session too with its control passing (`verify-made-order.txt`), the
+model's 65 tests passed (`verify-model.txt`), and four of the kept runs
+without a stress flag were read (signal 11 in each). The kernel rows'
+cause stays an inference. What follows replaces parts 3 and 4, the tests
+and the bar where it differs from them. The proposals above are taken as
+written unless a line here says otherwise.
+
+**Part 3, the fix.**
+
+ - One word of the worker, today's `youngHeld`. `allocateYoungSlow` and
+   `allocateOld` set it at their start and put back what was there at
+   every way out; `collectOwnNursery` puts back what it found. A new
+   name is the agent's to choose if the old one now misleads; the
+   comment in `Workers/Worker.swift` says who sets it and who reads it.
+ - `gatherRoots` reads the word of every worker. The test switch for
+   the broken variant (the stop does not read it) is beside that line.
+ - `forwardPendingRoots` rewrites the word, with the reason the callers
+   need not read it back written beside the code.
+ - `stopWorld` does not change. Its doc comment gains the rule: its
+   `keeping` is a root of the caller's own stop only, and an object that
+   nothing else holds is in the kept word before the call.
+ - The check that the word is 0 where it must be (the poll's park,
+   `leaveVM`), under `verifyStops`, with its switch.
+ - A row in `docs/INVARIANTS.md`: an object that only a local of the VM
+   names is in its worker's kept word or the pending table across every
+   point where the worker can park.
+
+**Part 4, the callers.** The five whose object nothing else holds
+(`Send.swift:474`, `Frames.swift:252`, `ShellPrimitives.swift:156` and
+`:262`, `ForeignCall.swift:1893`) are covered by the fix with no change
+of their own; say so for each, read at the final commit.
+
+**Tests**, beside the brief's list:
+
+ - `made-order-test.patch` becomes a committed test: four cases failing
+   with the broken variant, passing without it, the control as it is.
+   It says its sizes.
+ - The second wait (the main worker before its own stop, after its
+   flip) and an old object kept through an initial mark: a test in the
+   VM for each if the order can be made without a new seam in product
+   code; if not, say what was tried, and the model's refusal stands for
+   it.
+ - The three-argument loop under real stops, both programs (kasm and
+   the kernel image), as a test with a bound on sends, not on time.
+
+**The bar**, beside the brief's: the three-argument loop under the
+host's full collection and under `Smalltalk garbageCollect`, 0 wrong and
+no signal, three runs each at 256 KB and at 4 MB. The probe of the
+structures build, 0 of 2400, three runs.
+
+**Not this module's, found in part 1** (in `docs/OPEN.md`): primitives
+97 and 98 check a method before a `stopWorld` in which they may park for
+another worker's class change; the `allInstances` run that ended at its
+150 s bound.
+
+**When.** Part 3 starts 2026-12-27 after the night's summary is read.
+The night of 2026-12-27 is the first with the structures build and reads
+it alone.
