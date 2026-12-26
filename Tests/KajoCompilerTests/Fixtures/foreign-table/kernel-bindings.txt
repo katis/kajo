@@ -13,3 +13,5 @@ left-out LibZ class>>crc32:bytes:length: crc32
 left-out LibZ class>>noSuchFunction kajo_no_such_function
 left-out LibZ class>>uncompress:length:from:size: uncompress
 left-out MainThreadProbe class>>pid getpid
+left-out StructProbe class>>divide:by: div
+left-out StructProbe class>>now:zone: gettimeofday

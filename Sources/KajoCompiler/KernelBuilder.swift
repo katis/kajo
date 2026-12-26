@@ -159,6 +159,14 @@ public struct KernelBuild: Sendable {
                     throw CompileError("Smalltalk recordSignatures: \(problem)")
                 }
             }
+            // Calling C, structures (docs/modules/ffi-structures.md): each
+            // structure's layout made from its variables' types and kept in
+            // its class, a release image's too: the VM reads nothing else.
+            if !plan.structureRecords.isEmpty {
+                if let problem = image.runToCompletion(className: "CStruct", selector: "recordLayouts:", strings: plan.structureRecords) {
+                    throw CompileError("CStruct recordLayouts: \(problem)")
+                }
+            }
             if let problem = image.runToCompletion(className: "Smalltalk", selector: "initializeKernel") {
                 throw CompileError("Smalltalk initializeKernel: \(problem)")
             }
@@ -205,6 +213,9 @@ struct Plan {
     /// type parameters separated by blanks; an empty superclass type for
     /// none).
     var typeRecords: [String] = []
+    /// Calling C, structures: the same form, for every class that inherits
+    /// from `CStruct`, one that writes no type too.
+    var structureRecords: [String] = []
     /// Types 2: per signature without a method, "Class[ class]\nselector\n
     /// category\npackage\ntext" (the package when it is not the class's,
     /// empty otherwise; the pattern's text last), as `sources` are.
@@ -262,6 +273,7 @@ struct Plan {
 
         // Layouts: inherited names first; the format inherited unless given.
         var kinds: [String: String] = [:]
+        var structures: Set<String> = ["CStruct"]
         for w in Image.wellKnownClasses {
             kinds[w.name] = w.kind
             instanceVariables[w.name] = (0..<w.instSize).map { "slot\($0)" }
@@ -305,10 +317,13 @@ struct Plan {
                                       c.classInstanceVariables.joined(separator: " "), tags[c.name] ?? "", kind,
                                       KernelBuild.package(ofFile: c.file, tag: tags[c.name]), c.comment]
                 .joined(separator: "\n"))
-            if c.hasTypes {
+            if c.superclass.map(structures.contains) == true { structures.insert(c.name) }
+            if c.hasTypes || c.name != "CStruct" && structures.contains(c.name) {
                 var fields = [c.name, c.typeParameters.joined(separator: " "), c.superclassType ?? ""]
                 for v in c.instanceVariables { if let ty = c.instanceVariableTypes[v] { fields += [v, ty] } }
-                typeRecords.append(fields.joined(separator: "\u{1E}"))
+                let record = fields.joined(separator: "\u{1E}")
+                if c.hasTypes { typeRecords.append(record) }
+                if c.name != "CStruct" && structures.contains(c.name) { structureRecords.append(record) }
             }
             definitions.append(KernelClassDefinition(name: c.name, superclass: c.superclass, instSize: all.count, kind: kind,
                                                      metaSlots: allMeta.count, classVariables: c.classVariables, file: c.file,

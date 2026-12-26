@@ -145,6 +145,9 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.awaySeam": .test("ForeignFastWayTests.swift", "aStopWhileAThreadIsBetweenItsStoreAndItsLoad"),
     // Calling C from apps, part 3: a release image that looks a function up by name.
     "ForeignTestSwitches.releaseFindsByName": .test("ForeignReleaseTests.swift", "aReleaseImageCallsItsTablesFunctionsAndNoOther"),
+    // Calling C, structures (docs/modules/ffi-structures.md).
+    "ForeignTestSwitches.structureNeverStale": .test("ForeignStructureStaleTests.swift", "withNoStalenessTheOldLayoutIsUsed"),
+    "ForeignTestSwitches.structureMadeAfter": .test("ForeignStructureHoldTests.swift", "atTheHeapsEndNoCallIsMadeInVain"),
     // Calling C, part 4c (docs/modules/ffi-views-errno.md): a ByteSpan's
     // broken variants.
     "ForeignTestSwitches.spanWholeWords": .test("ForeignSpanTests.swift", "neighboursWrittenDuringTheCallSurviveTheCopyBack"),

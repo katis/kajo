@@ -12,6 +12,10 @@ enum ForeignKind: UInt8 {
 enum ForeignType: Equatable, Sendable {
     case int8, int16, int32, int64, uint8, uint16, uint32, uint64
     case float32, double, cBool, cString, byteArray, inOutBytes, address, void
+    /// Calling C, structures (docs/modules/ffi-structures.md): a structure
+    /// by value, and `Pointer[Name]`. Which one is the signature's
+    /// (`ForeignSignature.structures`): `init(name:)` answers neither.
+    case structure, structurePointer
 
     init?(name: String) {
         switch name {
@@ -53,9 +57,13 @@ enum ForeignType: Equatable, Sendable {
         case .inOutBytes: "InOutBytes"
         case .address: "ExternalAddress"
         case .void: "Void"
+        case .structure: "a structure"
+        case .structurePointer: "Pointer"
         }
     }
 
+    /// The engine's kind of a value of one byte's kind (a structure by value
+    /// has its fields' bytes instead: `foreignKinds`).
     var kind: ForeignKind {
         switch self {
         case .int8: .sint8
@@ -68,8 +76,8 @@ enum ForeignType: Equatable, Sendable {
         case .uint64: .uint64
         case .float32: .float
         case .double: .double
-        case .cString, .byteArray, .inOutBytes, .address: .pointer
-        case .void: .void
+        case .cString, .byteArray, .inOutBytes, .address, .structurePointer: .pointer
+        case .void, .structure: .void
         }
     }
 
@@ -109,6 +117,16 @@ struct ForeignSignature: Sendable, Equatable {
     /// Calling C, part 4d: the binding is marked `<mainThread>`: called only
     /// on the main worker, on the process's main thread.
     var mainThread = false
+    /// Calling C, structures: the class's name of each structure, by value
+    /// or by pointer, by its place (the result's is the arguments' count).
+    var structures: [Int: String] = [:]
+
+    /// The type at a place as the method's pattern writes it.
+    func name(at i: Int) -> String {
+        let t = i < arguments.count ? arguments[i] : result
+        guard let s = structures[i] else { return t.name }
+        return t == .structurePointer ? "Pointer[\(s)]" : s
+    }
 }
 
 /// A buffer's declared length (`<length: #n of: #buf>`): argument indexes

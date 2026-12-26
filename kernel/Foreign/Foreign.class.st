@@ -36,6 +36,16 @@ Foreign class >> libraryOf: aMethod [
 ]
 
 { #category : #accessing }
+Foreign class >> structuresOf: aMethod [
+	"For each argument of a binding and then its result, the structure's class its type names, by value or as Pointer[Name], or nil. A release image finds a class by its name as any image does."
+	^ (aMethod pragmas detect: [:x | x selector == #cfunction:types:]) arguments last collect: [:t | | n c |
+		n := t asString.
+		(n beginsWith: 'Pointer[') ifTrue: [n := n copyFrom: 9 to: n scalarCount - 1].
+		c := Smalltalk classNamed: n.
+		(c notNil and: [c inheritsFrom: CStruct]) ifTrue: [c] ifFalse: [nil]]
+]
+
+{ #category : #accessing }
 Foreign class >> whyNot ^<String | Nil> [
 	"Nil when this VM calls C, else why not."
 	^ self primWhy: nil arguments: nil
@@ -47,7 +57,7 @@ Foreign class >> call: aMethod <CompiledMethod> receiver: anObject <Object> argu
 	| why r |
 	why := self whyNot.
 	why ifNotNil: [^ self error: aMethod reason: why].
-	r := self primResolve: aMethod library: (self libraryOf: aMethod) addressClass: ExternalAddress spanClass: ByteSpan.
+	r := self primResolve: aMethod library: (self libraryOf: aMethod) addressClass: ExternalAddress spanClass: ByteSpan structures: (self structuresOf: aMethod).
 	r == true ifFalse: [^ self error: aMethod reason: r].
 	^ self primCall: aMethod arguments: anArray
 ]
@@ -95,6 +105,13 @@ Foreign class >> primResolve: aMethod library: names addressClass: aClass [
 { #category : #primitives }
 Foreign class >> primResolve: aMethod library: names addressClass: aClass spanClass: aSpanClass [
 	"Calling C, part 4c: as primResolve:library:addressClass:, and an argument of the class aSpanClass (exactly) is read as a part of a byte object where a ByteArray, an InOutBytes or an ExternalAddress is declared."
+	<primitive: 174>
+	^ 'this VM calls no C'
+]
+
+{ #category : #primitives }
+Foreign class >> primResolve: aMethod library: names addressClass: aClass spanClass: aSpanClass structures: classes [
+	"Structures: as primResolve:library:addressClass:spanClass:, and classes is an Array of each argument's structure class and the result's (nil: none), whose layouts the VM checks and copies."
 	<primitive: 174>
 	^ 'this VM calls no C'
 ]

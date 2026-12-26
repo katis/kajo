@@ -48,7 +48,7 @@
 }
 
 /// The test switches of calling C (each with its row in `SwitchTableTests`).
-/// A new switch goes last, after `releaseFindsByName`: the ones before it are read by
+/// A new switch goes last, after `structureMadeAfter`: the ones before it are read by
 /// a call where they lie (`ForeignStateLayoutTests`).
 public struct ForeignTestSwitches: Sendable, Equatable {
     /// Every answer of a call is made as if the heap had no room for it
@@ -235,6 +235,14 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// variant of the release image's rule: a binding that is not in the
     /// app's table is looked up by name, as in a development image.
     public var releaseFindsByName = false
+    /// Calling C, structures (docs/modules/ffi-structures.md): the broken
+    /// variant of the layout's staleness: a resolved binding keeps the
+    /// layout its structures had when it was resolved.
+    public var structureNeverStale = false
+    /// The broken variant of "what a call answers is made before C is
+    /// called": it is made after (with `answerFails`, as if the heap had no
+    /// room by then).
+    public var structureMadeAfter = false
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
         unsafe a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
@@ -256,6 +264,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.countersOneWorker == b.countersOneWorker && a.spanSlotKept == b.spanSlotKept && a.spanSlotsUnused == b.spanSlotsUnused
             && a.mainTurnUnbounded == b.mainTurnUnbounded && a.watcherIgnoresWaitedWork == b.watcherIgnoresWaitedWork
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil) && a.releaseFindsByName == b.releaseFindsByName
+            && a.structureNeverStale == b.structureNeverStale && a.structureMadeAfter == b.structureMadeAfter
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {

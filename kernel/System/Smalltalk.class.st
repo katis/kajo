@@ -756,15 +756,7 @@ Smalltalk class >> noteTypes: aClassTypesOrNil of: aClass [
 { #category : #sources }
 Smalltalk class >> recordClassTypes: anArray [
 	"The image build hands the class-level types over (Types 1), for the classes that have any: the name, the type parameters (separated by blanks), the superclass type (empty for none), then each typed instance variable's name and its type's text, separated by the record separator (30). A release image's build does not send this."
-	| rs |
-	rs := Character value: 30.
-	anArray do: [:s | | fields types |
-		fields := s splitOn: (String with: rs).
-		types := ClassTypes new.
-		types typeParameters: ((fields at: 2) substrings collect: [:n | n asString]) asArray.
-		(fields at: 3) isEmpty ifFalse: [types superclassType: (fields at: 3)].
-		4 to: fields size - 1 by: 2 do: [:i | types type: (fields at: i + 1) of: (fields at: i)].
-		self noteTypes: types of: (self at: (fields at: 1) asSymbol)]
+	anArray do: [:s | self noteTypes: (ClassTypes fromRecord: s) of: (self at: (ClassTypes nameInRecord: s) asSymbol)]
 ]
 
 { #category : #sources }

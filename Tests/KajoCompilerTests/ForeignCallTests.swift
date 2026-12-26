@@ -291,6 +291,9 @@ struct ForeignCallTests {
             ("FT staticStr", "'static'"), ("FT nullStr", "nil"), ("FT badUtf8", "'a\u{FFFD}b'"),
             ("FT neg8", "-1"), ("FT max8", "255"),
             ("FT ptrecho: 3", refused(1, "kt_echo_ptr", "ExternalAddress", "not an ExternalAddress")),
+            // An object whose class's chain is walked to its end.
+            ("FT ptrecho: #(1 2)", refused(1, "kt_echo_ptr", "ExternalAddress", "not an ExternalAddress")),
+            ("FT ptrecho: Object new", refused(1, "kt_echo_ptr", "ExternalAddress", "not an ExternalAddress")),
             ("FT ptrecho: (ExternalAddress basicNew setAddress: 4096 stamp: 1)", refused(1, "kt_echo_ptr", "ExternalAddress", "an address of another launch, or freed")),
             ("FT missing", "error: no function 'kt_no_such_function' in the library 'kajo-test'"),
         ]

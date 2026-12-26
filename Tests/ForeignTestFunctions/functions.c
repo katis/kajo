@@ -335,6 +335,9 @@ static const kajo_test_function kajo_test_functions[] = {
     F(kt_pipe_open), F(kt_pipe_read), F(kt_pipe_write), F(kt_pipe_readers), F(kt_pipe_close), F(kt_sleep_us), F(kt_gate),
     F(kt_fnv), F(kt_add5), F(kt_set_errno), F(kt_errno_seen), F(kt_hold_set_errno), F(kt_errno_str), F(kt_fill_errno), F(kt_sum_errno),
     F(kt_thread_id), F(kt_is_main_thread), F(kt_main_checked),
+    F(kts_all_echo), F(kts_all_leave), F(kts_all_move), F(kts_all_is_null), F(kts_all_extreme), F(kts_all_at),
+    F(kts_deep_echo), F(kts_deep_move), F(kts_deep_at), F(kts_pair_sum), F(kts_pair_make), F(kts_pair_fill), F(kts_pair_pointer),
+    F(kts_pair_sum_held), F(kts_pair_errno), F(kts_pair_over), F(kts_buffer_sum), F(kts_buffer_move), F(kts_two), F(kts_word), F(kts_keep),
     { 0, 0 }
 };
 

@@ -73,9 +73,19 @@ import Synchronization
     let kinds: UnsafeMutablePointer<ForeignType>
     let hasLengths: Bool
     let result: ForeignType
+    /// Calling C, structures (docs/modules/ffi-structures.md): what a call
+    /// reads of the binding's structures, this entry's own memory as
+    /// `kinds` is; nil for a binding with none. A binding with one has
+    /// `callArgc` -1, as a marked one has, so a plain call has no test for
+    /// it. The roots of its classes and layouts are given back with
+    /// `handle`.
+    let structures: UnsafeMutablePointer<ForeignStructurePlan>?
+    /// The table let go of this entry: its structures' roots are given back,
+    /// so what it knows of them can no longer be compared.
+    let retired = Atomic<Bool>(false)
 
     init(method: UInt64, handle: Int, function: UnsafeRawPointer, signature: UnsafeMutableRawPointer, types: ForeignSignature,
-         addressClass: UInt64, spanClass: UInt64 = 0, name: String) {
+         addressClass: UInt64, spanClass: UInt64 = 0, structures: UnsafeMutablePointer<ForeignStructurePlan>? = nil, name: String) {
         self.method = method
         self.handle = handle
         unsafe self.function = function
@@ -85,7 +95,7 @@ import Synchronization
         self.spanClass = spanClass
         self.keepsErrno = types.keepsErrno
         self.mainThread = types.mainThread
-        callArgc = types.mainThread ? -1 : types.arguments.count
+        callArgc = unsafe types.mainThread || structures != nil ? -1 : types.arguments.count
         self.name = name
         argc = types.arguments.count
         let k = UnsafeMutablePointer<ForeignType>.allocate(capacity: Swift.max(1, types.arguments.count))
@@ -93,9 +103,15 @@ import Synchronization
         unsafe kinds = k
         hasLengths = !types.lengths.isEmpty
         result = types.result
+        unsafe self.structures = structures
     }
 
     deinit {
+        if let s = unsafe structures {
+            unsafe s.pointee.free()
+            unsafe s.deinitialize(count: 1)
+            unsafe s.deallocate()
+        }
         unsafe kinds.deinitialize(count: argc)
         unsafe kinds.deallocate()
     }
@@ -219,9 +235,16 @@ struct ForeignTable {
 
     /// The entry for `method`, if its root still names it.
     func entry(_ vm: VMPointer, _ method: UInt64) -> ForeignEntry? {
-        guard let e = unsafe table.withLock({ $0.entries[method] }) else { return nil }
-        if e.handle >= 0 && (unsafe vm.pointee.pendingSlots[e.handle]) != method { return nil }
+        guard let e = unsafe table.withLock({ $0.entries[method] }), unsafe isCurrent(vm, method, e) else { return nil }
         return e
+    }
+
+    /// Whether `e` is still what its method and its structures are: the
+    /// root names the method, and (calling C, structures) each structure's
+    /// class has the layout the entry was made from.
+    private func isCurrent(_ vm: VMPointer, _ method: UInt64, _ e: ForeignEntry) -> Bool {
+        if e.handle >= 0 && (unsafe vm.pointee.pendingSlots[e.handle]) != method { return false }
+        return unsafe e.structures == nil || foreignStructuresCurrent(vm, self, e)
     }
 
     /// Put `e` in the table unless an entry for its method whose root still
@@ -234,21 +257,20 @@ struct ForeignTable {
         var gone: [ForeignEntry] = []
         generation.wrappingAdd(1, ordering: .relaxed)
         let won = unsafe table.withLock { t -> Bool in
-            if let old = t.entries[e.method], old.handle < 0 || (unsafe vm.pointee.pendingSlots[old.handle]) == e.method {
-                return false
-            }
+            if let old = t.entries[e.method], unsafe isCurrent(vm, e.method, old) { return false }
             if let old = t.entries[e.method] { gone.append(old) }
             t.entries[e.method] = e
-            for (k, x) in t.entries where x.handle >= 0 && k != e.method && (unsafe vm.pointee.pendingSlots[x.handle]) != k {
+            for (k, x) in t.entries where k != e.method && (unsafe !isCurrent(vm, k, x)) {
                 gone.append(x)
                 t.entries[k] = nil
             }
+            for g in gone { g.retired.store(true, ordering: .sequentiallyConsistent) }
             t.retired.append(contentsOf: gone)
             return true
         }
-        for g in gone where g.handle >= 0 { unsafe giveBackRoot(vm, g.handle) }
+        for g in gone { unsafe giveBackRoots(vm, g) }
         if !won {
-            if e.handle >= 0 { unsafe giveBackRoot(vm, e.handle) }
+            unsafe giveBackRoots(vm, e)
             unsafe config?.engine?.release(e.signature)
         }
     }
@@ -316,6 +338,21 @@ struct ForeignTable {
     /// moves no field a call loads (docs/modules/ffi-apps.md, part 3, step
     /// 0a; `ForeignStateLayoutTests`). A new field goes before them.
     let switches: ForeignTestSwitches
+
+    /// Give back every root of an entry: its method's and its structures'.
+    func giveBackRoots(_ vm: VMPointer, _ e: ForeignEntry) {
+        unsafe giveBackRoot(vm, e.handle)
+        if let s = unsafe e.structures { unsafe s.pointee.giveBackRoots(vm, self) }
+    }
+
+    /// A pending root for an entry, counted in `tableRoots` after it is
+    /// registered (the resume list's follow-up: a reading never subtracts
+    /// a root the pending count lacks); -1 when the table is full.
+    func takeRoot(_ vm: VMPointer, _ o: Oop) -> Int {
+        let h = unsafe registerPending(vm, o)
+        if h >= 0 { tableRoots.wrappingAdd(1, ordering: .sequentiallyConsistent) }
+        return h
+    }
 
     /// Give back a binding's root and take it off `tableRoots` first.
     func giveBackRoot(_ vm: VMPointer, _ handle: Int) {
@@ -411,9 +448,12 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
         // Calling C, part 4c: a fourth argument, the class of a ByteSpan
         // (`primResolve:library:addressClass:spanClass:`); with three, no
         // span is read.
-        guard c.argc == 3 || c.argc == 4 else { return .none }
+        // Structures: a fifth, an Array with each argument's structure class
+        // and the result's, nil where none is declared.
+        guard c.argc >= 3, c.argc <= 5 else { return .none }
         if let why = foreignUnavailable(m, fs) { return m.newString(Array(why.utf8)) }
-        switch unsafe foreignResolve(m, vm, w, fs, c.arg0, c.arg1, m.argument(2, of: c), c.argc == 4 ? m.argument(3, of: c) : nil) {
+        switch unsafe foreignResolve(m, vm, w, fs, c.arg0, c.arg1, m.argument(2, of: c), c.argc >= 4 ? m.argument(3, of: c) : nil,
+                                     structures: c.argc == 5 ? m.argument(4, of: c) : nil) {
         case .success: return m.trueObject
         case .failure(let why): return m.newString(Array(why.reason.utf8))
         }
@@ -474,10 +514,23 @@ func foreignBinding(_ m: Machine, _ method: Oop) -> Result<(name: String, types:
             return .failure(.init(reason: "a cfunction:types: pragma whose types do not match the arguments"))
         }
         var types: [ForeignType] = []
+        // Structures: a name that is no C type's may be a structure's class,
+        // by its place; whether it is one is asked when it is resolved.
+        var structures: [Int: String] = [:]
         for k in 0...n {
             let s = om.load(tarr, k)
-            guard s.isObject, m.classIndex(of: s) == WellKnown.symbol, let tn = m.text(s), let t = ForeignType(name: tn) else {
+            guard s.isObject, m.classIndex(of: s) == WellKnown.symbol, let tn = m.text(s) else {
                 return .failure(.init(reason: "\(k < n ? "argument \(k + 1)" : "the result") has no C type (\(m.text(s) ?? "?"))"))
+            }
+            let t: ForeignType
+            if let plain = ForeignType(name: tn) {
+                t = plain
+            } else if tn.hasPrefix("Pointer["), tn.hasSuffix("]") {
+                t = .structurePointer
+                structures[k] = String(tn.dropFirst(8).dropLast())
+            } else {
+                t = .structure
+                structures[k] = tn
             }
             if k < n && !t.isArgument { return .failure(.init(reason: "argument \(k + 1) cannot be \(t.name)")) }
             if k == n && !t.isResult { return .failure(.init(reason: "the result cannot be \(t.name)")) }
@@ -486,6 +539,7 @@ func foreignBinding(_ m: Machine, _ method: Oop) -> Result<(name: String, types:
         switch foreignLengths(m, lits, Array(types.dropLast())) {
         case .success(let lengths):
             var sig = ForeignSignature(arguments: Array(types.dropLast()), result: types[n], lengths: lengths)
+            sig.structures = structures
             // Part 4c: a pragma `errno` of no argument (the compilers keep
             // it as written; the make primitive checks a pragma's shape only).
             for j in 0..<Int(om.count(of: lits)) {
@@ -655,7 +709,7 @@ func foreignLibraryFile(_ names: [String?], on system: ForeignSystem = .running)
 }
 
 func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ method: Oop, _ names: Oop,
-                    _ addressClass: Oop, _ spanClass: Oop? = nil) -> Result<Void, ForeignRefusal> {
+                    _ addressClass: Oop, _ spanClass: Oop? = nil, structures: Oop? = nil) -> Result<Void, ForeignRefusal> {
     guard let engine = fs.config?.engine else { return .failure(.init(reason: "this host calls no C")) }
     let b: (name: String, types: ForeignSignature, argc: Int)
     switch foreignBinding(m, method) {
@@ -693,6 +747,15 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         guard f.kind == .fixed, f.namedSlots == 3, !f.isSealed else { return bad }
         sci = UInt64(x.smallIntegerValue)
     }
+    // Structures: each class's layout read, checked and copied, before any
+    // library is looked up.
+    var layouts: ForeignStructureLayouts? = nil
+    if !b.types.structures.isEmpty {
+        switch foreignStructureLayouts(m, b.types, structures) {
+        case .success(let l): layouts = l
+        case .failure(let r): return .failure(r)
+        }
+    }
     guard let lib = foreignLibraryName(m, names) else { return .failure(.init(reason: "no library named for \(b.name)")) }
     // A library the host provides is found by the name the pragma gives
     // first, as written.
@@ -727,22 +790,30 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         case .failure(.noSymbol): return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
         }
     }
-    guard let sig = unsafe engine.prepare(b.types.arguments.map { $0.kind.rawValue }, [b.types.result.kind.rawValue], []) else {
+    let kinds = foreignKinds(b.types, layouts)
+    guard let sig = unsafe engine.prepare(kinds.arguments, kinds.result, kinds.sizes) else {
         return .failure(.init(reason: "the C signature of \(b.name) could not be prepared"))
     }
     var handle = -1
+    let full = Result<Void, ForeignRefusal>.failure(.init(reason: "the table of resolved functions is full"))
     if !fs.switches.keyNotRooted {
-        handle = unsafe registerPending(vm, method)
+        handle = unsafe fs.takeRoot(vm, method)
         if handle < 0 {
             unsafe engine.release(sig)
-            return .failure(.init(reason: "the table of resolved functions is full"))
+            return full
         }
-        // The resume list's follow-up: counted after the registration, so
-        // a reading never subtracts a root the pending count lacks.
-        fs.tableRoots.wrappingAdd(1, ordering: .sequentiallyConsistent)
+    }
+    var plan: UnsafeMutablePointer<ForeignStructurePlan>? = nil
+    if let layouts {
+        guard let p = unsafe layouts.plan(vm, fs) else {
+            unsafe fs.giveBackRoot(vm, handle)
+            unsafe engine.release(sig)
+            return full
+        }
+        unsafe plan = p
     }
     unsafe fs.insert(vm, ForeignEntry(method: method.raw, handle: handle, function: fn, signature: sig, types: b.types,
-                                      addressClass: UInt64(aci.smallIntegerValue), spanClass: sci, name: b.name))
+                                      addressClass: UInt64(aci.smallIntegerValue), spanClass: sci, structures: plan, name: b.name))
     return .success(())
 }
 
@@ -754,7 +825,8 @@ func foreignIsKind(_ m: Machine, _ o: Oop, of ci: UInt64) -> Bool {
     var cls = m.om.classOop(m.classIndex(of: o))
     let target = m.om.classOop(ci)
     var depth = 0
-    while cls.isObject && depth < 10_000 {
+    // The chain ends at nil, an object with no slot to read.
+    while cls.isObject && cls != m.nilObject && depth < 10_000 {
         if cls == target { return true }
         cls = m.om.load(cls, ClassLayout.superclass)
         depth += 1
@@ -887,6 +959,11 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
             }
         }
         return .success(arg)
+    case .structure, .structurePointer:
+        // With no memory given: the checks alone (primitive 175). A call
+        // with a structure makes its own (`foreignCallStructured`).
+        var cells = 0
+        return unsafe foreignStructureArgument(m, fs, e, i, v, arena: arena, hold: .none, cells: &cells)
     case .void:
         return no("Void is not an argument")
     }
@@ -1000,6 +1077,10 @@ func foreignSpanArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ 
 /// with more spans takes ordinary pending roots for the rest).
 let foreignSpanSlots = 4
 
+/// Structures: the slot after them holds what a call made before C for what
+/// it answers and writes back (`foreignMakeAhead`), under the same rules.
+let foreignOwnSlots = foreignSpanSlots + 1
+
 /// Part 4c, part 2: each span's object held by a pending root for the call
 /// (another Process may store into the span's slot meanwhile, and no stop
 /// waits for a call in C), taken after every argument was made and checked
@@ -1094,7 +1175,7 @@ func foreignSpanSlotsHeld(_ vm: VMPointer) -> Int {
     for k in unsafe 0..<vm.pointee.workerCount {
         let base = unsafe vm.worker(k).pointee.foreignSpanBase
         if base < 0 { continue }
-        for j in 0..<foreignSpanSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 { n &+= 1 }
+        for j in 0..<foreignOwnSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 { n &+= 1 }
     }
     return n
 }
@@ -1112,7 +1193,7 @@ func foreignSpanSlotsStrayLocked(_ vm: VMPointer) -> String? {
         // or away; the word and the slots are read for their values (and a
         // relaxed load is no seeded scheduling point).
         if AwayWord.state(unsafe vm.shared(k).pointee.away.load(ordering: .relaxed)) != AwayWord.inside { continue }
-        for j in 0..<foreignSpanSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 {
+        for j in 0..<foreignOwnSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 {
             return "worker \(k)'s span slot \(j) holds an object outside a call"
         }
     }
@@ -1272,6 +1353,22 @@ func foreignCopyChecked(_ om: ObjectMemory, _ o: Oop, _ offset: Int, _ n: Int, n
     return a
 }
 
+/// The checking mode's memory for a structure by pointer: `n` bytes of 0
+/// between guards, as `foreignCopyChecked` lays a buffer out.
+func foreignGuarded(_ n: Int) -> ForeignArgument {
+    let g = foreignGuardBytes
+    let base = UnsafeMutableRawPointer.allocate(byteCount: g &+ n &+ g, alignment: 16)
+    let data = unsafe base + g
+    unsafe Bytes.set(data, 0, n)
+    for j in 0..<g {
+        unsafe base.storeBytes(of: foreignGuardByte(j), toByteOffset: j, as: UInt8.self)
+        unsafe data.storeBytes(of: foreignGuardByte(j), toByteOffset: n &+ j, as: UInt8.self)
+    }
+    var a = unsafe ForeignArgument(word: UInt64(UInt(bitPattern: data)), buffer: data, count: n, owned: false)
+    unsafe a.guardBase = base
+    return a
+}
+
 /// After a checked call (part 5): what C wrote outside a checked copy, or
 /// into one it may only read. Each finding is one line handed to the host
 /// and counted; nothing fails the primitive, the call has run.
@@ -1279,7 +1376,7 @@ func foreignCheckAfter(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry, _
     guard let base = unsafe a.guardBase, let data = unsafe a.buffer else { return }
     let g = foreignGuardBytes, n = a.count
     let room = n &+ (e.types.arguments[i] == .cString ? 1 : 0)
-    let what = "\(e.name) argument \(i + 1) (\(e.types.arguments[i].name), \(n) bytes)"
+    let what = "\(e.name) argument \(i + 1) (\(e.types.name(at: i)), \(n) bytes)"
     func found(_ line: String) {
         unsafe vm.count(.foreignFindings)
         fs.config?.report?("kajo: foreign check: \(what): \(line)")
@@ -1380,7 +1477,7 @@ func foreignWhy(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: Foreign
         // said before it is resolved.
         if b.types.mainThread, unsafe vm.pointee.hooks.wakeMain == nil { return foreignNoMainWorker(b.name) }
     }
-    guard let e = unsafe fs.entry(vm, method.raw) else { return "not resolved" }
+    guard let e = unsafe fs.entry(vm, method.raw) else { return "not resolved, or a structure's class changed since" }
     // Part 4d: a marked binding off the main worker or its thread.
     if e.mainThread, let why = unsafe foreignMainRefusal(fs, w, e) { return why }
     guard args.isObject, m.classIndex(of: args) == WellKnown.array else { return "the arguments are not an Array" }
@@ -1442,12 +1539,15 @@ func foreignCallLookingUp(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ f
 
 /// Part 4d: primitive 173 for an entry whose `callArgc` did not match the
 /// send: a marked binding (its `callArgc` is -1) is checked here and then
-/// called as any binding; anything else fails as before. Out of line, on
+/// called as any binding, one with a structure (-1 too) is called its own
+/// way; anything else fails as before. Out of line, on
 /// the compare's failing branch, so a plain call's path is the start's.
 @inline(never)
 func foreignCallMarked(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
                        _ c: PrimitiveCall) -> Oop {
-    guard e.mainThread, e.argc == c.argc, unsafe foreignMainRefusal(fs, w, e) == nil else { return .none }
+    guard e.argc == c.argc else { return .none }
+    if e.mainThread, unsafe foreignMainRefusal(fs, w, e) != nil { return .none }
+    if unsafe e.structures != nil { return unsafe foreignCallStructured(m, vm, w, fs, e, value: { m.argument($0, of: c) }) }
     return unsafe foreignCallMade(m, vm, w, fs, e, value: { m.argument($0, of: c) })
 }
 
@@ -1485,9 +1585,9 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
         if h < 0 { return .none }
         handles[i] = h
     }
-    return unsafe foreignCallMade(m, vm, w, fs, e, value: { i in
-        handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i]
-    })
+    let value = { (i: Int) -> Oop in handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i] }
+    if unsafe e.structures != nil { return unsafe foreignCallStructured(m, vm, w, fs, e, value: value) }
+    return unsafe foreignCallMade(m, vm, w, fs, e, value: value)
 }
 
 /// The call itself, for both primitives: every check and copy into C
@@ -1550,60 +1650,14 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             // engine's call in C right after the function (a local on this
             // thread's stack, as `result`).
             var err: Int32 = 0
-            // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the call goes
-            // away. No stop waits for it; young rounds acknowledge it by
-            // proxy over its flushed stack; its epoch word is quiescent.
-            // Nothing here touches the heap and no address into it is in
-            // `args` but a run's (a direct buffer: listed as held, so that a
-            // stop refuses to exchange, forward or reshape it). The door
-            // (`awayEnd`) waits out a stop and stores 0, E, E before the
-            // copies back read the heap again.
-            let me = unsafe w.pointee.index
-            if direct { unsafe foreignHold(fs, me, args, argc, value) }
-            unsafe awayBegin(vm, w, Unmanaged.passUnretained(e).toOpaque(), fs.awayRules)
-            if let h = fs.afterAway { h(me) }
-            // Part 4b: the engine's call, a `let` of the state (no copy of
-            // the engine).
-            if e.keepsErrno && !fs.switches.errnoAfterDoor {
-                unsafe fs.engineCallErrno?(e.signature, e.function, &result, ptrs.baseAddress!, &err)
-            } else {
-                unsafe fs.engineCall?(e.signature, e.function, &result, ptrs.baseAddress!)
-            }
-            if let h = fs.beforeDoor { h(me) }
-            unsafe awayEnd(vm, w, fs.awayRules)
-            // Part 4c: the number kept for the Process now running here (the
-            // one that made the call: no poll since it was sent).
-            if e.keepsErrno && !fs.switches.errnoAfterDoor { unsafe foreignKeepErrno(vm, w, err) }
-            if direct { fs.unhold(me) }
-            // Part 4b: the worker's own count, on its own line.
-            unsafe vm.shared(me).pointee.foreignCalls.wrappingAdd(1, ordering: .relaxed)
+            unsafe foreignAcross(vm, w, fs, e, args, argc, direct: direct, value, &result, ptrs.baseAddress!, &err)
             // From here nothing fails the primitive.
             // Part 4c's follow-up: the worker's own counts, on its own line
             // (a word of the VM's counters every caller wrote was what kept
             // eight callers of a buffer from going faster than one).
-            if spans { unsafe foreignCountSpans(vm, me, args, argc) }
-            if buffers { unsafe foreignCountBuffers(vm, fs, e, me, args, argc) }
-            for i in 0..<argc where unsafe e.kinds[i] == .inOutBytes {
-                // Part 4c: a span's object as its root names it now (the
-                // span's slot may name another object since; the bytes go
-                // back to the one the call was made with), or under the
-                // broken variant the oop read before the call.
-                let o = unsafe args[i].span ? (args[i].root >= 0 ? Oop(raw: foreignRootNow(vm, args[i].root)) : Oop(raw: args[i].object))
-                    : value(i)
-                // The object read before the call, as its root names it now
-                // (calling C, part 3: a stop may have run during the call; a
-                // `become:` swaps bodies under oops, so the root's oop may
-                // name another body now: it is checked again here, a byte
-                // object still, short, writable, and nothing is written when
-                // it is not).
-                guard let p = unsafe args[i].buffer, o.isObject, m.om.isBytes(o), !m.om.isReadOnly(o),
-                      !m.om.header(o).isLongBytes else { continue }
-                // Part 4c, part 1: into the part the copy was made of, as
-                // much of it as the object holds now.
-                let at = unsafe args[i].offset, has = Int(m.om.count(of: o))
-                guard at <= has else { continue }
-                unsafe foreignCopyBack(vm, w, m.om, o, at, p, min(unsafe args[i].count, has &- at))
-            }
+            if spans { unsafe foreignCountSpans(vm, w.pointee.index, args, argc) }
+            if buffers { unsafe foreignCountBuffers(vm, fs, e, w.pointee.index, args, argc) }
+            unsafe foreignBuffersBack(m, vm, w, e, args, argc, value)
             // Part 4c's follow-up: the spans' roots given back, after the
             // door and the copies back, before the answer. The only way out
             // of a call that took them is through here (the call made: the
@@ -1622,6 +1676,72 @@ private func foreignCallMade(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, 
             return answer
         }
     }
+    }
+}
+
+/// The way across, for every call: the direct buffers listed as held, away,
+/// the engine's call, the door, the errno kept, the buffers unlisted, the
+/// call counted. One place, compiled into each caller (`foreignCallMade`,
+/// `foreignCallStructured`): what surrounds the call differs between them,
+/// the order here does not.
+@inline(__always)
+func foreignAcross(_ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
+                   _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int, direct: Bool, _ value: (Int) -> Oop,
+                   _ result: UnsafeMutableRawPointer, _ ptrs: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
+                   _ err: UnsafeMutablePointer<Int32>) {
+    // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the call goes
+    // away. No stop waits for it; young rounds acknowledge it by
+    // proxy over its flushed stack; its epoch word is quiescent.
+    // Nothing here touches the heap and no address into it is in
+    // `args` but a run's (a direct buffer: listed as held, so that a
+    // stop refuses to exchange, forward or reshape it). The door
+    // (`awayEnd`) waits out a stop and stores 0, E, E before the
+    // copies back read the heap again.
+    let me = unsafe w.pointee.index
+    if direct { unsafe foreignHold(fs, me, args, argc, value) }
+    unsafe awayBegin(vm, w, Unmanaged.passUnretained(e).toOpaque(), fs.awayRules)
+    if let h = fs.afterAway { h(me) }
+    // Part 4b: the engine's call, a `let` of the state (no copy of
+    // the engine).
+    if e.keepsErrno && !fs.switches.errnoAfterDoor {
+        unsafe fs.engineCallErrno?(e.signature, e.function, result, ptrs, err)
+    } else {
+        unsafe fs.engineCall?(e.signature, e.function, result, ptrs)
+    }
+    if let h = fs.beforeDoor { h(me) }
+    unsafe awayEnd(vm, w, fs.awayRules)
+    // Part 4c: the number kept for the Process now running here (the
+    // one that made the call: no poll since it was sent).
+    if e.keepsErrno && !fs.switches.errnoAfterDoor { unsafe foreignKeepErrno(vm, w, err.pointee) }
+    if direct { fs.unhold(me) }
+    // Part 4b: the worker's own count, on its own line.
+    unsafe vm.shared(me).pointee.foreignCalls.wrappingAdd(1, ordering: .relaxed)
+}
+
+/// After the call: each `InOutBytes` copy back into its object.
+@inline(__always)
+func foreignBuffersBack(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ e: ForeignEntry,
+                        _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int, _ value: (Int) -> Oop) {
+    for i in 0..<argc where unsafe e.kinds[i] == .inOutBytes {
+        // Part 4c: a span's object as its root names it now (the
+        // span's slot may name another object since; the bytes go
+        // back to the one the call was made with), or under the
+        // broken variant the oop read before the call.
+        let o = unsafe args[i].span ? (args[i].root >= 0 ? Oop(raw: foreignRootNow(vm, args[i].root)) : Oop(raw: args[i].object))
+            : value(i)
+        // The object read before the call, as its root names it now
+        // (calling C, part 3: a stop may have run during the call; a
+        // `become:` swaps bodies under oops, so the root's oop may
+        // name another body now: it is checked again here, a byte
+        // object still, short, writable, and nothing is written when
+        // it is not).
+        guard let p = unsafe args[i].buffer, o.isObject, m.om.isBytes(o), !m.om.isReadOnly(o),
+              !m.om.header(o).isLongBytes else { continue }
+        // Part 4c, part 1: into the part the copy was made of, as
+        // much of it as the object holds now.
+        let at = unsafe args[i].offset, has = Int(m.om.count(of: o))
+        guard at <= has else { continue }
+        unsafe foreignCopyBack(vm, w, m.om, o, at, p, min(unsafe args[i].count, has &- at))
     }
 }
 
@@ -1674,7 +1794,7 @@ func foreignKeepErrno(_ vm: VMPointer, _ w: WorkerPointer, _ err: Int32) {
 /// with no buffer carries none of it), and the checking mode's look at
 /// each guarded copy.
 @inline(never)
-private func foreignCountBuffers(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry, _ me: Int,
+func foreignCountBuffers(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry, _ me: Int,
                                  _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
     let mine = unsafe vm.shared(me)
     for i in 0..<argc where unsafe args[i].direct || args[i].buffer != nil {
@@ -1690,7 +1810,7 @@ private func foreignCountBuffers(_ vm: VMPointer, _ fs: ForeignState, _ e: Forei
 /// Part 4c: the spans of a call made, counted (part 4c's follow-up: by the
 /// worker `me` on its own line).
 @inline(never)
-private func foreignCountSpans(_ vm: VMPointer, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
+func foreignCountSpans(_ vm: VMPointer, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int) {
     let mine = unsafe vm.shared(me)
     for i in 0..<argc where unsafe args[i].span { unsafe mine.pointee.foreignSpans.wrappingAdd(1, ordering: .relaxed) }
 }
@@ -1698,7 +1818,7 @@ private func foreignCountSpans(_ vm: VMPointer, _ me: Int, _ args: UnsafeMutable
 /// Part 4 (part 4b: out of line, for a binding with a declared length
 /// only): whether a declared length does not fit (`foreignLengthRefusal`).
 @inline(never)
-private func foreignLengthsRefused(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
+func foreignLengthsRefused(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ args: UnsafeMutableBufferPointer<ForeignArgument>,
                                    _ value: (Int) -> Oop) -> Bool {
     foreignLengthRefusal(m, e, spanObjectRoom: fs.switches.spanLengthOfObject, argument: { unsafe args[$0] }, value: value) != nil
 }
@@ -1723,7 +1843,7 @@ private func foreignEndUses(_ fs: ForeignState, _ args: UnsafeMutableBufferPoint
 /// Part 3's held bodies (part 4b: out of line, for a call with a buffer
 /// passed where it lies only).
 @inline(never)
-private func foreignHold(_ fs: ForeignState, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int,
+func foreignHold(_ fs: ForeignState, _ me: Int, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int,
                          _ value: (Int) -> Oop) {
     var held: [UInt64] = []
     // Part 4c, part 1: the object each part is of (`object`), as made.
@@ -1764,7 +1884,8 @@ func foreignAnswer(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ r: UIn
         m.store(o, 0, a, .atPut)
         m.store(o, 1, Oop(smallInteger: fs.stamp), .atPut)
         return o
-    case .byteArray, .inOutBytes: return m.nilObject
+    // A structure's is `foreignAnswerStructure`'s.
+    case .byteArray, .inOutBytes, .structure, .structurePointer: return m.nilObject
     }
 }
 
@@ -1785,6 +1906,11 @@ private func strlenBounded(_ p: UnsafePointer<CChar>) -> UInt {
 func foreignHeldRefusal(_ vm: VMPointer, _ om: ObjectMemory, objects: [Oop], classes: [UInt64] = []) -> String? {
     let fs = unsafe vm.pointee.life.foreign
     if fs.switches.heldNotRefused { return nil }
+    // Structures: no class whose instance a call in C will write.
+    if !classes.isEmpty, let why = unsafe foreignStructureHeldRefusal(vm, om, classes) {
+        unsafe vm.count(.foreignHeldRefused)
+        return why
+    }
     let held = fs.heldBodies()
     if held.isEmpty { return nil }
     for o in objects where held.contains(o.raw) {

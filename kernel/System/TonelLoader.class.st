@@ -29,6 +29,7 @@ TonelLoader class >> basicLoad: aDocument package: aPackageOrNil tag: aTagOrNil 
 		b := meta ifTrue: [cls class] ifFalse: [cls].
 		(types signatureSelectorsMeta: meta) do: [:sel | (b includesSelector: sel) ifTrue: [types removeSignatureAt: sel meta: meta]]].
 	Smalltalk noteTypes: types of: cls.
+	(cls inheritsFrom: CStruct) ifTrue: [CStruct refreshLayouts].
 	Smalltalk noteChange: #class of: nil in: cls.
 	^ cls
 ]

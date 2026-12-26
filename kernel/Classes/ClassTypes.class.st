@@ -112,3 +112,21 @@ ClassTypes >> signatureSelectorsMeta: aBoolean [
 	d := aBoolean ifTrue: [classSignatures] ifFalse: [signatures].
 	^ d isNil ifTrue: [#()] ifFalse: [d keys asArray]
 ]
+
+{ #category : #'instance creation' }
+ClassTypes class >> fromRecord: aString [
+	"The types in one of the image build's records (Smalltalk recordClassTypes: says its form)."
+	| fields types |
+	fields := aString splitOn: (String with: (Character value: 30)).
+	types := self new.
+	types typeParameters: ((fields at: 2) substrings collect: [:n | n asString]) asArray.
+	(fields at: 3) isEmpty ifFalse: [types superclassType: (fields at: 3)].
+	4 to: fields size - 1 by: 2 do: [:i | types type: (fields at: i + 1) of: (fields at: i)].
+	^ types
+]
+
+{ #category : #'instance creation' }
+ClassTypes class >> nameInRecord: aString [
+	"The class's name in such a record."
+	^ (aString splitOn: (String with: (Character value: 30))) first
+]

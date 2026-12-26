@@ -1,6 +1,9 @@
 // Calling C, structures: the corpus (kajo_test_structures.h).
+#include <errno.h>
+#include <math.h>
+#include <stdatomic.h>
 #include <string.h>
-#include "kajo_test_structures.h"
+#include "kajo_test_functions.h"
 
 #define I8 1
 #define U8 2
@@ -123,3 +126,73 @@ STRUCTURES(FUNCTIONS)
       direct_##name },
 static const kts_case cases[] = { STRUCTURES(CASE) };
 const kts_case *kts_cases(int *count) { *count = sizeof cases / sizeof cases[0]; return cases; }
+
+// The functions the kernel's bindings call.
+#undef X
+#undef XA
+static _Atomic uint64_t calls, kept;
+uint64_t kts_calls(void) { return atomic_load(&calls); }
+void kts_calls_reset(void) { atomic_store(&calls, 0); atomic_store(&kept, 0); }
+#define CALLED atomic_fetch_add(&calls, 1)
+
+static kts_all seen;
+const kts_all *kts_all_seen(void) { return &seen; }
+kts_all kts_all_echo(kts_all s) { CALLED; memcpy(&seen, &s, sizeof s); return s; }
+void kts_all_leave(kts_all *s) { CALLED; memcpy(&seen, s, sizeof *s); }
+void kts_all_move(kts_all *s) {
+    CALLED;
+    s->i8++; s->u8++; s->i16++; s->u16++; s->i32++; s->u32++; s->i64++; s->u64++; s->f32 += 1; s->f64 += 1;
+    s->flag = !s->flag;
+    s->address = (char *)s->address + 1;
+}
+int32_t kts_all_is_null(const kts_all *s) { CALLED; return s == NULL; }
+kts_all kts_all_extreme(int32_t which) {
+    CALLED;
+    kts_all s;
+    memset(&s, 0xEE, sizeof s);
+    if (which == 0) s = (kts_all){ INT8_MIN, 0, INT16_MIN, 0, INT32_MIN, 0, INT64_MIN, 0, -3.5f, -1e300, false, NULL };
+    if (which == 1) s = (kts_all){ INT8_MAX, UINT8_MAX, INT16_MAX, UINT16_MAX, INT32_MAX, UINT32_MAX, INT64_MAX, UINT64_MAX, 3.5f, 1e300, true, (void *)UINT64_MAX };
+    if (which == 2) s = (kts_all){ -1, 1, -1, 1, -1, 1, -4611686018427387905, 4611686018427387904u, INFINITY, NAN, true, (void *)4096 };
+    return s;
+}
+const kts_all *kts_all_at(int32_t which) {
+    static kts_all mine;
+    if (which < 0) { CALLED; return NULL; }
+    mine = kts_all_extreme(which);
+    return &mine;
+}
+
+kts_deep kts_deep_echo(kts_deep s) { CALLED; return s; }
+void kts_deep_move(kts_deep *s) { CALLED; s->o.tag++; s->o.in.a++; s->o.in.b++; s->o.after++; s->x += 1; }
+const kts_deep *kts_deep_at(void) {
+    static kts_deep mine = { { 1, { INT64_MAX, 3 }, 4 }, 1e300 };
+    CALLED;
+    return &mine;
+}
+
+double kts_pair_sum(kts_pair s) { CALLED; return (double)s.a + s.b; }
+kts_pair kts_pair_make(int64_t a, double b, uint32_t hold) { CALLED; if (hold) kt_hold(); return (kts_pair){ a, b }; }
+void kts_pair_fill(kts_pair *s, int64_t a, double b, uint32_t hold) { CALLED; if (hold) kt_hold(); s->a = a; s->b = b; }
+const kts_pair *kts_pair_pointer(int64_t a, double b, uint32_t hold) {
+    static kts_pair mine;
+    CALLED;
+    if (hold) kt_hold();
+    mine = (kts_pair){ a, b };
+    return &mine;
+}
+double kts_pair_sum_held(kts_pair *s, uint32_t hold) { CALLED; if (hold) kt_hold(); return (double)s->a + s->b; }
+int32_t kts_pair_errno(kts_pair s, int32_t e) { CALLED; errno = e; return (int32_t)s.a; }
+void kts_pair_over(kts_pair *s) { CALLED; ((volatile uint8_t *)s)[sizeof *s] = 1; }
+
+static uint64_t sum(const uint8_t *p, int64_t n) { uint64_t s = 0; for (int64_t i = 0; i < n; i++) s += p[i]; return s; }
+uint64_t kts_buffer_sum(kts_buffer s, uint32_t hold) { CALLED; if (hold) kt_hold(); return sum(s.p, s.n); }
+uint64_t kts_buffer_move(kts_buffer *s, int64_t by) { CALLED; uint64_t r = sum(s->p, s->n); s->p += by; s->n -= by; return r; }
+uint64_t kts_word(const uint64_t *p) { CALLED; return *p; }
+void kts_keep(void) { atomic_fetch_add(&kept, 1); }
+uint64_t kts_kept(void) { return atomic_load(&kept); }
+double kts_two(kts_pair a, const uint8_t *b, uint32_t n, kts_pair *c, int32_t d) {
+    CALLED;
+    double r = (double)a.a + a.b + (double)sum(b, n) + (double)d;
+    if (c != NULL) { r += (double)c->a + c->b; c->a = a.a; c->b = a.b; }
+    return r;
+}
