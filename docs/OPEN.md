@@ -44,7 +44,8 @@ Nothing here blocks work.
    yet. Next for it, after the fault above, a step in the VM with a
    brief and a rule of its own: `lookupSelector:` as a primitive and the lookup cache measured;
    then the call against the same bound. Step R1b (the arrow in both
-   parsers, on paper) can go before it. `fork` as a spawn waits for the
+   parsers) is done on paper (2026-12-26, in that file): the arrow is a
+   token of its own and a prefix of one message; not built. `fork` as a spawn waits for the
    owner (below).
 
 ## With the owner

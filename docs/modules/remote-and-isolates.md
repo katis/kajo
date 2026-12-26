@@ -1575,6 +1575,66 @@ parsers' rules read, the `<` of a typed pattern and a negative literal
 after the arrow (`x <-1`) checked, every corpus entry scanned. It
 decides how `<-` is parsed. No build.
 
+*Done on paper (2026-12-26, the main session; nothing built, nothing
+run but searches).* Read: `Sources/KajoCompiler/Syntax.swift` (the
+scanner's binary run, `parseMessages`, `parseUnaryMessages`,
+`parseBinaryMessages`, `typeFollows`, the negative literal, the literal
+array) and `kernel/Compiler/Scanner.class.st` and `Parser.class.st`,
+which have the same rules token for token.
+
+What is there today:
+
+- A run of binary characters is one token, the longest there is, with
+  one exception: a `-` that is not the run's first character and stands
+  before a digit ends the run. So `x <- y` is a send of the binary
+  selector `<-` today, and `x <-1` is `x < -1`.
+- A type starts at a token that is exactly `<`, followed by a capital,
+  `[`, `(` or `:`. A pragma starts at exactly `<`. The type grammar has
+  no `-`. So a `<-` token is never the start of a type or a pragma.
+- `<-` occurs in none of the 376 `.st` files of the repository, in none
+  of the corpus's 516 entries and in no Smalltalk text of a Swift test.
+
+How `<-` is parsed (the main session's decision, each line the owner's
+to overturn):
+
+1. **The scanner.** A binary run that is exactly `<-` is a token of its
+   own, the arrow. Nothing else in the scanner changes: `x <-1` stays
+   `x < -1`, and a longer run (`<--`, `<-=`) stays a binary selector.
+   `<-` can no longer be defined or sent as a binary selector. `#<-`
+   and `<-` inside a literal array stay the Symbol.
+2. **The grammar.** The arrow is a prefix of one message and leaves the
+   message's precedence as it is:
+   `unary := [<-] identifier`, `binary := [<-] operator operand`,
+   `keyword := [<-] (keyword operand)+`. So `session <- profile <- name`
+   is two unary sends, left to right; `a + b <- size` is
+   `a + (b <- size)`, as `a + b size` is; `a + b <- at: c` is one
+   keyword message to `a + b`; `x <- + y` is an eventual `+`. In a
+   cascade each part may have its own arrow.
+3. **One token of lookahead.** The unary loop takes an arrow only when
+   an identifier follows it, the binary loop when an operator follows,
+   the keyword step when a keyword follows. Both parsers already save
+   and restore the scanner for a type (`typeFollows`); the arrow uses
+   the same.
+4. **Errors, not guesses.** After an arrow anything but a message is an
+   error ("a message follows `<-`"): `x <- 5`, `x <- (y)`, `x <- .`.
+   A `-` right before a digit after an arrow is an error too
+   (`x <- -1`; write `x <- - 1` for an eventual minus). A second
+   keyword message after one is an error as it is today in effect
+   (`a foo: b <- bar: c`: put the receiver in parentheses); an arrow
+   before a later part of one keyword message is the same error.
+5. **The tree.** A send's node carries a flag, eventual or not; the
+   code generators turn it into the ordinary send of one selector with
+   the message as its argument. The type checker's one rule for `<-`
+   and a formatter read the flag.
+
+A trap that stays: `x <- y` written by habit for an assignment compiles,
+as an eventual send of `y` to `x`. `x <- 5` does not.
+
+For the build, when it comes: the cases above as entries of the corpus,
+so that both parsers are compared on each (the arrow before each kind of
+message, in a cascade, in a keyword argument, `<-1`, `<--`, `#<-`,
+`#(<- 1)`, each error).
+
 ### Ideas after these, in no order
 
 - Stages 1, 1b, 2 and 3, each briefed from what N1 and N2 found.
