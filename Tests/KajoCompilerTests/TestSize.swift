@@ -53,6 +53,18 @@ struct SizedTest {
 }
 
 let sizedTests: [String: SizedTest] = [
+    "ForeignStructureHoldTests.atTheHeapsEnd": SizedTest(
+        claim: "a call with a structure that has no room for what it needs is refused before C is called, one Process filling a heap (atTheHeapsEndNoCallIsMadeInVain)",
+        tier: "skipped under a tier's sanitizer gate; whole in the plain gates of every tier",
+        full: "in every gate, the weekly run's sanitizer gates included"),
+    "ForeignStructureStaleTests.changes": SizedTest(
+        claim: "each change of a structure's class is met by the next call of a binding resolved before it, one worker at a time by hand (aChangedClassNeverMeetsTheOldLayout)",
+        tier: "skipped under a tier's sanitizer gate; whole in the plain gates of every tier",
+        full: "in every gate, the weekly run's sanitizer gates included"),
+    "ForeignStructureTests.tables": SizedTest(
+        claim: "each value a structure's field refuses and takes, one Process, by table (eachRefusalCallsNothing, aFieldTakesWhatAnArgumentTakes)",
+        tier: "skipped under a tier's sanitizer gate; whole in the plain gates of every tier",
+        full: "in every gate, the weekly run's sanitizer gates included"),
     "ExitTerminationTests.everyPoll": SizedTest(
         claim: "a termination at a poll inside each exit leaves the lock free and the exit block run once and whole, the Process ended (aTerminationAtEveryPollLeavesTheExitWhole, aSecondTerminationWaitsForTheSameExit)",
         tier: "under a tier's sanitizer gate a termination at every second poll (k odd); at every poll in the plain gates of every tier (swift-test, test-release)",

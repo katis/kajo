@@ -44,7 +44,7 @@ FS class >> all [
 
 { #category : #a }
 FS class >> caller: k rounds: rounds [
-\t"One of callersUnderStress's callers: each value its own, answers how many came back wrong."
+\t"One of callersUnderStress's callers: each value its own, answers how many came back wrong. It names no class a test removes (SPair)."
 \t| wrong d s p q high |
 \twrong := 0. high := 9223372036854775807.
 \t1 to: rounds do: [:i |
@@ -54,7 +54,7 @@ FS class >> caller: k rounds: rounds [
 \t\td asArray = {k. high - i. k. k. 1.0e300} ifFalse: [wrong := wrong + 1].
 \t\ts := FS allExtreme: 2.
 \t\t(s i64 = -4611686018427387905 and: [s u64 = 4611686018427387904 and: [s address address = 4096]]) ifFalse: [wrong := wrong + 1].
-\t\tp := SPair new.
+\t\tp := FS make: 0 b: 0.0 hold: 0.
 \t\tFS fill: p a: high - k b: 1.0e300 hold: 0.
 \t\tq := FS make: i + k - high b: i / 4.0 hold: 0.
 \t\t(p a = (high - k) and: [p b = 1.0e300 and: [q a = (i + k - high) and: [q b = (i / 4.0)]]]) ifFalse: [wrong := wrong + 1]].
@@ -246,7 +246,7 @@ extension ForeignCSuites {
         ], what: "nested")
     }
 
-    @Test func eachRefusalCallsNothing() throws {
+    @Test(.weeklyUnderSanitizer("ForeignStructureTests.tables")) func eachRefusalCallsNothing() throws {
         let vm = try structureShell()
         defer { _ = vm.close() }
         func value(_ why: String) -> String { "error: argument 1 of kts_all_echo (SAll): \(why)" }
@@ -308,7 +308,7 @@ extension ForeignCSuites {
 
     /// The numbers' rules are a plain argument's: every value at every
     /// integer and float type, by a binding of one argument and by a field.
-    @Test func aFieldTakesWhatAnArgumentTakes() throws {
+    @Test(.weeklyUnderSanitizer("ForeignStructureTests.tables")) func aFieldTakesWhatAnArgumentTakes() throws {
         let vm = try structureShell()
         defer { _ = vm.close() }
         let edges = [7, 8, 15, 16, 31, 32, 53, 62, 63, 64, 70].flatMap { n in ["(1 bitShift: \(n))", "(1 bitShift: \(n)) - 1", "(1 bitShift: \(n)) + 1"] }

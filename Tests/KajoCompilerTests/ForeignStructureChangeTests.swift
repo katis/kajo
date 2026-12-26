@@ -25,7 +25,11 @@ extension ForeignCSuites {
         let sum = "FS sum: ((Smalltalk classNamed: 'SPair') new a: 1; b: 0.5; yourself)"
         let make = "| r | r := FS make: 3 b: 1.5 hold: 0. {r class name. r class == (Smalltalk classNamed: 'SPair')}"
         for _ in 0..<2 { #expect(try fev(vm, sum) == "1.5"); #expect(try fev(vm, make) == "#(#SPair true)") }
-        #expect(try fev(vm, "Smalltalk removeClass: (Smalltalk classNamed: 'SPairSub'). Smalltalk removeClass: (Smalltalk classNamed: 'SPair'). 0") == "0")
+        for name in ["SPairSub", "SPair"] {
+            let r = try fev(vm, "Smalltalk removeClass: (Smalltalk classNamed: '\(name)'). 0")
+            print("foreign structures removed \(name): \(r)")
+            #expect(r == "0")
+        }
         #expect(try fev(vm, make) == "error: the result has no C type (SPair)")
         #expect(try fev(vm, "Smalltalk readTonel: \(quoted(structureSource("SPair", ["a <Int64>", "b <Double>"]))). 0") == "0")
         for _ in 0..<3 {

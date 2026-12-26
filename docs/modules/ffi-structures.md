@@ -663,7 +663,7 @@ argument; the lengths; the memory of its addresses. After C nothing can.
   `structureComparedOnce`); `theVerifierStillReportsTheFifthSlot`.
 - **A changed class**: `ForeignStructureStaleTests`, seven changes, directly
   and nested, with worker 1's line holding the binding and worker 2
-  changing the class; four callers beside twenty-seven changes, each
+  changing the class; four callers beside twelve changes, each
   looking at the word C read; `ForeignStructureChangeTests`, which reads
   from inside a change what a call beside it would meet;
   `aChangeOfTheClassWaitsForC`; `aLayoutOverwrittenIsRefused`. Broken

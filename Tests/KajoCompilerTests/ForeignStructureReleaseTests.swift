@@ -64,6 +64,8 @@ private func nativeModule() throws -> NativeModule {
     let kajo = Bundle(for: BundleMarker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("kajo").path
     let work = FileManager.default.temporaryDirectory.appendingPathComponent("kajo-structures-\(getpid())")
     try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+    // The dylib stays mapped once it is loaded.
+    defer { try? FileManager.default.removeItem(at: work) }
     let img = work.appendingPathComponent("release.img"), dylib = work.appendingPathComponent("release.dylib").path
     try Data(image).write(to: img)
     for (tool, args) in [(kajo, ["aot", "--no-subset", img.path, "-o", work.path]),

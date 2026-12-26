@@ -294,7 +294,8 @@ extension ForeignCSuites {
     /// memory. C counts its calls and the program, in C, each answer it
     /// kept: as many, so no call was made whose answer had no room. The
     /// broken variant makes the instance after C: the last call has none.
-    @Test(arguments: [false, true]) func atTheHeapsEndNoCallIsMadeInVain(madeAfter: Bool) throws {
+    @Test(.weeklyUnderSanitizer("ForeignStructureHoldTests.atTheHeapsEnd"), arguments: [false, true])
+    func atTheHeapsEndNoCallIsMadeInVain(madeAfter: Bool) throws {
         let bodyClock = BodyClock("ForeignStructureHoldTests.atTheHeapsEndNoCallIsMadeInVain.\(madeAfter)"); defer { bodyClock.end() }
         // The last: by pointer, both fields written back as new objects,
         // into structures that were there before the heap was filled.

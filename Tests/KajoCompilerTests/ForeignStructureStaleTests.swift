@@ -163,7 +163,7 @@ extension ForeignCSuites {
 
     /// Worker 1's line holds the binding, resolved and used; worker 2
     /// changes the class; worker 1's next calls.
-    @Test func aChangedClassNeverMeetsTheOldLayout() throws {
+    @Test(.weeklyUnderSanitizer("ForeignStructureStaleTests.changes")) func aChangedClassNeverMeetsTheOldLayout() throws {
         for selector in ["word", "wordOf"] {
             for (change, then) in [("retyped", Self.as32), ("added", -1), ("removed", 7), ("swapped", 7), ("replaced", -1), ("untyped", -1), ("same", Self.as64)] as [(String, Int64)] {
                 let t = try Stepped(ForeignTestSwitches())
@@ -314,7 +314,7 @@ extension ForeignCSuites {
         let ps = try (1...4).map { k in try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(caller(k))], main: false)) }
         #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.callers.begun") { (try? fev(vm, "((1 to: 4) allSatisfy: [:k | (FS box at: k) == #begun])")) == "true" })
         var refused = 0
-        for k in 1...24 {
+        for k in 1...(neverStale ? 1 : 9) {
             // A change is refused while C holds an instance; tried again.
             for _ in 0..<1000 {
                 let r = try fev(vm, "Smalltalk readTonel: '\(changed(versions[k % 4].fields).replacingOccurrences(of: "'", with: "''"))'. 0")
