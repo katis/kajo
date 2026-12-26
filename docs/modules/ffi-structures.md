@@ -209,6 +209,10 @@ headers.
 
 ## Questions for the owner
 
+Answered by the owner on 2026-12-26: the recommendation on each of the
+four. So A; `<TimeVal>` and `<Pointer[TimeVal]>`; `CStruct` and
+`Pointer`; a class for each system in the first version.
+
 1. **A or B?** Recommended: A (an ordinary object, packed and unpacked at
    the call).
 2. **By value and by pointer in a pattern**: `<TimeVal>` for by value and

@@ -1560,6 +1560,16 @@ that "one answer comes back" and D8 do not fit together as written; a
 `Remote` handed on to a third side (it works). Next: what a call needed
 of task groups, then the call's cost again, before any wire.
 
+*Again, with what it needed of task groups (2026-12-26, decision 154;
+`part2/r1c.md` there).* Under the default rule, re-entry for the waited
+chain and a limit, three of the five programs answer and two end in
+`TimedOut` with the chain in the text; a method whose calls may overlap
+is marked `<remote: #noLine>`. A local receiver behind a connection
+inside the image agrees with the peer on all nine programs. A call and
+its `value` cost 30 microseconds with one worker and 42 with eight,
+against the same bounds of 20 and 100: no wire yet. Next for the cost:
+`lookupSelector:` as a primitive and the lookup cache, a step in the VM.
+
 **Step R1b, on paper beside it: the arrow in the grammar.** Both
 parsers' rules read, the `<` of a typed pattern and a negative literal
 after the arrow (`x <-1`) checked, every corpus entry scanned. It

@@ -76,6 +76,9 @@ The proposal's four: A or B (recommended A); `<TimeVal>` and
 `Pointer` (recommended); a structure that differs between systems
 (recommended: a class for each system in the first version).
 
+Answered by the owner on 2026-12-26: the recommendation on each of the
+four.
+
 ## Not verified
 
  - The costs on the product's own call path: they come with the build.

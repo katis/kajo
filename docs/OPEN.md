@@ -10,24 +10,20 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Calling C, structures (`docs/modules/ffi-structures.md`, a proposal;
-   the experiment ran, 146): the build waits for the owner's four
-   answers (below).
-2. Meanwhile, as decided (144): task groups as kernel classes and remote
-   messages inside one image (`docs/modules/remote-and-isolates.md`).
-   Task groups for groups that are handed over are built (152:
-   `TaskGroup`, `Promise`, the model in 150 and 151), and `wait` and
-   `run:` on the UI's event loop are errors in development (153, not
-   pushed: see the tests below). Step R1 ran (153). Next, one build
-   agent, three parts: the two tests that failed `swift-test` say where
-   they stand and wait on progress; task groups get what a call needed
-   of them (`whenOver:`, a promise a group did not make, no ended task
-   kept, a wait that does not look at every task, an error told once
-   in an independent group), under a cost rule written first; then the
-   call again in the try against the same bound, with re-entry as the
-   line's default and no D10. No wire before that reads. Step R1b (the
-   arrow in both parsers, on paper) after it. `fork` as a spawn waits
-   for the owner (below).
+1. Calling C, structures (`docs/modules/ffi-structures.md`): the owner
+   answered the four questions on 2026-12-26 with the recommendations
+   (an ordinary object packed at the call; `<TimeVal>` and
+   `<Pointer[TimeVal]>`; the names `CStruct` and `Pointer`; a class for
+   each system where a structure differs). The build is next, in parts,
+   the costs measured again on the product's call path (146).
+2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+   have what a call needed of them and the call was read again (154):
+   30 microseconds with one worker against a bound of 20, so no wire
+   yet. Next for it, a step in the VM with a brief and a rule of its
+   own: `lookupSelector:` as a primitive and the lookup cache measured;
+   then the call against the same bound. Step R1b (the arrow in both
+   parsers, on paper) can go before it. `fork` as a spawn waits for the
+   owner (below).
 
 ## With the owner
 
@@ -80,13 +76,6 @@ Nothing here blocks work.
    and iOS; such a library needs a class for each until then); should
    Debug shorten the loader's message for a missing library, over 500
    characters on the iPhone (recommended: no).
- - Structures (`docs/modules/ffi-structures.md`): an ordinary object
-   packed and unpacked at the call, or a view of bytes with a pair of
-   methods a field (recommended: the object); `<TimeVal>` for by value
-   and `<Pointer[TimeVal]>` for by pointer (recommended: yes); the names
-   `CStruct` and `Pointer` (recommended); a structure that differs
-   between Apple's systems and Linux, 12 of 20 tried (recommended: a
-   class for each system in the first version) (146).
  - The words "Release image" and "native"; the JIT as a shipped Mac app's
    default. The owner is thinking about it (117).
  - The view wrappers on C bindings later: recommended no, an Objective-C
@@ -122,7 +111,10 @@ Nothing here blocks work.
 
  - Remote messages and confined code (144), after calling C from apps
    unless the owner wants it sooner: the module try ran (147) and stage 0
-   is built (148), task groups are (152), step R1 ran (153). Stage 1's
+   is built (148), task groups are (152), step R1 ran (153) and again
+   with what it needed of task groups (154). When calls become kernel
+   classes: a way to hear of a promise's end that does not count as
+   asking (154). Stage 1's
    brief owes, from the
    try: a faster form of a name than a Binding read at every use (dear,
    147); a rule on a method's literals that holds at every install, not
@@ -198,14 +190,20 @@ Nothing here blocks work.
    frame must change them.
  - `mac-shell-tests` loses the name of a test that fails in its first
    run: the later run overwrites the record (152).
- - A call inside one image costs 41 microseconds with one worker
-   against a bound of 20 written first (153); about 21 of it is not
-   split, and the Process is not the main cost. No wire until it is
-   read again.
- - `(group spawn: []) value` costs 13.8 microseconds with one worker in
-   a group that lives on, 3.2 when a Semaphore tells the end (153).
-   Part 3 measured no cost. By reading, each wait looks at every kept
-   task.
+ - A call inside one image costs 30 microseconds with one worker
+   against a bound of 20 written first, and 42 with eight against 100
+   (154; it was 41 and 70 in 153). No part is large: 617 sends and 67
+   misses of the lookup cache a call. No wire until it holds or the
+   owner says the bound is wrong.
+ - `--jit hot` lowers one method in a launch of 2000 calls, so its arm
+   read the interpreter twice (153, 154). Why the call's methods do not
+   get hot is not looked into.
+ - `lookupSelector:` scans in Smalltalk: 0.7 microseconds in the
+   method's own class, 4.7 when the method is Object's (154).
+ - Three kernel tests take about 455 of the 690 seconds of kernel tests
+   in `swift-test`, and the whole-kernel run runs every kernel test
+   once more (154). Whether one of the two can leave them out is not
+   read.
  - An Ephemeron cannot be given up: after a `release` it stays
    registered until a collection (153).
  - Three rules of the task group (no ask between register and start,
@@ -278,14 +276,14 @@ Tests that can fail a gate with no fault in the change:
    broken case, in the fast gate's `swift-test` on 2026-12-26 (153): its
    wait for the worker to be held in C never came, and the case took
    850 seconds where its waits are bounded by 120. Alone 20 of 20. Not
-   explained.
- - `CloseBoundTests.aCloseWithAProcessThatCannotEndGivesUpAndSaysWhich`,
-   in the run after that one (153): the close found no live Process. By
-   reading, a host callback holds the Process by sleeping three seconds:
-   a clock, to be made a wait on progress.
+   explained by reading (154): two waits lie before C and neither is
+   held long; about 119 of the seconds are not accounted for. Since 154
+   a wait of that suite that runs out prints where each party stood,
+   and lets C go.
  - Three of four runs of `swift-test` failed on 2026-12-26, each on
-   another test that the change did not reach (151, 153). Whether the
-   bundle's load grew with the task group's tests is not known.
+   another test that the change did not reach (151, 153). The task
+   group's tests are not the load (2.5 of 690 seconds, 154). One run
+   since, green (154).
  - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
