@@ -171,16 +171,17 @@ private func closeWithin(_ vm: ShellVM, _ what: String) -> ShellCloseReport? {
     }
 }
 
-/// A host callback through which the bound's test holds a worker.
+/// A host callback through which the bound's test holds a worker until it
+/// opens it (at most the watchdog, for a close that never gives up).
 private final class Holder: @unchecked Sendable {
     let entered = Atomic<Bool>(false)
-    let seconds: Double
-    init(seconds: Double) { self.seconds = seconds }
+    let opened = Atomic<Bool>(false)
     var callbacks: ShellCallbacks {
         var c = TestShell().callbacks
         c.client = { [self] _ in
             entered.store(true, ordering: .relaxed)
-            usleep(UInt32(seconds * 1e6))
+            let t0 = ShellVM.now()
+            while !opened.load(ordering: .acquiring) && Double(ShellVM.now() &- t0) / 1e9 < closeWatchdog { usleep(500) }
             return .nil
         }
         return c
@@ -193,9 +194,13 @@ private final class Holder: @unchecked Sendable {
     /// close waits). The close gives up after its quiet bound, names the
     /// Process (running, on a worker, its termination requested) and
     /// destroys the VM; it returns once the callback lets the worker go
-    /// (the join of a thread held in a host callback is not bounded).
+    /// (the join of a thread held in a host callback is not bounded). The
+    /// callback is let go when the close has given up: it has said which on
+    /// stderr and gone on to the shutdown, whose flag the test reads. It was
+    /// a sleep of three seconds, and once in a gate the close began after it
+    /// (decision 153).
     @Test func aCloseWithAProcessThatCannotEndGivesUpAndSaysWhich() throws {
-        let holder = Holder(seconds: 3)
+        let holder = Holder()
         var o = Headless.Options()
         o.heapMiB = 256
         o.workers = 2
@@ -207,8 +212,20 @@ private final class Holder: @unchecked Sendable {
         _ = try evaluate(vm, "ClientTransport primCall: 'targets' handle: nil with: #()")
         #expect(drive(vm) { holder.entered.load(ordering: .relaxed) }, "the callback was never entered")
         let c = Closer(vm)
-        let r = try #require(c.wait(), "the close did not return in \(Int(closeWatchdog)) s")
-        print("close-bound: \(String(format: "%.3f", c.seconds)) s \(r)")
+        // The VM outlives this loop: the close joins the held worker first.
+        var gaveUp = false
+        let t0 = ShellVM.now()
+        while !gaveUp && Double(ShellVM.now() &- t0) / 1e9 < closeWatchdog / 2 {
+            unsafe vm.vm.state.pointee.schedLock.lock()
+            gaveUp = unsafe vm.vm.state.pointee.sched.pointee.shutdown
+            unsafe vm.vm.state.pointee.schedLock.unlock()
+            if !gaveUp { usleep(500) }
+        }
+        let early = c.wait(0), returnedWhileHeld = early != nil
+        holder.opened.store(true, ordering: .releasing)
+        let r = try #require(early ?? c.wait(), "the close did not return in \(Int(closeWatchdog)) s")
+        print("close-bound: \(String(format: "%.3f", c.seconds)) s gaveUp=\(gaveUp) returnedWhileHeld=\(returnedWhileHeld) \(r)")
+        #expect(gaveUp && !returnedWhileHeld, "gaveUp=\(gaveUp) returnedWhileHeld=\(returnedWhileHeld)")
         #expect(life.snapshot.ended && r.destroyed, "\(r)")
         let p = try #require(r.liveProcesses.first, "\(r)")
         #expect(r.liveProcesses.count == 1 && p.state == "running" && p.runningOn >= 0 && p.terminateRequested, "\(r)")

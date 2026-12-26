@@ -104,10 +104,6 @@ enum FastPlace: String, CaseIterable, Sendable {
 
 extension ForeignCSuites {
     @Suite(.serialized) struct ForeignFastWayTests {
-        func spawn(_ vm: ShellVM, _ expr: String) throws -> ShellProcess {
-            try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string(expr)], main: false))
-        }
-
         func until(_ bound: Double = awayBound, _ cond: () -> Bool) -> Bool {
             let t0 = Date()
             while !cond() {
@@ -128,18 +124,19 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = mutexWay
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 2)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [first])
+            defer { c.close() }
+            let vm = c.vm
             first.arm()
-            let p = try spawn(vm, "FT hold. 0")
-            try #require(until { kt_holding() == 1 })
+            let p = try c.spawn("FT hold. 0")
+            try c.need("C holds the call", until { kt_holding() == 1 })
             var word: UInt64 = 0, call: (name: String, number: UInt64)?
             for k in 1...2 where vm.vm.awayCall(k) != nil {
                 word = vm.vm.awayWordForTest(k)
                 call = vm.vm.awayCallForTest(k)
             }
             kt_release()
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.mutex.end") { vm.state(of: p) == .terminated })
+            c.end(margin: "foreign.fast.mutex.end")
             vm.release(p)
             print("foreign fast mutexWay=\(mutexWay) word=\(word) call=\(String(describing: call)) fastSeamReached=\(first.reached.load(ordering: .relaxed))")
             #expect(call?.name == "kt_hold")
@@ -166,17 +163,18 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = false  // the fast way, whatever KAJO_AWAY_MUTEX says
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 2)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [worker, stopper, waits])
+            defer { c.close() }
+            let vm = c.vm
             kt_count_reset()
             let slow0 = vm.vm.counters[.foreignAwaySlow], door0 = vm.vm.counters[.foreignDoorSlow]
             let leaving = place == .workerAway || place == .stopperAway
             if leaving { worker.arm() }
-            let p = try spawn(vm, "FT hold. FT count. 0")
+            let p = try c.spawn("FT hold. FT count. 0")
             if leaving {
-                try #require(worker.waitReached(margin: "foreign.fast.place.\(place.rawValue).worker"))
+                try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.place.\(place.rawValue).worker"))
             } else {
-                try #require(until { kt_holding() == 1 })
+                try c.need("C holds the call", until { kt_holding() == 1 })
                 if place == .workerBack { worker.arm() }
             }
             var stopReturned = false, whileHeld = false, waited = false
@@ -191,7 +189,7 @@ extension ForeignCSuites {
             case .stopperAway:
                 stopper.arm()
                 stop = onAnotherThread { vm.vm.inspect { _ in () } }
-                try #require(stopper.waitReached(margin: "foreign.fast.place.stopperAway.stopper"))
+                try c.need("the stopper at its point", stopper.waitReached(margin: "foreign.fast.place.stopperAway.stopper"))
                 // The worker stores "away" and reads the bit: it takes the
                 // mutex (held by the stopper) to wake it.
                 worker.open()
@@ -202,7 +200,7 @@ extension ForeignCSuites {
             case .workerBack:
                 waits.arm()
                 kt_release()
-                try #require(worker.waitReached(margin: "foreign.fast.place.workerBack.worker"))
+                try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.place.workerBack.worker"))
                 stop = onAnotherThread { vm.vm.inspect { _ in () } }
                 // The stopper reads "back" and waits for the worker.
                 waited = waits.waitReached(awayPrompt, margin: "")
@@ -212,7 +210,7 @@ extension ForeignCSuites {
             case .stopperBack:
                 stopper.arm()
                 stop = onAnotherThread { vm.vm.inspect { _ in () } }
-                try #require(stopper.waitReached(margin: "foreign.fast.place.stopperBack.stopper"))
+                try c.need("the stopper at its point", stopper.waitReached(margin: "foreign.fast.place.stopperBack.stopper"))
                 // The worker stores "back", reads the bit and goes to the
                 // door (the mutex, held by the stopper).
                 kt_release()
@@ -222,10 +220,10 @@ extension ForeignCSuites {
                 whileHeld = true
             }
             if leaving {
-                try #require(until { kt_holding() == 1 })
+                try c.need("C holds the call", until { kt_holding() == 1 })
                 kt_release()
             }
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.place.\(place.rawValue).end") { vm.state(of: p) == .terminated })
+            c.end(margin: "foreign.fast.place.\(place.rawValue).end")
             let answer = vm.result(of: p)
             vm.release(p)
             let slow = vm.vm.counters[.foreignAwaySlow] - slow0, door = vm.vm.counters[.foreignDoorSlow] - door0
@@ -260,11 +258,12 @@ extension ForeignCSuites {
             sw.fastStopperLoadsFirst = variant == "stopperLoadsFirst"
             sw.fastBackReadAsAway = variant == "backReadAsAway"
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 2, verify: variant == "fixed" ? nil : .off)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [worker, stopper, waits], verify: variant == "fixed" ? nil : .off)
+            defer { c.close() }
+            let vm = c.vm
             kt_count_reset()
-            let p = try spawn(vm, "FT hold. FT count. 0")
-            try #require(until { kt_holding() == 1 })
+            let p = try c.spawn("FT hold. FT count. 0")
+            try c.need("C holds the call", until { kt_holding() == 1 })
             let seen = BlockSeen()
             let block: @Sendable () -> Void = {
                 seen.heldAtBlock.store(worker.held.load(ordering: .sequentiallyConsistent), ordering: .relaxed)
@@ -280,16 +279,16 @@ extension ForeignCSuites {
                 // reads the flag 0 and is held at its fast door.
                 stopper.arm()
                 stop = onAnotherThread { vm.vm.withWorldStopped { block() } }
-                try #require(stopper.waitReached(margin: "foreign.fast.door.stopper"))
+                try c.need("the stopper at its point", stopper.waitReached(margin: "foreign.fast.door.stopper"))
                 worker.arm()
                 kt_release()
-                try #require(worker.waitReached(margin: "foreign.fast.door.worker"))
+                try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.door.worker"))
                 seen.who.store(worker.who.load(ordering: .relaxed), ordering: .relaxed)
                 stopper.open()
             } else {
                 worker.arm()
                 kt_release()
-                try #require(worker.waitReached(margin: "foreign.fast.door.worker"))
+                try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.door.worker"))
                 seen.who.store(worker.who.load(ordering: .relaxed), ordering: .relaxed)
                 waits.arm()
                 stop = onAnotherThread { vm.vm.withWorldStopped { block() } }
@@ -299,7 +298,7 @@ extension ForeignCSuites {
             }
             let ended = stop.after(awayBound)
             worker.open()
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.door.end") { vm.state(of: p) == .terminated })
+            c.end(margin: "foreign.fast.door.end")
             vm.release(p)
             let heldAtBlock = seen.heldAtBlock.load(ordering: .relaxed), insideInBlock = seen.insideInBlock.load(ordering: .relaxed)
             print("foreign fast door variant=\(variant) heldAtBlock=\(heldAtBlock) insideInBlock=\(insideInBlock) stopperWaited=\(waits.reached.load(ordering: .relaxed)) ended=\(ended)")
@@ -322,10 +321,11 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = false  // the fast way, whatever KAJO_AWAY_MUTEX says
             sw.fastNoLoadAfterBack = broken
-            let vm = try foreignShell(sw, workers: 2, verify: broken ? .off : nil)
-            defer { _ = vm.close() }
-            let p = try spawn(vm, "FT hold. FT count. 0")
-            try #require(until { kt_holding() == 1 })
+            let c = try FastCase(sw, verify: broken ? .off : nil)
+            defer { c.close() }
+            let vm = c.vm
+            let p = try c.spawn("FT hold. FT count. 0")
+            try c.need("C holds the call", until { kt_holding() == 1 })
             kt_count_reset()
             let door0 = vm.vm.counters[.foreignDoorSlow]
             var callsInStop: UInt64 = 99
@@ -335,7 +335,7 @@ extension ForeignCSuites {
                 usleep(300_000)
                 callsInStop = vm.vm.counters[.foreignCalls] - calls0
             }
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.back.end") { vm.state(of: p) == .terminated })
+            c.end(margin: "foreign.fast.back.end")
             vm.release(p)
             let door = vm.vm.counters[.foreignDoorSlow] - door0
             print("foreign fast back broken=\(broken) callsInStop=\(callsInStop) doorSlow=\(door) count=\(kt_count_now())")
@@ -355,27 +355,30 @@ extension ForeignCSuites {
         @Test(arguments: [false, true])
         func aCallThatGoesAwayUnderAStopperWakesIt(broken: Bool) throws {
             let worker = FastHold(.recordWritten)
+            let stored = FastHold(.awayStored, waits: false)
             let waits = FastHold(.stopperWaits, waits: false)
-            let seams = FastSeams([worker, waits])
+            let seams = FastSeams([worker, stored, waits])
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = false  // the fast way, whatever KAJO_AWAY_MUTEX says
             sw.fastNoLoadAfterAway = broken
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 2)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [worker, stored, waits])
+            defer { c.close() }
+            let vm = c.vm
+            stored.arm()
             worker.arm()
-            let p = try spawn(vm, "FT hold. 0")
-            try #require(worker.waitReached(margin: "foreign.fast.away.worker"))
+            let p = try c.spawn("FT hold. 0")
+            try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.away.worker"))
             waits.arm()
             let stop = onAnotherThread { vm.vm.inspect { _ in () } }
             let stopperWaited = waits.waitReached(awayPrompt, margin: "")
             worker.open()
             let returnedWhileHeld = stop.within(broken ? 1 : awayPrompt)
-            try #require(until { kt_holding() == 1 })
+            try c.need("C holds the call", until { kt_holding() == 1 })
             let heldThroughout = !returnedWhileHeld || kt_holding() == 1
             kt_release()
             let ended = returnedWhileHeld || stop.after(awayBound)
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.away.end") { vm.state(of: p) == .terminated })
+            c.end(margin: "foreign.fast.away.end")
             vm.release(p)
             print("foreign fast away broken=\(broken) stopperWaited=\(stopperWaited) returnedWhileHeld=\(returnedWhileHeld) ended=\(ended) awaySlow=\(vm.vm.counters[.foreignAwaySlow])")
             #expect(stopperWaited && ended && heldThroughout)
@@ -403,25 +406,26 @@ extension ForeignCSuites {
             sw.awayMutexWay = false  // the fast way, whatever KAJO_AWAY_MUTEX says
             sw.recordNoSecondLook = broken
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 2)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [first, reader, worker])
+            defer { c.close() }
+            let vm = c.vm
             first.arm()
-            let p = try spawn(vm, "FT hold. FT count. 0")
-            try #require(until { kt_holding() == 1 })
+            let p = try c.spawn("FT hold. FT count. 0")
+            try c.need("C holds the call", until { kt_holding() == 1 })
             let i = first.who.load(ordering: .relaxed)
             try #require(i >= 0)
             reader.only.store(i, ordering: .relaxed)
             reader.arm()
             let reading = Mutex<(name: String, number: UInt64)?>(nil)
             let r = onAnotherThread { reading.withLock { $0 = vm.vm.awayCallForTest(i) } }
-            try #require(reader.waitReached(margin: "foreign.fast.record.reader"))
+            try c.need("the reader at its point", reader.waitReached(margin: "foreign.fast.record.reader"))
             worker.arm()
             kt_release()
-            try #require(worker.waitReached(margin: "foreign.fast.record.worker"))
+            try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.record.worker"))
             reader.open()
             let read = r.after(awayBound)
             worker.open()
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.record.end") { vm.state(of: p) == .terminated })
+            c.end(margin: "foreign.fast.record.end")
             vm.release(p)
             let got = reading.withLock { $0 }
             print("foreign fast record broken=\(broken) worker=\(i) read=\(read) reading=\(String(describing: got))")
@@ -450,19 +454,20 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = false  // the fast way, whatever KAJO_AWAY_MUTEX says
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 3)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [first], workers: 3)
+            defer { c.close() }
+            let vm = c.vm
             _ = try fev(vm, "FT box at: 3 put: false. FT box at: 2 put: nil. 0")
             first.arm()
-            let p = try spawn(vm, """
+            let p = try c.spawn("""
             FT box at: 4 put: ProcessorScheduler activeProcess. FT hold.
             [(FT box at: 3) == true] whileFalse: [FT neg8. FT max8]. 0
             """)
-            try #require(until { kt_holding() == 1 })
+            try c.need("C holds the call", until { kt_holding() == 1 })
             let i = first.who.load(ordering: .relaxed)
             // A reader in Kajo: primitive 179, the function `terminate`
             // names for a Process in C.
-            let q = try spawn(vm, """
+            let q = try c.spawn("""
             | n bad | n := 0. bad := 0.
             [(FT box at: 3) == true] whileFalse: [| s | s := Foreign primCallOf: (FT box at: 4).
                 (s isNil or: [s = 'kt_neg8' or: [s = 'kt_max8' or: [s = 'kt_hold']]]) ifFalse: [bad := bad + 1]. n := n + 1].
@@ -500,8 +505,7 @@ extension ForeignCSuites {
                 print("foreign fast readings: gave up (\(gaveUp)) at \(readings) of \(wanted) readings, the call's number \(lastNumber) (\(lastNumber - base) calls since the hold), \(empty) empty readings")
             }
             _ = try fev(vm, "FT box at: 3 put: true. 0")
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.readings.end") {
-                vm.state(of: p) == .terminated && vm.state(of: q) == .terminated })
+            c.end(margin: "foreign.fast.readings.end")
             let kajoReadings = vm.result(of: q)
             let bad = try fev(vm, "FT box at: 2")
             vm.release(p)
@@ -525,8 +529,9 @@ extension ForeignCSuites {
             var sw = ForeignTestSwitches()
             sw.awayMutexWay = false  // the fast way, whatever KAJO_AWAY_MUTEX says
             sw.awaySeam = seams.seam
-            let vm = try foreignShell(sw, workers: 2)
-            defer { _ = vm.close() }
+            let c = try FastCase(sw, [worker, opener])
+            defer { c.close() }
+            let vm = c.vm
             let leaving = place.hasSuffix("Away")
             _ = try fev(vm, "FT box at: 1 put: nil. FT box at: 3 put: false. 0")
             kt_gate_reset()
@@ -541,20 +546,20 @@ extension ForeignCSuites {
             // evaluation's compile allocates, and a round it opened while A
             // is held before its store would wait for A; the loaded
             // sanitizer run met that), until box 3.
-            let b = try spawn(vm, """
+            let b = try c.spawn("""
             | x | x := Array new: 8. x at: 1 put: 40. x at: 8 put: 2. FT box at: 1 put: x. x := nil.
             [FT gate = 0] whileTrue: [ProcessorScheduler yield].
             [(FT box at: 3) == true] whileFalse: [Array new: 100]. 0
             """)
-            let a = try spawn(vm, """
+            let a = try c.spawn("""
             | x | [(FT box at: 1) isNil] whileTrue: [ProcessorScheduler yield].
             x := FT box at: 1. FT box at: 1 put: nil.
             FT hold. (x at: 1) + (x at: 8)
             """)
             if leaving {
-                try #require(worker.waitReached(margin: "foreign.fast.round.\(place).worker"))
+                try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.round.\(place).worker"))
             } else {
-                try #require(until { kt_holding() == 1 })
+                try c.need("C holds the call", until { kt_holding() == 1 })
             }
             let y0 = vm.vm.youngTotals.collections
             if place == "openerAway" || place == "openerBack" { opener.arm() }
@@ -565,27 +570,27 @@ extension ForeignCSuites {
                 // away and scans its stack by proxy.
                 _ = until(awayPrompt) { vm.vm.youngTotals.collections - y0 >= 3 }
                 worker.open()
-                try #require(until { kt_holding() == 1 })
+                try c.need("C holds the call", until { kt_holding() == 1 })
             case "openerAway":
-                try #require(opener.waitReached(margin: "foreign.fast.round.openerAway.opener"))
+                try c.need("the opener at its point", opener.waitReached(margin: "foreign.fast.round.openerAway.opener"))
                 // A stores "away", reads the count and takes the mutex (held
                 // by the opener) to do the round itself; the opener reads
                 // it away and does it by proxy: one of the two.
                 worker.open()
                 usleep(50_000)
                 opener.open()
-                try #require(until { kt_holding() == 1 })
+                try c.need("C holds the call", until { kt_holding() == 1 })
             case "workerBack":
                 _ = until(awayPrompt) { vm.vm.youngTotals.collections - y0 >= 3 }
                 worker.arm()
                 kt_release()
-                try #require(worker.waitReached(margin: "foreign.fast.round.workerBack"))
+                try c.need("the worker at its point", worker.waitReached(margin: "foreign.fast.round.workerBack"))
                 // A round opened now reads A back and counts it: it waits
                 // for A, which acknowledges at its first poll after the door.
                 usleep(300_000)
                 worker.open()
             default:
-                try #require(opener.waitReached(margin: "foreign.fast.round.openerBack"))
+                try c.need("the opener at its point", opener.waitReached(margin: "foreign.fast.round.openerBack"))
                 kt_release()
                 usleep(50_000)
                 opener.open()
@@ -594,8 +599,7 @@ extension ForeignCSuites {
             let young = vm.vm.youngTotals.collections - y0
             if leaving { kt_release() }
             _ = try fev(vm, "FT box at: 3 put: true. 0")
-            #expect(drive(vm, seconds: awayBound, margin: "foreign.fast.round.\(place).end") {
-                vm.state(of: a) == .terminated && vm.state(of: b) == .terminated })
+            c.end(margin: "foreign.fast.round.\(place).end")
             let answer = vm.result(of: a)
             vm.release(a)
             vm.release(b)
