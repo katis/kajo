@@ -515,3 +515,151 @@ So the rule's bounds are: C2, 172 ns interpreted and 165 hot (the smaller
 of the two field sets decides each: 170 and 165); C3, 443 and 433. By hand
 means what a binding's author writes today: twelve `at:` and their shifts,
 the buffer made once outside the loop.
+
+# As built (2026-12-26)
+
+## Where a starting position was wrong, or is built otherwise
+
+- **1, the fields**: held. A class with no variables is no structure either
+  (C has no empty one), nor is one that holds itself.
+- **2, the layout as data**: the class-side variable (`layout`, the only
+  one `CStruct` declares) holds an Array and not a ByteArray alone: the
+  bytes, then the class of each nested structure, in order. The bytes do
+  not say which class a nested object must be of, and a result needs the
+  class to make one. For a class that is no structure the variable holds a
+  String, the reason with the variable's name: the VM knows no variable's
+  name, so the words are made where the names are. And `CBool` has a byte of
+  its own in a layout, 15: C's kind for it is `uint8`, and a value of true
+  is not 1. The engine is told 2.
+- **3, staleness**: the generation, which is what makes a cached entry
+  stale today, cannot see this. Retyping a variable changes no shape and
+  stops nothing: it is a store into the class. So a call with a structure
+  compares: each class's variable must name the very Array the binding was
+  resolved with (kept by a root, so no other Array has its oop) and the
+  class must have as many variables. A binding that fails is resolved
+  again, which moves the generation and so every worker's line. While a
+  redefinition changes a structure's variables, the class and every
+  structure that holds it have no layout (`forgetLayoutsWith:`), so a call
+  beside it is refused, never packed by the old one.
+  With a call in C: a redefinition that reshapes the instances C will write
+  into (an argument by pointer, a result) is refused with "C holds an
+  instance in a call of ... (try again when the call has returned)", as one
+  is whose method runs. The stop reads the calls in C themselves; a call
+  takes no lock for it. A retyping is taken, and the call in C goes on with
+  the layout it was made with.
+- **5, the slow path**: a plain call has no branch more. A binding with a
+  structure leaves at the compare a `<mainThread>` binding leaves at
+  (`callArgc` is -1), for a function of its own (`foreignCallStructured`).
+  What lies between the two (the held list, away, the engine, the door, the
+  errno, the count) is one function compiled into both (`foreignAcross`).
+- **6, nothing after the call can fail**: held, and it is what a call by
+  pointer costs most by. What C will write is not known before it does, so
+  for each field that could need an object one is made: two for an Int64
+  (a LargeInteger of either sign), one for a UInt64, a Float32 or a Double,
+  two for an address. They lie in one Array, held in the worker's own root
+  slot, and are garbage when not needed. An argument by value needs none.
+  The slot holds the Array from the moment it is made, not from the call:
+  while the rest is made, this worker may park for another worker's stop,
+  and an allocation's own `keeping:` holds nothing there (below, "Beside the
+  part"). The stop verifier lets that one slot be while its worker runs a
+  primitive.
+- **7, by pointer writes back every field**: with one exception. An address
+  C left as it was keeps its object: a new `ExternalAddress` would not know
+  the `ExternalBytes` it was made from, and the memory could be freed under
+  the structure. A nested structure is written into the object its variable
+  names after the call.
+- **4, 8 and 9**: held. Nothing of how a call leaves or enters the VM
+  changed; the models are as they were.
+- **The brief's example** needs a `new` that fills the fields: `TimeVal new`
+  with nil in them would be refused. `CStruct>>initialize` sets each to 0,
+  0.0, false or nil (an address), and makes a new structure for a nested
+  one, as C's `= {0}`. A result is made by the VM and sent nothing (open
+  question 4).
+
+## The pieces
+
+- `Sources/CFFI/kajo_ffi.c`: `kajo_ffi_prepare` reads the kinds as bytes,
+  checks them, builds libffi's types in the signature's one block and
+  compares the sizes.
+- `Sources/KajoVM/Foreign/ForeignShape.swift`: a structure's bytes and its
+  layout by C's rule; used when a binding is resolved.
+- `Sources/KajoVM/Foreign/ForeignStructures.swift`: reading a class's
+  layout (`foreignStructureLayouts`), the entry's plain copy
+  (`ForeignStructurePlan`), the comparison at a call
+  (`foreignStructuresCurrent`), packing, unpacking, the call.
+- `kernel/Foreign/CStruct.class.st`, `Pointer.class.st`; `Foreign
+  class>>structuresOf:` hands primitive 174 the classes (its fifth
+  argument), in a release image by the same look-up by name.
+- The image build sends `CStruct recordLayouts:` in every image, before the
+  seal. A live definition, redefinition or removal of a structure class
+  makes the layouts again (`refreshLayouts`).
+- An address in a field is checked as an argument is (the launch's stamp,
+  freed memory, inside its `ExternalBytes`), its memory is counted as in use
+  for the call, and `free` waits.
+- The checking mode (`--foreign check`) guards a structure by pointer.
+- Both compilers keep `Pointer[Name]` as one Symbol in
+  `cfunction:types:`. The bytecode verifier has nothing new to check: what
+  a pragma says is read, and not trusted, when the binding is resolved.
+- The type checker reads `Pointer[TimeVal]` as a TimeVal or nil and a
+  structure's field as what its C type gives (`<Int64>` an Integer). So an
+  Integer stored into a `<Double>` field has a diagnostic, though the VM
+  would take it.
+
+## What a call checks, in order
+
+Each can refuse, and C is then not called: the layouts are the binding's;
+there is room for what is made ahead (else the Process ends for want of
+memory, C not called); the layouts again (making may stop the world); each
+argument, its class exactly, its variables by the rules of a plain
+argument; the lengths; the memory of its addresses. After C nothing can.
+
+## Tests, by the brief's list
+
+- **The seam**: `ForeignStructureSeamTests`: 32 structures five ways by
+  value and 33 by pointer, 193 of 193 as C (the 33rd is 4096 bytes: refused
+  by value, five ways); sizes, malformed bytes, 200 000 seeded random
+  strings.
+- **Each refusal**: `ForeignStructureTests.eachRefusalCallsNothing`, 144
+  expressions twice, C's count 0; `aFieldTakesWhatAnArgumentTakes` compares
+  913 values at 11 types with a plain argument's answer or refusal.
+- **Values**: `everyKindByValueAndByPointer`, `structuresTwoDeepWithPadding`,
+  `anAddressInAField`, `besideTheOtherArguments`, `callersUnderStress`. Each
+  row runs twice: the first call of a binding goes through 176, the second
+  through 173.
+- **The object moves**: `ForeignStructureHoldTests.theObjectMoves` (a
+  relocation; a nursery's collection), `nothingButTheCallNamesTheObject`
+  (young, full and marking collections; by pointer, as the result, as a
+  result by pointer; 173 and 176).
+- **Nothing fails after the call**: `atTheHeapsEndNoCallIsMadeInVain` fills
+  a heap with no nursery until a call ends the Process: as many answers
+  kept as calls made. Broken variant `structureMadeAfter`: one call more.
+- **A changed class**: `ForeignStructureStaleTests`, seven changes, directly
+  and nested, with worker 1's line holding the binding and worker 2
+  changing the class; four callers beside twelve changes;
+  `aChangeOfTheClassWaitsForC`; `aLayoutOverwrittenIsRefused`. Broken
+  variants `structureNeverStale` and `heldNotRefused`.
+- **An image**: `aSavedImageCalls`; `ForeignStructureReleaseTests` (a
+  release image, interpreted and with its own native code, through a host's
+  table); `StructureTest` in the kernel.
+- **Both compilers**: 15 entries of the corpus, `ForeignStructureFormTests`,
+  a fuzz seed. The type checker: `testABindingWithAStructure`.
+- **Primitives**: 174 has a row more in `ExtremeIntegerTests`. No new
+  primitive writes a slot, so the list of those is as it was.
+
+## Beside the part
+
+A value that is no `ExternalAddress` where one is declared (`FT ptrecho:
+Object new`) read a slot past nil when its class's chain was walked to its
+end (`foreignIsKind`): an assertion in a debug build, a word of the next
+object in a release build. Fixed here, with two rows in
+`eachValueAtItsEdges`.
+
+Found and not fixed: `Machine.allocate(..., keeping:)` holds its object in
+a stop this worker makes, and not in one it parks for while it allocates
+(`stopWorld(retry: false)` parks and answers false; nothing names the
+object to the other stopper). The first form of this part lost its Array so
+(`callersUnderStress`, "scavenge", an assertion). `doesNotUnderstand:` makes
+its Message so: with a scavenge at every allocation and six workers, `e
+message arguments` was another object in a third of 2400 sends; with one
+worker, or without the stress, in none
+(`~/kajo-scratch/ffi/structures-build/keeping-probe*.txt`).

@@ -826,8 +826,50 @@ Nothing else: no C, no Swift.
   convert exactly), `CBool` (true or false), `CString` (a String with no
   NUL, or nil; a String back, or nil for NULL), `ByteArray` (bytes copied
   in), `InOutBytes` (a ByteArray copied in and back), `ExternalAddress` (a C
-  pointer, or nil for NULL), `Void` (nothing). Structures, callbacks and
-  variadic functions are not in this part.
+  pointer, or nil for NULL), `Void` (nothing), and a structure (below).
+  Callbacks and variadic functions are not built.
+- **Structures** (`docs/modules/ffi-structures.md`). A C structure is a
+  subclass of `CStruct` whose instance variables are its fields, typed, in
+  C's order:
+
+      Class {
+          #name : #TimeVal,
+          #superclass : #CStruct,
+          #instVars : [ 'seconds <Int64>', 'microseconds <Int32>' ]
+      }
+
+  A field is an integer type, `Float32`, `Double`, `CBool`,
+  `ExternalAddress` (any pointer), or another structure class, which lies
+  inside. Write `<TimeVal>` where C takes or answers the structure itself
+  and `<Pointer[TimeVal]>` where it takes or answers a pointer to one:
+
+      LibC class >> now: tv <Pointer[TimeVal]> zone: z <ExternalAddress> ^<Int32> [
+          <cfunction: 'gettimeofday'>
+      ]
+
+      LibC class >> localtime: t <InOutBytes> ^<Pointer[Tm]> [
+          <cfunction: 'localtime'>
+      ]
+
+  `tv := TimeVal new. LibC now: tv zone: nil. tv seconds` answers the time.
+  `new` gives every field 0 (0.0, false, nil; a new structure inside). By
+  value C has a copy. By pointer every field is written back after the call,
+  so a read-only object is refused; nil is NULL; one object given for two
+  pointers is two copies, and the later argument's is what it holds after.
+  A result is a new object:
+  by pointer, what C's pointer led to at the return, or nil; C's memory
+  stays C's, so free it if C says so (declare that binding
+  `^<ExternalAddress>`). The object is of the class itself, not of a
+  subclass. A wrong object or a value that does not fit is a `ForeignError`
+  before C is called: "argument 1 of gettimeofday (Pointer[TimeVal]): field
+  2 of TimeVal (Int32): out of range".
+  What to know: C must not keep the pointer after the call (zlib's
+  `z_stream` cannot be bound so yet). Many of C's structures differ between
+  Apple's systems and Linux in order, size or both (`stat`, `sockaddr_in`,
+  `passwd`), and nothing checks a declaration against the header: write a
+  class for each system. Arrays inside a structure, unions and bit fields
+  have no notation yet; for those use bytes at offsets. By value a
+  structure is at most 1024 bytes.
 - **Errors.** A wrong value is a `ForeignError` before anything is called;
   its `function` is the C name and its `messageText` says which argument
   and why. So is a library or a function that does not exist.

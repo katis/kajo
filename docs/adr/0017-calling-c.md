@@ -222,3 +222,14 @@ exist fails the link by name. The host reads the table out of its own binary
 and hands it to the VM, which in a release image looks a function up there
 and nowhere else: a running program can add none. A host that hands no table
 (`kajo` itself) has a release image that calls no C.
+
+Structures (2026-12-26, `docs/modules/ffi-structures.md`, with the owner's
+answers of that day): a structure is an ordinary object of a subclass of
+`CStruct`, its fields the class's typed instance variables; `<TimeVal>` in a
+binding is by value and `<Pointer[TimeVal]>` by pointer. The VM packs the
+variables into the call's own memory and unpacks them after it, so no
+address is in the object or in an image. The class keeps its layout as data
+the image build and every definition make; the VM checks it when a binding
+is resolved and compares it at every call. What the answer may need is made
+before C is called. The engine takes a structure as bytes and is told its
+size. A structure C keeps a pointer to between calls is not built.

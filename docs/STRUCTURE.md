@@ -41,7 +41,7 @@ A new directory or entry point changes this file in the same commit.
 | `Nursery/`, `YoungCollection/` | Young space, the barrier, scavenges; the collection that does not stop the world |
 | `Marking/`, `Relocation/` | Concurrent marking, the sweep, pacing and stalls; concurrent relocation |
 | `Native/` | Binding native code: the interface, units, publication, retirement, the compile thread, hot counters, dependencies |
-| `Foreign/` | Calling C: bindings, buffers, spans, errno, workers away in C; the bindings of an image and the table a Release app links |
+| `Foreign/` | Calling C: bindings, buffers, spans, structures, errno, workers away in C; the bindings of an image and the table a Release app links |
 | `Shell/` | The host surface (`ShellVM`): no oop crosses it |
 | `Headless.swift` | The entry `kajo run` and `kajo test` use |
 
