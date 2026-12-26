@@ -4,7 +4,9 @@ A promise is settled once: resolved with a value, broken with an error, or cance
 
 valueWithin: gives up after a time: a limit is a cancel with a clock, so the promise is cancelled, for whoever else asks it too, and who gave the limit gets TimedOut.
 
-whenResolved: and whenBroken: do not wait. The block runs in the Process that settles the promise, or at once in the sender when that has happened.
+whenResolved: and whenBroken: do not wait. Sent from the UI's event loop, the block runs there, as an event of its own, unless the group was cancelled meanwhile: no late answer comes to a screen that is gone. Sent from any other Process, it runs in the one that settles the promise, or at once in the sender when that has happened.
+
+value on the event loop would stop the app's screen, so in a development image it is an error there; a release image waits.
 
 Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:. One that a group should own is made by TaskGroup>>promise."
 Class {
@@ -73,6 +75,7 @@ Promise >> valueWithin: milliseconds <Integer> ^<Dynamic> [
 Promise >> waitUnless: aBlock [
 	"Wait until there is something to answer, and answer true; or until aBlock, looked at with each signal, is true, and answer false."
 	| own answered |
+	(UIEventLoop isActive and: [Smalltalk isReleaseImage not]) ifTrue: [^ self error: 'value would stop the UI''s event loop: use whenResolved:'].
 	own := false.
 	signal critical: [asked := true].
 	self waitUntil: [
@@ -100,12 +103,15 @@ Promise >> react [
 	"Run the blocks that waited for this, once the promise is settled."
 	| blocks |
 	signal critical: [blocks := reactions. reactions := nil].
-	blocks ifNotNil: [:all | all do: [:each | each first == state ifTrue: [self run: each last]]]
+	blocks ifNotNil: [:all | all do: [:each | each first == state ifTrue: [self run: (each at: 2) onLoop: each last]]]
 ]
 
 { #category : #private }
-Promise >> run: aBlock [
-	aBlock cull: (state == #broken ifTrue: [value detached] ifFalse: [value])
+Promise >> run: aBlock onLoop: aBoolean [
+	| answer |
+	answer := state == #broken ifTrue: [value detached] ifFalse: [value].
+	aBoolean ifFalse: [^ aBlock cull: answer].
+	UIEventLoop soon: [(group notNil and: [group isCancelled]) ifFalse: [aBlock cull: answer]]
 ]
 
 { #category : #private }
@@ -136,14 +142,15 @@ Promise >> waitUntil: aBlock [
 
 { #category : #private }
 Promise >> when: aSymbol do: aBlock [
-	| now |
+	| now onLoop |
+	onLoop := UIEventLoop isActive.
 	signal critical: [
 		asked := true.
 		now := state == aSymbol.
 		state isNil ifTrue: [
 			reactions isNil ifTrue: [reactions := OrderedCollection new].
-			reactions add: {aSymbol. aBlock}]].
-	now ifTrue: [self run: aBlock]
+			reactions add: {aSymbol. aBlock. onLoop}]].
+	now ifTrue: [self run: aBlock onLoop: onLoop]
 ]
 
 { #category : #settling }

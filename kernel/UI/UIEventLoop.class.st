@@ -1,4 +1,4 @@
-"The kernel's event loop (module 9a, ADR 0004): one main-affine Process at the highest priority waits on a Semaphore the shell's event queue signals once per event, takes the event (primitive 154) and dispatches it to the wrapper of its target handle, synchronously on the main thread in the turn the shell runs after posting. A native callback only enqueues and returns. Frame events go to the frame actions (the display-link probe), synthetic ones to the synthetic action (the latency measurement), the kinds that name no view (module 9c: a protocol connection's line and lost, a timer) to the action registered for the kind, and timer events to the block after:do: registered. An error in a handler is written on the Transcript and the loop goes on; where an unhandled error would stop its Process for the debugger (Debugger canStop: the host said a debugger can come, module 9b and the development answers, and the stops are under their cap) the loop instead hands itself over to a new Process and lets the erring one stop for the debugger (module 9c), so an error in a tool or an app's handler never stops the loop, with or without a client. With no shell, start answers false and nothing runs."
+"The kernel's event loop (module 9a, ADR 0004): one main-affine Process at the highest priority waits on a Semaphore the shell's event queue signals once per event, takes the event (primitive 154) and dispatches it to the wrapper of its target handle, synchronously on the main thread in the turn the shell runs after posting. A native callback only enqueues and returns. Frame events go to the frame actions (the display-link probe), synthetic ones to the synthetic action (the latency measurement), the kinds that name no view (module 9c: a protocol connection's line and lost, a timer) to the action registered for the kind, and timer events to the block after:do: registered. soon: gives the loop a block from any Process: it runs as an event of its own. An error in a handler is written on the Transcript and the loop goes on; where an unhandled error would stop its Process for the debugger (Debugger canStop: the host said a debugger can come, module 9b and the development answers, and the stops are under their cap) the loop instead hands itself over to a new Process and lets the erring one stop for the debugger (module 9c), so an error in a tool or an app's handler never stops the loop, with or without a client. With no shell, start answers false and nothing runs."
 Class {
 	#name : #UIEventLoop,
 	#superclass : #Object,
@@ -13,7 +13,8 @@ Class {
 		'timers',
 		'nextTimer',
 		'generation',
-		'handOvers'
+		'handOvers',
+		'blocks'
 	]
 }
 
@@ -30,6 +31,12 @@ UIEventLoop class >> handledCount [
 { #category : #accessing }
 UIEventLoop class >> process [
 	^ process
+]
+
+{ #category : #accessing }
+UIEventLoop class >> isActive ^<Boolean> [
+	"Whether the running Process is the loop's: what waits here stops every event."
+	^ process notNil and: [process == ProcessorScheduler activeProcess]
 ]
 
 { #category : #actions }
@@ -72,6 +79,13 @@ UIEventLoop class >> removeFrameActions [
 	frameActions := OrderedCollection new
 ]
 
+{ #category : #actions }
+UIEventLoop class >> soon: aBlock <[^Dynamic]> ^<Self> [
+	"aBlock runs in the loop as an event of its own, after those that wait. From any Process, with no host to ask: a release app has no timer events. With no loop it waits for one to start."
+	blocks nextPut: aBlock.
+	semaphore ifNotNil: [:s | s signal]
+]
+
 { #category : #primitives }
 UIEventLoop class >> eventSemaphore: aSemaphore [
 	"Primitive 153: aSemaphore is signalled once per event the shell posts (events already queued are signalled now)."
@@ -91,6 +105,7 @@ UIEventLoop class >> deliver: anEvent [
 	| k |
 	k := anEvent kind.
 	k == #frame ifTrue: [^ frameActions do: [:b | b cull: anEvent]].
+	k == #block ifTrue: [^ anEvent value value].
 	k == #synthetic ifTrue: [^ syntheticAction ifNotNil: [:b | b cull: anEvent]].
 	k == #timer ifTrue: [
 		^ (timers isNil ifTrue: [nil] ifFalse: [timers removeKey: anEvent target ifAbsent: [nil]]) ifNotNil: [:b | b value]].
@@ -128,6 +143,7 @@ UIEventLoop class >> handOverCount [
 { #category : #running }
 UIEventLoop class >> initialize [
 	frameActions := OrderedCollection new.
+	blocks := SharedQueue new.
 	handled := 0.
 	errors := 0
 ]
@@ -155,7 +171,7 @@ UIEventLoop class >> runGeneration: aNumber [
 	[aNumber = generation] whileTrue: [
 		semaphore wait.
 		aNumber = generation
-			ifTrue: [self nextEvent ifNotNil: [:a | self dispatch: (UIEvent fromArray: a)]]
+			ifTrue: [self takeNext ifNotNil: [:e | self dispatch: e]]
 			ifFalse: [semaphore signal]]
 ]
 
@@ -166,6 +182,7 @@ UIEventLoop class >> start [
 	View hasShell ifFalse: [^ false].
 	semaphore := Semaphore new.
 	self eventSemaphore: semaphore.
+	blocks size timesRepeat: [semaphore signal].
 	self startGeneration.
 	^ true
 ]
@@ -180,4 +197,11 @@ UIEventLoop class >> startGeneration [
 UIEventLoop class >> stop [
 	process ifNotNil: [:p | p terminate].
 	process := nil
+]
+
+{ #category : #running }
+UIEventLoop class >> takeNext [
+	"The oldest event of the shell, else the oldest block of soon:, else nil. The Semaphore was signalled once for each of either."
+	self nextEvent ifNotNil: [:a | ^ UIEvent fromArray: a].
+	^ blocks nextOrNil ifNotNil: [:b | UIEvent kind: #block target: 0 value: b time: Smalltalk microsecondClock]
 ]

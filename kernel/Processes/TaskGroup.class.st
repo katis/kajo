@@ -320,6 +320,12 @@ TaskGroup >> startClock: milliseconds [
 		clock start: signal semaphore]]
 ]
 
+{ #category : #testing }
+TaskGroup >> isCancelled ^<Boolean> [
+	"Whether somebody sent cancel. A run: that was left, by any way, is not cancelled."
+	^ cancelled
+]
+
 { #category : #'instance creation' }
 TaskGroup class >> independent ^<TaskGroup> [
 	"A group whose tasks fail alone. Who makes it sends it cancel."

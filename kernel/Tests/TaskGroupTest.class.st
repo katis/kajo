@@ -1,7 +1,10 @@
 "TaskGroup, Promise and the path of a task's error (docs/modules/task-groups-kernel.md, part 3; the model, docs/models/task-group.md). Every order asserted is made with Semaphores, and every wait is for progress. What was compared is printed on each run. With the workers the run has: the forced orders hold with any number, and what depends on the scheduler (a task with no turn yet, the runners terminated anywhere) prints how often it was met."
 Class {
 	#name : #TaskGroupTest,
-	#superclass : #TestCase
+	#superclass : #TestCase,
+	#instVars : [
+		'startedLoop'
+	]
 }
 
 { #category : #private }
@@ -59,6 +62,11 @@ TaskGroupTest >> stop: aProcess [
 	self await: [aProcess isTerminated]
 ]
 
+{ #category : #running }
+TaskGroupTest >> tearDown [
+	startedLoop == true ifTrue: [UIEventLoop stop]
+]
+
 { #category : #scenarios }
 TaskGroupTest >> isTheOtherAskedWhenATaskHasFailed: aTaskGroupClass [
 	"The failed task has ended: was the other one asked? The release lets the broken variant end."
@@ -99,6 +107,18 @@ TaskGroupTest >> leaveARunByReturn: aSharedQueue into: aCollection [
 		aCollection add: (self spawnWaiting: group log: aSharedQueue as: #task).
 		^ #returned].
 	^ #notReturned
+]
+
+{ #category : #scenarios }
+TaskGroupTest >> onTheEventLoop: aBlock [
+	"aBlock's value, evaluated as an event of the UI's loop, which is started for the test where a shell can run one; nil in a host with no shell (kajo test), which is printed."
+	| done answer |
+	UIEventLoop isRunning ifFalse: [startedLoop := UIEventLoop start].
+	UIEventLoop isRunning ifFalse: [Transcript showLine: testSelector , ': no event loop in this host'. ^ nil].
+	done := Semaphore new.
+	UIEventLoop soon: [[answer := aBlock value] ensure: [done signal]].
+	done wait.
+	^ answer
 ]
 
 { #category : #tests }
@@ -768,6 +788,26 @@ TaskGroupTest >> testManyGroupsWithFailuresAndTerminatesLeaveNothingAlive [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testNoLateAnswerComesToTheEventLoopAfterACancel [
+	"The answer is an event that waits behind the one that cancels the group."
+	| group gate p log |
+	log := SharedQueue new.
+	gate := Semaphore new.
+	group := TaskGroup independent.
+	p := group spawn: [gate wait. 5].
+	(self onTheEventLoop: [
+		p whenResolved: [:v | log nextPut: #late].
+		gate signal.
+		self await: [p task process isTerminated].
+		group cancel.
+		#cancelled]) isNil ifTrue: [gate signal].
+	self onTheEventLoop: [#behindIt].
+	group wait.
+	self assert: p isResolved.
+	self check: log size is: 0
+]
+
+{ #category : #tests }
 TaskGroupTest >> testOnErrorDoIsRefusedInRun [
 	self should: [TaskGroup run: [:group | group onError: Error do: [:e | nil]]] raise: Error
 ]
@@ -1018,6 +1058,20 @@ TaskGroupTest >> testValueOfATaskThatWasEndedWhereItStood [
 ]
 
 { #category : #tests }
+TaskGroupTest >> testValueOnTheEventLoopIsAnError [
+	| p got |
+	self deny: UIEventLoop isActive.
+	p := Promise new.
+	p resolve: 1.
+	got := self onTheEventLoop: [{UIEventLoop isActive. (self errorOf: [p value]). (self errorOf: [p valueWithin: 1])}].
+	got isNil ifTrue: [^ self].
+	self check: got first is: true.
+	Smalltalk isReleaseImage ifTrue: [^ self check: (got copyFrom: 2 to: 3) is: #(1 1)].
+	self check: (got at: 2) messageText is: 'value would stop the UI''s event loop: use whenResolved:'.
+	self check: (got at: 3) messageText is: 'value would stop the UI''s event loop: use whenResolved:'
+]
+
+{ #category : #tests }
 TaskGroupTest >> testValueWithinAnswersWhatCameInTime [
 	"The value, the error, and of a promise with no task; the limit is far off."
 	| group gate p |
@@ -1099,4 +1153,28 @@ TaskGroupTest >> testWhenResolvedAndWhenBrokenOfATask [
 	gate signal.
 	group wait.
 	self check: (self sorted: log) is: #('5' 'ZeroDivide')
+]
+
+{ #category : #tests }
+TaskGroupTest >> testWhenResolvedSentOnTheEventLoopRunsThere [
+	"The promise is settled by a task, once the block was given and once before."
+	| group gate p log done |
+	log := SharedQueue new.
+	done := Semaphore new.
+	gate := Semaphore new.
+	group := TaskGroup independent.
+	p := group spawn: [gate wait. 5].
+	(self onTheEventLoop: [
+		p whenResolved: [:v | log nextPut: {v. UIEventLoop isActive}. done signal].
+		#given]) isNil ifTrue: [gate signal. group wait. ^ self].
+	gate signal.
+	done wait.
+	self check: log next is: {5. true}.
+	self onTheEventLoop: [
+		p whenResolved: [:v | log nextPut: #later. done signal].
+		log nextPut: #first].
+	done wait.
+	self check: {log next. log next} is: #(#first #later).
+	group cancel.
+	group wait
 ]
