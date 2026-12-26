@@ -571,3 +571,7 @@ the event loop (`mac/mutate.txt`). `TaskGroupTest` passed 300 of 300 release
 runs, 1 to 12 workers, interpreted and `--jit hot`. The first 100 had two
 failures, both of a new test that did not make its order: an ask of a Process
 that runs is taken at a later poll, up to a thousand sends on.
+
+**The native module** of the kernel grew by 4.2 percent with this (4 160 456
+to 4 336 664 bytes of text, the tests among them), so the size ceilings in
+`scripts/native-check.sh` moved again.

@@ -487,9 +487,14 @@ cc)
     # and 3 774 724 bytes (the night of 2026-12-26) to 4 145 032 and
     # 4 145 248 (9.8 percent, 3.2 of them without the tests;
     # ~/kajo-scratch/task-groups/part3/native-cc.txt): the ceilings are
-    # those and 2 percent.
+    # those and 2 percent. What a remote call needed of task groups
+    # (the same doc's last section): whenOver:, promiseOf:, the wait's
+    # count and 15 tests took the text from 4 160 456 and 4 160 688 to
+    # 4 336 664 and 4 336 228 (4.2 percent;
+    # ~/kajo-scratch/remote-messages/part2/check-cc/native-cc.txt): the
+    # ceilings are those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-4227932} cs=${KAJO_SIZE_CEILING_SAMPLE:-4228152}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-4423397} cs=${KAJO_SIZE_CEILING_SAMPLE:-4422952}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
