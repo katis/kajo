@@ -235,8 +235,12 @@ struct ForeignTable {
 
     /// The entry for `method`, if its root still names it.
     func entry(_ vm: VMPointer, _ method: UInt64) -> ForeignEntry? {
-        guard let e = unsafe table.withLock({ $0.entries[method] }), unsafe isCurrent(vm, method, e) else { return nil }
-        return e
+        // Compared under the lock: a replaced entry leaves the table before
+        // its roots are given back.
+        unsafe table.withLock { t in
+            guard let e = t.entries[method], unsafe isCurrent(vm, method, e) else { return nil }
+            return e
+        }
     }
 
     /// Whether `e` is still what its method and its structures are: the
@@ -244,7 +248,7 @@ struct ForeignTable {
     /// class has the layout the entry was made from.
     private func isCurrent(_ vm: VMPointer, _ method: UInt64, _ e: ForeignEntry) -> Bool {
         if e.handle >= 0 && (unsafe vm.pointee.pendingSlots[e.handle]) != method { return false }
-        return unsafe e.structures == nil || foreignStructuresCurrent(vm, self, e)
+        return unsafe e.structures == nil || foreignStructuresCurrent(vm, self, e, roots: true)
     }
 
     /// Put `e` in the table unless an entry for its method whose root still
@@ -1193,7 +1197,9 @@ func foreignSpanSlotsStrayLocked(_ vm: VMPointer) -> String? {
         // or away; the word and the slots are read for their values (and a
         // relaxed load is no seeded scheduling point).
         if AwayWord.state(unsafe vm.shared(k).pointee.away.load(ordering: .relaxed)) != AwayWord.inside { continue }
-        for j in 0..<foreignOwnSlots where unsafe foreignRootPeek(vm, base &+ j) != 0 {
+        // Structures: the last slot is held while its primitive allocates.
+        let own = unsafe vm.worker(k).pointee.primitiveMethod == 0 ? foreignOwnSlots : foreignSpanSlots
+        for j in 0..<own where unsafe foreignRootPeek(vm, base &+ j) != 0 {
             return "worker \(k)'s span slot \(j) holds an object outside a call"
         }
     }
@@ -1585,9 +1591,14 @@ func foreignCallByMethod(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs
         if h < 0 { return .none }
         handles[i] = h
     }
-    let value = { (i: Int) -> Oop in handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i] }
-    if unsafe e.structures != nil { return unsafe foreignCallStructured(m, vm, w, fs, e, value: value) }
-    return unsafe foreignCallMade(m, vm, w, fs, e, value: value)
+    if unsafe e.structures != nil {
+        return unsafe foreignCallStructured(m, vm, w, fs, e, value: { i in
+            handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i]
+        })
+    }
+    return unsafe foreignCallMade(m, vm, w, fs, e, value: { i in
+        handles[i] >= 0 ? Oop(raw: unsafe vm.pointee.pendingSlots[handles[i]]) : values[i]
+    })
 }
 
 /// The call itself, for both primitives: every check and copy into C

@@ -102,16 +102,21 @@ struct ForeignAhead {
 /// a root keeps (so no other Array has its oop), and the class's instances
 /// have as many variables. The kernel puts a new Array there whenever a
 /// structure or one nested in it changes, so a changed class never meets an
-/// old layout, on any worker, whatever its line holds; a stop that forwards
-/// the class or the Array rewrites the root, which then differs too.
+/// old layout, on any worker, whatever its line holds.
+///
+/// `roots`: the roots are compared too, for the table's look-ups (under its
+/// lock: an entry's roots are given back only once it is out of the table):
+/// a stop that forwards the class or the Array rewrites them. A call from a
+/// worker's line needs no look at them: a forward moves the generation, so
+/// the line is stale and the table is asked.
 @inline(never)
-func foreignStructuresCurrent(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry) -> Bool {
+func foreignStructuresCurrent(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignEntry, roots: Bool = false) -> Bool {
     if fs.switches.structureNeverStale { return true }
     guard let plan = unsafe e.structures else { return true }
     if e.retired.load(ordering: .sequentiallyConsistent) { return false }
     let om = unsafe vm.pointee.om
     for unsafe g in unsafe plan.pointee.guards {
-        guard unsafe vm.pointee.pendingSlots[Int(g.clsRoot)] == g.cls, unsafe vm.pointee.pendingSlots[Int(g.layoutRoot)] == g.layout else { return false }
+        if roots, unsafe vm.pointee.pendingSlots[Int(g.clsRoot)] != g.cls || vm.pointee.pendingSlots[Int(g.layoutRoot)] != g.layout { return false }
         let c = Oop(raw: g.cls)
         guard om.count(of: c) > UInt64(ForeignStructureClass.layout), om.load(c, ForeignStructureClass.layout).raw == g.layout else { return false }
         let size = om.load(c, ClassLayout.instSize)
@@ -531,6 +536,7 @@ private func foreignPack(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ 
 
 /// A structure argument: checked, and with an arena packed into the call's
 /// memory (under the checking mode, by pointer, between guards).
+@inline(never)
 func foreignStructureArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: Int, _ v: Oop, arena: ForeignArenaPointer?,
                               hold: Oop, cells: inout Int) -> Result<ForeignArgument, ForeignRefusal> {
     guard let plan = unsafe e.structures else { return .failure(.init(reason: "no structure")) }
@@ -561,14 +567,19 @@ func foreignStructureArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntr
 
 /// What a call answers and writes back, made before C is called: an Array
 /// with the objects `ahead` names, in its order, and room after them for the
-/// cells its address fields name. `.none` when the plan needs nothing, and
-/// when the heap is full (`Machine.failed`: the Process ends, C not called).
+/// cells its address fields name. Held by `root` (`foreignHoldRoot`) from
+/// the moment it is made: an allocation's own `keeping` holds its object in
+/// a stop this worker makes and not in one it parks for while it allocates.
+/// `.none`, C not to be called: the heap is full (`Machine.failed`: the
+/// Process ends), no root is left, or a Process changed the Array.
 @inline(never)
-private func foreignMakeAhead(_ m: Machine, _ e: ForeignEntry, _ plan: UnsafeMutablePointer<ForeignStructurePlan>) -> Oop {
+private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ e: ForeignEntry,
+                              _ plan: UnsafeMutablePointer<ForeignStructurePlan>, _ root: inout Int) -> Oop {
     let n = unsafe plan.pointee.ahead.count, room = unsafe n &+ plan.pointee.addresses
-    if room == 0 { return .none }
-    let hold = m.allocate(WellKnown.array, slots: room)
+    var hold = m.allocate(WellKnown.array, slots: room)
     if hold == .none { return .none }
+    root = unsafe foreignHoldRoot(vm, w, hold)
+    if root < 0 { return .none }
     for i in 0..<n {
         let a = unsafe plan.pointee.ahead[i]
         let o: Oop
@@ -580,8 +591,19 @@ private func foreignMakeAhead(_ m: Machine, _ e: ForeignEntry, _ plan: UnsafeMut
             o = m.allocate(a.classIndex, slots: Int(a.slots), keeping: hold)
         }
         if o == .none { return .none }
+        hold = unsafe foreignHoldNow(m, vm, root, room)
+        if hold == .none { return .none }
         m.store(hold, i, o, .atPut)
     }
+    return hold
+}
+
+/// The Array of what was made ahead as its root names it now: an Array
+/// still, with at least `room` slots (a stop may have run since it was made,
+/// and a Process that found it could have exchanged it); else `.none`.
+private func foreignHoldNow(_ m: Machine, _ vm: VMPointer, _ root: Int, _ room: Int) -> Oop {
+    let hold = Oop(raw: unsafe foreignRootNow(vm, root))
+    guard hold.isObject, m.classIndex(of: hold) == WellKnown.array, m.om.count(of: hold) >= UInt64(room) else { return .none }
     return hold
 }
 
@@ -719,10 +741,12 @@ private func foreignUnpackAddress(_ m: Machine, _ fs: ForeignState, _ e: Foreign
 func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
                            value: (Int) -> Oop) -> Oop {
     guard let plan = unsafe e.structures, unsafe foreignStructuresCurrent(vm, fs, e) else { return .none }
-    let late = fs.switches.structureMadeAfter
-    var hold = late ? Oop.none : unsafe foreignMakeAhead(m, e, plan)
-    if m.failed { return .none }
-    if hold != .none, unsafe !foreignStructuresCurrent(vm, fs, e) { return .none }
+    var hold = Oop.none, root = -1
+    defer { unsafe foreignHoldRelease(vm, w, fs, root) }
+    if unsafe plan.pointee.ahead.count &+ plan.pointee.addresses > 0 && !fs.switches.structureMadeAfter {
+        hold = unsafe foreignMakeAhead(m, vm, w, e, plan, &root)
+        if unsafe hold == .none || !foreignStructuresCurrent(vm, fs, e) { return .none }
+    }
     let argc = e.argc
     return withUnsafeTemporaryAllocation(byteCount: foreignArenaBytes, alignment: 16) { arenaBytes in
     var arena = unsafe ForeignArena(base: arenaBytes.baseAddress!)
@@ -752,20 +776,20 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
             return .none
         }
         // The uses of `ExternalBytes`' memory, an argument's and a field's.
-        var uses: [Oop] = []
-        if (cell || cells > 0) && !fs.switches.usesNotCounted {
-            for i in 0..<argc { if let c = unsafe args[i].cell { uses.append(c) } }
-            for k in 0..<cells { unsafe uses.append(m.om.load(hold, plan.pointee.ahead.count &+ k)) }
-            guard fs.beginUses(m, uses) else {
-                unsafe vm.count(.foreignRefused)
-                return .none
-            }
+        // The fields' cells are named in the call's own memory from here on.
+        let uses = (cell || cells > 0) && !fs.switches.usesNotCounted
+        let (fieldCells, cellsOwned): (UnsafeMutableRawPointer, Bool) = unsafe cells > 0 ? arena.take(cells &* 8) : (UnsafeMutableRawPointer(bitPattern: 8)!, false)
+        defer { if cellsOwned { unsafe fieldCells.deallocate() } }
+        for k in 0..<cells {
+            unsafe fieldCells.storeBytes(of: m.om.load(hold, plan.pointee.ahead.count &+ k).raw, toByteOffset: k &* 8, as: UInt64.self)
         }
-        // Held for the call: each span's object, and what was made ahead.
-        let root = hold == .none ? -1 : unsafe foreignHoldRoot(vm, w, hold)
-        if unsafe (hold != .none && root < 0) || (spans && !foreignSpanRoots(vm, w, fs, args, argc)) {
-            unsafe foreignHoldRelease(vm, w, fs, root)
-            if !uses.isEmpty { fs.endUses(uses) }
+        if uses, unsafe !foreignStructureUses(m, fs, args, argc, fieldCells, cells, begin: true) {
+            unsafe vm.count(.foreignRefused)
+            return .none
+        }
+        // Held for the call: each span's object.
+        if spans, unsafe !foreignSpanRoots(vm, w, fs, args, argc) {
+            if uses { unsafe _ = foreignStructureUses(m, fs, args, argc, fieldCells, cells, begin: false) }
             unsafe vm.count(.foreignRefused)
             return .none
         }
@@ -782,15 +806,12 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
         if spans { unsafe foreignCountSpans(vm, w.pointee.index, args, argc) }
         unsafe foreignCountBuffers(vm, fs, e, w.pointee.index, args, argc)
         unsafe foreignBuffersBack(m, vm, w, e, args, argc, value)
-        if late {
+        if root >= 0 {
+            hold = unsafe foreignHoldNow(m, vm, root, plan.pointee.ahead.count &+ plan.pointee.addresses)
+        } else if unsafe fs.switches.structureMadeAfter && plan.pointee.ahead.count > 0 {
             // The broken variant: made now, C called.
-            hold = fs.switches.answerFails ? .none : unsafe foreignMakeAhead(m, e, plan)
-            if unsafe fs.switches.answerFails && plan.pointee.ahead.count > 0 && !m.failed { m.fail(.outOfMemory) }
-        } else if root >= 0 {
-            // As its root names it now; an Array still, with as many.
-            hold = Oop(raw: unsafe foreignRootNow(vm, root))
-            let all = unsafe plan.pointee.ahead.count &+ plan.pointee.addresses
-            if !hold.isObject || m.classIndex(of: hold) != WellKnown.array || m.om.count(of: hold) < UInt64(all) { hold = .none }
+            hold = fs.switches.answerFails ? .none : unsafe foreignMakeAhead(m, vm, w, e, plan, &root)
+            if hold == .none && !m.failed { m.fail(.outOfMemory) }
         }
         var next = 0
         for i in 0..<argc where unsafe e.kinds[i] == .structurePointer {
@@ -815,9 +836,8 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
                 answer = o
             }
         }
-        if !uses.isEmpty { fs.endUses(uses) }
+        if uses { unsafe _ = foreignStructureUses(m, fs, args, argc, fieldCells, cells, begin: false) }
         if spans { unsafe foreignSpanRootsRelease(vm, w, fs, args, argc) }
-        unsafe foreignHoldRelease(vm, w, fs, root)
         if m.failed { return .none }
         if answer == .none {
             // A plain result, as `foreignCallMade` answers it.
@@ -834,10 +854,26 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
     }
 }
 
-/// The Array of what was made ahead, held for the call: in the worker's own
-/// slot after its spans' (`foreignOwnSlots`), with no lock and by the rule
+/// Begin or end a use of each argument's and each address field's memory
+/// (`foreignBeginUses`); out of line, for a call that names some. False: a
+/// memory was freed, and no use began.
+@inline(never)
+private func foreignStructureUses(_ m: Machine, _ fs: ForeignState, _ args: UnsafeMutableBufferPointer<ForeignArgument>, _ argc: Int,
+                                  _ fields: UnsafeMutableRawPointer, _ count: Int, begin: Bool) -> Bool {
+    var cells: [Oop] = []
+    for i in 0..<argc { if let c = unsafe args[i].cell { cells.append(c) } }
+    for k in 0..<count { cells.append(Oop(raw: unsafe fields.load(fromByteOffset: k &* 8, as: UInt64.self))) }
+    if begin { return fs.beginUses(m, cells) }
+    fs.endUses(cells)
+    return true
+}
+
+/// Hold the Array of what is made ahead: in the worker's own slot after its
+/// spans' (`foreignOwnSlots`), with no lock and by the rule
 /// `foreignSpanRoots` states; a pending root when the VM reserved none. -1
-/// when that table is full.
+/// when that table is full. Unlike a span's, the slot is held while the
+/// primitive allocates, so the stop verifier lets it be while the worker
+/// runs a primitive (`foreignSpanSlotsStrayLocked`).
 @inline(__always)
 private func foreignHoldRoot(_ vm: VMPointer, _ w: WorkerPointer, _ hold: Oop) -> Int {
     let base = unsafe w.pointee.foreignSpanBase

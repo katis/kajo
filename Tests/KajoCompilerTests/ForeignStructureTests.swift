@@ -127,13 +127,14 @@ let structureImage: [UInt8] = {
 }()
 
 func structureShell(_ switches: ForeignTestSwitches = ForeignTestSwitches(), workers: Int = 2, heapMiB: Int = 256, checking: Bool = false,
-                    markingStress: String = "", relocationStress: String = "", verify: VerificationLevel? = nil, image: [UInt8]? = nil,
+                    markingStress: String = "", relocationStress: String = "", nurseryStress: String = "", verify: VerificationLevel? = nil, image: [UInt8]? = nil,
                     keep: Int? = nil, nurseryKB: Int? = nil, report: (@Sendable (String) -> Void)? = nil) throws -> ShellVM {
     var o = Headless.Options()
     o.heapMiB = heapMiB
     o.workers = workers
     o.markingStress = markingStress
     o.relocationStress = relocationStress
+    o.nurseryStress = nurseryStress
     o.keepSavedImages = keep
     if let nurseryKB { o.nurseryKB = nurseryKB }
     if let verify { o.verify = verify }
@@ -366,6 +367,52 @@ extension ForeignCSuites {
         let after = try fev(vm, "{FS box at: 3. FS box at: 4. Foreign primUses: ((FS box at: 2) instVarAt: 5)}")
         print("foreign structures free: uses=\(uses) freedWhileHeld=\(freed) after=\(after)")
         #expect(uses == "1" && freed == "nil" && after == "#(36 #freed 0)")
+    }
+
+    /// Six callers at once, each with its own values, under a scavenge at
+    /// every allocation, so that a caller stops for the others' while it
+    /// makes its own objects, an old space alone, and relocation at
+    /// every marking cycle: what a call makes ahead and what it writes back
+    /// survive the collections its own allocations make.
+    @Test(arguments: ["scavenge", "old", "relocation"]) func callersUnderStress(stress: String) throws {
+        let vm = try structureShell(workers: 6, markingStress: stress == "relocation" ? "cycle" : "",
+                                    relocationStress: stress == "relocation" ? "everycycle" : "", nurseryStress: stress == "scavenge" ? "scavenge" : "",
+                                    nurseryKB: stress == "old" ? 0 : 256)
+        defer { _ = vm.close() }
+        // The callers' one Array, made before any of them asks for it.
+        _ = try fev(vm, "FS box. 0")
+        let rounds = stress == "scavenge" ? 60 : 300, high = "9223372036854775807"
+        let ps = try (1...6).map { k in try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("""
+        | wrong d s p q |
+        wrong := 0.
+        1 to: \(rounds) do: [:i |
+            10 timesRepeat: [Array new: 100].
+            d := SDeep new x: 1.0e300; yourself. d o tag: \(k); after: \(k). d o in a: \(high) - i; b: \(k).
+            d := FS deepEcho: d.
+            d asArray = {\(k). \(high) - i. \(k). \(k). 1.0e300} ifFalse: [wrong := wrong + 1].
+            s := FS allExtreme: 2.
+            (s i64 = -4611686018427387905 and: [s u64 = 4611686018427387904 and: [s address address = 4096]]) ifFalse: [wrong := wrong + 1].
+            p := SPair new.
+            FS fill: p a: \(high) - \(k) b: 1.0e300 hold: 0.
+            q := FS make: i + \(k) - \(high) b: i / 4.0 hold: 0.
+            (p a = (\(high) - \(k)) and: [p b = 1.0e300 and: [q a = (i + \(k) - \(high)) and: [q b = (i / 4.0)]]]) ifFalse: [wrong := wrong + 1]].
+        FS box at: \(k) put: wrong. 0
+        """)], main: false)) }
+        #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.stress") { ps.allSatisfy { vm.state(of: $0) == .terminated } })
+        for p in ps {
+            #expect(vm.failure(of: p) == nil && vm.result(of: p) == .int(0), "\(vm.failure(of: p) ?? "") \(String(describing: vm.result(of: p)))")
+            vm.release(p)
+        }
+        let wrong = try fev(vm, "FS box copyFrom: 1 to: 6"), young = vm.vm.youngTotals.collections, cycles = vm.vm.markingCycleNow, stops = vm.vm.counters.stops
+        print("foreign structures stress=\(stress) rounds=\(rounds) callers=6 wrong=\(wrong) young=\(young) cycles=\(cycles) stops=\(stops)")
+        #expect(wrong == "#(0 0 0 0 0 0)")
+        // The stress was there.
+        switch stress {
+        case "scavenge": #expect(stops > 1000)
+        case "relocation": #expect(cycles >= 2)
+        default: break
+        }
+        #expect(vm.vm.foreignSpanSlotsHeldNow == 0)
     }
 
     /// The checking mode finds a byte written past a structure by pointer.

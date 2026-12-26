@@ -181,7 +181,7 @@ for name in ${(ko)shapes}; do
 done
 # 6. calling C, part 4b (docs/modules/ffi-parallel-calls.md): the
 #    retain and release sites of a binding's call, counted per family of
-#    functions in ForeignCall.o (each function, its specializations and its
+#    functions in ForeignCall.o and ForeignStructures.o (each function, its specializations and its
 #    closures: a symbol whose demangled name holds the family's name), and
 #    the gate fails when a family has more than the number written here. A
 #    count on an object every caller shares is a write of one line by every
@@ -205,23 +205,29 @@ done
 #    and 7 at its start (308b694); which message's path changed was not
 #    read. Since part 4c's follow-up its limit is what part 4c's head
 #    reads, 6 (~/kajo-scratch/ffi/part4c/check-2/arc-check.txt).
+#    Calling C, structures (docs/modules/ffi-structures.md): a call with a
+#    structure, its packing, its unpacking and what it makes ahead
+#    (ForeignStructures.o) have none.
 #    Families in this order: the first name a symbol holds decides.
 ffam=('foreignCallLookingUp(' 'foreignCallMade(' 'foreignCall(' 'foreignPrimitive(' 'foreignArgument(' 'foreignAnswer('
-      'foreignSpanArgument(' 'foreignSpanRoots(' 'foreignSpanRootsRelease(' 'foreignKeepErrno(')
+      'foreignSpanArgument(' 'foreignSpanRoots(' 'foreignSpanRootsRelease(' 'foreignKeepErrno('
+      'foreignCallStructured(' 'foreignPack(' 'foreignUnpack(' 'foreignUnpackAddress(' 'foreignMakeAhead(' 'foreignStructuresCurrent(')
 typeset -A fmax fgot fsyms
 fmax=('foreignCallLookingUp(' 2 'foreignCallMade(' 0 'foreignCall(' 0 'foreignPrimitive(' 0 'foreignArgument(' 6 'foreignAnswer(' 3
-      'foreignSpanArgument(' 15 'foreignSpanRoots(' 0 'foreignSpanRootsRelease(' 0 'foreignKeepErrno(' 0)
-o=$objs/ForeignCall.o
-fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
-fnam=("${(@f)$(print -l -- $fsym | xcrun swift-demangle --simplified --compact)}")
-for i in {1..${#fsym}}; do
-  for f in $ffam; do
-    [[ ${fnam[$i]} == *"$f"* ]] || continue
-    body=$(xcrun objdump -d -r --no-show-raw-insn --disassemble-symbols="${fsym[$i]}" $o)
-    arc=$(print -- "$body" | grep -cE 'swift_(retain|release|bridgeObjectRetain|bridgeObjectRelease|unknownObjectRetain|unknownObjectRelease)')
-    fgot[$f]=$(( ${fgot[$f]:-0} + arc ))
-    fsyms[$f]=$(( ${fsyms[$f]:-0} + 1 ))
-    break
+      'foreignSpanArgument(' 15 'foreignSpanRoots(' 0 'foreignSpanRootsRelease(' 0 'foreignKeepErrno(' 0
+      'foreignCallStructured(' 0 'foreignPack(' 0 'foreignUnpack(' 0 'foreignUnpackAddress(' 0 'foreignMakeAhead(' 0 'foreignStructuresCurrent(' 0)
+for o in $objs/ForeignCall.o $objs/ForeignStructures.o; do
+  fsym=("${(@f)$(nm $o | awk '$2 == "T" || $2 == "t" {print $3}')}")
+  fnam=("${(@f)$(print -l -- $fsym | xcrun swift-demangle --simplified --compact)}")
+  for i in {1..${#fsym}}; do
+    for f in $ffam; do
+      [[ ${fnam[$i]} == *"$f"* ]] || continue
+      body=$(xcrun objdump -d -r --no-show-raw-insn --disassemble-symbols="${fsym[$i]}" $o)
+      arc=$(print -- "$body" | grep -cE 'swift_(retain|release|bridgeObjectRetain|bridgeObjectRelease|unknownObjectRetain|unknownObjectRelease)')
+      fgot[$f]=$(( ${fgot[$f]:-0} + arc ))
+      fsyms[$f]=$(( ${fsyms[$f]:-0} + 1 ))
+      break
+    done
   done
 done
 for f in $ffam; do

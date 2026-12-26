@@ -171,17 +171,16 @@ extension ForeignCSuites {
     }
 
     /// Four callers in loops while a fifth Process changes the class twelve
-    /// times: every answer is one the object could have at that moment, and
-    /// nothing else goes wrong. The callers end when the changes are done.
+    /// times: the field every version has comes back as it went, or the
+    /// call is refused, and nothing else goes wrong. The callers end when the changes are done.
     @Test func callersWhileTheClassChanges() throws {
         let vm = try structureShell(workers: 5, verify: .stops)
         defer { _ = vm.close() }
         // Slots 1 to 4 the callers' {answers. refusals. wrong}, 5 done.
         let caller = { (k: Int) in """
-        | s n r w v | s := SChg new. n := r := w := 0. FS box at: \(k) put: #begun.
+        | s n r w v | n := r := w := 0. FS box at: \(k) put: #begun.
         [(FS box at: 5) isNil] whileTrue: [
-            s := SChg new. s instVarAt: s class instSize put: 7.
-            v := [FS word: s. s instVarAt: s class instSize] on: Error do: [:e | (e isKindOf: ForeignError) ifTrue: [nil] ifFalse: [e messageText]].
+            v := [s := SChg new b: 7; yourself. FS word: s. s b] on: Error do: [:e | (e isKindOf: ForeignError) ifTrue: [nil] ifFalse: [e messageText]].
             v = 7 ifTrue: [n := n + 1] ifFalse: [v isNil ifTrue: [r := r + 1] ifFalse: [w := v]]].
         FS box at: \(k) put: {n. r. w}
         """ }
