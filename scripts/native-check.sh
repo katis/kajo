@@ -493,8 +493,12 @@ cc)
     # 4 336 664 and 4 336 228 (4.2 percent;
     # ~/kajo-scratch/remote-messages/part2/check-cc/native-cc.txt): the
     # ceilings are those and 2 percent.
+    # Structures for calling C (docs/modules/ffi-structures.md): CStruct,
+    # the layouts and their tests took the text to 4 424 580 and 4 424 584
+    # (2.0 percent; ~/kajo-scratch/ffi/structures-build/check-cc/native-cc.txt):
+    # the ceilings are those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-4423397} cs=${KAJO_SIZE_CEILING_SAMPLE:-4422952}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-4513071} cs=${KAJO_SIZE_CEILING_SAMPLE:-4513075}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
