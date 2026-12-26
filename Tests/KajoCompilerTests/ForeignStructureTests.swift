@@ -42,6 +42,24 @@ FS class >> all [
 \t^ SAll new i8: -1; u8: 2; i16: -3; u16: 4; i32: -5; u32: 6; i64: -7; u64: 8; f32: 1.5; f64: 2.5; flag: true; address: nil; yourself
 ]
 
+{ #category : #a }
+FS class >> caller: k rounds: rounds [
+\t"One of callersUnderStress's callers: each value its own, answers how many came back wrong."
+\t| wrong d s p q high |
+\twrong := 0. high := 9223372036854775807.
+\t1 to: rounds do: [:i |
+\t\t5 timesRepeat: [Array new: 100].
+\t\td := SDeep new x: 1.0e300; yourself. d o tag: k; after: k. d o in a: high - i; b: k.
+\t\td := FS deepEcho: d.
+\t\td asArray = {k. high - i. k. k. 1.0e300} ifFalse: [wrong := wrong + 1].
+\t\ts := FS allExtreme: 2.
+\t\t(s i64 = -4611686018427387905 and: [s u64 = 4611686018427387904 and: [s address address = 4096]]) ifFalse: [wrong := wrong + 1].
+\t\tp := SPair new.
+\t\tFS fill: p a: high - k b: 1.0e300 hold: 0.
+\t\tq := FS make: i + k - high b: i / 4.0 hold: 0.
+\t\t(p a = (high - k) and: [p b = 1.0e300 and: [q a = (i + k - high) and: [q b = (i / 4.0)]]]) ifFalse: [wrong := wrong + 1]].
+\t^ wrong
+]
 
 """ + [
     "allEcho: s <SAll> ^<SAll>|kts_all_echo",
@@ -383,33 +401,19 @@ extension ForeignCSuites {
                                     relocationStress: stress == "relocation" ? "everycycle" : "", nurseryStress: stress == "scavenge" ? "scavenge" : "",
                                     nurseryKB: stress == "old" ? 0 : 256)
         defer { _ = vm.close() }
-        // The callers' one Array, made before any of them asks for it.
-        _ = try fev(vm, "FS box. 0")
-        let rounds = stress == "scavenge" ? 60 : 300, high = "9223372036854775807"
-        let ps = try (1...6).map { k in try #require(vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("""
-        | wrong d s p q |
-        wrong := 0.
-        1 to: \(rounds) do: [:i |
-            10 timesRepeat: [Array new: 100].
-            d := SDeep new x: 1.0e300; yourself. d o tag: \(k); after: \(k). d o in a: \(high) - i; b: \(k).
-            d := FS deepEcho: d.
-            d asArray = {\(k). \(high) - i. \(k). \(k). 1.0e300} ifFalse: [wrong := wrong + 1].
-            s := FS allExtreme: 2.
-            (s i64 = -4611686018427387905 and: [s u64 = 4611686018427387904 and: [s address address = 4096]]) ifFalse: [wrong := wrong + 1].
-            p := SPair new.
-            FS fill: p a: \(high) - \(k) b: 1.0e300 hold: 0.
-            q := FS make: i + \(k) - \(high) b: i / 4.0 hold: 0.
-            (p a = (\(high) - \(k)) and: [p b = 1.0e300 and: [q a = (i + \(k) - \(high)) and: [q b = (i / 4.0)]]]) ifFalse: [wrong := wrong + 1]].
-        FS box at: \(k) put: wrong. 0
-        """)], main: false)) }
-        #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.stress") { ps.allSatisfy { vm.state(of: $0) == .terminated } })
-        for p in ps {
-            #expect(vm.failure(of: p) == nil && vm.result(of: p) == .int(0), "\(vm.failure(of: p) ?? "") \(String(describing: vm.result(of: p)))")
-            vm.release(p)
+        // Nothing is compiled here: under a stop at every allocation one
+        // expression compiled is 8000 stops, and the callers' text ran out
+        // the bound under the address sanitizer.
+        let rounds = stress == "scavenge" ? 60 : 300
+        let ps = try (1...6).map { k in
+            try #require(vm.spawn("caller:rounds:", receiver: "FS", arguments: [.int(Int64(k)), .int(Int64(rounds))], main: false))
         }
-        let wrong = try fev(vm, "FS box copyFrom: 1 to: 6"), young = vm.vm.youngTotals.collections, cycles = vm.vm.markingCycleNow, stops = vm.vm.counters.stops
+        #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.stress") { ps.allSatisfy { vm.state(of: $0) == .terminated } })
+        let wrong = ps.map { p in vm.failure(of: p) ?? String(describing: vm.result(of: p)) }
+        ps.forEach { vm.release($0) }
+        let young = vm.vm.youngTotals.collections, cycles = vm.vm.markingCycleNow, stops = vm.vm.counters.stops
         print("foreign structures stress=\(stress) rounds=\(rounds) callers=6 wrong=\(wrong) young=\(young) cycles=\(cycles) stops=\(stops)")
-        #expect(wrong == "#(0 0 0 0 0 0)")
+        #expect(wrong == Array(repeating: String(describing: Optional(ShellValue.int(0))), count: 6))
         // The stress was there.
         switch stress {
         case "scavenge": #expect(stops > 1000)
