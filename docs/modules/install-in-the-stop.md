@@ -425,3 +425,42 @@ a Process that holds a method waits for the registry on its way into
 kernel cannot make the orders of position 4: nothing in Smalltalk
 stands between a primitive's checks and its stop, and `addSelector:`,
 `removeSelector:` and a redefinition take one lock.
+
+### The heavy checks
+
+On 891817e9, the last commit that changes code. The commit after it changes
+this file alone. Files are in `~/kajo-scratch/install-in-the-stop/`.
+
+**The new suite**: debug passed (`runs/final-suites-debug.txt`, with the
+bar's suites and their neighbours, 88 tests), release 20 of 20
+(`runs/final-release-20/`), the kernel's `Live*` tests 21 of 21
+(`runs/final-kernel-live-debug.txt`).
+
+**The bar's rule**, met (`cost/rounds.sh`, `cost/raw.txt`, `cost/table.txt`).
+The stop of primitive 97 for `Compiler>>genInlined:in:on:value:`, 300
+installs a round, seven rounds, aligned release builds, the median of the
+rounds' medians:
+
+| Start (3ba3f01f) | Control (start again) | Final | Bound |
+|--:|--:|--:|--:|
+| 1.0 µs | 0.96 µs | 274.3 µs | 1.0 + 277 + 20 = 298 µs |
+
+The rule allows what the verifier takes, so it is met with the stop 270 times
+as long for the largest method. For the median method the verifier adds about
+4.5 microseconds (position 7).
+
+**The gates**, each `failed=0`:
+
+| Gate | Seconds | File |
+|---|--:|---|
+| `just arc-check` alone, no count changed | | `arc-check.txt` |
+| the fast gate, thirteen gates | 1864 | `check/gates.log` |
+| `tsan-load`, no sanitizer report | 9769 of 10800 | `check-tsan-load/gates.log` |
+| `seeded` | 305 | `check-seeded/gates.log` |
+| `model-check` | 66 | `check-model-check/gates.log` |
+| `soak` | 571 | `check-soak/gates.log` |
+
+`tsan-load` is at 0.90 of its bound (0.88 that morning). The compiler shard
+took 8812 s. In it the longest wait of the new suite was 58.7 s of its 120
+(the full heap's redefinition). Every test of the suite builds its image
+again; one build shared by the suite would take most of that work away.
