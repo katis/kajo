@@ -24,8 +24,16 @@ Nothing here blocks work.
    ill-formed UTF-8, a long String included (17.8 MB from a receiver of
    2 bytes). By reading only: 129 (`internSlow`). The kernel's tests
    parked in the slow way 0 times in seven runs of about 2400 each. The
-   fix is open question 1, with the owner (below). Nothing is built
-   before the weekly run of 2026-12-28 is read.
+   owner's answer, 2026-12-27 (the brief, "Open questions"): the
+   primitive starts over, in one place (an allocation that parked
+   places nothing, and the VM runs the primitive again), with a debug
+   check that no primitive keeps a size across a park. Nothing is
+   refused, and `become:` stays in release images. Built after the
+   weekly run of 2026-12-28 is read. After it, by the same answer: a
+   measured study of an allocation that never parks inside a primitive
+   (a reserve in each worker's eden, the collection at the next
+   bytecode boundary), with a stop that changes objects only between
+   bytecodes as the other way; numbers before any design.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
@@ -45,19 +53,6 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
- - Where the fix for a size read before an allocation lives
-   (`docs/modules/size-read-before-allocation.md`, open question 1).
-   The owner on 2026-12-27, of the main session's recommendation that
-   the change is refused: "Failing `become:` randomly seems awful for
-   DX and reliability." Withdrawn: a failed primitive 8 is the
-   program's error 'become: refused', and this one would come by
-   chance. Asked instead: the primitive starts over. A worker counts
-   its own parks; an allocation's slow way that parked places no
-   object and says so, and a primitive that read a size begins again
-   from its top. No refusal, no word another worker reads, nothing on
-   the fast way; every caller that reads a size changes, and a check
-   lists them so that a later one is not forgotten. Not built before
-   the owner answers.
  - The verifier inside the stop of an install (157), to overturn if it
    reads wrong: primitive 97 runs `verifyHeapMethod` with the world
    stopped, 274 microseconds for the kernel's largest method where the

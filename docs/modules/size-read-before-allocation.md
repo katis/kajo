@@ -15,6 +15,10 @@ it is the first reading of decisions 156 and 157 with the devices: no
 change to the allocation's code goes under it. Parts 2 and later start
 when the main session says so, after that run's summary is read.
 
+Part 1 is done ("As measured"). Open question 1 is answered by the
+owner (2026-12-27, "Open questions"): the primitive starts over, in
+one place, and nothing is refused.
+
 One case is shown by a run (the review's probe, under a stress flag).
 The others stand by reading. Decision 157's lesson binds this brief: a
 fault found by reading is not built against until part 1 has made its
@@ -134,10 +138,41 @@ made, say what holds it.
     committed. What was found goes into this file under "As measured",
     committed alone. Then hand back. Nothing else is built on
     2026-12-27.
- 2. **The fix**, by open question 1 as the owner or the main session
-    answers it after part 1.
- 3. **The callers** of position 7 that the one fix does not cover, each
-    with its test; anything that needs more than a few lines is a lead.
+ 2. **The claims the fix stands on**, made or refuted before any of it
+    is built, in "As built" (each was written by reading, as the
+    brief's first positions were):
+    - every caller of an allocation answers a failed primitive when the
+      allocation answers none, and does nothing else on that way;
+    - a primitive's call has one place in the interpreter and one in
+      compiled code's way to the VM (`k_prim`) where a failed primitive
+      can be run again instead of its method's body;
+    - a worker's park is seen in one place in both young modes (the
+      word part 1's counter used, `count/counter.patch`), and nothing
+      but a park lets another worker's `become:` or redefinition run
+      inside an allocation;
+    - no primitive of position 7's open rows has an effect before its
+      allocation (a store, a counter a program reads, a call of C),
+      but the C answers, where the call has been made;
+    - a long byte object that parked while it was zeroed can be given
+      up as well-formed garbage.
+ 3. **The fix: the primitive starts over, in one place** (the owner's
+    answer, "Open questions"). An allocation's slow way that parked
+    places no object, sets a word of its own worker and answers none;
+    the primitive's call sees the word and runs the primitive again
+    from its top. Nothing is refused: a `become:` and a redefinition
+    beside an allocation succeed. Nothing is added to the fast way. No
+    worker reads another's word. A claim of part 2 that does not hold
+    is said before this part is built, with what it changes.
+ 4. **A debug check that no primitive keeps a size across a park**:
+    in a debug build, an allocation that answers an object asserts
+    that its worker has not parked since the primitive began, and a
+    scope "no stop from here to there" that a primitive can put round
+    what it read (a park inside it is an assertion). Nothing of it is
+    in a release build; `just arc-check` says so.
+ 5. **The sites the one place does not cover**, each with its test:
+    the answers of a C call, the polls of a long object (the length
+    read before the allocation, the kind compared as well as the
+    count), 129. Anything that needs more than a few lines is a lead.
 
 ## Tests
 
@@ -159,6 +194,11 @@ progress and makes the order it asserts.
  - Each made-order test fails on the starting commit and with its
    broken variant, and passes on the final commit: debug, and 20 of 20
    in release.
+ - In every made-order test the other worker's change succeeded: no
+   `become:` and no redefinition is refused or fails because an
+   allocation waited, and the test prints how often the primitive
+   started over. A primitive that starts over ends: the test says
+   after how many rounds.
  - A rule written here, before any number. The four rows of position 8
    (`basicNew` and `shallowCopy`, interpreted and with the JIT), median
    nanoseconds a call, the final commit against the starting commit,
@@ -201,7 +241,9 @@ progress and makes the order it asserts.
 The three other leads of decision 156 (a finalization's signal, the
 uses of an `ExternalBytes`, `growBucket`), unless position 7 shows one
 of them is this fault: then say so, and it is still a lead. The design
-of class changes and of `become:`. The verifier inside the install's
+of class changes and of `become:`. Any limit on `become:` in a release
+image (the owner, 2026-12-27: not wanted). The study of an allocation
+that never parks inside a primitive (B), which follows this module. The verifier inside the install's
 stop (157, with the owner). The suite of 157 sharing one image.
 
 ## Deliverables
@@ -244,20 +286,33 @@ Decisions; part 1 gives the numbers for the first.
     of primitive 8, as for a read-only object (recommended), or an
     error that names the cause.
 
-**The owner, 2026-12-27, on question 1:** "Failing `become:` randomly
-seems awful for DX and reliability." The first option is withdrawn for
-`become:` and, by the same argument, not built for a redefinition
-either: a correct program's call does not fail by chance. Put to the
-owner instead, and not built before an answer: **the primitive starts
-over.** A worker counts its own parks (the word part 1's counter used,
-`count/counter.patch`); a slow way that parked places no object and
-answers "start over", and a primitive that read a size runs again from
-its top. This is the second option with part 1's objection met: no
-wrongly sized object is made, because nothing is placed after a park.
-No refusal, no word another worker reads, nothing on the fast way.
-Every open row of position 7 changes, and a check lists the callers
-that read a size so that a later one is not forgotten. Questions 2 and
-3 fall away with it.
+**Answered by the owner, 2026-12-27.** Of the first option: "Failing
+`become:` randomly seems awful for DX and reliability." It is
+withdrawn, for a redefinition as well: a correct program's call does
+not fail by chance. Asked for other ways, "even with big changes to
+the VM or GC", the main session put five:
+
+ - A. The primitive starts over, in one place: an allocation that
+   parked places nothing and fails softly, and the VM runs the
+   primitive again.
+ - B. No park inside a primitive: each worker's eden keeps a reserve,
+   a full eden hands it out and the collection runs at the next
+   bytecode boundary. The cause itself, and that of decision 156.
+ - C. Two kinds of stop: a collection may stop a worker inside an
+   allocation, a `become:` or a class change only when every worker
+   is between bytecodes.
+ - D. `become:` only through a development or mirror capability, gone
+   from release images.
+ - E. A heap for each worker.
+
+The owner: "Your recommendation sounds good, I don't want to restrict
+`become:` in Release images though". So: **A now, with the debug
+check** (parts 2 to 5); **then B as a measured study** (memory for
+each worker, the pauses) before any design, with C as the other way
+if the reserve costs too much; **D is not done**: `become:` stays in
+release images. E was listed for completeness and is against the
+shared heap already chosen. None of B to E is prototyped or measured.
+Questions 2 and 3 fall away: nothing is refused.
 
 ## As measured
 
