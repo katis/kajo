@@ -159,7 +159,10 @@ func wake(_ vm: VMPointer, _ w: WorkerPointer, _ needMain: Bool) {
 /// A new ready Process running `receiver method` with `args` (as many as
 /// the method takes; Smalltalk's fork passes at most one). Allocates the Process and its stack before
 /// taking the lock; `receiver`, `args` and `exit` must be rooted by the
-/// caller (a stack or the host's roots). `.none` when the record table is
+/// caller (a stack or the host's roots). `method` need not be: only its
+/// class's dictionary may name it, and another worker may replace it while the
+/// allocation waits, so the worker's held word does (Workers/KeptWord.swift).
+/// `.none` when the record table is
 /// full or the heap is (the error is then recorded on `w`).
 func createProcess(_ vm: VMPointer, _ w: WorkerPointer, receiver: Oop, method: Oop, args: [Oop], priority: Int,
                    main: Bool, exit: Oop) -> Oop {
@@ -167,7 +170,11 @@ func createProcess(_ vm: VMPointer, _ w: WorkerPointer, receiver: Oop, method: O
     let nilObject = unsafe vm.pointee.nilObject
     unsafe perturb(vm, w)
     let m = unsafe Machine(state: w.pointer(to: \Worker.interp)!)
+    unsafe w.pointee.held = method.raw
     let p = m.allocate(WellKnown.process, slots: ProcessLayout.size)
+    // Read back: a class change may have forwarded it meanwhile.
+    let method = unsafe vm.pointee.config.keptSwitches.heldNotReadBack ? method : Oop(raw: w.pointee.held)
+    unsafe w.pointee.held = 0
     if p == .none { return .none }
     let words = unsafe vm.pointee.config.stackWords
     let base = UnsafeMutablePointer<UInt64>.allocate(capacity: words)  // only [0, sp] is ever read

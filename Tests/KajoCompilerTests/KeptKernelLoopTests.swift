@@ -39,8 +39,9 @@ KeptLoop class >> send: n collectEvery: k [
 
 @Suite(.serialized)
 struct KeptKernelLoopTests {
-    /// Rounds of six senders until three stops' roots took a kept word,
-    /// forty rounds at most.
+    /// Rounds of six senders until the stops' roots have taken three kept
+    /// words (one for each worker that keeps one, each time a stop gathers its
+    /// roots: one stop may give all three), forty rounds at most.
     @Test func threeArgumentsAreWholeUnderGarbageCollect() throws {
         var o = Headless.Options()
         o.workers = 6
@@ -63,7 +64,7 @@ struct KeptKernelLoopTests {
         }
         let kept = vm.vm.counters[.keptRoots]
         print("kept-kernel rounds=\(rounds) sends=6x\(sends) collectEvery=\(every) keptRoots=\(kept) wrong=\(answers)")
-        #expect(kept >= 3, "no stop met a kept object")
+        #expect(kept >= 3, "the stops took fewer than three kept words")
         #expect(answers == Array(repeating: .int(0), count: 6))
     }
 }

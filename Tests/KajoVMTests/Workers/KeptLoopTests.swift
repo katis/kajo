@@ -58,8 +58,8 @@ done:
 end
 """
 
-/// Rounds of six Processes until three stops' roots took a kept word, forty
-/// rounds at most. A stop comes after the young collections have opened six
+/// Rounds of six Processes until three of the host's stops found a worker that
+/// keeps an object, forty rounds at most. A stop comes after the young collections have opened six
 /// rounds more (two collections), so the edens fill between stops.
 private func keptLoop(_ stop: KeptStop, _ configure: (inout KeptTestSwitches) -> Void = { _ in }) throws {
     let sends: Int64 = 20_000
@@ -71,15 +71,18 @@ private func keptLoop(_ stop: KeptStop, _ configure: (inout KeptTestSwitches) ->
     let y = try #require(unsafe vm.pointee.young)
     #expect(unsafe vm.pointee.nursery!.pointee.config.edenBytes % 56 == 40, "the eden's size: the Array would meet the full eden")
     func opened() -> UInt64 { UInt64(unsafe y.pointee.roundSerial.pointee.load(ordering: .acquiring)) }
-    var rounds = 0, stops = 0, answers: [String] = [], wrong = 0
-    while rt.vm.counters[.keptRoots] < 3 && rounds < 40 && wrong == 0 {
+    var rounds = 0, stops = 0, met = 0, quiet = false, answers: [String] = [], wrong = 0
+    while met < 3 && rounds < 40 && wrong == 0 && !quiet {
         rounds += 1
         let ps = (0..<6).map { _ in rt.spawn("loop:", [Oop(smallInteger: sends)]) }
         while rt.vm.liveProcessCount > 0 {
             let from = opened()
-            _ = eventually(underThreadSanitizer ? 600 : 120) { opened() >= from + 6 || rt.vm.liveProcessCount == 0 }
+            quiet = !eventually(underThreadSanitizer ? 600 : 120) { opened() >= from + 6 || rt.vm.liveProcessCount == 0 }
+            #expect(!quiet, "no collection and no Process ended: \(rt.vm.liveProcessCount) live after \(stops) stops")
+            if quiet { break }
             unsafe rt.vm.host { w in
                 _ = unsafe stopWorld(vm, w, retry: true) { s in
+                    if unsafe (0..<vm.pointee.workerCount).contains(where: { unsafe vm.worker($0).pointee.kept != 0 }) { met += 1 }
                     if stop == .full { unsafe fullCollection(vm, s) } else { unsafe youngPause(vm, w, s, full: false) }
                 }
             }
@@ -90,8 +93,8 @@ private func keptLoop(_ stop: KeptStop, _ configure: (inout KeptTestSwitches) ->
         for p in ps where rt.vm.error(of: p) != nil { print("kept-loop error: \(String(describing: rt.vm.error(of: p)))") }
     }
     let kept = rt.vm.counters[.keptRoots]
-    print("kept-loop stop=\(stop) rounds=\(rounds) sends=6x\(sends) stops=\(stops) keptRoots=\(kept) wrong=\(wrong) last=\(answers)")
-    #expect(kept >= 3, "no stop met a kept object")
+    print("kept-loop stop=\(stop) rounds=\(rounds) sends=6x\(sends) stops=\(stops) metAKeptObject=\(met) keptRoots=\(kept) wrong=\(wrong) last=\(answers)")
+    #expect(met >= 3, "three stops did not meet a kept object")
     #expect(wrong == 0)
     rt.stop()
 }

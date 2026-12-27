@@ -459,11 +459,17 @@ func doesNotUnderstand(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Unsa
     // forwarding stop) holds it too, and it is read back after. No primitive runs here, so the word is free.
     let w = unsafe workerOf(s)
     unsafe w.pointee.primitiveMethod = handler
+    // What a worker keeps across a stop (Workers/KeptWord.swift): the
+    // selector of a `perform:` is on no stack any more, and a Symbol made at
+    // run time may be in no method. Held until the Message or the error's
+    // record names it.
+    unsafe w.pointee.held = sel
     // A test's hook before the Message's allocations (nil but in that test).
     if let hook = unsafe w.pointee.nativeTier.wrapperHook { unsafe dnuHandlerHookAt(hook, handler) }
     let args = m.allocate(WellKnown.array, slots: argc)
     if args == .none {
         unsafe w.pointee.primitiveMethod = 0
+        unsafe w.pointee.held = 0
         return unsafe failedAllocation(s, sel, rcv, length)
     }
     let base = unsafe s.pointee.stackBase
@@ -474,6 +480,7 @@ func doesNotUnderstand(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: Unsa
     let message = m.allocate(WellKnown.message, slots: MessageLayout.size, keeping: args)
     let held = unsafe w.pointee.primitiveMethod
     unsafe w.pointee.primitiveMethod = 0
+    unsafe w.pointee.held = 0  // no wait from here to the store
     if message == .none { return unsafe failedAllocation(s, sel, rcv, length) }
     m.store(message, MessageLayout.selector, Oop(raw: sel), .messageSelector)
     m.store(message, MessageLayout.arguments, args, .messageArguments)

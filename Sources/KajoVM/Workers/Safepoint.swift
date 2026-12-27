@@ -740,8 +740,8 @@ func gatherRoots(_ vm: UnsafeMutablePointer<VMState>, _ keeping: [Oop]) -> [Oop]
         let p = unsafe vm.worker(k).pointee.primitiveMethod
         if p != 0 && heldIsRoot { roots.append(Oop(raw: p)) }
     }
-    // What a worker parked inside a slow allocation keeps (the test switch
-    // `stopIgnoresKept` leaves it out: the broken variant).
+    // What a worker parked inside an allocation keeps and holds (the test
+    // switches `stopIgnoresKept` and `stopIgnoresHeld` leave them out).
     unsafe appendKept(vm, &roots)
     unsafe vm.pointee.pendingLock.lock()
     for i in unsafe 0..<vm.pointee.pending.pointee.highWater {

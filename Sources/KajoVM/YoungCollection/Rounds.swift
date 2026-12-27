@@ -72,8 +72,7 @@ func scanOwnStack(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, _ k: I
             for v in unsafe [w.pointee.current.raw, w.pointee.interp.regs.receiver.raw, w.pointee.interp.regs.method.raw]
                 where unsafe inY(y, k, v) { out.append(v) }
         }
-        let held = unsafe w.pointee.kept
-        if unsafe inY(y, k, held) { out.append(held) }
+        for v in unsafe [w.pointee.kept, w.pointee.held] where unsafe inY(y, k, v) { out.append(v) }
         if unsafe w.pointee.index == vm.pointee.workerCount &- 1 { unsafe scanRegistry(vm, y, k, &out) }
     }
     let ri = unsafe w.pointee.record

@@ -821,7 +821,15 @@ is unchanged by it):
 | `stopReadsKept` | `appendKept` in `gatherRoots` | `stopIgnoresKept` |
 | `roundReadsKept` | `scanOwnStack` | the word not set: `allocationSetsNoKept` |
 | `forwardRewritesKept` | `forwardKept` in `forwardPendingRoots` | `forwardLeavesKept` |
-| `keptReadBack` | not built: the product forwards methods only, and no allocation keeps one | none |
+| `keptReadBack` | `createProcess`, which holds a method (`Worker.held`); an allocation's caller does not read back, because the product forwards methods only and no allocation keeps one | `heldNotReadBack` |
+
+The worker has two such words since the review: `kept`, one allocation's, and
+`held`, a function's across allocations it makes itself (the selector in
+`doesNotUnderstand`, the method in `createProcess`; broken variant
+`stopIgnoresHeld`). The model needs no second word. The same stops, rounds
+and forwards read and rewrite both in the same steps, and `held` is set before
+the first wait and cleared after the last as `kept` is, so a second word adds
+no interleaving that one does not have.
 
 Not modelled: the table of pending roots, an allocation whose own stop
 collects (its `keeping` list), and more than one kept object. The earlier

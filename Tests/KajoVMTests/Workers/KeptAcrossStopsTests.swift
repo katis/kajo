@@ -16,6 +16,12 @@ import Testing
 
 /// `run` answers the Message.
 private let keptSrc = """
+method Object perform:with: temps=0 prim=87
+end
+method Object perform:withArguments: temps=0 prim=89
+end
+method String asSymbol temps=0 prim=129
+end
 method Message arguments temps=0
   push_ivar 1
   return_top
@@ -37,6 +43,29 @@ method UndefinedObject run3 temps=0
   push_int 42
   push_int 43
   send zork:with:with: 3
+  return_top
+end
+; The selector is a Symbol made at run time: no method names it.
+method UndefinedObject performs temps=0
+  push_nil
+  push_lit 'zorkDyn:'
+  send asSymbol 0
+  push_int 41
+  send perform:with: 2
+  return_top
+end
+method UndefinedObject performsWithArguments temps=0
+  push_nil
+  push_lit 'zorkDyn:'
+  send asSymbol 0
+  push_lit @Array
+  push_int 1
+  send new: 1
+  send perform:withArguments: 2
+  return_top
+end
+method UndefinedObject victim temps=0
+  push_int 7
   return_top
 end
 ; After the send: global 2 := 1, then spin until global 1 is 1.
@@ -125,6 +154,13 @@ private func hostStop(_ vm: VM, _ work: (ObjectMemory, WorkerPointer, StopContex
 
 private func isArray(_ om: ObjectMemory, _ o: Oop, _ n: UInt64) -> Bool {
     om.isUsedReference(o) && om.classIndex(of: o) == WellKnown.array && om.count(of: o) == n
+}
+
+/// The method `selector` of UndefinedObject, looked up with no lock (in a
+/// stop, or on a worker's own thread).
+private func ownMethod(_ vm: VM, _ selector: String) -> Oop {
+    lookupMethod(vm.image.om, nilObject: vm.image.nilObject, classIndex: vm.image.om.classIndex(of: vm.image.nilObject),
+                 selector: vm.image.symbol(selector)!)
 }
 
 /// The arguments of the Message `p` answered, or what stands there instead.
@@ -453,12 +489,12 @@ private func keptThroughAnOwnStop(_ own: OwnStop, _ configure: (inout KeptTestSw
         if old {
             if m.allocate(WellKnown.message, slots: MessageLayout.size, keeping: a) != .none { ran.set() }
         } else {
-            let before = own == .retry ? unsafe beginKeeping(w, a) : 0
+            let keeps = own == .retry ? unsafe beginKeeping(w, a) : false
             unsafe stopWorld(vm.state, w, retry: true, keeping: [a]) { stop in
                 unsafe fullCollection(vm.state, stop)
                 ran.set()
             }
-            if own == .retry { unsafe endKeeping(vm.state, w, a, before) }
+            unsafe endKeeping(vm.state, w, keeps)
         }
         if whole() { after.set() }
     }
@@ -531,6 +567,212 @@ private func wordLeft(_ configure: (inout KeptTestSwitches) -> Void = { _ in }) 
     print("kept-across-stops word left: before=\(before) park=\(park) leave=\(leave)")
     rt.stop(shutdown: false)
     return (park, leave)
+}
+
+// MARK: - the held word: a selector, a method
+
+/// The selector of the Message `p` answered, or what stands there instead.
+private func selectorRead(_ rt: Runtime, _ p: Oop) -> String {
+    let message = rt.vm.result(of: p)
+    return rt.vm.inspect { om in
+        guard message.isObject, om.classIndex(of: message) == WellKnown.message else { return "no Message: \(message)" }
+        let s = om.load(message, MessageLayout.selector)
+        guard om.isUsedReference(s) else { return "a free entry" }
+        guard om.classIndex(of: s) == WellKnown.symbol else { return "an object of class index \(om.classIndex(of: s))" }
+        return String(decoding: om.bytes(of: s), as: UTF8.self)
+    }
+}
+
+private func dynamicSymbol(_ om: ObjectMemory) -> Oop {
+    om.allInstances(of: WellKnown.symbol).first { om.bytes(of: $0) == Array("zorkDyn:".utf8) } ?? .none
+}
+
+/// Worker 1 sends a Symbol made at run time, which nothing understands,
+/// through `run` (a `perform:`), and parks for the host's full collection
+/// while it makes the Message (the Array of one argument, 16 bytes, takes the
+/// eden's last room). `named`: the stop had the Symbol as a root. When it did
+/// not, the test makes it a pending root.
+private func selectorThroughAnothersStop(_ run: String, _ configure: (inout KeptTestSwitches) -> Void = { _ in }) throws -> NamedResult {
+    let rt = try Runtime(keptSrc, background: 1, configure: { c in
+        c.sliceNs = 0
+        configure(&c.keptSwitches)
+    }, native: false)
+    let vm = rt.vm
+    let inside = KeptFlag(), asked = KeptFlag(), room = KeptCell()
+    let at = AtTheSend(vm) {
+        room.value = fillEden(vm, worker: 1, room: 16)
+        inside.set()
+        if eventually(keptBound, { stopRequested(vm) }) { asked.set() }
+    }
+    let p = rt.spawn(run)
+    try #require(eventually(keptBound, margin: "kept.selector.inside") { inside.isSet })
+    var r = NamedResult()
+    r.name = "\(run), another's stop"
+    var handle = -1, array = false
+    hostStop(vm) { om, _, stop in
+        let s = dynamicSymbol(om)
+        r.made = s != .none
+        array = isArray(om, Oop(raw: unsafe vm.state.worker(1).pointee.kept), 1)
+        r.named = stop.roots().contains(s)
+        if r.made && !r.named { handle = unsafe registerPending(vm.state, s) }
+        unsafe fullCollection(vm.state, stop)
+    }
+    rt.waitAllTerminated(keptBound, margin: "kept.selector.end")
+    at.remove()
+    if handle >= 0 { unsafe vm.host { _ in unsafe unregisterPending(vm.state, handle) } }
+    r.ordered = eventually(keptBound) { asked.isSet } && room.value == 16 && array
+    let read = selectorRead(rt, p)
+    r.whole = read == "zorkDyn:"
+    r.detail = "room=\(room.value) keptTheArray=\(array) rescued=\(handle >= 0) selector=\(read)"
+    print(r.line)
+    rt.stop()
+    return r
+}
+
+/// The same with no other worker's stop: every allocation of worker 1 makes a
+/// full collection of its own. Answers the Message's selector.
+private func selectorThroughItsOwnStops(_ run: String, _ configure: (inout KeptTestSwitches) -> Void = { _ in }) throws -> String {
+    let rt = try Runtime(keptSrc, background: 1, stress: [.collectAtEveryAllocation], configure: { c in
+        c.sliceNs = 0
+        configure(&c.keptSwitches)
+    }, native: false)
+    print("kept-across-stops \(run), its own stops: starts")
+    fflush(stdout)
+    let p = rt.spawn(run)
+    rt.waitAllTerminated(keptBound, margin: "kept.selector.own")
+    let read = selectorRead(rt, p)
+    print("kept-across-stops \(run), its own stops: selector=\(read)")
+    rt.stop()
+    return read
+}
+
+/// The heap is full when `doesNotUnderstand` makes its Array: the Process
+/// ends with outOfMemory, after collections, and the error names the
+/// selector. Answers the error's selector.
+private func selectorWithNoMemory(_ configure: (inout KeptTestSwitches) -> Void = { _ in }) throws -> (full: Bool, kind: String, selector: String?) {
+    let rt = try Runtime(keptSrc, background: 1, heapBlocks: 64, configure: { c in
+        c.sliceNs = 0
+        c.nursery.bytes = 0
+        configure(&c.keptSwitches)
+    }, native: false)
+    let vm = rt.vm
+    let full = KeptFlag(), held = KeptCell()
+    let at = AtTheSend(vm) {
+        // A chain of Arrays that a pending root holds, ever smaller, until
+        // not even an empty one can be had.
+        let w = unsafe vm.state.worker(1), om = vm.image.om
+        let m = unsafe vm.machine(w)
+        let head = om.tryAllocateAny(unsafe w.pointee.interp.context, classIndex: WellKnown.array, count: 1, isBytes: false, fill: m.nilObject)
+        let h = unsafe registerPending(vm.state, head)
+        held.value = UInt64(h + 1)
+        for n in [2000, 100, 10, 2, 1] {
+            while true {
+                let a = m.allocate(WellKnown.array, slots: n)
+                if a == .none { break }
+                m.store(a, 0, om.load(head, 0), .atPut)
+                m.store(head, 0, a, .atPut)
+            }
+        }
+        // The failures were the hook's, not the program's.
+        unsafe w.pointee.interp.exit = .running
+        full.set()
+    }
+    let p = rt.spawn("performs")
+    rt.waitAllTerminated(keptBound, margin: "kept.selector.memory")
+    at.remove()
+    let e = vm.error(of: p)
+    let r = (full.isSet, e.map { "\($0.kind)" } ?? "no error", e?.selector)
+    print("kept-across-stops no memory: full=\(r.0) kind=\(r.1) selector=\(r.2 ?? "nil")")
+    if held.value != 0 { unsafe vm.host { _ in unsafe unregisterPending(vm.state, Int(held.value) - 1) } }
+    rt.stop()
+    return r
+}
+
+enum MethodChange: String, CaseIterable, Sendable { case replaced, forwarded }
+
+/// Worker 1 makes a Process that will run `victim`, and parks for the host's
+/// stop inside the Process's allocation. The stop puts another method in
+/// `victim`'s place and collects, or forwards `victim` to the other one.
+/// `named`: the stop had the method as a root. `whole`: the new Process's
+/// stack names the method it should: the old one, or the one it was
+/// forwarded to. The Process never runs (no thread turns the main worker).
+private func methodOfANewProcess(_ change: MethodChange, _ configure: (inout KeptTestSwitches) -> Void = { _ in }) throws -> NamedResult {
+    let rt = try Runtime(keptSrc, background: 1, configure: { c in
+        c.sliceNs = 0
+        configure(&c.keptSwitches)
+    }, native: false)
+    let vm = rt.vm
+    let old = rt.method("victim")
+    let inside = KeptFlag(), asked = KeptFlag(), started = KeptCell()
+    let at = AtTheSend(vm) {
+        let w = unsafe vm.state.worker(1)
+        _ = fillEden(vm, worker: 1, room: 24)
+        inside.set()
+        if eventually(keptBound, { stopRequested(vm) }) { asked.set() }
+        let p = unsafe createProcess(vm.state, w, receiver: vm.image.nilObject, method: old, args: [], priority: Priority.normal,
+                                     main: true, exit: .none)
+        guard p != .none else { return }
+        // Read before anything can stop again; then the Process goes.
+        started.value = unsafe records(vm.state, intSlot(vm.image.om, p, ProcessLayout.record)).pointee.base![0]
+        unsafe terminateProcess(vm.state, w, p)
+    }
+    rt.spawn("run")
+    try #require(eventually(keptBound, margin: "kept.method.inside") { inside.isSet })
+    var r = NamedResult()
+    r.name = "a new Process's method, \(change)"
+    var new = Oop.none, handle = -1, via = ""
+    hostStop(vm) { om, w, stop in
+        via = "\(stop.slowestVia)"
+        new = unsafe replaceMethodInStop(vm.state, w, old)
+        r.made = new != .none && ownMethod(vm, "victim") == new
+        r.named = stop.roots().contains(old)
+        if !r.named { handle = unsafe registerPending(vm.state, old) }
+        if change == .forwarded {
+            var roots = stop.roots()
+            do { try om.becomeForward([old], to: [new], extraRoots: &roots) } catch { r.made = false }
+            unsafe forwardPendingRoots(vm.state, from: [old], to: [new])
+        } else {
+            unsafe fullCollection(vm.state, stop)
+        }
+    }
+    rt.waitAllTerminated(keptBound, margin: "kept.method.end")
+    at.remove()
+    if handle >= 0 { unsafe vm.host { _ in unsafe unregisterPending(vm.state, handle) } }
+    r.ordered = eventually(keptBound) { asked.isSet } && via == "wait"
+    r.whole = started.value == (change == .replaced ? old.raw : new.raw)
+    r.detail = "via=\(via) rescued=\(handle >= 0) starts=\(started.value == old.raw ? "the old method" : started.value == new.raw ? "the new method" : "\(started.value)")"
+    print(r.line)
+    rt.stop()
+    return r
+}
+
+/// The helpers alone: a slow allocation keeps `old`, a stop forwards it, and
+/// `collectOwnNursery` begins and ends with the allocation's stale local.
+private func nestedAfterAForward() throws -> [String] {
+    let rt = try Runtime(keptSrc, background: 1, start: false, native: false)
+    let vm = rt.vm
+    let old = rt.method("run")
+    let new = try #require(vm.replaceMethods([old]).first)
+    let w = unsafe vm.state.worker(1)
+    func word() -> String {
+        let k = unsafe w.pointee.kept
+        return k == 0 ? "0" : k == new.raw ? "new" : k == old.raw ? "old" : "\(k)"
+    }
+    var words: [String] = []
+    let outer = unsafe beginAllocationKeeping(vm.state, w, old)
+    words.append(word())
+    #expect(vm.forwardMethods([old], to: [new]))
+    words.append(word())
+    let inner = unsafe beginKeeping(w, old)
+    words.append(word())
+    unsafe endKeeping(vm.state, w, inner)
+    words.append(word())
+    unsafe endKeeping(vm.state, w, outer)
+    words.append(word())
+    print("kept-across-stops nested: \(words)")
+    #expect(vm.counters[.stopVerifierFailures] == 0)
+    rt.stop()
+    return words
 }
 
 @Suite(.serialized)
@@ -614,5 +856,46 @@ struct KeptAcrossStopsTests {
         #expect(r.park == 0 && r.leave == 0, "\(r)")
         let broken = try wordLeft { $0.keptLeftSet = true }
         #expect(broken.park == 1 && broken.leave >= 1, "\(broken)")
+    }
+
+    static let performs = ["performs", "performsWithArguments"]
+
+    @Test(arguments: performs)
+    func aPerformsSelectorLivesThroughAnothersStop(_ run: String) throws {
+        let r = try selectorThroughAnothersStop(run)
+        #expect(r.ordered && r.made && r.named && r.whole, "\(r.line)")
+        let broken = try selectorThroughAnothersStop(run) { $0.stopIgnoresHeld = true }
+        #expect(broken.ordered && broken.made && broken.whole, "the order was not made: \(broken.line)")
+        #expect(!broken.named, "the broken variant named it: \(broken.line)")
+    }
+
+    @Test(arguments: performs)
+    func aPerformsSelectorLivesThroughTheWorkersOwnStops(_ run: String) throws {
+        #expect(try selectorThroughItsOwnStops(run) == "zorkDyn:")
+        #expect(try selectorThroughItsOwnStops(run) { $0.stopIgnoresHeld = true } != "zorkDyn:")
+    }
+
+    @Test func anErrorForNoMemoryNamesThePerformsSelector() throws {
+        let r = try selectorWithNoMemory()
+        #expect(r.full && r.kind == "outOfMemory" && r.selector == "zorkDyn:", "\(r)")
+        let broken = try selectorWithNoMemory { $0.stopIgnoresHeld = true }
+        #expect(broken.full && broken.kind == "outOfMemory" && broken.selector != "zorkDyn:", "\(broken)")
+    }
+
+    @Test(arguments: MethodChange.allCases)
+    func aNewProcessesMethodLivesThroughAnothersStop(_ change: MethodChange) throws {
+        let r = try methodOfANewProcess(change)
+        #expect(r.ordered && r.made && r.named && r.whole, "\(r.line)")
+        let broken = try methodOfANewProcess(change) { $0.stopIgnoresHeld = true }
+        #expect(broken.ordered && broken.made && !broken.named, "\(broken.line)")
+    }
+
+    @Test func aNewProcessStartsWithTheMethodItsOwnWasForwardedTo() throws {
+        let r = try methodOfANewProcess(.forwarded) { $0.heldNotReadBack = true }
+        #expect(r.ordered && r.made && r.named && !r.whole, "\(r.line)")
+    }
+
+    @Test func aWordThatAForwardRewroteIsLeftAlone() throws {
+        #expect(try nestedAfterAForward() == ["old", "new", "new", "new", "0"])
     }
 }

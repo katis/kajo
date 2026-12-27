@@ -482,40 +482,51 @@ it alone.
 
 ## As built
 
-Parts 3 and 4, 2026-12-27, by the build agent, from 809daad3. Written before
-the review: no gate, no reading of the cost rule and no reading of the bar
-has run. Files are in `~/kajo-scratch/kept-across-stops/`.
+Parts 3 and 4 and the review's findings, 2026-12-27, by the build agent, from
+809daad3. Files are in `~/kajo-scratch/kept-across-stops/`. The heavy checks
+are at the end, "The heavy checks".
 
-**The fix** (`Sources/KajoVM/Workers/KeptWord.swift`). `youngHeld` is now
-`Worker.kept`, in the same place in the struct: a stop reads it, so "young"
-misled. `allocateYoungSlow` and `allocateOld` set it at their start and put
-it back at every way out. `gatherRoots` appends it, `forwardPendingRoots`
-rewrites it, `scanOwnStack` reads it as before. `stopWorld` gained a comment.
-The fast path of `allocate` has no change.
+**Corrections to "As measured".** Its starting position 1 ("one word is
+enough: only the allocation keeps an object nothing else holds") is wrong.
+Part 1 read the callers of `keeping:`, and the review found an object that no
+caller ever passed: the selector of a `perform:`. The worker has two words.
 
-Three details that the amended section did not have:
+**The fix** (`Sources/KajoVM/Workers/KeptWord.swift`).
 
-- "Put back what was there" has one exception. When something was kept
-  already and the word names the same object, `endKeeping` leaves the word
-  alone: a forwarding stop may have rewritten it, and the old value would
-  then name a freed entry.
-- `verifyNothingKept` runs at every park of `park(_:_:)`, not only the
-  poll's: a polled byte primitive's, the marker's and the publisher's too.
-  None of them is inside an allocation that keeps something.
-- A counter, `keptRoots`: kept words that a stop's roots took. The loop tests
-  go on until it says that stops met a kept object.
+- `Worker.kept`, which was `youngHeld`, in the same place in the struct: the
+  object of one allocation. `allocateYoungSlow` and `allocateOld` set it at
+  their start and clear it at every way out. `collectOwnNursery` sets it when
+  no allocation has (a large object's, `startCycleAfterLargeAllocation`).
+- `Worker.held`, new, the last field of the struct: an object that one
+  function holds across allocations it makes itself. `doesNotUnderstand` holds
+  the selector until the Message or the error's record names it;
+  `createProcess` holds the method and reads it back.
+- `gatherRoots` appends both, `forwardPendingRoots` rewrites both,
+  `scanOwnStack` reads both. `stopWorld` gained a comment. The fast path of
+  `allocate` has no change.
+- Who sets a word clears it. A word that is not 0 is left alone: a forwarding
+  stop may have rewritten it, and the local would then name a freed entry. A
+  slow allocation begins with the word 0, checked under `verifyStops`.
+- `verifyNothingKept` checks both words at every `park(_:_:)` and in
+  `leaveVM`.
+- A counter, `keptRoots`: kept words that stops' roots took.
+
+A word for the selector was preferred to a pending root for `perform:` only
+(a lock, and a table that can be full) and to leaving the selector on the
+stack (every send of a `perform:` would pay for the one that is not
+understood).
 
 `allocateLarge` keeps its object for the allocation alone, not for the polled
 zeroing after it. Its one caller that keeps something is `shallowCopy`, whose
 receiver is on the stack. Its comment says so.
 
 **The switches** (`KeptTestSwitches`, behind `NativeTierConfig`, so that no
-offset of `VMConfig` moves): `stopIgnoresKept`, `allocationSetsNoKept`,
-`forwardLeavesKept`, `keptLeftSet`. The row is SAFE-18.
+offset of `VMConfig` moves): `stopIgnoresKept`, `stopIgnoresHeld`,
+`allocationSetsNoKept`, `forwardLeavesKept`, `heldNotReadBack`, `keptLeftSet`.
+The row is SAFE-18.
 
-**The model** needed nothing more: `docs/models/young-collection.md` gained
-the table from its rules to the code. Its rule `keptReadBack` is not built,
-with the reason in `forwardKept`.
+**The model** needed nothing more, for the second word either; its doc says
+why, and has the table from its rules to the code.
 
 **The tests.**
 
@@ -525,40 +536,108 @@ with the reason in `forwardKept`.
 | an old object and an initial mark | the Array of three arguments is allocated old, the stop is an initial mark | the initial mark does not mark it |
 | the main worker's own stop | the flip, an empty table, the collector held until the main worker waits for it | its H1 acknowledgement does not name the Array |
 | a worker's own stop, for which it parks first | `stopWorld(retry: true, keeping:)`, and `allocateOld` with no nursery | the host's stop does not have the Array as a root |
+| a `perform:`'s selector, another's stop | `perform:with:` and `perform:withArguments:` of a Symbol made at run time | the stop does not have the Symbol as a root |
+| the same, the worker's own stops | a collection at every allocation | the Message's selector is an object of class 7 |
+| the same, no memory | a full heap: outOfMemory names the selector | the error names none |
+| a new Process's method | the stop replaces it and collects, or forwards it | not a root; without the reading back the Process starts with the freed entry |
 | a forward | the word names a forwarded method | the word names the freed entry |
+| a forward, then a nested keeping | the helpers alone | (the review's probe on 83bc2c41) |
 | a word left set | a poll's park and the way out of the VM | the verifier counts each |
 | `KeptLoopTests`, `KeptKernelLoopTests` | three arguments under real stops, kasm and the kernel image, bounded in sends | below |
 
-Both orders the brief left open could be made without a seam in product
-code. Three of the broken variants would go on to take a freed root and end
-the process, so there the test reads what the stop or the round took, and
-then roots the object itself.
+Every order was made without a seam in product code. Where a broken variant
+would go on to take a freed root and end the process, the test reads what the
+stop or the round took, and then roots the object itself.
 
-- Debug: all pass (`final-debug.txt`). Release: 20 runs of 20 pass
-  (`release-twenty/`).
-- The loops with the broken variant, release, by hand: the kasm loop ended
-  with signal 11 twice and with wrong answers once (`broken-loop-1.txt` to
-  `-3.txt`; `KAJO_KEPT_LOOP_BROKEN=1`). The kernel loop answered 4 to 9
-  wrong sends for each of the five Processes beside the collecting one, 3
-  runs of 3 (`broken-kernel-1.txt` to `-3.txt`; made with the switch's
-  default changed in the working tree, because a `ShellVM` has no option for
-  it). Only the switch differs, so part 1's inference stands: the kernel
-  image's crash was this fault.
+The loops with the broken variant, release, by hand, on 52a0342f: the kasm
+loop ended with signal 11 twice and with wrong answers once
+(`broken-loop-1.txt` to `-3.txt`; `KAJO_KEPT_LOOP_BROKEN=1`). The kernel loop
+answered 4 to 9 wrong sends for each of the five Processes beside the
+collecting one, 3 runs of 3 (`broken-kernel-1.txt` to `-3.txt`; made with the
+switch's default changed in the working tree, because a `ShellVM` has no
+option for it). Only the switch differs, so part 1's inference stands: the
+kernel image has this fault.
 
 **Part 4, the callers**, read after the fix. None changed. Each gives its
 object to `Machine.allocate(keeping:)`, whose one way on from the fast path is
 `allocateSlow`, and so `allocateYoungSlow` or `allocateOld`, which set the
-word before their first wait:
+word before their first wait: `Interpreter/Send.swift:480`,
+`ObjectModel/Frames.swift:254`, `Shell/ShellPrimitives.swift:156` (a String
+past 8 KB is the initial mark's old object) and `:262`,
+`Foreign/ForeignCall.swift:1893`. After each allocation the caller stores its
+object with no wait between.
 
-- `Interpreter/Send.swift:474`: covered; the made order is this caller.
-- `ObjectModel/Frames.swift:252`: covered, the same two allocations.
-- `Shell/ShellPrimitives.swift:156`: covered; a String past 8 KB is the old
-  object of the initial mark's test.
-- `Shell/ShellPrimitives.swift:262`: covered; an immediate value in the word
-  is no reference, and every reader of a root takes one.
-- `Foreign/ForeignCall.swift:1893`: covered, the same way.
+### The sweep
 
-After each allocation the caller stores its object with no wait between.
+Every call site in `Sources/KajoVM/` that allocates in the heap, stops the
+world, stalls or polls, read for the oops its function uses after the call.
+The collectors' and the marker's own code is not in it: what they hold is
+their protocols' (the models). "The stack" means the Process's stack up to the
+saved sp, where a primitive's receiver and arguments stay until it answers.
+Two finds were fixed; three are other modules'.
 
-**Not done here**: the bar, the cost rule, `just arc-check` and the gates,
-which follow the review.
+| Site | Used after the wait | Held by |
+|---|---|---|
+| `Interpreter/Send.swift`, `doesNotUnderstand` | the selector | **nothing**: now `held` |
+| | the handler; the Array | `primitiveMethod`; `kept` |
+| | the receiver, the arguments | the stack |
+| `Processes/Scheduling.swift`, `createProcess` (primitive 20, `VM.spawn`) | the method | **nothing but its class's dictionary**: now `held` |
+| | receiver, arguments, exit Semaphore | the stack, or the host's roots |
+| `ObjectModel/Frames.swift`, `markedSend` | the selector | the special objects: its four callers pass special selectors only |
+| | the handler; the Array | `primitiveMethod`; `kept` |
+| `Frames.swift`, `nonLocalReturn` (`materialize`) | the value, the closure, its home | the stack; the closure |
+| `Frames.swift`, `pushThisContext`, primitives 100, 109, 110 | the new Context | answered or pushed with no wait after |
+| `Closures.swift`, `pushClosure`, `pushNewArray` | the block method, the home | the method in the frame; the stack |
+| `Send.swift`, `pollAndSend`; `Native/NativeInterface.swift`, `nativePollSend` | the selector | the literals of the method in the frame, or a special selector |
+| `Interpreter/Special.swift`, `superSend` | nothing | read again after the poll |
+| `Send.swift`, `primitiveSend` | the method; the receiver | `primitiveMethod`; the stack |
+| `failAt`, `failedAllocation` to `recordError` | the error's selector | no wait between them |
+| `Interpreter/Primitives.swift` (3, 4), `Numbers.swift`, `KernelPrimitives.swift` | the new object | one allocation, answered; its inputs are Swift values by then |
+| `ObjectModelPrimitives.swift`, `shallowCopy` | the receiver; the copy | the stack; the pending table while it polls |
+| `LongBytes.swift`, `Relocation/Hazard.swift` (the polled loops) | both objects; a new one | the stack; the pending table |
+| `Strings.swift`, `internSlow`, `bucketAtLargest` | the text; the new Symbol | the stack; made whole and inserted, or thrown away, before a wait |
+| `Strings.swift`, `growBucket` | the old bucket, compared by oop | nothing: the review's finding 5, below |
+| `ObjectModelPrimitives.swift`, primitives 97 and 98 | class, selector, method | the stack (what they checked before the wait is `docs/OPEN.md`'s item 2) |
+| `LiveMethods.swift`, `makeMethod` | every object made | the list each allocation in the stop gets (`LiveMethodHeap.keep`) |
+| `LiveClasses.swift`, `defineClass`, `redefine` | what they made | the same (`keep`) |
+| `LiveClasses.swift`, `redefine`, the earlier versions of methods | the methods in the list | **nothing**: below |
+| `InstancePrimitives.swift` | the Array; the holders found | the list; found again when the allocation collected |
+| `Processes/ProcessPrimitives.swift`, `Processes/Debugging.swift` | selectors, Processes | the stack; a method in a frame; the records |
+| `Processes/SavedProcesses.swift`, the save | what it made | the special objects, from the first Array on |
+| `Processes/External.swift`, the drain | the Semaphores | their pending roots; a finalization's signal has none: below |
+| `Shell/ShellPrimitives.swift` | the String, the value | `kept` |
+| `Workers/VM.swift`, `Shell/Shell.swift` (the host) | Arrays, Strings, arguments | the host's roots |
+| `Foreign/ForeignCall.swift`, the call and its answer | arguments; the address | the stack or pending roots; `kept` |
+| `Foreign/ForeignCall.swift`, the uses of a memory | the memory's cell, by oop | the argument's address, while nobody changes it: below |
+| `Foreign/ForeignStructures.swift` | what is made ahead | the worker's own pending slot |
+| `Native/NativeCompile.swift` (`park` between methods) | requests | the requests' weak list (its model) |
+
+What the sweep found and this module does not fix, each read, none shown:
+
+1. **`redefine` walks a list of methods while it allocates**
+   (`ObjectModel/LiveClasses.swift`, the loop over
+   `allInstances(of: method)`). No worker waits here: the world is stopped.
+   Order: a reshaped class has two or more earlier versions of methods that
+   nothing names; the first gets its stub; old space has no room for the
+   second's stub, and the allocation collects; the versions not reached yet
+   are freed, and the first too, which is in `forwardFrom` already; the loop
+   reads a freed entry, and `becomeForward` frees one twice. The class
+   change's module; adding the list to `keep` before the loop would fix it.
+2. **A finalization's signal has no root of its own**
+   (`Nursery/Finalization.swift`, `signalFinalization`: a handle of nil).
+   Order: a collection queues the signal; before a worker drains it a Process
+   sends `finalizationSemaphore:` with another Semaphore, which gives the old
+   one's root back; a collection frees the old one; a new Semaphore takes its
+   entry; the drain signals that one. The drain refuses an entry that is free
+   or no Semaphore, not one reused by a Semaphore.
+3. **The uses of an `ExternalBytes`' memory are keyed by the oop of a cell**
+   (`Foreign/ForeignCall.swift`, `beginUses`, `endUses`). For primitive 173
+   the cell is held through the address on the stack. Order: during the call
+   another Process puts something else into that address object's slot, and
+   the memory's object becomes garbage; a collection frees the cell; a new
+   cell takes its entry and starts with the old call's use, so its `free`
+   waits for a call that never named it.
+
+`growBucket` (the review's finding 5) is as the review has it: `old` is read
+before `allocateOld` and compared by oop after it. An entry freed and reused
+as the same bucket's next version would pass. Not fixed here.

@@ -77,6 +77,8 @@ let switchTable: [String: SwitchRow] = [
     "KeptTestSwitches.forwardLeavesKept": .test("KeptAcrossStopsTests.swift", "aForwardRewritesAKeptWord"),
     "KeptTestSwitches.allocationSetsNoKept": .test("KeptAcrossStopsTests.swift", "withTheWordNotSetTheMainWorkersRoundsDoNotNameIt"),
     "KeptTestSwitches.keptLeftSet": .test("KeptAcrossStopsTests.swift", "theVerifierReportsAWordLeftSet"),
+    "KeptTestSwitches.stopIgnoresHeld": .test("KeptAcrossStopsTests.swift", "aPerformsSelectorLivesThroughAnothersStop"),
+    "KeptTestSwitches.heldNotReadBack": .test("KeptAcrossStopsTests.swift", "aNewProcessStartsWithTheMethodItsOwnWasForwardedTo"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
         "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),
     "NativeTierTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),

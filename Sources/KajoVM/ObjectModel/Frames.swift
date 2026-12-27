@@ -237,6 +237,8 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
         // Process's resume, never inside a primitive), so the word is free.
         let w = unsafe workerOf(s)
         unsafe w.pointee.primitiveMethod = handler
+        // `sel` needs no hold as `doesNotUnderstand`'s does: every caller
+        // passes a special selector, which the special objects name.
         // A test's hook before the Message's allocations (nil but in that
         // test).
         if let hook = unsafe w.pointee.nativeTier.wrapperHook { unsafe markedHandlerHookAt(hook, handler) }

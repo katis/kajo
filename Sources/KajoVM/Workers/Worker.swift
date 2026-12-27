@@ -60,8 +60,8 @@ enum LeaveReason: UInt8, Sendable {
     /// trap, every build counts it).
     var inRelocation = false
     /// The one object this worker's slow allocation keeps (`keeping:`),
-    /// which only a local of the VM names; 0 outside one. Set and put back
-    /// by `allocateYoungSlow`, `allocateOld` and `collectOwnNursery`; read
+    /// which only a local of the VM names, or 0. Set and cleared by
+    /// `allocateYoungSlow`, `allocateOld` and `collectOwnNursery`; read
     /// by every stop (`gatherRoots`) and by this worker's round
     /// acknowledgements (`scanOwnStack`); rewritten by a forwarding stop
     /// (Workers/KeptWord.swift).
@@ -157,6 +157,12 @@ enum LeaveReason: UInt8, Sendable {
     /// the pending count. Last, so no offset the interpreter or a native
     /// module reads moves.
     var foreignSpanBase = -1
+    /// What a worker keeps across a stop (Workers/KeptWord.swift): the
+    /// object `doesNotUnderstand` (the selector) or `createProcess` (the
+    /// method) holds across the allocations it makes, or 0; a root and
+    /// rewritten as `kept` is. Last, so no offset the interpreter or a native
+    /// module reads moves.
+    var held: UInt64 = 0
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

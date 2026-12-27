@@ -269,8 +269,8 @@ struct CacheEntry {
             // park for it and try again before stopping it ourselves.
             let w = unsafe workerOf(state)
             let keep = extra == .none ? [nilObject] : [nilObject, extra]
-            let keptBefore = unsafe beginAllocationKeeping(vm, w, extra)
-            defer { unsafe endKeeping(vm, w, extra, keptBefore) }
+            let keeps = unsafe beginAllocationKeeping(vm, w, extra)
+            defer { unsafe endKeeping(vm, w, keeps) }
             // Allocation stalls: a background worker that finds no room
             // stalls for the collector (docs/modules/allocation-stalls.md),
             // its retry being the allocation itself; a stall a cycle
@@ -439,6 +439,8 @@ struct CacheEntry {
         for i in 0...r.sp { unsafe roots.append(Oop(raw: base[i])) }
         for v in [r.receiver, r.method, r.result, unsafe state.pointee.readOnlyFailure,
                   unsafe state.pointee.readOnlyIndex, unsafe state.pointee.readOnlyValue] where v != .none { roots.append(v) }
+        let held = unsafe workerOf(state).pointee.held
+        if held != 0 { roots.append(Oop(raw: held)) }
         return roots
     }
 

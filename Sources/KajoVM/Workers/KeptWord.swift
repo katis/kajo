@@ -1,23 +1,32 @@
-// What a worker keeps while it waits (docs/modules/kept-across-stops.md;
-// the model: docs/models/young-collection.md, "what a worker keeps"). An
-// allocation that finds no room may be given one object that only a local of
-// the VM names (`keeping:`). Its worker may park for another worker's stop,
-// wait for the young collections before its own, or acknowledge a round, all
-// before the allocation ends. The worker's kept word (`Worker.kept`) names
-// the object for all three: a root of every stop (`gatherRoots`) and of the
-// worker's own round acknowledgements (`scanOwnStack`).
+// What a worker holds while it waits, that only a local of the VM names
+// (docs/modules/kept-across-stops.md; the model: docs/models/
+// young-collection.md, "what a worker keeps"). Its worker may park for
+// another worker's stop, wait for the young collections before its own, or
+// acknowledge a round. Two words of the worker name such objects for all
+// three: roots of every stop (`gatherRoots`) and of the worker's own round
+// acknowledgements (`scanOwnStack`), rewritten by a forwarding stop.
 //
-// The word is set by the slow allocations (`allocateYoungSlow`,
-// `allocateOld`) and by `collectOwnNursery`, which a large allocation calls
-// too. One object is enough: every other object a primitive gives a stop is
-// on its Process's stack or in the pending table.
+// `Worker.kept`: the object one allocation keeps (`keeping:`). Set by the
+// slow allocations (`allocateYoungSlow`, `allocateOld`) and by
+// `collectOwnNursery`, which `startCycleAfterLargeAllocation` calls for a new
+// large object after its allocation has ended.
+//
+// `Worker.held`: an object one function of the VM holds across allocations
+// it makes itself, and reads back after them. The selector in
+// `doesNotUnderstand` (a `perform:` has shifted the arguments over its stack
+// slot, and the symbol table is weak); the method in `createProcess` (only
+// its class's dictionary names it, and another worker can replace it).
+//
+// Every other object a primitive uses after a wait is on its Process's
+// stack, in the pending table or reachable from one that is: the module's
+// doc has the table ("The sweep").
 
 /// The broken variants (behind `NativeTierConfig`'s one reference, so that
 /// no offset of `VMConfig` moves). Never set outside tests.
 struct KeptTestSwitches: Sendable {
-    /// A stop's roots leave the word out, as before the module.
+    /// A stop's roots leave the kept word out, as before the module.
     var stopIgnoresKept = false
-    /// A forwarding stop leaves the word naming the entry it freed.
+    /// A forwarding stop leaves both words naming the entry it freed.
     var forwardLeavesKept = false
     /// The slow allocations do not set the word; `collectOwnNursery` alone
     /// does, as before the module: the worker's own stop waits for the young
@@ -25,48 +34,60 @@ struct KeptTestSwitches: Sendable {
     var allocationSetsNoKept = false
     /// The word is not cleared when the allocation ends.
     var keptLeftSet = false
+    /// A stop's roots leave the held word out, as before it existed.
+    var stopIgnoresHeld = false
+    /// `createProcess` goes on with its local, not with the held word.
+    var heldNotReadBack = false
 }
 
-/// `w` keeps `held` from here until `endKeeping`, which gets this answer:
-/// the word as it was. An allocation inside another's keeps the same object.
-func beginKeeping(_ w: WorkerPointer, _ held: Oop) -> UInt64 {
-    let before = unsafe w.pointee.kept
-    if held != .none { unsafe w.pointee.kept = held.raw }
-    return before
+/// `w` keeps `held` until `endKeeping`, which gets this answer: whether this
+/// call set the word. A word that is not 0 is left alone: it was set for this
+/// same object by the slow allocation this call is inside (nothing nests two
+/// different ones), and a forwarding stop may have rewritten it since, so
+/// that `held` names a freed entry.
+func beginKeeping(_ w: WorkerPointer, _ held: Oop) -> Bool {
+    if unsafe held == .none || w.pointee.kept != 0 { return false }
+    unsafe w.pointee.kept = held.raw
+    return true
 }
 
-/// Put the word back to what `beginKeeping` found. When something was kept
-/// already the word is left alone if it names it still or a forwarding stop
-/// has rewritten it since: `before` may then name a freed entry.
-func endKeeping(_ vm: VMPointer, _ w: WorkerPointer, _ held: Oop, _ before: UInt64) {
-    if held == .none || before == held.raw { return }
+func endKeeping(_ vm: VMPointer, _ w: WorkerPointer, _ mine: Bool) {
+    if !mine { return }
     if unsafe vm.pointee.config.keptSwitches.keptLeftSet { return }
-    unsafe w.pointee.kept = before
+    unsafe w.pointee.kept = 0
 }
 
-/// `beginKeeping` for the slow allocations.
-func beginAllocationKeeping(_ vm: VMPointer, _ w: WorkerPointer, _ held: Oop) -> UInt64 {
-    if held != .none, unsafe vm.pointee.config.keptSwitches.allocationSetsNoKept { return held.raw }
+/// `beginKeeping` for the slow allocations, none of which is inside another:
+/// the word is 0 here (checked under `verifyStops`).
+func beginAllocationKeeping(_ vm: VMPointer, _ w: WorkerPointer, _ held: Oop) -> Bool {
+    if unsafe w.pointee.kept != 0 && vm.pointee.config.verifyStops { unsafe keptLeftSet(vm) }
+    if held != .none, unsafe vm.pointee.config.keptSwitches.allocationSetsNoKept { return false }
     return unsafe beginKeeping(w, held)
 }
 
-/// World stopped: what the workers keep, appended to a stop's roots.
+/// World stopped: what the workers keep and hold, appended to a stop's
+/// roots.
 func appendKept(_ vm: VMPointer, _ roots: inout [Oop]) {
-    if unsafe vm.pointee.config.keptSwitches.stopIgnoresKept { return }
+    let switches = unsafe vm.pointee.config.keptSwitches
     for k in unsafe 0..<vm.pointee.workerCount {
-        let v = unsafe vm.worker(k).pointee.kept
-        if v == 0 { continue }
-        roots.append(Oop(raw: v))
-        unsafe vm.count(.keptRoots)
+        let kept = unsafe vm.worker(k).pointee.kept, held = unsafe vm.worker(k).pointee.held
+        if kept != 0 && !switches.stopIgnoresKept {
+            roots.append(Oop(raw: kept))
+            unsafe vm.count(.keptRoots)
+        }
+        if held != 0 && !switches.stopIgnoresHeld { roots.append(Oop(raw: held)) }
     }
 }
 
-/// World stopped, a forwarding stop (`map`: from, to): a kept word that names
-/// a forwarded object follows it, or the next stop would take a freed entry
-/// as a root. Answers the words rewritten. The allocation's caller goes on
-/// with its own local and does not read the word back: the product forwards
-/// methods only (`redefine`), and no allocation keeps a method. A forward of
-/// other objects would need the callers to read it back (the model's rule
+/// World stopped, a forwarding stop (`map`: from, to): a word that names a
+/// forwarded object follows it, or the next stop would take a freed entry as
+/// a root. Answers the words rewritten.
+///
+/// The product forwards methods only (`redefine`). `createProcess` holds one
+/// and reads the word back. An allocation's caller goes on with its own local
+/// and the allocation's own stop with its own list (`keep`), both stale after
+/// a forward of the object kept: no allocation keeps a method. A forward of
+/// other objects would need both to read the word back (the model's rule
 /// `keptReadBack`).
 func forwardKept(_ vm: VMPointer, _ map: [UInt64: UInt64]) -> Int {
     if unsafe vm.pointee.config.keptSwitches.forwardLeavesKept { return 0 }
@@ -76,16 +97,20 @@ func forwardKept(_ vm: VMPointer, _ map: [UInt64: UInt64]) -> Int {
             unsafe vm.worker(k).pointee.kept = t
             n += 1
         }
+        if let t = unsafe map[vm.worker(k).pointee.held] {
+            unsafe vm.worker(k).pointee.held = t
+            n += 1
+        }
     }
     return n
 }
 
-/// The stop verifier, on `w`'s own thread at a poll's park and at `leaveVM`,
-/// where no allocation is in progress: the word is 0. (A stop cannot check
-/// it: a worker parked inside a slow allocation has it set rightly.)
+/// The stop verifier, on `w`'s own thread at `park` (a poll's, never the wait
+/// inside an allocation) and at `leaveVM`: both words are 0. (A stop cannot
+/// check it: a worker parked inside a slow allocation has them set rightly.)
 @inline(__always)
 func verifyNothingKept(_ vm: VMPointer, _ w: WorkerPointer) {
-    if unsafe w.pointee.kept != 0 && vm.pointee.config.verifyStops { unsafe keptLeftSet(vm) }
+    if unsafe w.pointee.kept | w.pointee.held != 0 && vm.pointee.config.verifyStops { unsafe keptLeftSet(vm) }
 }
 
 @inline(never)
