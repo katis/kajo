@@ -39,6 +39,7 @@ func enterVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 
 @discardableResult
 func leaveVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 {
     let t0 = nanoseconds()
+    unsafe verifyNothingKept(vm, w)
     // Module 6: no body pointer from here on.
     unsafe epochQuiesce(vm, w)
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
@@ -370,6 +371,7 @@ func awayCallFast(_ vm: VMPointer, _ i: Int, seam: ForeignAwaySeam, secondLook: 
 func park(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) {
     // Module 6: the relocator never parks between its CAS and its switch.
     if unsafe w.pointee.inRelocation { unsafe parkWhileRelocating(vm) }
+    unsafe verifyNothingKept(vm, w)
     unsafe epochAdvance(vm, w)
     unsafe perturb(vm, w)
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)
@@ -501,6 +503,11 @@ func awayFastCameBack(_ vm: VMPointer, _ a: AwayFast) -> Bool {
 /// saved. If another worker is stopping the world, park for that stop;
 /// then answer false (`retry: false`, an allocation that tries again
 /// first) or stop the world in turn.
+///
+/// `keeping` is a root of this stop's own work only. Before it the worker may
+/// park for another's stop and service rounds, which do not know the list. So
+/// an object in it that nothing else holds (no stack, no pending root) is in
+/// the worker's kept word before the call (Workers/KeptWord.swift).
 @discardableResult
 func stopWorld(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, retry: Bool, keeping: [Oop] = [],
                _ work: (StopContext) -> Void) -> Bool {
@@ -733,6 +740,9 @@ func gatherRoots(_ vm: UnsafeMutablePointer<VMState>, _ keeping: [Oop]) -> [Oop]
         let p = unsafe vm.worker(k).pointee.primitiveMethod
         if p != 0 && heldIsRoot { roots.append(Oop(raw: p)) }
     }
+    // What a worker parked inside a slow allocation keeps (the test switch
+    // `stopIgnoresKept` leaves it out: the broken variant).
+    unsafe appendKept(vm, &roots)
     unsafe vm.pointee.pendingLock.lock()
     for i in unsafe 0..<vm.pointee.pending.pointee.highWater {
         let v = unsafe Oop(raw: vm.pointee.pendingSlots[i])

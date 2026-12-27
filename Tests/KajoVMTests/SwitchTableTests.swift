@@ -34,6 +34,8 @@ let switchStructs: [(file: String, name: String)] = [
     ("Workers/VMConfig.swift", "NativeDepTestSwitches"),
     // Calling C, part 1: its own struct behind NativeTierConfig's foreign.
     ("Foreign/ForeignEngine.swift", "ForeignTestSwitches"),
+    // What a worker keeps across a stop: behind NativeTierConfig too.
+    ("Workers/KeptWord.swift", "KeptTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -71,6 +73,10 @@ let switchTable: [String: SwitchRow] = [
     "VMTestSwitches.publishWithoutRecheck": .test("LateBindingTests.swift", "forwardBeforePublication"),
     "VMTestSwitches.publishOutsideParticipation": .test("LateBindingTests.swift", "forwardAtCompare"),
     "VMTestSwitches.publishLineBeforeUnit": .test("LateBindingTests.swift", "unitAfterLine"),
+    "KeptTestSwitches.stopIgnoresKept": .test("KeptAcrossStopsTests.swift", "withTheWordNotReadTheArgumentsAreFreed"),
+    "KeptTestSwitches.forwardLeavesKept": .test("KeptAcrossStopsTests.swift", "aForwardRewritesAKeptWord"),
+    "KeptTestSwitches.allocationSetsNoKept": .test("KeptAcrossStopsTests.swift", "withTheWordNotSetTheMainWorkersRoundsDoNotNameIt"),
+    "KeptTestSwitches.keptLeftSet": .test("KeptAcrossStopsTests.swift", "theVerifierReportsAWordLeftSet"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
         "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),
     "NativeTierTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),

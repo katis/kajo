@@ -59,10 +59,13 @@ enum LeaveReason: UInt8, Sendable {
     /// its switch or revert; a park there would deadlock (checked builds
     /// trap, every build counts it).
     var inRelocation = false
-    /// Module 7: the oop the young allocation slow path keeps across a
-    /// collection (`keeping:`); a root of this worker's round
-    /// acknowledgements. 0 otherwise.
-    var youngHeld: UInt64 = 0
+    /// The one object this worker's slow allocation keeps (`keeping:`),
+    /// which only a local of the VM names; 0 outside one. Set and put back
+    /// by `allocateYoungSlow`, `allocateOld` and `collectOwnNursery`; read
+    /// by every stop (`gatherRoots`) and by this worker's round
+    /// acknowledgements (`scanOwnStack`); rewritten by a forwarding stop
+    /// (Workers/KeptWord.swift).
+    var kept: UInt64 = 0
     /// Perturbation generator state (xorshift).
     var rng: UInt64
     var thread: PlatformThread? = nil

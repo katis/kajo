@@ -621,6 +621,9 @@ enum Counter: Int, CaseIterable {
     /// holding a slot away in C, and no call was seen twice (the watcher
     /// then acts as for one; `watcherActs` counts what it did).
     case watcherWaited
+    /// What a worker keeps across a stop (Workers/KeptWord.swift): kept words
+    /// a stop's roots took, counted each time the roots are gathered.
+    case keptRoots
 }
 
 /// A snapshot of the counters.

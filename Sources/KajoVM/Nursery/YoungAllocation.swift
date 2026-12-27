@@ -69,6 +69,10 @@ extension Machine {
             unsafe a.pointee.largeAllocations &+= 1
             return allocateOld(cls, count: count, bytes: isBytes, keeping: extra)
         }
+        // `extra` for every wait below: another worker's stop, a round, the
+        // young collections before this worker's own stop.
+        let keptBefore = unsafe beginAllocationKeeping(vm, w, extra)
+        defer { unsafe endKeeping(vm, w, extra, keptBefore) }
         let header = cls | c &<< Header.countShift | (isBytes ? Header.bytesBit : 0)
         let fill = isBytes ? 0 : nilObject.raw
         let keep = extra == .none ? [nilObject] : [nilObject, extra]

@@ -812,6 +812,17 @@ with no deadlock:
    it. With no forward the local is as good as the word
    (`withNoForwardTheLocalIsEnough`): a kept entry is not reused.
 
+**The code** (2026-12-27, `Sources/KajoVM/Workers/KeptWord.swift`; the model
+is unchanged by it):
+
+| model | code | broken variant |
+|---|---|---|
+| `slowAllocate`'s first step, its last | `beginAllocationKeeping`, `endKeeping` in `allocateYoungSlow` and `allocateOld`; `beginKeeping` in `collectOwnNursery` | `allocationSetsNoKept`, `keptLeftSet` |
+| `stopReadsKept` | `appendKept` in `gatherRoots` | `stopIgnoresKept` |
+| `roundReadsKept` | `scanOwnStack` | the word not set: `allocationSetsNoKept` |
+| `forwardRewritesKept` | `forwardKept` in `forwardPendingRoots` | `forwardLeavesKept` |
+| `keptReadBack` | not built: the product forwards methods only, and no allocation keeps one | none |
+
 Not modelled: the table of pending roots, an allocation whose own stop
 collects (its `keeping` list), and more than one kept object. The earlier
 configurations keep their state counts

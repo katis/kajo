@@ -72,7 +72,7 @@ the relocator wait for its word too.
 ## The collection
 
 `collectOwnNursery` (the owner at its allocation slow path, registers
-flushed, the slow path's kept oop in `youngHeld`), `openYoungCollection`,
+flushed, the slow path's kept oop in `Worker.kept`), `openYoungCollection`,
 `collectYoung`, in `Owner.swift` and `Collect.swift`:
 
 1. **Open** (mutex): wait, servicing rounds and parking, while a stop is
@@ -86,7 +86,7 @@ flushed, the slow path's kept oop in `youngHeld`), `openYoungCollection`,
    acknowledged by proxy under the mutex (a blocking one's flushed stack
    scanned). H0's work clears the participant's deletion buffer for k; H1's
    scans its stack (`scanOwnStack`: the current Process from its base to the
-   flushed sp, `current`, receiver and method registers, `youngHeld`; the
+   flushed sp, `current`, receiver and method registers, `Worker.kept`; the
    host worker also the root registry), marks its Process scanned, publishes
    its buffers for k, and for an offloaded owner records the new half
    allocated so far. `afterH1[k]` is set between the two rounds.
@@ -668,7 +668,9 @@ Module 3 (`Workers/`, `Processes/`):
   moved here from module 6 (`epoch`, `hazardsHeld`, `enterWindow`),
   `epochsOn`, `young`; `WorkerShared` lines for the marker and the collector
   too.
-- `Worker.youngHeld` (the allocation slow path's kept oop, an H1 root).
+- `Worker.kept` (`youngHeld` until 2026-12-27; the allocation slow path's
+  kept oop, an H1 root, and since then a root of every stop:
+  docs/modules/kept-across-stops.md).
 - `runSlice` runs the resume scan; `createProcess` sets a new record's scan
   words; primitive 29's shell call is a blocking region.
 - `TurnStats.youngNs`, `acks`; `VMConfig.young`; `VM.start` and `shutdown`

@@ -117,6 +117,12 @@ struct VMConfig: Sendable {
         get { nativeTier?.depSwitches ?? NativeDepTestSwitches() }
         set { nativeTier = NativeTierConfig(nativeTier, depSwitches: newValue) }
     }
+    /// What a worker keeps across a stop: its broken variants
+    /// (Workers/KeptWord.swift).
+    var keptSwitches: KeptTestSwitches {
+        get { nativeTier?.keptSwitches ?? KeptTestSwitches() }
+        set { nativeTier = NativeTierConfig(nativeTier, keptSwitches: newValue) }
+    }
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -548,12 +554,15 @@ final class NativeTierConfig: Sendable {
     /// Calling C, part 1 (docs/modules/ffi-call.md): what the host hands
     /// the VM for calling C (nil: it calls none).
     let foreign: ForeignConfig?
+    /// What a worker keeps across a stop (Workers/KeptWord.swift).
+    let keptSwitches: KeptTestSwitches
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
          testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil,
          compileSwitches: NativeCompileTestSwitches? = nil, jit: NativeJitConfig?? = nil,
-         depSwitches: NativeDepTestSwitches? = nil, foreign: ForeignConfig?? = nil) {
+         depSwitches: NativeDepTestSwitches? = nil, foreign: ForeignConfig?? = nil,
+         keptSwitches: KeptTestSwitches? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -566,5 +575,6 @@ final class NativeTierConfig: Sendable {
         self.jit = jit ?? o?.jit
         self.depSwitches = depSwitches ?? o?.depSwitches ?? NativeDepTestSwitches()
         self.foreign = foreign ?? o?.foreign
+        self.keptSwitches = keptSwitches ?? o?.keptSwitches ?? KeptTestSwitches()
     }
 }

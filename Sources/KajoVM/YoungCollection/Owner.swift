@@ -18,8 +18,9 @@ func collectOwnNursery(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, h
     let k = unsafe w.pointee.index
     let c = unsafe y.counters(k)
     let a = unsafe y.pointee.nursery.alloc(k)
-    unsafe w.pointee.youngHeld = held.raw
-    defer { unsafe w.pointee.youngHeld = 0 }
+    // Kept already when the slow allocation called: then this changes nothing.
+    let keptBefore = unsafe beginKeeping(w, held)
+    defer { unsafe endKeeping(vm, w, held, keptBefore) }
     // Allocation stalls: a background worker's collection is promised room
     // below the soft limit only; refused, the worker stalls for the
     // collector, and a stall a cycle justified is followed by a full

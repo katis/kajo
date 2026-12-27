@@ -140,6 +140,7 @@ work.
 | SAFE-15 | After a VM's end the image the host holds is whole: it verifies, saves, loads and runs. | vm-teardown.md | `test VMEndTests.swift theImageIsWholeAfterTheVMEnds` |
 | SAFE-16 | VM workers are OS threads, never Swift Tasks. | AGENTS.md | none |
 | SAFE-17 | There is no global mutable state: everything hangs off one VM state struct, each lock beside the state it guards. | AGENTS.md | none |
+| SAFE-18 | An object that only a local of the VM names is in its worker's kept word or in the pending table across every point where the worker can park; the word is 0 outside an allocation. | kept-across-stops.md, model young-collection | `variant KeptTestSwitches.stopIgnoresKept`, `variant KeptTestSwitches.allocationSetsNoKept`, `variant KeptTestSwitches.forwardLeavesKept`, `variant KeptTestSwitches.keptLeftSet`, `verifier "a worker keeps an object outside an allocation"`, `test KeptLoopTests.swift threeArgumentsAreWholeUnderRealStops`, `test KeptKernelLoopTests.swift threeArgumentsAreWholeUnderGarbageCollect`, `model KeptWordTests.swift theClaimsHold` |
 
 ## INT: the interpreter and the object model
 

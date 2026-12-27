@@ -242,7 +242,9 @@ struct CacheEntry {
     /// the heap has no run for it or the count passes the count field:
     /// the primitive fails and the kernel reports it, never a VM error
     /// (a program asking for 100 MB in a 64 MB heap is not out of memory
-    /// for everything else).
+    /// for everything else). `extra` is kept for the allocation itself, not
+    /// for the polled zeroing and the cycle's start after it: a caller whose
+    /// object nothing else holds cannot use it for a long byte object.
     @inline(never)
     func allocateLarge(_ cls: UInt64, count: Int, bytes: Bool, keeping extra: Oop = .none) -> Oop {
         guard count >= 0, count <= (bytes ? Header.maxByteLength : Header.maxLargeCount) else { return .none }
@@ -267,6 +269,8 @@ struct CacheEntry {
             // park for it and try again before stopping it ourselves.
             let w = unsafe workerOf(state)
             let keep = extra == .none ? [nilObject] : [nilObject, extra]
+            let keptBefore = unsafe beginAllocationKeeping(vm, w, extra)
+            defer { unsafe endKeeping(vm, w, extra, keptBefore) }
             // Allocation stalls: a background worker that finds no room
             // stalls for the collector (docs/modules/allocation-stalls.md),
             // its retry being the allocation itself; a stall a cycle

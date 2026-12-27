@@ -360,6 +360,7 @@ func forwardPendingRoots(_ vm: VMPointer, from: [Oop], to: [Oop]) -> Int {
             n += 1
         }
     }
+    n += unsafe forwardKept(vm, map)
     return n
 }
 
