@@ -303,3 +303,15 @@ the next person does.
    red cannot tell slow from stuck, the test is first made to print
    its time, then the gate runs once more under a rule written before
    it, with the next red's meaning said (decision 156).
+ - A brief for a fault found by reading names the rules that could
+   already refuse the order, and part 1 makes the order before anything
+   is built. The brief for the install's checks said a method could be
+   installed into a class reshaped while its primitive waited. Part 1
+   could not make it: the method lies on the installing Process's
+   stack and the running-frame rule refuses the class change. Four of
+   the brief's seven positions were wrong; what was built came from
+   what part 1 found instead (decision 157).
+ - After a review's fix, ask again which test fails if each check
+   moves. Refusing a removed class outright took away the only order
+   that showed primitive 97's checks inside its stop; the row says so
+   now, and no test holds the verifier there (decision 157).

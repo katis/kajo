@@ -487,3 +487,10 @@ the next person does.
    site that allocates or can wait, with what holds each oop used
    after it (decision 156). Make that table before the design, not
    after the review.
+ - A stop that can be waited for more than once is a retrying stop,
+   whatever its flag says: search for the waits, not for the flag. A
+   table of every caller of `stopWorld(retry: true)` called the
+   allocation's stops sound; the slow way of an allocation is
+   `stopWorld(retry: false)` inside `while true`, and `basicNew` reads
+   its class's slot count before it. The review's probe made instances
+   with another count (decision 157).

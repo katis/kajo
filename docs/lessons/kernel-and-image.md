@@ -299,3 +299,9 @@ the next person does.
    tests that prints 14, under either toolchain, because an escape code
    sits between the position and the word. Count on the stripped text, and
    say which targets the count covers.
+ - A new way for a class to be sealed is asked at every place that
+   treats a sealed class specially. Removing a class seals it (147),
+   and the install primitive let a method that only sends extend any
+   sealed class (9b): so a removed class took a method on its class
+   side, and once the class was freed the saved image was refused at
+   load. Found by a review's probe with no race at all (decision 157).

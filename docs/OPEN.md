@@ -10,21 +10,21 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Primitives 97 and 98 (a method installed or removed) check the
-   method with `verifyHeapMethod` and then call `stopWorld(retry:
-   true)`, in which the worker may park for another worker's class
-   change; the method is then installed in a class whose shape it was
-   not checked against. Read by the build agent of 156 and
-   then by the main session (`primInstallMethod`,
-   `ObjectModel/ObjectModelPrimitives.swift`: `installTarget` and
-   `verifyHeapMethod` run before the stop, nothing is checked again in
-   it; the primitive's locals for the class and the method are used
-   after the wait as well). Stands by reading, not shown. A trust
-   boundary: a fix of its own, the checks made inside the
-   stop, with a test that makes the order (a class change in the wait)
-   and fails before the fix. Briefed 2026-12-27 with `redefine`'s list
-   (below, the leads of 156) as its second fault:
-   `docs/modules/install-in-the-stop.md`.
+1. An allocation made after a size was read (157): `basicNew` (3, 4)
+   reads its class's slot count and then allocates, the slow way of an
+   allocation parks for another worker's stop in a loop
+   (`allocateOld`, `allocateYoungSlow`: a stop without the retry flag
+   inside `while true`), and a redefinition in that wait changes the
+   count; the instance is made with the old one. Shown by the review
+   under `collectAtEveryAllocation` beside a redefinition (2 of 1500
+   instances with another count), 0 in three runs of a million with no
+   stress flag. By reading the same: `shallowCopy` (96), the address
+   and structure answers of a C call (`foreignAnswer`,
+   `foreignMakeAhead`), and 123, 127, 130 and 131 on a short String
+   beside a `become:`. A module of its own with a brief: it is the
+   allocation's slow path, so a cost rule written first, and a test
+   that makes the order. The table of every caller is in
+   `docs/modules/install-in-the-stop.md`, "Position 6".
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
@@ -44,6 +44,14 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
+ - The verifier inside the stop of an install (157), to overturn if it
+   reads wrong: primitive 97 runs `verifyHeapMethod` with the world
+   stopped, 274 microseconds for the kernel's largest method where the
+   stop was 1, about 4.5 for the median method; a development image
+   only. No order can be made in which it matters (the method lies on
+   a stack and the running-frame rule refuses the class change), so no
+   test fails if it moves back out. Recommended: keep, one place for
+   the checks and no leaning on another rule.
  - D10 is withdrawn by the main session after step R1 (153), to restore
    if it reads wrong: an eventual send to a local object no longer runs
    at once, because a test with a local stand-in passed where the real
@@ -195,17 +203,25 @@ Nothing here blocks work.
  - Read in the code beside the fix of what a worker keeps across a
    stop, none shown by a run (156;
    `docs/modules/kept-across-stops.md`, "The sweep"):
-   `redefine` walks the earlier versions of the methods while it
-   allocates their stubs, and a collection in one of those allocations
-   can free the versions not yet reached (`ObjectModel/LiveClasses.swift`;
-   the small fix: the list goes into what the loop keeps before the
-   loop). A finalization's signal has no root of its own
+   a finalization's signal has no root of its own
    (`Nursery/Finalization.swift`). The uses of an `ExternalBytes`'
    memory are keyed by the oop of a cell another Process can make
    garbage during the call (`Foreign/ForeignCall.swift`). `growBucket`
    compares a bucket by oop after an allocation that can wait
    (`ObjectModel/Strings.swift`); SAFE-18 as worded does not hold
    there until it is settled.
+ - Beside the checks a primitive makes in its own stop (157): a call
+   of 97, 98, 143, 167, 168 or 8 that is refused stops the world now,
+   not measured beside a program refused often. A redefinition in a
+   full heap keeps earlier versions nothing else names until it ends
+   and can answer "the heap is full"; a refused attempt leaves its
+   stubs until a collection. A worker's `kept` word or result register
+   naming a method refuses the redefinition (nothing in the product
+   puts one there). `Worker.primitiveMethod` naming a method the
+   change removes is read, not shown. 143 makes a method for a removed
+   class, for a debugger by the builder's reading; not tested. The
+   review's four tests ran against the first build, not the starting
+   commit.
  - What a worker keeps is one word in the model and two in the code
    (156). That the second adds no interleaving is argued in
    `docs/models/young-collection.md`, not checked.
@@ -303,9 +319,12 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
- - `tsan-load` took 9685 and 9548 s of its 10800 s in two daytime runs
-   on 2026-12-27 (156), 7794 s the night before and 5996 s the night
-   before that. The compiler shard is the long one (8620 s). Past the
+ - `tsan-load` took 9685, 9548 and 9769 s of its 10800 s in three
+   daytime runs on 2026-12-27 (156, 157), 7794 s the night before and
+   5996 s the night before that. The compiler shard is the long one
+   (8812 s). `InstallInTheStopTests` builds its image for every test
+   (its longest wait there 58.7 s of 120): one image for the suite is
+   a small change to the test alone, not made. Past the
    9000 s at which it was to be read again, and not read: the weekly
    run of 2026-12-28 is next. A red there on its seconds alone is the
    bound's, not a change's; what moves to the weekly run or what the
@@ -419,6 +438,9 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
+A primitive's checks in its own stop (157): no night and no weekly run
+has run it, `test-release` has not run whole with it, no device has,
+and on Linux the fast gate's `linux` alone.
 What a worker keeps across a stop (156): no night and no weekly run has
 run it, `test-release` has not run whole with it, no device has, and on
 Linux the fast gate's `linux` alone.
