@@ -10,24 +10,22 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. An allocation made after a size was read (157): `basicNew` (3, 4)
-   reads its class's slot count and then allocates, the slow way of an
-   allocation parks for another worker's stop in a loop
-   (`allocateOld`, `allocateYoungSlow`: a stop without the retry flag
-   inside `while true`), and a redefinition in that wait changes the
-   count; the instance is made with the old one. Shown by the review
-   under `collectAtEveryAllocation` beside a redefinition (2 of 1500
-   instances with another count), 0 in three runs of a million with no
-   stress flag. By reading the same: `shallowCopy` (96), the address
-   and structure answers of a C call (`foreignAnswer`,
-   `foreignMakeAhead`), and 123, 127, 130 and 131 on a short String
-   beside a `become:`. A module of its own with a brief: it is the
-   allocation's slow path, so a cost rule written first, and a test
-   that makes the order. The table of every caller is in
-   `docs/modules/install-in-the-stop.md`, "Position 6". Briefed
-   2026-12-27: `docs/modules/size-read-before-allocation.md`; part 1
-   (show and measure) that evening, nothing built before the weekly
-   run of 2026-12-28 is read.
+1. An allocation made after a size was read (157;
+   `docs/modules/size-read-before-allocation.md`, "As measured"). Part 1
+   made every order on 2026-12-27 with no stress flag, release, five
+   rounds alike; nothing is fixed. A redefinition in the wait of an
+   allocation's slow way: `basicNew` (3, 4), `shallowCopy` (96) and the
+   address answer of a C call make an instance with the old count, and
+   such an instance makes every later change of its class fail while it
+   lives. A `become:` in the wait, which a release image does not
+   refuse: `shallowCopy` reads past its source, and takes a byte
+   object's bytes for its slots, so a program chooses a reference word;
+   123, 127, 130 and 131 copy past the receiver's end or answer
+   ill-formed UTF-8, a long String included (17.8 MB from a receiver of
+   2 bytes). By reading only: 129 (`internSlow`). The kernel's tests
+   parked in the slow way 0 times in seven runs of about 2400 each. The
+   fix is open question 1, with the owner (below). Nothing is built
+   before the weekly run of 2026-12-28 is read.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
@@ -47,6 +45,19 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
+ - Where the fix for a size read before an allocation lives
+   (`docs/modules/size-read-before-allocation.md`, open question 1).
+   Recommended, by part 1's numbers: the change refuses. A worker in
+   the slow way of an allocation shows the class it allocates for, and
+   a parked worker's running primitive shows its receiver and
+   arguments; a redefinition of that class and a `become:` of one of
+   those objects are refused, the first with "try again" as beside a
+   running method, the second as primitive 8 fails for a read-only
+   object. Nothing is added to the fast way. The other way (the caller
+   reads again) has no new refusal, changes every caller, and has made
+   the wrong object before it notices. Asked 2026-12-27; with no
+   answer the main session builds the recommended one after the weekly
+   run of 2026-12-28, for the owner to overturn.
  - The verifier inside the stop of an install (157), to overturn if it
    reads wrong: primitive 97 runs `verifyHeapMethod` with the world
    stopped, 274 microseconds for the kernel's largest method where the
@@ -213,6 +224,17 @@ Nothing here blocks work.
    compares a bucket by oop after an allocation that can wait
    (`ObjectModel/Strings.swift`); SAFE-18 as worded does not hold
    there until it is settled.
+ - Seen beside the size read before an allocation (part 1 of
+   `docs/modules/size-read-before-allocation.md`, none followed). A
+   polled copy (`shallowCopy`, `replaceFrom:to:with:startingAt:`, the
+   byte copies) asks after a poll for the same count, not the same
+   kind: read, not shown. No check compares an instance's count with
+   its class, neither the heap verifier nor the loader: an image with
+   a wrong one saves and loads. After ExternalAddress gained a
+   variable, 18 580 of a test's 20 000 C calls were refused (the VM
+   reads ExternalBytes' slots by number): not explained. A test VM
+   whose heap has no region for nurseries runs the stop-the-world
+   young mode and says nothing (`YoungShared.install`).
  - Beside the checks a primitive makes in its own stop (157): a call
    of 97, 98, 143, 167, 168 or 8 that is refused stops the world now,
    not measured beside a program refused often. A redefinition in a

@@ -747,3 +747,10 @@ the next person does.
    margin line it read 37 and 40 s under the loaded sanitizer, against
    0.17 s with no load (decision 156). Every request a test waits for
    prints its time against its bound.
+ - A test that names a collector's mode asserts the mode it got. A
+   test VM whose heap has no region for nurseries runs the
+   stop-the-world young mode and says nothing: the first runs of a
+   part 1 were that by mistake, and by its source so was the probe of
+   a review that meant to run with a nursery (the size read before an
+   allocation, 2026-12-27). The check is one line,
+   `hasYoungCollection`.
