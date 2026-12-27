@@ -47,17 +47,17 @@ Nothing here blocks work.
    (recommended by class); agent code in a Release app, later.
  - Where the fix for a size read before an allocation lives
    (`docs/modules/size-read-before-allocation.md`, open question 1).
-   Recommended, by part 1's numbers: the change refuses. A worker in
-   the slow way of an allocation shows the class it allocates for, and
-   a parked worker's running primitive shows its receiver and
-   arguments; a redefinition of that class and a `become:` of one of
-   those objects are refused, the first with "try again" as beside a
-   running method, the second as primitive 8 fails for a read-only
-   object. Nothing is added to the fast way. The other way (the caller
-   reads again) has no new refusal, changes every caller, and has made
-   the wrong object before it notices. Asked 2026-12-27; with no
-   answer the main session builds the recommended one after the weekly
-   run of 2026-12-28, for the owner to overturn.
+   The owner on 2026-12-27, of the main session's recommendation that
+   the change is refused: "Failing `become:` randomly seems awful for
+   DX and reliability." Withdrawn: a failed primitive 8 is the
+   program's error 'become: refused', and this one would come by
+   chance. Asked instead: the primitive starts over. A worker counts
+   its own parks; an allocation's slow way that parked places no
+   object and says so, and a primitive that read a size begins again
+   from its top. No refusal, no word another worker reads, nothing on
+   the fast way; every caller that reads a size changes, and a check
+   lists them so that a later one is not forgotten. Not built before
+   the owner answers.
  - The verifier inside the stop of an install (157), to overturn if it
    reads wrong: primitive 97 runs `verifyHeapMethod` with the world
    stopped, 274 microseconds for the kernel's largest method where the

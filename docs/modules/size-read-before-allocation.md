@@ -244,6 +244,21 @@ Decisions; part 1 gives the numbers for the first.
     of primitive 8, as for a read-only object (recommended), or an
     error that names the cause.
 
+**The owner, 2026-12-27, on question 1:** "Failing `become:` randomly
+seems awful for DX and reliability." The first option is withdrawn for
+`become:` and, by the same argument, not built for a redefinition
+either: a correct program's call does not fail by chance. Put to the
+owner instead, and not built before an answer: **the primitive starts
+over.** A worker counts its own parks (the word part 1's counter used,
+`count/counter.patch`); a slow way that parked places no object and
+answers "start over", and a primitive that read a size runs again from
+its top. This is the second option with part 1's objection met: no
+wrongly sized object is made, because nothing is placed after a park.
+No refusal, no word another worker reads, nothing on the fast way.
+Every open row of position 7 changes, and a check lists the callers
+that read a size so that a later one is not forgotten. Questions 2 and
+3 fall away with it.
+
 ## As measured
 
 Part 1, 2026-12-27, by the build agent, on f674098d (its product code is

@@ -315,3 +315,12 @@ the next person does.
    moves. Refusing a removed class outright took away the only order
    that showed primitive 97's checks inside its stop; the row says so
    now, and no test holds the verifier there (decision 157).
+ - A fix for a race does not make a correct program's call fail by
+   chance. A recommendation that a `become:` be refused while another
+   worker waits in an allocation was called cheap because primitive 8
+   already fails for a read-only object; that failure is the
+   program's own and comes every time, this one would have been the
+   error 'become: refused' once in thousands of runs. The owner:
+   "awful for DX and reliability" (the size read before an
+   allocation, 2026-12-27). Before recommending a refusal, read what
+   the program sees when it comes, and whether the program caused it.
