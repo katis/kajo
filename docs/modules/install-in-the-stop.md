@@ -224,3 +224,91 @@ Build the recommended option; decisions only.
     the method no longer fits: recommended the plain failure, as if the
     change had come first.
  3. B: hold the list (recommended: a few lines) or walk without a list.
+
+## As measured
+
+Part 1, 2026-12-27, by the build agent, on c0412df6 (its product code is
+3ba3f01f's) with one seam and nothing else: a test's hook that a primitive
+runs right before its own stop (`ownStopHookKind`). The seam and the tests
+are kept as `part1-seam.patch` and `part1-tests.swift`; every file named here
+is under `~/kajo-scratch/install-in-the-stop/`, the runs in `runs/`
+(`start-debug-*.txt`, `start-release-*.txt`).
+
+### What the brief had wrong
+
+- **Positions 1 and 2 cannot be made. A method being installed is never
+  reshaped away.** The method lies on the installing Process's stack while
+  its primitive waits, and the running-frame rule (IMG-6, `runningMethod`)
+  refuses a class change that finds a method of the class in any stack word,
+  an argument included. The other worker's redefinition is refused: "the
+  Process 1 runs S>>getB, a method of a class being reshaped", with the
+  method in its class's dictionary and with it taken out first. The class
+  keeps its two slots, the install answers its class, the saved image loads.
+  So the most serious reading of fault A, a method that reads past its
+  object, does not happen by this way.
+- **A stack is not rewritten by a forward** ("What is known": "where a
+  stop's roots find them and a forward rewrites them"). `becomeForward`
+  rewrites the heap, the root registry and the class table;
+  `forwardPendingRoots` the pending table and the workers' words. No forward
+  names an object on a stack, because of the same rule. The copies in
+  `PrimitiveCall` and the stack's words are always the same oops, so nothing
+  has to be read again.
+- **A class cannot be removed while the wait holds it** either: `removeClass`
+  refuses a class on another Process's stack. But it does not look for the
+  metaclass, and `primFreeObsoleteClasses` (163) looks for neither. Position
+  3 stands on the class side only.
+- **The four callers in "What is known" are not the callers.** There are
+  more; the table is below.
+
+### The positions
+
+| | Result on the starting commit | What the test read |
+|---|---|---|
+| 1 | cannot be made: the running-frame rule | the redefinition refused, `slots=2 installed=true image=loads` |
+| 2 | cannot be made: the same | the same, the method taken out of the dictionary first; neither the stub nor a freed entry |
+| 3 | **stands**, on the class side of a removed class that 163 frees in the wait | 97 answers its receiver, a metaclass in no class table any more, and gives it a method dictionary (`registered=false installed=true`); the saved image loads. `PrimitiveRule.swift` relies on such a metaclass having no dictionary |
+| 4 | **stands**, twice | the class is removed in the wait: 98 on its class side answers success and gives the emptied metaclass a new dictionary. Two removals of one extension of a sealed class: both answer success. The saved image loads |
+| 5 | **stands** | debug: `ObjectMemory.swift:206: Assertion failed`, the read of a freed entry. Release, with the collection at the first stub: 2 of 6 versions forwarded, nothing said. Release, with it at a later stub: **the process ends with signal 5**, the precondition "forwarding the replaced methods failed after every check" (`start-release-room-6.txt` to `-10.txt`) |
+| 6 | **wrong**: three more callers have the shape | below |
+| 7 | **wrong, within the limit**: the largest is 274 microseconds, not under 100 | below |
+
+What 3 and 4 do is small: a wrong answer and an empty or useless dictionary.
+Position 5 ends a development image whose heap is nearly full.
+
+### Position 6: who stops the world with a retry
+
+| Caller | Reads before the stop | Uses in it | |
+|---|---|---|---|
+| 97, 98 `primInstallMethod` | the class's registration and seal, the subject, the method's verification | installs | positions 3 and 4 |
+| 143 `primMakeMethod` | the class's registration and its index | makes and verifies the method against the index | **the same shape**: with the class freed in the wait it made a method of an unregistered metaclass (`start-debug-aMethodIsNot.txt`) |
+| 167, 168 `instanceClassFlags` | the classes' registration and indices | walks for the indices | **the same shape**: with the class freed and another defined in the wait, `S class`'s instances were `{Newer}` (`start-debug-instancesAre.txt`) |
+| 8 `Machine.become` | the classes' seals, the read-only bits | exchanges | **the same shape**: an object made read-only in the wait was exchanged (`start-release-aBecomeAsks.txt`: `a=[2, 1]`) |
+| 169, 170 | nothing but the limit | the target, compared by oop, on the stack | sound |
+| 145, 146, 147, 163 through `inStop` | nothing (the release flag is never cleared) | all read in the stop | sound |
+| 11, 12, the poll's, `runDueFullCollection`, `scavengeNow`, the stress stop | nothing | collect | sound |
+| `Strings.swift`, `bucketAtLargest` | the bucket | asks again for a hole | sound: a bucket at the largest size is not replaced; `growBucket` is another lead |
+| `LargeObjects.swift`, `Pacing.swift`, `Owner.swift`, `YoungAllocation.swift` | that a cycle or a collection is wanted | each looks again, or collects once more than needed; the object kept is in the kept word or pending | sound |
+| `SavedProcesses.swift`, the save | that no other Process runs | asks again in the stop, and tries again | sound |
+| `VM.swift`, `NurseryHost.swift`, `YoungHost.swift`, `MarkingHost.swift`, `Marker.swift` | the host's arguments, the phase | the host's roots; `replaceMethodInStop` and `forwardMethods` (tests) check in the stop | sound |
+
+### Position 7
+
+`verifyHeapMethod` over the 2763 methods of the kernel image that are no
+block method (each verifies its block methods), release, 15 readings of
+each, three runs (`verify-cost-1.txt` to `-3.txt`; `ZZVerifyCostProbe.swift`):
+the median method takes 4.5 microseconds, the largest 274, 274 and 277
+(`Compiler>>genInlined:in:on:value:`, 1699 bytes). Seven methods more pass
+100. `sealedExtensionProblem`'s largest is 31. Under the 1 millisecond that
+would have stopped the module.
+
+### A lead beside position 5, not this module's
+
+The loop that stubs earlier versions skips every method in `fresh`, which is
+meant to be what the redefinition made but starts from all the stop's roots.
+A method that only a pending root or a worker's word names is therefore
+neither forwarded nor refused. Shown with a pending root the test makes
+(`lead-pending-root.txt`): after S lost its slot `b` the version reads
+"instance variable 1 outside 0..<1", which IMG-7 forbids. Read, not shown:
+`Worker.held` (a Process being made for a method the change removes) and
+`Worker.primitiveMethod` (a `doesNotUnderstand:` handler the change removes)
+are such words, and the method then runs against the new shape.
