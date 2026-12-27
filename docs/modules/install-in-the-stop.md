@@ -2,6 +2,9 @@
 
 ## Status
 
+Built 2026-12-27 by a build agent, not reviewed yet ("As measured" and "As
+built" below; no gate has run). What follows is the brief as it was written.
+
 Brief, 2026-12-27, by the main session while the owner was away ("Keep
 working on this, independently"). Two faults that the build of what a
 worker keeps across a stop found beside its own work and did not fix
@@ -282,7 +285,7 @@ Position 5 ends a development image whose heap is nearly full.
 | 97, 98 `primInstallMethod` | the class's registration and seal, the subject, the method's verification | installs | positions 3 and 4 |
 | 143 `primMakeMethod` | the class's registration and its index | makes and verifies the method against the index | **the same shape**: with the class freed in the wait it made a method of an unregistered metaclass (`start-debug-aMethodIsNot.txt`) |
 | 167, 168 `instanceClassFlags` | the classes' registration and indices | walks for the indices | **the same shape**: with the class freed and another defined in the wait, `S class`'s instances were `{Newer}` (`start-debug-instancesAre.txt`) |
-| 8 `Machine.become` | the classes' seals, the read-only bits | exchanges | **the same shape**: an object made read-only in the wait was exchanged (`start-release-aBecomeAsks.txt`: `a=[2, 1]`) |
+| 8 `Machine.become` | the classes' seals, the read-only bits | exchanges | **the same shape**: an object made read-only in the wait was exchanged (`start-final-anObjectMade.txt`: `values=[2, 1]`) |
 | 169, 170 | nothing but the limit | the target, compared by oop, on the stack | sound |
 | 145, 146, 147, 163 through `inStop` | nothing (the release flag is never cleared) | all read in the stop | sound |
 | 11, 12, the poll's, `runDueFullCollection`, `scavengeNow`, the stress stop | nothing | collect | sound |
@@ -312,3 +315,72 @@ neither forwarded nor refused. Shown with a pending root the test makes
 `Worker.held` (a Process being made for a method the change removes) and
 `Worker.primitiveMethod` (a `doesNotUnderstand:` handler the change removes)
 are such words, and the method then runs against the new shape.
+
+## As built
+
+2026-12-27, by the build agent. No gate, sanitizer run, `just arc-check` or
+reading of the bar's rule has been made: they come after the review.
+
+**Fix A** (`Sources/KajoVM/Workers/OwnStop.swift` states the rule;
+`primInstallMethod`, `installRefusal`). Primitives 97 and 98 make every check
+in their stop: the class's registration and seal, the subject of a sealed
+class's extension, the method's class, selector and verification. Before the
+stop they read the argument count, the release flag and that the selector is
+a Symbol, which nothing changes. A refusal answers what it answered; the
+String is made after the stop. The path with no VM makes the same checks in
+the same order. Open question 1 as recommended: the checks in the stop.
+Question 2 as recommended: the plain failure.
+
+The verifier runs in the stop although positions 1 and 2 cannot be made. The
+part says a position that cannot be made gets no fix, but the class's index,
+which the verifier takes, is what positions 3 and 4 make stale, so one place
+for all the checks is less code than two; and the install no longer leans on
+the running-frame rule.
+
+**The other callers** (part 4), the same way and with the same switch: 143
+finds the class's index in its stop, 167 and 168 read the classes there, 8
+asks there whether an object is sealed or read-only.
+
+**What it costs.** A call of 97, 98, 143, 167, 168 or 8 that is refused now
+stops the world, where most refusals did not. The stop of 97 is longer by the
+verifier's time (position 7).
+
+**Fix B** (`redefine`). The earlier versions the loop will forward are found
+first and are in the stop's list of roots before the first stub is allocated.
+They stay in it until they are forwarded, so the later allocations (the
+dictionaries, the pools) do not free them either. A redefinition in a full
+heap can now be refused ("the heap is full") where it went on with freed
+entries. A version that is found freed or taken by a stub refuses the change
+before anything changed; only the broken variant gets there. Question 3 as
+recommended.
+
+**Nothing a stop roots or forwards changed**, so no model did.
+
+**The switches** (`OwnStopTestSwitches`, behind `NativeTierConfig`):
+`checksBeforeStop` and `versionsNotHeld`. The rows are IMG-15 and IMG-16;
+IMG-6 names the two tests that hold positions 1 and 2.
+
+**The tests** (`Tests/KajoCompilerTests/InstallInTheStopTests.swift`).
+Worker 1's Process is held at the hook until another Process has asked for its
+stop, and then parks inside `stopWorld`: each test asserts from the stops'
+records that it parked there and that its own stop came later. Each saves the
+image afterwards and loads it. With the starting commit's product code
+(3ba3f01f and the seam) every one fails but the reshape's, which passes there
+too (`start-final-*.txt`); the versions' second case ends that process with
+signal 5. In part 1 the become's test made its order wrongly at first (the
+object became read-only after the exchange); the evidence in the table above
+is from the corrected test.
+
+The kernel's test, `LiveClassTest>>testAnInstallThatWaitsRefusesTheReshape`:
+a Process that holds a method waits for the registry on its way into
+`addSelector:withMethod:`, and the class change beside it is refused. The
+kernel cannot make the orders of positions 3 and 4: nothing in Smalltalk
+stands between a primitive's checks and its stop, and `addSelector:`,
+`removeSelector:` and a redefinition take one lock.
+
+**Run so far**, in `runs/`: the new suite in debug and 20 of 20 in release
+(`release-20/`); the bar's suites and their neighbours in debug
+(`suites-debug.txt`: `LiveInstallTests`, `LiveClassTests` and others, 82
+tests); the kernel's `Live*` tests, 21 of 21 (`kernel-live-debug.txt`);
+`SwitchTableTests` and `InvariantsTests` (`tables-debug.txt`). No expected
+result changed.

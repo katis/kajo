@@ -77,12 +77,16 @@ func instancePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     case 167:
         guard c.argc == 2, c.arg1.isSmallInteger else { return .none }
         let limit = c.arg1.smallIntegerValue
-        guard limit >= 0, limit <= InstancePrimitives.maxLimit, let classes = instanceClassFlags(m, c.arg0) else { return .none }
-        return allInstances(m, classes: classes, limit: Int(limit), keeping: [c.arg0])
+        guard limit >= 0, limit <= InstancePrimitives.maxLimit else { return .none }
+        return allInstances(m, of: c.arg0, limit: Int(limit))
     case 168:
-        guard c.argc == 1, let classes = instanceClassFlags(m, c.arg0) else { return .none }
+        guard c.argc == 1 else { return .none }
         var n = -1
-        inInstanceStop(m, keeping: [c.arg0]) { om, _, building in n = om.walkInstances(of: classes, building: building) { _ in true } }
+        let before = classesBeforeStop(m, c.arg0)
+        inInstanceStop(m, 168, keeping: [c.arg0]) { om, _, building in
+            guard let classes = before ?? instanceClassFlags(m, c.arg0) else { return }
+            n = om.walkInstances(of: classes, building: building) { _ in true }
+        }
         return n < 0 ? .none : Oop(smallInteger: Int64(n))
     case 169:
         guard c.argc == 2, c.arg1.isSmallInteger else { return .none }
@@ -93,7 +97,7 @@ func instancePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard c.argc == 1 else { return .none }
         var n = -1
         let target = c.arg0
-        inInstanceStop(m, keeping: [target]) { om, _, building in
+        inInstanceStop(m, 170, keeping: [target]) { om, _, building in
             var words: UInt64 = 0
             n = om.walkPointers(to: target.raw, building: building, words: &words) { _ in true }
             noteStopWords(m, words)
@@ -105,7 +109,9 @@ func instancePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
 }
 
 /// A flag per class index for the Behavior `o`, or for each Behavior of the
-/// Array `o`; nil (the primitive fails) for anything else.
+/// Array `o`; nil (the primitive fails) for anything else. Read in the stop
+/// that walks (Workers/OwnStop.swift): another worker's may free a class and
+/// give its index to another.
 private func instanceClassFlags(_ m: Machine, _ o: Oop) -> [Bool]? {
     let om = m.om
     var flags = [Bool](repeating: false, count: om.classCount)
@@ -128,15 +134,22 @@ private func instanceClassFlags(_ m: Machine, _ o: Oop) -> [Bool]? {
     return add(o) ? flags : nil
 }
 
+/// The broken variant's reading, before the stop.
+private func classesBeforeStop(_ m: Machine, _ o: Oop) -> [Bool]?? {
+    guard let vm = unsafe workerOf(m.state).pointee.vm else { return nil }
+    return unsafe vm.pointee.checkedBeforeStop { instanceClassFlags(m, o) }
+}
+
 /// Run `work` in a stop of kind `instances` after the promote-all hook,
 /// with the stop's roots and the objects polled primitives are still
 /// building (pending roots marked so, which no walk answers: the review
 /// fixes, item 2); `work` does not run when the hook leaves anything
 /// young. Outside a VM (a lone interpreter) with this interpreter's roots.
-private func inInstanceStop(_ m: Machine, keeping: [Oop],
+private func inInstanceStop(_ m: Machine, _ n: Int, keeping: [Oop],
                             _ work: (ObjectMemory, _ roots: () -> [Oop], _ building: Set<UInt64>) -> Void) {
     let om = m.om
     if let vm = unsafe workerOf(m.state).pointee.vm {
+        unsafe beforeOwnStop(workerOf(m.state), n)
         unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: keeping) { stop in
             unsafe markStop(vm, .instances)
             guard om.prepareOldSpaceOperation(stop.roots()).isEmpty else { return }
@@ -160,7 +173,7 @@ private func noteStopWords(_ m: Machine, _ words: UInt64) {
 private func pointersTo(_ m: Machine, _ target: Oop, limit: Int) -> Oop {
     var answer = Oop.none
     let ctx = unsafe m.state.pointee.context
-    inInstanceStop(m, keeping: [target]) { om, roots, building in
+    inInstanceStop(m, 169, keeping: [target]) { om, roots, building in
         var words: UInt64 = 0
         defer { noteStopWords(m, words) }
         // One walk into a host buffer, then the Array filled from it: the
@@ -201,10 +214,12 @@ private func pointersTo(_ m: Machine, _ target: Oop, limit: Int) -> Oop {
 
 /// Primitive 167's two walks and the allocation between them (see the
 /// file's comment).
-private func allInstances(_ m: Machine, classes: [Bool], limit: Int, keeping: [Oop]) -> Oop {
+private func allInstances(_ m: Machine, of o: Oop, limit: Int) -> Oop {
     var answer = Oop.none
     let ctx = unsafe m.state.pointee.context
-    inInstanceStop(m, keeping: keeping) { om, roots, building in
+    let before = classesBeforeStop(m, o)
+    inInstanceStop(m, 167, keeping: [o]) { om, roots, building in
+        guard let classes = before ?? instanceClassFlags(m, o) else { return }
         var n = 0
         if limit > 0 { om.walkInstances(of: classes, building: building) { _ in n &+= 1; return n < limit } }
         guard let a = om.allocate(ctx, classIndex: WellKnown.array, slots: n, fill: m.nilObject, extraRoots: roots()) else { return }

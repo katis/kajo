@@ -249,53 +249,80 @@ private func primShallowCopy(_ m: Machine, _ c: PrimitiveCall) -> Oop {
 /// (ADR 0009 section 11). The method must have been compiled for the
 /// receiver under that selector (its method class is the receiver, so
 /// `super` and the instance-variable checks hold) and passes the bytecode verifier against
-/// the receiver's shape. The new method dictionary is built and stored in a
-/// stop: every worker is parked, and each flushes its lookup cache when it
+/// the receiver's shape. The checks are made, and the new method dictionary
+/// is built and stored, in one stop (Workers/OwnStop.swift): every worker is
+/// parked, and each flushes its lookup cache when it
 /// sees the stop (module 3's epoch) before it runs again, so no worker can
 /// find the old method once the primitive answers. The install is ordered
 /// after the flush. Outside a VM the interpreter's own cache is flushed.
 private func primInstallMethod(_ m: Machine, _ c: PrimitiveCall, remove: Bool) -> Oop {
+    guard c.argc == (remove ? 1 : 2), !m.om.isReleaseImage, c.arg0.isObject,
+          m.om.classIndex(of: c.arg0) == WellKnown.symbol else { return .none }
+    var refusal: InstallRefusal? = nil
+    var ok = false
+    func install(_ checked: InstallRefusal?, roots: () -> [Oop]) {
+        refusal = checked
+        // What a stop inside a primitive does not see (docs/modules/
+        // primitive-stops.md, item 1): the dictionary's allocation may fall
+        // back to a collection inside this stop, so it gets the stop's roots
+        // (every stack, the registers, the queues, the pending roots) as the
+        // make primitive's does, or outside a VM this interpreter's.
+        if checked == nil { ok = installInDictionary(m, c.receiver, c.arg0, remove ? nil : c.arg1, roots: roots()) }
+    }
+    let keeping = [c.receiver, c.arg0, c.arg1].filter { $0 != .none }
+    if let vm = unsafe workerOf(m.state).pointee.vm {
+        let before = unsafe vm.pointee.checkedBeforeStop { installRefusal(m, c, remove: remove) }
+        unsafe beforeOwnStop(workerOf(m.state), remove ? 98 : 97)
+        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: keeping) { stop in
+            install(before ?? installRefusal(m, c, remove: remove)) { stop.roots() }
+        }
+        unsafe workerOf(m.state).pointee.seenEpoch = vm.pointee.safepoint.pointee.epoch
+    } else {
+        install(installRefusal(m, c, remove: remove)) { m.rootsForPause() + keeping }
+    }
+    m.flushCache()
+    switch refusal {
+    case .fails: return .none
+    case .says(let why):
+        unsafe m.state.pointee.counters.methodsRefused &+= 1
+        return m.newString(Array(why.utf8))
+    case nil:
+        unsafe m.state.pointee.counters.methodsInstalled &+= 1
+        return ok ? c.receiver : .none
+    }
+}
+
+/// Why primitive 97 or 98 changes nothing: it fails, or it answers a String.
+private enum InstallRefusal {
+    case fails
+    case says(String)
+}
+
+/// Every check of primitives 97 and 98 that a class change can make untrue,
+/// nil when all hold. World stopped (or no VM).
+private func installRefusal(_ m: Machine, _ c: PrimitiveCall, remove: Bool) -> InstallRefusal? {
     let om = m.om
     // Module 8d: never in a release image, never into a sealed class
     // (`installTarget`); module 9b: an extension of a sealed class when the
     // method can do nothing a method of any other class could not
     // (`sealedExtensionProblem`), the refusal a String naming why.
-    guard c.argc == (remove ? 1 : 2), c.arg0.isObject, om.classIndex(of: c.arg0) == WellKnown.symbol else { return .none }
     var target = installTarget(m, c.receiver)
     if target == nil, let ci = sealedTarget(m, c.receiver) {
         let subject = remove ? lookupInDictionary(m, c.receiver, c.arg0) : c.arg1
-        guard let subject else { return .none }
+        guard let subject else { return .fails }
         if let why = sealedExtensionProblem(om, subject) {
-            unsafe m.state.pointee.counters.methodsRefused &+= 1
-            return m.newString(Array("\(remove ? "removing" : "installing") \(m.text(c.arg0) ?? "?") \(remove ? "from" : "into") a sealed class: \(why)".utf8))
+            return .says("\(remove ? "removing" : "installing") \(m.text(c.arg0) ?? "?") \(remove ? "from" : "into") a sealed class: \(why)")
         }
         target = ci
     }
-    guard let ci = target else { return .none }
+    guard let ci = target else { return .fails }
     if !remove {
         guard c.arg1.isObject, om.classIndex(of: c.arg1) == WellKnown.method,
               om.load(c.arg1, MethodLayout.methodClass) == c.receiver, om.load(c.arg1, MethodLayout.selector) == c.arg0,
               methodFlags(om, c.arg1.raw) & MethodFlags.block == 0,
-              verifyHeapMethod(om, c.arg1, classIndex: ci, nilObject: m.nilObject) == nil else { return .none }
+              verifyHeapMethod(om, c.arg1, classIndex: ci, nilObject: m.nilObject) == nil else { return .fails }
     }
-    var ok = false
-    let keeping = [c.receiver, c.arg0, c.arg1].filter { $0 != .none }
-    // What a stop inside a primitive does not see (docs/modules/
-    // primitive-stops.md, item 1): the dictionary's allocation may fall
-    // back to a collection inside this stop, so it gets the stop's roots
-    // (every stack, the registers, the queues, the pending roots) as the
-    // make primitive's does, or outside a VM this interpreter's.
-    if let vm = unsafe workerOf(m.state).pointee.vm {
-        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: keeping) { stop in
-            ok = installInDictionary(m, c.receiver, c.arg0, remove ? nil : c.arg1, roots: stop.roots())
-        }
-        unsafe workerOf(m.state).pointee.seenEpoch = vm.pointee.safepoint.pointee.epoch
-    } else {
-        ok = installInDictionary(m, c.receiver, c.arg0, remove ? nil : c.arg1, roots: m.rootsForPause() + keeping)
-    }
-    m.flushCache()
-    unsafe m.state.pointee.counters.methodsInstalled &+= 1
-    return ok ? c.receiver : .none
+    return nil
 }
 
 /// The method `sel` names in `cls`'s own dictionary, or nil.

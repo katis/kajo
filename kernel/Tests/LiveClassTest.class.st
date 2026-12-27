@@ -79,6 +79,36 @@ LiveClassTest >> testARunningMethodRefusesTheReshape [
 ]
 
 { #category : #tests }
+LiveClassTest >> testAnInstallThatWaitsRefusesTheReshape [
+	"A Process on its way to install a method holds it on its stack, so the class keeps the shape the method was made for until the method is in (docs/modules/install-in-the-stop.md). The Process waits for the registry, which this one holds. This Process keeps the method in an Array: its own stack is looked at too."
+	| c methods started done |
+	Smalltalk isReleaseImage ifTrue: [^ self].
+	c := self defineSample.
+	c compile: 'b ^ b'.
+	methods := {c compiledMethodAt: #b}.
+	c removeSelector: #b.
+	started := Semaphore new.
+	done := Semaphore new.
+	Smalltalk registry: [
+		[ | held |
+			held := methods at: 1.
+			started signal.
+			c addSelector: #b withMethod: held.
+			held := nil.
+			done signal] fork.
+		started wait.
+		[c instanceVariableNames: 'a'. self assert: false]
+			on: ClassDefinitionError do: [:e |
+				self assert: (e messageText includesSubstring: 'runs LiveClassSample>>b')]].
+	done wait.
+	self assert: c instVarNames = #(#a #b).
+	self assert: c new b isNil.
+	c removeSelector: #b.
+	c instanceVariableNames: 'a'.
+	self assert: c instVarNames = #(#a)
+]
+
+{ #category : #tests }
 LiveClassTest >> testClassSideInstanceVariables [
 	| c |
 	Smalltalk isReleaseImage ifTrue: [^ self].

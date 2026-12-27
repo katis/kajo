@@ -158,3 +158,8 @@ let markedHandlerHookKind: Int32 = 5
 /// The hook's kind after a store's slow half (inlined sends, part 1a, step
 /// 0; `storeHalfHookAt`): the method is the object stored into.
 let storeHalfHookKind: Int32 = 8
+
+/// The hook's kind in a primitive that is about to stop the world itself
+/// (`beforeOwnStop`; docs/modules/install-in-the-stop.md): the value is the
+/// primitive's number and, from bit 16, the worker's index. The registers are saved.
+let ownStopHookKind: Int32 = 10

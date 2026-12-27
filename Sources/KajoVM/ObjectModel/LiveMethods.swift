@@ -154,19 +154,28 @@ enum MakeOutcome {
 /// Primitive 143: `aCompiledCode primMakeMethodIn: aBehavior`.
 private func primMakeMethod(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     let om = m.om
-    guard c.argc == 1, !om.isReleaseImage, c.receiver.isObject, !om.isBytes(c.receiver), om.isBehavior(c.arg0) else { return .none }
-    let ciOop = om.load(c.arg0, ClassLayout.classIndex)
-    guard ciOop.isSmallInteger, ciOop.smallIntegerValue > 0, ciOop.smallIntegerValue < Int64(om.classCount),
-          om.classOop(UInt64(ciOop.smallIntegerValue)) == c.arg0 else { return .none }
-    let ci = UInt64(ciOop.smallIntegerValue)
-    var outcome = MakeOutcome.refused("not made")
-    if let vm = unsafe workerOf(m.state).pointee.vm {
-        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: [c.receiver, c.arg0]) { stop in
-            outcome = makeMethod(m, code: c.receiver, methodClass: c.arg0, classIndex: ci, roots: stop.roots() + [c.receiver, c.arg0])
-        }
-    } else {
-        outcome = makeMethod(m, code: c.receiver, methodClass: c.arg0, classIndex: ci, roots: m.rootsForPause() + [c.receiver, c.arg0])
+    guard c.argc == 1, !om.isReleaseImage, c.receiver.isObject else { return .none }
+    // The class's index, asked in the stop (Workers/OwnStop.swift): another
+    // worker's stop may free the class (163) and give its index to another.
+    func target() -> UInt64? {
+        guard !om.isBytes(c.receiver), om.isBehavior(c.arg0) else { return nil }
+        let ciOop = om.load(c.arg0, ClassLayout.classIndex)
+        guard ciOop.isSmallInteger, ciOop.smallIntegerValue > 0, ciOop.smallIntegerValue < Int64(om.classCount),
+              om.classOop(UInt64(ciOop.smallIntegerValue)) == c.arg0 else { return nil }
+        return UInt64(ciOop.smallIntegerValue)
     }
+    var made: MakeOutcome? = nil
+    if let vm = unsafe workerOf(m.state).pointee.vm {
+        let before = unsafe vm.pointee.checkedBeforeStop(target)
+        unsafe beforeOwnStop(workerOf(m.state), 143)
+        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: [c.receiver, c.arg0]) { stop in
+            guard let ci = before ?? target() else { return }
+            made = makeMethod(m, code: c.receiver, methodClass: c.arg0, classIndex: ci, roots: stop.roots() + [c.receiver, c.arg0])
+        }
+    } else if let ci = target() {
+        made = makeMethod(m, code: c.receiver, methodClass: c.arg0, classIndex: ci, roots: m.rootsForPause() + [c.receiver, c.arg0])
+    }
+    guard let outcome = made else { return .none }
     switch outcome {
     case .made(let meth):
         unsafe m.state.pointee.counters.methodsMade &+= 1

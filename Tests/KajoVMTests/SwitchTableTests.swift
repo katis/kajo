@@ -36,6 +36,8 @@ let switchStructs: [(file: String, name: String)] = [
     ("Foreign/ForeignEngine.swift", "ForeignTestSwitches"),
     // What a worker keeps across a stop: behind NativeTierConfig too.
     ("Workers/KeptWord.swift", "KeptTestSwitches"),
+    // A primitive's checks and its own stop: behind NativeTierConfig too.
+    ("Workers/OwnStop.swift", "OwnStopTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -79,6 +81,8 @@ let switchTable: [String: SwitchRow] = [
     "KeptTestSwitches.keptLeftSet": .test("KeptAcrossStopsTests.swift", "theVerifierReportsAWordLeftSet"),
     "KeptTestSwitches.stopIgnoresHeld": .test("KeptAcrossStopsTests.swift", "aPerformsSelectorLivesThroughAnothersStop"),
     "KeptTestSwitches.heldNotReadBack": .test("KeptAcrossStopsTests.swift", "aNewProcessStartsWithTheMethodItsOwnWasForwardedTo"),
+    "OwnStopTestSwitches.checksBeforeStop": .test("InstallInTheStopTests.swift", "withTheChecksBeforeTheStopEachOrderIsMissed"),
+    "OwnStopTestSwitches.versionsNotHeld": .test("InstallInTheStopTests.swift", "withTheVersionsNotHeldACollectionFreesThem"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
         "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),
     "NativeTierTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),

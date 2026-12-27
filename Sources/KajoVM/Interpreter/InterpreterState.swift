@@ -388,22 +388,27 @@ struct CacheEntry {
     }
 
     /// Two-way become. Refused for SmallIntegers and the structural
-    /// classes, whose shape the interpreter trusts.
+    /// classes, whose shape the interpreter trusts, and for read-only
+    /// objects: asked in the stop (Workers/OwnStop.swift).
     @inline(never)
     func become(_ a: Oop, _ b: Oop) -> Bool {
-        guard a.isObject, b.isObject, !om.isSealed(classIndex(of: a)), !om.isSealed(classIndex(of: b)),
-              !om.isReadOnly(a), !om.isReadOnly(b) else {
-            return false
+        guard a.isObject, b.isObject else { return false }
+        func allowed() -> Bool {
+            !om.isSealed(classIndex(of: a)) && !om.isSealed(classIndex(of: b)) && !om.isReadOnly(a) && !om.isReadOnly(b)
         }
         if let vm = unsafe workerOf(state).pointee.vm {
             var ok = false
+            let before = unsafe vm.pointee.checkedBeforeStop(allowed)
+            unsafe beforeOwnStop(workerOf(state), 8)
             unsafe stopWorld(vm, workerOf(state), retry: true) { _ in
+                guard before ?? allowed() else { return }
                 // Calling C, part 3: a body C holds in a call is not exchanged.
                 if unsafe foreignHeldRefusal(vm, om, objects: [a, b]) != nil { return }
                 do { try om.becomeExchange(a, b); ok = true } catch {}
             }
             return ok
         }
+        guard allowed() else { return false }
         do { try om.becomeExchange(a, b) } catch { return false }
         afterPause(collections: 0)
         return true

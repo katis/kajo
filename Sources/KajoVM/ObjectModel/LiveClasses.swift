@@ -47,26 +47,26 @@ func liveClassPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     switch n {
     case 145:
         guard c.argc == 1 else { return .none }
-        return answer(m, inStop(m, keeping: [c.arg0]) { roots in defineClass(m, spec: c.arg0, roots: roots) }) { o in
+        return answer(m, inStop(m, n, keeping: [c.arg0]) { roots in defineClass(m, spec: c.arg0, roots: roots) }) { o in
             unsafe m.state.pointee.counters.classesDefined &+= 1
             return o
         }
     case 146:
         guard c.argc == 1 else { return .none }
-        return answer(m, inStop(m, keeping: [c.arg0]) { roots in redefine(m, spec: c.arg0, roots: roots) }) { _ in
+        return answer(m, inStop(m, n, keeping: [c.arg0]) { roots in redefine(m, spec: c.arg0, roots: roots) }) { _ in
             unsafe m.state.pointee.counters.classesRedefined &+= 1
             return m.nilObject
         }
     case 147:
         guard c.argc == 2 else { return .none }
-        return answer(m, inStop(m, keeping: [c.arg0, c.arg1]) { roots in removeClass(m, c.arg0, obsoleteName: c.arg1, roots: roots) }) { _ in
+        return answer(m, inStop(m, n, keeping: [c.arg0, c.arg1]) { roots in removeClass(m, c.arg0, obsoleteName: c.arg1, roots: roots) }) { _ in
             unsafe m.state.pointee.counters.classesRemoved &+= 1
             return m.nilObject
         }
     case 148, 149: return filePrimitive(n, m, c)
     case 163:
         guard c.argc == 0 else { return .none }
-        let freed = inStop(m, keeping: []) { roots in freeObsoleteClasses(m, roots: roots) }
+        let freed = inStop(m, n, keeping: []) { roots in freeObsoleteClasses(m, roots: roots) }
         return Oop(smallInteger: Int64(freed))
     default: return .none
     }
@@ -92,9 +92,10 @@ struct Refusal: Error {
 /// flush theirs when they see the stop. `work` gets the roots a collection
 /// in the stop must keep (every stack, the registers, the queues, what the
 /// primitive holds).
-private func inStop<T>(_ m: Machine, keeping: [Oop], _ work: (_ roots: () -> [Oop]) -> T) -> T {
+private func inStop<T>(_ m: Machine, _ n: Int, keeping: [Oop], _ work: (_ roots: () -> [Oop]) -> T) -> T {
     var out: T? = nil
     if let vm = unsafe workerOf(m.state).pointee.vm {
+        unsafe beforeOwnStop(workerOf(m.state), n)
         unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: keeping) { stop in out = work { stop.roots() } }
         unsafe workerOf(m.state).pointee.seenEpoch = vm.pointee.safepoint.pointee.epoch
     } else {
@@ -547,14 +548,27 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
     let forwarded = Set(forwardFrom)
     let fresh = Set(keep)
     let stubSelector = parts.count > 3 ? parts[3] : m.nilObject
-    for meth in om.allInstances(of: WellKnown.method) where !forwarded.contains(meth) && !fresh.contains(meth) {
-        let mc = om.load(meth, MethodLayout.methodClass)
-        guard let ci = m.behaviorIndex(mc), shaped.contains(ci) else { continue }
+    let versions = om.allInstances(of: WellKnown.method).filter { meth in
+        guard !forwarded.contains(meth), !fresh.contains(meth) else { return false }
+        return m.behaviorIndex(om.load(meth, MethodLayout.methodClass)).map { shaped.contains($0) } ?? false
+    }
+    // Nothing else need name one, and a stub's allocation may collect: held
+    // from before the first stub until they are forwarded
+    // (docs/modules/install-in-the-stop.md).
+    let hold = unsafe !(workerOf(m.state).pointee.vm.map { unsafe $0.pointee.config.ownStopSwitches.versionsNotHeld } ?? false)
+    if hold { keep += versions }
+    var stubs = Set<Oop>()
+    for meth in versions {
+        // A version lost in a collection has a free entry or a stub's.
+        guard m.isMethodObject(meth), !stubs.contains(meth) else {
+            return .failure(Refusal("an earlier version of a method was freed while the stubs were made"))
+        }
         guard m.classIndex(of: stubSelector) == WellKnown.symbol, let st = m.symbolText(stubSelector), isSelector(st), arity(of: st) == 0 else {
             return .failure(Refusal("\(m.methodLabel(meth)), an earlier version, is not recompiled and no stub selector was given"))
         }
         guard let stub = makeStub(m, for: meth, sending: stubSelector, roots: keep) else { return .failure(Refusal("the heap is full")) }
         keep.append(stub)
+        stubs.insert(stub)
         forwardFrom.append(meth)
         forwardTo.append(stub)
     }
