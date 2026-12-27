@@ -24,7 +24,10 @@ Nothing here blocks work.
    beside a `become:`. A module of its own with a brief: it is the
    allocation's slow path, so a cost rule written first, and a test
    that makes the order. The table of every caller is in
-   `docs/modules/install-in-the-stop.md`, "Position 6".
+   `docs/modules/install-in-the-stop.md`, "Position 6". Briefed
+   2026-12-27: `docs/modules/size-read-before-allocation.md`; part 1
+   (show and measure) that evening, nothing built before the weekly
+   run of 2026-12-28 is read.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
