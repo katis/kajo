@@ -23,8 +23,7 @@ Nothing here blocks work.
    message nothing understands beside the host's full collection, or
    beside a Process that calls `Smalltalk garbageCollect`. A class
    change and a save stop the world the same way. The model refuses the
-   code as it is. Not fixed: parts 3 and 4 start after the night of
-   2026-12-27 is read.
+   code as it is. Not fixed: parts 3 and 4 started 2026-12-27.
 2. Primitives 97 and 98 (a method installed or removed) check the
    method with `verifyHeapMethod` and then call `stopWorld(retry:
    true)`, in which the worker may park for another worker's class
@@ -301,6 +300,21 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
+ - The night of 2026-12-27 was red on three tests, each the test's own
+   fault, fixed the same morning. `theVerifierStillReportsTheFifthSlot`
+   read the stop verifier's count in a release build, where the level
+   is off: shown, 5 of 5 after the fix. `callersUnderStress`
+   (relocation) asserted two marking cycles it did not make, and
+   `aRoundWhileAThreadIsBetweenItsStoreAndItsLoad` (openerBack) read a
+   count of collections 200 ms after a clock; each now goes on until
+   its count is there. Those two fixes stand by reading: three runs
+   under the thread sanitizer with no load did not meet the night's
+   condition. The next `tsan-load` is the run that shows them.
+ - `tsan-load` took 7794 s of its 10800 s that night, 5996 s the night
+   before: the compiler shard is the long one (7076 s), and the
+   structure suites are 1735 s of it. Nothing was moved to the weekly
+   run (155 left that to this reading): `nothingButTheCallNamesTheObject`
+   is 178 s of it. Read again when the gate passes 9000 s.
  - `ForeignStructureChangeTests.aClassRemovedAndDefinedAgain`, once, in
    a run of every foreign suite under the thread sanitizer (155): the
    removal of the two classes did not answer 0 and the test did not

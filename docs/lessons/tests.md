@@ -728,3 +728,16 @@ the next person does.
    same plan had packed and unpacked and C never wrote, so it passed
    while a fifth of the calls gave C a word of no layout (decision 155;
    the review agent's probe looked at C's word).
+ - A test that reads a verifier's count turns the verifier on. The
+   level is the build's unless a test names one, and a release build's
+   is off: a structure test that expected the stop verifier to report
+   a slot passed in a debug build and under both sanitizers and failed
+   in `test-release`, which only the night runs (the night of
+   2026-12-27). `Swift.max(VerificationLevel.build, .stops)`.
+ - "The stress was there" is made, not counted afterwards. A test that
+   ran its callers a fixed number of rounds and then expected two
+   marking cycles got one under the thread sanitizer in a loaded run;
+   one that read a count of collections 200 ms after letting a thread
+   go got none, where two earlier nights had read exactly one. A count
+   of 1 where 1 is the bound is a clock already (the night of
+   2026-12-27).

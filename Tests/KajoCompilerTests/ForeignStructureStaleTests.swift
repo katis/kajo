@@ -104,6 +104,10 @@ private final class Stepped {
         var o = Headless.Options()
         o.heapMiB = 256
         o.workers = 3
+        // The stop verifier in every build: a release build's level is
+        // off, and `theVerifierStillReportsTheFifthSlot` reads its count
+        // (the night of 2026-12-27, `test-release`).
+        o.verify = Swift.max(VerificationLevel.build, .stops)
         o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary], switches: switches)
         let (vc, c) = try Headless.configs(o).get()
         var oc = c

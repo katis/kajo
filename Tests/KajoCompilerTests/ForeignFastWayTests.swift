@@ -596,6 +596,11 @@ extension ForeignCSuites {
                 opener.open()
             }
             usleep(200_000)
+            // The one collection the test asserts is waited for: a round
+            // the opener was held in ends when A has acknowledged it, and
+            // under the thread sanitizer in a loaded run that took longer
+            // than the 200 ms (young=0, the night of 2026-12-27).
+            _ = until(awayPrompt) { vm.vm.youngTotals.collections - y0 >= 1 }
             let young = vm.vm.youngTotals.collections - y0
             if leaving { kt_release() }
             _ = try fev(vm, "FT box at: 3 put: true. 0")

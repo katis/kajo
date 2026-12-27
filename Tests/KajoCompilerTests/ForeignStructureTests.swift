@@ -405,15 +405,23 @@ extension ForeignCSuites {
         // expression compiled is 8000 stops, and the callers' text ran out
         // the bound under the address sanitizer.
         let rounds = stress == "scavenge" ? 60 : 300
-        let ps = try (1...6).map { k in
-            try #require(vm.spawn("caller:rounds:", receiver: "FS", arguments: [.int(Int64(k)), .int(Int64(rounds))], main: false))
-        }
-        #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.stress") { ps.allSatisfy { vm.state(of: $0) == .terminated } })
-        let wrong = ps.map { p in vm.failure(of: p) ?? String(describing: vm.result(of: p)) }
-        ps.forEach { vm.release($0) }
+        // The stress is made: a marking cycle takes the marker's own time,
+        // and under the thread sanitizer in a loaded run one cycle took all
+        // 300 rounds (the night of 2026-12-27). The callers go again until
+        // two cycles are there.
+        var wrong: [String] = [], batches = 0
+        repeat {
+            let ps = try (1...6).map { k in
+                try #require(vm.spawn("caller:rounds:", receiver: "FS", arguments: [.int(Int64(k)), .int(Int64(rounds))], main: false))
+            }
+            #expect(drive(vm, seconds: awayBound, margin: "foreign.structure.stress") { ps.allSatisfy { vm.state(of: $0) == .terminated } })
+            wrong += ps.map { p in vm.failure(of: p) ?? String(describing: vm.result(of: p)) }
+            ps.forEach { vm.release($0) }
+            batches += 1
+        } while stress == "relocation" && vm.vm.markingCycleNow < 2 && batches < 20
         let young = vm.vm.youngTotals.collections, cycles = vm.vm.markingCycleNow, stops = vm.vm.counters.stops
-        print("foreign structures stress=\(stress) rounds=\(rounds) callers=6 wrong=\(wrong) young=\(young) cycles=\(cycles) stops=\(stops)")
-        #expect(wrong == Array(repeating: String(describing: Optional(ShellValue.int(0))), count: 6))
+        print("foreign structures stress=\(stress) rounds=\(rounds) batches=\(batches) callers=6 wrong=\(wrong) young=\(young) cycles=\(cycles) stops=\(stops)")
+        #expect(wrong == Array(repeating: String(describing: Optional(ShellValue.int(0))), count: 6 * batches))
         // The stress was there.
         switch stress {
         case "scavenge": #expect(stops > 1000)

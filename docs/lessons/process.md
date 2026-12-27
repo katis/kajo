@@ -286,3 +286,8 @@ the next person does.
  - A test that fails once in a long run and passes after a change that
    should not matter is unexplained, not fixed: say so, and make it
    print what it compared before anything else (decision 155).
+ - The rule a build is verified under names a release run of every
+   suite the build adds. The fast gate builds no release tests, so a
+   suite that leans on a debug build's default is first met by the
+   night: the structures build passed its rule and failed
+   `test-release` (the night of 2026-12-27).
