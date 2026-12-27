@@ -106,6 +106,14 @@ extension ProtocolClient {
         try request("evaluate", [("source", .string(source))], timeout: compilerTestsUnderThreadSanitizer ? 300 : 60,
                     margin: test)
     }
+    /// `protocol.describe` with the evaluate's bound and a margin line
+    /// (`protocol.protocol.describe.<test>`). With the plain 60 s it got no
+    /// reply three times under the loaded sanitizer, its Process running
+    /// each time (docs/OPEN.md), and printed no time: slow could not be
+    /// told from stuck.
+    func describe(test: String = #function) throws -> JSONValue {
+        try request("protocol.describe", [], timeout: compilerTestsUnderThreadSanitizer ? 300 : 60, margin: test)
+    }
     /// The next process.stopped event after `mark` (60 s at most).
     func stopped(since mark: Int, process: JSONValue? = nil) throws -> JSONValue {
         guard let e = waitForEvent(since: mark, timeout: 60, { $0["kind"]?.string == "process.stopped" && (process == nil || $0["process"] == process) })
@@ -147,7 +155,7 @@ extension ProtocolClient {
         let c3 = try ProtocolClient(path: t.path)
         #expect(throws: ProtocolError.self) { try c3.open(token: t.target.server.token, client: "root", timeout: 30) }
         let s = try t.session()
-        let info = try s.request("protocol.describe")
+        let info = try s.describe()
         #expect((info.array?.count ?? 0) >= 25)
         #expect(try s.eval("3 + 4")["value"] == .string("7"))
         s.close()
@@ -284,10 +292,10 @@ extension ProtocolClient {
         let t = try RunningTarget()
         defer { t.close() }
         let s = try t.session()
-        let before = try s.request("protocol.describe").array?.count ?? 0
+        let before = try s.describe().array?.count ?? 0
         _ = try s.request("method.compile", [("className", .string("DevSession")),
                                              ("source", .string("sampleEcho: text\n\t\"Answer the text twice.\"\n\t<devProtocol>\n\t^ text , text"))])
-        let after = try s.request("protocol.describe").array ?? []
+        let after = try s.describe().array ?? []
         #expect(after.count == before + 1)
         let d = after.first { $0["kind"] == .string("sample.echo") }
         #expect(d?["arguments"] == .array([.string("text")]) && d?["comment"] == .string("Answer the text twice."))

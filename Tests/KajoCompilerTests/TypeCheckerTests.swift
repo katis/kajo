@@ -103,7 +103,7 @@ let typesWait: Double = compilerTestsUnderThreadSanitizer ? 3600 : 600
         let c = try t.session()
         let r = try c.send("diagnostics", [], timeout: 60)
         #expect(r["ok"] == .bool(false) && r["error"]?.string?.hasPrefix("unknown request diagnostics") == true, "\(r)")
-        let kinds = (try c.request("protocol.describe", [], timeout: 60).array ?? []).compactMap { $0["kind"]?.string }
+        let kinds = (try c.describe().array ?? []).compactMap { $0["kind"]?.string }
         #expect(!kinds.contains("diagnostics") && kinds.contains("method.compile"))
     }
 
