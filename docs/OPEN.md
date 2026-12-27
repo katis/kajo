@@ -22,7 +22,9 @@ Nothing here blocks work.
    after the wait as well). Stands by reading, not shown. A trust
    boundary: a fix of its own, the checks made inside the
    stop, with a test that makes the order (a class change in the wait)
-   and fails before the fix.
+   and fails before the fix. Briefed 2026-12-27 with `redefine`'s list
+   (below, the leads of 156) as its second fault:
+   `docs/modules/install-in-the-stop.md`.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
@@ -190,13 +192,8 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
- - Six Processes sending a message nothing understands beside a Process
-   that calls `allInstances` every 5 ms (a 256 KB nursery, a release
-   build): one run ended at its 150 s bound with five of six not done,
-   no crash. Not looked at, and not run again since the fault it was
-   run for is fixed (156): it may have been that fault or another
-   (`~/kajo-scratch/kept-across-stops/natural-release-instances-256-first.txt`).
- - Read in the code beside that fix, none shown by a run (156;
+ - Read in the code beside the fix of what a worker keeps across a
+   stop, none shown by a run (156;
    `docs/modules/kept-across-stops.md`, "The sweep"):
    `redefine` walks the earlier versions of the methods while it
    allocates their stubs, and a collection in one of those allocations

@@ -59,8 +59,14 @@ three-argument message nothing understands beside a full collection.
    probes in scratch, 600 and 1200 million sends); the committed loops
    are the same programs at 6 x 20000 and 6 x 40000 sends, bounded by
    stops that met a kept object.
- - **Not looked at again**: the run of 2026-12-26 with `allInstances`
-   beside the six Processes that ended at its 150 s bound (155's list).
+ - **The run that ended at its bound, by inference only**: on
+   2026-12-26 six Processes beside one that calls `allInstances`
+   (256 KB nursery, release) died twice and once ended at 150 s with
+   five of six not done. Run again after this record's push, on
+   3ba3f01f, under a rule written first: six of six end in 2.3 and
+   6.8 s with nothing wrong
+   (`~/kajo-scratch/kept-across-stops/after-fix/`). That the stall was
+   this fault is inferred from its not coming again.
  - **Not run**: `test-release` whole (the new suites five times in
    release by the main session, twenty by the agent), `fuzz`, `ab`, the
    matrices, any device. Linux: the fast gate's `linux` only.
