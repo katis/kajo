@@ -2,8 +2,8 @@
 
 ## Status
 
-Built 2026-12-27 by a build agent, not reviewed yet ("As measured" and "As
-built" below; no gate has run). What follows is the brief as it was written.
+Built 2026-12-27 by a build agent, reviewed, and the review's findings fixed
+("As measured", "As built" and "The heavy checks" below). What follows is the brief as it was written.
 
 Brief, 2026-12-27, by the main session while the owner was away ("Keep
 working on this, independently"). Two faults that the build of what a
@@ -290,7 +290,11 @@ Position 5 ends a development image whose heap is nearly full.
 | 145, 146, 147, 163 through `inStop` | nothing (the release flag is never cleared) | all read in the stop | sound |
 | 11, 12, the poll's, `runDueFullCollection`, `scavengeNow`, the stress stop | nothing | collect | sound |
 | `Strings.swift`, `bucketAtLargest` | the bucket | asks again for a hole | sound: a bucket at the largest size is not replaced; `growBucket` is another lead |
-| `LargeObjects.swift`, `Pacing.swift`, `Owner.swift`, `YoungAllocation.swift` | that a cycle or a collection is wanted | each looks again, or collects once more than needed; the object kept is in the kept word or pending | sound |
+| `LargeObjects.swift`, `Pacing.swift`, `Owner.swift`, `YoungAllocation.swift`, as collections | that a cycle or a collection is wanted | each looks again, or collects once more than needed; the object kept is in the kept word or pending | sound |
+| **3, 4 `primBasicNew`**, through the allocation's slow path (`allocateOld`, `allocateYoungSlow`: `stopWorld(retry: false)` in a loop, which is a retrying stop) | the class's format: its slot count, its seal | makes the instance with the count read before | **the same shape, open, not fixed here.** Shown by the review under `collectAtEveryAllocation` beside a redefinition: `withAnotherCount=2 counts=[1, 2, 3]` (`../review/probe-1.txt`); 0 wrong in three runs with no stress flag |
+| **96 `primShallowCopy`**, the same way | the receiver's class, count and format | a copy with the count and class read before | **the same shape, open**; read |
+| a C call's address answer (`foreignAnswer`, `foreignMakeAhead`), the same way | the address class's slot count (`foreignAnswer`); a structure's from its plan | the instance | the same shape; read, not fixed |
+| 123, 127, 130, 131 (`Strings.swift`), the same way | the receiver's byte count | copies that many bytes | the same shape with a `become:` in the wait, for a short String (a long one's length is asked again after each poll); read, not fixed |
 | `SavedProcesses.swift`, the save | that no other Process runs | asks again in the stop, and tries again | sound |
 | `VM.swift`, `NurseryHost.swift`, `YoungHost.swift`, `MarkingHost.swift`, `Marker.swift` | the host's arguments, the phase | the host's roots; `replaceMethodInStop` and `forwardMethods` (tests) check in the stop | sound |
 
@@ -304,7 +308,9 @@ the median method takes 4.5 microseconds, the largest 274, 274 and 277
 100. `sealedExtensionProblem`'s largest is 31. Under the 1 millisecond that
 would have stopped the module.
 
-### A lead beside position 5, not this module's
+### A lead beside position 5
+
+Taken into the module after the review: "As built".
 
 The loop that stubs earlier versions skips every method in `fresh`, which is
 meant to be what the redefinition made but starts from all the stop's roots.
@@ -318,8 +324,7 @@ are such words, and the method then runs against the new shape.
 
 ## As built
 
-2026-12-27, by the build agent. No gate, sanitizer run, `just arc-check` or
-reading of the bar's rule has been made: they come after the review.
+2026-12-27, by the build agent: the fixes, then the review's findings.
 
 **Fix A** (`Sources/KajoVM/Workers/OwnStop.swift` states the rule;
 `primInstallMethod`, `installRefusal`). Primitives 97 and 98 make every check
@@ -331,56 +336,92 @@ String is made after the stop. The path with no VM makes the same checks in
 the same order. Open question 1 as recommended: the checks in the stop.
 Question 2 as recommended: the plain failure.
 
-The verifier runs in the stop although positions 1 and 2 cannot be made. The
-part says a position that cannot be made gets no fix, but the class's index,
-which the verifier takes, is what positions 3 and 4 make stale, so one place
-for all the checks is less code than two; and the install no longer leans on
-the running-frame rule.
+**What a test holds and what none can.** The switch `checksBeforeStop` fails
+the tests of the registration, the seal and the subject for 98, of the
+registration for 143, 167 and 168, and of the read-only bit for 8. For 97 no
+order can be made any more: its method lies on a stack, so IMG-6 refuses the
+reshape and the removal, and a class removed before is refused outright
+(below). So **no test fails if `verifyHeapMethod` moves back out of the
+stop**. It is there because one place for the checks is less code than two,
+and so that the install does not lean on the running-frame rule.
 
 **The other callers** (part 4), the same way and with the same switch: 143
-finds the class's index in its stop, 167 and 168 read the classes there, 8
-asks there whether an object is sealed or read-only.
+finds the class's index in its stop, 167 and 168 read the classes there,
+before anything is promoted, so a refused walk promotes nothing; 8 asks there
+whether an object is sealed or read-only.
 
 **What it costs.** A call of 97, 98, 143, 167, 168 or 8 that is refused now
 stops the world, where most refusals did not. The stop of 97 is longer by the
 verifier's time (position 7).
 
+**A removed class takes no method** (the review's finding 1). 147 seals the
+class it removes, and 97 took it for any sealed class, one that a method that
+only sends may extend. With no race at all, a removed class's metaclass got a
+dictionary; freed by 163, it made `primitiveProblem` refuse an image that
+still held a primitive's method of that class. `sealedTarget` answers nil for
+a removed class and for its class side now, so 97 and 98 both fail. 143 still
+makes a method for a removed class: it goes into no dictionary, and a
+debugger evaluates in the class of a frame's receiver, whatever became of it.
+
 **Fix B** (`redefine`). The earlier versions the loop will forward are found
 first and are in the stop's list of roots before the first stub is allocated.
-They stay in it until they are forwarded, so the later allocations (the
-dictionaries, the pools) do not free them either. A redefinition in a full
+They stay in it for the whole redefinition, so no collection in it, a stub's
+allocation, a dictionary's or a pool's, frees them. A redefinition in a full
 heap can now be refused ("the heap is full") where it went on with freed
-entries. A version that is found freed or taken by a stub refuses the change
+entries. A refused attempt leaves the stubs it made behind; they are methods
+of the class, so earlier versions to the next attempt, until a collection
+frees them. A version found freed or taken by a stub refuses the change
 before anything changed; only the broken variant gets there. Question 3 as
 recommended.
 
-**Nothing a stop roots or forwards changed**, so no model did.
+**Every version is forwarded, whoever names it** (the lead below position 7,
+taken into the module after the review). The loop left alone what any root of
+the stop named. It leaves alone only what this redefinition made now. What
+can name a method that is forwarded, and who reads it afterwards:
+
+| Place | Rewritten by | Read afterwards |
+|---|---|---|
+| a slot in the heap, the root registry (the host's too), the class table | `becomeForward` | by everyone, from there |
+| any word of a Process's stack, frame or not, and a running worker's receiver and method | nobody | the change is refused before (`runningMethod` looks at every word) |
+| a pending slot | `forwardPendingRoots` | from the slot. The product's hold Semaphores, C calls' arguments, new objects and an allocation's object; a method that C holds refuses the change (`foreignHeldRefusal`) |
+| `Worker.primitiveMethod` | `forwardPendingRoots` | `primitiveSend`, `doesNotUnderstand` and `markedSend` read it back after their waits; a C call reads it before its first |
+| `Worker.held` | `forwardKept` | `createProcess` reads it back; `doesNotUnderstand` holds a Symbol there |
+| `Worker.kept` | `forwardKept` | **not read back**: the allocation goes on with its copy. The change is refused |
+| the result register | nobody | the change is refused |
+| the ready queues, the records | | they name Processes |
+
+The last two hold no method in the product; the refusal
+(`copiedMethodRefusal`) is for the day one does. A stub has its old method's
+argument count and no primitive, so a Process made with one starts, and a
+failed primitive runs one, as they would the old method. Shown before the fix
+with `Worker.held` (`runs/review-before-aProcessBeingMade.txt`, 3 of 3): a
+Process forked for a method that the change removed would have started it with
+"instance variable 1 outside 0..<1". `primitiveMethod` was not shown.
+
+**Nothing a stop roots changed, and nothing new is rewritten by a forward**,
+so no model did.
 
 **The switches** (`OwnStopTestSwitches`, behind `NativeTierConfig`):
-`checksBeforeStop` and `versionsNotHeld`. The rows are IMG-15 and IMG-16;
+`checksBeforeStop`, `versionsNotHeld`, `rootedVersionsSkipped`,
+`copiesForwarded`, `removedClassTakesMethods`. The rows are IMG-15 to IMG-18;
 IMG-6 names the two tests that hold positions 1 and 2.
 
 **The tests** (`Tests/KajoCompilerTests/InstallInTheStopTests.swift`).
 Worker 1's Process is held at the hook until another Process has asked for its
-stop, and then parks inside `stopWorld`: each test asserts from the stops'
-records that it parked there and that its own stop came later. Each saves the
-image afterwards and loads it. With the starting commit's product code
-(3ba3f01f and the seam) every one fails but the reshape's, which passes there
-too (`start-final-*.txt`); the versions' second case ends that process with
-signal 5. In part 1 the become's test made its order wrongly at first (the
-object became read-only after the exchange); the evidence in the table above
-is from the corrected test.
+stop, and then parks inside `stopWorld`: each such test asserts from the
+stops' records that it parked there and that its own stop came later. Each
+saves the image afterwards and loads it. With the starting commit's product
+code (3ba3f01f and the seam) every one of the first build fails but the
+reshape's, which passes there too (`start-final-*.txt`); the versions' second
+case ends that process with signal 5. The review's four failed on 77cdd53c's
+code first (`review-before-*.txt`). 97 and 98 with no VM have a test, which
+passed before and after. In part 1 the become's test made its order wrongly at
+first (the object became read-only after the exchange); the evidence in the
+table above is from the corrected test.
 
 The kernel's test, `LiveClassTest>>testAnInstallThatWaitsRefusesTheReshape`:
 a Process that holds a method waits for the registry on its way into
 `addSelector:withMethod:`, and the class change beside it is refused. The
-kernel cannot make the orders of positions 3 and 4: nothing in Smalltalk
+kernel cannot make the orders of position 4: nothing in Smalltalk
 stands between a primitive's checks and its stop, and `addSelector:`,
 `removeSelector:` and a redefinition take one lock.
-
-**Run so far**, in `runs/`: the new suite in debug and 20 of 20 in release
-(`release-20/`); the bar's suites and their neighbours in debug
-(`suites-debug.txt`: `LiveInstallTests`, `LiveClassTests` and others, 82
-tests); the kernel's `Live*` tests, 21 of 21 (`kernel-live-debug.txt`);
-`SwitchTableTests` and `InvariantsTests` (`tables-debug.txt`). No expected
-result changed.

@@ -138,7 +138,7 @@ extension Machine {
         return symbolText(om.load(o, ClassLayout.name)) ?? "a class"
     }
 
-    fileprivate func isObsolete(_ cls: Oop) -> Bool {
+    func isObsolete(_ cls: Oop) -> Bool {
         symbolText(om.load(cls, ClassLayout.name))?.hasPrefix(ClassRules.obsoletePrefix) ?? false
     }
 
@@ -493,6 +493,8 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
     var keep = roots() + [spec]
     var newDicts: [(behavior: Oop, index: UInt64, methods: [(Oop, Oop)])] = []
     var forwardFrom: [Oop] = [], forwardTo: [Oop] = []
+    // The methods made here, block methods too: they fit the new shape.
+    var fresh = Set<Oop>()
     for ms in methodSpecs {
         guard let e = m.arrayElements(ms), e.count == 2, let ci = m.behaviorIndex(e[0]), installTarget(m, e[0]) != nil,
               let codes = m.arrayElements(e[1]) else { return .failure(Refusal("a method set is not {an open behavior. CompiledCodes}")) }
@@ -516,6 +518,8 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
                 made.append((sel, meth))
                 keep.append(meth)
                 keep += (blocksOf[meth] ?? [:]).values
+                fresh.insert(meth)
+                fresh.formUnion((blocksOf[meth] ?? [:]).values)
             }
         }
         if shaped.contains(ci) {
@@ -546,7 +550,7 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
     // slots or slots that are gone, and the image loader's rule (every
     // method in the heap fits its class) holds after the change.
     let forwarded = Set(forwardFrom)
-    let fresh = Set(keep)
+    if m.ownStopSwitches.rootedVersionsSkipped { fresh.formUnion(keep) }
     let stubSelector = parts.count > 3 ? parts[3] : m.nilObject
     let versions = om.allInstances(of: WellKnown.method).filter { meth in
         guard !forwarded.contains(meth), !fresh.contains(meth) else { return false }
@@ -555,8 +559,7 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
     // Nothing else need name one, and a stub's allocation may collect: held
     // from before the first stub until they are forwarded
     // (docs/modules/install-in-the-stop.md).
-    let hold = unsafe !(workerOf(m.state).pointee.vm.map { unsafe $0.pointee.config.ownStopSwitches.versionsNotHeld } ?? false)
-    if hold { keep += versions }
+    if !m.ownStopSwitches.versionsNotHeld { keep += versions }
     var stubs = Set<Oop>()
     for meth in versions {
         // A version lost in a collection has a free entry or a stub's.
@@ -609,6 +612,9 @@ private func redefine(_ m: Machine, spec: Oop, roots: () -> [Oop]) -> Result<Oop
     // Calling C, part 3: no body C holds in a call is reshaped or forwarded.
     if let vm = unsafe workerOf(m.state).pointee.vm,
        let why = unsafe foreignHeldRefusal(vm, om, objects: forwardFrom + forwardTo, classes: shapes.map { $0.index }) {
+        return .failure(Refusal(why))
+    }
+    if let vm = unsafe workerOf(m.state).pointee.vm, let why = unsafe copiedMethodRefusal(vm, forwardFrom) {
         return .failure(Refusal(why))
     }
     // --- allocate: dictionaries, pools, then the bodies

@@ -17,9 +17,9 @@ let foreignCallPrimitive = 173
 /// One method outside the rule: a class-side method of a kernel class that
 /// was removed and freed (147, 163) while something still held the method.
 /// Its metaclass names no class any more, so there is no mark to read. The
-/// freed metaclass is in no class table and its method dictionary is nil:
-/// no lookup finds the method, run-once (85) refuses a primitive and install
-/// (97) refuses a class that is not in the table. So it may lie in an image,
+/// freed metaclass is in no class table and its method dictionary is nil (147
+/// empties it, and 97 refuses a removed class, in the table or not):
+/// no lookup finds the method and run-once (85) refuses a primitive. So it may lie in an image,
 /// and an image that holds one loads.
 ///
 /// `methodClass` is a behavior with at least the class layout's slots; the

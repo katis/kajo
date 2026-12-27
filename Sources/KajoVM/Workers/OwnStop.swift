@@ -20,6 +20,14 @@ struct OwnStopTestSwitches: Sendable {
     /// `redefine` does not hold the earlier versions of methods while it
     /// allocates their stubs.
     var versionsNotHeld = false
+    /// `redefine` leaves a version alone that a root of its stop names, as
+    /// before the module: neither forwarded nor refused.
+    var rootedVersionsSkipped = false
+    /// `redefine` forwards a method that a worker's `kept` or result
+    /// register names.
+    var copiesForwarded = false
+    /// 97 and 98 take a removed class for any sealed one.
+    var removedClassTakesMethods = false
 }
 
 /// Primitive `n` is about to stop the world: a test's hook (nil but in a
@@ -29,6 +37,30 @@ struct OwnStopTestSwitches: Sendable {
 func beforeOwnStop(_ w: WorkerPointer, _ n: Int) {
     guard let hook = unsafe w.pointee.nativeTier.wrapperHook, let f = unsafe hook.pointee.at else { return }
     unsafe f(hook.pointee.context, ownStopHookKind, UInt64(w.pointee.index) << 16 | UInt64(n))
+}
+
+extension Machine {
+    /// The broken variants (none outside a VM).
+    var ownStopSwitches: OwnStopTestSwitches {
+        unsafe workerOf(state).pointee.vm.map { unsafe $0.pointee.config.ownStopSwitches } ?? OwnStopTestSwitches()
+    }
+}
+
+/// World stopped: why `redefine` may not forward `methods` (nil: it may).
+/// A forward rewrites every other place that can name a method, and its
+/// reader goes on with what the place names then (the pending table,
+/// `held`, `primitiveMethod`; docs/modules/install-in-the-stop.md has the
+/// table). Not these two: the result register is not rewritten, and an
+/// allocation goes on with its own copy of the object it keeps. Nothing in
+/// the product puts a method in either.
+func copiedMethodRefusal(_ vm: VMPointer, _ methods: [Oop]) -> String? {
+    if unsafe vm.pointee.config.ownStopSwitches.copiesForwarded { return nil }
+    let set = Set(methods.map(\.raw))
+    for k in unsafe 0..<vm.pointee.workerCount {
+        let kept = unsafe vm.worker(k).pointee.kept, result = unsafe vm.worker(k).pointee.interp.regs.result
+        if set.contains(kept) || set.contains(result.raw) { return "a worker holds a method that is replaced: try again" }
+    }
+    return nil
 }
 
 extension VMState {

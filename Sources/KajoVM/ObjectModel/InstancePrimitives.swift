@@ -82,9 +82,7 @@ func instancePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
     case 168:
         guard c.argc == 1 else { return .none }
         var n = -1
-        let before = classesBeforeStop(m, c.arg0)
-        inInstanceStop(m, 168, keeping: [c.arg0]) { om, _, building in
-            guard let classes = before ?? instanceClassFlags(m, c.arg0) else { return }
+        inInstanceStop(m, 168, c.arg0, instances: true) { om, classes, _, building in
             n = om.walkInstances(of: classes, building: building) { _ in true }
         }
         return n < 0 ? .none : Oop(smallInteger: Int64(n))
@@ -97,7 +95,7 @@ func instancePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard c.argc == 1 else { return .none }
         var n = -1
         let target = c.arg0
-        inInstanceStop(m, 170, keeping: [target]) { om, _, building in
+        inInstanceStop(m, 170, target, instances: false) { om, _, _, building in
             var words: UInt64 = 0
             n = om.walkPointers(to: target.raw, building: building, words: &words) { _ in true }
             noteStopWords(m, words)
@@ -134,32 +132,30 @@ private func instanceClassFlags(_ m: Machine, _ o: Oop) -> [Bool]? {
     return add(o) ? flags : nil
 }
 
-/// The broken variant's reading, before the stop.
-private func classesBeforeStop(_ m: Machine, _ o: Oop) -> [Bool]?? {
-    guard let vm = unsafe workerOf(m.state).pointee.vm else { return nil }
-    return unsafe vm.pointee.checkedBeforeStop { instanceClassFlags(m, o) }
-}
-
 /// Run `work` in a stop of kind `instances` after the promote-all hook,
 /// with the stop's roots and the objects polled primitives are still
 /// building (pending roots marked so, which no walk answers: the review
 /// fixes, item 2); `work` does not run when the hook leaves anything
-/// young. Outside a VM (a lone interpreter) with this interpreter's roots.
-private func inInstanceStop(_ m: Machine, _ n: Int, keeping: [Oop],
-                            _ work: (ObjectMemory, _ roots: () -> [Oop], _ building: Set<UInt64>) -> Void) {
+/// young, nor, for a walk of the `instances` of `o`, when `o` names no class:
+/// that is asked first, so nothing is promoted for it. Outside a VM (a lone
+/// interpreter) with this interpreter's roots.
+private func inInstanceStop(_ m: Machine, _ n: Int, _ o: Oop, instances: Bool,
+                            _ work: (ObjectMemory, _ classes: [Bool], _ roots: () -> [Oop], _ building: Set<UInt64>) -> Void) {
     let om = m.om
+    func flags() -> [Bool]? { instances ? instanceClassFlags(m, o) : [] }
     if let vm = unsafe workerOf(m.state).pointee.vm {
+        let before = unsafe vm.pointee.checkedBeforeStop(flags)
         unsafe beforeOwnStop(workerOf(m.state), n)
-        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: keeping) { stop in
+        unsafe stopWorld(vm, workerOf(m.state), retry: true, keeping: [o]) { stop in
             unsafe markStop(vm, .instances)
-            guard om.prepareOldSpaceOperation(stop.roots()).isEmpty else { return }
+            guard let classes = before ?? flags(), om.prepareOldSpaceOperation(stop.roots()).isEmpty else { return }
             let building = unsafe vm.pointee.config.testSwitches.walksSeeBuilding ? [] : pendingBuildingObjects(vm)
-            work(om, { stop.roots() }, building)
+            work(om, classes, { stop.roots() }, building)
         }
         unsafe workerOf(m.state).pointee.seenEpoch = vm.pointee.safepoint.pointee.epoch
     } else {
-        let roots = m.rootsForPause() + keeping
-        if om.prepareOldSpaceOperation(roots).isEmpty { work(om, { roots }, []) }
+        let roots = m.rootsForPause() + [o]
+        if let classes = flags(), om.prepareOldSpaceOperation(roots).isEmpty { work(om, classes, { roots }, []) }
     }
     m.flushCache()
 }
@@ -173,7 +169,7 @@ private func noteStopWords(_ m: Machine, _ words: UInt64) {
 private func pointersTo(_ m: Machine, _ target: Oop, limit: Int) -> Oop {
     var answer = Oop.none
     let ctx = unsafe m.state.pointee.context
-    inInstanceStop(m, 169, keeping: [target]) { om, roots, building in
+    inInstanceStop(m, 169, target, instances: false) { om, _, roots, building in
         var words: UInt64 = 0
         defer { noteStopWords(m, words) }
         // One walk into a host buffer, then the Array filled from it: the
@@ -217,9 +213,7 @@ private func pointersTo(_ m: Machine, _ target: Oop, limit: Int) -> Oop {
 private func allInstances(_ m: Machine, of o: Oop, limit: Int) -> Oop {
     var answer = Oop.none
     let ctx = unsafe m.state.pointee.context
-    let before = classesBeforeStop(m, o)
-    inInstanceStop(m, 167, keeping: [o]) { om, roots, building in
-        guard let classes = before ?? instanceClassFlags(m, o) else { return }
+    inInstanceStop(m, 167, o, instances: true) { om, classes, roots, building in
         var n = 0
         if limit > 0 { om.walkInstances(of: classes, building: building) { _ in n &+= 1; return n < limit } }
         guard let a = om.allocate(ctx, classIndex: WellKnown.array, slots: n, fill: m.nilObject, extraRoots: roots()) else { return }

@@ -36,6 +36,7 @@ private let stopFiles: [(file: String, text: [UInt8])] = miniKernel + [
     S >> v3 [ ^ b ]
     S >> v4 [ ^ b ]
     S class >> made [ ^ self yourself ]
+    S class >> prim [ <primitive: 5> ^ nil ]
     """),
     tonel("Code", "Object", ivars: ["selector", "bytecodes", "literals", "argc", "temps", "maxStack", "primitive", "flags", "copied"], """
     Code >> primMakeMethodIn: aBehavior [ <primitive: 143> ^ #refused ]
@@ -97,24 +98,34 @@ private let stopFiles: [(file: String, text: [UInt8])] = miniKernel + [
 private let stopBound = 120.0
 
 /// Runs `body` once, on the worker whose primitive `n` is about to stop.
+/// `at146`: a redefinition is about to; it waits there for `let146` when
+/// `holds146`.
 private final class AtOwnStop: @unchecked Sendable {
     private let fired = Atomic<Bool>(false), left = Atomic<Bool>(false)
     private let n: UInt64
     private let body: @Sendable (Int) -> Void
     private let hook: UnsafeMutablePointer<NativeWrapperHook>
     private let vm: VM
+    private let redefines = Atomic<Bool>(false), lets = Atomic<Bool>(false), holds146: Bool
+    func let146() { lets.store(true, ordering: .releasing) }
+    var at146: Bool { redefines.load(ordering: .acquiring) }
     var inside: Bool { fired.load(ordering: .acquiring) }
     var done: Bool { left.load(ordering: .acquiring) }
 
-    init(_ vm: VM, primitive n: Int, _ body: @escaping @Sendable (_ worker: Int) -> Void) {
+    init(_ vm: VM, primitive n: Int, holds146: Bool = false, _ body: @escaping @Sendable (_ worker: Int) -> Void) {
         self.vm = vm
         self.n = UInt64(n)
         self.body = body
+        self.holds146 = holds146
         hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
         hook.initialize(to: NativeWrapperHook())
         unsafe hook.pointee.context = Unmanaged.passUnretained(self).toOpaque()
         unsafe hook.pointee.at = { ctx, k, v in
             let me = unsafe Unmanaged<AtOwnStop>.fromOpaque(ctx!).takeUnretainedValue()
+            if k == ownStopHookKind && v & 0xFFFF == 146 {
+                me.redefines.store(true, ordering: .releasing)
+                if me.holds146 { _ = until("let146") { me.lets.load(ordering: .acquiring) } }
+            }
             guard k == ownStopHookKind, v & 0xFFFF == me.n, !me.fired.exchange(true, ordering: .acquiringAndReleasing) else { return }
             me.body(Int(v >> 16))
             me.left.store(true, ordering: .releasing)
@@ -146,7 +157,8 @@ private func stopRequested(_ vm: VM) -> Bool {
 }
 
 /// An image of `stopFiles` and a VM of two background workers over it, with
-/// no nursery and no marking: no stop but the primitives' own.
+/// no marking and, but where a test asks for one, no nursery: no stop but the
+/// primitives' own.
 private final class StopRig: @unchecked Sendable {
     let image: Image
     let vm: VM
@@ -155,14 +167,13 @@ private final class StopRig: @unchecked Sendable {
     private let driver: Oop
     private var pending: [Int] = []
 
-    init(_ configure: (inout OwnStopTestSwitches) -> Void = { _ in }) throws {
-        var o = KernelBuild.Options()
-        o.initialize = false
-        o.heapMiB = 64
-        image = try Image.load(image: try KernelBuild.build(stopFiles, options: o).image)
+    init(stress: StressFlags = [], nursery: Int = 0, _ configure: (inout OwnStopTestSwitches) -> Void = { _ in }) throws {
+        var c = ObjectMemoryConfig()
+        c.stress = stress
+        image = try Image.load(image: try StopRig.built(), config: c)
         var vc = VMConfig()
         vc.backgroundWorkers = 2
-        vc.nursery.bytes = 0
+        vc.nursery.bytes = nursery
         vc.marking.enabled = false
         vc.relocation.enabled = false
         vc.young.mode = .stw
@@ -173,6 +184,13 @@ private final class StopRig: @unchecked Sendable {
         vm.start()
         s = image.classIndex(named: "S")!
         meta = image.metaclassIndex(of: s)
+    }
+
+    static func built() throws -> [UInt8] {
+        var o = KernelBuild.Options()
+        o.initialize = false
+        o.heapMiB = 64
+        return try KernelBuild.build(stopFiles, options: o).image
     }
 
     func cls(_ i: UInt64) -> Oop { vm.inspect { $0.classOop(i) } }
@@ -190,6 +208,8 @@ private final class StopRig: @unchecked Sendable {
     }
 
     func root(_ o: Oop) { unsafe vm.host { _ in pending.append(unsafe registerPending(vm.state, o)) } }
+    /// What the first of `root`'s slots names now.
+    var rooted: Oop { unsafe vm.host { _ in unsafe Oop(raw: vm.state.pointee.pendingSlots[pending[0]]) } }
     func unroot() {
         unsafe vm.host { _ in for h in pending { unsafe unregisterPending(vm.state, h) } }
         pending = []
@@ -388,7 +408,8 @@ private func becomeRound(_ configure: Configure = { _ in }) throws -> StopRound 
     return try round("become", rig, r, heap: "values=\(values)")
 }
 
-/// Six earlier versions nothing names are forwarded to stubs in a full heap:
+/// Six methods of S are forwarded to stubs in a full heap, the two its
+/// dictionary still has and four earlier versions that nothing names:
 /// the redefinition collects once, at the first stub or, with room left for
 /// `room` Arrays (a stub takes about three), at a later one.
 private func versionsRound(room: Int, _ configure: Configure = { _ in }) throws -> StopRound {
@@ -413,6 +434,103 @@ private func versionsRound(room: Int, _ configure: Configure = { _ in }) throws 
     return try once(most: most, "dropB:", "versions room=\(room)").0
 }
 
+/// How a method of S reads against the class as it is: "fits", or why not.
+private func fit(_ rig: StopRig, _ m: Oop) -> String {
+    rig.vm.inspect { verifyHeapMethod($0, m, classIndex: rig.s, nilObject: rig.image.nilObject) ?? "fits" }
+}
+
+/// An earlier version that only a pending root names, and a redefinition that
+/// drops the slot it reads.
+private func rootedRound(_ configure: Configure = { _ in }) throws -> (answer: String, line: String, moved: Bool, fit: String) {
+    let rig = try StopRig(configure)
+    let s = rig.cls(rig.s), m = try #require(rig.method(s, "getB"))
+    rig.root(m)
+    #expect(try rig.run("remove:in:", [rig.symbol("getB"), s]) == "class S")
+    let answer = try rig.run("dropB:", [s])
+    let now = rig.rooted
+    let how = fit(rig, now)
+    rig.unroot()
+    let line = "install-in-the-stop rooted: answer=\(answer) moved=\(now != m) version=\(how) image=\(try rig.finish())"
+    print(line)
+    return (answer, line, now != m, how)
+}
+
+/// Worker 1 makes a Process that will run `getB`, and parks inside the
+/// Process's allocation for a redefinition that drops the method and its
+/// slot. The Process never runs: its stack's first word says what it would.
+private func forkedRound(_ configure: Configure = { _ in }) throws -> (r: StopRound, moved: Bool, fit: String) {
+    let rig = try StopRig(stress: .collectAtEveryAllocation, configure)
+    let vm = rig.vm
+    let s = rig.cls(rig.s), m = try #require(rig.method(s, "getB"))
+    let p = try rig.spawn("instanceOf:with:", [s, Oop(smallInteger: 1)])
+    try #require(until("alone") { vm.liveProcessCount == 0 })
+    let o = vm.result(of: p)
+    rig.root(o)
+    vm.release(p)
+    let link = ForkedLink()
+    @Sendable func slots() -> Int { rig.image.om.classFormat(rig.s).namedSlots }
+    let at = AtOwnStop(vm, primitive: 8, holds146: true) { k in
+        let w = unsafe vm.state.worker(k)
+        // The other worker's allocations stop too (the stress flag): parked
+        // for here, until it is about to stop for the redefinition and waits.
+        guard until("redefines", {
+            if link.at.withLock({ $0?.at146 ?? false }) { return true }
+            vm.parkIfStopRequested(worker: k)
+            return false
+        }) else { return }
+        link.at.withLock { $0?.let146() }
+        guard until("requested", { stopRequested(vm) }) else { return }
+        let before = slots()
+        let q = unsafe createProcess(vm.state, w, receiver: o, method: m, args: [], priority: Priority.normal, main: true, exit: .none)
+        guard q != .none else { return }
+        // Read before anything can stop again; then the Process goes.
+        let i = Int(rig.image.om.load(q, ProcessLayout.record).smallIntegerValue)
+        let now = Oop(raw: unsafe records(vm.state, i).pointee.base![0])
+        let how = verifyHeapMethod(rig.image.om, now, classIndex: rig.s, nilObject: rig.image.nilObject) ?? "fits"
+        link.saw.withLock { $0 = (before, slots(), now != m, how) }
+        unsafe terminateProcess(vm.state, w, q)
+    }
+    link.at.withLock { $0 = at }
+    let a = try rig.spawn("become:with:", [o, o])
+    try #require(until("inside") { at.inside })
+    let b = try rig.spawn("dropB:", [s])
+    try #require(until("end") { vm.liveProcessCount == 0 })
+    at.remove()
+    link.at.withLock { $0 = nil }
+    rig.unroot()
+    let saw = link.saw.withLock { $0 }
+    // The class changed inside the Process's allocation.
+    let r = try round("forked", rig, (rig.answer(a), rig.answer(b), at.done && saw.before == 2 && saw.after == 1),
+                      heap: "slots=\(saw.before) to \(saw.after) moved=\(saw.moved) starts=\(saw.fit)")
+    return (r, saw.moved, saw.fit)
+}
+
+private final class ForkedLink: Sendable {
+    let at = Mutex<AtOwnStop?>(nil)
+    let saw = Mutex<(before: Int, after: Int, moved: Bool, fit: String)>((0, 0, false, "no Process"))
+}
+
+/// A word of an idle worker that a redefinition must not forward: `kept`,
+/// whose allocation goes on with a copy, or the result register, which no
+/// forward rewrites. Nothing in the product puts a method in either.
+private func copiedRound(kept: Bool, _ configure: Configure = { _ in }) throws -> (answer: String, slots: Int) {
+    let rig = try StopRig(configure)
+    let vm = rig.vm, s = rig.cls(rig.s), m = try #require(rig.method(s, "getB"))
+    let at = AtOwnStop(vm, primitive: 146) { k in
+        let other = unsafe vm.state.worker(k == 1 ? 2 : 1)
+        if kept { unsafe other.pointee.kept = m.raw } else { unsafe other.pointee.interp.regs.result = m }
+    }
+    let answer = try rig.run("dropB:", [s])
+    at.remove()
+    for k in 1...2 {
+        unsafe vm.state.worker(k).pointee.kept = 0
+        unsafe vm.state.worker(k).pointee.interp.regs.result = .none
+    }
+    let slots = vm.inspect { $0.classFormat(rig.s).namedSlots }
+    print("install-in-the-stop copied kept=\(kept): answer=\(answer) slots=\(slots) image=\(try rig.finish())")
+    return (answer, slots)
+}
+
 private func broken(_ s: inout OwnStopTestSwitches) { s.checksBeforeStop = true }
 
 @Suite(.serialized)
@@ -427,6 +545,7 @@ struct InstallInTheStopTests {
         }
     }
 
+    /// The class was removed before, so 97 refuses it whenever it looks.
     @Test func anInstallAfterItsClassIsFreedFails() throws {
         let r = try freedRound()
         #expect(r.ordered && r.second == "1", "the order was not made: \(r.line)")
@@ -464,11 +583,9 @@ struct InstallInTheStopTests {
         #expect(r.first == "refused" && r.heap == "values=[1, 2]" && r.image == "loads", "\(r.line)")
     }
 
-    /// The broken variant: each of the orders above with the checks made
+    /// The broken variant: each order above that a change can make, with the checks made
     /// before the stop, as they were.
     @Test func withTheChecksBeforeTheStopEachOrderIsMissed() throws {
-        let freed = try freedRound(broken)
-        #expect(freed.ordered && freed.first == "a metaclass" && freed.heap == "registered=false installed=true", "\(freed.line)")
         let removed = try removedRound(broken)
         #expect(removed.ordered && removed.first == "a metaclass" && removed.heap == "dictionary=true", "\(removed.line)")
         let sealed = try sealedRound(broken)
@@ -495,5 +612,86 @@ struct InstallInTheStopTests {
         let r = try versionsRound(room: room) { $0.versionsNotHeld = true }
         #expect(r.ordered, "the order was not made: \(r.line)")
         #expect(r.first.contains("was freed while the stubs were made") && r.image == "loads", "\(r.line)")
+    }
+
+    /// A removed class takes no method on its class side, so its metaclass has
+    /// no dictionary when it is freed, and an image that still holds a
+    /// primitive's method of it loads (`primitiveProblem`).
+    @Test(arguments: [false, true])
+    func aRemovedClassTakesNoMethod(_ broken: Bool) throws {
+        let rig = try StopRig { $0.removedClassTakesMethods = broken }
+        let meta = rig.cls(rig.meta), s = rig.cls(rig.s)
+        let made = try #require(rig.method(meta, "made")), prim = try #require(rig.method(meta, "prim"))
+        for o in [made, prim, meta] { rig.root(o) }
+        let removed = try rig.run("removeS:", [s])
+        let installed = try rig.run("add:with:in:", [rig.symbol("made"), made, meta])
+        let taken = try rig.run("remove:in:", [rig.symbol("made"), meta])
+        let dictionary = rig.vm.inspect { $0.load(meta, ClassLayout.methodDict) != rig.image.nilObject }
+        rig.vm.setGlobal(3, prim)
+        let freed = try rig.run("free")
+        rig.unroot()
+        let end = try rig.finish()
+        print("install-in-the-stop removed class broken=\(broken): removed=\(removed) install=\(installed) remove=\(taken) dictionary=\(dictionary) freed=\(freed) image=\(end)")
+        #expect(removed == "nil" && freed == "1")
+        if broken { #expect(installed == "a metaclass" && dictionary && end.contains("a primitive (5)")) }
+        else { #expect(installed == "refused" && taken == "refused" && !dictionary && end == "loads") }
+    }
+
+    @Test func aVersionOnlyARootNamesIsForwarded() throws {
+        let r = try rootedRound()
+        #expect(r.answer == "nil" && r.moved && r.fit == "fits", "\(r.line)")
+        let broken = try rootedRound { $0.rootedVersionsSkipped = true }
+        #expect(broken.answer == "nil" && !broken.moved && broken.fit.contains("instance variable 1 outside"), "\(broken.line)")
+    }
+
+    @Test(arguments: [true, false])
+    func aMethodAWorkerHasACopyOfRefusesTheRedefinition(_ kept: Bool) throws {
+        let r = try copiedRound(kept: kept)
+        #expect(r.answer.contains("a worker holds a method") && r.slots == 2)
+        let broken = try copiedRound(kept: kept) { $0.copiesForwarded = true }
+        #expect(broken.answer == "nil" && broken.slots == 1)
+    }
+
+    @Test func aProcessBeingMadeRunsNoMethodTheClassLost() throws {
+        let r = try forkedRound()
+        #expect(r.r.ordered && r.r.second == "nil", "the order was not made: \(r.r.line)")
+        #expect(r.moved && r.fit == "fits" && r.r.image == "loads", "\(r.r.line)")
+        let broken = try forkedRound { $0.rootedVersionsSkipped = true }
+        #expect(broken.r.ordered && !broken.moved && broken.fit.contains("instance variable 1 outside"), "\(broken.r.line)")
+    }
+
+    /// The walks' stop promotes what is young; a refused walk does not.
+    @Test func aRefusedWalkPromotesNothing() throws {
+        let rig = try StopRig(nursery: 1 << 20)
+        let before = rig.vm.nurseryCounters.promotedObjects
+        let refused = try rig.run("countOf:", [Oop(smallInteger: 3)])
+        let after = rig.vm.nurseryCounters.promotedObjects
+        let counted = try rig.run("countOf:", [rig.cls(rig.meta)])
+        let walked = rig.vm.nurseryCounters.promotedObjects
+        let end = try rig.finish()
+        print("install-in-the-stop refused walk: \(refused) promoted=\(after - before), \(counted) promoted=\(walked - after) image=\(end)")
+        #expect(refused == "refused" && after == before)
+        #expect(counted == "1" && walked > after && end == "loads")
+    }
+
+    /// 97 and 98 in an interpreter alone, with no VM.
+    @Test func withNoVMTheChecksAreTheSame() throws {
+        let image = try Image.load(image: try StopRig.built())
+        let i = Interpreter(image: image), stack = Stack(words: 1 << 14), om = image.om
+        defer { stack.destroy(); i.destroy(); image.destroy() }
+        let d = om.classOop(image.classIndex(named: "D")!), s = om.classOop(image.classIndex(named: "S")!)
+        let sealed = om.classOop(WellKnown.metaclass)
+        func send(_ sel: String, _ args: [Oop]) throws -> String {
+            let v = try i.run(on: stack, receiver: d, selector: sel, arguments: args).get()
+            return v == s || v == sealed ? "the class" : om.isBytes(v) ? String(decoding: om.bytes(of: v), as: UTF8.self) : "\(v)"
+        }
+        let getB = image.symbol("getB")!, getA = image.symbol("getA")!, extra = image.symbol("extra")!
+        let m = image.lookup(image.classIndex(named: "S")!, getB)!, h = om.addRoot(m)
+        let answers = [try send("remove:in:", [getB, s]), try send("add:with:in:", [getA, m, s]), try send("add:with:in:", [getB, m, sealed]),
+                       try send("add:with:in:", [getB, m, s]), try send("remove:in:", [extra, sealed]), try send("remove:in:", [extra, sealed])]
+        om.removeRoot(h)
+        print("install-in-the-stop no VM: \(answers)")
+        #expect(answers == ["the class", "refused", "installing getB into a sealed class: it reads or writes an instance variable", "the class",
+                            "the class", "refused"])
     }
 }

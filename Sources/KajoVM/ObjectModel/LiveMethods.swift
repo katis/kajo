@@ -97,14 +97,19 @@ func installTarget(_ m: Machine, _ cls: Oop) -> UInt64? {
 
 /// Module 9b: the class index of a sealed class (or its class side) a
 /// method may extend (`sealedExtensionProblem`), nil in a release image or
-/// for anything else `installTarget` refuses.
+/// for anything else `installTarget` refuses. A removed class is sealed too
+/// (147) and is not one of them, nor is its class side: its dictionaries stay
+/// empty (`primitiveProblem` relies on it).
 func sealedTarget(_ m: Machine, _ cls: Oop) -> UInt64? {
     let om = m.om
     guard !om.isReleaseImage, om.isBehavior(cls) else { return nil }
     let ciOop = om.load(cls, ClassLayout.classIndex)
     guard ciOop.isSmallInteger, ciOop.smallIntegerValue > 0, ciOop.smallIntegerValue < Int64(om.classCount) else { return nil }
     let ci = UInt64(ciOop.smallIntegerValue)
-    return om.classOop(ci) == cls ? ci : nil
+    guard om.classOop(ci) == cls else { return nil }
+    let of = om.classIndex(of: cls) == WellKnown.metaclass ? om.load(cls, MetaclassLayout.thisClass) : cls
+    if om.isBehavior(of), m.isObsolete(of), !m.ownStopSwitches.removedClassTakesMethods { return nil }
+    return ci
 }
 
 /// Module 9b (the owner's question 2 of 8d, provisional): why a method
