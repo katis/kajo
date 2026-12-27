@@ -160,3 +160,29 @@ a stop without the flag inside a loop.
 No fuzz run, no A/B but the bar's, no matrix, `test-release` not whole,
 no device, on Linux the fast gate's `linux` alone. No night and no
 weekly run has run it; the weekly run of 2026-12-28 is the first.
+
+## The verifier in the stop: answered
+
+Asked whether primitive 97's verifier stays inside its stop, the owner
+on 2026-12-27: "Choose whatever makes sense for a production grade
+implementation and future development PoV". The main session: **it
+stays.**
+
+ - The check and the install are in one stop, so nothing can change
+   between them. Outside the stop the install is right only while
+   another rule (a method on a stack refuses its class's change, IMG-6)
+   stays as it is, and a later change to that rule would open the gap
+   with no test to say so.
+ - The price is small and bounded: 274 microseconds for the kernel's
+   largest method, about 4.5 for the median one, three hundredths of a
+   frame at 120 a second, once for each install, in a development
+   image only. A release image installs nothing.
+ - It grows with a method's size. If an install's stop is ever read
+   over a millisecond, the way out is known and keeps the property:
+   verify outside against the class's version, and inside the stop
+   compare the version and verify again only when it moved.
+
+Owed, because a rule here has a test that fails without it: a test
+that fails when the verifier moves out of the stop. No order can show
+it, so it is a count of verifications made with the world stopped.
+`docs/OPEN.md`, "Decided, not done".

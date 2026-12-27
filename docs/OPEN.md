@@ -53,14 +53,6 @@ Nothing here blocks work.
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
- - The verifier inside the stop of an install (157), to overturn if it
-   reads wrong: primitive 97 runs `verifyHeapMethod` with the world
-   stopped, 274 microseconds for the kernel's largest method where the
-   stop was 1, about 4.5 for the median method; a development image
-   only. No order can be made in which it matters (the method lies on
-   a stack and the running-frame rule refuses the class change), so no
-   test fails if it moves back out. Recommended: keep, one place for
-   the checks and no leaning on another rule.
  - D10 is withdrawn by the main session after step R1 (153), to restore
    if it reads wrong: an eventual send to a local object no longer runs
    at once, because a test with a local stand-in passed where the real
@@ -136,6 +128,14 @@ Nothing here blocks work.
 
 ## Decided, not done
 
+ - The verifier stays inside the stop of an install (157, "The
+   verifier in the stop: answered"; the owner left the choice to the
+   main session, 2026-12-27). Owed with it: a test that fails when the
+   verifier moves out of the stop (a count of verifications made with
+   the world stopped; no order can show it), and the stop's time kept
+   as a margin line. The way out if an install's stop is ever read
+   over a millisecond: verify outside against the class's version and
+   compare the version inside the stop.
  - Remote messages and confined code (144), after calling C from apps
    unless the owner wants it sooner: the module try ran (147) and stage 0
    is built (148), task groups are (152), step R1 ran (153) and again
