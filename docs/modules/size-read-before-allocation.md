@@ -243,3 +243,190 @@ Decisions; part 1 gives the numbers for the first.
  3. A `become:` refused for an allocation in flight: the plain failure
     of primitive 8, as for a read-only object (recommended), or an
     error that names the cause.
+
+## As measured
+
+Part 1, 2026-12-27, by the build agent, on f674098d (its product code is
+891817e9's) with one seam and nothing else: a test's hook at the first place
+the slow way of an allocation may wait, and between the polls of a long
+object's zeroing (`beforeAllocationWait`, nil outside tests, not on the fast
+way). The seam and the tests are kept as `part1-seam-and-tests.patch`; every
+file named here is under `~/kajo-scratch/size-read-before-allocation/`, the
+runs in `runs/`. No gate ran and nothing is fixed.
+
+**Every one of positions 1 to 6 stands, with no stress flag.** The worst is
+not the one the brief leads with: a copy beside a `become:` reads past its
+source and takes a byte object's bytes for references, in a release image
+too.
+
+### What the brief had wrong
+
+- **A method does not read a slot its object lacks.** The interpreter's slot
+  read and compiled code's ask the object's own count first (`hasSlot`,
+  `Interpreter/Dispatch.swift`; `slot_guard`, `lower/src/lib.rs`): a `become:`
+  can change a receiver under a running method. By reading: an instance
+  that is too short ends its Process with `invalidSlotAccess`. What it does
+  to the class is below, position 1.
+- **In the product's young mode the wait is another one.** A full eden is
+  collected by its owner (`collectOwnNursery`), and the worker parks in
+  `openYoungCollection` (`waitServicing`). `stopWorld(retry: false)` is the
+  wait of the stop-the-world mode, of a stress flag, of a full entry table
+  and of `allocateOld`. The tests run both modes.
+- **The slow way's waits are not the only ones.** A byte object of 2^24 - 8
+  bytes or more is zeroed in polled chunks inside `allocateLarge`, before the
+  caller goes on. That wait needs no full eden and no full heap.
+- **A long String's length is not asked again in time.** The polled copy
+  reads the length it compares with after the allocation
+  (`copyBytesPolled`, and `len` in `primShallowCopy`), so it misses a change
+  in the allocation's own waits. Position 6 stands for long Strings too.
+- **`keeping:` does not name what every caller read.** It names the receiver
+  for `shallowCopy` of a pointer object. It is dropped for a byte object
+  (`allocateBytes` takes none) and 123, 127, 130 and 131 pass nothing. So
+  "no caller changes" does not hold for option 1 as written.
+- **The second option needs no load on the fast way.** Only a call that
+  took the slow way has anything to compare.
+
+### The positions
+
+Release, five rounds of positions 1, 2, 3, 4 and 6 with the same lines each
+time (`start-release-*-1.txt` to `-5.txt`), and the whole suite as the patch
+has it (`start-release-all-6.txt`). Both young modes gave the same result in
+every row but the last two: position 5 ran in the stop-the-world mode only.
+
+| | Result | What the test read |
+|---|---|---|
+| 1 | **stands** | one instance of 20 000 with the old count: 2 where the class has 1, 2 where it has 3 |
+| 2 | **stands** | `basicNew: 3` of a class with two named slots: 5 slots where the class says 4, 5 where it says 6 |
+| 3 | **stands** | the copy has the old count. The class lost a slot: the copy's last slot is the word after the receiver's body, a back reference (raw 0x200002001), which reads as a SmallInteger by chance |
+| 4 | **stands** | an Array of 40 exchanged with one of 2: 38 words from past the end, and the heap verifier reports the copy ("slot 2 holds none"). With a longer one: a copy of the first 2 of 40 |
+| 4, with a String in the receiver's place | **stands** | the String's bytes are the copy's slots: 8 bytes `U 0 0 0 0 0 0 0` read back as the SmallInteger 42. The program chooses the word |
+| 6, a shorter receiver | **stands**, 123, 127, 130, 131 | bytes from past the end, for three of them the next object's: its back reference and the text "-tail". 127, 130 and 131 answer ill-formed UTF-8 |
+| 6, a longer receiver | **stands**, the same four | a String cut inside a character: ill-formed UTF-8 |
+| 6, a long String (17.8 MB) | **stands**, 123 and 130 | 17.8 MB copied from a receiver of 2 bytes (`start-release-long-1.txt`, `-2.txt`) |
+| 5, an address answer | **stands** | `FT ptrecho:` beside a redefinition of ExternalAddress: one instance with 3 slots where the class has 4 (`start-release-foreign-1.txt`, `-2.txt`) |
+| 5, a structure answer | **stands in part** | the structure made ahead has 12 slots where the class has 13. By reading, decision 155's second comparison then refuses the call, so the program never gets it and it stays as garbage. The ExternalAddress made ahead for a field is guarded by nothing: one with 3 slots of 4 |
+
+A debug build shows positions 1, 2 and 5 the same way. Positions 3, 4 and 6
+end it at the first read past the end: `ObjectMemory.swift:206`, `:304` and
+`LongBytes.swift:199`, "Assertion failed" (`start-debug-*-1.txt`). So the
+tests' cases with a longer class or object ran in release only.
+
+**What a wrong count does later** (positions 1 to 3, the same runs):
+
+- An instance that is too short makes every later change of its class fail,
+  "the instances cannot be reshaped (layoutOutOfRange)", while it lives,
+  garbage included.
+- One of a variable class is reshaped with its indexed part one too short or
+  too long, and nothing is said.
+- The image saves and loads. No check compares an instance's count with its
+  class: neither the heap verifier nor the loader. The bar's "every instance
+  of the class has the class's count" needs a check of the test's own.
+
+**A class is not removed in the wait**: shown for `basicNew`, "the Process 1
+holds S on its stack". A C answer's class is on no stack; there, by reading,
+only the removal's other rules help (instances, a method that names it).
+
+### Position 7
+
+By reading, on f674098d. "Class change" is a redefinition of the class,
+"exchange" a `become:` of the object. Every row's wait is the slow way's; a
+long byte object adds the polls of its zeroing.
+
+| Where | Reads before | Changed in the wait by | Held today by |
+|---|---|---|---|
+| `Interpreter/Primitives.swift` 109, `primBasicNew` (3, 4), pointer classes | the class's slot count | class change | nothing: 1, 2. Removal: the class is on the stack |
+| the same, byte and word classes | the element size | nothing: such a class has no named slots | sound |
+| `ObjectModel/ObjectModelPrimitives.swift` 189, `primShallowCopy` (96) | the receiver's class, kind and count | class change, exchange | nothing: 3, 4. Between its polls the count only |
+| `ObjectModel/Strings.swift` 403, 432, 457 (123, 127, 130, 131) | the count of the receiver, for 123 the argument's too; the boundaries; the UTF-8 check | exchange | nothing: 6. Between its polls the count only |
+| `Strings.swift` 154, `internSlow` (129) | the text's count and its hash | exchange | nothing. Copies past the end, or puts a Symbol in the bucket of another text's hash. Read, not shown: it needs a full old space |
+| `Strings.swift` 237, `growBucket` | the bucket and its count | another worker's growth | the compare by oop: the lead of 156, another fault (no size, a reused entry) |
+| `Foreign/ForeignCall.swift` 1893, `foreignAnswer` | the address class's slot count | class change | nothing: 5 |
+| `Foreign/ForeignStructures.swift` 593, `foreignMakeAhead`, an address | the same | class change | nothing: 5 |
+| the same, 595, a structure | the count in the binding's plan | class change | the second comparison refuses the call; the object stays as garbage |
+| `Strings.swift` 333, `repairedString`; `Numbers.swift` 251, 280; `ForeignTypes.swift` 248; `KernelPrimitives.swift` 145; `LiveMethods.swift` 420; the Shell's and the host's Strings | nothing: the bytes are a Swift value by then | | sound |
+| `ObjectModel/Closures.swift` 32, 55 (closures, temp vectors) | the operand of a verified bytecode | nothing: the method is in a running frame (IMG-6) | sound |
+| `ObjectModel/Frames.swift` 93 (Contexts) | the frame's own size, from its header and fp, not from bytecode | nothing: only its own Process moves it | sound |
+| `Send.swift` 469, 480; `Frames.swift` 246, 254 (a message not understood) | the argument count of the send | nothing | sound. The handler was looked up for the receiver's class before the wait; an exchange there is as under any running method |
+| `Scheduling.swift` 174; `ProcessPrimitives.swift` 55; `Debugging.swift` 96; `ShellPrimitives.swift` 156, 262; `Workers/VM.swift` 866, 883, 894 | a constant, or the host's number | | sound |
+| `Debugging.swift` 76 (162) | how many Process records there are | a fork | sound: the smaller of the two counts, read again |
+| compiled code, primitives 3 and 4 (`F::alloc_prim`) | the class's slot count | nothing: the inline form has no wait | sound. A full eden is `k_prim`, which runs `primBasicNew` from the start: row 1 |
+| compiled code, closures (`F::form_closure`) | a constant | | sound. A full eden is the interpreter's instruction |
+| allocations inside a stop (`defineClass`, `redefine`, `makeMethod`, `installInDictionary`, 167 to 170, the save) | | nothing waits there | sound |
+
+### Position 8
+
+Aligned release build of f674098d without the seam, one worker, seven rounds,
+the control the same binary in turn; nanoseconds an iteration, the loop
+included (`cost/raw.txt`, `cost/table.txt`; `cost/rounds.sh` has the rule).
+
+| | Median | Control / start | Smallest to largest | Spread |
+|---|--:|--:|--:|--:|
+| `basicNew`, interpreted | 23.13 | 0.999 | 23.11 to 23.16 | 0.2 % |
+| `shallowCopy`, interpreted | 30.32 | 0.997 | 30.22 to 30.48 | 0.9 % |
+| the loop alone, interpreted | 9.93 | 1.000 | 9.92 to 9.95 | 0.3 % |
+| `basicNew`, hot JIT | 9.72 | 0.998 | 9.70 to 9.72 | 0.3 % |
+| `shallowCopy`, hot JIT | 26.72 | 1.000 | 26.67 to 26.88 | 0.8 % |
+| the loop alone, hot JIT | 1.23 | 1.000 | 1.22 to 1.23 | 0.8 % |
+
+The bar's 1.02 can be read on every row. It leaves 0.19 ns for `basicNew`
+under the JIT, and 0.46 interpreted. Compiled code makes `basicNew`'s
+instance inline (99.4 percent of the 300 million a launch); `shallowCopy`
+always calls the VM.
+
+### Position 9
+
+A counter in a scratch tree (`count/counter.patch`), the kernel's 393 tests,
+seven runs: three as the gate runs them, one interpreted, two with four
+workers, one in the stop-the-world young mode (`count/*.txt`).
+
+- The slow way ran 2411 to 2461 times, 1921 to 1945 of them inside a
+  primitive of the table above.
+- **It parked for another worker's stop 0 times in every run.** Each run
+  made 239 redefinitions and one `become:`.
+- The counter does count: the `alloc` kernel with eight workers parked 18
+  times in 8350, in the stop-the-world mode 28 in 2902 (`count/control.txt`).
+
+So the fault is rare in a plain program, and a refusal would be too.
+
+### Open question 1, after the numbers
+
+**The change refuses, with two corrections.** Position 8 does not decide it:
+either option can leave the fast way as it is. Two other things do. A refusal
+would almost never be seen (position 9). And the caller that reads again has
+already made an object with the wrong count, which stands in the way of the
+next class change until it is collected; to avoid that the slow way itself
+must look again before it places the object.
+
+The corrections, neither of them built or tried:
+
+1. **The class** is one new word of the worker, a class index, set where
+   `beginAllocationKeeping` is. It covers `basicNew`, `shallowCopy` and the C
+   answers. A redefinition that reshapes that class is refused.
+2. **The objects** come from what a parked worker already shows: the receiver
+   and arguments of the primitive it runs lie on top of its Process's stack
+   (`Worker.primitiveMethod` says that one runs). A `become:` of one of them
+   is refused. This needs no caller to name anything and covers the polls,
+   the long objects' and the later ones. Its price: a `become:` beside a long
+   polled primitive is refused, where today that primitive fails.
+
+| | The change refuses | The caller reads again |
+|---|---|---|
+| Touches | `Workers/Worker.swift`, `Workers/KeptWord.swift`, `Nursery/YoungAllocation.swift`, `Interpreter/InterpreterState.swift` (`allocateOld`, `become`), `ObjectModel/LiveClasses.swift` (`redefine`), the switches | the same slow ways, and every open row: `Primitives.swift`, `ObjectModelPrimitives.swift`, `Strings.swift` (five places), `LongBytes.swift`, `ForeignCall.swift`, `ForeignStructures.swift` (two) |
+| `lower/` | nothing | nothing: the inline form does not wait |
+| The model | no change expected: the word is no oop, so no stop roots it and no forward rewrites it; it is written before the first wait, as `Worker.held` is. An argument, not a checked model | none: a worker reads its own word |
+| The next caller | covered | can forget |
+
+### Seen beside it, not this module's
+
+- **A polled copy compares counts, not kinds.** After a poll,
+  `shallowCopy`, `replaceFrom:to:with:startingAt:` and the byte copies ask
+  only for the same count. An Array and a byte object can have the same one,
+  and the rest is then read as the wrong kind. Read, not shown. Correction 2
+  would close it for the exchange.
+- After ExternalAddress gained a variable, 18 580 of the 20 000 C calls of
+  the test were refused. The VM reads ExternalBytes' slots by number and they
+  had moved; whether that is the whole reason was not followed.
+- **A test VM whose heap has no region for nurseries runs the stop-the-world
+  young mode and says nothing** (`YoungShared.install`). This part's first
+  runs were that by mistake, and by its source so was the review's probe with
+  a nursery. A test that names a mode asserts `hasYoungCollection`.
