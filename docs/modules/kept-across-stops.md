@@ -641,3 +641,74 @@ What the sweep found and this module does not fix, each read, none shown:
 `growBucket` (the review's finding 5) is as the review has it: `old` is read
 before `allocateOld` and compared by oop after it. An entry freed and reused
 as the same bucket's next version would pass. Not fixed here.
+
+### The heavy checks
+
+On 99da1944, the last commit that changes code. Commits after it change this
+file alone.
+
+**The bar**, each 0 wrong and no signal (`bar/`), three runs of each:
+
+| Program | Nursery | Stops | Kept objects a stop met | Result |
+|---|---|---|---|---|
+| kasm loop, 600 million sends, full collection every 3 ms | 256 KB | 3754, 3758, 3756 | 272, 330, 279 | 0 wrong, 0 freed |
+| kasm loop, 1200 million sends, every 20 ms | 4 MB | 621, 632, 624 | 48, 31, 54 | 0 wrong, 0 freed |
+| kernel image, 60 million sends, `Smalltalk garbageCollect` every 5 ms | 256 KB | 338, 329, 336 | not counted | 0 wrong |
+| kernel image, 60 million sends, every 20 ms | 4 MB | 44, 47, 46 | not counted | 0 wrong |
+| the structures build's probe, 2400 sends, a scavenge at every allocation | 256 KB | | | 0 wrong |
+
+The review's probe, run once as it was written: the Symbol is a root and is
+not freed, in another's stop and in its own; the nested keeping leaves the
+forwarded word (`bar/review-probe.txt`).
+
+**The cost rule** (`cost/cost.sh`, its programs beside it, `cost/run1/`),
+aligned release builds of 809daad3 and 99da1944, seven rounds, medians. The
+bound is 1.02 in each row, for the control too: met.
+
+| Program | Workers | Start, ms | Control over start | Final over start | Instructions, final over start |
+|---|--:|--:|--:|--:|--:|
+| Arrays of four, made and dropped | 1 | 2045.7 | 0.9981 | 0.9870 | 1.0000 |
+| a message nothing understands | 1 | 2924.6 | 0.9930 | 0.9987 | 1.0016 |
+| Arrays | 8 | 361.7 | 0.9975 | 0.9873 | 1.0007 |
+| the message | 8 | 445.9 | 1.0025 | 0.9969 | 1.0001 |
+
+**The disassembly**, the same two builds (`dis.py`, `disassembly.txt`,
+`disassembly-diffs.txt`; page addresses and padding left out). `interpret` is
+the same, instruction for instruction (1403), and so are `pushNewArray`,
+`pushClosure` and `primBasicNew`, into which the fast path of `allocate` is
+inlined. `park` gained nine instructions (the two words loaded, one branch,
+and the way to the report); `leaveVM` gained the same test.
+`doesNotUnderstand` gained four stores: the selector, and a clear on each of
+its three ways on. `just arc-check` is green with no count changed
+(`arc-check.txt`). A clean build has no warning in `Sources/`, before or
+after.
+
+**The gates**, each on 99da1944.
+
+| Gate | Result | Seconds |
+|---|---|--:|
+| the fast gate, nine gates (`check/`) | `failed=0` | 1461 |
+| `tsan-load` (`check-tsan-load/`) | **red: one test** | 9685 |
+| `seeded` (`check-seeded/`) | passed | 302 |
+| `model-check` (`check-model-check/`) | passed | 66 |
+| `soak` (`check-soak/`) | passed | 523 |
+
+`tsan-load` failed one test of 1281, with no sanitizer report:
+`DevProtocolTests.noSessionWithoutTheToken`. The target did not answer
+`protocol.describe` within 60 s; its Process was running at that moment. The
+test took 409 s; it passed in 229, 201 and 218 s in the three nights before.
+It was not run again, and its cause is not shown. What is known: the request
+has the plain bound of 60 s, where an evaluate has 300 s under the sanitizer.
+For about three minutes near the gate's start the build agent also ran a
+script that reads two binaries' disassembly, on a machine the gate wants for
+itself; whether the test ran just then is not known. The gate took 9685 s
+against 7794 the night before, 0.90 of its bound: the calling-C chain of the
+compiler shard was longer, the random shard was not.
+
+The two tests that made the night of 2026-12-27 red passed: `callersUnderStress`
+relocation with `young=44 cycles=2`, and `aRoundWhileAThreadIsBetweenItsStoreAndItsLoad`
+openerBack with `young=1`.
+
+The suites of this module, before the gates: debug (`fix2-debug-2.txt`), and
+20 of 20 release runs on 99da1944 (`release-twenty/`; the 20 on 52a0342f are in
+`release-twenty-first/`). `YoungCollectionModelTests` is in `model-check`.
