@@ -479,3 +479,86 @@ another worker's class change; the `allInstances` run that ended at its
 **When.** Part 3 starts 2026-12-27 after the night's summary is read.
 The night of 2026-12-27 is the first with the structures build and reads
 it alone.
+
+## As built
+
+Parts 3 and 4, 2026-12-27, by the build agent, from 809daad3. Written before
+the review: no gate, no reading of the cost rule and no reading of the bar
+has run. Files are in `~/kajo-scratch/kept-across-stops/`.
+
+**The fix** (`Sources/KajoVM/Workers/KeptWord.swift`). `youngHeld` is now
+`Worker.kept`, in the same place in the struct: a stop reads it, so "young"
+misled. `allocateYoungSlow` and `allocateOld` set it at their start and put
+it back at every way out. `gatherRoots` appends it, `forwardPendingRoots`
+rewrites it, `scanOwnStack` reads it as before. `stopWorld` gained a comment.
+The fast path of `allocate` has no change.
+
+Three details that the amended section did not have:
+
+- "Put back what was there" has one exception. When something was kept
+  already and the word names the same object, `endKeeping` leaves the word
+  alone: a forwarding stop may have rewritten it, and the old value would
+  then name a freed entry.
+- `verifyNothingKept` runs at every park of `park(_:_:)`, not only the
+  poll's: a polled byte primitive's, the marker's and the publisher's too.
+  None of them is inside an allocation that keeps something.
+- A counter, `keptRoots`: kept words that a stop's roots took. The loop tests
+  go on until it says that stops met a kept object.
+
+`allocateLarge` keeps its object for the allocation alone, not for the polled
+zeroing after it. Its one caller that keeps something is `shallowCopy`, whose
+receiver is on the stack. Its comment says so.
+
+**The switches** (`KeptTestSwitches`, behind `NativeTierConfig`, so that no
+offset of `VMConfig` moves): `stopIgnoresKept`, `allocationSetsNoKept`,
+`forwardLeavesKept`, `keptLeftSet`. The row is SAFE-18.
+
+**The model** needed nothing more: `docs/models/young-collection.md` gained
+the table from its rules to the code. Its rule `keptReadBack` is not built,
+with the reason in `forwardKept`.
+
+**The tests.**
+
+| Test | What it makes | Its broken variant |
+|---|---|---|
+| `KeptAcrossStopsTests`, the made order | part 1's four cases and its control | the word not read: freed, 4 of 4; the word not set (stw): freed |
+| an old object and an initial mark | the Array of three arguments is allocated old, the stop is an initial mark | the initial mark does not mark it |
+| the main worker's own stop | the flip, an empty table, the collector held until the main worker waits for it | its H1 acknowledgement does not name the Array |
+| a worker's own stop, for which it parks first | `stopWorld(retry: true, keeping:)`, and `allocateOld` with no nursery | the host's stop does not have the Array as a root |
+| a forward | the word names a forwarded method | the word names the freed entry |
+| a word left set | a poll's park and the way out of the VM | the verifier counts each |
+| `KeptLoopTests`, `KeptKernelLoopTests` | three arguments under real stops, kasm and the kernel image, bounded in sends | below |
+
+Both orders the brief left open could be made without a seam in product
+code. Three of the broken variants would go on to take a freed root and end
+the process, so there the test reads what the stop or the round took, and
+then roots the object itself.
+
+- Debug: all pass (`final-debug.txt`). Release: 20 runs of 20 pass
+  (`release-twenty/`).
+- The loops with the broken variant, release, by hand: the kasm loop ended
+  with signal 11 twice and with wrong answers once (`broken-loop-1.txt` to
+  `-3.txt`; `KAJO_KEPT_LOOP_BROKEN=1`). The kernel loop answered 4 to 9
+  wrong sends for each of the five Processes beside the collecting one, 3
+  runs of 3 (`broken-kernel-1.txt` to `-3.txt`; made with the switch's
+  default changed in the working tree, because a `ShellVM` has no option for
+  it). Only the switch differs, so part 1's inference stands: the kernel
+  image's crash was this fault.
+
+**Part 4, the callers**, read after the fix. None changed. Each gives its
+object to `Machine.allocate(keeping:)`, whose one way on from the fast path is
+`allocateSlow`, and so `allocateYoungSlow` or `allocateOld`, which set the
+word before their first wait:
+
+- `Interpreter/Send.swift:474`: covered; the made order is this caller.
+- `ObjectModel/Frames.swift:252`: covered, the same two allocations.
+- `Shell/ShellPrimitives.swift:156`: covered; a String past 8 KB is the old
+  object of the initial mark's test.
+- `Shell/ShellPrimitives.swift:262`: covered; an immediate value in the word
+  is no reference, and every reader of a root takes one.
+- `Foreign/ForeignCall.swift:1893`: covered, the same way.
+
+After each allocation the caller stores its object with no wait between.
+
+**Not done here**: the bar, the cost rule, `just arc-check` and the gates,
+which follow the review.
