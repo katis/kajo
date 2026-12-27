@@ -705,6 +705,12 @@ itself; whether the test ran just then is not known. The gate took 9685 s
 against 7794 the night before, 0.90 of its bound: the calling-C chain of the
 compiler shard was longer, the random shard was not.
 
+Run again by the main session (decision 156): the request got the evaluate's
+bound and a margin line (8c835472, test files only), and `tsan-load` whole on
+that commit passed in 9548 s with no sanitizer report. `protocol.describe`
+took 37.3, 40.3 and 15.2 s in it, against 0.17 s in a debug build with no
+load: slow there, cause not known.
+
 The two tests that made the night of 2026-12-27 red passed: `callersUnderStress`
 relocation with `young=44 cycles=2`, and `aRoundWhileAThreadIsBetweenItsStoreAndItsLoad`
 openerBack with `young=1`.

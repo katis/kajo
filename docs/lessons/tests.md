@@ -741,3 +741,9 @@ the next person does.
    go got none, where two earlier nights had read exactly one. A count
    of 1 where 1 is the bound is a clock already (the night of
    2026-12-27).
+ - A bound that prints no time gives yes or no. `protocol.describe`
+   had a plain 60 s and no margin line, and failed three gates in a
+   month with "no reply": nobody could say slow or stuck. With a
+   margin line it read 37 and 40 s under the loaded sanitizer, against
+   0.17 s with no load (decision 156). Every request a test waits for
+   prints its time against its bound.

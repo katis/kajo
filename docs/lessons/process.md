@@ -291,3 +291,15 @@ the next person does.
    suite that leans on a debug build's default is first met by the
    night: the structures build passed its rule and failed
    `test-release` (the night of 2026-12-27).
+ - Twenty passing release runs of a fix say the tests the builder
+   thought of pass. The review before the gates found, in four
+   minutes and with a probe of its own, an object the fix did not
+   hold; a sweep the main session then asked for found one more and
+   three leads (decision 156). When a review finds one case the
+   design's survey missed, ask for the survey again, whole, before the
+   heavy checks.
+ - A gate red on a test that is on the open list from before the
+   change is read against that entry, not run again to see. If the
+   red cannot tell slow from stuck, the test is first made to print
+   its time, then the gate runs once more under a rule written before
+   it, with the next red's meaning said (decision 156).

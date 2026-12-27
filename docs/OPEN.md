@@ -10,37 +10,23 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. A fault of the core, found beside the structures build (155):
-   `Machine.allocate(_:slots:keeping:)` does not hold the object it is
-   asked to keep while its worker parks for another worker's stop. In
-   `doesNotUnderstand:` the Array of arguments can be freed before the
-   Message is made: 868 of 2400 sends wrong with six workers and a
-   scavenge at every allocation, none with one worker or without the
-   stress. Part 1 (2026-12-26,
-   `docs/modules/kept-across-stops.md`, "As measured"): a program with
-   no stress flag reaches it and the VM dies of signal 11, in 0.15 s
-   with the default nursery: six Processes sending a three-argument
-   message nothing understands beside the host's full collection, or
-   beside a Process that calls `Smalltalk garbageCollect`. A class
-   change and a save stop the world the same way. The model refuses the
-   code as it is. Not fixed: parts 3 and 4 started 2026-12-27.
-2. Primitives 97 and 98 (a method installed or removed) check the
+1. Primitives 97 and 98 (a method installed or removed) check the
    method with `verifyHeapMethod` and then call `stopWorld(retry:
    true)`, in which the worker may park for another worker's class
    change; the method is then installed in a class whose shape it was
-   not checked against. Read by the build agent of the item above and
+   not checked against. Read by the build agent of 156 and
    then by the main session (`primInstallMethod`,
    `ObjectModel/ObjectModelPrimitives.swift`: `installTarget` and
    `verifyHeapMethod` run before the stop, nothing is checked again in
    it; the primitive's locals for the class and the method are used
    after the wait as well). Stands by reading, not shown. A trust
-   boundary: a fix of its own after item 1, the checks made inside the
+   boundary: a fix of its own, the checks made inside the
    stop, with a test that makes the order (a class change in the wait)
    and fails before the fix.
-3. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
-   yet. Next for it, after the fault above, a step in the VM with a
+   yet. Next for it, a step in the VM with a
    brief and a rule of its own: `lookupSelector:` as a primitive and the lookup cache measured;
    then the call against the same bound. Step R1b (the arrow in both
    parsers) is done on paper (2026-12-26, in that file): the arrow is a
@@ -207,8 +193,28 @@ Nothing here blocks work.
  - Six Processes sending a message nothing understands beside a Process
    that calls `allInstances` every 5 ms (a 256 KB nursery, a release
    build): one run ended at its 150 s bound with five of six not done,
-   no crash. Not looked at; it may be the fault of item 1 above or
-   another (`~/kajo-scratch/kept-across-stops/natural-release-instances-256-first.txt`).
+   no crash. Not looked at, and not run again since the fault it was
+   run for is fixed (156): it may have been that fault or another
+   (`~/kajo-scratch/kept-across-stops/natural-release-instances-256-first.txt`).
+ - Read in the code beside that fix, none shown by a run (156;
+   `docs/modules/kept-across-stops.md`, "The sweep"):
+   `redefine` walks the earlier versions of the methods while it
+   allocates their stubs, and a collection in one of those allocations
+   can free the versions not yet reached (`ObjectModel/LiveClasses.swift`;
+   the small fix: the list goes into what the loop keeps before the
+   loop). A finalization's signal has no root of its own
+   (`Nursery/Finalization.swift`). The uses of an `ExternalBytes`'
+   memory are keyed by the oop of a cell another Process can make
+   garbage during the call (`Foreign/ForeignCall.swift`). `growBucket`
+   compares a bucket by oop after an allocation that can wait
+   (`ObjectModel/Strings.swift`); SAFE-18 as worded does not hold
+   there until it is settled.
+ - What a worker keeps is one word in the model and two in the code
+   (156). That the second adds no interleaving is argued in
+   `docs/models/young-collection.md`, not checked.
+ - The kernel image's broken variant of that fix is not a kept test: a
+   `ShellVM` has no option for the switch. Made by hand, 3 runs of 3
+   (156).
  - A Process that dies of a VM error prints no line: the VM keeps the
    error for its host and counts it. A task of an independent group that
    dies so, with nobody waiting, is silent, and `wait` and `value` cannot
@@ -300,21 +306,13 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
- - The night of 2026-12-27 was red on three tests, each the test's own
-   fault, fixed the same morning. `theVerifierStillReportsTheFifthSlot`
-   read the stop verifier's count in a release build, where the level
-   is off: shown, 5 of 5 after the fix. `callersUnderStress`
-   (relocation) asserted two marking cycles it did not make, and
-   `aRoundWhileAThreadIsBetweenItsStoreAndItsLoad` (openerBack) read a
-   count of collections 200 ms after a clock; each now goes on until
-   its count is there. Those two fixes stand by reading: three runs
-   under the thread sanitizer with no load did not meet the night's
-   condition. The next `tsan-load` is the run that shows them.
- - `tsan-load` took 7794 s of its 10800 s that night, 5996 s the night
-   before: the compiler shard is the long one (7076 s), and the
-   structure suites are 1735 s of it. Nothing was moved to the weekly
-   run (155 left that to this reading): `nothingButTheCallNamesTheObject`
-   is 178 s of it. Read again when the gate passes 9000 s.
+ - `tsan-load` took 9685 and 9548 s of its 10800 s in two daytime runs
+   on 2026-12-27 (156), 7794 s the night before and 5996 s the night
+   before that. The compiler shard is the long one (8620 s). Past the
+   9000 s at which it was to be read again, and not read: the weekly
+   run of 2026-12-28 is next. A red there on its seconds alone is the
+   bound's, not a change's; what moves to the weekly run or what the
+   bound becomes is decided before anything is added to the gate.
  - `ForeignStructureChangeTests.aClassRemovedAndDefinedAgain`, once, in
    a run of every foreign suite under the thread sanitizer (155): the
    removal of the two classes did not answer 0 and the test did not
@@ -355,10 +353,15 @@ Tests that can fail a gate with no fault in the change:
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
    `swift-test-load`: the hold never seen (128, 129).
- - `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest`: no reply
-   to `protocol.describe` under the loaded sanitizer, twice: once in 133
-   and in 1 of 2 runs on 2026-12-25 (148), the request's Process running
-   with no frames.
+ - `protocol.describe` under the loaded sanitizer got no reply within
+   60 s three times, the request's Process running with no frames:
+   `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest` in 133
+   and in 1 of 2 runs on 2026-12-25 (148),
+   `DevProtocolTests.noSessionWithoutTheToken` on 2026-12-27 (156).
+   Since 156 the request has 300 s there and prints its time: 15 to
+   40 s in the one run since. A fourth no-reply is a hang.
+ - `protocol.process.frames.steps` took 46.7 of its 60 s in that run
+   (156): the next thin one of the protocol's requests.
  - `ForeignSliceTests.twoLoopersGiveWayToTheHelper` alone under the plain
    sanitizer: 4 of 4 failed, mostly its case without a compile thread; it
    passes in the loaded gate (138).
@@ -374,6 +377,11 @@ Tests that can fail a gate with no fault in the change:
 
 Numbers with no cause:
 
+ - `protocol.describe` takes 15 to 40 s under the loaded sanitizer and
+   0.17 s in a debug build with no load (156). Not looked into.
+ - One margin line does not parse: `foreign.mainThread.terminate.ended`
+   prints a ceiling of 0 against a bound of 0 (seen in both `tsan-load`
+   runs of 156).
  - `tsan-load` takes 7071 to 7131 s since macOS 27.3.1 (6462 before)
    (135, 136).
  - Where the main loop lies moves the interpreter 1 to 3 percent; nothing
@@ -414,5 +422,8 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
+What a worker keeps across a stop (156): no night and no weekly run has
+run it, `test-release` has not run whole with it, no device has, and on
+Linux the fast gate's `linux` alone.
 No resumed image was served from an app or on a device with decision
 141's rule; no image of the new kernel was tried in an older VM.

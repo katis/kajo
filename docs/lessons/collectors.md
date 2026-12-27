@@ -478,3 +478,12 @@ the next person does.
    restarted run that way. Found three modules later by a verifier's
    program of twenty lines. When a root, a queue entry or a thread is
    made to stay, grep for who compares that count.
+ - An oop in a local of the VM is held by nothing while the function
+   allocates or waits; ask of every such oop what else names the
+   object. The callers of `keeping:` showed only the objects someone
+   had thought of. The selector of a `perform:` nothing understands
+   and the method of a new Process were in no caller's argument: the
+   first found by a reviewer's probe, the second by a table of every
+   site that allocates or can wait, with what holds each oop used
+   after it (decision 156). Make that table before the design, not
+   after the review.
