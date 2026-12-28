@@ -49,7 +49,7 @@
 //     acted, to find work ready and every runner away, the watcher acts;
 //  3. no runner early: when the watcher acts for waited work, that many
 //     looks found this work ready (since the queue was last empty). Read
-//     with `claimNotEarly`, because the code has never held it.
+//     with `claimNotEarly`: the code does not hold it, by choice.
 //
 // Not modelled: the cap (`holders - away < cap`: who may dequeue is
 // throughput, not a wake), the outside signals' head (the same pair as the
@@ -87,9 +87,10 @@ public enum Way: UInt8, Hashable, Sendable {
 /// When W's count of looks ends (beside an act, which always ends it).
 public enum CountEnds: UInt8, Hashable, Sendable, CaseIterable {
     /// At every sleep of the watcher, and at a look that finds no work: the
-    /// code of 3784c358 to c6f4ca07.
+    /// code from 3784c358 until the count was kept (the broken variant).
     case atEverySleep
-    /// At a sleep with no work waiting, and at a look that finds none.
+    /// At a sleep with no work waiting, and at a look that finds none: the
+    /// code.
     case whenNoWorkIsSeen
     /// At a look that finds no work only: a sleep never ends it.
     case atALookOnly

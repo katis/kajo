@@ -143,6 +143,8 @@ let switchTable: [String: SwitchRow] = [
     // Calling C, part 4d (docs/modules/ffi-main-thread.md): the main worker in C.
     "ForeignTestSwitches.shutdownIgnoresMain": .test("ForeignMainWorkerTests.swift", "aCloseWhileTheMainWorkerIsInCGivesUpByName"),
     "ForeignTestSwitches.watcherIgnoresWaitedWork": .test("ForeignSliceTests.swift", "theStartsWatcherMakesTheWorkWaitForABudgetCheck"),
+    // The watcher's count across its sleep (docs/modules/watcher-count-across-sleep.md).
+    "ForeignTestSwitches.watcherCountEndsAtSleep": .test("ForeignWaitedCountTests.swift", "theCountOutlivesTheWatchersSleep"),
     "ForeignTestSwitches.mainTurnUnbounded": .test("ForeignMainWorkerTests.swift", "aCloseWhileTheMainWorkerIsHeldInATurnGivesUpByName"),
     "ForeignTestSwitches.noDeadlineAfterCall": .test("ForeignMainWorkerTests.swift", "aTurnOfCallsEndsAtItsDeadline"),
     "ForeignTestSwitches.mainThreadNotChecked": .test("ForeignMainThreadTests.swift", "aMarkedBindingOffTheMainWorkerIsRefused"),

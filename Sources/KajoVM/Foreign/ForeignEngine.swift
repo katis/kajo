@@ -252,6 +252,11 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// before what a call needs is made and not after, though the making may
     /// stop, and a class change meanwhile.
     public var structureComparedOnce = false
+    /// The watcher's count across its sleep (docs/modules/
+    /// watcher-count-across-sleep.md): the broken variant, the watcher until
+    /// then: W's count of looks ends at every sleep, with the work still
+    /// waiting. (Last, in the padding: no field behind the switches moves.)
+    public var watcherCountEndsAtSleep = false
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
         unsafe a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
@@ -275,6 +280,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && (a.awaySeam.hook == nil) == (b.awaySeam.hook == nil) && a.releaseFindsByName == b.releaseFindsByName
             && a.structureNeverStale == b.structureNeverStale && a.structureMadeAfter == b.structureMadeAfter
             && a.structureHeldLate == b.structureHeldLate && a.structureComparedOnce == b.structureComparedOnce
+            && a.watcherCountEndsAtSleep == b.watcherCountEndsAtSleep
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {
@@ -315,6 +321,11 @@ public enum AwaySeamPoint: Int32, Sendable {
     /// Calling C, structures: a worker inside the VM that has made the Array
     /// of what its call needs, before it makes the first object of it.
     case structureMaking = 9
+    /// The watcher (the scheduler lock held): one look is read and acted
+    /// on, before its timed wait. In place of a worker's index `who` is 0,
+    /// plus 1 when the look found work waiting and every runner holding a
+    /// slot away, plus 2 when the watcher acted.
+    case watcherLooked = 10
 }
 
 /// A tests' hook with no ARC (a C function and its context): set before

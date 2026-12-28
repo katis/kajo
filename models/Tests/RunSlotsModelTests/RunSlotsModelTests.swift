@@ -136,8 +136,8 @@ func check(_ name: String, _ c: Configuration) -> Report {
         }
     }
 
-    /// The broken variant: the code of 3784c358 to c6f4ca07, whose count
-    /// ends at every sleep. Not an ordering: found under sequential
+    /// The broken variant: the code from 3784c358 until this module, whose
+    /// count ends at every sleep. Not an ordering: found under sequential
     /// consistency too.
     @Test(arguments: [false, true])
     func endedAtEverySleepTheWorkGetsNone(sequentiallyConsistent: Bool) {
@@ -151,7 +151,7 @@ func check(_ name: String, _ c: Configuration) -> Report {
 
     /// Claim 3 for each way to end the count, at two and at three looks:
     /// only the way that takes a word more holds it; the code's way before
-    /// this module does not either (the work taken and made again between
+    /// this module did not either (the work taken and made again between
     /// two looks).
     @Test(arguments: [false, true])
     func whichWaysNeverGiveARunnerEarly(sequentiallyConsistent: Bool) {

@@ -220,7 +220,7 @@ work.
 | FFI-19 | A worker that is on its way back is never taken for one in C. | ffi-call-price.md, model young-collection | `variant ForeignTestSwitches.fastBackReadAsAway` |
 | FFI-20 | What is read of a call in progress is of one call. | ffi-parallel-calls.md, model young-collection | `variant ForeignTestSwitches.recordNoSecondLook` |
 | FFI-21 | When a runner is in C and work is ready, the watcher has seen it. | model run-slots | `claim run-slots 1`, `variant ForeignTestSwitches.awayCountOnly`, `variant ForeignTestSwitches.watcherNoRecheck`, `variant ForeignTestSwitches.signalsNotWatched` |
-| FFI-22 | Work that waits beside short calls back to back gets a runner. | ffi-call-slices.md, model run-slots | `variant ForeignTestSwitches.watcherIgnoresWaitedWork` |
+| FFI-22 | Work that waits beside short calls back to back gets a runner. | ffi-call-slices.md, watcher-count-across-sleep.md, model run-slots | `claim run-slots 2`, `variant ForeignTestSwitches.watcherIgnoresWaitedWork`, `variant ForeignTestSwitches.watcherCountEndsAtSleep` |
 | FFI-23 | The watcher counts no call while a stop is requested, and sleeps when no spare is left. | ffi-parallel-calls.md, ffi-leave-vm.md | `variant ForeignTestSwitches.watcherActsInStop`, `variant ForeignTestSwitches.watcherTimedWhenExhausted` |
 | FFI-24 | A VM's end with a call in C, on any worker, is bounded: it gives up by name and frees nothing C may touch. | ffi-leave-vm.md, ffi-main-thread.md | `variant ForeignTestSwitches.shutdownJoinsUntimed`, `variant ForeignTestSwitches.shutdownIgnoresMain`, `variant ForeignTestSwitches.mainTurnUnbounded` |
 | FFI-25 | A main turn made of C calls ends at its deadline. | ffi-main-thread.md | `variant ForeignTestSwitches.noDeadlineAfterCall` |

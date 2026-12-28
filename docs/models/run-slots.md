@@ -45,7 +45,8 @@ model (store buffers; seq_cst loads do not pass seq_cst stores).
    (Since 2026-12-28; read with part 4e's rule W on.)
 3. **No runner early.** When the watcher acts for waited work, a slice's
    worth of looks found this work, the queue not empty between them. **Not
-   held by the code, before or after 2026-12-28**: see the last section.
+   held by the code, before or after 2026-12-28, by choice**: see the last
+   section.
 
 ## Configurations and results
 
@@ -153,8 +154,8 @@ ends is a rule, `countEnds`:
 
 | `countEnds` | the count ends at an act, and |
 |---|---|
-| `atEverySleep` | at every sleep, and at a look that finds no work: **the code from 3784c358 to today** |
-| `whenNoWorkIsSeen` (the model's default) | at a sleep with no work waiting, and at a look that finds none |
+| `atEverySleep` | at every sleep, and at a look that finds no work: the code from 3784c358 until this module, the broken variant `watcherCountEndsAtSleep` |
+| `whenNoWorkIsSeen` (the model's default) | at a sleep with no work waiting, and at a look that finds none: **the code** |
 | `atALookOnly` | at a look that finds none |
 | `timeSinceSeen` | no count: the time since the watcher first saw the work, read at a look, forgotten where `whenNoWorkIsSeen` ends the count |
 | `whenTheQueueWasEmptied` | as `whenNoWorkIsSeen`, and when a dequeue emptied the queue since the last look: a word that every such dequeue writes, which the code does not have |
@@ -183,7 +184,7 @@ consistency):
 | `loopingCalls`, `atEverySleep` | none | 5017 / 2807 |
 | `workTakenAndMadeAgain` | none | 30411 / 17284 |
 
-**The code as it is breaks claim 2**, under both memory models, so it is
+**The code until this module breaks claim 2**, under both memory models, so it is
 not an ordering. The shortest trace (the rule at two looks): a look finds
 the work and the runner away and counts 1; the call comes back; the watcher
 evaluates, finds nobody away and sleeps with the work waiting, its count
@@ -202,13 +203,24 @@ three looks, both memory models; the same answer in all four):
 
 Claim 1 holds in every row. Claim 3 fails for one reason in the first four:
 work is taken and other work made while the watcher does not look, and
-under the lock the watcher sees only that work waits. The second work then
-gets its runner at its first look. In the code as it is the window for that
-is the half millisecond between two looks; with a count kept across a sleep
-it is as long as the sleep, which has no bound. In looks the two are as
-early as each other (one look of two, one of three). Where there is a count,
-an act still costs the full number of looks that found work waiting and
-every runner away: only whose work they found differs.
+under the lock the watcher sees only that work waits. The second work can
+then get its runner at its first look. With the count ended at every sleep
+the window for that is the half millisecond between two looks; with it kept
+it is as long as the sleep, which has no bound. In looks the two are as early
+as each other (one look of two, one of three).
+
+**Chosen: `whenNoWorkIsSeen`** (the brief's "Open questions"). Claim 3 stays
+in the model as not held, by choice. What bounds the early runner:
+
+- it is early by at most a slice's worth of looks less one: new work gets it
+  at its first look that finds every runner away in place of its tenth, at
+  the default slice. That is looks, not time: nine more such looks take at
+  least 4.5 ms, and longer when the runners are often in Kajo code;
+- it never comes for no work: the act asks for work waiting at its own look,
+  and a look that finds none ends the count;
+- an act ends the count, so each act for waited work costs a slice's worth of looks
+  that found work waiting and every runner away; only whose work they found
+  differs.
 
 A model of interleavings has no length of time: that the sleeps make the
 wait 0.1 to 1.1 s is `docs/modules/slice-helper-plain-sanitizer.md`'s to

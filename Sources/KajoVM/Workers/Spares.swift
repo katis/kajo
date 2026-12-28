@@ -237,7 +237,8 @@ func wakeWatcherIfWantedLocked(_ vm: VMPointer) {
 /// part 4e (docs/modules/ffi-call-slices.md, W): work that has waited a
 /// slice's worth of looks, each of which found every runner holding a slot
 /// away in C, gets a runner as a call seen twice does (calls back to back
-/// are never seen at two looks); W adds no state, no wait and no wake.
+/// are never seen at two looks); W adds no state, no wait and no wake. Its
+/// count is kept while the watcher sleeps beside waiting work.
 ///
 /// Asleep (`watcherAwake` false, waiting untimed on `watchCond`), or awake
 /// (true, looking every half millisecond). It goes to sleep only after it
@@ -263,7 +264,22 @@ func watcherLoop(_ vm: VMPointer) {
     // Kajo code only does not count). Its own count: nothing else reads
     // it. The broken variant (`watcherIgnoresWaitedWork`) is the start's
     // watcher.
+    //
+    // The count outlives a sleep while work waits (docs/modules/
+    // watcher-count-across-sleep.md): the watcher sleeps whenever its
+    // evaluation finds no runner away, which a Process that calls C and
+    // then works on the answer makes happen again and again, and a count
+    // that ended there never came to a slice's worth (the broken variant
+    // `watcherCountEndsAtSleep`). The price, by choice: work taken while
+    // the watcher sleeps, and other work made ready, look the same to it,
+    // so the new work may get its runner up to a slice's worth of looks
+    // early (at its first look that finds every runner away in place of
+    // its tenth, at the default slice), as it could before when both came
+    // between two looks. Never with no work waiting: the act asks for work
+    // at its own look (docs/models/run-slots.md, claim 3).
     var waitedLooks = 0
+    let countEndsAtSleep = unsafe vm.pointee.life.foreign.switches.watcherCountEndsAtSleep
+    let seam = unsafe vm.pointee.life.foreign.switches.awaySeam
     let slice = unsafe vm.pointee.config.sliceNs
     let sliceLooks = unsafe slice == 0 || vm.pointee.life.foreign.switches.watcherIgnoresWaitedWork
         ? Int.max : max(1, Int(slice / 500_000))
@@ -294,7 +310,9 @@ func watcherLoop(_ vm: VMPointer) {
                 let again = unsafe watcherWantLocked(vm, r)
                 if !again.want {
                     seen.removeAll()
-                    waitedLooks = 0
+                    // W's count ends here only when no work waits.
+                    let waits = unsafe anyReadyLocked(vm, main: false) || (r.pointee.signalsWatched && externalPending(vm))
+                    if countEndsAtSleep || !waits { waitedLooks = 0 }
                     unsafe r.pointee.watchCond.wait(vm.pointee.schedLock)
                     continue
                 }
@@ -350,14 +368,17 @@ func watcherLoop(_ vm: VMPointer) {
         let allAway = unsafe !stopped && holders > 0 && runnersAway(vm, r, seqCst: false) >= holders
         if !work { waitedLooks = 0 } else if allAway { waitedLooks &+= 1 }
         let waited = allAway && waitedLooks >= sliceLooks
+        var acted = false
         if waited && !twice { unsafe vm.count(.watcherWaited) }
         if unsafe (twice || waited) && work && runSlotFree(vm) {
             waitedLooks = 0
             if unsafe vm.pointee.sched.pointee.idleWorkers > 0 {
                 unsafe vm.pointee.schedCond.signal()
                 unsafe vm.count(.watcherActs)
+                acted = true
             } else if unsafe l.pointee.startedSpares < r.pointee.spares {
                 unsafe vm.count(.watcherActs)
+                acted = true
                 let i = unsafe r.pointee.firstSpare &+ l.pointee.startedSpares
                 unsafe l.pointee.startedSpares &+= 1
                 unsafe startRunnerThread(vm, vm.worker(i))
@@ -369,6 +390,7 @@ func watcherLoop(_ vm: VMPointer) {
             }
             seen.removeAll()
         }
+        seam.at(.watcherLooked, (work && allAway ? 1 : 0) + (acted ? 2 : 0))
         unsafe r.pointee.watchCond.wait(vm.pointee.schedLock, relativeNs: stopped ? 5_000_000 : 500_000)
     }
     unsafe schedUnlock(vm)
