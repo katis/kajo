@@ -10,8 +10,9 @@ product's fault. `docs/PROCESS.md`: a failed night is the first job,
 and a follow-up for a bug a module found starts without asking. It
 meets a rule already decided (FFI-22); it decides no new one. The fix
 of `docs/modules/size-read-before-allocation.md` waits behind it.
-Part 1 is done ("As measured"); parts 2 and 3 are built ("As built") and
-wait for the review and the heavy checks.
+Part 1 is done ("As measured"); parts 2 and 3 are built and reviewed ("As
+built"). Of the heavy checks `tsan-load` was red once on another test ("The
+heavy checks") and `linux` was not run.
 
 ## What it is
 
@@ -242,8 +243,7 @@ untimed after. No program sees another answer.
 Parts 2 and 3, 2026-12-28, from f21f5918: the fix and its test in 9485efb7,
 the test corrected in 76669d37 and 6618c32a, and after the review ("After
 the review", below; what this section says of the test was said before it). Files are under
-`~/kajo-scratch/watcher-count/`. **Not run yet**: `just check` and the four
-gates of the protocol kind, which wait for the review. No expected result
+`~/kajo-scratch/watcher-count/`. No expected result
 changed, and no bound or measure of an older test.
 
 **The fix.** In `watcherLoop`, where the watcher goes to sleep, W's count is
@@ -272,7 +272,7 @@ was, in 57 runs of each case).
 No test tells "ended at a sleep with no work" from "never ended at a sleep":
 in the model both hold and break the same claims.
 
-**The bar** (`bar/rc.txt`, on 6618c32a):
+**The bar** (`bar-6618c32a/rc.txt`, on 6618c32a, before the review):
 
 | | result |
 |---|---|
@@ -363,6 +363,33 @@ from (`Sources`, `lower`, `kernel`, `tools`, `types`, `Package.swift`) is
 git's same object in the final commit (`review-fixes/product-same.txt`), so
 the product's sources are the same byte for byte. The binaries were not
 compared.
+
+The new suite alone on 86970cbf (`bar/rc.txt`): debug 20 of 20, release 20
+of 20, plain sanitizer 10 of 10; both kinds of work act at look 10 of 10, no
+round void, no sanitizer report.
+
+### The heavy checks
+
+2026-12-28, on 86970cbf, the final code commit; this section came after them
+(`gates/fast/gates.log`, `gates/protocol/gates.log`).
+
+- **`tsan-load` read `rc=1`** (9920 s of a bound of 10800) with no sanitizer
+  report: one test, `ForeignFastWayTests.aReadingOfACallIsOfOneCall` in its
+  broken case, named `kt_hold` where `kt_count` is wanted. It is the line of
+  decision 143 and of `docs/OPEN.md`. This module does not reach it, by
+  reading: the test asks `awayCallsNow`, which is unchanged, and W's count
+  only decides whether the watcher gives waiting work a runner. The lead of
+  143 (the next record written by another worker) was tried by hand and is
+  not shown: with a yield between the two calls the Process stayed on its
+  worker in 40 runs of 40 (`thin-reading/`). The gate was not run again.
+- `seeded` 300 s, `model-check` 68 s and `soak` 574 s: `rc=0`.
+- The fast gate `failed=0` in 1462 s: `check-tier-test`, `clean-build`,
+  `swift-test` 834 s, `kernel-test`, `jit-default`, `ios-check`,
+  `arc-check` (162 of 162 names, no retain or release), `golden`,
+  `model-check`. **`linux`, which it owes too, was not run**: the build
+  agent's prompt forbids Docker.
+- THIN: `tsan-load`'s own time (0.92) and `protocol.process.frames.steps`
+  (0.81, not this module's).
 
 ## Open questions
 
