@@ -515,3 +515,50 @@ The corrections, neither of them built or tried:
   young mode and says nothing** (`YoungShared.install`). This part's first
   runs were that by mistake, and by its source so was the review's probe with
   a nursery. A test that names a mode asserts `hasYoungCollection`.
+
+## As built
+
+2026-12-28, by the build agent, from 73a35466. Files are under
+`~/kajo-scratch/size-read-before-allocation/`.
+
+### Part 2, the claims
+
+Each was read first, then run where a run can show it. The made-order tests
+of part 1 fail on 73a35466 with the seam alone, all but the removal's
+(`claims/start-73a35466-release.txt`).
+
+**The probe** (`claims/probe-every-allocation.patch`, not committed): the
+fix's mechanism, with every young allocation sent the slow way and every
+primitive that allocates started over once, parked or not. The kernel's 393
+tests under it, release:
+
+- with nothing said about effects the run ends at once: a C call whose answer
+  could not be made, `outOfMemory #primCall:arguments:`
+  (`claims/kernel-probe-all-1.txt`);
+- with the C answers left out, **393 of 393 pass**, each primitive that
+  allocates run twice (`claims/kernel-probe-all-2.txt`; the same build
+  without the probe: `claims/kernel-plain-release.txt`).
+
+| Claim | | What was found |
+|---|---|---|
+| Every caller answers a failed primitive when the allocation answers none, and does nothing else on that way | **holds for every open row, not for every caller** | The C answers end the Process with `outOfMemory`. `doesNotUnderstand`, `markedSend`, closures, temp vectors and `pushThisContext` are no primitives and end the Process too. `nextEvent` and `primNextRequestFor:` (154, 160) put the event back first, so they can start over |
+| One place in the interpreter and one in compiled code's way | **better than that: one for both** | `primitiveSend` is the only caller of `primitive` in the product. `k_prim` and VT_SEND_SLOW call it (`nativePrimitiveSend`, `Native/NativeInterface.swift`); compiled code's inline `basicNew` has no wait. The other caller is a broken variant run by hand |
+| A park is seen in one place in both young modes, and nothing but a park lets another's change in | **holds** | `parkLocked` (`Workers/Safepoint.swift`) has three callers: a poll, `stopWorld`, `waitServicing`. An allocation is never away in C or in a blocking region |
+| No open row has an effect before its allocation, but the C answers | **holds for the open rows; not for the sound ones** | These act first and allocate their answer after: 150 and 164 (the host was called), 142 (the image was made), 143, 97, 98 and 145 to 147 (a refusal, counted), 149 (a file read), 174 (a library looked up). By reading: no kernel test sees any of them run twice |
+| A long byte object that parked while it was zeroed can be given up as well-formed garbage | **holds, and is not enough** | See below |
+
+**What this changes.** Not the design: one place to start over from, a word
+that only its own worker reads, no new place to park, no new kind of root.
+Two things are added to it.
+
+1. **An allocation after an effect says so** and goes on when it parked, as it
+   did. The brief had this for the C answers only. The word
+   `primitiveMethod` does not say that a primitive runs:
+   `doesNotUnderstand` and `markedSend` set it too.
+2. **An old object is not given up but offered to the next round.** By
+   reading: in a heap with room for one such object, a round that gives it up
+   needs the collector to free it, parks in the collector's stops, and starts
+   over again without end. A young object has no such case: it is not placed,
+   and the collection that was waited for made the room. The object offered is
+   a pending root marked as being built, as `zeroLongBytes` has it while it
+   polls, so no stop learns a new root.
