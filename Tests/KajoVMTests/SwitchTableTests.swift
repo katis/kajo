@@ -38,6 +38,8 @@ let switchStructs: [(file: String, name: String)] = [
     ("Workers/KeptWord.swift", "KeptTestSwitches"),
     // A primitive's checks and its own stop: behind NativeTierConfig too.
     ("Workers/OwnStop.swift", "OwnStopTestSwitches"),
+    // A primitive whose allocation parked starts over: the same.
+    ("Workers/StartOver.swift", "StartOverTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
@@ -86,6 +88,10 @@ let switchTable: [String: SwitchRow] = [
     "OwnStopTestSwitches.rootedVersionsSkipped": .test("InstallInTheStopTests.swift", "aProcessBeingMadeRunsNoMethodTheClassLost"),
     "OwnStopTestSwitches.copiesForwarded": .test("InstallInTheStopTests.swift", "aMethodAWorkerHasACopyOfRefusesTheRedefinition"),
     "OwnStopTestSwitches.removedClassTakesMethods": .test("InstallInTheStopTests.swift", "aRemovedClassTakesNoMethod"),
+    "StartOverTestSwitches.placesAfterPark": .test("SizeReadBeforeAllocationTests.swift", "withTheObjectPlacedAfterAParkTheOldSizeStands"),
+    "StartOverTestSwitches.oldNotOffered": .test("SizeReadBeforeAllocationTests.swift", "anOldObjectIsOfferedToTheNextRound"),
+    "StartOverTestSwitches.everySlowWay": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
+    "StartOverTestSwitches.effectsRunAgain": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
         "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),
     "NativeTierTestSwitches.nativeDeathKeepsLine": .test("RetirementTests.swift", "deathKeepsLine"),

@@ -285,7 +285,7 @@ private func primInstallMethod(_ m: Machine, _ c: PrimitiveCall, remove: Bool) -
     case .fails: return .none
     case .says(let why):
         unsafe m.state.pointee.counters.methodsRefused &+= 1
-        return m.newString(Array(why.utf8))
+        return m.goingOn { m.newString(Array(why.utf8)) }  // counted
     case nil:
         unsafe m.state.pointee.counters.methodsInstalled &+= 1
         return ok ? c.receiver : .none

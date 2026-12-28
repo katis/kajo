@@ -129,6 +129,12 @@ struct VMConfig: Sendable {
         get { nativeTier?.ownStopSwitches ?? OwnStopTestSwitches() }
         set { nativeTier = NativeTierConfig(nativeTier, ownStopSwitches: newValue) }
     }
+    /// A primitive whose allocation parked starts over: the broken variants
+    /// (Workers/StartOver.swift).
+    var startOverSwitches: StartOverTestSwitches {
+        get { nativeTier?.startOverSwitches ?? StartOverTestSwitches() }
+        set { nativeTier = NativeTierConfig(nativeTier, startOverSwitches: newValue) }
+    }
     /// Background workers (OS threads at user-initiated QoS). The main
     /// worker (index 0) belongs to the shell and runs only in `runMain`.
     var backgroundWorkers = 1
@@ -564,13 +570,16 @@ final class NativeTierConfig: Sendable {
     let keptSwitches: KeptTestSwitches
     /// A primitive's checks and its own stop (Workers/OwnStop.swift).
     let ownStopSwitches: OwnStopTestSwitches
+    /// A primitive whose allocation parked starts over (Workers/StartOver.swift).
+    let startOverSwitches: StartOverTestSwitches
 
     init(_ o: NativeTierConfig?, module: NativeModule?? = nil, units: [NativeModule]? = nil, bindLate: Bool? = nil,
          publisherThread: Bool? = nil, publishIntervalUs: Int? = nil, requestOrder: NativeRequestOrder? = nil,
          testSwitches: NativeTierTestSwitches? = nil, codeOwner: NativeCodeOwner?? = nil,
          compileSwitches: NativeCompileTestSwitches? = nil, jit: NativeJitConfig?? = nil,
          depSwitches: NativeDepTestSwitches? = nil, foreign: ForeignConfig?? = nil,
-         keptSwitches: KeptTestSwitches? = nil, ownStopSwitches: OwnStopTestSwitches? = nil) {
+         keptSwitches: KeptTestSwitches? = nil, ownStopSwitches: OwnStopTestSwitches? = nil,
+         startOverSwitches: StartOverTestSwitches? = nil) {
         self.module = module ?? o?.module
         self.units = units ?? o?.units ?? []
         self.bindLate = bindLate ?? o?.bindLate ?? false
@@ -585,5 +594,6 @@ final class NativeTierConfig: Sendable {
         self.foreign = foreign ?? o?.foreign
         self.keptSwitches = keptSwitches ?? o?.keptSwitches ?? KeptTestSwitches()
         self.ownStopSwitches = ownStopSwitches ?? o?.ownStopSwitches ?? OwnStopTestSwitches()
+        self.startOverSwitches = startOverSwitches ?? o?.startOverSwitches ?? StartOverTestSwitches()
     }
 }

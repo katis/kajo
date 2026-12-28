@@ -39,6 +39,14 @@ func beforeOwnStop(_ w: WorkerPointer, _ n: Int) {
     unsafe f(hook.pointee.context, ownStopHookKind, UInt64(w.pointee.index) << 16 | UInt64(n))
 }
 
+/// The slow way of an allocation of a `cls` found no room and may wait next:
+/// a test's hook (nil but in a test), on the worker's own thread.
+@inline(never)
+func beforeAllocationWait(_ w: WorkerPointer, _ cls: UInt64) {
+    guard let hook = unsafe w.pointee.nativeTier.wrapperHook, let f = unsafe hook.pointee.at else { return }
+    unsafe f(hook.pointee.context, allocationWaitHookKind, UInt64(w.pointee.index) << 32 | cls)
+}
+
 extension Machine {
     /// The broken variants (none outside a VM).
     var ownStopSwitches: OwnStopTestSwitches {

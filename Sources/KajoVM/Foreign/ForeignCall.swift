@@ -459,7 +459,8 @@ func foreignPrimitiveRare(_ n: Int, _ m: Machine, _ c: PrimitiveCall, _ w: Worke
         switch unsafe foreignResolve(m, vm, w, fs, c.arg0, c.arg1, m.argument(2, of: c), c.argc >= 4 ? m.argument(3, of: c) : nil,
                                      structures: c.argc == 5 ? m.argument(4, of: c) : nil) {
         case .success: return m.trueObject
-        case .failure(let why): return m.newString(Array(why.reason.utf8))
+        // The table and its libraries were looked at, and may have changed.
+        case .failure(let why): return m.goingOn { m.newString(Array(why.reason.utf8)) }
         }
     case 175:
         guard c.argc == 2 else { return .none }
@@ -1864,7 +1865,9 @@ func foreignHold(_ fs: ForeignState, _ me: Int, _ args: UnsafeMutableBufferPoint
 
 /// The answer of a call from its 8-byte result (libffi widens an integral
 /// result narrower than a register to 8 bytes; the bits of the declared
-/// width are read and extended here). `.none` when the heap is full.
+/// width are read and extended here). `.none` when the heap is full. The call
+/// has been made, so an allocation here that parks never starts the primitive
+/// over (`goingOn`, Workers/StartOver.swift).
 func foreignAnswer(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ r: UInt64) -> Oop {
     switch e.result {
     case .void: return m.nilObject
@@ -1877,20 +1880,27 @@ func foreignAnswer(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ r: UIn
     case .cBool: return m.boolean(UInt8(truncatingIfNeeded: r) != 0)
     case .int64:
         let v = Int64(bitPattern: r)
-        return m.foreignMakeInteger(magnitude: v < 0 ? 0 &- UInt64(bitPattern: v) : UInt64(v), negative: v < 0)
-    case .uint64: return m.foreignMakeInteger(magnitude: r, negative: false)
-    case .float32: return m.float(Double(Float(bitPattern: UInt32(truncatingIfNeeded: r))))
-    case .double: return m.float(Double(bitPattern: r))
+        if Oop.fitsSmallInteger(v) { return Oop(smallInteger: v) }
+        return m.goingOn { m.foreignMakeInteger(magnitude: v < 0 ? 0 &- UInt64(bitPattern: v) : UInt64(v), negative: v < 0) }
+    case .uint64:
+        if r <= UInt64(Oop.smallIntegerMax) { return Oop(smallInteger: Int64(r)) }
+        return m.goingOn { m.foreignMakeInteger(magnitude: r, negative: false) }
+    case .float32:
+        let d = Double(Float(bitPattern: UInt32(truncatingIfNeeded: r)))
+        return Oop(smallFloat: d) ?? m.goingOn { m.boxFloat(d) }
+    case .double:
+        let d = Double(bitPattern: r)
+        return Oop(smallFloat: d) ?? m.goingOn { m.boxFloat(d) }
     case .cString:
         guard let p = unsafe UnsafePointer<CChar>(bitPattern: UInt(r)) else { return m.nilObject }
         let bytes = unsafe Array(UnsafeBufferPointer(start: UnsafeRawPointer(p).assumingMemoryBound(to: UInt8.self),
                                                      count: Int(strlenBounded(p))))
-        return m.newString(isValidUTF8(bytes) ? bytes : repairedUTF8(bytes))
+        return m.goingOn { m.newString(isValidUTF8(bytes) ? bytes : repairedUTF8(bytes)) }
     case .address:
         if r == 0 { return m.nilObject }
-        let a = m.foreignMakeInteger(magnitude: r, negative: false)
+        let a = m.goingOn { m.foreignMakeInteger(magnitude: r, negative: false) }
         if a == .none { return .none }
-        let o = m.allocate(e.addressClass, slots: m.om.classFormat(e.addressClass).namedSlots, keeping: a)
+        let o = m.allocateInstanceNow(e.addressClass, keeping: a)
         if o == .none { return .none }
         m.store(o, 0, a, .atPut)
         m.store(o, 1, Oop(smallInteger: fs.stamp), .atPut)

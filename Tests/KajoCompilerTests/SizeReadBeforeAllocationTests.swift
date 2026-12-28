@@ -1,0 +1,699 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import KajoCompiler
+@testable import KajoVM
+
+// A primitive reads a size, a class or a count and then allocates. When the
+// allocation finds no room its slow way may wait for another worker's stop
+// (docs/modules/size-read-before-allocation.md). Each test holds the Process
+// at the hook the slow way has before its first wait
+// (`allocationWaitHookKind`) until another Process has asked for its stop: a
+// redefinition, a removal or a `become:`. No stress flag but where a test
+// says so.
+//
+// The primitive starts over (Workers/StartOver.swift): each test prints how
+// often (`startedOver`) and the most rounds one call took after its first
+// (`rounds`). Each rule's broken variant is in a test of its own, on a class
+// or an object that grows: a debug build ends at a read past the end.
+
+private func extend(_ name: String, _ methods: String) -> (file: String, text: [UInt8]) {
+    ("\(name)Extras.st", Array("Extension { #name : #\(name) }\n\n\(methods)".utf8))
+}
+
+/// `S` (fixed) and `V` (variable) change, `D` sends the primitives.
+private let sizeFiles: [(file: String, text: [UInt8])] = miniKernel + [
+    extend("Object", """
+    Object >> primBecome: other [ <primitive: 8> ^ #refused ]
+    Object >> instVarAt: i [ <primitive: 91> ^ nil ]
+    Object >> instVarAt: i put: v [ <primitive: 92> ^ nil ]
+    Object >> primCopy [ <primitive: 96> ^ #refused ]
+    Object >> primConcat: other [ <primitive: 123> ^ #refused ]
+    Object >> primFrom: a to: b [ <primitive: 127> ^ #refused ]
+    Object >> primText [ <primitive: 130> ^ #refused ]
+    Object >> primSymbol [ <primitive: 129> ^ #refused ]
+    Object >> primRepaired [ <primitive: 131> ^ #refused ]
+    Object >> bytes [ <primitive: 133> ^ -1 ]
+    """),
+    extend("Behavior", "Behavior >> basicNew: n [ <primitive: 3> ^ nil ]"),
+    tonel("S", ivars: ["a", "b"], "S >> getB [ ^ b ]"),
+    tonel("V", ivars: ["a", "b"], type: "variable", "V >> getB [ ^ b ]"),
+    tonel("D", "Object", """
+    D class >> make: n of: aClass [
+        | i o last |
+        i := 0.
+        [i < n] whileTrue: [
+            o := aClass basicNew.
+            o instVarAt: 1 put: last.
+            last := o.
+            i := i + 1].
+        ^ last
+    ]
+    D class >> make: n of: aClass size: k [
+        | i o last |
+        i := 0.
+        [i < n] whileTrue: [
+            o := aClass basicNew: k.
+            o instVarAt: 1 put: last.
+            last := o.
+            i := i + 1].
+        ^ last
+    ]
+    D class >> drop: n of: aClass [
+        "Makes and drops."
+        | i |
+        i := 0.
+        [i < n] whileTrue: [
+            aClass basicNew.
+            i := i + 1].
+        ^ i
+    ]
+    D class >> copy: anObject times: n [
+        | i o last |
+        i := 0.
+        [i < n] whileTrue: [
+            o := anObject primCopy.
+            o instVarAt: 1 put: last.
+            last := o.
+            i := i + 1].
+        ^ last
+    ]
+    D class >> array: k with: v [
+        | a i |
+        a := Array new: k.
+        i := 1.
+        [i <= k] whileTrue: [a at: i put: v. i := i + 1].
+        ^ a
+    ]
+    D class >> copyArray: a times: n [
+        "The first copy with another size than its receiver, asked right after the primitive."
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primCopy.
+            o size = a size ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> copyAny: a times: n [
+        "The first copy of another class than its receiver, asked right after the primitive."
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primCopy.
+            o class == a class ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> concat: a with: b times: n [
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primConcat: b.
+            o bytes = (a bytes + b bytes) ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> part: a to: k times: n [
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primFrom: 1 to: k.
+            a bytes = k ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> text: a times: n [
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primText.
+            o bytes = a bytes ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> repaired: a times: n [
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primRepaired.
+            o bytes = a bytes ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> interned: a [ ^ a primSymbol ]
+    D class >> call: s times: n [
+        | i o |
+        i := 0.
+        [i < n] whileTrue: [
+            o := self primCall: s handle: nil with: #().
+            o bytes = 5 ifFalse: [^ o].
+            i := i + 1].
+        ^ nil
+    ]
+    D class >> primCall: op handle: h with: args [ <primitive: 164> ^ #refused ]
+    D class >> join: a with: b [ ^ a primConcat: b ]
+    D class >> redefine: spec [ <primitive: 146> ^ #failed ]
+    D class >> remove: aClass as: aSymbol [ <primitive: 147> ^ #failed ]
+    D class >> dropB: aClass [ ^ self redefine: {{{aClass. 1. #(1)}}. {{aClass. {}}}. {}. #gone. {{aClass. #(#a). #()}}} ]
+    D class >> addC: aClass [ ^ self redefine: {{{aClass. 3. #(1 2 0)}}. {{aClass. {}}}. {}. #gone. {{aClass. #(#a #b #c). #()}}} ]
+    D class >> removeS: aClass [ ^ self remove: aClass as: #AnObsoleteS ]
+    D class >> become: a with: b [ (a primBecome: b) == a ifTrue: [^ 1]. ^ 0 ]
+    """),
+]
+
+private let sizeImage: [UInt8] = {
+    var o = KernelBuild.Options()
+    o.initialize = false
+    o.heapMiB = 64
+    return try! KernelBuild.build(sizeFiles, options: o).image
+}()
+
+private let sizeBound = 120.0
+
+private func until(_ what: String, _ cond: () -> Bool) -> Bool {
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    defer { printMargin("sizeRead." + what, .deadline, value: Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9, bound: sizeBound) }
+    while Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9 < sizeBound {
+        if cond() { return true }
+        usleep(200)
+    }
+    return cond()
+}
+
+private func stopRequested(_ vm: VM) -> Bool {
+    unsafe vm.state.pointee.safepointLock.lock()
+    defer { unsafe vm.state.pointee.safepointLock.unlock() }
+    return unsafe vm.state.pointee.safepoint.pointee.requested
+}
+
+/// Runs `body` once, on the first worker whose allocation of a `cls` found
+/// no room.
+private final class AtAllocationWait: @unchecked Sendable {
+    private let fired = Atomic<Bool>(false), changing = Atomic<Bool>(false), cls: UInt64, change: UInt64?
+    let worker = Atomic<Int>(-1)
+    private let body: @Sendable () -> Void
+    private let hook: UnsafeMutablePointer<NativeWrapperHook>
+    private let vm: VM
+    var inside: Bool { worker.load(ordering: .acquiring) >= 0 }
+
+    /// `change`: the primitive whose own stop is waited for. The stops other
+    /// requests make before it (under a stress flag every allocation of the
+    /// other Process makes one) are parked for, as the slow way's waits park.
+    init(_ vm: VM, _ cls: UInt64, change: UInt64? = nil, _ body: @escaping @Sendable () -> Void) {
+        self.vm = vm
+        self.cls = cls
+        self.change = change
+        self.body = body
+        hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+        hook.initialize(to: NativeWrapperHook())
+        unsafe hook.pointee.context = Unmanaged.passUnretained(self).toOpaque()
+        unsafe hook.pointee.at = { ctx, k, v in
+            let me = unsafe Unmanaged<AtAllocationWait>.fromOpaque(ctx!).takeUnretainedValue()
+            if k == ownStopHookKind && v & 0xFFFF == me.change { me.changing.store(true, ordering: .releasing) }
+            guard k == allocationWaitHookKind, v & 0xFFFF_FFFF == me.cls, !me.fired.exchange(true, ordering: .acquiringAndReleasing) else { return }
+            me.worker.store(Int(v >> 32), ordering: .releasing)
+            if me.change != nil { me.parkUntilTheChange(Int(v >> 32)) }
+            me.body()
+        }
+        vm.setNativeWrapperHook(hook)
+    }
+
+    private func parkUntilTheChange(_ k: Int) {
+        _ = until("change") {
+            if changing.load(ordering: .acquiring) { return true }
+            if stopRequested(vm) {
+                unsafe vm.state.pointee.safepointLock.lock()
+                unsafe parkLocked(vm.state, vm.state.worker(k), via: .wait)
+                unsafe vm.state.pointee.safepointLock.unlock()
+            }
+            return false
+        }
+    }
+
+    func remove() {
+        vm.setNativeWrapperHook(nil)
+        hook.deallocate()
+    }
+}
+
+/// The young generation's mode: the product's (a worker collects its own
+/// nursery) or the oracle's (a scavenge in a stop).
+private let modes: [YoungMode] = [.offload, .stw]
+
+private final class SizeRig: @unchecked Sendable {
+    let image: Image
+    let vm: VM
+    private let driver: Oop
+    private var pending: [Int] = []
+    private let bridge: ShellBridge?
+
+    /// What the verifiers report is counted, not a trap: a broken variant's
+    /// run goes on.
+    init(_ mode: YoungMode, stress: StressFlags = [], bridge: ShellBridge? = nil,
+         _ configure: (inout VMConfig) -> Void = { _ in }) throws {
+        var vc = VMConfig()
+        vc.backgroundWorkers = 2
+        vc.nursery.bytes = 65536
+        // Without a region of its own for the nurseries, mapped twice, the VM
+        // falls back to the stop-the-world mode and says nothing.
+        var c = ObjectMemoryConfig()
+        c.heapBytes = 256 << 20
+        c.stress = stress
+        c.onVerifyFailure = .record
+        c.reserveBytes = vc.nursery.reserveBytes(workers: vc.workerSlots)
+        c.nurseryRegionBytes = vc.nursery.regionBytes(workers: vc.workerSlots)
+        image = try Image.load(image: sizeImage, config: c)
+        vc.marking.enabled = false
+        vc.relocation.enabled = false
+        vc.young.mode = mode
+        vc.verifyStops = true
+        self.bridge = bridge
+        configure(&vc)
+        vm = VM(image: image, config: vc)
+        if let bridge { unsafe vm.state.pointee.hooks.host = Unmanaged.passUnretained(bridge).toOpaque() }
+        driver = image.om.classOop(image.classIndex(named: "D")!)
+        try #require(vm.hasYoungCollection == (mode == .offload), "the young mode is not the one asked for")
+        vm.start()
+    }
+
+    func index(_ n: String) -> UInt64 { image.classIndex(named: n)! }
+    func cls(_ n: String) -> Oop { vm.inspect { $0.classOop(image.classIndex(named: n)!) } }
+
+    func spawn(_ sel: String, _ args: [Oop]) throws -> Oop {
+        try #require(vm.spawn(receiver: driver, selector: sel, arguments: args))
+    }
+
+    /// A new object `sel` answers, held by a pending root to the end.
+    func made(_ sel: String, _ args: [Oop]) throws -> Oop {
+        let p = try spawn(sel, args)
+        try #require(until("alone") { vm.liveProcessCount == 0 })
+        let o = vm.result(of: p)
+        unsafe vm.host { _ in pending.append(unsafe registerPending(vm.state, o)) }
+        vm.release(p)
+        return o
+    }
+
+    func string(_ s: String) -> Oop {
+        let o = vm.newString(s)
+        unsafe vm.host { _ in pending.append(unsafe registerPending(vm.state, o)) }
+        return o
+    }
+
+    func text(_ p: Oop) -> String {
+        if let e = vm.error(of: p) { return "error \(e)" }
+        let v = vm.result(of: p)
+        return vm.inspect { om in
+            if v == image.nilObject { return "nil" }
+            if v.isSmallInteger { return "\(v.smallIntegerValue)" }
+            if v.isObject && om.isBytes(v) { return String(decoding: om.bytes(of: v), as: UTF8.self) }
+            return v.isObject ? "an object of class \(om.classIndex(of: v))" : "\(v)"
+        }
+    }
+
+    /// `first` is held in the slow way of an allocation of a `cls` until
+    /// `second` has asked for its stop. Answers both Processes, not released,
+    /// and how the holder parked in that stop.
+    func beside(_ cls: UInt64, _ first: (String, [Oop]), _ second: (String, [Oop]), change: UInt64? = nil) throws -> (first: Oop, second: Oop, order: String) {
+        let vm = self.vm
+        let at = AtAllocationWait(vm, cls, change: change) { _ = until("requested") { stopRequested(vm) } }
+        let a = try spawn(first.0, first.1)
+        try #require(until("inside") { at.inside })
+        let stops = vm.stops.count
+        let b = try spawn(second.0, second.1)
+        try #require(until("end") { vm.liveProcessCount == 0 })
+        let k = at.worker.load(ordering: .relaxed)
+        // Both spawns' host stops park the held worker only at its hook's
+        // end, so the first stop with the holder as its last parker is the
+        // other's.
+        let r = vm.stops.dropFirst(stops).first { $0.requester != k && $0.slowest == k }
+        at.remove()
+        return (a, b, r.map { "parked=\($0.slowestVia)" } ?? "no")
+    }
+
+    /// How often a primitive started over, and the most rounds one took.
+    var again: String { "startedOver=\(startedOver) rounds=\(rounds)" }
+    var startedOver: UInt64 { vm.counters[.primitivesStartedOver] }
+    var rounds: Int { vm.mostStartOverRounds }
+
+    func finish() throws -> String {
+        unsafe vm.host { _ in for h in pending { unsafe unregisterPending(vm.state, h) } }
+        vm.shutdown()
+        image.om.retireAllContexts()
+        let reports = image.om.verifyHeap() + image.om.verifyFreeLists()
+        let stopFailures = vm.counters[.stopVerifierFailures]
+        vm.destroy()
+        defer { image.destroy() }
+        guard reports.isEmpty && stopFailures == 0 else { return "\(reports.prefix(2)) \(stopFailures)" }
+        do {
+            let again = try Image.load(image: try image.saveImage())
+            again.destroy()
+            return "loads"
+        } catch { return "\(error)" }
+    }
+
+    /// The instances of `name` with another count than the class says
+    /// (`indexed` more for a variable class).
+    func wrong(_ name: String, indexed: Int = 0) -> (slots: Int, all: Int, wrong: [Int]) {
+        vm.inspect { om in
+            let i = image.classIndex(named: name)!, slots = om.classFormat(i).namedSlots
+            let counts = om.allInstances(of: i).map { Int(om.count(of: $0)) }
+            return (slots, counts.count, counts.filter { $0 != slots + indexed })
+        }
+    }
+
+    /// The Symbol the table has for a text.
+    func found(_ name: String) -> Oop? { vm.inspect { _ in image.symbol(name) } }
+
+    /// The raw words of a pointer object.
+    func words(_ o: Oop) -> [String] {
+        vm.inspect { om in
+            (0..<Int(om.count(of: o))).map { i in
+                let v = om.load(o, i)
+                if v == image.nilObject { return "nil" }
+                if v.isSmallInteger { return "\(v.smallIntegerValue)" }
+                return (om.isUsedReference(v) ? "@" : "?0x") + String(v.raw, radix: 16)
+            }
+        }
+    }
+}
+
+private let many = Oop(smallInteger: 20000)
+
+/// What a reshape round read: `line` for the output, `wrong` the counts that
+/// do not fit the class.
+private func reshapeRound(_ name: String, _ mode: YoungMode, _ change: String, on cls: String = "S", indexed: Int = 0,
+                          stress: StressFlags = [], _ configure: (inout VMConfig) -> Void = { _ in },
+                          first: (SizeRig) throws -> (String, [Oop])) throws -> (ordered: Bool, wrong: [Int], rounds: Int, line: String) {
+    let rig = try SizeRig(mode, stress: stress, configure)
+    let r = try rig.beside(rig.index(cls), try first(rig), (change, [rig.cls(cls)]), change: stress.isEmpty ? nil : 146)
+    let (a, b) = (rig.text(r.first), rig.text(r.second))
+    let w = rig.wrong(cls, indexed: indexed)
+    // The wrong object's words, before anything collects.
+    let words = rig.vm.inspect { om in om.allInstances(of: rig.index(cls)).first { Int(om.count(of: $0)) != w.slots + indexed } }.map { rig.words($0) }
+    let head = "size-read \(name) mode=\(mode.name) \(change) first=\(a) second=\(b) order=\(r.order) slots=\(w.slots) instances=\(w.all) wrong=\(w.wrong) words=\(words ?? []) \(rig.again)"
+    let rounds = rig.rounds
+    print(head)
+    // Another change of the class while the first Process's answer keeps
+    // every instance.
+    let again = try rig.spawn(change == "addC:" ? "dropB:" : "addC:", [rig.cls(cls)])
+    try #require(until("again") { rig.vm.liveProcessCount == 0 })
+    let after = rig.wrong(cls, indexed: indexed)
+    let then = "then=\(rig.text(again)) slots=\(after.slots) wrong=\(after.wrong)"
+    rig.vm.release(again)
+    rig.vm.release(r.first)
+    rig.vm.release(r.second)
+    let line = head + " \(then) end=\(try rig.finish())"
+    print(line)
+    return (r.order != "no" && b == "nil", w.wrong, rounds, line)
+}
+
+@Suite(.serialized)
+struct SizeReadBeforeAllocationTests {
+    // Position 1.
+    @Test(arguments: ["dropB:", "addC:"], modes)
+    func basicNewBesideARedefinition(_ change: String, _ mode: YoungMode) throws {
+        let r = try reshapeRound("basicNew", mode, change, first: { ("make:of:", [many, $0.cls("S")]) })
+        #expect(r.ordered, "the order was not made: \(r.line)")
+        #expect(r.wrong.isEmpty && !r.line.contains("cannot be reshaped") && r.line.hasSuffix("end=loads"), "\(r.line)")
+        #expect(r.rounds == 1, "the primitive that waited did not end in its second round: \(r.line)")
+    }
+
+    // Position 2.
+    @Test(arguments: ["dropB:", "addC:"], modes)
+    func basicNewSizeBesideARedefinition(_ change: String, _ mode: YoungMode) throws {
+        let r = try reshapeRound("basicNew:", mode, change, on: "V", indexed: 3, first: { ("make:of:size:", [many, $0.cls("V"), Oop(smallInteger: 3)]) })
+        #expect(r.ordered, "the order was not made: \(r.line)")
+        #expect(r.wrong.isEmpty && !r.line.contains("cannot be reshaped") && r.line.hasSuffix("end=loads"), "\(r.line)")
+        #expect(r.rounds == 1, "the primitive that waited did not end in its second round: \(r.line)")
+    }
+
+    // Position 3. With "dropB:" a debug build ends at the load past the end.
+    @Test(arguments: ["dropB:", "addC:"], modes)
+    func shallowCopyBesideARedefinition(_ change: String, _ mode: YoungMode) throws {
+        let r = try reshapeRound("shallowCopy", mode, change, first: { rig in
+            ("copy:times:", [try rig.made("make:of:", [Oop(smallInteger: 1), rig.cls("S")]), many])
+        })
+        #expect(r.ordered, "the order was not made: \(r.line)")
+        #expect(r.wrong.isEmpty && !r.line.contains("cannot be reshaped") && r.line.hasSuffix("end=loads"), "\(r.line)")
+        #expect(r.rounds == 1, "the primitive that waited did not end in its second round: \(r.line)")
+    }
+
+    /// "What is known": a class on another Process's stack is not removed.
+    @Test(arguments: modes)
+    func aRemovalBesideBasicNewIsRefused(_ mode: YoungMode) throws {
+        let rig = try SizeRig(mode)
+        let r = try rig.beside(rig.index("S"), ("drop:of:", [many, rig.cls("S")]), ("removeS:", [rig.cls("S")]))
+        let line = "size-read removal mode=\(mode.name) first=\(rig.text(r.first)) second=\(rig.text(r.second)) order=\(r.order)"
+        let why = rig.text(r.second)
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        print(line + " end=\(try rig.finish())")
+        #expect(r.order != "no" && why != "nil", "\(line)")
+    }
+
+    // Position 4: the receiver, an Array of `from` sevens, is exchanged with
+    // one of `to`; the copy with another size than its receiver is answered.
+    // A shorter one ends a debug build.
+    @Test(arguments: [[40, 2], [2, 40]], modes)
+    func shallowCopyBesideABecome(_ size: [Int], _ mode: YoungMode) throws {
+        let rig = try SizeRig(mode)
+        let a = try rig.made("array:with:", [Oop(smallInteger: Int64(size[0])), Oop(smallInteger: 7)])
+        let b = try rig.made("array:with:", [Oop(smallInteger: Int64(size[1])), Oop(smallInteger: 9)])
+        let r = try rig.beside(WellKnown.array, ("copyArray:times:", [a, many]), ("become:with:", [a, b]))
+        let v = rig.vm.result(of: r.first), none = v == rig.image.nilObject
+        let line = "size-read shallowCopy become \(size[0]) to \(size[1]) mode=\(mode.name) second=\(rig.text(r.second)) order=\(r.order) copy=\(none ? [] : rig.words(v)) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(none && rig.rounds == 1, "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        print("size-read shallowCopy become end=\(end)")
+        #expect(end == "loads")
+    }
+
+    /// Position 4 with a byte object in the receiver's place: its bytes
+    /// become the copy's slots. 85 is the SmallInteger 42's raw word. (A
+    /// debug build ends.)
+    @Test(arguments: modes)
+    func shallowCopyBesideABecomeOfBytes(_ mode: YoungMode) throws {
+        let rig = try SizeRig(mode)
+        let a = try rig.made("array:with:", [Oop(smallInteger: 4), Oop(smallInteger: 7)])
+        let b = rig.string(String(repeating: "U\0\0\0\0\0\0\0", count: 4))
+        let r = try rig.beside(WellKnown.array, ("copyAny:times:", [a, many]), ("become:with:", [a, b]))
+        let v = rig.vm.result(of: r.first), none = v == rig.image.nilObject
+        let line = "size-read shallowCopy become bytes mode=\(mode.name) first=\(rig.text(r.first)) second=\(rig.text(r.second)) order=\(r.order) copy=\(none || !v.isObject ? [] : rig.words(v)) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(none && rig.rounds == 1, "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        print("size-read shallowCopy become bytes end=\(end)")
+        #expect(end == "loads")
+    }
+
+    /// Position 6 for a long String, whose length "is asked again after each
+    /// poll": not after the polls of the result's own zeroing. The receiver is
+    /// exchanged with "ab" there, and the copy asks its length only then. A
+    /// debug build ends.
+    @Test(arguments: [123, 130], modes)
+    func aLongStringPrimitiveBesideABecome(_ n: Int, _ mode: YoungMode) throws {
+        let rig = try SizeRig(mode)
+        // The host makes no long String: two halves joined.
+        let size = Int(Header.longBytesFrom) + (1 << 20), half = rig.string(String(repeating: "x", count: size / 2))
+        let a = try rig.made("join:with:", [half, half]), b = rig.string("ab"), tail = rig.string("-tail")
+        let once = Oop(smallInteger: 3)
+        let r = try rig.beside(WellKnown.string, n == 123 ? ("concat:with:times:", [a, tail, once]) : ("text:times:", [a, once]), ("become:with:", [a, b]))
+        let v = rig.vm.result(of: r.first), none = v == rig.image.nilObject || !v.isObject
+        let bytes: [UInt8] = none ? [] : rig.vm.inspect { $0.bytes(of: v) }
+        var kinds: [String: Int] = [:]
+        for x in bytes { kinds[x == 0 ? "zero" : x == UInt8(ascii: "x") ? "x" : "other", default: 0] += 1 }
+        let line = "size-read long primitive \(n) size=\(size) mode=\(mode.name) first=\(rig.vm.error(of: r.first).map { "error \($0)" } ?? "-") second=\(rig.text(r.second)) order=\(r.order) result=\(bytes.count) starts=\(Array(bytes.prefix(12))) bytes=\(kinds.sorted { $0.key < $1.key }) utf8=\(String(validating: bytes, as: UTF8.self) != nil) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(none && rig.rounds == 1, "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        print("size-read long primitive \(n) end=\(end)")
+        #expect(end == "loads")
+    }
+
+    // Position 6. `to` in the receiver's place while the result is made; the
+    // result's bytes after. Shorter ends a debug build; the longer one cuts a
+    // character.
+    @Test(arguments: [123, 127, 130, 131], ["ab", "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}"])
+    func aStringPrimitiveBesideABecome(_ n: Int, _ to: String) throws {
+        for mode in modes {
+            let rig = try SizeRig(mode)
+            let a = rig.string("0123456789abcdefghijk"), b = rig.string(to), tail = rig.string("-tail")
+            let first: (String, [Oop]) = switch n {
+            case 123: ("concat:with:times:", [a, tail, many])
+            case 127: ("part:to:times:", [a, Oop(smallInteger: 21), many])
+            case 130: ("text:times:", [a, many])
+            default: ("repaired:times:", [a, many])
+            }
+            let r = try rig.beside(WellKnown.string, first, ("become:with:", [a, b]))
+            let v = rig.vm.result(of: r.first), none = v == rig.image.nilObject
+            let bytes: [UInt8] = none ? [] : rig.vm.inspect { $0.bytes(of: v) }
+            let valid = String(validating: bytes, as: UTF8.self) != nil
+            let line = "size-read primitive \(n) become \(to.utf8.count) bytes mode=\(mode.name) second=\(rig.text(r.second)) order=\(r.order) result=\(bytes) utf8=\(valid) \(rig.again)"
+            print(line)
+            #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+            // 127 refuses the receiver as it is after the change: a refusal
+            // is right, bytes 1 to 21 of it are not.
+            #expect(none || n == 127 && bytes == Array("refused".utf8), "\(line)")
+            #expect(rig.rounds == 1, "\(line)")
+            rig.vm.release(r.first); rig.vm.release(r.second)
+            let end = try rig.finish()
+            print("size-read primitive \(n) end=\(end)")
+            #expect(end == "loads")
+        }
+    }
+
+    // MARK: - part 3's own tests
+
+    /// An instance past a block, allocated old: under a collection at every
+    /// allocation the wait is the old space's own. The class changed in it, so
+    /// no object of the old count is placed (the class's next change would
+    /// fail for it); without the rule the count is wrong.
+    @Test(arguments: [false, true], modes)
+    func anOldInstanceBesideARedefinition(_ broken: Bool, _ mode: YoungMode) throws {
+        let size = 5000
+        let r = try reshapeRound("old basicNew: broken=\(broken)", mode, "addC:", on: "V", indexed: size, stress: .collectAtEveryAllocation,
+                                 { $0.startOverSwitches.placesAfterPark = broken },
+                                 first: { ("make:of:size:", [Oop(smallInteger: 4), $0.cls("V"), Oop(smallInteger: Int64(size))]) })
+        #expect(r.ordered, "the order was not made: \(r.line)")
+        if broken {
+            #expect(r.wrong == [size + 2], "the broken variant placed no object of the old count: \(r.line)")
+        } else {
+            #expect(r.wrong.isEmpty && r.rounds >= 1 && !r.line.contains("cannot be reshaped") && r.line.hasSuffix("end=loads"), "\(r.line)")
+        }
+    }
+
+    /// The rule off: the allocation that parked answers its object, as
+    /// before the module. One instance with the old count; the first two
+    /// slots of forty; a debug build's check counts each.
+    @Test(arguments: modes)
+    func withTheObjectPlacedAfterAParkTheOldSizeStands(_ mode: YoungMode) throws {
+        let r = try reshapeRound("broken basicNew", mode, "addC:", { $0.startOverSwitches.placesAfterPark = true },
+                                 first: { ("make:of:", [many, $0.cls("S")]) })
+        #expect(r.ordered && r.wrong == [2] && r.rounds == 0, "\(r.line)")
+        let rig = try SizeRig(mode) { $0.startOverSwitches.placesAfterPark = true }
+        let a = try rig.made("array:with:", [Oop(smallInteger: 2), Oop(smallInteger: 7)])
+        let b = try rig.made("array:with:", [Oop(smallInteger: 40), Oop(smallInteger: 9)])
+        let c = try rig.beside(WellKnown.array, ("copyArray:times:", [a, many]), ("become:with:", [a, b]))
+        let v = rig.vm.result(of: c.first), none = v == rig.image.nilObject
+        let words = none ? [] : rig.words(v)
+        print("size-read broken shallowCopy mode=\(mode.name) order=\(c.order) copy=\(words) \(rig.again)")
+        #expect(c.order != "no" && words.count == 2, "\(c.order) \(words)")
+        rig.vm.release(c.first); rig.vm.release(c.second)
+        _ = try rig.finish()
+    }
+
+    /// A long String's zeroing polls, and the test asks for a stop at the
+    /// first poll of each round, five rounds at most. The second round takes
+    /// the object the first was given, so it zeroes nothing (its copy polls, and
+    /// parks there with nothing to start over). Given up instead, every round zeroes a new one and parks again.
+    @Test(arguments: [false, true])
+    func anOldObjectIsOfferedToTheNextRound(_ broken: Bool) throws {
+        let rig = try SizeRig(.offload) { $0.startOverSwitches.oldNotOffered = broken }
+        let size = Int(Header.longBytesFrom) + (1 << 20), half = rig.string(String(repeating: "x", count: size / 2))
+        let stops = StopAtEachRound(rig.vm, limit: 5)
+        let p = try rig.spawn("join:with:", [half, half])
+        while rig.vm.liveProcessCount > 0 {
+            if stops.waiting { unsafe rig.vm.host { w in _ = unsafe stopWorld(rig.vm.state, w, retry: true) { _ in } } }
+            usleep(100)
+        }
+        stops.remove()
+        let v = rig.vm.result(of: p), bytes = v.isObject ? rig.vm.inspect { om in Int(om.count(of: v)) } : -1
+        let line = "size-read offered broken=\(broken) stopsAsked=\(stops.asked) result=\(bytes) \(rig.again)"
+        print(line)
+        #expect(bytes == size / 2 * 2, "\(line)")
+        #expect(rig.rounds == (broken ? 5 : 1) && stops.asked >= rig.rounds, "\(line)")
+        rig.vm.release(p)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
+    /// Primitive 164 calls the host and then makes its answer. With every
+    /// slow allocation of a primitive told that it parked, the host is still
+    /// called once for each send; the broken variant calls it twice for each
+    /// answer that took the slow way.
+    @Test(arguments: [false, true])
+    func anEffectIsMadeOnce(_ broken: Bool) throws {
+        let calls = Atomic<Int>(0), n = 5000
+        try withoutActuallyEscaping({ @Sendable in _ = calls.add(1, ordering: .relaxed) }) { count in
+            var callbacks = ShellCallbacks()
+            callbacks.client = { _ in count(); return .string("hello") }
+            let bridge = ShellBridge(callbacks)
+            let rig = try SizeRig(.offload, bridge: bridge) {
+                $0.startOverSwitches.everySlowWay = true
+                $0.startOverSwitches.effectsRunAgain = broken
+            }
+            let p = try rig.spawn("call:times:", [rig.string("op"), Oop(smallInteger: Int64(n))])
+            try #require(until("called") { rig.vm.liveProcessCount == 0 })
+            let made = calls.load(ordering: .relaxed)
+            let line = "size-read effect broken=\(broken) sends=\(n) hostCalls=\(made) answer=\(rig.text(p)) \(rig.again)"
+            print(line)
+            #expect(rig.text(p) == "nil", "\(line)")
+            #expect(broken ? made > n : made == n, "\(line)")
+            rig.vm.release(p)
+            _ = try rig.finish()
+            withExtendedLifetime(bridge) {}
+        }
+    }
+
+    /// 129 beside a `become:`: the Symbol is made outside the intern lock (the
+    /// path of a full old space, forced) and waits. It answers the Symbol of
+    /// what the receiver is then, which the table finds. The broken variant copies the old count of bytes.
+    @Test(arguments: [false, true])
+    func aSymbolBesideABecome(_ broken: Bool) throws {
+        let rig = try SizeRig(.stw, stress: .collectAtEveryAllocation) {
+            $0.testSwitches.internSlowAllocation = true
+            $0.startOverSwitches.placesAfterPark = broken
+        }
+        let a = rig.string("before"), b = rig.string("afterwards")
+        let r = try rig.beside(WellKnown.symbol, ("interned:", [a]), ("become:with:", [a, b]), change: 8)
+        let line = "size-read 129 broken=\(broken) first=\(rig.text(r.first)) second=\(rig.text(r.second)) order=\(r.order) found=\(rig.found("afterwards") == rig.vm.result(of: r.first)) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(broken ? rig.text(r.first) == "afterw" : rig.text(r.first) == "afterwards" && line.contains("found=true") && rig.rounds == 1, "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        #expect(broken || end == "loads", "\(end)")
+    }
+}
+
+/// At the first wait of each round of a primitive that starts over, up to
+/// `limit` rounds: the worker waits until another has asked for a stop.
+private final class StopAtEachRound: @unchecked Sendable {
+    private let vm: VM, limit: Int
+    private let hook: UnsafeMutablePointer<NativeWrapperHook>
+    private let rounds = Atomic<Int>(0), holds = Atomic<Bool>(false)
+    var waiting: Bool { holds.load(ordering: .acquiring) }
+    var asked: Int { rounds.load(ordering: .relaxed) }
+
+    init(_ vm: VM, limit: Int) {
+        self.vm = vm
+        self.limit = limit
+        hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+        hook.initialize(to: NativeWrapperHook())
+        unsafe hook.pointee.context = Unmanaged.passUnretained(self).toOpaque()
+        unsafe hook.pointee.at = { ctx, k, v in
+            let me = unsafe Unmanaged<StopAtEachRound>.fromOpaque(ctx!).takeUnretainedValue()
+            guard k == allocationWaitHookKind else { return }
+            // The worker's own thread reads its own word.
+            let round = unsafe me.vm.state.worker(Int(v >> 32)).pointee.startOver.rounds
+            guard round == me.rounds.load(ordering: .relaxed), round < me.limit else { return }
+            me.rounds.store(round + 1, ordering: .relaxed)
+            me.holds.store(true, ordering: .releasing)
+            _ = until("round") { stopRequested(me.vm) }
+            me.holds.store(false, ordering: .releasing)
+        }
+        vm.setNativeWrapperHook(hook)
+    }
+
+    func remove() {
+        vm.setNativeWrapperHook(nil)
+        hook.deallocate()
+    }
+}

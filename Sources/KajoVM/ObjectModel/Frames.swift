@@ -243,7 +243,8 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
         // test).
         if let hook = unsafe w.pointee.nativeTier.wrapperHook { unsafe markedHandlerHookAt(hook, handler) }
         let m = unsafe Machine(state: s)
-        let args = m.allocate(WellKnown.array, slots: argc)
+        // No primitive to start over: the allocations go on.
+        let args = m.goingOn { m.allocate(WellKnown.array, slots: argc) }
         if args == .none {
             unsafe w.pointee.primitiveMethod = 0
             return unsafe failedAllocation(s, sel, rcv, 0)
@@ -251,7 +252,7 @@ func markedSend(_ s: StatePointer, _ sel: UInt64, _ argc: Int, _ marker: Int64) 
         let b = unsafe s.pointee.stackBase
         let top = unsafe s.pointee.regs.sp
         for i in 0..<argc { unsafe m.store(args, i, Oop(raw: b[top - argc + 1 + i]), .messageArgument) }
-        let message = m.allocate(WellKnown.message, slots: MessageLayout.size, keeping: args)
+        let message = m.goingOn { m.allocate(WellKnown.message, slots: MessageLayout.size, keeping: args) }
         let held = unsafe w.pointee.primitiveMethod
         unsafe w.pointee.primitiveMethod = 0
         if message == .none { return unsafe failedAllocation(s, sel, rcv, 0) }

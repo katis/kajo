@@ -355,7 +355,11 @@ func primitiveSend(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMu
     // the method is read back from it after.
     let w = unsafe workerOf(s)
     unsafe w.pointee.primitiveMethod = method
-    let result = primitive(prim, m, call)
+    unsafe primitiveBegins(w)
+    var result = primitive(prim, m, call)
+    // An allocation of it parked, so what it read may be untrue: it starts
+    // over (Workers/StartOver.swift).
+    if unsafe result == .none && w.pointee.startOver.wanted { result = unsafe primitiveAgain(s, prim, argc) }
     if unsafe s.pointee.exit == .suspended {
         unsafe w.pointee.primitiveMethod = 0
         return unsafe leavingWithoutStack(s)

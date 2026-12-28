@@ -28,6 +28,7 @@ let switchesThatBreakNoRule: [String: String] = [
     "VMTestSwitches.symbolBucketMax": "a smaller limit",
     "NativeCompileTestSwitches.holdRunTimeRequests": "holds a state for a test",
     "NativeCompileTestSwitches.nativeVerifyEveryStop": "more verifying",
+    "StartOverTestSwitches.everySlowWay": "forces a path the product has",
     "ForeignTestSwitches.answerFails": "forces a state the product can reach",
     "ForeignTestSwitches.beforeDoor": "a test's hook",
     "ForeignTestSwitches.afterAway": "a test's hook",

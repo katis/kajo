@@ -562,3 +562,66 @@ Two things are added to it.
    and the collection that was waited for made the room. The object offered is
    a pending root marked as being built, as `zeroLongBytes` has it while it
    polls, so no stop learns a new root.
+
+### Part 3, the fix
+
+`Sources/KajoVM/Workers/StartOver.swift` has the rule and all of its words.
+
+- The slow ways (`allocateYoungSlow`, `allocateOld`, `allocateLarge`) note the
+  worker's count of parks at their start. Where they would place or answer an
+  object, they compare: when the worker parked they set `wanted` and answer
+  none. `primitiveSend` sees the word after a primitive that answered none and
+  runs it again from its top (`primitiveAgain`), its receiver and arguments
+  where the send left them. That is the one place, for the interpreter and
+  compiled code alike.
+- Nothing is refused: every `become:` and every redefinition of the tests
+  succeeds. The fast way of an allocation has no new instruction.
+  `primitiveSend` has one load and one branch more, for a primitive that
+  answered none.
+- An allocation after an effect is inside `goingOn` and answers its object.
+  The address a C call answers is an instance whose slot count was read, so it
+  asks again: when the class has another shape after the wait no object is
+  placed, and `allocateInstanceNow` reads the count and allocates again. The
+  call of C is not made again. (The brief had this under part 5. It is here
+  because the fix breaks the C answers without it.)
+- An old object of a class that changed in the wait is not made at all. An
+  instance that does not fit its class refuses the class's next change while
+  it lives, garbage too.
+
+**The words** (`Worker.startOver`, last in the struct): the count of parks,
+`wanted`, whether allocations go on, the rounds, the offered object's pending
+handle. The worker's own thread writes and reads them; no stopper does. The
+tests read the most rounds with the world stopped. So no interleaving is new:
+the same parks in the same places, between them the same allocations, and one
+more pending root of a kind the table already has. The model did not change.
+
+**Why it ends.** A round starts over only when the worker parked, so when
+another worker's stop ran.
+
+- A young object: the slow way goes on until the eden has room, as before,
+  and only then answers none. The next round takes the fast way.
+- An old object: the next round's allocation of the same class and count takes
+  the object that was made (`takeOffer`), with no wait.
+- A round after that needs a change that really came between: another size.
+
+So one call takes two rounds, and one more for each change of what it reads.
+Two limits, by reading. With the pending table full an old object cannot be
+offered and is given up. And a call that makes several old objects (a
+structure's, in a VM with no nursery) has one offer: in a heap without room
+for all of them its rounds are not bounded by this argument.
+
+**The switches** (`StartOverTestSwitches`): `placesAfterPark`,
+`oldNotOffered`, `effectsRunAgain`; and `everySlowWay`, which forces the path.
+The rows are SAFE-19 to SAFE-21.
+
+**The tests.** Part 1's orders, each with the rounds it took: one after the
+first, every time. New ones:
+
+| Test | What it makes | Its broken variant |
+|---|---|---|
+| `withTheObjectPlacedAfterAParkTheOldSizeStands` | | an instance of 2 slots where the class has 3; a copy of the first 2 of 40 |
+| `anOldInstanceBesideARedefinition` | an instance past a block, a collection at every allocation | 5002 slots where the class says 5003 |
+| `anOldObjectIsOfferedToTheNextRound` | a stop asked for in each round's zeroing, five at most | 5 rounds, not 1 |
+| `anEffectIsMadeOnce` | 5000 calls of the host, every slow allocation told that it parked | 5002 calls |
+| `aSymbolBesideABecome` (129) | a Symbol made outside the intern lock, which waits | the Symbol `afterw` of the text `afterwards` |
+| `aPrimitiveCompiledCodeCallsStartsOver` | `shallowCopy` sent by compiled code | one wrong copy |

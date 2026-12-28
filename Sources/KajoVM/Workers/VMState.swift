@@ -624,6 +624,9 @@ enum Counter: Int, CaseIterable {
     /// What a worker keeps across a stop (Workers/KeptWord.swift): kept words
     /// a stop's roots took, counted each time the roots are gathered.
     case keptRoots
+    /// Primitives run again because an allocation of theirs parked
+    /// (Workers/StartOver.swift), one for each round after the first.
+    case primitivesStartedOver
 }
 
 /// A snapshot of the counters.

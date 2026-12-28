@@ -402,7 +402,7 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     }
     if let why {
         unsafe vm.count(.savesRefused)
-        return m.newString(Array(why.utf8))
+        return m.goingOn { m.newString(Array(why.utf8)) }
     }
     guard let bytes = unsafe saveImageWithProcesses(vm, w, .primitive(argc: c.argc)) else { return .none }
     if let token {
@@ -415,7 +415,7 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
         unsafe blockingEnd(vm, w)
         if case .refused(let r) = answer {
             unsafe vm.count(.savesRefused)
-            return m.newString(Array(r.utf8))
+            return m.goingOn { m.newString(Array(r.utf8)) }  // the image was made
         }
         unsafe vm.count(.savesWritten)
     } else if !held.add(bytes) {

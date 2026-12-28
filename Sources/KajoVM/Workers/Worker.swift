@@ -163,6 +163,10 @@ enum LeaveReason: UInt8, Sendable {
     /// rewritten as `kept` is. Last, so no offset the interpreter or a native
     /// module reads moves.
     var held: UInt64 = 0
+    /// A primitive whose allocation parked starts over (Workers/
+    /// StartOver.swift): read and written by this worker's thread alone.
+    /// Last, so no offset the interpreter or a native module reads moves.
+    var startOver = StartOverWords()
 
     static let bytes = unsafe (MemoryLayout<Worker>.size + 127) & ~127
 }

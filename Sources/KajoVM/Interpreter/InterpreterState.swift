@@ -251,23 +251,39 @@ struct CacheEntry {
         // Large bytes: a long byte object is zeroed here, in polled chunks
         // (a gigabyte's fill in one go keeps every stop waiting).
         let long = bytes && UInt64(count) >= Header.longBytesFrom
-        let o = allocateOld(cls, count: count, bytes: bytes, keeping: extra, softFailure: true, deferZero: long)
+        let made = takeOffer(cls, count: count, bytes: bytes)
+        if made != .none { return made }
+        let round = beginAllocationRound(cls)
+        let o = allocateOld(cls, count: count, bytes: bytes, keeping: extra, softFailure: true, deferZero: long, round: round)
         if o != .none && long { zeroLongBytes(o) }
         if o != .none, let vm = unsafe workerOf(state).pointee.vm { unsafe startCycleAfterLargeAllocation(vm, workerOf(state), o) }
+        // Parked in any of the three: the allocation, the zeroing's polls,
+        // the cycle's start.
+        if o != .none && mustStartOver(round) { return startOver(offering: o) }
         return o
     }
 
     /// An old object (no nursery, or one too large for eden): the context's
     /// block, else a stop that collects (module 1's policy; module 4's hook
     /// promotes everything first). Module 10: any size (`tryAllocateAny`);
-    /// `softFailure` answers `.none` without recording an error.
+    /// `softFailure` answers `.none` without recording an error. `round`:
+    /// `allocateLarge`'s, which starts over itself when its object is whole.
     func allocateOld(_ cls: UInt64, count: Int, bytes: Bool, keeping extra: Oop, softFailure: Bool = false,
-                     deferZero: Bool = false) -> Oop {
+                     deferZero: Bool = false, round outer: AllocationRound? = nil) -> Oop {
         let ctx = unsafe state.pointee.context
         if let vm = unsafe workerOf(state).pointee.vm {
             // Module 3: another worker may be stopping the world already;
             // park for it and try again before stopping it ourselves.
             let w = unsafe workerOf(state)
+            if outer == nil {
+                let made = takeOffer(cls, count: count, bytes: bytes)
+                if made != .none { return made }
+            }
+            let round = outer ?? beginAllocationRound(cls)
+            // Every way an object is made below asks this first, after the
+            // waits before it.
+            func stale() -> Bool { classChanged(round, cls) }
+            func answer(_ o: Oop) -> Oop { outer == nil && mustStartOver(round) ? startOver(offering: o) : o }
             let keep = extra == .none ? [nilObject] : [nilObject, extra]
             let keeps = unsafe beginAllocationKeeping(vm, w, extra)
             defer { unsafe endKeeping(vm, w, keeps) }
@@ -280,10 +296,12 @@ struct CacheEntry {
             var justified = false
             defer { if justified { unsafe stallFallbackDone(vm, w) } }
             while true {
-                if unsafe !state.pointee.collectAtEveryAllocation {
+                if stale() { return startOver() }
+                if unsafe !state.pointee.collectAtEveryAllocation || w.pointee.startOver.rounds > 0 {
                     let o = om.tryAllocateAny(ctx, classIndex: cls, count: count, isBytes: bytes, fill: nilObject,
                                               deferZero: deferZero)
-                    if o != .none { return o }
+                    if o != .none { return answer(o) }
+                    unsafe beforeAllocationWait(w, cls)
                     // A body past the soft limit itself can never be had by
                     // waiting: no stall (the stop below fails it, softly for
                     // a large object's primitive).
@@ -292,17 +310,20 @@ struct CacheEntry {
                     if !justified && blocks < om.softLimitBlocks {
                         var got = Oop.none
                         let outcome = unsafe stallForCollector(vm, w, .old, held: extra) {
+                            if stale() { return true }
                             got = om.tryAllocateAny(ctx, classIndex: cls, count: count, isBytes: bytes, fill: nilObject,
                                                     deferZero: deferZero)
                             return got != .none
                         }
-                        if outcome == .available { return got }
+                        if outcome == .available { return got == .none ? startOver() : answer(got) }
                         if outcome == .justified { justified = true }
                     }
                 }
+                unsafe beforeAllocationWait(w, cls)
                 var result: Oop? = nil
                 let before = pauseCount()
                 let stopped = unsafe stopWorld(vm, w, retry: false, keeping: keep) { stop in
+                    if stale() { return }
                     let roots = stop.roots()
                     let collections = unsafe om.gc.pointee.counters.collections
                     // Large bytes, part 2: the record is taken before the
@@ -332,10 +353,11 @@ struct CacheEntry {
                 if !stopped { continue }
                 unsafe state.pointee.counters.collectionsTriggered &+= pauseCount() &- before
                 guard let o = result else {
+                    if stale() { return startOver() }
                     if !softFailure { fail(.outOfMemory) }
                     return .none
                 }
-                return o
+                return answer(o)
             }
         }
         var roots = rootsForPause()

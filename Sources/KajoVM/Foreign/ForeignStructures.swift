@@ -821,7 +821,7 @@ func foreignCallStructured(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ 
             hold = unsafe foreignHoldNow(m, vm, root, plan.pointee.ahead.count &+ plan.pointee.addresses)
         } else if unsafe fs.switches.structureMadeAfter && plan.pointee.ahead.count > 0 {
             // The broken variant: made now, C called.
-            hold = fs.switches.answerFails ? .none : unsafe foreignMakeAhead(m, vm, w, fs, e, plan, &root)
+            hold = fs.switches.answerFails ? .none : m.goingOn { unsafe foreignMakeAhead(m, vm, w, fs, e, plan, &root) }
             if hold == .none && !m.failed { m.fail(.outOfMemory) }
         }
         var next = 0

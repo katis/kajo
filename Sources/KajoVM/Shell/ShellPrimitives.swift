@@ -89,7 +89,8 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
             // the deadline, the next poll checks it.
             if unsafe ticks() >= w.pointee.deadline { unsafe w.pointee.interp.countdown = 1 }
             guard let answer else { return .none }
-            return encode(m, answer)
+            // The host was called: no second time (Workers/StartOver.swift).
+            return m.goingOn { encode(m, answer) }
         }
         // Off main: retry the send on the main worker (no side effect yet).
         guard unsafe w.pointee.interp.regs.hdr != 0, unsafe w.pointee.current != .none else { return .none }
@@ -193,7 +194,7 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         unsafe blockingEnd(vm, w)
         unsafe vm.count(.clientCalls)
         guard let answer else { return .none }
-        return encode(m, answer)
+        return m.goingOn { encode(m, answer) }  // the host was called
     default:
         return .none
     }

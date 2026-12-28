@@ -163,3 +163,9 @@ let storeHalfHookKind: Int32 = 8
 /// (`beforeOwnStop`; docs/modules/install-in-the-stop.md): the value is the
 /// primitive's number and, from bit 16, the worker's index. The registers are saved.
 let ownStopHookKind: Int32 = 10
+
+/// The hook's kind in the slow way of an allocation that found no room,
+/// before anything in it may wait (`beforeAllocationWait`;
+/// docs/modules/size-read-before-allocation.md): the value is the class index
+/// and, from bit 32, the worker's index. The registers are saved.
+let allocationWaitHookKind: Int32 = 11

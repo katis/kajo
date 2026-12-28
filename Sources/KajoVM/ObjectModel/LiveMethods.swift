@@ -187,7 +187,7 @@ private func primMakeMethod(_ m: Machine, _ c: PrimitiveCall) -> Oop {
         return meth
     case .refused(let why):
         unsafe m.state.pointee.counters.methodsRefused &+= 1
-        return m.newString(Array(why.utf8))
+        return m.goingOn { m.newString(Array(why.utf8)) }  // counted
     }
 }
 

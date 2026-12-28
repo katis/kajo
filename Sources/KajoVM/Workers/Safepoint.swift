@@ -387,6 +387,7 @@ func parkLocked(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, via: Pa
     let t0 = nanoseconds()
     let epoch = unsafe sp.pointee.epoch
     unsafe sp.pointee.parked += 1
+    unsafe w.pointee.startOver.parks &+= 1
     unsafe sp.pointee.lastParker = w.pointee.index
     unsafe sp.pointee.lastParkerVia = via
     if via == .wait { unsafe sp.pointee.parkedFromWaits += 1 }

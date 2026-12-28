@@ -69,6 +69,9 @@ extension Machine {
             unsafe a.pointee.largeAllocations &+= 1
             return allocateOld(cls, count: count, bytes: isBytes, keeping: extra)
         }
+        // Parked in a wait below, it answers no object to a primitive
+        // (Workers/StartOver.swift).
+        let round = beginAllocationRound(cls)
         // `extra` for every wait below: another worker's stop, a round, the
         // young collections before this worker's own stop.
         let keeps = unsafe beginAllocationKeeping(vm, w, extra)
@@ -78,7 +81,8 @@ extension Machine {
         let keep = extra == .none ? [nilObject] : [nilObject, extra]
         let stash = unsafe a.pointer(to: \NurseryAlloc.stash)!
         let fullStress = om.config.stress.contains(.collectAtEveryAllocation)
-        var force = unsafe a.pointee.fastLimit == 0
+        // A primitive that starts over has had its forced collection.
+        var force = unsafe a.pointee.fastLimit == 0 && workerOf(state).pointee.startOver.rounds == 0
         var fulls = 0
         // Collections after which the eden still had no room: only objects
         // the reserve's fallback kept can fill it. The second such one was
@@ -94,6 +98,7 @@ extension Machine {
                     unsafe a.pointee.stashRefills &+= 1
                 }
                 if unsafe a.pointee.top &+ size <= a.pointee.end && a.pointee.stash.next < a.pointee.stash.count {
+                    if mustStartOver(round) || classChanged(round, cls) { return startOver() }
                     return unsafe placeYoung(a, om, header: header, bytes: size, fill: fill)
                 }
                 if unsafe collected && a.pointee.keptEnd != 0 && a.pointee.top == a.pointee.keptEnd
@@ -105,6 +110,7 @@ extension Machine {
                     }
                 }
             }
+            unsafe beforeAllocationWait(w, cls)
             collected = true
             let tableFull = unsafe !force && a.pointee.stash.next == a.pointee.stash.count
             if tableFull && fulls > 0 {

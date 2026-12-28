@@ -321,7 +321,7 @@ extension Machine {
     /// poll has passed since it was made: it becomes a String (its header
     /// written by the allocating worker before the oop escapes), so no
     /// instance walk can ever answer a second Symbol of the same bytes.
-    private func discardSymbol(_ sym: Oop) {
+    func discardSymbol(_ sym: Oop) {
         let h = unsafe om.headerAtomic(sym.raw)
         let w = unsafe h.pointee.load(ordering: .relaxed)
         unsafe h.pointee.store(w & ~Header.classMask | WellKnown.string, ordering: .relaxed)

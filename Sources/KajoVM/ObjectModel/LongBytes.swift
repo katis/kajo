@@ -246,6 +246,9 @@ extension Machine {
         guard let vm = unsafe workerOf(state).pointee.vm else { return }
         let us = unsafe vm.pointee.config.testSwitches.buildingPauseUs
         if us > 0 { Sleep.microseconds(UInt32(us)) }
+        // The polls of a long object being zeroed or filled are waits of its
+        // allocation too: the same hook (nil but in a test).
+        unsafe beforeAllocationWait(workerOf(state), WellKnown.string)
     }
 
     /// Primitive 121 for long objects: nil when a stop changed a length.

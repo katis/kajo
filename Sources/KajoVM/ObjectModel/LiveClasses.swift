@@ -78,7 +78,7 @@ private func answer(_ m: Machine, _ r: Result<Oop, Refusal>, _ success: (Oop) ->
     case .success(let o): return success(o)
     case .failure(let why):
         unsafe m.state.pointee.counters.classChangesRefused &+= 1
-        return m.newString(Array(why.message.utf8))
+        return m.goingOn { m.newString(Array(why.message.utf8)) }  // counted
     }
 }
 
@@ -959,7 +959,7 @@ private func filePrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         return .none
     }
     unsafe m.state.pointee.counters.filesRead &+= 1
-    return m.newString(bytes)
+    return m.goingOn { m.newString(bytes) }  // the file was read
 }
 
 /// Write `bytes` to a new temporary file beside `path` and answer its
