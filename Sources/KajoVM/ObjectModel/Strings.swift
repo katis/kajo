@@ -207,7 +207,7 @@ extension Machine {
             }
             if sw.internPublishBeforeFill {
                 store(b, i, sym, .symbolTable)
-                if sw.internPauseUs > 0 { Sleep.microseconds(UInt32(truncatingIfNeeded: sw.internPauseUs)) }
+                if sw.internPauseUs > 0 { unsafe holdBeforeFill(workerOf(state), sw.internPauseUs) }
                 copyBytes(o, 0, into: sym, 0, n)
             } else {
                 atomicMemoryFence(ordering: .releasing)

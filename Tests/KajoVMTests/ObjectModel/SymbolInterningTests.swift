@@ -7,6 +7,7 @@ import Darwin
 #else
 import Glibc
 #endif
+import Synchronization
 import Testing
 @testable import KajoVM
 
@@ -371,7 +372,8 @@ end
 ; nil countFound: aString arrivals: a index: i done: d ceiling: c -- marks
 ; slot i of a (it has arrived), then looks aString up until slot 1 of d is
 ; set (the insert is over). Answers how many lookups found a Symbol and
-; leaves the lookups it made in slot i of a. A reader that makes c lookups
+; leaves the lookups it made in slot i of a; while it looks the slot is one
+; more than the lookups made so far, for who waits on them. A reader that makes c lookups
 ; with d still unset answers -1 - found: the hang's end, a failed check.
 method UndefinedObject countFound:arrivals:index:done:ceiling: temps=3
   push_int 0
@@ -411,6 +413,13 @@ next:
   push_int 1
   add
   store_temp 6
+  push_temp 1
+  push_temp 2
+  push_temp 6
+  push_int 1
+  add
+  send at:put: 2
+  pop
   jump top
 over:
   push_temp 5
@@ -479,6 +488,50 @@ private struct LookupRound {
     let atCeiling: Int
 }
 
+/// Holds the broken insert between its store and its fill until a reader has
+/// made a whole lookup since the store, which its slot of the arrivals says:
+/// two more than at the store, since the first may have begun before it.
+private final class FillHold: @unchecked Sendable {
+    static let ceilingUs = 120_000_000
+    private let vm: VM, om: ObjectMemory, arrivals: Oop, readers: Int
+    private let hook: UnsafeMutablePointer<NativeWrapperHook>
+    /// What the hold ended with: "" until it ran.
+    private let said = Mutex<(line: String, looked: Bool)>(("", false))
+    var line: String { said.withLock { $0.line } }
+    var looked: Bool { said.withLock { $0.looked } }
+
+    init(_ vm: VM, _ om: ObjectMemory, arrivals: Oop, readers: Int) {
+        self.vm = vm
+        self.om = om
+        self.arrivals = arrivals
+        self.readers = readers
+        hook = UnsafeMutablePointer<NativeWrapperHook>.allocate(capacity: 1)
+        hook.initialize(to: NativeWrapperHook())
+        unsafe hook.pointee.context = Unmanaged.passUnretained(self).toOpaque()
+        unsafe hook.pointee.at = { ctx, k, v in
+            guard k == internHoldHookKind else { return }
+            unsafe Unmanaged<FillHold>.fromOpaque(ctx!).takeUnretainedValue().hold(seconds: Double(v) / 1e6)
+        }
+        vm.setNativeWrapperHook(hook)
+    }
+
+    /// On the inserter's own thread, inside the VM. It cannot park: it holds
+    /// the intern lock. No stop is asked for in this test; one would park the
+    /// readers, and the ceiling's line says whether there was one.
+    private func hold(seconds: Double) {
+        func slots() -> [Int64] { (0..<readers).map { om.load(arrivals, $0).smallIntegerValue } }
+        let before = slots(), t0 = now()
+        let looked = eventually(seconds, margin: "symbol.fill.looked") { zip(slots(), before).contains { $0 >= $1 + 2 } }
+        let stop = unsafe vm.state.pointee.flag.pointee.load(ordering: .relaxed) & 1 != 0
+        said.withLock { $0 = ("held \(Double(now() - t0) / 1e6) ms looked=\(looked) slots=\(before) to \(slots()) stopAsked=\(stop)", looked) }
+    }
+
+    func remove() {
+        vm.setNativeWrapperHook(nil)
+        hook.deallocate()
+    }
+}
+
 private func environmentInt(_ name: String) -> Int64? {
     guard let v = getenv(name) else { return nil }
     return Int64(String(cString: v))
@@ -487,8 +540,10 @@ private func environmentInt(_ name: String) -> Int64? {
 /// Rule 2: a lookup never reads a Symbol that is not whole. Readers look up
 /// six NUL bytes, which no Symbol has, in the bucket where a seventh
 /// Process inserts six other bytes. In the broken variant the insert stores
-/// the Symbol before filling it and waits 20 ms between: a lock-free lookup
-/// compares the zero fill and answers a Symbol for bytes nobody interned.
+/// the Symbol before filling it and is held between the two until a reader has
+/// looked (`FillHold`): a lock-free lookup compares the zero fill and answers
+/// a Symbol for bytes nobody interned. It used to sleep 20 ms there, and a
+/// loaded gate read 0: no reader had looked in them (2026-12-28).
 ///
 /// The order is the test's (docs/decisions/76-weekly-1207-failures.md: the
 /// readers used to make a fixed 300 000 lookups, 12 ms in a release build,
@@ -504,7 +559,7 @@ private func environmentInt(_ name: String) -> Int64? {
 private func lookupsDuringAnInsert(publishBeforeFill: Bool) throws -> LookupRound {
     let rt = try Runtime(lookupCountSrc, background: 7, heapBlocks: 4096, configure: { c in
         c.testSwitches.internPublishBeforeFill = publishBeforeFill
-        c.testSwitches.internPauseUs = 20_000
+        c.testSwitches.internPauseUs = FillHold.ceilingUs
     })
     func bucket(_ b: [UInt8]) -> Int { Int(truncatingIfNeeded: utf8Hash(b)) & (SymbolTable.buckets - 1) }
     let zeros = [UInt8](repeating: 0, count: 6)
@@ -515,6 +570,7 @@ private func lookupsDuringAnInsert(publishBeforeFill: Bool) throws -> LookupRoun
     let readerCount = 6
     let arrivals = rt.vm.newArray(readerCount)
     let done = rt.vm.newArray(1)
+    let fill = publishBeforeFill ? FillHold(rt.vm, rt.image.om, arrivals: arrivals, readers: readerCount) : nil
     // A hang's end, not a size, and under the wait's 600 s in each build: a
     // lookup takes 40 ns in a release build (16 s for the ceiling) and 30
     // microseconds in a checked one (30 s), where a round needs about a
@@ -528,6 +584,13 @@ private func lookupsDuringAnInsert(publishBeforeFill: Bool) throws -> LookupRoun
     // A wait that ran out, or a reader with no answer, is a failed check
     // already recorded: nothing is summed from it.
     let ended = rt.waitAllTerminated(600)
+    if let fill {
+        print("intern-lookup fill \(fill.line)")
+        if ended && !fill.looked {
+            Issue.record("no reader made a lookup between the broken insert's store and its fill in \(FillHold.ceilingUs / 1_000_000) s: \(fill.line)")
+        }
+        if ended { fill.remove() }
+    }
     let answers = ended ? readers.map { rt.result($0) } : []
     if !ended || answers.contains(Int64.min) {
         rt.stop(verifyHeap: false)

@@ -635,7 +635,7 @@ because each asserts its variant's failure):
 |---|---|---|
 | `internNoKeepAlive` | the final mark's verifier | "broken variant internNoKeepAlive: the final mark missed 1, the Symbol alive false" |
 | `internNoSecondLookup` | the answers and the symbol-table verifier | "1 byte sequences answered by two Symbols in 11 rounds; 1 verifier failures, first: object memory verifier, symbol table at a stop: two Symbols in the table with the bytes of d10_88" (on 3eea94b, the first order: "6 byte sequences ... in 8 rounds", `tests/variants.txt`) |
-| `internPublishBeforeFill` with `internPauseUs` 20 000 | lock-free lookups of six NUL bytes | "4512 lookups of six NUL bytes answered a Symbol" (skipped under ThreadSanitizer only: bytes written while readers compare them is a data race by construction) |
+| `internPublishBeforeFill` with `internPauseUs` 20 000 | lock-free lookups of six NUL bytes | "4512 lookups of six NUL bytes answered a Symbol" (skipped under ThreadSanitizer only: bytes written while readers compare them is a data race by construction). Since 2026-12-28 no pause: a test's hook holds the insert until a reader has looked, `internPauseUs` at most |
 
 The correct runs beside them: "same bytes at once (slow allocation
 false): 1 rounds, 400 inserted, 3 found under the lock, 0 made for

@@ -169,3 +169,8 @@ let ownStopHookKind: Int32 = 10
 /// docs/modules/size-read-before-allocation.md): the value is the class index
 /// and, from bit 32, the worker's index. The registers are saved.
 let allocationWaitHookKind: Int32 = 11
+
+/// The hook's kind in the broken variant `internPublishBeforeFill`, between
+/// the store of a Symbol with no bytes yet and its fill (`holdBeforeFill`):
+/// the value is the ceiling in microseconds. The intern lock is held.
+let internHoldHookKind: Int32 = 12

@@ -861,3 +861,19 @@ polls as the one wait an offer is held across.
 `aLongStringPrimitiveStartsOverInItsCheck` for 130 and 131, one extra round,
 and the refusal with `changedPollFails`. No seam holds the check, so a round
 whose exchange came too late is void and made again, ten at most.
+
+**The two reds of `swift-test`** ("The heavy checks") were the tests' own.
+
+- `withTheVersionsNotHeldACollectionFreesThem`: **shown**, on 73a35466 and on
+  5c4d12b4, by the reviewer, and again here on the test before its repair
+  (`fix3/before-B2-forced.txt`). `docs/modules/install-in-the-stop.md` says how
+  it is repaired. My own probe had looked at the worker's block only once the
+  heap was full.
+- `aLookupNeverReadsASymbolBeforeItIsWhole`: **explained by reading only, not
+  shown.** Its broken insert slept 20 ms between its store and its fill, and
+  nothing made a reader look in them. What the test can show is that it was a
+  clock: with 1 microsecond the old form read 0 in 13 rounds of 40
+  (`fix3/before-B1-pause-1us.txt`). The insert is now held by a hook until a
+  reader has made a whole lookup since the store, 120 s at most, and a hold
+  that ends at its ceiling fails with where each reader stood. The hook's line
+  in `internSlow` is in the broken variant's branch.

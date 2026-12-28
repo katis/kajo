@@ -47,6 +47,14 @@ func beforeAllocationWait(_ w: WorkerPointer, _ cls: UInt64) {
     unsafe f(hook.pointee.context, allocationWaitHookKind, UInt64(w.pointee.index) << 32 | cls)
 }
 
+/// The broken variant `internPublishBeforeFill` alone: a test holds the insert
+/// here until a reader has looked, `ceiling` microseconds at most.
+@inline(never)
+func holdBeforeFill(_ w: WorkerPointer, _ ceiling: Int) {
+    guard let hook = unsafe w.pointee.nativeTier.wrapperHook, let f = unsafe hook.pointee.at else { return }
+    unsafe f(hook.pointee.context, internHoldHookKind, UInt64(ceiling))
+}
+
 extension Machine {
     /// The broken variants (none outside a VM).
     var ownStopSwitches: OwnStopTestSwitches {

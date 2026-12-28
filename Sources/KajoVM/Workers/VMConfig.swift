@@ -313,9 +313,9 @@ struct VMTestSwitches: Sendable {
     var internNoKeepAlive = false
     /// Part 2's other broken variants: the insert does not look the bytes
     /// up again under the lock (two Symbols of the same bytes), and it
-    /// stores the Symbol into its bucket before filling its bytes, waiting
-    /// `internPauseUs` between the two (a lock-free lookup can read the
-    /// Symbol's zero fill).
+    /// stores the Symbol into its bucket before filling its bytes, held
+    /// between the two by the test's hook, at most `internPauseUs` (a
+    /// lock-free lookup can read the Symbol's zero fill).
     var internNoSecondLookup = false
     var internPublishBeforeFill = false
     var internPauseUs = 0
