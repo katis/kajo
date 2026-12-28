@@ -735,7 +735,7 @@ What can park between a round's start and them:
 | 3, 4, 96, 123, 127, 26, 157, 166, numbers, Contexts | nothing: they read and allocate |
 | 129 | `growBucket`'s and the Symbol's slow allocations, `bucketAtLargest`: each ends the offer first. The intern lock is a mutex; a worker that waits for it does not park |
 | a structure's call (`foreignMakeAhead`) | the slow allocations of the objects before it: each ends the offer |
-| 130, 131 | **the polls that check a long object's bytes.** The offer is then as long: a run, which never moves |
+| 130, 131 | **the polls that check a long object's bytes.** The offer is then as long, a run, which never moves; or the receiver became long since, and an offer of another length is not taken. A check that meets a change ends the offer (the second review) |
 
 Reach was not shown, in the review or here. Test `aWaitBeginsWithNoOffer`.
 
@@ -853,4 +853,5 @@ offer held, and a second exchange make the receiver short again with the first
 count: the third round then took an object held across polls, which could have
 been relocated, and filled it with raw stores. The offer ends there now. Test
 `aChangeInThePollsOfACheckLeavesNoOffer`, on the function itself; the whole
-order, two exchanges in exact places, is by reading.
+order, two exchanges in exact places, is by reading. SAFE-20 names the check's
+polls as the one wait an offer is held across.
