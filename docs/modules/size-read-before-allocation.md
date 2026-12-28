@@ -19,6 +19,12 @@ Part 1 is done ("As measured"). Open question 1 is answered by the
 owner (2026-12-27, "Open questions"): the primitive starts over, in
 one place, and nothing is refused.
 
+**Parts 2 to 5 start on 2026-12-28**, in the evening: the weekly run's
+summary was read, its one red was the first job and is fixed (158).
+They end at part 6, the stop for the review. The nightly run of
+2026-12-29 02:00 reads master's head: what lies there at 01:30 has its
+own tests green, or is not committed.
+
 One case is shown by a run (the review's probe, under a stress flag).
 The others stand by reading. Decision 157's lesson binds this brief: a
 fault found by reading is not built against until part 1 has made its
@@ -173,6 +179,15 @@ made, say what holds it.
     the answers of a C call, the polls of a long object (the length
     read before the allocation, the kind compared as well as the
     count), 129. Anything that needs more than a few lines is a lead.
+ 6. **Stop for the review** (`docs/PROCESS.md`, step 4a) when parts 2
+    to 5 are committed and the new suites pass alone, debug and twenty
+    times in release. Before it: no gate, no sanitizer run, not `just
+    arc-check`, and not the cost rule's readings. After it, on the
+    final commit: the
+    cost rule, `just arc-check` with the disassembly read, `just
+    check`, and `just check --only tsan-load,seeded,model-check,soak`
+    (when a worker may park and what it places after is of the
+    protocol kind).
 
 ## Tests
 

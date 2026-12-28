@@ -28,8 +28,9 @@ Nothing here blocks work.
    primitive starts over, in one place (an allocation that parked
    places nothing, and the VM runs the primitive again), with a debug
    check that no primitive keeps a size across a park. Nothing is
-   refused, and `become:` stays in release images. Next to be built
-   (the weekly run's red came first and is fixed, 158). After it, by
+   refused, and `become:` stays in release images. Parts 2 to 5
+   are being built since the evening of 2026-12-28 (the weekly run's
+   red came first and is fixed, 158). After it, by
    the same answer: a
    measured study of an allocation that never parks inside a primitive
    (a reserve in each worker's eden, the collection at the next
