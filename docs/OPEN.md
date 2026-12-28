@@ -142,6 +142,14 @@ the fix: a brief of its own, the run slots' model first
  - The weekly Cranelift trial has waited since 2026-12-11 for an answer to
    a request of the app in its own session (100).
  - The owner's alone: the Developer ID signature, notarization, a release.
+ - When the watcher's count of waited looks ends
+   (`docs/modules/watcher-count-across-sleep.md`, "Open questions"),
+   to overturn if it reads wrong: kept across the watcher's sleep
+   while work waits. New work can then get a spare runner up to a
+   slice (5 ms) early when earlier work was taken while the watcher
+   slept. The other way holds "never early" with a word every worker
+   writes when a dequeue empties the queue. Chosen by the main session
+   on 2026-12-28.
 
 ## Decided, not done
 

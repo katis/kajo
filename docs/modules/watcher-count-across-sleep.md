@@ -249,3 +249,23 @@ as a decision, and position 3 cannot be met without one.
  - **B. A, and ended when the queue was emptied.** It holds claim 3 too, at
    the price of a word written by workers at each dequeue that empties the
    queue.
+
+**Answered 2026-12-28 by the main session, for the owner to overturn:
+A.** The owner's word for a choice of this kind, the day before:
+"Choose whatever makes sense for a production grade implementation and
+future development PoV".
+
+ - The runner that A can give early is early by at most a slice's
+   worth of looks (5 ms at the default): new work gets it at its first
+   look with every runner away in place of its tenth. It is never a
+   runner for no work, since the act asks for work at that look. Read
+   in `watcherLoop`, not measured.
+ - The code before this module does not hold claim 3 either (the
+   model's `whichWaysNeverGiveARunnerEarly`): B would buy a promise the
+   product has never made, with a store by every worker at a dequeue
+   that empties the queue.
+ - A touches the watcher's own thread and nothing a worker runs.
+
+Owed with A: the comment at the count and the model's doc say the
+bound (early by at most a slice); claim 3 stays in the model as not
+held, by choice.
