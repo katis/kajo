@@ -792,3 +792,51 @@ search: `byteWorkPoll` is the only poll in a primitive, and its callers are
 retain and release sites where 3 are allowed (`gates/arc-check-1-red.txt`),
 the bytes of a C string held by the scope round its allocation. The text is
 made before the scope now, and the count is 3 again. No limit was changed.
+
+### The heavy checks
+
+On 5c4d12b4, the last commit that changes code, 2026-12-28. Files are in
+`gates/`.
+
+**`swift-test` is not green.** It ran twice, whole, and failed twice, each time
+on other tests, all of them broken variants (the case that must go wrong).
+None is shown to be this module's, and two are not explained.
+
+| Run | Failed | What is known |
+|---|---|---|
+| 1, 764 s | `aLookupNeverReadsASymbolBeforeItIsWhole`: its broken variant was seen 0 times of 51 150 lookups | about sixty kept runs read 2262 or more in a debug build. 160 rounds on 73a35466 and 160 here, alone and beside twelve loops: no 0 on either (`symbol/`). Passed in run 2. **Not explained** |
+| 2, 1116 s | `withTheVersionsNotHeldACollectionFreesThem`, room 8: the redefinition collected 0 times where the order needs 1 | its VM has no nursery, so it allocates by the way this module changed. 160 rounds on each commit: missed on neither (`versions/`). A probe of one cause by reading (another worker's block) did not support it. Passed in run 1. **Not explained** |
+| 2 | `aCallThatGoesAwayUnderAStopperWakesIt`, the broken case, hung for eleven minutes; the build agent ended the process | `docs/OPEN.md` has it since decision 153. The thread at 100 percent fits the test's C function, which spins until it is released, 600 s at most |
+
+A rule written before the second run said no third.
+
+**The cost rule**, met (`cost/rule.txt`, `cost/raw.txt`, `cost/table.txt`):
+seven rounds, none void, nanoseconds an iteration.
+
+| | Start | Control / start | Final | Final / start |
+|---|--:|--:|--:|--:|
+| `basicNew`, interpreted | 22.86 | 1.0002 | 23.11 | 1.0111 |
+| `shallowCopy`, interpreted | 30.21 | 1.0013 | 30.50 | 1.0096 |
+| `basicNew`, hot JIT | 9.707 | 0.9998 | 9.710 | 1.0003 |
+| `shallowCopy`, hot JIT | 26.70 | 1.0009 | 26.69 | 0.9995 |
+
+The interpreted rows cost 1 percent, more than their control. Why was not
+followed.
+
+**The disassembly**, the same two builds (`fdiff.py`, `disassembly.txt`).
+`interpret`, `Machine.allocate`, `pushNewArray`, `pushClosure`,
+`primBasicNew`, `primitive`, `doesNotUnderstand`, `park` and compiled code's
+`nativePrimitive` are the same, instruction for instruction.
+`Machine.allocateBytes` differs by four `nop`s of padding. `primitiveSend` (477
+to 485) has one more instruction on the way of a primitive that answered (a
+`cbnz` of the answer) and three before a failed one goes on (the word loaded,
+compared, a branch); the rest is the same code with four registers renamed.
+`parkLocked` counts the park: three instructions.
+
+**The gates**, each rc=0: `check-tier-test` 41 s, `clean-build` 19,
+`kernel-test` 154, `jit-default` 157, `ios-check` 23, `arc-check` 66 (no limit
+changed), `golden` 29, `model-check` 68, `apps` 196. The new suites: release 20
+of 20 (`bar/release-20-final/`), debug (`fix2/final-debug.txt`).
+
+Left to the night: `linux`, `tsan-load`, `seeded`, `soak`, and the native
+gates, `test-release`, `fuzz`, `new-check`, `ab` and `matrix-mac`.
