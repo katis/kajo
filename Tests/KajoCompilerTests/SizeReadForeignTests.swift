@@ -24,11 +24,12 @@ private func smallAddress(_ ivars: [String]) -> String {
 private let small = """
 { #category : #a }
 SizeProbe class >> smallAddresses [
-\t| last nils m |
+\t| last nils m i |
 \tnils := 0.
 \tm := FT class >> #ptr:.
 \t(Foreign primResolve: m library: (Foreign libraryOf: m) addressClass: SmallAddress) == true ifFalse: [^ 'not resolved'].
-\t1 to: 20000 do: [:i | last := {FT ptr: nil. last}. (last at: 1) isNil ifTrue: [nils := nils + 1]].
+\ti := 1.
+\t[i <= 20000 or: [Changed isNil and: [i <= 200000]]] whileTrue: [last := {FT ptr: nil. last}. (last at: 1) isNil ifTrue: [nils := nils + 1]. i := i + 1].
 \tKept := last.
 \t^ nils
 ]
@@ -37,8 +38,10 @@ SizeProbe class >> smallAddresses [
 """
 
 /// Each loop allocates the same sizes every time round, so the same object
-/// meets every full eden; the third loop makes an Array of another size each
-/// time, or it is never the address.
+/// meets every full eden; the third makes an Array of another, scattered size
+/// each time. Which object meets one is chance even so, and in a gate the
+/// address met none in 20 000 rounds (2026-12-28): each loop goes on until the
+/// class has changed, ten times as many rounds at most.
 private let probe: [UInt8] = {
     let old = try! String(contentsOfFile: kernelDirectory + "/Foreign/ExternalAddress.class.st", encoding: .utf8)
     let address = old.replacingOccurrences(of: "\t\t'memory'\n", with: "\t\t'memory',\n\t\t'more'\n")
@@ -47,16 +50,17 @@ private let probe: [UInt8] = {
     let more = String(decoding: all, as: UTF8.self).replacingOccurrences(of: "\t\t'address <ExternalAddress>'\n", with: "\t\t'address <ExternalAddress>',\n\t\t'more <Int64>'\n")
     precondition(more.utf8.count > all.count)
     func change(_ name: String, _ text: String) -> String {
-        "{ #category : #a }\nSizeProbe class >> \(name) [\n\t^ [Smalltalk readTonel: '\(quoted(Array(text.utf8)))'. 'done'] on: Error do: [:e | e messageText]\n]\n\n"
+        "{ #category : #a }\nSizeProbe class >> \(name) [\n\t^ [Smalltalk readTonel: '\(quoted(Array(text.utf8)))'. Changed := true. 'done'] on: Error do: [:e | e messageText]\n]\n\n"
     }
     func loop(_ name: String, _ setup: String, _ call: String, times: Int = 20000) -> String {
         """
         { #category : #a }
         SizeProbe class >> \(name) [
-        \t| last p refused |
+        \t| last p refused i |
         \trefused := 0.
         \tp := \(setup).
-        \t1 to: \(times) do: [:i | last := {[\(call)] on: ForeignError do: [:e | refused := refused + 1. nil]. last}].
+        \ti := 1.
+        \t[i <= \(times) or: [Changed isNil and: [i <= \(10 * times)]]] whileTrue: [last := {[\(call)] on: ForeignError do: [:e | refused := refused + 1. nil]. last}. i := i + 1].
         \tKept := last.
         \t^ refused
         ]
@@ -64,10 +68,10 @@ private let probe: [UInt8] = {
 
         """
     }
-    return Array(("Class { #name : #SizeProbe, #superclass : #Object, #classVars : [ 'Kept' ] }\n\n"
+    return Array(("Class { #name : #SizeProbe, #superclass : #Object, #classVars : [ 'Kept', 'Changed' ] }\n\n"
         + loop("addresses", "(ExternalBytes new: 8) asExternalAddress", "FT ptrecho: p")
         + loop("structures", "FS all", "FS allEcho: p")
-        + loop("structuresWithAddress", "FS all address: (ExternalBytes new: 8) asExternalAddress; yourself", "Array new: (i bitAnd: 15). FS allEcho: p")
+        + loop("structuresWithAddress", "FS all address: (ExternalBytes new: 8) asExternalAddress; yourself", "Array new: ((i * 2654435761 bitShift: -9) bitAnd: 63). FS allEcho: p")
         + small + change("fewerSmall", smallAddress(["address"]))
         + change("moreAddress", address) + change("moreAll", more)).utf8)
 }()
@@ -147,15 +151,15 @@ struct SizeReadForeignTests {
         vm.start()
         vm.setNativeWrapperHook(p)
         let first = try #require(vm.spawn(receiver: driver, selector: a[0]))
+        func ended(_ p: Oop) -> Bool { vm.state(of: p) == .terminated }
         var t0 = Date()
-        while held.worker.load(ordering: .acquiring) < 0 && Date().timeIntervalSince(t0) < 120 { usleep(200) }
+        while held.worker.load(ordering: .acquiring) < 0 && !ended(first) && Date().timeIntervalSince(t0) < 120 { usleep(200) }
         trace("inside \(held.worker.load(ordering: .acquiring))")
         let inside = held.worker.load(ordering: .acquiring)
         let slotsBefore = img.om.classFormat(cls).namedSlots
         let second = try #require(vm.spawn(receiver: driver, selector: a[1]))
         trace("second spawned")
         t0 = Date()
-        func ended(_ p: Oop) -> Bool { vm.state(of: p) == .terminated }
         while !(ended(first) && ended(second)) && Date().timeIntervalSince(t0) < 240 { usleep(2000) }
         let both = ended(first) && ended(second)
         trace("both ended \(both) met=\(held.met.load(ordering: .acquiring)) before=\(held.before.load(ordering: .relaxed)) redefines=\(held.redefines.load(ordering: .acquiring))")
