@@ -359,9 +359,10 @@ runs: `review-fixes/`.
    (`old-long-calls.txt`).
 
 The cost rule's readings on 76669d37 stand: every tree a `kajo` is built
-from (`Sources`, `lower`, `kernel`, `tools`, `types`, `Package.swift`,
-`Package.resolved`) is git's same object in the final commit, so the product
-is the same byte for byte.
+from (`Sources`, `lower`, `kernel`, `tools`, `types`, `Package.swift`) is
+git's same object in the final commit (`review-fixes/product-same.txt`), so
+the product's sources are the same byte for byte. The binaries were not
+compared.
 
 ## Open questions
 
