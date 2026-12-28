@@ -218,11 +218,10 @@ private func primShallowCopy(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     // The review fixes (item 21, collectors.F2): a large copy polls between
     // chunks, the copy a pending root marked as being built (no walk answers
     // it half filled); the receiver must stay what it is across a poll that
-    // parked (no become in that stop), or the primitive fails. A full pending
+    // parked (no become in that stop), or the primitive starts over. A full pending
     // table copies unpolled, counted. Every slot is read through the entry
     // and the receiver's weak keep-alive is decided per slot as before.
-    let h = m.holdPending(o)
-    defer { m.releasePending(h) }
+    let h = m.holdPending(o), fresh = BodySeen(m.om, o)
     if h < 0, let vm = unsafe workerOf(m.state).pointee.vm { unsafe vm.count(.largeTriggersUnrooted) }
     let was = BodySeen(m.om, c.receiver)
     var i = 0, stretch = 0
@@ -239,10 +238,16 @@ private func primShallowCopy(_ m: Machine, _ c: PrimitiveCall) -> Oop {
             m.buildingPause()
             let parked = m.byteWorkPoll(stretch)
             stretch = 0
-            if parked && !was.holds(m, c.receiver) { return .none }
+            if parked && !was.holds(m, c.receiver) {
+                let whole = fresh.holds(m, o)
+                m.releasePending(h)
+                m.startOverAfterPoll(o, whole: whole)
+                return .none
+            }
         }
     }
     m.byteWorkEnd(stretch)
+    m.releasePending(h)
     return o
 }
 

@@ -662,7 +662,7 @@ once. The row is SAFE-22.
 | The address a C call answers | in part 3's commit (`allocateInstanceNow`); test `anAnswerOfCBesideARedefinition` |
 | The structures and addresses made before the call (`foreignMakeAhead`) | C has not been called: the primitive starts over, so the one place covers them. Decision 155's second comparison stays. The same test |
 | A long String's length, read before the allocation | covered: an allocation that parked in its zeroing starts the primitive over. Test `aLongStringPrimitiveBesideABecome` |
-| The polls of a long object | `BodySeen` (`ObjectModel/LongBytes.swift`): after a poll that parked, the count, the class and, for a large object, where its body lies. A run never moves, so another body is another object, of the same class and count too. All the polled loops: `shallowCopy`, 38 over slots and bytes, 120 to 123, 126, 127, 130, 131, 134. The primitive fails, as it did for another count. Test `aLongCopyBesideABecomeOfTheSameCount`, on `shallowCopy`; the others use the same comparison and have no order of their own |
+| The polls of a long object | `BodySeen` (`ObjectModel/LongBytes.swift`): after a poll that parked, the count, the class and, for a large object, where its body lies. A run never moves, so another body is another object, of the same class and count too. All the polled loops: `shallowCopy`, 38 over slots and bytes, 120 to 123, 126, 127, 130, 131, 134. It failed then, as it did for another count; since the review the builders start over (below). Test `aLongCopyBesideABecomeOfTheSameCount`, on `shallowCopy`; the others use the same comparison and have no order of their own |
 | 129, the Symbol made outside the intern lock | covered by the one place; test `aSymbolBesideABecome` |
 | 129, a bucket at its largest | it waits for a collection with the hash and the count read, and allocates nothing in the wait: three lines, it starts over as an allocation does. Test `aSymbolOfAFullBucketBesideABecome`; its broken variant answers `afterw` for the text `afterwards-and-more` |
 
@@ -678,11 +678,11 @@ times, so the count is printed and not asserted.
 
 **Leads**, none fixed here:
 
-- **A primitive that polls a long object still fails when a `become:` comes in
-  a poll of its copy**, so a correct program can see a failure it did not
-  cause. It
-  could set `wanted` and start over in the same one place; 38 could not, it
-  has written. A poll is no allocation, so this is the owner's to decide.
+- **120, 121, 122, 126 and 134 still fail when a `become:` comes in one of
+  their polls** (96, 123, 127, 130 and 131 start over since the review, below).
+  They write nothing, so they could start over too. For 121 it matters most:
+  `String>>sameBytesAs:` answers `false` when the primitive fails, a wrong
+  answer with nothing said.
 - **`growBucket`'s compare by oop** (decision 156's lead): after a wait it is
   not reached any more, since an allocation that parked answers none there and
   129 starts over. By reading; no test makes that order.
@@ -738,3 +738,23 @@ What can park between a round's start and them:
 | 130, 131 | **the polls that check a long object's bytes.** The offer is then as long: a run, which never moves |
 
 Reach was not shown, in the review or here. Test `aWaitBeginsWithNoOffer`.
+
+**A copy whose source changed in a poll starts over** (the main session's
+addition; the owner: a `become:` that makes a correct program fail is not
+wanted). 96, 123, 127, 130 and 131 write only into their own new object and
+have no effect before or between their polls. When a poll that parked finds the
+source changed they set the word and answer none (`startOverAfterPoll`), and
+`primitiveSend` runs them again: still the one place. The new object, partly
+filled, is offered to the next round, which writes all of it again. 130 and
+131 do the same when the check of a long object's bytes meets the change.
+
+What bounds the rounds: each needs one more stop that changed an object of the
+primitive, so a call ends in the first round whose copy no change meets. A
+program that exchanges the object in every copy, for ever, keeps it going; no
+number bounds that. 38 is as it was: it has written into its receiver.
+
+Tests `aLongCopyBesideABecomeOfTheSameCount` (the copy is of the object that
+is there after the exchange, an Array or a String) and
+`aLongStringPrimitiveStartsOverInItsCopy`; the broken variant
+`changedPollFails` gives the refusal of before.
+No test makes the change in the check of a long object's bytes (130, 131).

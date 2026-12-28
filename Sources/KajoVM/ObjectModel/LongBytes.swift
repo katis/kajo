@@ -14,8 +14,9 @@ import Synchronization
 // object that only the primitive holds is a pending root while it polls.
 // After a poll that parked, the primitive checks that its objects are what
 // they were (`BodySeen`: a two-way become in that stop may have swapped a
-// body under it, one of the same length and another kind too) and fails if
-// any changed. A chunk's addresses are computed from the
+// body under it, one of the same length and another kind too). If any changed
+// a primitive that has written only into its own new object starts over
+// (`startOverAfterPoll`: 96, 123, 127, 130, 131); any other fails. A chunk's addresses are computed from the
 // entry each time: a long byte object is a run, which never moves, but no
 // body pointer is kept across a poll.
 
@@ -246,7 +247,8 @@ extension Machine {
 
     /// A fresh byte object `dst` (held by nothing but this primitive) gets
     /// `n` bytes of `src` from `i` at `j`; polled when long, `dst` a pending
-    /// root meanwhile (a full pending table copies unpolled, counted).
+    /// root meanwhile (a full pending table copies unpolled, counted). False
+    /// when a stop changed `src`: the primitive answers none and starts over.
     func fillFresh(_ dst: Oop, _ j: Int, from src: Oop, _ i: Int, _ n: Int) -> Bool {
         if n <= ByteWork.chunk {
             noStopBegins()
@@ -255,14 +257,18 @@ extension Machine {
             return true
         }
         let h = holdPending(dst)
-        defer { releasePending(h) }
         if h < 0 {
             if let vm = unsafe workerOf(state).pointee.vm { unsafe vm.count(.largeTriggersUnrooted) }
             om.moveBytes(src, i, into: dst, j, n)
             byteWorkEnd(n)
             return true
         }
-        return copyBytesPolled(src, i, into: dst, j, n, building: true)
+        let fresh = BodySeen(om, dst)
+        let done = copyBytesPolled(src, i, into: dst, j, n, building: true)
+        let whole = fresh.holds(self, dst)
+        releasePending(h)
+        if !done { startOverAfterPoll(dst, whole: whole) }
+        return done
     }
 
     /// The tests' `buildingPauseUs`: a sleep between two chunks of a

@@ -7,6 +7,8 @@
 // and answers `.none`, and `primitiveSend` (the one place the interpreter and
 // compiled code run a primitive in) runs the primitive again from its top.
 // Nothing is refused, and the fast way of an allocation has nothing of it.
+// A primitive that polls while it fills its own new object starts over the
+// same way when a poll finds its source changed (`startOverAfterPoll`).
 //
 // It ends. A round is started over only by a park, so by another worker's
 // stop that ran, and the next round needs no wait for the same object: a
@@ -26,7 +28,8 @@ struct StartOverWords {
     /// The other workers' stops this worker parked in (`parkLocked`).
     var parks: UInt64 = 0
     /// An allocation of the primitive that runs parked and answered
-    /// `.none`: run the primitive again.
+    /// `.none`, or a poll of its copy found an object changed: run the
+    /// primitive again.
     var wanted = false
     var way = AllocationWay.startsOver
     /// How often the primitive that runs has been started over.
@@ -72,6 +75,9 @@ struct StartOverTestSwitches: Sendable {
     /// After a poll that parked a polled loop compares its objects' counts
     /// alone (`BodySeen`), as before the module.
     var pollsCompareCounts = false
+    /// An object changed in a poll fails the primitive that was copying it, as
+    /// before the module.
+    var changedPollFails = false
 }
 
 /// One slow allocation, from its start.
@@ -132,6 +138,20 @@ extension Machine {
             unsafe workerOf(state).pointee.startOver.offered = registerPending(vm, o, building: true)
         }
         return startOver()
+    }
+
+    /// A poll that parked found an object changed that the running primitive
+    /// copies from, and it has written into nothing but its own new object
+    /// `fresh` (or none yet): it starts over, `fresh` offered when it is still
+    /// what was made (`whole`). The next round writes every slot or byte of
+    /// it again. The primitive answers `.none` after this.
+    ///
+    /// Each such round needs another stop that changed one of its objects.
+    func startOverAfterPoll(_ fresh: Oop = .none, whole: Bool = false) {
+        let w = unsafe workerOf(state)
+        guard unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0 && w.pointee.startOver.way == .startsOver,
+              !startOverSwitches.changedPollFails else { return }
+        _ = whole ? startOver(offering: fresh) : startOver()
     }
 
     /// The old object the last round was given, if it is what is asked for.

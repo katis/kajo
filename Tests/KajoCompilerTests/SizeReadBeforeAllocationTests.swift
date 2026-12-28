@@ -143,6 +143,9 @@ private let sizeFiles: [(file: String, text: [UInt8])] = miniKernel + [
     ]
     D class >> interned: a [ ^ a primSymbol ]
     D class >> copyOf: a [ ^ a primCopy ]
+    D class >> copyOf: a to: k [ ^ a primFrom: 1 to: k ]
+    D class >> textOf: a [ ^ a primText ]
+    D class >> repairedOf: a [ ^ a primRepaired ]
     D class >> torn: a times: n [
         "The copies that are neither two sevens nor forty nines."
         | i o v torn |
@@ -759,24 +762,58 @@ extension SizeReadBeforeAllocationTests {
 
     /// A copy of 40 000 slots polls once, after 32 768. In that poll the
     /// receiver is exchanged with another object of 40 000: an Array, or a
-    /// String, whose bytes would be read as slots. The primitive fails for
-    /// both. Compared by count alone, the copy is of two Arrays.
-    @Test(arguments: [("array", false), ("string", false), ("array", true)])
-    func aLongCopyBesideABecomeOfTheSameCount(_ to: String, _ broken: Bool) throws {
-        let rig = try SizeRig(.offload) { $0.startOverSwitches.pollsCompareCounts = broken }
-        let n = 40000
+    /// String, whose bytes would be read as slots. The copy is of what is
+    /// there then. Compared by count alone it is of two Arrays; with a change
+    /// that fails the primitive, a correct program's copy is refused.
+    @Test(arguments: [("array", ""), ("string", ""), ("array", "count"), ("array", "fails")])
+    func aLongCopyBesideABecomeOfTheSameCount(_ to: String, _ broken: String) throws {
+        let rig = try SizeRig(.offload) {
+            $0.startOverSwitches.pollsCompareCounts = broken == "count"
+            $0.startOverSwitches.changedPollFails = broken == "fails"
+        }
+        let n = 40000, bytes = String(repeating: "U\0\0\0\0\0\0\0", count: n / 8)
         let a = try rig.made("array:with:", [Oop(smallInteger: Int64(n)), Oop(smallInteger: 7)])
-        let b = to == "string" ? rig.string(String(repeating: "U\0\0\0\0\0\0\0", count: n / 8))
+        let b = to == "string" ? rig.string(bytes)
             : try rig.made("array:with:", [Oop(smallInteger: Int64(n)), Oop(smallInteger: 9)])
         // The polls of a new object name the class String at the hook.
         let r = try rig.beside(WellKnown.string, ("copyOf:", [a]), ("become:with:", [a, b]))
         let v = rig.vm.result(of: r.first), text = rig.text(r.first)
+        let isBytes = rig.vm.inspect { $0.isBytes(v) }
         var kinds: [String: Int] = [:]
-        if text != "refused" { for w in rig.words(v) { kinds[w, default: 0] += 1 } }
-        let line = "size-read long copy become \(to) broken=\(broken) first=\(text) second=\(rig.text(r.second)) order=\(r.order) slots=\(kinds.sorted { $0.key < $1.key }) \(rig.again)"
+        if !isBytes { for w in rig.words(v) { kinds[w, default: 0] += 1 } }
+        let line = "size-read long copy become \(to) broken=\(broken) bytes=\(isBytes ? text.utf8.count : 0) second=\(rig.text(r.second)) order=\(r.order) slots=\(kinds.sorted { $0.key < $1.key }) \(rig.again)"
         print(line)
-        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
-        #expect(broken ? kinds == ["7": 32768, "9": n - 32768] : text == "refused", "\(line)")
+        #expect(r.order == "parked=poll" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        switch broken {
+        case "count": #expect(kinds == ["7": 32768, "9": n - 32768] && rig.rounds == 0, "\(line)")
+        case "fails": #expect(text == "refused" && rig.rounds == 0, "\(line)")
+        default: #expect((to == "string" ? text == bytes : kinds == ["9": n]) && rig.rounds == 1, "\(line)")
+        }
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
+    /// The byte copies the same way: the receiver of 300 000 bytes is exchanged,
+    /// in the poll of its copy, with another of as many. 123, 127, 130 and 131
+    /// answer the bytes that are there then, whole.
+    @Test(arguments: [(123, false), (127, false), (130, false), (131, false), (123, true)])
+    func aLongStringPrimitiveStartsOverInItsCopy(_ n: Int, _ broken: Bool) throws {
+        let rig = try SizeRig(.offload) { $0.startOverSwitches.changedPollFails = broken }
+        let size = 300_000, new = String(repeating: "\u{e9}", count: size / 2)
+        let a = rig.string(String(repeating: "x", count: size)), b = rig.string(new), tail = rig.string("-tail")
+        let first: (String, [Oop]) = switch n {
+        case 123: ("join:with:", [a, tail])
+        case 127: ("copyOf:to:", [a, Oop(smallInteger: Int64(size))])
+        case 130: ("textOf:", [a])
+        default: ("repairedOf:", [a])
+        }
+        let r = try rig.beside(WellKnown.string, first, ("become:with:", [a, b]))
+        let text = rig.text(r.first), right = text == (n == 123 ? new + "-tail" : new)
+        let line = "size-read long \(n) in its copy broken=\(broken) second=\(rig.text(r.second)) order=\(r.order) result=\(text.utf8.count) right=\(right) \(rig.again)"
+        print(line)
+        #expect(r.order == "parked=poll" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(broken ? text == "refused" : right && rig.rounds == 1, "\(line)")
         rig.vm.release(r.first); rig.vm.release(r.second)
         let end = try rig.finish()
         #expect(end == "loads", "\(end)")

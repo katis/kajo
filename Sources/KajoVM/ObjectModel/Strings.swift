@@ -463,7 +463,11 @@ func stringPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard c.argc == 0, r.isObject, om.isBytes(r) else { return .none }
         let long = om.header(r).isLongBytes
         let valid = long ? m.isValidUTF8Long(r) : m.isValidUTF8(r)
-        guard let valid else { return .none }
+        guard let valid else {
+            // Changed in a poll of the check: nothing is made yet.
+            m.startOverAfterPoll()
+            return .none
+        }
         if valid {
             // The check of a long one polls; the count is read after it.
             m.sizesReadFromHere()
