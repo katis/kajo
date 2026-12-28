@@ -877,3 +877,30 @@ whose exchange came too late is void and made again, ten at most.
   reader has made a whole lookup since the store, 120 s at most, and a hold
   that ends at its ceiling fails with where each reader stood. The hook's line
   in `internSlow` is in the broken variant's branch.
+
+**The checks after it**, 2026-12-28, on 7d4dd8ea, the last commit that changes
+a product file (`gates2/`, the rules written first in `rules.txt`).
+
+- **`swift-test` was red a third time, once more on another test, and this
+  one is the module's own**: `anAnswerOfCBesideARedefinition`, its third case.
+  The two repaired tests passed. No address allocation met a full eden in the
+  20 000 calls, so nothing was held (`inside=-1`); no object was wrong. Which
+  object meets a full eden was chance: the passing runs met one only after
+  about 13 000 to 18 000 calls. be3fc359 repairs the test: its loops go on until
+  the class has changed, ten times as many rounds at most. Then debug 4 of 4
+  alone and 4 of 4 beside twelve loops, release 20 of 20 (`fix3/foreign/`),
+  held after about 3500 calls each time. **The gate was not run again**, so no
+  whole `swift-test` has been green on this module.
+- The other nine gates rc=0: `check-tier-test` 41 s, `clean-build` 20,
+  `kernel-test` 154, `jit-default` 158, `ios-check` 23, `arc-check` 138,
+  `golden` 29, `model-check` 63, `apps` 189.
+- The new suites once in debug and once in release; the two repaired tests 20
+  of 20 each in debug (`gates2/twenty/`).
+- The disassembly against 5c4d12b4: `interpret`, `primitiveSend`, `allocate`
+  and the others read before are the same. Six functions of 18 959 differ:
+  `startOverAfterPoll`, `internSlow` (the broken variant's call, and one value
+  in another register beside it), the hook's own three, and `withdrawOffer`,
+  which lost seven `nop`s of padding.
+- **The cost rule was not run again**: the product changes are
+  `startOverAfterPoll`, reached only after a poll that found a change, and a
+  line behind a test switch.
