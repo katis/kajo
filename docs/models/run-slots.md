@@ -39,6 +39,13 @@ model (store buffers; seq_cst loads do not pass seq_cst stores).
 
 1. **No lost wake.** When nothing can move, if a runner is away in C and
    work is ready, the watcher has seen it (it has looked).
+2. **Waited work gets a runner.** At a look that finds work ready and every
+   runner away, and is at least the slice's worth of such looks since the
+   queue was last empty or the watcher last acted, the watcher acts.
+   (Since 2026-12-28; read with part 4e's rule W on.)
+3. **No runner early.** When the watcher acts for waited work, a slice's
+   worth of looks found this work, the queue not empty between them. **Not
+   held by the code, before or after 2026-12-28**: see the last section.
 
 ## Configurations and results
 
@@ -47,6 +54,9 @@ mutex way that comes back), `fastCountTwo` (the start's fast way: the word
 and the count), `fastOneReturns` (two fast, one comes back). The claim holds
 in all four, under store buffers and under sequential consistency (552 to
 1711 states each; `~/kajo-scratch/ffi/parallel/step4/model-2.txt`).
+
+(Since 2026-12-28 a runner's unlock after it wakes the watcher is a step of
+its own, and the counts are 574 to 1652: the last section.)
 
 Each rule off, by its shortest trace:
 
@@ -100,7 +110,9 @@ The configuration `loopingCalls`: one fast runner, three calls back to back,
 the last one stands, the producer makes work ready, four looks after the
 first, the rule at two looks.
 
-Results (`~/kajo-scratch/ffi/part4e/build/part2/model-3.txt`, the rule as
+Results until 2026-12-28, with a watcher that took its later looks one after
+another and never evaluated or slept between them (the last section has
+today's; `~/kajo-scratch/ffi/part4e/build/part2/model-3.txt`, the rule as
 built; `model-2.txt` is the first form's, looks in a row: 2476, 1245 and
 2366 states, the same witnesses):
 
@@ -126,3 +138,78 @@ rule (`model-3.txt`). The first run (`model-1.txt`) found no witness: the
 watcher's first look ends holding the scheduler lock (the start's model
 stops there), and the later look waited for the lock to be free; it now
 takes its later looks from that state too.
+
+## The watcher's count across its sleep (2026-12-28)
+
+`docs/modules/watcher-count-across-sleep.md`, part 1. Runs:
+`~/kajo-scratch/watcher-count/model/` (`check.txt`, `just model-check`).
+
+**What was missing.** The code's watcher goes to the top of its loop after
+each look: it evaluates, and when no runner is away at that moment it
+sleeps, whatever waits. The model went from one look to the next. It now
+takes the code's steps: the timed wait, the lock, the evaluation, the sleep
+or the lock let go to read the calls, the lock, the look. When W's count
+ends is a rule, `countEnds`:
+
+| `countEnds` | the count ends at an act, and |
+|---|---|
+| `atEverySleep` | at every sleep, and at a look that finds no work: **the code from 3784c358 to today** |
+| `whenNoWorkIsSeen` (the model's default) | at a sleep with no work waiting, and at a look that finds none |
+| `atALookOnly` | at a look that finds none |
+| `timeSinceSeen` | no count: the time since the watcher first saw the work, read at a look, forgotten where `whenNoWorkIsSeen` ends the count |
+| `whenTheQueueWasEmptied` | as `whenNoWorkIsSeen`, and when a dequeue emptied the queue since the last look: a word that every such dequeue writes, which the code does not have |
+
+`workTakenAndMadeAgain` is `loopingCalls` with the work taken once by the
+runner between two calls (the queue is empty) and a second work made.
+
+**A step of the old model was wrong**, found by the new configuration: a
+runner woke the watcher (a store) and unlocked in one step, so the store
+could land after a later holder of the lock had stored "asleep". No mutex
+allows that. It read as a lost wake in `workTakenAndMadeAgain` under store
+buffers, whatever the rule (`try-2.txt`). The unlock is now a step that
+waits for the store. No older answer changed; the counts did.
+
+**Counts of states**, before and after (store buffers / sequential
+consistency):
+
+| configuration | before | after |
+|---|---|---|
+| `fastTwo` | 1049 / 552 | 1031 / 574 |
+| `mixed` | 1274 / 793 | 1246 / 819 |
+| `fastCountTwo` | 1466 / 817 | 1446 / 843 |
+| `fastOneReturns` | 1711 / 793 | 1652 / 819 |
+| `loopingCalls` | 2536 / 1285 | 4529 / 2517 |
+| `loopingCalls`, W off | 2474 | 5578 |
+| `loopingCalls`, `atEverySleep` | none | 5017 / 2807 |
+| `workTakenAndMadeAgain` | none | 30411 / 17284 |
+
+**The code as it is breaks claim 2**, under both memory models, so it is
+not an ordering. The shortest trace (the rule at two looks): a look finds
+the work and the runner away and counts 1; the call comes back; the watcher
+evaluates, finds nobody away and sleeps with the work waiting, its count
+set to 0; the next call wakes it; the second such look counts 1 again.
+
+**The claims by rule** (`workTakenAndMadeAgain`, the rule at two and at
+three looks, both memory models; the same answer in all four):
+
+| `countEnds` | claim 2 | claim 3 |
+|---|---|---|
+| `atEverySleep` | fails | fails |
+| `whenNoWorkIsSeen` | holds | fails |
+| `atALookOnly` | holds | fails |
+| `timeSinceSeen` | holds | fails |
+| `whenTheQueueWasEmptied` | holds | holds |
+
+Claim 1 holds in every row. Claim 3 fails for one reason in the first four:
+work is taken and other work made while the watcher does not look, and
+under the lock the watcher sees only that work waits. The second work then
+gets its runner at its first look. In the code as it is the window for that
+is the half millisecond between two looks; with a count kept across a sleep
+it is as long as the sleep, which has no bound. In looks the two are as
+early as each other (one look of two, one of three). Where there is a count,
+an act still costs the full number of looks that found work waiting and
+every runner away: only whose work they found differs.
+
+A model of interleavings has no length of time: that the sleeps make the
+wait 0.1 to 1.1 s is `docs/modules/slice-helper-plain-sanitizer.md`'s to
+show.

@@ -10,6 +10,8 @@ product's fault. `docs/PROCESS.md`: a failed night is the first job,
 and a follow-up for a bug a module found starts without asking. It
 meets a rule already decided (FFI-22); it decides no new one. The fix
 of `docs/modules/size-read-before-allocation.md` waits behind it.
+Part 1 is done ("As measured"); parts 2 and 3 wait for the answer to the
+open question.
 
 ## What it is
 
@@ -172,7 +174,78 @@ fix, the test, the switch and the rows; the kept runs in
 not met and whether an expected result changed, with the map of the
 files a reviewer needs.
 
+## As measured
+
+Part 1, 2026-12-28, by a build agent on c6f4ca07. Work files:
+`~/kajo-scratch/watcher-count/` (file names below are there). **Parts 2 and
+3 are not built.** The fault is shown in the model and by a made order.
+Each of position 3's two ways mends it, and each can give a runner to work
+that has not waited, which position 3 rules out. The way that does both
+needs a word that every dequeue which empties the queue writes. That is the
+question at the end. No product
+or test file is changed; no expected result changed.
+
+### The positions
+
+1. **Made.** The model's watcher now evaluates and may sleep between two
+   looks (`docs/models/run-slots.md`, "The watcher's count across its
+   sleep"). With the count ended at every sleep, as the code has it, claim 2
+   (waited work gets a runner) breaks in `loopingCalls`, under store buffers
+   and under sequential consistency: not an ordering. States of
+   `loopingCalls`: 2536 and 1285 before, 4529 and 2517 after
+   (`model/start.txt`, `model/check.txt`; `just model-check` rc 0, 68 s).
+   The new steps also found a step of the old model that no mutex allows (a
+   runner's wake and unlock in one), which read as a lost wake; it is
+   corrected and no older answer changed.
+2. **Made, with a hook beside the old one.** `made-order-test.patch` (the
+   seam and the test, no fix). One background worker; each call of the
+   looper stays in C until the watcher has done one look, and the next goes
+   away only once the watcher sleeps. `watcherBeforeSleep` alone is not
+   enough: nothing tells a test that a look has read the runners
+   (`watcherLooks` is counted before the reading), so the patch adds
+   `watcherLooked`, called at the look's end. On the starting commit, debug,
+   no sanitizer, it fails 10 of 10 (`runs/start-*.txt`), each run the same:
+   41 looks found the work waiting and every runner away, the watcher slept
+   after each, no call was seen twice, and it acted 0 times. With the count
+   kept while work waits (`experiment-kept.diff`, one line, in a scratch
+   clone and nowhere else) it passes 10 of 10 (`runs/kept-*.txt`): the act
+   comes at look 10 of 10. Not run under the sanitizer, beside load or in a
+   release build.
+3. **Refuted in part.** Both ways hold claim 2. Neither holds "without
+   giving a runner for work that has not waited" (claim 3): when the work is
+   taken while the watcher sleeps and other work is made, the watcher wakes
+   to "work waits" and cannot tell the two apart, so the new work gets its
+   runner at its first look. "Set back by the first look that finds none"
+   does not help, since no look falls in between. The time since work began
+   to wait has the same gap, and is the larger change (a clock read and a
+   second form of the rule). **The code as it is does not hold claim 3
+   either**: the same happens between two looks, half a millisecond apart.
+   In looks the early act is as early in both; what the kept count changes
+   is that the window is as long as a sleep, which has no bound.
+4. **Holds for claim 2, not for claim 3.** The count kept while work waits
+   is one condition in `watcherLoop`. Claim 3 needs a word written by a
+   worker under the scheduler lock where a dequeue, or the termination of a
+   ready Process, empties the queue (the model's `whenTheQueueWasEmptied`,
+   which holds all three claims). It needs no new wake and no new ordering.
+5. **Not run.** There is no fix to price.
+
+### What an early runner costs
+
+Read, not measured. An act takes a slice's worth of counted looks whoever's
+work they found, so a kept count adds no act that was not paid for by ten
+looks at which work waited and every runner was away. The act signals an
+idle runner, or starts a spare: at most eight in a VM's life, idle and
+untimed after. No program sees another answer.
+
 ## Open questions
 
-None the owner must answer before part 1. If the model shows the fix
-needs more than `watcherLoop`'s own count, it comes back as one.
+When does W's count end? It is asked because the brief sends a new word back
+as a decision, and position 3 cannot be met without one.
+
+ - **A. Kept across a sleep while work waits** (recommended). It meets
+   FFI-22, changes one condition in the watcher's own thread and nothing a
+   worker runs. An early runner stays possible, as it is today, and claim 3
+   stays in the model as not held.
+ - **B. A, and ended when the queue was emptied.** It holds claim 3 too, at
+   the price of a word written by workers at each dequeue that empties the
+   queue.

@@ -117,3 +117,62 @@ func check(_ name: String, _ c: Configuration) -> Report {
         #expect(found.count == 5)
     }
 }
+
+/// The watcher's count across its sleep (docs/modules/
+/// watcher-count-across-sleep.md): the watcher evaluates and may sleep
+/// between two looks, and when W's count ends is a rule.
+@Suite struct TheWaitedWorksCount {
+    /// Claims 1 and 2 with the count kept across a sleep while work waits,
+    /// under store buffers and under sequential consistency, with the work
+    /// taken and made again too; the act is reached.
+    @Test(arguments: [false, true])
+    func keptWhileWorkWaitsItGivesTheWorkARunner(sequentiallyConsistent: Bool) {
+        for (name, base) in [("loopingCalls", Configuration.loopingCalls), ("workTakenAndMadeAgain", Configuration.workTakenAndMadeAgain)] {
+            var c = base
+            c.sequentiallyConsistent = sequentiallyConsistent
+            let r = check("\(name) kept sc=\(sequentiallyConsistent)", c)
+            #expect(r.violations.isEmpty, "\(name): \(r)")
+            #expect(r.finishedRuns > 0 && r.witnesses > 0, "\(name): \(r)")
+        }
+    }
+
+    /// The broken variant: the code of 3784c358 to c6f4ca07, whose count
+    /// ends at every sleep. Not an ordering: found under sequential
+    /// consistency too.
+    @Test(arguments: [false, true])
+    func endedAtEverySleepTheWorkGetsNone(sequentiallyConsistent: Bool) {
+        var c = Configuration.loopingCalls
+        c.sequentiallyConsistent = sequentiallyConsistent
+        c.countEnds = .atEverySleep
+        let r = check("loopingCalls, the count ends at every sleep, sc=\(sequentiallyConsistent)", c)
+        #expect(r.violations[.waitedWorkGetsARunner] != nil, "\(r)")
+        #expect(r.violations[.noLostWake] == nil, "\(r)")
+    }
+
+    /// Claim 3 for each way to end the count, at two and at three looks:
+    /// only the way that takes a word more holds it; the code's way before
+    /// this module does not either (the work taken and made again between
+    /// two looks).
+    @Test(arguments: [false, true])
+    func whichWaysNeverGiveARunnerEarly(sequentiallyConsistent: Bool) {
+        var holds: [CountEnds: Bool] = [:]
+        for looks in [2, 3] {
+            for ends in CountEnds.allCases {
+                var c = Configuration.workTakenAndMadeAgain
+                c.sequentiallyConsistent = sequentiallyConsistent
+                c.calls = looks + 1
+                c.looks = looks + 2
+                c.waitedLooks = looks
+                c.freeTicks = 1
+                c.countEnds = ends
+                c.claimNotEarly = true
+                let r = check("taken and made again, \(ends), \(looks) looks, sc=\(sequentiallyConsistent)", c)
+                print("run-slots early \(ends) looks=\(looks) sc=\(sequentiallyConsistent): claim 2 \(r.violations[.waitedWorkGetsARunner] == nil ? "holds" : "fails"), claim 3 \(r.violations[.notEarly] == nil ? "holds" : "fails"): \(r.violationsByMessage.keys.sorted())")
+                holds[ends] = (holds[ends] ?? true) && r.violations[.notEarly] == nil
+                #expect((r.violations[.waitedWorkGetsARunner] == nil) == (ends != .atEverySleep), "\(ends): \(r)")
+            }
+        }
+        #expect(holds == [.atEverySleep: false, .whenNoWorkIsSeen: false, .atALookOnly: false, .timeSinceSeen: false,
+                          .whenTheQueueWasEmptied: true])
+    }
+}
