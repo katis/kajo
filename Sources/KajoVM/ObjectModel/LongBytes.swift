@@ -12,9 +12,10 @@ import Synchronization
 // resume point. The primitive's receiver and arguments are on its
 // Process's stack (registers saved), so they are roots at the stop; a new
 // object that only the primitive holds is a pending root while it polls.
-// After a poll that parked, the primitive checks its objects' lengths
-// again (a two-way become in that stop may have swapped a body under it)
-// and fails if any changed. A chunk's addresses are computed from the
+// After a poll that parked, the primitive checks that its objects are what
+// they were (`BodySeen`: a two-way become in that stop may have swapped a
+// body under it, one of the same length and another kind too) and fails if
+// any changed. A chunk's addresses are computed from the
 // entry each time: a long byte object is a run, which never moves, but no
 // body pointer is kept across a poll.
 
@@ -34,6 +35,28 @@ struct ByteWorkCounters: Sendable, Equatable {
     var parks: UInt64 = 0
     var longestStretch: UInt64 = 0
     var bytes: UInt64 = 0
+}
+
+/// An object as a polled loop found it before its first chunk: its count, its
+/// class, whether it holds bytes, and for a large one where its body lies. A
+/// run never moves, so only a `become:` gives a large object another body.
+struct BodySeen {
+    let count: UInt64, classIndex: UInt64, bytes: Bool, body: UInt64
+
+    init(_ om: ObjectMemory, _ o: Oop) {
+        let h = om.header(o)
+        count = om.count(of: o)
+        classIndex = h.classIndex
+        bytes = h.isBytes
+        body = h.isLarge ? om.stateWord(o.raw) : 0
+    }
+
+    /// `o` is still that object, asked after a poll that parked.
+    func holds(_ m: Machine, _ o: Oop) -> Bool {
+        let now = BodySeen(m.om, o)
+        if m.startOverSwitches.pollsCompareCounts { return now.count == count }
+        return now.count == count && now.classIndex == classIndex && now.bytes == bytes && now.body == body
+    }
 }
 
 extension Machine {
@@ -126,7 +149,7 @@ extension Machine {
     /// repeat), polling between chunks. Both runs (a copy longer than a
     /// chunk is only possible between two large objects): one `memmove` per
     /// chunk. Otherwise byte by byte through the entries, as before. False
-    /// when a stop changed an object's length under it (the primitive
+    /// when a stop changed an object under it (the primitive
     /// fails).
     func copyBytesPolled(_ src: Oop, _ i: Int, into dst: Oop, _ j: Int, _ n: Int, building: Bool = false) -> Bool {
         let om = self.om
@@ -134,7 +157,7 @@ extension Machine {
             copyBytes(src, i, into: dst, j, n)
             return true
         }
-        let ls = om.count(of: src), ld = om.count(of: dst)
+        let was = BodySeen(om, src), into = BodySeen(om, dst)
         var k = 0
         while k < n {
             let end = Swift.min(n, k &+ ByteWork.chunk)
@@ -143,7 +166,7 @@ extension Machine {
             k = end
             if k < n {
                 if building { buildingPause() }
-                if byteWorkPoll(stretch), om.count(of: src) != ls || om.count(of: dst) != ld { return false }
+                if byteWorkPoll(stretch), !was.holds(self, src) || !into.holds(self, dst) { return false }
             } else {
                 byteWorkEnd(stretch)
             }
@@ -152,13 +175,13 @@ extension Machine {
     }
 
     /// `body(lo, hi)` over [0, n) in chunks with a poll between; the
-    /// objects `a` and `b` (b may be .none) must keep their lengths across
+    /// objects `a` and `b` (b may be .none) must stay as they are across
     /// a poll that parked. False when one changed (the primitive fails), or
     /// when `body` answers false (stop early).
     func overChunks(_ n: Int, _ a: Oop, _ b: Oop, _ body: (Int, Int) -> Bool) -> Bool {
         let om = self.om
         if n <= ByteWork.chunk { return body(0, n) }
-        let la = om.count(of: a), lb = b == .none ? 0 : om.count(of: b)
+        let sa = BodySeen(om, a), sb = b == .none ? sa : BodySeen(om, b)
         var k = 0
         while k < n {
             let end = Swift.min(n, k &+ ByteWork.chunk)
@@ -169,7 +192,7 @@ extension Machine {
             let stretch = end &- k
             k = end
             if k < n {
-                if byteWorkPoll(stretch), om.count(of: a) != la || (b != .none && om.count(of: b) != lb) { return false }
+                if byteWorkPoll(stretch), !sa.holds(self, a) || (b != .none && !sb.holds(self, b)) { return false }
             } else {
                 byteWorkEnd(stretch)
             }
@@ -318,7 +341,7 @@ extension Machine {
     /// chunk; nil when a stop changed the length.
     @inline(never)
     func isValidUTF8Long(_ o: Oop) -> Bool? {
-        let n = Int(om.count(of: o))
+        let n = Int(om.count(of: o)), was = BodySeen(om, o)
         var i = 0
         var mark = 0
         while i < n {
@@ -328,7 +351,7 @@ extension Machine {
             }
             i &+= len
             if i &- mark >= ByteWork.chunk && i < n {
-                if byteWorkPoll(i &- mark), Int(om.count(of: o)) != n { return nil }
+                if byteWorkPoll(i &- mark), !was.holds(self, o) { return nil }
                 mark = i
             }
         }
@@ -343,12 +366,13 @@ extension Machine {
     @inline(never)
     func indexOfLong(_ r: Oop, _ needle: Oop, from start: Int) -> Int64? {
         let hay = Int(om.count(of: r)), k = Int(om.count(of: needle))
+        let was = BodySeen(om, r), sought = BodySeen(om, needle)
         var work = 0
         func pollIfDue() -> Bool {
             if work < ByteWork.chunk { return true }
             let w = work
             work = 0
-            return !byteWorkPoll(w) || (Int(om.count(of: r)) == hay && Int(om.count(of: needle)) == k)
+            return !byteWorkPoll(w) || (was.holds(self, r) && sought.holds(self, needle))
         }
         var i = start
         while i + k <= hay {

@@ -167,7 +167,11 @@ extension Machine {
                 case .noRoom: return .none
                 case .atLargest:
                     if sw.symbolFullFailsAtOnce { return .none }
+                    let round = beginAllocationRound(WellKnown.symbol)
                     guard let vm = unsafe vm, unsafe bucketAtLargest(vm, table, h, keeping: o) else { return .none }
+                    // It waits as an allocation does, and `h` and `n` were
+                    // read before it (Workers/StartOver.swift).
+                    if mustStartOver(round) { return startOver() }
                 }
                 continue
             }
@@ -277,6 +281,7 @@ extension Machine {
     @inline(never)
     private func bucketAtLargest(_ vm: VMPointer, _ table: Oop, _ h: Int64, keeping o: Oop) -> Bool {
         let w = unsafe workerOf(state)
+        unsafe beforeAllocationWait(w, WellKnown.symbol)
         let hole = { om.symbolSlot(table, hash: h) != nil }
         let outcome = unsafe stallForCollector(vm, w, .symbols, held: o, available: hole)
         if outcome == .available { return true }

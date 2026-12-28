@@ -67,6 +67,9 @@ struct StartOverTestSwitches: Sendable {
     var everySlowWay = false
     /// An allocation after a primitive's effect starts it over all the same.
     var effectsRunAgain = false
+    /// After a poll that parked a polled loop compares its objects' counts
+    /// alone (`BodySeen`), as before the module.
+    var pollsCompareCounts = false
 }
 
 /// One slow allocation, from its start.

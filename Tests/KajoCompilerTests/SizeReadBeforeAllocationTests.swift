@@ -142,6 +142,31 @@ private let sizeFiles: [(file: String, text: [UInt8])] = miniKernel + [
         ^ nil
     ]
     D class >> interned: a [ ^ a primSymbol ]
+    D class >> copyOf: a [ ^ a primCopy ]
+    D class >> torn: a times: n [
+        "The copies that are neither two sevens nor forty nines."
+        | i o v torn |
+        torn := 0.
+        i := 0.
+        [i < n] whileTrue: [
+            o := a primCopy.
+            v := o at: 1.
+            (o size = 2 and: [v = 7 and: [(o at: 2) = 7]]) ifFalse: [
+                (o size = 40 and: [v = 9 and: [(o at: 40) = 9]]) ifFalse: [torn := torn + 1]].
+            i := i + 1].
+        ^ torn
+    ]
+    D class >> swap: a with: b times: n [
+        "An exchange, then a pause in which the others' edens fill: each stop empties them."
+        | i k |
+        i := 0.
+        [i < n] whileTrue: [
+            a primBecome: b.
+            k := 0.
+            [k < 20000] whileTrue: [k := k + 1].
+            i := i + 1].
+        ^ i
+    ]
     D class >> call: s times: n [
         | i o |
         i := 0.
@@ -250,26 +275,27 @@ private final class SizeRig: @unchecked Sendable {
 
     /// What the verifiers report is counted, not a trap: a broken variant's
     /// run goes on.
-    init(_ mode: YoungMode, stress: StressFlags = [], bridge: ShellBridge? = nil,
+    init(_ mode: YoungMode, stress: StressFlags = [], level: VerificationLevel? = nil, bridge: ShellBridge? = nil,
          _ configure: (inout VMConfig) -> Void = { _ in }) throws {
         var vc = VMConfig()
         vc.backgroundWorkers = 2
         vc.nursery.bytes = 65536
+        vc.marking.enabled = false
+        vc.relocation.enabled = false
+        vc.young.mode = mode
+        vc.verifyStops = true
+        configure(&vc)
         // Without a region of its own for the nurseries, mapped twice, the VM
         // falls back to the stop-the-world mode and says nothing.
         var c = ObjectMemoryConfig()
         c.heapBytes = 256 << 20
+        level?.apply(&vc, &c)
         c.stress = stress
         c.onVerifyFailure = .record
         c.reserveBytes = vc.nursery.reserveBytes(workers: vc.workerSlots)
         c.nurseryRegionBytes = vc.nursery.regionBytes(workers: vc.workerSlots)
         image = try Image.load(image: sizeImage, config: c)
-        vc.marking.enabled = false
-        vc.relocation.enabled = false
-        vc.young.mode = mode
-        vc.verifyStops = true
         self.bridge = bridge
-        configure(&vc)
         vm = VM(image: image, config: vc)
         if let bridge { unsafe vm.state.pointee.hooks.host = Unmanaged.passUnretained(bridge).toOpaque() }
         driver = image.om.classOop(image.classIndex(named: "D")!)
@@ -703,6 +729,89 @@ extension SizeReadBeforeAllocationTests {
         print("size-read no-stop debug=\(debugBuild) inside=\(counts.prefix(3)) outside=\(counts.suffix(3))")
         #expect(counts == (debugBuild ? [1, 1, 1, 0, 0, 0] : [0, 0, 0, 0, 0, 0]))
         _ = try rig.finish()
+    }
+}
+
+extension SizeReadBeforeAllocationTests {
+    /// Nothing is held: three Processes copy an object that a fourth goes on
+    /// exchanging. No copy is torn, and all of them end. How often one started
+    /// over is printed, not asserted: nothing makes it (41 to 110 of a run's
+    /// 600 000 copies in release). The verifier at the stops only: a debug
+    /// build's at every pause took this test three minutes.
+    @Test(arguments: modes)
+    func copiesBesideExchangesAreWhole(_ mode: YoungMode) throws {
+        let rig = try SizeRig(mode, level: .stops) { $0.backgroundWorkers = 4 }
+        let a = try rig.made("array:with:", [Oop(smallInteger: 2), Oop(smallInteger: 7)])
+        let b = try rig.made("array:with:", [Oop(smallInteger: 40), Oop(smallInteger: 9)])
+        let copiers = try (0..<3).map { _ in try rig.spawn("torn:times:", [a, Oop(smallInteger: 200000)]) }
+        let swapper = try rig.spawn("swap:with:times:", [a, b, Oop(smallInteger: 500)])
+        try #require(until("ended") { rig.vm.liveProcessCount == 0 })
+        let torn = copiers.map { rig.text($0) }
+        let line = "size-read free running mode=\(mode.name) torn=\(torn) swaps=\(rig.text(swapper)) stops=\(rig.vm.counters[.stops]) \(rig.again)"
+        print(line)
+        #expect(torn == ["0", "0", "0"] && rig.text(swapper) == "500", "\(line)")
+        for p in copiers + [swapper] { rig.vm.release(p) }
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
+    // MARK: - part 5: the polls of a long object, and a full bucket
+
+    /// A copy of 40 000 slots polls once, after 32 768. In that poll the
+    /// receiver is exchanged with another object of 40 000: an Array, or a
+    /// String, whose bytes would be read as slots. The primitive fails for
+    /// both. Compared by count alone, the copy is of two Arrays.
+    @Test(arguments: [("array", false), ("string", false), ("array", true)])
+    func aLongCopyBesideABecomeOfTheSameCount(_ to: String, _ broken: Bool) throws {
+        let rig = try SizeRig(.offload) { $0.startOverSwitches.pollsCompareCounts = broken }
+        let n = 40000
+        let a = try rig.made("array:with:", [Oop(smallInteger: Int64(n)), Oop(smallInteger: 7)])
+        let b = to == "string" ? rig.string(String(repeating: "U\0\0\0\0\0\0\0", count: n / 8))
+            : try rig.made("array:with:", [Oop(smallInteger: Int64(n)), Oop(smallInteger: 9)])
+        // The polls of a new object name the class String at the hook.
+        let r = try rig.beside(WellKnown.string, ("copyOf:", [a]), ("become:with:", [a, b]))
+        let v = rig.vm.result(of: r.first), text = rig.text(r.first)
+        var kinds: [String: Int] = [:]
+        if text != "refused" { for w in rig.words(v) { kinds[w, default: 0] += 1 } }
+        let line = "size-read long copy become \(to) broken=\(broken) first=\(text) second=\(rig.text(r.second)) order=\(r.order) slots=\(kinds.sorted { $0.key < $1.key }) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(broken ? kinds == ["7": 32768, "9": n - 32768] : text == "refused", "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
+    /// 129 with its bucket at the largest and no hole: it waits for a
+    /// collection as an allocation does, and the text is exchanged in that
+    /// wait. The bucket holds dead Symbols, so the collection makes room.
+    @Test(arguments: [false, true])
+    func aSymbolOfAFullBucketBesideABecome(_ broken: Bool) throws {
+        let rig = try SizeRig(.stw) {
+            $0.testSwitches.symbolBucketMax = 4
+            $0.startOverSwitches.placesAfterPark = broken
+        }
+        // Texts of one bucket.
+        let bucket = Int(truncatingIfNeeded: utf8Hash(Array("bk1".utf8))) & (SymbolTable.buckets - 1)
+        let names = (1...).lazy.map { "bk\($0)" }.filter { Int(truncatingIfNeeded: utf8Hash(Array($0.utf8))) & (SymbolTable.buckets - 1) == bucket }
+        var it = names.makeIterator(), made = 0
+        func full() -> Bool { rig.vm.inspect { $0.symbolSlot(rig.image.symbolTable, hash: utf8Hash(Array("bk1".utf8))) == nil } }
+        while !(full() && made > 0) && made < 5000 {
+            let p = try rig.spawn("interned:", [rig.string(it.next()!)])
+            try #require(until("alone") { rig.vm.liveProcessCount == 0 })
+            rig.vm.release(p)
+            made += 1
+        }
+        let old = it.next()!, new = "afterwards-and-more"
+        let a = rig.string(old), b = rig.string(new)
+        let r = try rig.beside(WellKnown.symbol, ("interned:", [a]), ("become:with:", [a, b]))
+        let line = "size-read 129 full bucket broken=\(broken) filled=\(made) of=\(old) first=\(rig.text(r.first)) second=\(rig.text(r.second)) order=\(r.order) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(rig.text(r.first) == (broken ? String(new.prefix(old.count)) : new) && rig.rounds == (broken ? 0 : 1), "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        #expect(broken || end == "loads", "\(end)")
     }
 }
 

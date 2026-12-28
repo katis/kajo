@@ -646,3 +646,37 @@ functions are empty there. `just arc-check` is after the review.
 
 With the broken variant `placesAfterPark` a debug build reports the wrong copy,
 once. The row is SAFE-22.
+
+### Part 5, the sites the one place does not cover
+
+| Site | |
+|---|---|
+| The address a C call answers | in part 3's commit (`allocateInstanceNow`); test `anAnswerOfCBesideARedefinition` |
+| The structures and addresses made before the call (`foreignMakeAhead`) | C has not been called: the primitive starts over, so the one place covers them. Decision 155's second comparison stays. The same test |
+| A long String's length, read before the allocation | covered: an allocation that parked in its zeroing starts the primitive over. Test `aLongStringPrimitiveBesideABecome` |
+| The polls of a long object | `BodySeen` (`ObjectModel/LongBytes.swift`): after a poll that parked, the count, the class and, for a large object, where its body lies. A run never moves, so another body is another object, of the same class and count too. All the polled loops: `shallowCopy`, 38 over slots and bytes, 120 to 123, 126, 127, 130, 131, 134. The primitive fails, as it did for another count. Test `aLongCopyBesideABecomeOfTheSameCount`, on `shallowCopy`; the others use the same comparison and have no order of their own |
+| 129, the Symbol made outside the intern lock | covered by the one place; test `aSymbolBesideABecome` |
+| 129, a bucket at its largest | it waits for a collection with the hash and the count read, and allocates nothing in the wait: three lines, it starts over as an allocation does. Test `aSymbolOfAFullBucketBesideABecome`; its broken variant answers `afterw` for the text `afterwards-and-more` |
+
+The switch is `pollsCompareCounts`; the row is SAFE-23. `shallowCopy`'s polls
+got the tests' pause the other building polls have.
+
+`copiesBesideExchangesAreWhole` holds nothing: three Processes copy an Array
+600 000 times while a fourth exchanges it 500 times, in both young modes. No
+copy is torn. In three release runs a copy started over 102 to 110 times with
+the product's young mode and 41 to 61 times with the other, never more than
+once in a call (`fix/free-1.txt` to `-3.txt`). In a debug build it can be 0
+times, so the count is printed and not asserted.
+
+**Leads**, none fixed here:
+
+- **A primitive that polls a long object still fails when a `become:` comes in
+  a poll of its copy**, so a correct program can see a failure it did not
+  cause. It
+  could set `wanted` and start over in the same one place; 38 could not, it
+  has written. A poll is no allocation, so this is the owner's to decide.
+- **`growBucket`'s compare by oop** (decision 156's lead): after a wait it is
+  not reached any more, since an allocation that parked answers none there and
+  129 starts over. By reading; no test makes that order.
+- A C call that reads ExternalBytes by slot number after ExternalAddress
+  changed ("Seen beside it") is as it was: 18 580 of 20 000 refused.

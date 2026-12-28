@@ -110,11 +110,11 @@ func primReplace(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     // `PointerWork.chunk` slots (256 KiB of words, as the byte primitives'
     // chunk) polls between chunks with no hazard held, the bodies
     // re-acquired after it (a relocation may have moved one meanwhile);
-    // after a poll that parked, both objects must keep their counts (a
+    // after a poll that parked, both objects must be what they were (no
     // two-way become in that stop), or the primitive fails with the slots
     // before it copied, as the polled byte primitives do.
     let total = Int(n)
-    let rlen = om.count(of: rcv), slen = om.count(of: src)
+    let was = BodySeen(om, rcv), from0 = BodySeen(om, src)
     let m0 = m
     var done = 0
     while done < total {
@@ -126,7 +126,7 @@ func primReplace(_ m: Machine, _ c: PrimitiveCall) -> Oop {
         unsafe hazardRelease(vm, w, 0)
         done &+= k
         if done < total {
-            if m0.byteWorkPoll(k &<< 3), om.count(of: rcv) != rlen || om.count(of: src) != slen { return .none }
+            if m0.byteWorkPoll(k &<< 3), !was.holds(m0, rcv) || !from0.holds(m0, src) { return .none }
         } else if total > PointerWork.chunk {
             m0.byteWorkEnd(k &<< 3)
         }

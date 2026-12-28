@@ -91,6 +91,7 @@ let switchTable: [String: SwitchRow] = [
     "StartOverTestSwitches.placesAfterPark": .test("SizeReadBeforeAllocationTests.swift", "withTheObjectPlacedAfterAParkTheOldSizeStands"),
     "StartOverTestSwitches.oldNotOffered": .test("SizeReadBeforeAllocationTests.swift", "anOldObjectIsOfferedToTheNextRound"),
     "StartOverTestSwitches.everySlowWay": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
+    "StartOverTestSwitches.pollsCompareCounts": .test("SizeReadBeforeAllocationTests.swift", "aLongCopyBesideABecomeOfTheSameCount"),
     "StartOverTestSwitches.effectsRunAgain": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
         "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),
