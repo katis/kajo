@@ -13,9 +13,18 @@ Nothing here blocks work.
 First, by the morning rule: the weekly run of 2026-12-28 failed in one
 gate of 35, plain `tsan`, on
 `ForeignSliceTests.twoLoopersGiveWayToTheHelper` without the JIT (13
-rounds of 24 over the bound of 6). Known since 138, older than 156 and
-157, never explained. Briefed 2026-12-28:
-`docs/modules/slice-helper-plain-sanitizer.md`, small and bounded.
+rounds of 24 over the bound of 6). Part 1
+(`docs/modules/slice-helper-plain-sanitizer.md`, "As measured"): the
+product is at fault, not the test. The watcher's count of looks at
+which work waited (W, part 4e) is set to 0 each time the watcher
+sleeps, and it sleeps at every look that finds a looper in Kajo code,
+so the count seldom reaches a slice's worth. FFI-22 does not hold for
+a Process that calls C and then works on the answer: in a release
+build with no sanitizer, 5 to 24 slow rounds of 24 and waits of 0.2
+to 1.1 s with a spare runner idle, where the same binary with the
+count kept across a sleep had 0 slow rounds in every row. The test
+stays red in the plain `tsan` gate, and thin in the loaded one, until
+the fix: a brief of its own, the run slots' model first.
 
 1. An allocation made after a size was read (157;
    `docs/modules/size-read-before-allocation.md`, "As measured"). Part 1
