@@ -605,10 +605,18 @@ another worker's stop ran.
 - A round after that needs a change that really came between: another size.
 
 So one call takes two rounds, and one more for each change of what it reads.
-Two limits, by reading. With the pending table full an old object cannot be
-offered and is given up. And a call that makes several old objects (a
-structure's, in a VM with no nursery) has one offer: in a heap without room
-for all of them its rounds are not bounded by this argument.
+
+**Two cases the rule does not hold**, by reading (SAFE-20 says them too). With
+the pending table full an old object cannot be offered and is given up. And a
+call that makes several old objects (a structure's, in a VM with no nursery)
+has one offer. In both, in a heap with too little room, each round waits for
+the collector to free the last round's object and parks in its stops, so **the
+call may never end**, where the code before the module answered the object.
+Leads: to hold the offer in a word of the worker that a stop roots (a change
+to what a stop roots, so the model first); or, with the table full, to go on
+and answer the object as before the module. The second needs no root and ends.
+Its price is the module's fault again in that one state: a stale count, so an
+instance that does not fit its class or a read past a source's end.
 
 **The switches** (`StartOverTestSwitches`): `placesAfterPark`,
 `oldNotOffered`, `effectsRunAgain`; and `everySlowWay`, which forces the path.
@@ -711,6 +719,22 @@ reads the class's count again, and `foreignAnswer` then stored the stamp in
 slot 2 without asking: a class left with one variable made that a store past
 the object. A debug build ended there. Now the call answers nil, as an address
 field does (`foreignUnpackAddress`). C has been called, so nothing starts over.
-The nil reads as NULL to the program; every later call of that binding answers
-the same until it is resolved again. Test `anAnswerOfCBesideARedefinition`,
+The nil reads as NULL to the program, and every later call of that binding
+answers it while the class has one slot. Test `anAnswerOfCBesideARedefinition`,
 its fourth case, with an address class of the test's own that loses a slot.
+
+**An offer is held across no wait but one.** `asSymbol` could hold an offered
+Symbol while it waited for a full bucket's collection, and later fill it with
+raw stores. Every slow allocation, and that wait, now begins by ending an offer
+nobody took (`beginAllocationRound`). An offer is taken in two places, the
+tops of `allocateLarge` and `allocateOld`, both before their own first wait.
+What can park between a round's start and them:
+
+| Primitive | Before the allocation that takes the offer |
+|---|---|
+| 3, 4, 96, 123, 127, 26, 157, 166, numbers, Contexts | nothing: they read and allocate |
+| 129 | `growBucket`'s and the Symbol's slow allocations, `bucketAtLargest`: each ends the offer first. The intern lock is a mutex; a worker that waits for it does not park |
+| a structure's call (`foreignMakeAhead`) | the slow allocations of the objects before it: each ends the offer |
+| 130, 131 | **the polls that check a long object's bytes.** The offer is then as long: a run, which never moves |
+
+Reach was not shown, in the review or here. Test `aWaitBeginsWithNoOffer`.

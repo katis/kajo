@@ -782,6 +782,27 @@ extension SizeReadBeforeAllocationTests {
         #expect(end == "loads", "\(end)")
     }
 
+    /// An object offered to the next round is held across no wait but the
+    /// polls that read a long object: a slow allocation, and 129's wait for a
+    /// full bucket, begin with none.
+    @Test func aWaitBeginsWithNoOffer() throws {
+        let rig = try SizeRig(.offload)
+        let held: [Int] = unsafe rig.vm.host { w in
+            let m = unsafe Machine(state: UnsafeMutableRawPointer(w).assumingMemoryBound(to: InterpreterState.self))
+            let o = m.allocateOld(WellKnown.symbol, count: 5, bytes: true, keeping: .none)
+            _ = m.startOver(offering: o)
+            let before = unsafe w.pointee.startOver.offered
+            _ = m.beginAllocationRound(WellKnown.symbol)
+            let after = unsafe w.pointee.startOver.offered
+            // The Symbol nobody filled is no Symbol any more.
+            return [before, after, Int(m.om.classIndex(of: o))]
+        }
+        print("size-read offer held=\(held[0] >= 0) atAWait=\(held[1]) class=\(held[2])")
+        #expect(held[0] >= 0 && held[1] == -1 && held[2] == Int(WellKnown.string), "\(held)")
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
     /// 129 with its bucket at the largest and no hole: it waits for a
     /// collection as an allocation does, and the text is exchanged in that
     /// wait. The bucket holds dead Symbols, so the collection makes room.

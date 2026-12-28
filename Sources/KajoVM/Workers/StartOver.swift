@@ -15,7 +15,9 @@
 // the ones asked for. They are not only when a change came between. (Giving
 // an old object up instead would not end: in a heap with room for one such
 // object each round waits for the collector to free the last round's, and
-// parks in its stops.)
+// parks in its stops. So this does not hold with the pending table full, when
+// nothing can be offered, nor for several old objects made by one call, which
+// has one offer.)
 //
 // Every word here is written and read by the worker's own thread alone.
 
@@ -88,9 +90,14 @@ extension Machine {
     /// A slow allocation of a `cls` begins. Only one inside a primitive's
     /// call starts over: `doesNotUnderstand` and `createProcess` hold an
     /// object across theirs (`Worker.held`), `markedSend` says so.
+    ///
+    /// A wait may follow, so an offer nobody has taken yet ends here: a small
+    /// old object kept across it could be relocated, and who takes one fills
+    /// it with raw stores, which are for an object nobody else can name.
     func beginAllocationRound(_ cls: UInt64) -> AllocationRound {
         let w = unsafe workerOf(state), sw = startOverSwitches
         checkMayStop()
+        withdrawOffer()
         unsafe w.pointee.startOver.wanted = false
         var way = unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0 ? w.pointee.startOver.way : .goesOn
         if sw.effectsRunAgain && way != .startsOver, unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0 { way = .startsOver }

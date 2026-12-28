@@ -167,7 +167,7 @@ extension Machine {
                 case .noRoom: return .none
                 case .atLargest:
                     if sw.symbolFullFailsAtOnce { return .none }
-                    let round = beginAllocationRound(WellKnown.symbol)
+                    let round = beginAllocationRound(WellKnown.symbol)  // and ends an offer
                     guard let vm = unsafe vm, unsafe bucketAtLargest(vm, table, h, keeping: o) else { return .none }
                     // It waits as an allocation does, and `h` and `n` were
                     // read before it (Workers/StartOver.swift).
