@@ -1902,6 +1902,10 @@ func foreignAnswer(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ r: UIn
         if a == .none { return .none }
         let o = m.allocateInstanceNow(e.addressClass, keeping: a)
         if o == .none { return .none }
+        // The class had two slots when the binding was resolved. A class
+        // change since may have left it fewer: C has been called and no object
+        // can hold the address, so nil, as `foreignUnpackAddress` answers.
+        guard m.om.count(of: o) >= 2 else { return m.nilObject }
         m.store(o, 0, a, .atPut)
         m.store(o, 1, Oop(smallInteger: fs.stamp), .atPut)
         return o

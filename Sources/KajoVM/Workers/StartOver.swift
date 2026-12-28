@@ -171,7 +171,8 @@ extension Machine {
     }
 
     /// An instance of the fixed class `cls`, for a primitive that has had
-    /// its effect: the slot count is read again when a stop changed it.
+    /// its effect: the slot count is read again when a stop changed it, so
+    /// the object may have fewer slots than the caller last saw.
     func allocateInstanceNow(_ cls: UInt64, keeping extra: Oop) -> Oop {
         while true {
             let o = goingOn(.readsAgain) { allocate(cls, slots: om.classFormat(cls).namedSlots, keeping: extra) }

@@ -699,3 +699,18 @@ The last commit that changes code is 4aee9579. On it:
 Not run, as part 6 has it: the cost rule, `just arc-check` and the
 disassembly, the fast gate, `tsan-load`, `seeded`, `model-check`, `soak`. No
 sanitizer has seen the new words.
+
+### After the review
+
+The review read 73a35466 to 408bc41a: one fault shown by a run, three findings
+by reading. All four stood; the main session added a fifth. Runs are in
+`fix2/`; each test named here failed before its fix (`fix2/before-*.txt`).
+
+**The address C answers, when its class lost a slot.** `allocateInstanceNow`
+reads the class's count again, and `foreignAnswer` then stored the stamp in
+slot 2 without asking: a class left with one variable made that a store past
+the object. A debug build ended there. Now the call answers nil, as an address
+field does (`foreignUnpackAddress`). C has been called, so nothing starts over.
+The nil reads as NULL to the program; every later call of that binding answers
+the same until it is resolved again. Test `anAnswerOfCBesideARedefinition`,
+its fourth case, with an address class of the test's own that loses a slot.

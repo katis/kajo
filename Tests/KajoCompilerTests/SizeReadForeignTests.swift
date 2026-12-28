@@ -14,6 +14,28 @@ import KajoForeign
 
 private func quoted(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self).replacingOccurrences(of: "'", with: "''") }
 
+/// An address class of the test's own (primitive 174 takes any with two slots),
+/// which nothing in the kernel names and so can lose one.
+private func smallAddress(_ ivars: [String]) -> String {
+    "Class { #name : #SmallAddress, #superclass : #Object, #instVars : [ \(ivars.map { "'\($0)'" }.joined(separator: ", ")) ], #category : #Tests }\n"
+}
+
+/// Answers how many calls answered nil: C gives the address 8 each time.
+private let small = """
+{ #category : #a }
+SizeProbe class >> smallAddresses [
+\t| last nils m |
+\tnils := 0.
+\tm := FT class >> #ptr:.
+\t(Foreign primResolve: m library: (Foreign libraryOf: m) addressClass: SmallAddress) == true ifFalse: [^ 'not resolved'].
+\t1 to: 20000 do: [:i | last := {FT ptr: nil. last}. (last at: 1) isNil ifTrue: [nils := nils + 1]].
+\tKept := last.
+\t^ nils
+]
+
+
+"""
+
 /// Each loop allocates the same sizes every time round, so the same object
 /// meets every full eden; the third loop makes an Array of another size each
 /// time, or it is never the address.
@@ -46,13 +68,15 @@ private let probe: [UInt8] = {
         + loop("addresses", "(ExternalBytes new: 8) asExternalAddress", "FT ptrecho: p")
         + loop("structures", "FS all", "FS allEcho: p")
         + loop("structuresWithAddress", "FS all address: (ExternalBytes new: 8) asExternalAddress; yourself", "Array new: (i bitAnd: 15). FS allEcho: p")
+        + small + change("fewerSmall", smallAddress(["address"]))
         + change("moreAddress", address) + change("moreAll", more)).utf8)
 }()
 
 private let sizeForeignImage: [UInt8] = {
     let files = try! KernelBuild.sources(in: [kernelDirectory]) + structureClasses
         + [("FS.class.st", Array(structureBindingsSource.utf8), nil), ("FT.class.st", Array(foreignBindingSource.utf8), nil),
-           ("FTMain.class.st", Array(foreignMainSubclassSource.utf8), nil), ("SizeProbe.class.st", probe, nil)]
+           ("FTMain.class.st", Array(foreignMainSubclassSource.utf8), nil), ("SizeProbe.class.st", probe, nil),
+           ("SmallAddress.class.st", Array(smallAddress(["address", "stamp"]).utf8), nil)]
     return try! KernelBuild.build(files).image
 }()
 
@@ -91,7 +115,8 @@ private final class Held: @unchecked Sendable {
 @Suite(.serialized)
 struct SizeReadForeignTests {
     @Test(arguments: [["addresses", "moreAddress", "ExternalAddress", "ExternalAddress"], ["structures", "moreAll", "SAll", "SAll"],
-                      ["structuresWithAddress", "moreAddress", "ExternalAddress", "ExternalAddress"]])
+                      ["structuresWithAddress", "moreAddress", "ExternalAddress", "ExternalAddress"],
+                      ["smallAddresses", "fewerSmall", "SmallAddress", "SmallAddress"]])
     func anAnswerOfCBesideARedefinition(_ a: [String]) throws {
         var o = Headless.Options()
         o.heapMiB = 256
@@ -152,6 +177,9 @@ struct SizeReadForeignTests {
         print(line)
         #expect(both && held.met.load(ordering: .acquiring) && line.contains("change=done"), "the order was not made: \(line)")
         #expect(line.hasSuffix("wrong=[]"), "\(line)")
+        // The address class lost its second slot: C has been called and there
+        // is no object to answer, so nil, from the call that waited on.
+        if a[0] == "smallAddresses" { #expect((Int(refused) ?? 0) > 0 && line.contains("slots=2 to 1"), "\(line)") }
         vm.release(first)
         vm.release(second)
         vm.shutdown()
