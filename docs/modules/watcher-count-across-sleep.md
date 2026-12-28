@@ -10,8 +10,8 @@ product's fault. `docs/PROCESS.md`: a failed night is the first job,
 and a follow-up for a bug a module found starts without asking. It
 meets a rule already decided (FFI-22); it decides no new one. The fix
 of `docs/modules/size-read-before-allocation.md` waits behind it.
-Part 1 is done ("As measured"); parts 2 and 3 wait for the answer to the
-open question.
+Part 1 is done ("As measured"); parts 2 and 3 are built ("As built") and
+wait for the review and the heavy checks.
 
 ## What it is
 
@@ -236,6 +236,96 @@ work they found, so a kept count adds no act that was not paid for by ten
 looks at which work waited and every runner was away. The act signals an
 idle runner, or starts a spare: at most eight in a VM's life, idle and
 untimed after. No program sees another answer.
+
+## As built
+
+Parts 2 and 3, 2026-12-28, from f21f5918: the fix and its test in 9485efb7,
+the test corrected in 76669d37 and 6618c32a. Files are under
+`~/kajo-scratch/watcher-count/`. **Not run yet**: `just check` and the four
+gates of the protocol kind, which wait for the review. No expected result
+changed, and no bound or measure of an older test.
+
+**The fix.** In `watcherLoop`, where the watcher goes to sleep, W's count is
+set back only when no work waits (a ready "any" Process or an outside
+signal). It is one condition on the watcher's own thread. No word, wake or
+ordering is added and nothing a worker runs is changed.
+
+**The bound of an early runner**, checked in the code. Right in looks: at
+most a slice's worth less one (the first look that finds every runner away
+in place of the tenth), and never with no work waiting. "5 ms" is not a
+bound on the time: nine more such looks take at least 4.5 ms, and longer
+when the runners are often in Kajo code. No test makes an early runner in
+the product; the model does.
+
+**The test.** `ForeignWaitedCountTests.theCountOutlivesTheWatchersSleep`,
+with the broken variant `watcherCountEndsAtSleep` (the watcher until now)
+and a new seam point, `AwaySeamPoint.watcherLooked`, in place of the hook of
+part 1's patch: a closure would have grown the switches. Two faults of the
+test itself were met and fixed. After the act the looper's calls were so
+short that the given runner found no slot for 110 805 calls. And one debug
+run of the second form failed (`bar-76669d37/debug.txt`): the call lasted
+into a second look and the older rule acted. The look's hook now waits for
+C's return, and a round in which a call is still seen twice is void (none
+was, in 57 runs of each case).
+
+No test tells "ended at a sleep with no work" from "never ended at a sleep":
+in the model both hold and break the same claims.
+
+**The bar** (`bar/rc.txt`, on 6618c32a):
+
+| | result |
+|---|---|
+| the helper test alone, plain sanitizer | 10 of 10, 0 slow rounds in both engines (the start: 1 of 10) |
+| `ForeignSliceTests` and the new suite, debug / release five times / plain sanitizer | all pass, 0 slow rounds and wake-ups |
+| the new test alone, debug 20, release 20, plain sanitizer 10 | all pass; the act at look 10 of 10; the broken variant 41 looks and no act |
+| sanitizer reports | 0 |
+
+**Part 1's release rows** (`rows/`, `rows.patch`): one binary, the broken
+variant as the start, interleaved, three runs a row, slow rounds of 24 and
+the longest round. The round is timed in the image, the hop to the main
+worker included, where part 1 read the wait from its trace. Interpreted, with
+the hot JIT the same way:
+
+| String | the start | final |
+|---|---|---|
+| 8 bytes | 0, 0, 0; 8 ms | 0, 0, 0; 7 ms |
+| 8 KB | 4, 1, 4; 111 ms | 0, 0, 0; 14 ms |
+| 32 KB | 9, 10, 7; 268 ms | 0, 0, 0; 14 ms |
+| 128 KB | 18, 13, 14; 429 ms | 0, 0, 0; 21 ms |
+| 512 KB | 24, 24, 24; 1121 ms | 0, 0, 0; 152 ms (hot 170) |
+
+One looper beside a Delay at 128 KB: 12 of 12 wake-ups slow on the start, 0
+on the final. In the rows of 8 KB and more the watcher acts 12 to 46 times a
+run where it acted 0 to 16 times, and starts 2 spares where it started 0 to
+2. The 152 ms is read, not shown, as acts whose runner found no slot: a
+runner takes one only while the looper is in C, and there it is mostly not.
+
+**The cost rule reads yes** (`cost/readings.txt`, written first;
+`cost/read.txt`, `idle.txt`, `ab.txt`, `disasm/list.txt`; 76669d37, whose
+product is the final commit's, against f21f5918, aligned builds, the start's
+binary twice as the control):
+
+- R2: within 0.2 instructions a call of the start in all six rows: yes.
+- R3: eleven rows of twelve inside S. `r3-buf.8.off` read 1.044; both arms
+  have two modes there, near 37.3 and 39.4 ms. In the second layout
+  (`-enable-testing`, `rows-layout2.txt`) 37319 against 37315 and 37308 us:
+  placement.
+- R4: beside one and two loopers 250 and 225 ms (`--jit all` 249 and 247),
+  alone 283 (281): yes. R5: the lowest looper 6315 calls a second against a
+  bound of 4539; eight 6247 against 0.9 of 6265: yes. R6: 21 and 30 ms,
+  wrong 0: yes. R7: 81.7 us against 1.2 times 88.0: yes.
+- R8: 0.00 wake-ups a second idle, three launches a side; one looper alone:
+  0 looks, 0 spares: yes.
+- R9: `interpret` the same instruction for instruction; every one-worker
+  instructions ratio of the aligned A/B 1.000: yes. 1028 of 1046 functions
+  the same. The others: `watcherLoop`; `ForeignState`'s two initializers
+  and its deinitializer, the object one byte larger at its end; and 14 of
+  `ForeignCall.o` whose instructions are the same but for their labels.
+- R10, serving, medians: 2 spares, 51 and 64 looks, 92 and 73 wakes (the
+  start 2, 55 to 62, 63 to 108).
+
+These rows have loops with almost nothing but calls in them, so they price
+the change where it hardly acts; the rows above are where it does.
 
 ## Open questions
 
