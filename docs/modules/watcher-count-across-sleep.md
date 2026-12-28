@@ -240,7 +240,8 @@ untimed after. No program sees another answer.
 ## As built
 
 Parts 2 and 3, 2026-12-28, from f21f5918: the fix and its test in 9485efb7,
-the test corrected in 76669d37 and 6618c32a. Files are under
+the test corrected in 76669d37 and 6618c32a, and after the review ("After
+the review", below; what this section says of the test was said before it). Files are under
 `~/kajo-scratch/watcher-count/`. **Not run yet**: `just check` and the four
 gates of the protocol kind, which wait for the review. No expected result
 changed, and no bound or measure of an older test.
@@ -326,6 +327,41 @@ binary twice as the control):
 
 These rows have loops with almost nothing but calls in them, so they price
 the change where it hardly acts; the rows above are where it does.
+
+### After the review
+
+The review found no fault in the product change and five things in the test
+and the model's doc, all fixed; no file under `Sources/` changed. By-hand
+runs: `review-fixes/`.
+
+1. **The outside signal** in the new condition had no test. The made-order
+   test has a second kind of waiting work, a signal from outside that nobody
+   drains (an event posted once the watcher sleeps, no runner idle). With
+   that half of the condition removed only this case fails: 41 looks, no act
+   (`mutation-no-signals.txt`); it fails with `watcherCountEndsAtSleep` too.
+2. **The first call went away without waiting for the watcher's sleep**, so
+   the look's hook could wait for the looper with the lock the looper was
+   waiting for. Every call now waits until the watcher has decided to sleep
+   once since the VM's start and its word reads false after the lock was
+   taken. Fixed by reading: making the order needs a seam between
+   `awayRunner`'s load of the watcher's word and its lock.
+3. **A call that goes the mutex way** was counted as returned and not as
+   made. Only a call the test held counts now; one it did not hold is
+   printed (`notHeld`) and voids the round. With every call forced that way
+   the old test read 0 calls and 41 returns and failed its count
+   (`old-mutex-way.txt`); the new one reads every round as void
+   (`new-mutex-way.txt`).
+4. **An act may give no runner**: `docs/models/run-slots.md`, "Not
+   modelled". Claim 2 and FFI-22 say that the watcher acts.
+5. **A call seen twice after a right act** voided the round. The count is
+   now read at the act. Fixed by reading: with calls of 3 ms after the act
+   no call was seen twice, since the spare had taken the work
+   (`old-long-calls.txt`).
+
+The cost rule's readings on 76669d37 stand: every tree a `kajo` is built
+from (`Sources`, `lower`, `kernel`, `tools`, `types`, `Package.swift`,
+`Package.resolved`) is git's same object in the final commit, so the product
+is the same byte for byte.
 
 ## Open questions
 
