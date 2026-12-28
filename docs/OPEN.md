@@ -10,6 +10,13 @@ Nothing here blocks work.
 
 ## Next, in order
 
+First, by the morning rule: the weekly run of 2026-12-28 failed in one
+gate of 35, plain `tsan`, on
+`ForeignSliceTests.twoLoopersGiveWayToTheHelper` without the JIT (13
+rounds of 24 over the bound of 6). Known since 138, older than 156 and
+157, never explained. Briefed 2026-12-28:
+`docs/modules/slice-helper-plain-sanitizer.md`, small and bounded.
+
 1. An allocation made after a size was read (157;
    `docs/modules/size-read-before-allocation.md`, "As measured"). Part 1
    made every order on 2026-12-27 with no stress flag, release, five
@@ -181,9 +188,10 @@ Nothing here blocks work.
    about 1.4 GB of builds under `~/kajo-scratch/ffi/apps/part4/` (145):
    a build agent's removals were refused by its harness. The owner's to
    remove, or to say the word.
- - `foreign-iphone` and `foreign-ipad` wait for their first weekly
-   reading, 2026-12-28; no launch on the iPad exists, and the weekly
-   script's device loop has not run with a device since it changed (145).
+ - `foreign-iphone` passed its first weekly reading (2026-12-28, 298 s)
+   and the script's device loop ran with a device. The iPad was
+   "unavailable" that night: `matrix-ipad` and `foreign-ipad` did not
+   run, and no launch on the iPad exists (145).
  - 58d57155 and 2dfc07ea do not pass alone (`InvariantsTests`;
    `check-tier-test`, read): a bisect that lands on either reads a
    failure that is not its own (145).
@@ -339,7 +347,8 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
- - `tsan-load` took 9685, 9548 and 9769 s of its 10800 s in three
+ - `tsan-load` took 10161 s of its 10800 s in the weekly run of
+   2026-12-28 (0.94), 9685, 9548 and 9769 s in three
    daytime runs on 2026-12-27 (156, 157), 7794 s the night before and
    5996 s the night before that. The compiler shard is the long one
    (8812 s). `InstallInTheStopTests` builds its image for every test
@@ -400,11 +409,13 @@ Tests that can fail a gate with no fault in the change:
    (156): the next thin one of the protocol's requests.
  - `ForeignSliceTests.twoLoopersGiveWayToTheHelper` alone under the plain
    sanitizer: 4 of 4 failed, mostly its case without a compile thread; it
-   passes in the loaded gate (138).
+   passes in the loaded gate (138). It failed the weekly run's plain
+   `tsan` on 2026-12-28; briefed ("Next, in order").
  - `fragmentationIsToldFromAFullHeap` under the sanitizer rests on one
    fallback (77).
  - The relocation kernel tests in the weekly run's layout: fixed by a
-   forcing run, first weekly reading 2026-12-28 (129).
+   forcing run (129). The weekly run of 2026-12-28 passed every kernel
+   gate; not read test by test.
  - `MarkerThreadTests.markingCompletesPromptlyAfterIdling`: a 3 s clock
    (123). A main turn's overrun bound failed once in fifteen loaded runs
    (54).
@@ -458,11 +469,10 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
-A primitive's checks in its own stop (157): no night and no weekly run
-has run it, `test-release` has not run whole with it, no device has,
-and on Linux the fast gate's `linux` alone.
-What a worker keeps across a stop (156): no night and no weekly run has
-run it, `test-release` has not run whole with it, no device has, and on
-Linux the fast gate's `linux` alone.
+A primitive's checks in its own stop (157) and what a worker keeps
+across a stop (156): the weekly run of 2026-12-28 ran them, green in
+every gate but plain `tsan` (another test), `test-release` whole and
+the weekly's `linux` included. The iPhone's rows passed; they launch
+apps and do not make these orders. No iPad.
 No resumed image was served from an app or on a device with decision
 141's rule; no image of the new kernel was tried in an older VM.
