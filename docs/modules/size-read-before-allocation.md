@@ -575,9 +575,9 @@ Two things are added to it.
   where the send left them. That is the one place, for the interpreter and
   compiled code alike.
 - Nothing is refused: every `become:` and every redefinition of the tests
-  succeeds. The fast way of an allocation has no new instruction.
-  `primitiveSend` has one load and one branch more, for a primitive that
-  answered none.
+  succeeds. In the source the fast way of an allocation has nothing new, and
+  `primitiveSend` one test of the answer and, when it is none, one load. The
+  disassembly is not read yet: that comes after the review.
 - An allocation after an effect is inside `goingOn` and answers its object.
   The address a C call answers is an instance whose slot count was read, so it
   asks again: when the class has another shape after the wait no object is
@@ -680,3 +680,22 @@ times, so the count is printed and not asserted.
   129 starts over. By reading; no test makes that order.
 - A C call that reads ExternalBytes by slot number after ExternalAddress
   changed ("Seen beside it") is as it was: 18 580 of 20 000 refused.
+
+### At the review's stop
+
+The last commit that changes code is 4aee9579. On it:
+
+- The new suites, 19 tests: release 20 of 20 (`bar/release-20/`); debug passed
+  (`fix/debug-8.txt`, the same code before its commit).
+- The suites nearest the change, once in debug, with part 4's check on: 273
+  tests, the kernel's own among them (`fix/debug-neighbours-2.txt`, the same
+  product code), and 122 more of the polled copies, the saves and the host
+  (`fix/debug-neighbours-3.txt`).
+- Part 1's tests were run on 73a35466 with the seam and fail there. The
+  tests added since (the old instance, the offer, the effect, 129 both ways,
+  the long copy, compiled code) were run against their broken variants only,
+  not on the starting commit.
+
+Not run, as part 6 has it: the cost rule, `just arc-check` and the
+disassembly, the fast gate, `tsan-load`, `seeded`, `model-check`, `soak`. No
+sanitizer has seen the new words.
