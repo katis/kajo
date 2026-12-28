@@ -70,8 +70,12 @@ private final class OneLookACall: Sendable {
     }
 
     /// The looper's worker, away, before C is called: until one look is done.
+    /// Once the watcher acted each call lasts a while: the runner it gave
+    /// takes a slot only at a moment the looper is in C, and with calls of
+    /// some nanoseconds it found none for 110 805 calls in one debug run.
     func afterAway() {
-        guard armed.load(ordering: .relaxed), !acted.load(ordering: .relaxed) else { return }
+        guard armed.load(ordering: .relaxed) else { return }
+        if acted.load(ordering: .relaxed) { usleep(200); return }
         wait { looks.load(ordering: .sequentiallyConsistent) > looksBefore.load(ordering: .relaxed) }
         sleepsBefore.store(sleeps.load(ordering: .sequentiallyConsistent), ordering: .relaxed)
     }
