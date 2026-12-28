@@ -87,6 +87,7 @@ extension Machine {
     /// object across theirs (`Worker.held`), `markedSend` says so.
     func beginAllocationRound(_ cls: UInt64) -> AllocationRound {
         let w = unsafe workerOf(state), sw = startOverSwitches
+        checkMayStop()
         unsafe w.pointee.startOver.wanted = false
         var way = unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0 ? w.pointee.startOver.way : .goesOn
         if sw.effectsRunAgain && way != .startsOver, unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0 { way = .startsOver }
@@ -203,8 +204,83 @@ func primitiveAgain(_ s: StatePointer, _ prim: Int, _ argc: Int) -> Oop {
     return result
 }
 
+// MARK: - the debug check
+//
+// In a debug build every allocation that answers an object to a primitive
+// checks that its worker has not parked since the primitive began, and a
+// primitive can say "no stop from here to there" round what it goes on with.
+// A failure is the stop verifier's: a trap in a checked build, a count where a
+// test asks for one. A release build has none of it: the functions are empty.
+
+/// A primitive begins, or begins again.
 @inline(__always)
 func primitiveBegins(_ w: WorkerPointer) {
+#if DEBUG
+    unsafe w.pointee.startOver.parksAtRead = w.pointee.startOver.parks
+#endif
+}
+
+extension Machine {
+    /// The primitive polled, and reads what it allocates by after this.
+    @inline(__always)
+    func sizesReadFromHere() {
+#if DEBUG
+        unsafe primitiveBegins(workerOf(state))
+#endif
+    }
+
+    /// `o`, about to be answered by an allocation.
+    @inline(__always)
+    func checkedAnswer(_ o: Oop) -> Oop {
+#if DEBUG
+        if o != .none { checkNoParkSinceRead() }
+#endif
+        return o
+    }
+
+    /// No stop until `noStopEnds`: a park, a poll between chunks of work or
+    /// an allocation's slow way inside is a failure, whether or not a stop
+    /// is asked for just then.
+    @inline(__always)
+    func noStopBegins() {
+#if DEBUG
+        unsafe workerOf(state).pointee.startOver.noStop += 1
+#endif
+    }
+
+    @inline(__always)
+    func noStopEnds() {
+#if DEBUG
+        unsafe workerOf(state).pointee.startOver.noStop -= 1
+#endif
+    }
+
+    /// Here the worker may park.
+    @inline(__always)
+    func checkMayStop() {
+#if DEBUG
+        if let vm = unsafe workerOf(state).pointee.vm { unsafe checkMayPark(vm, workerOf(state)) }
+#endif
+    }
+
+#if DEBUG
+    @inline(never)
+    private func checkNoParkSinceRead() {
+        let w = unsafe workerOf(state)
+        guard let vm = unsafe w.pointee.vm, unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0
+              && w.pointee.startOver.way == .startsOver && w.pointee.startOver.parks != w.pointee.startOver.parksAtRead else { return }
+        unsafe verifierFailed(vm, .stopVerifierFailures, "an allocation answers an object after a stop since its primitive read the size")
+    }
+#endif
+}
+
+@inline(__always)
+func checkMayPark(_ vm: VMPointer, _ w: WorkerPointer) {
+#if DEBUG
+    if unsafe w.pointee.startOver.noStop != 0 {
+        unsafe verifierFailed(vm, .stopVerifierFailures, "a worker may park where its primitive said no stop")
+    }
+#endif
 }
 
 extension VM {

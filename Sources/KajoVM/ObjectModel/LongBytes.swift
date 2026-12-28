@@ -44,6 +44,7 @@ extension Machine {
     @inline(never)
     func byteWorkPoll(_ stretch: Int) -> Bool {
         let s = unsafe state
+        checkMayStop()
         unsafe s.pointee.byteWork.chunks &+= 1
         unsafe s.pointee.byteWork.bytes &+= UInt64(stretch)
         let st = UInt64(stretch) &+ (unsafe s.pointee.byteWorkUnpolled)
@@ -225,7 +226,9 @@ extension Machine {
     /// root meanwhile (a full pending table copies unpolled, counted).
     func fillFresh(_ dst: Oop, _ j: Int, from src: Oop, _ i: Int, _ n: Int) -> Bool {
         if n <= ByteWork.chunk {
+            noStopBegins()
             copyBytes(src, i, into: dst, j, n)
+            noStopEnds()
             return true
         }
         let h = holdPending(dst)

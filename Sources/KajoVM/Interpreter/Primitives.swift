@@ -124,7 +124,7 @@ private func primBasicNew(_ m: Machine, _ cls: Oop, size: Oop) -> Oop {
         // Module 10: past a block is a large object, up to the count field.
         let total = Int64(f.namedSlots) + n
         guard total <= Int64(Header.maxLargeCount) else { return .none }
-        if total > Int64(Header.maxSlots) { return m.allocateLarge(ci, count: Int(total), bytes: false) }
+        if total > Int64(Header.maxSlots) { return m.checkedAnswer(m.allocateLarge(ci, count: Int(total), bytes: false)) }
         return m.allocate(ci, slots: Int(total))
     default:
         // The count first: `n * elementBytes` of a large n overflowed and
@@ -133,7 +133,7 @@ private func primBasicNew(_ m: Machine, _ cls: Oop, size: Oop) -> Oop {
         guard n <= Int64(Header.maxByteLength) else { return .none }
         let bytes = n * Int64(f.kind.elementBytes)
         guard bytes <= Int64(Header.maxByteLength) else { return .none }
-        if bytes > Int64(Header.maxBytes) { return m.allocateLarge(ci, count: Int(bytes), bytes: true) }
+        if bytes > Int64(Header.maxBytes) { return m.checkedAnswer(m.allocateLarge(ci, count: Int(bytes), bytes: true)) }
         return m.allocateBytes(ci, count: Int(bytes))
     }
 }

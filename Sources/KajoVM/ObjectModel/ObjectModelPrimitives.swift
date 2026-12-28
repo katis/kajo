@@ -206,11 +206,13 @@ private func primShallowCopy(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     // its slots: a referent read here must be kept alive while marking.
     let weak = m.om.classFormat(ci).isWeak
     if n <= PointerWork.chunk {
+        m.noStopBegins()
         for i in 0..<n {
             let v = m.om.load(c.receiver, i)
             if weak { unsafe keepAliveRead(m.state, c.receiver, i, v) }
             m.store(o, i, v, .instVarAtPut)
         }
+        m.noStopEnds()
         return o
     }
     // The review fixes (item 21, collectors.F2): a large copy polls between

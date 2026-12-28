@@ -195,12 +195,12 @@ struct CacheEntry {
         if let y = unsafe state.pointee.young {
             // Module 4: in this worker's eden.
             let o = unsafe tryAllocateYoung(y, om, classIndex: cls, slots: slots, fill: nilObject)
-            if o != .none { return o }
+            if o != .none { return checkedAnswer(o) }
         } else if unsafe !state.pointee.collectAtEveryAllocation {
             let o = om.tryAllocate(unsafe state.pointee.context, classIndex: cls, slots: slots, fill: nilObject)
-            if o != .none { return o }
+            if o != .none { return checkedAnswer(o) }
         }
-        return allocateSlow(cls, count: slots, bytes: false, keeping: extra)
+        return checkedAnswer(allocateSlow(cls, count: slots, bytes: false, keeping: extra))
     }
 
     /// A byte object, zeroed; as `allocate`.
@@ -208,12 +208,12 @@ struct CacheEntry {
     func allocateBytes(_ cls: UInt64, count: Int) -> Oop {
         if let y = unsafe state.pointee.young {
             let o = unsafe tryAllocateYoungBytes(y, om, classIndex: cls, count: count)
-            if o != .none { return o }
+            if o != .none { return checkedAnswer(o) }
         } else if unsafe !state.pointee.collectAtEveryAllocation {
             let o = om.tryAllocateBytes(unsafe state.pointee.context, classIndex: cls, count: count)
-            if o != .none { return o }
+            if o != .none { return checkedAnswer(o) }
         }
-        return allocateSlow(cls, count: count, bytes: true, keeping: .none)
+        return checkedAnswer(allocateSlow(cls, count: count, bytes: true, keeping: .none))
     }
 
     /// The one out-of-line call of the allocation path.
@@ -234,7 +234,7 @@ struct CacheEntry {
         if count <= (bytes ? Header.maxBytes : Header.maxSlots) {
             return bytes ? allocateBytes(cls, count: count) : allocate(cls, slots: count, keeping: extra)
         }
-        return allocateLarge(cls, count: count, bytes: bytes, keeping: extra)
+        return checkedAnswer(allocateLarge(cls, count: count, bytes: bytes, keeping: extra))
     }
 
     /// Module 10: a large object, old at birth: a run of blocks, else a

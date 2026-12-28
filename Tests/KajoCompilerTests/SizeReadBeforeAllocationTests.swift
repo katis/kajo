@@ -335,6 +335,8 @@ private final class SizeRig: @unchecked Sendable {
     var again: String { "startedOver=\(startedOver) rounds=\(rounds)" }
     var startedOver: UInt64 { vm.counters[.primitivesStartedOver] }
     var rounds: Int { vm.mostStartOverRounds }
+    /// What the debug build's check counted (with the stop verifier's).
+    var reported: UInt64 { vm.counters[.stopVerifierFailures] }
 
     func finish() throws -> String {
         unsafe vm.host { _ in for h in pending { unsafe unregisterPending(vm.state, h) } }
@@ -377,6 +379,13 @@ private final class SizeRig: @unchecked Sendable {
         }
     }
 }
+
+/// The check of part 4 is in a debug build only.
+#if DEBUG
+private let debugBuild = true
+#else
+private let debugBuild = false
+#endif
 
 private let many = Oop(smallInteger: 20000)
 
@@ -583,8 +592,9 @@ struct SizeReadBeforeAllocationTests {
         let c = try rig.beside(WellKnown.array, ("copyArray:times:", [a, many]), ("become:with:", [a, b]))
         let v = rig.vm.result(of: c.first), none = v == rig.image.nilObject
         let words = none ? [] : rig.words(v)
-        print("size-read broken shallowCopy mode=\(mode.name) order=\(c.order) copy=\(words) \(rig.again)")
+        print("size-read broken shallowCopy mode=\(mode.name) order=\(c.order) copy=\(words) \(rig.again) reported=\(rig.reported)")
         #expect(c.order != "no" && words.count == 2, "\(c.order) \(words)")
+        #expect(rig.reported == (debugBuild ? 1 : 0))
         rig.vm.release(c.first); rig.vm.release(c.second)
         _ = try rig.finish()
     }
@@ -660,6 +670,39 @@ struct SizeReadBeforeAllocationTests {
         rig.vm.release(r.first); rig.vm.release(r.second)
         let end = try rig.finish()
         #expect(broken || end == "loads", "\(end)")
+    }
+}
+
+extension SizeReadBeforeAllocationTests {
+    /// "No stop from here to there": a poll between chunks of work, an
+    /// allocation's slow way and a park, each inside the scope and each
+    /// outside it, with no stop asked for. A release build has no check.
+    @Test func aScopeWithNoStopReportsEachPlaceThatMayPark() throws {
+        let rig = try SizeRig(.offload)
+        var counts: [UInt64] = []
+        func round(_ inside: Bool, _ body: (Machine) -> Void) {
+            let before = rig.reported
+            unsafe rig.vm.host { w in
+                let m = unsafe Machine(state: UnsafeMutableRawPointer(w).assumingMemoryBound(to: InterpreterState.self))
+                if inside { m.noStopBegins() }
+                body(m)
+                if inside { m.noStopEnds() }
+            }
+            counts.append(rig.reported - before)
+        }
+        for inside in [true, false] {
+            round(inside) { _ = $0.byteWorkPoll(1) }
+            round(inside) { _ = $0.allocateSlow(WellKnown.array, count: 3, bytes: false, keeping: .none) }
+            round(inside) { m in
+                let w = unsafe workerOf(m.state), vm = unsafe rig.vm.state
+                unsafe vm.pointee.safepointLock.lock()
+                unsafe parkLocked(vm, w)
+                unsafe vm.pointee.safepointLock.unlock()
+            }
+        }
+        print("size-read no-stop debug=\(debugBuild) inside=\(counts.prefix(3)) outside=\(counts.suffix(3))")
+        #expect(counts == (debugBuild ? [1, 1, 1, 0, 0, 0] : [0, 0, 0, 0, 0, 0]))
+        _ = try rig.finish()
     }
 }
 

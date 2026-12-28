@@ -625,3 +625,24 @@ first, every time. New ones:
 | `anEffectIsMadeOnce` | 5000 calls of the host, every slow allocation told that it parked | 5002 calls |
 | `aSymbolBesideABecome` (129) | a Symbol made outside the intern lock, which waits | the Symbol `afterw` of the text `afterwards` |
 | `aPrimitiveCompiledCodeCallsStartsOver` | `shallowCopy` sent by compiled code | one wrong copy |
+
+### Part 4, the debug check
+
+At the end of `StartOver.swift`, under `#if DEBUG`:
+
+- Every allocation that answers an object to a primitive (`checkedAnswer`, the
+  fast way too) reports when its worker parked since the primitive began. An
+  allocation after an effect is left out, and one outside a primitive.
+  130 and 131 check a long object's bytes with polls and read its count after
+  them, and say so (`sizesReadFromHere`).
+- `noStopBegins` and `noStopEnds` stand round the short copies: `shallowCopy`
+  of a pointer object, and the byte copies of 96, 123, 127, 130 and 131.
+  Inside, each place that may park is a failure, whether or not a stop is asked
+  for: `parkLocked`, a poll between chunks, an allocation's slow way.
+
+A failure is the stop verifier's: a trap in a checked build, a count where a
+test asks for one. The words and the code are not in a release build: the
+functions are empty there. `just arc-check` is after the review.
+
+With the broken variant `placesAfterPark` a debug build reports the wrong copy,
+once. The row is SAFE-22.

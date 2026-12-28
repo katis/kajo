@@ -624,7 +624,7 @@ private func foreignAllocateEight(_ m: Machine, _ cls: UInt64, keeping keep: Oop
         let o = unsafe tryAllocateYoungBytes(y, m.om, classIndex: cls, count: 8)
         if o != .none { return o }
     }
-    return m.allocateSlow(cls, count: 8, bytes: true, keeping: keep)
+    return m.checkedAnswer(m.allocateSlow(cls, count: 8, bytes: true, keeping: keep))
 }
 
 // MARK: - after the call

@@ -383,6 +383,7 @@ func park(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) {
 /// was (the stop's record names the last one's).
 func parkLocked(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer, via: ParkVia = .poll) {
     let sp = unsafe vm.pointee.safepoint
+    unsafe checkMayPark(vm, w)
     guard unsafe sp.pointee.requested else { return }
     let t0 = nanoseconds()
     let epoch = unsafe sp.pointee.epoch

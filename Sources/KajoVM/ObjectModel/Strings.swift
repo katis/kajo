@@ -196,7 +196,7 @@ extension Machine {
             if sym == .none {
                 // No room in the fast path: let go and make it outside.
                 unsafe internUnlock(vm, t0) { unsafe $0.pointee.slowAllocations &+= 1 }
-                sym = allocateOld(WellKnown.symbol, count: n, bytes: true, keeping: o, softFailure: true)
+                sym = checkedAnswer(allocateOld(WellKnown.symbol, count: n, bytes: true, keeping: o, softFailure: true))
                 if sym == .none { return .none }
                 makeWhole(sym, o, n, sw)
                 continue
@@ -240,7 +240,7 @@ extension Machine {
         let old = om.load(table, j)
         let k = old == nilObject ? 0 : Int(om.count(of: old))
         guard let size = SymbolTable.grownBucketSize(k, max: max) else { return .atLargest }
-        let nb = allocateOld(WellKnown.weakArray, count: size, bytes: false, keeping: o, softFailure: true)
+        let nb = checkedAnswer(allocateOld(WellKnown.weakArray, count: size, bytes: false, keeping: o, softFailure: true))
         if nb == .none { return .noRoom }
         let t0 = unsafe internLock(vm)
         if om.load(table, j) != old {
@@ -460,6 +460,8 @@ func stringPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         let valid = long ? m.isValidUTF8Long(r) : m.isValidUTF8(r)
         guard let valid else { return .none }
         if valid {
+            // The check of a long one polls; the count is read after it.
+            m.sizesReadFromHere()
             let count = Int(om.count(of: r))
             let s = m.newString(count: count)
             if s == .none { return .none }
