@@ -324,3 +324,20 @@ the next person does.
    "awful for DX and reliability" (the size read before an
    allocation, 2026-12-27). Before recommending a refusal, read what
    the program sees when it comes, and whether the program caused it.
+ - A brief puts a cost rule's final readings after the review. Step 4a
+   counts them as a heavy check; the brief for the watcher's count
+   said "the cost, then stop for the review", and the agent did as
+   written. It cost nothing only because the review changed no product
+   file, which was checked (git's same trees in both commits) and said
+   (decision 158).
+ - The main session's own readings of a hand-back are kept out of the
+   review's reach. The review prompt named the module's scratch
+   directory for the builder's kept runs; the main session's rule and
+   readings lay in `verify/` beside them, and the reviewer printed
+   them and said so (decision 158). The prompt names the directories
+   to read and says which one is not opened.
+ - A bound is said in the unit the code counts. "Up to a slice (5 ms)
+   early" was told to the owner and written into a brief; the code
+   counts looks that find every runner away, and nine of them take at
+   least 4.5 ms and as long as the runners stay in Kajo code. The
+   builder corrected it from the code (decision 158).

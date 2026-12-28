@@ -12,7 +12,8 @@ meets a rule already decided (FFI-22); it decides no new one. The fix
 of `docs/modules/size-read-before-allocation.md` waits behind it.
 Part 1 is done ("As measured"); parts 2 and 3 are built and reviewed ("As
 built"). Of the heavy checks `tsan-load` was red once on another test ("The
-heavy checks") and `linux` was not run.
+heavy checks"); `linux` was run by the main session (1993 s, green).
+Recorded: `docs/decisions/158-watcher-count-across-sleep.md`.
 
 ## What it is
 
@@ -410,10 +411,12 @@ A.** The owner's word for a choice of this kind, the day before:
 future development PoV".
 
  - The runner that A can give early is early by at most a slice's
-   worth of looks (5 ms at the default): new work gets it at its first
-   look with every runner away in place of its tenth. It is never a
-   runner for no work, since the act asks for work at that look. Read
-   in `watcherLoop`, not measured.
+   worth of looks less one: new work gets it at its first look with
+   every runner away in place of its tenth. That is looks, not time
+   (this line said "5 ms" until the builder read the code: nine such
+   looks take at least 4.5 ms, and longer when the runners are often
+   in Kajo code). It is never a runner for no work, since the act asks
+   for work at that look. Read in `watcherLoop`, not measured.
  - The code before this module does not hold claim 3 either (the
    model's `whichWaysNeverGiveARunnerEarly`): B would buy a promise the
    product has never made, with a store by every worker at a dequeue

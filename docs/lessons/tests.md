@@ -754,3 +754,22 @@ the next person does.
    a review that meant to run with a nursery (the size read before an
    allocation, 2026-12-27). The check is one line,
    `hasYoungCollection`.
+ - A condition that is an "or" has a test for each side. The watcher
+   keeps its count at a sleep when a Process is ready or when an
+   outside signal waits; the made-order test made only the first, and
+   with the second side deleted nine tests passed. The review found it
+   by deleting the side and running the suites (decision 158). Delete
+   each side once and see a test fail.
+ - A hook that waits for another thread while it holds a lock names
+   every lock that thread can take, from the first moment the hook can
+   see it. A look's hook waited, the scheduler lock held, for a
+   looper's return from C. The looper's count was raised a few lines
+   before the place where it takes that lock to wake the watcher, and
+   only the later calls were held until the watcher slept: a wait that
+   runs out after 120 s on the first call, found by reading (decision
+   158).
+ - Two counts a test compares are raised on the same paths. A test
+   counted its calls at a seam only the lock-free way reaches and
+   their returns at a hook every call reaches: one call the other way
+   and its hold was silently off for the rest of the round (decision
+   158). Count both for the same calls, and print the ones left out.

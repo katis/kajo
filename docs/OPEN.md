@@ -10,23 +10,6 @@ Nothing here blocks work.
 
 ## Next, in order
 
-First, by the morning rule: the weekly run of 2026-12-28 failed in one
-gate of 35, plain `tsan`, on
-`ForeignSliceTests.twoLoopersGiveWayToTheHelper` without the JIT (13
-rounds of 24 over the bound of 6). Part 1
-(`docs/modules/slice-helper-plain-sanitizer.md`, "As measured"): the
-product is at fault, not the test. The watcher's count of looks at
-which work waited (W, part 4e) is set to 0 each time the watcher
-sleeps, and it sleeps at every look that finds a looper in Kajo code,
-so the count seldom reaches a slice's worth. FFI-22 does not hold for
-a Process that calls C and then works on the answer: in a release
-build with no sanitizer, 5 to 24 slow rounds of 24 and waits of 0.2
-to 1.1 s with a spare runner idle, where the same binary with the
-count kept across a sleep had 0 slow rounds in every row. The test
-stays red in the plain `tsan` gate, and thin in the loaded one, until
-the fix: a brief of its own, the run slots' model first
-(`docs/modules/watcher-count-across-sleep.md`, 2026-12-28).
-
 1. An allocation made after a size was read (157;
    `docs/modules/size-read-before-allocation.md`, "As measured"). Part 1
    made every order on 2026-12-27 with no stress flag, release, five
@@ -45,8 +28,9 @@ the fix: a brief of its own, the run slots' model first
    primitive starts over, in one place (an allocation that parked
    places nothing, and the VM runs the primitive again), with a debug
    check that no primitive keeps a size across a park. Nothing is
-   refused, and `become:` stays in release images. Built after the
-   weekly run of 2026-12-28 is read. After it, by the same answer: a
+   refused, and `become:` stays in release images. Next to be built
+   (the weekly run's red came first and is fixed, 158). After it, by
+   the same answer: a
    measured study of an allocation that never parks inside a primitive
    (a reserve in each worker's eden, the collection at the next
    bytecode boundary), with a stop that changes objects only between
@@ -145,11 +129,13 @@ the fix: a brief of its own, the run slots' model first
  - When the watcher's count of waited looks ends
    (`docs/modules/watcher-count-across-sleep.md`, "Open questions"),
    to overturn if it reads wrong: kept across the watcher's sleep
-   while work waits. New work can then get a spare runner up to a
-   slice (5 ms) early when earlier work was taken while the watcher
-   slept. The other way holds "never early" with a word every worker
-   writes when a dequeue empties the queue. Chosen by the main session
-   on 2026-12-28.
+   while work waits. Built so (158). New work can then get a spare
+   runner early when earlier work was taken while the watcher slept:
+   at its first look that finds every runner away in place of its
+   tenth. That is looks and not time (the "5 ms" said here before was
+   wrong as a bound), and never a runner for no work. The other way
+   holds "never early" with a word every worker writes when a dequeue
+   empties the queue. Chosen by the main session on 2026-12-28.
 
 ## Decided, not done
 
@@ -370,7 +356,8 @@ A wrong library, not found out:
 Tests that can fail a gate with no fault in the change:
 
  - `tsan-load` took 10161 s of its 10800 s in the weekly run of
-   2026-12-28 (0.94), 9685, 9548 and 9769 s in three
+   2026-12-28 (0.94), 9920 s that afternoon (158), 9685, 9548 and
+   9769 s in three
    daytime runs on 2026-12-27 (156, 157), 7794 s the night before and
    5996 s the night before that. The compiler shard is the long one
    (8812 s). `InstallInTheStopTests` builds its image for every test
@@ -393,6 +380,13 @@ Tests that can fail a gate with no fault in the change:
    code and on the code before it; the gate once more passed. Leads, not
    shown: the first counts over a second of the clock; the second pins
    its reader's worker and not the worker that writes the next record.
+   The second did it again on 2026-12-28, in `tsan-load` beside the
+   watcher's count (158): `kt_hold` read where `kt_count` is wanted,
+   no sanitizer report. Its lead was tried under a rule written first
+   and is not shown (the Process stayed on its worker in 40 runs of
+   40; `~/kajo-scratch/watcher-count/thin-reading/`). Twice in the
+   loaded gate and never elsewhere: a third time it gets a brief of
+   its own.
 
  - `ForeignAwayTests.twoProcessesMeetInC`, the case of 8 workers and 8
    readers under the start's rule (a broken variant), hung once in the
@@ -428,11 +422,26 @@ Tests that can fail a gate with no fault in the change:
    Since 156 the request has 300 s there and prints its time: 15 to
    40 s in the one run since. A fourth no-reply is a hang.
  - `protocol.process.frames.steps` took 46.7 of its 60 s in that run
-   (156): the next thin one of the protocol's requests.
- - `ForeignSliceTests.twoLoopersGiveWayToTheHelper` alone under the plain
-   sanitizer: 4 of 4 failed, mostly its case without a compile thread; it
-   passes in the loaded gate (138). It failed the weekly run's plain
-   `tsan` on 2026-12-28; briefed ("Next, in order").
+   (156) and 48.4 on 2026-12-28 (158): the next thin one of the
+   protocol's requests.
+ - `ForeignSliceTests.twoLoopersGiveWayToTheHelper` failed the weekly
+   run's plain `tsan` on 2026-12-28 and was the product's fault,
+   fixed (158): alone under the plain sanitizer ten of ten with 0 slow
+   rounds. The whole plain `tsan` gate has not run on the fix; the
+   weekly run of 2027-01-04 is its first.
+ - A runner the watcher gives may find no slot (158, read and not
+   shown). The act signals an idle runner or starts a spare and ends
+   the count; the runner takes a slot only while the looper is in C.
+   With a looper that hashes 512 KB after each call the longest round
+   is still 152 ms (1121 before), with 39 to 46 acts for 24 rounds;
+   in one debug run with calls of some nanoseconds a given runner
+   waited through 110 805 calls. FFI-22 and the model's claim 2 hold
+   that the watcher acts, no more. Not measured in an app; a way for
+   the given runner to be let in at the looper's next return is not
+   designed.
+ - The watcher's count (158): no test makes an early runner in the
+   product (the model does), and none tells a count that ends at a
+   sleep with no work from one that never ends at a sleep.
  - `fragmentationIsToldFromAFullHeap` under the sanitizer rests on one
    fallback (77).
  - The relocation kernel tests in the weekly run's layout: fixed by a
@@ -491,6 +500,9 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
+The watcher's count kept across its sleep (158): no night and no
+weekly run has run it, no device, and on Linux the kernel's tests and
+not the Swift suites.
 A primitive's checks in its own stop (157) and what a worker keeps
 across a stop (156): the weekly run of 2026-12-28 ran them, green in
 every gate but plain `tsan` (another test), `test-release` whole and
