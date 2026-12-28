@@ -1895,7 +1895,8 @@ func foreignAnswer(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ r: UIn
         guard let p = unsafe UnsafePointer<CChar>(bitPattern: UInt(r)) else { return m.nilObject }
         let bytes = unsafe Array(UnsafeBufferPointer(start: UnsafeRawPointer(p).assumingMemoryBound(to: UInt8.self),
                                                      count: Int(strlenBounded(p))))
-        return m.goingOn { m.newString(isValidUTF8(bytes) ? bytes : repairedUTF8(bytes)) }
+        let text = isValidUTF8(bytes) ? bytes : repairedUTF8(bytes)
+        return m.goingOn { m.newString(text) }
     case .address:
         if r == 0 { return m.nilObject }
         let a = m.goingOn { m.foreignMakeInteger(magnitude: r, negative: false) }

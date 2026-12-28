@@ -787,3 +787,8 @@ search: `byteWorkPoll` is the only poll in a primitive, and its callers are
 | 130, 131 | the receiver, in the check and in the copy | in each. Between them lies the allocation, which starts over when it parked |
 | 134 | receiver and argument | both |
 | a long object's zeroing | the new object | its length and body |
+
+**What `just arc-check` found.** On 1c750bcf it was red: `foreignAnswer` had 4
+retain and release sites where 3 are allowed (`gates/arc-check-1-red.txt`),
+the bytes of a C string held by the scope round its allocation. The text is
+made before the scope now, and the count is 3 again. No limit was changed.
