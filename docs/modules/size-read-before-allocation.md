@@ -757,7 +757,8 @@ Tests `aLongCopyBesideABecomeOfTheSameCount` (the copy is of the object that
 is there after the exchange, an Array or a String) and
 `aLongStringPrimitiveStartsOverInItsCopy`; the broken variant
 `changedPollFails` gives the refusal of before.
-No test makes the change in the check of a long object's bytes (130, 131).
+The change in the check of a long object's bytes (130, 131):
+`aLongStringPrimitiveStartsOverInItsCheck`, after the second review.
 
 **The argument of a concatenation** (the review's fault, shown by its probe).
 123 reads both counts, allocates, and copies the receiver and then the
@@ -855,3 +856,8 @@ been relocated, and filled it with raw stores. The offer ends there now. Test
 `aChangeInThePollsOfACheckLeavesNoOffer`, on the function itself; the whole
 order, two exchanges in exact places, is by reading. SAFE-20 names the check's
 polls as the one wait an offer is held across.
+
+**The check of a long object's bytes has its test**, the reviewer's probe:
+`aLongStringPrimitiveStartsOverInItsCheck` for 130 and 131, one extra round,
+and the refusal with `changedPollFails`. No seam holds the check, so a round
+whose exchange came too late is void and made again, ten at most.

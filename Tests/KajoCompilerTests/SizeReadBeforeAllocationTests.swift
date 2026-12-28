@@ -890,6 +890,36 @@ extension SizeReadBeforeAllocationTests {
         #expect(end == "loads", "\(end)")
     }
 
+    /// 130 and 131 check a long object's bytes before they make anything, in
+    /// 64 polled chunks here. The receiver is exchanged in one of them, with
+    /// another of the same length: the bytes answered are the new one's, all
+    /// of them. (The second review's probe.) No seam holds the check: a round
+    /// whose exchange came after its last chunk is void and made again.
+    @Test(arguments: [(130, false), (131, false), (130, true)])
+    func aLongStringPrimitiveStartsOverInItsCheck(_ n: Int, _ broken: Bool) throws {
+        let size = Int(Header.longBytesFrom) + 2, new = String(repeating: "\u{e9}", count: size / 2), most = 10
+        let ofCheck = UInt64(size / ByteWork.chunk)
+        for round in 1...most {
+            let rig = try SizeRig(.offload) { $0.startOverSwitches.changedPollFails = broken }
+            let a = rig.string(String(repeating: "x", count: size)), b = rig.string(new)
+            let chunks = rig.vm.counters[.byteChunks]
+            let p = try rig.spawn(n == 130 ? "textOf:" : "repairedOf:", [a])
+            try #require(until("chunks") { rig.vm.counters[.byteChunks] > chunks })
+            let exchanged = rig.vm.become(a, b), at = rig.vm.counters[.byteChunks] - chunks
+            try #require(until("end") { rig.vm.liveProcessCount == 0 })
+            let text = rig.text(p), again = rig.rounds
+            print("size-read long \(n) in its check broken=\(broken) round=\(round) exchanged=\(exchanged) atChunk=\(at) of=\(ofCheck) result=\(text.utf8.count) right=\(text == new) \(rig.again)")
+            rig.vm.release(p)
+            let end = try rig.finish()
+            #expect(exchanged && end == "loads", "\(end)")
+            if at >= ofCheck { continue }
+            printMargin("sizeRead.check.rounds", .ceiling, value: Double(round), bound: Double(most), unit: "rounds")
+            #expect(broken ? text == "refused" && again == 0 : text == new && again == 1)
+            return
+        }
+        Issue.record("the order was not made in \(most) rounds: no exchange came before the check's last chunk")
+    }
+
     /// 129 with its bucket at the largest and no hole: it waits for a
     /// collection as an allocation does, and the text is exchanged in that
     /// wait. The bucket holds dead Symbols, so the collection makes room.
