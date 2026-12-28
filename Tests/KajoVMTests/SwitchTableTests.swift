@@ -92,6 +92,7 @@ let switchTable: [String: SwitchRow] = [
     "StartOverTestSwitches.oldNotOffered": .test("SizeReadBeforeAllocationTests.swift", "anOldObjectIsOfferedToTheNextRound"),
     "StartOverTestSwitches.everySlowWay": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
     "StartOverTestSwitches.pollsCompareCounts": .test("SizeReadBeforeAllocationTests.swift", "aLongCopyBesideABecomeOfTheSameCount"),
+    "StartOverTestSwitches.argumentNotCompared": .test("SizeReadBeforeAllocationTests.swift", "theArgumentOfAConcatenationBesideABecome"),
     "StartOverTestSwitches.changedPollFails": .test("SizeReadBeforeAllocationTests.swift", "aLongStringPrimitiveStartsOverInItsCopy"),
     "StartOverTestSwitches.effectsRunAgain": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",

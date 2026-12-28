@@ -758,3 +758,32 @@ is there after the exchange, an Array or a String) and
 `aLongStringPrimitiveStartsOverInItsCopy`; the broken variant
 `changedPollFails` gives the refusal of before.
 No test makes the change in the check of a long object's bytes (130, 131).
+
+**The argument of a concatenation** (the review's fault, shown by its probe).
+123 reads both counts, allocates, and copies the receiver and then the
+argument. The receiver's copy polls past 256 KiB, and only the receiver was
+compared after a poll. An argument exchanged there was copied by its old count:
+a debug build ended at the read past a short String. The fault is older than
+this module, but part 5 said the polls were closed and part 4's check that no
+primitive keeps a size across a park; the check sees allocations only, and
+SAFE-22 says that now. The argument is compared after the receiver's copy,
+and 123 starts over when it changed. Test
+`theArgumentOfAConcatenationBesideABecome`; its broken variant,
+`argumentNotCompared`, cuts a two-byte character (a debug build goes on,
+since the argument there is longer).
+
+The same question for every primitive that polls. The list is whole by a
+search: `byteWorkPoll` is the only poll in a primitive, and its callers are
+`zeroLongBytes`, `copyBytesPolled`, `overChunks`, `isValidUTF8Long`,
+`indexOfLong`, `primShallowCopy` and `primReplace`.
+
+| Primitive | Objects used after a poll | Compared |
+|---|---|---|
+| 38, slots and bytes | receiver and source | both, after each poll |
+| 96, 127 | the receiver | after each poll |
+| 120, 121 | receiver and argument | both, in `overChunks` |
+| 122, 126 | the receiver | after each poll |
+| 123 | receiver and argument | **both, since this fix**. In the argument's own copy the receiver is done with |
+| 130, 131 | the receiver, in the check and in the copy | in each. Between them lies the allocation, which starts over when it parked |
+| 134 | receiver and argument | both |
+| a long object's zeroing | the new object | its length and body |

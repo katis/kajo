@@ -819,6 +819,28 @@ extension SizeReadBeforeAllocationTests {
         #expect(end == "loads", "\(end)")
     }
 
+    /// 123, whose receiver of 300 000 bytes polls in its own copy. The argument
+    /// is exchanged in that poll, and its count was read at the start: with a
+    /// short String, whose end the second copy would pass, and with a longer
+    /// one of two-byte characters, which it would cut. (The review's probe.)
+    @Test(arguments: [("ab", false), ("\u{e9}", false), ("\u{e9}", true)])
+    func theArgumentOfAConcatenationBesideABecome(_ to: String, _ broken: Bool) throws {
+        let rig = try SizeRig(.offload) { $0.startOverSwitches.argumentNotCompared = broken }
+        let x = 300_000, old = 99_999, new = to == "ab" ? to : String(repeating: to, count: 100_000)
+        let a = rig.string(String(repeating: "x", count: x))
+        let b = rig.string(String(repeating: "y", count: old)), c = rig.string(new)
+        let r = try rig.beside(WellKnown.string, ("join:with:", [a, b]), ("become:with:", [b, c]))
+        let v = rig.vm.result(of: r.first), bytes: [UInt8] = v.isObject ? rig.vm.inspect { $0.bytes(of: v) } : []
+        let right = bytes == Array((String(repeating: "x", count: x) + new).utf8)
+        let line = "size-read 123 argument to=\(to) broken=\(broken) second=\(rig.text(r.second)) order=\(r.order) result=\(bytes.count) right=\(right) utf8=\(String(validating: bytes, as: UTF8.self) != nil) \(rig.again)"
+        print(line)
+        #expect(r.order == "parked=poll" && rig.text(r.second) == "1", "the order was not made: \(line)")
+        #expect(broken ? bytes.count == x + old && line.contains("utf8=false") : right && rig.rounds == 1, "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
     /// An object offered to the next round is held across no wait but the
     /// polls that read a long object: a slow allocation, and 129's wait for a
     /// full bucket, begin with none.

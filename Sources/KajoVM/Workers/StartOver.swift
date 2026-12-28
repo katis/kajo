@@ -75,6 +75,9 @@ struct StartOverTestSwitches: Sendable {
     /// After a poll that parked a polled loop compares its objects' counts
     /// alone (`BodySeen`), as before the module.
     var pollsCompareCounts = false
+    /// 123 copies its argument by the count it read before the polls of its
+    /// receiver's copy, and does not look at it again.
+    var argumentNotCompared = false
     /// An object changed in a poll fails the primitive that was copying it, as
     /// before the module.
     var changedPollFails = false

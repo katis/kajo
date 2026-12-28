@@ -410,7 +410,15 @@ func stringPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         let a = Int(om.count(of: r)), b = Int(om.count(of: c.arg0))
         let s = m.newString(count: a + b)
         if s == .none { return .none }
-        guard m.fillFresh(s, 0, from: r, 0, a), m.fillFresh(s, a, from: c.arg0, 0, b) else { return .none }
+        // The receiver's copy may poll, and `b` was read before it: the
+        // argument is compared too, before it is copied.
+        let argument = a > ByteWork.chunk ? BodySeen(om, c.arg0) : nil
+        guard m.fillFresh(s, 0, from: r, 0, a) else { return .none }
+        if let argument, !argument.holds(m, c.arg0), !m.startOverSwitches.argumentNotCompared {
+            m.startOverAfterPoll(s, whole: true)
+            return .none
+        }
+        guard m.fillFresh(s, a, from: c.arg0, 0, b) else { return .none }
         return s
     case 124, 136:
         guard c.argc == 1, m.isText(r), c.arg0.isSmallInteger else { return .none }
