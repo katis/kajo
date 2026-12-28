@@ -24,7 +24,8 @@ build with no sanitizer, 5 to 24 slow rounds of 24 and waits of 0.2
 to 1.1 s with a spare runner idle, where the same binary with the
 count kept across a sleep had 0 slow rounds in every row. The test
 stays red in the plain `tsan` gate, and thin in the loaded one, until
-the fix: a brief of its own, the run slots' model first.
+the fix: a brief of its own, the run slots' model first
+(`docs/modules/watcher-count-across-sleep.md`, 2026-12-28).
 
 1. An allocation made after a size was read (157;
    `docs/modules/size-read-before-allocation.md`, "As measured"). Part 1
@@ -199,8 +200,12 @@ the fix: a brief of its own, the run slots' model first.
    remove, or to say the word.
  - `foreign-iphone` passed its first weekly reading (2026-12-28, 298 s)
    and the script's device loop ran with a device. The iPad was
-   "unavailable" that night: `matrix-ipad` and `foreign-ipad` did not
-   run, and no launch on the iPad exists (145).
+   "unavailable" that night. Its two rows ran by hand at noon the same
+   day, the same product code, after the owner unlocked it:
+   `matrix-ipad` 1032 s and `foreign-ipad` 315 s, its first run, both
+   green (`~/kajo-scratch/weekly-ipad/2026-12-28/`). Neither has been
+   in a weekly run of its own: a locked iPad reads "unavailable" or
+   "connected (no DDI)" and the script passes it by (145).
  - 58d57155 and 2dfc07ea do not pass alone (`InvariantsTests`;
    `check-tier-test`, read): a bisect that lands on either reads a
    failure that is not its own (145).
@@ -481,7 +486,8 @@ with them.
 A primitive's checks in its own stop (157) and what a worker keeps
 across a stop (156): the weekly run of 2026-12-28 ran them, green in
 every gate but plain `tsan` (another test), `test-release` whole and
-the weekly's `linux` included. The iPhone's rows passed; they launch
-apps and do not make these orders. No iPad.
+the weekly's `linux` included. The iPhone's rows passed, and the
+iPad's by hand the same day; they launch apps and do not make these
+orders.
 No resumed image was served from an app or on a device with decision
 141's rule; no image of the new kernel was tried in an older VM.
