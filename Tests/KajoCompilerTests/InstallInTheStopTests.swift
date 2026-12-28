@@ -167,12 +167,12 @@ private final class StopRig: @unchecked Sendable {
     private let driver: Oop
     private var pending: [Int] = []
 
-    init(stress: StressFlags = [], nursery: Int = 0, _ configure: (inout OwnStopTestSwitches) -> Void = { _ in }) throws {
+    init(stress: StressFlags = [], nursery: Int = 0, workers: Int = 2, _ configure: (inout OwnStopTestSwitches) -> Void = { _ in }) throws {
         var c = ObjectMemoryConfig()
         c.stress = stress
         image = try Image.load(image: try StopRig.built(), config: c)
         var vc = VMConfig()
-        vc.backgroundWorkers = 2
+        vc.backgroundWorkers = workers
         vc.nursery.bytes = nursery
         vc.marking.enabled = false
         vc.relocation.enabled = false
@@ -412,24 +412,36 @@ private func becomeRound(_ configure: Configure = { _ in }) throws -> StopRound 
 /// dictionary still has and four earlier versions that nothing names:
 /// the redefinition collects once, at the first stub or, with room left for
 /// `room` Arrays (a stub takes about three), at a later one.
+///
+/// One background worker. The removals leave the worker that ran them a block
+/// it goes on filling; with two workers the redefinition ran on it or on the
+/// other as it fell out, and the room measured in one VM was not the room of
+/// the next: six stubs could fit with no collection (the second review).
 private func versionsRound(room: Int, _ configure: Configure = { _ in }) throws -> StopRound {
     /// `most` Arrays, then `message`. Answers it, and the Arrays there was
     /// room for.
     func once(most: Int, _ message: String, _ name: String) throws -> (StopRound, filled: Int) {
-        let rig = try StopRig(configure)
+        let rig = try StopRig(workers: 1, configure)
         let s = rig.cls(rig.s), om = rig.image.om
+        let removedBy = Count(), redefinedBy = Count()
+        let removal = AtOwnStop(rig.vm, primitive: 98) { k in removedBy.n.store(k, ordering: .relaxed) }
         #expect(try rig.run("removeVersionsIn:", [s]) == "1")
+        removal.remove()
         let versions = rig.vm.inspect { om in om.allInstances(of: WellKnown.method).filter { om.load($0, MethodLayout.methodClass) == s }.count }
         let filled = Count(), collections = om.counters.collections, forwarded = om.counters.forwardedObjects
-        let at = AtOwnStop(rig.vm, primitive: 146) { k in filled.n.store(fillHeap(rig, worker: k, most: most), ordering: .relaxed) }
+        let at = AtOwnStop(rig.vm, primitive: 146) { k in
+            redefinedBy.n.store(k, ordering: .relaxed)
+            filled.n.store(fillHeap(rig, worker: k, most: most), ordering: .relaxed)
+        }
         let answer = try rig.run(message, [s])
         at.remove()
         let c = om.counters.collections - collections, n = om.counters.forwardedObjects - forwarded
-        let f = filled.n.load(ordering: .relaxed)
-        return (try round(name, rig, (answer, "none", versions == 6 && c == 1), heap: "versions=\(versions) filled=\(f) collections=\(c) forwarded=\(n)"), f)
+        let f = filled.n.load(ordering: .relaxed), by = (removedBy.n.load(ordering: .relaxed), redefinedBy.n.load(ordering: .relaxed))
+        return (try round(name, rig, (answer, "none", versions == 6 && c == 1),
+                          heap: "removedBy=\(by.0) redefinedBy=\(by.1) versions=\(versions) filled=\(f) collections=\(c) forwarded=\(n)"), f)
     }
-    // The same image fills the same way: a first redefinition, refused for
-    // its specification, says how far.
+    // The same image fills the same way, on the same worker: a first
+    // redefinition, refused for its specification, says how far.
     let most = room == 0 ? Int.max : try once(most: .max, "redefine:", "versions, the room").filled - room
     return try once(most: most, "dropB:", "versions room=\(room)").0
 }

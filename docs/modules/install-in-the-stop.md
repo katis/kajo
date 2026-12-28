@@ -426,6 +426,15 @@ kernel cannot make the orders of position 4: nothing in Smalltalk
 stands between a primitive's checks and its stop, and `addSelector:`,
 `removeSelector:` and a redefinition take one lock.
 
+**A test repaired later** (2026-12-28, the size read before an allocation, its
+second review). The versions tests measured a heap's room in one VM and used it
+in the next, and which of two workers ran the redefinition was not made. The
+removals leave their worker a block with 31 896 bytes free: when the same
+worker redefined, six stubs fitted and nothing collected
+(`~/kajo-scratch/size-read-before-allocation/fix3/before-B2-forced.txt`). Their
+VMs have one background worker now, and the line names who removed and who
+redefined.
+
 ### The heavy checks
 
 On 891817e9, the last commit that changes code. The commit after it changes
