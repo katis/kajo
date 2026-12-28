@@ -71,7 +71,12 @@ Each rule off, by its shortest trace:
 
 ## Not modelled
 
-The cap (`holders - away < cap` decides who may dequeue: throughput, not a
+That an act may give no runner: in the model an act takes the work under
+the lock; in the code it signals an idle runner or starts a spare and ends
+the count, and that runner finds no slot when the looper is back in Kajo
+code by then, so the work waits for another slice's worth of counted looks.
+Claim 2, and FFI-22 with it, say that the watcher acts, no more. The cap
+(`holders - away < cap` decides who may dequeue: throughput, not a
 wake); the outside signals' head (`pushExternal`: the same pair as the
 hint); the watcher's second look at a call and the spares it starts; the
 stop's and the round opener's side of the worker's word (the
