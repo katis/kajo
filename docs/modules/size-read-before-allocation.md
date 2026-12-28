@@ -840,3 +840,17 @@ of 20 (`bar/release-20-final/`), debug (`fix2/final-debug.txt`).
 
 Left to the night: `linux`, `tsan-load`, `seeded`, `soak`, and the native
 gates, `test-release`, `fuzz`, `new-check`, `ab` and `matrix-mac`.
+
+### After the second review
+
+It read 408bc41a to 5c4d12b4 and the two unexplained reds: no serious fault,
+two small findings. Runs are in `fix3/`.
+
+**An offer outlived a check that met a change.** `startOverAfterPoll` with
+nothing to offer left an earlier round's offer in place. In 130 or 131 a small
+old String could be offered, the receiver become long, the check poll with the
+offer held, and a second exchange make the receiver short again with the first
+count: the third round then took an object held across polls, which could have
+been relocated, and filled it with raw stores. The offer ends there now. Test
+`aChangeInThePollsOfACheckLeavesNoOffer`, on the function itself; the whole
+order, two exchanges in exact places, is by reading.

@@ -147,14 +147,20 @@ extension Machine {
     /// copies from, and it has written into nothing but its own new object
     /// `fresh` (or none yet): it starts over, `fresh` offered when it is still
     /// what was made (`whole`). The next round writes every slot or byte of
-    /// it again. The primitive answers `.none` after this.
+    /// it again. With nothing to offer an earlier round's offer ends here: it
+    /// was held across these polls. The primitive answers `.none` after this.
     ///
     /// Each such round needs another stop that changed one of its objects.
     func startOverAfterPoll(_ fresh: Oop = .none, whole: Bool = false) {
         let w = unsafe workerOf(state)
         guard unsafe w.pointee.primitiveMethod != 0 && w.pointee.held == 0 && w.pointee.startOver.way == .startsOver,
               !startOverSwitches.changedPollFails else { return }
-        _ = whole ? startOver(offering: fresh) : startOver()
+        if whole {
+            _ = startOver(offering: fresh)
+        } else {
+            withdrawOffer()
+            _ = startOver()
+        }
     }
 
     /// The old object the last round was given, if it is what is asked for.

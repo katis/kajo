@@ -862,6 +862,34 @@ extension SizeReadBeforeAllocationTests {
         #expect(end == "loads", "\(end)")
     }
 
+    /// The same for a poll that found an object changed with nothing made yet
+    /// (130 and 131, in the check of a long object's bytes): an earlier round's
+    /// offer ends there, or a later round would take a small old object that
+    /// was held across the check's polls.
+    @Test func aChangeInThePollsOfACheckLeavesNoOffer() throws {
+        let rig = try SizeRig(.offload)
+        let held: [Int] = unsafe rig.vm.host { w in
+            let m = unsafe Machine(state: UnsafeMutableRawPointer(w).assumingMemoryBound(to: InterpreterState.self))
+            let o = m.allocateOld(WellKnown.string, count: 5, bytes: true, keeping: .none)
+            // As inside a primitive's call: the word that says so. No wait
+            // from here to its clearing.
+            unsafe w.pointee.primitiveMethod = o.raw
+            _ = m.startOver(offering: o)
+            let before = unsafe w.pointee.startOver.offered
+            unsafe w.pointee.startOver.wanted = false
+            m.startOverAfterPoll()
+            let after = unsafe w.pointee.startOver.offered, wanted = unsafe w.pointee.startOver.wanted
+            m.withdrawOffer()
+            unsafe w.pointee.startOver.wanted = false
+            unsafe w.pointee.primitiveMethod = 0
+            return [before, after, wanted ? 1 : 0]
+        }
+        print("size-read offer after a check held=\(held[0] >= 0) after=\(held[1]) startsOver=\(held[2])")
+        #expect(held[0] >= 0 && held[1] == -1 && held[2] == 1, "\(held)")
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
     /// 129 with its bucket at the largest and no hole: it waits for a
     /// collection as an allocation does, and the text is exchanged in that
     /// wait. The bucket holds dead Symbols, so the collection makes room.
