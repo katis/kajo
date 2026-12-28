@@ -16,9 +16,12 @@ import KajoForeign
 @testable import KajoVM
 
 /// Makes the order: each call of the looper stays in C until the watcher
-/// has done one look, and the next goes away only once the watcher sleeps.
-/// No clock decides anything; a wait that runs out is counted and read as a
-/// failed test.
+/// has done one look, the watcher ends that look only once C has returned,
+/// and the next call goes away only once the watcher sleeps. A wait that
+/// runs out is counted and read as a failed test. One gap is left: a worker
+/// taken off its core between C's return and its word "inside" for the half
+/// millisecond to the next look has its call seen at two looks, and the
+/// older rule acts; such a round is void.
 private final class OneLookACall: Sendable {
     let vm = Mutex<ShellVM?>(nil)
     let armed = Atomic<Bool>(false), acted = Atomic<Bool>(false)
@@ -32,6 +35,8 @@ private final class OneLookACall: Sendable {
     /// The looks and the sleeps when the call now in C went away, and when
     /// the last call's look was done.
     let looksBefore = Atomic<Int>(0), sleepsBefore = Atomic<Int>(0)
+    /// The looper's calls that C has returned from.
+    let returned = Atomic<Int>(0)
 
     private func wait(_ cond: () -> Bool) {
         let t0 = Date()
@@ -50,7 +55,18 @@ private final class OneLookACall: Sendable {
             kt_gate_open()
             acted.store(true, ordering: .relaxed)
         }
+        // Between the look and C's return the looper's worker takes no lock
+        // (it waits for `looks`, calls `kt_gate` and comes to `beforeDoor`),
+        // so the watcher may wait for it with the scheduler lock held.
+        let before = returned.load(ordering: .sequentiallyConsistent)
+        let inC = calls.load(ordering: .sequentiallyConsistent) > before
         looks.wrappingAdd(1, ordering: .sequentiallyConsistent)
+        if inC { wait { returned.load(ordering: .sequentiallyConsistent) > before } }
+    }
+
+    /// The looper's worker: C has returned, the worker is still away.
+    func beforeDoor() {
+        if armed.load(ordering: .relaxed) { returned.wrappingAdd(1, ordering: .sequentiallyConsistent) }
     }
 
     /// The looper's worker, inside the VM, just before its word says "away":
@@ -66,7 +82,7 @@ private final class OneLookACall: Sendable {
             heldInside.wrappingAdd(1, ordering: .relaxed)
         }
         looksBefore.store(looks.load(ordering: .sequentiallyConsistent), ordering: .relaxed)
-        calls.wrappingAdd(1, ordering: .relaxed)
+        calls.wrappingAdd(1, ordering: .sequentiallyConsistent)
     }
 
     /// The looper's worker, away, before C is called: until one look is done.
@@ -97,13 +113,23 @@ extension ForeignCSuites {
         /// finds the work waiting and every runner away, and sleeps before
         /// the next call with the work still waiting. At the slice's worth
         /// of such looks the watcher gives the work a runner. The broken
-        /// variant finds the same at all forty and never acts.
+        /// variant finds the same at all forty and never acts. Up to eight
+        /// rounds, until one is not void.
         @Test(arguments: [false, true])
         func theCountOutlivesTheWatchersSleep(broken: Bool) throws {
+            for round in 1...8 {
+                if try !isVoid(broken: broken, round: round) { return }
+            }
+            Issue.record("in every one of eight rounds a call was seen at two looks")
+        }
+
+        /// One round; answers whether it was void, else asserts.
+        private func isVoid(broken: Bool, round: Int) throws -> Bool {
             let order = OneLookACall()
             var sw = ForeignTestSwitches()
             sw.awaySeam = order.seam
             sw.afterAway = { if $0 == 1 { order.afterAway() } }
+            sw.beforeDoor = { if $0 == 1 { order.beforeDoor() } }
             sw.watcherBeforeSleep = { order.sleeps.wrappingAdd(1, ordering: .sequentiallyConsistent) }
             sw.watcherCountEndsAtSleep = broken
             let vm = try foreignShell(sw, workers: 1)
@@ -129,15 +155,16 @@ extension ForeignCSuites {
             let c = vm.vm.counters
             let acted = order.acted.load(ordering: .relaxed), counted = order.counted.load(ordering: .relaxed)
             let atAct = order.countedAtAct.load(ordering: .relaxed), ranOut = order.ranOut.load(ordering: .relaxed)
-            print("foreign waited count: broken=\(broken) ended=\(ended) ran=\(String(describing: ran)) acted=\(acted) countedAtAct=\(atAct) sliceLooks=\(sliceLooks) counted=\(counted) looks=\(order.looks.load(ordering: .relaxed)) calls=\(order.calls.load(ordering: .relaxed)) sleptBetween=\(order.heldInside.load(ordering: .relaxed)) ranOut=\(ranOut) twice=\(c[.watcherTwice]) watcherWaited=\(c[.watcherWaited]) acts=\(c[.watcherActs]) sparesStarted=\(c[.sparesStarted])")
+            print("foreign waited count: broken=\(broken) round=\(round) ended=\(ended) ran=\(String(describing: ran)) acted=\(acted) countedAtAct=\(atAct) sliceLooks=\(sliceLooks) counted=\(counted) looks=\(order.looks.load(ordering: .relaxed)) calls=\(order.calls.load(ordering: .relaxed)) sleptBetween=\(order.heldInside.load(ordering: .relaxed)) ranOut=\(ranOut) twice=\(c[.watcherTwice]) watcherWaited=\(c[.watcherWaited]) acts=\(c[.watcherActs]) sparesStarted=\(c[.sparesStarted])")
             #expect(ended && ranOut == 0, "the order was not made")
-            #expect(c[.watcherTwice] == 0, "a call was seen at two looks: the older rule acts for it")
+            if c[.watcherTwice] > 0 { return true }
             #expect(counted >= sliceLooks, "only \(counted) looks found the work waiting and every runner away")
             if broken {
                 #expect(!acted && counted >= 4 * sliceLooks, "with the count ended at every sleep the watcher acted: \(acted), after \(atAct) of \(counted)")
             } else {
                 #expect(acted && atAct == sliceLooks, "\(counted) looks found the work waiting and every runner away, the watcher acted: \(acted), after \(atAct)")
             }
+            return false
         }
     }
 }
