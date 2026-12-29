@@ -14,7 +14,10 @@ Nothing here blocks work.
    answer of 2026-12-27): a measured study of a reserve in each
    worker's eden with the collection at the next bytecode boundary,
    and a stop that changes objects only between bytecodes as the other
-   way; numbers before any design. Not briefed.
+   way; numbers before any design. Briefed
+   (`docs/modules/no-park-in-primitive-study.md`, with the rule its
+   recommendation follows written first); a study, it changes nothing
+   of the product. Not yet measured.
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
