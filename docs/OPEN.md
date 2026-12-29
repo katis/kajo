@@ -26,14 +26,28 @@ Nothing here blocks work.
 2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
    2026-12-29, 5878 s four nights before, and its bound was raised
    from 10800 to 14400 so that a night does not end red on a clock.
-   Its length is the compiler's shard (9637 s) and in it the calling-C
-   suites, one at a time: 152 tests, 7898 s together (6694 the night
-   before). One of them, `terminateTwiceWhileCHolds`, is 1261 s of
-   that (1844 the night before); the next is 477.
-   `aRunWithAnEphemeronEnds` read 1143 s one night and 2420 the next;
-   whether it runs in the chain was not read.
-   To do: read why that one test takes twenty minutes there, split
-   the chain, and put a gate's own seconds into the margins table.
+   Its length is the calling-C suites, which run one at a time. Tried
+   on 2026-12-29 under a rule written first, and not kept: those
+   suites as a fifth shard, a process of their own. The gate passed
+   with the same 1397 tests and no report, and took 9624 s; the rule
+   asked for 8500 or less. The calling-C shard alone ran 8703 s (144
+   tests as the runner counts them; the compiler's other 373 took
+   5719 s, the VM's 817 took 3482 s), so the chain is work, not a
+   wait for a thread, and the gate is as long as the chain wherever
+   it runs. In a process of its own `terminateTwiceWhileCHolds` read
+   318 s for its two cases, where it read 1261 s inside the
+   compiler's shard: that part was the wait. The longest there are
+   `anAddressNamedOnlyBy176sArrayKeepsItsMemory` (640 s, two cases)
+   and `everyWorkerInCThenTheAskedNumberRunAndAnIdleVMWakesNothing`
+   (456 s). `aRunWithAnEphemeronEnds` is not in the chain: it stayed
+   in the compiler's shard and read 2785 s there (1143 and 2420 on
+   the nights before); how much of that is its body was not read.
+   The plain test gate read 774 s with the split and 831 s without
+   it, one run each.
+   To do: cut the chain itself into two or three processes, each one
+   at a time inside, under a rule written first; read why the longest
+   tests take minutes under the sanitizer; and put a gate's own
+   seconds into the margins table.
 
 ## With the owner
 
