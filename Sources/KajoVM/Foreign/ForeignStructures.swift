@@ -52,6 +52,8 @@ struct ForeignStructureGuard {
     var cls: UInt64
     var layout: UInt64
     var slots: Int32
+    /// The class's index, its own for as long as the root keeps the class.
+    var classIndex: UInt32
     var clsRoot: Int32 = -1
     var layoutRoot: Int32 = -1
 }
@@ -100,9 +102,11 @@ struct ForeignAhead {
 /// Whether every structure's class still has the layout the entry was made
 /// from: the class's variable names the very Array it was read from, which
 /// a root keeps (so no other Array has its oop), and the class's instances
-/// have as many variables. The kernel puts a new Array there whenever a
-/// structure or one nested in it changes, so a changed class never meets an
-/// old layout, on any worker, whatever its line holds.
+/// have as many variables, by the class's own variable and by the VM's format
+/// of it, which is sealed when the class was removed. The kernel puts a new
+/// Array there whenever a structure or one nested in it changes, so a changed
+/// class never meets an old layout, on any worker, whatever its line holds;
+/// that a class removed by the primitive alone does not is the format's.
 ///
 /// `roots`: the roots are compared too, for the table's look-ups (under its
 /// lock: an entry's roots are given back only once it is out of the table):
@@ -121,6 +125,8 @@ func foreignStructuresCurrent(_ vm: VMPointer, _ fs: ForeignState, _ e: ForeignE
         guard om.count(of: c) > UInt64(ForeignStructureClass.layout), om.load(c, ForeignStructureClass.layout).raw == g.layout else { return false }
         let size = om.load(c, ClassLayout.instSize)
         guard size.isSmallInteger, size.smallIntegerValue == Int64(g.slots) else { return false }
+        let format = om.classFormat(UInt64(g.classIndex))
+        guard !format.isSealed, format.namedSlots == Int(g.slots) else { return false }
     }
     return true
 }
@@ -332,7 +338,7 @@ private func foreignReadStructure(_ m: Machine, _ c: Oop, into out: inout Foreig
         out.fields.append(ForeignStructureField(type: t, inner: -1, offset: Int32(f.offset)))
     }
     if !out.guards.contains(where: { $0.cls == c.raw }) {
-        out.guards.append(ForeignStructureGuard(cls: c.raw, layout: layout.raw, slots: Int32(format.namedSlots)))
+        out.guards.append(ForeignStructureGuard(cls: c.raw, layout: layout.raw, slots: Int32(format.namedSlots), classIndex: UInt32(index)))
     }
     var k = 0
     for (i, f) in shape.fields.enumerated() where f.kind == ForeignStructureKind.open {
@@ -538,7 +544,7 @@ private func foreignPack(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ 
 /// The cells of the `ExternalBytes` a call's address fields name, in the
 /// call's own memory (room for the plan's `addresses`), which no Process can
 /// write. The Array made ahead names them too, to hold them.
-struct ForeignFieldCells {
+@safe struct ForeignFieldCells {
     var at: UnsafeMutableRawPointer
     var count = 0
 }
@@ -591,7 +597,8 @@ func foreignStructureArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntr
 /// What a park can change is looked at again: the numbers and the Array have a
 /// size nothing changes; a planned instance is made only after the layouts
 /// were compared since the last park, with no wait between (and one that parks
-/// in its own wait is not placed when its class changed there, `.readsAgain`).
+/// in its own wait is not placed when its class changed there, `.readsAgain`);
+/// an address's slot count is read as it is made (`allocateInstanceNow`).
 /// No walk answers the Array while the call has it (`pendingBuildingObjects`).
 @inline(never)
 private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
@@ -659,8 +666,8 @@ private func foreignFitsAhead(_ m: Machine, _ e: ForeignEntry, _ a: ForeignAhead
 }
 
 /// The Array of what was made ahead as its root names it now: an Array
-/// still, with at least `room` slots (a stop may have run since it was made,
-/// and a Process that found it could have exchanged it); else `.none`.
+/// still, with at least `room` slots; else `.none`. No walk answers it, so no
+/// Process can have exchanged it: checked, not leaned on.
 private func foreignHoldNow(_ m: Machine, _ vm: VMPointer, _ root: Int, _ room: Int) -> Oop {
     let hold = Oop(raw: unsafe foreignRootNow(vm, root))
     guard hold.isObject, m.classIndex(of: hold) == WellKnown.array, m.om.count(of: hold) >= UInt64(room) else { return .none }
@@ -679,9 +686,9 @@ private func foreignAllocateEight(_ m: Machine, _ cls: UInt64, keeping keep: Oop
 
 // MARK: - after the call
 
-/// Object `i` of those made ahead, when it is still what was made there (a
-/// Process that found the Array while C ran could have put another in its
-/// place).
+/// Object `i` of those made ahead, when it is still what was made there (the
+/// walks answer the objects, not their Array: a Process that found one while C
+/// ran could have exchanged it for another).
 @inline(__always)
 private func foreignTake(_ om: ObjectMemory, _ hold: Oop, _ i: Int, _ classIndex: UInt64, count: UInt64) -> Oop {
     guard hold != .none else { return .none }

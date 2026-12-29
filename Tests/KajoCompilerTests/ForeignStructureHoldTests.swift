@@ -245,6 +245,9 @@ extension ForeignCSuites {
             #expect(waitUntil("foreign.structure.number") {
                 t.isDone || AwayWord.state(unsafe state.shared(1).pointee.away.load(ordering: .relaxed)) == AwayWord.inside
             })
+            // `storesRedone` is a plain word of worker 1's: read in a stop it
+            // would wait for the spin that waits for this thread. So the
+            // checked store is given time, and a round it did not use is void.
             if raw { #expect(waitUntil("foreign.structure.number.done") { t.isDone }) } else { usleep(useconds_t(1000 * round)) }
             t.vm.stepSwitch(step)
             #expect(waitUntil("foreign.structure.done") { t.isDone })

@@ -66,8 +66,9 @@ enum AllocationWay: UInt8 {
     case goesOn
     /// As `goesOn`, for an instance of a class whose slot count was read:
     /// it answers no object when the class has another shape now, and its
-    /// caller reads the count again (`allocateInstanceNow`) or starts over
-    /// (`foreignMakeAhead`). `allocateCounted` alone sets it.
+    /// caller reads the count again (`allocateInstanceNow`, which reads it as
+    /// it allocates) or starts over (`foreignMakeAhead`, whose count is older:
+    /// `allocateCounted`).
     case readsAgain
 }
 
@@ -250,7 +251,8 @@ extension Machine {
         return o
     }
 
-    /// An instance whose slot count was read since the last park, or the debug
+    /// An instance whose slot count was read earlier (a structure's call: from
+    /// its binding's plan) and looked at since the last park, or the debug
     /// build says so. It goes on after a park of its own wait, but answers no
     /// object when the class changed there.
     @inline(__always)
@@ -264,8 +266,7 @@ extension Machine {
     /// the object may have fewer slots than the caller last saw.
     func allocateInstanceNow(_ cls: UInt64, keeping extra: Oop) -> Oop {
         while true {
-            sizesReadFromHere()
-            let o = allocateCounted(cls, slots: om.classFormat(cls).namedSlots, keeping: extra)
+            let o = goingOn(.readsAgain) { allocate(cls, slots: om.classFormat(cls).namedSlots, keeping: extra) }
             let w = unsafe workerOf(state)
             if unsafe o != .none || !w.pointee.startOver.wanted { return o }
             unsafe w.pointee.startOver.wanted = false

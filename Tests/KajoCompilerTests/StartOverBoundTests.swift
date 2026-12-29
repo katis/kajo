@@ -386,9 +386,11 @@ struct StartOverBoundTests {
         #expect(r.rounds == 1, "\(r.line)")
     }
 
-    /// A call that neither ends nor goes on fails its test and leaves nothing
-    /// running.
-    @Test func aCallThatDoesNotEndIsEnded() throws {
+    /// A Process that neither ends nor starts over, a loop in Smalltalk, fails
+    /// its test and leaves nothing running. (Not a primitive in its rounds: a
+    /// terminate does not reach one, SAFE-20. The heap's room given back ends
+    /// that, which `letGo` does first.)
+    @Test func aLoopThatDoesNotEndIsTerminated() throws {
         let b = BoundConfig(nursery: 65536, young: .offload)
         let rig = try BoundRig(boundImage, "D", b)
         do {

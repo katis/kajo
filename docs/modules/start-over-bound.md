@@ -5,8 +5,9 @@
 Brief, 2026-12-29, by the main session. Asked by the owner on 2026-12-29
 (a question dialog after decision 161: the rounds with no bound are
 fixed "after the lookup work"). Item 2 of `docs/OPEN.md`, "Next, in
-order". Parts 1 to 3 are built ("As measured", "As built"); the review, the
-heavy checks and the cost rule are not done.
+order". Parts 1 to 3 are built ("As measured", "As built")
+and were reviewed twice ("After the review", "After the second review"); the
+heavy checks and the cost rule's readings are not done.
 
 ## What it is
 
@@ -339,8 +340,8 @@ parked since the last look, the layouts are compared (`foreignStructuresCurrent`
 before each instance, with no wait between, and the call starts over when they
 differ. That is one comparison for all the counts of the plan, and it covers a
 removed class. The numbers and the Array have a size nothing changes.
-`allocateCounted` is the one way an instance goes on after a park, and a debug
-build reports there a count not looked at since the last one, which the check
+A structure's call makes its instances by `allocateCounted`, and a debug build
+reports there a count not looked at since the last one, which the check
 of SAFE-22 did not see. Switch `plannedNotLooked`; test
 `aClassThatChangesInAParkOfTheMaking`, a class that got a variable and one that
 was removed.
@@ -361,8 +362,28 @@ of the word in place of eight.
 
 **The smaller points.** 160 asks for the registration again after the Array's
 wait (without it the replaced Semaphore's Process got the request:
-`build/r2-160-before.txt`). The stop verifier reports an offer left when a
+`build/r2-160-before.txt`; there is no switch for it). The stop verifier reports an offer left when a
 worker leaves the VM. A case of the suite that does not end tells its Process
-to end and finishes its VM (`aCallThatDoesNotEndIsEnded`), and the case beside
+to end and finishes its VM (`aLoopThatDoesNotEndIsTerminated`), and the case beside
 the collector fails when nothing parked. The red test above is repaired
 (569b2c0b).
+
+### After the second review
+
+2026-12-29. It read 8258620f to 3913ed04 and found both faults closed.
+
+- **The debug check went blind after an address was made ahead**:
+  `allocateInstanceNow` said for the whole primitive that sizes were read. It
+  reads its own count as it allocates and says nothing now; the check is
+  `foreignMakeAhead`'s alone. Case `nested` of
+  `aClassThatChangesInAParkOfTheMaking`: an address, then a nested structure.
+- **A class removed by the primitive alone** (`primRemoveClass:as:`) kept its
+  layout and its variable count, so the look passed. The look compares the
+  VM's own format of the class as well: not sealed, and the count. One load a
+  class, at every call with a structure. Case `removeRaw`.
+- The cases of a removed class count its instances, 0, and 1 with the look left
+  out, in a release build too.
+- `ForeignFieldCells` holds a pointer and is `@safe` as `ForeignArena` is. The
+  gate had not said so: it counted warnings by a pattern that the toolchain's
+  colour codes break. It reads past them now (`scripts/plain-log.sh`), and a
+  clean build of 3913ed04 counts that one warning and no other.

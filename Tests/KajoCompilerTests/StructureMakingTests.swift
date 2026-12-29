@@ -18,8 +18,8 @@ import KajoForeign
 private func quoted(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self).replacingOccurrences(of: "'", with: "''") }
 
 private let makingImage: [UInt8] = {
-    func load(_ name: String, _ fields: [String]) -> String {
-        "{ #category : #a }\nMaking class >> \(name) [\n\t^ [Smalltalk readTonel: '\(quoted(structureSource("SPair", fields).1))'. 'done'] on: Error do: [:e | e messageText]\n]\n\n"
+    func load(_ name: String, _ fields: [String], of cls: String = "SPair") -> String {
+        "{ #category : #a }\nMaking class >> \(name) [\n\t^ [Smalltalk readTonel: '\(quoted(structureSource(cls, fields).1))'. 'done'] on: Error do: [:e | e messageText]\n]\n\n"
     }
     let probe = """
     Class { #name : #Making, #superclass : #Object, #classVars : [ 'Kept' ] }
@@ -37,6 +37,24 @@ private let makingImage: [UInt8] = {
     ]
 
     { #category : #a }
+    Making class >> removeRaw [
+    \t"The primitive alone: the kernel does not forget the layouts."
+    \t| r |
+    \tr := Smalltalk primRemoveClass: (Smalltalk classNamed: 'SPairSub') as: #AnObsoleteSPairSub.
+    \tr isString ifTrue: [^ r].
+    \tr := Smalltalk primRemoveClass: (Smalltalk classNamed: 'SPair') as: #AnObsoleteSPair.
+    \t^ r isString ifTrue: [r] ifFalse: ['done']
+    ]
+
+    { #category : #a }
+    Making class >> mix [
+    \t"An address, then a structure in the structure: made ahead in that order."
+    \t| s |
+    \ts := [FS mix: 7 b: 1.5 hold: 0] on: ForeignError do: [:e | ^ e messageText].
+    \t^ s class name , ' ' , s in class name , ' ' , s in b printString
+    ]
+
+    { #category : #a }
     Making class >> arrays [
     \t"Every Array there is."
     \t^ Array allInstances
@@ -44,8 +62,11 @@ private let makingImage: [UInt8] = {
 
 
     """ + load("wider", ["a <Int64>", "b <Double>", "c <Int64>"]) + load("widerStill", ["a <Int64>", "b <Double>", "c <Int64>", "d <Int64>"])
+        + load("widerOne", ["b <Double>", "c <Int64>"], of: "SOne") + load("widerOneStill", ["b <Double>", "c <Int64>", "d <Int64>"], of: "SOne")
+    let mix = "\n{ #category : #calls }\nFS class >> mix: a <Int64> b: b <Double> hold: h <UInt32> ^<Pointer[SMix]> [\n\t<cfunction: 'kts_pair_pointer'>\n]\n\n"
     let files = try! KernelBuild.sources(in: [kernelDirectory]) + structureClasses
-        + [("FS.class.st", Array(structureBindingsSource.utf8), nil), ("Making.class.st", Array(probe.utf8), nil)]
+        + [structureSource("SOne", ["b <Double>"]), structureSource("SMix", ["p <ExternalAddress>", "in <SOne>"])]
+        + [("FS.class.st", Array((structureBindingsSource + mix).utf8), nil), ("Making.class.st", Array(probe.utf8), nil)]
     return try! KernelBuild.build(files).image
 }()
 
@@ -149,11 +170,11 @@ private final class MakingRig {
 
     /// `call` held in its making while `beside` runs to its end. Neither is
     /// released.
-    func beside(_ sel: String, _ held: (VM) -> Void = { _ in }) throws -> (call: Oop, beside: Oop) {
+    func beside(_ sel: String, caller: String = "call", answers: String = "SPair 7 1.5", _ held: (VM) -> Void = { _ in }) throws -> (call: Oop, beside: Oop) {
         // Resolved, and called once by its worker's line.
-        #expect(try run("call") == "SPair 7 1.5" && run("call") == "SPair 7 1.5")
+        #expect(try run(caller) == answers && run(caller) == answers)
         making.arm()
-        let call = try spawn("call")
+        let call = try spawn(caller)
         guard until("inside", { making.worker >= 0 || ended(call) }), making.worker >= 0 else {
             making.letGo()
             throw NotInside()
@@ -182,33 +203,41 @@ private let debugBuild = false
 
 extension ForeignCSuites {
 @Suite(.serialized) struct StructureMakingTests {
-    /// The structure's class gets a third variable, or is removed, in a park of
-    /// the making. No instance of the old count is placed (the class's next
-    /// change would be refused for it), and the call is made again by what the
-    /// class says then. With the look left out one is, and a debug build says so.
-    @Test(arguments: ["wider", "remove"], [false, true])
+    /// The structure's class gets a third variable, or is removed (by the
+    /// kernel, or by the primitive alone), in a park of the making; or the class
+    /// of a structure nested in it changes, which is made after an address that
+    /// reads its own class's count. No instance of the old count, or of the
+    /// removed class, is placed (the class's next change would be refused for
+    /// it), and the call is made again by what the classes say then. With the
+    /// look left out one is, and a debug build says so for each.
+    @Test(arguments: ["wider", "nested", "remove", "removeRaw"], [false, true])
     func aClassThatChangesInAParkOfTheMaking(_ change: String, _ broken: Bool) throws {
+        let nested = change == "nested", removed = change.hasPrefix("remove")
         for nurseryKB in [0, 256] {
             let rig = try MakingRig(nurseryKB: nurseryKB) { $0.plannedNotLooked = broken }
-            let cls = rig.img.classIndex(named: "SPair")!, before = rig.vm.counters[.stopVerifierFailures]
-            let r = try rig.beside(change)
+            let cls = rig.img.classIndex(named: nested ? "SOne" : "SPair")!, before = rig.vm.counters[.stopVerifierFailures]
+            let r = nested ? try rig.beside("widerOne", caller: "mix", answers: "SMix SOne 1.5") : try rig.beside(change)
             let answer = rig.text(r.call), changed = rig.text(r.beside), parks = rig.making.parks
             let reported = rig.vm.counters[.stopVerifierFailures] - before
+            // The instances whose count is not the class's; of a removed class,
+            // all: none was there when it was removed.
             let (slots, wrong): (Int, [Int]) = rig.vm.inspect { om in
                 let n = om.classFormat(cls).namedSlots
-                return (n, change == "remove" ? [] : om.allInstances(of: cls).map { Int(om.count(of: $0)) }.filter { $0 != n })
+                return (n, om.allInstances(of: cls).map { Int(om.count(of: $0)) }.filter { removed || $0 != n })
             }
             // Before the Processes are released: the instances are there still.
-            let next = change == "remove" ? "-" : try rig.run("widerStill")
+            let next = removed ? "-" : try rig.run(nested ? "widerOneStill" : "widerStill")
             let line = "structure making \(change) nursery=\(nurseryKB) broken=\(broken) parks=\(parks) change=\(changed) answer=\(answer) slots=\(slots) wrong=\(wrong) reported=\(reported) next=\(next) rounds=\(rig.vm.mostStartOverRounds)"
             print(line)
             #expect(parks >= 1 && changed == "done", "the order was not made: \(line)")
-            #expect(reported == (broken && debugBuild ? 1 : 0), "\(line)")
-            if change == "remove" {
+            // SMix by its plan, then SOne: two looks are left out there.
+            #expect(reported == (broken && debugBuild ? (nested ? 2 : 1) : 0), "\(line)")
+            if removed {
+                #expect(wrong == (broken ? [2] : []), "\(line)")
                 #expect(answer.contains("no C type"), "\(line)")
             } else {
-                #expect(answer == "SPair 7 1.5" && slots == 3, "\(line)")
-                #expect(broken ? wrong == [2] && next.contains("cannot be reshaped") : wrong.isEmpty && next == "done", "\(line)")
+                #expect(answer == (nested ? "SMix SOne 1.5" : "SPair 7 1.5") && slots == (nested ? 2 : 3), "\(line)")
+                #expect(broken ? wrong == [nested ? 1 : 2] && next.contains("cannot be reshaped") : wrong.isEmpty && next == "done", "\(line)")
             }
             rig.vm.release(r.call)
             rig.vm.release(r.beside)
