@@ -6,7 +6,8 @@ Brief, 2026-12-29, by the main session. A follow-up of decision 159
 (`docs/decisions/159-size-read-start-over.md`), asked by the owner on
 2026-12-29 ("go with your recommendations"). It extends a rule already
 built (row SAFE-23) to the five primitives the row leaves out; it
-decides no new one. Not built.
+decides no new one. Built 2026-12-29 ("As built", at the end); the
+review and the heavy checks are next.
 
 ## What it is
 
@@ -155,3 +156,74 @@ In a receiver that begins with `needle` and ends with `absent`, `absent`
 exchanged with `needle` answered 0, where 299995 was right before and 1 after
 (`part1/probe-short-needle.txt`, the patch beside it; a probe, in no commit).
 120 to 122 and 126 cannot meet it: what they poll over is always large.
+
+## As built
+
+2026-12-29, by the build agent, from cea47ca0.
+
+**The fix** (part 2). Where a helper finds an object changed after a poll
+that parked it calls `readChangedInPoll` (`Workers/StartOver.swift`), which is
+`startOverAfterPoll` with nothing to offer. The primitive answers none, and
+`primitiveSend` runs it again. There are two places: `overChunks` (120, 121,
+122, 126) and `indexOfLong` (134). Nothing else changed: no fallback,
+`primitiveSend`, allocation way or model.
+
+**The disassembly** (`kajo`, release; `fix/disassembly.txt`, and with the
+registers' names left out `fix/ways.txt`):
+
+- Short objects: `stringPrimitive` is the same, instruction for instruction,
+  and so are `sameBytesLong`, `compareBytesLong`, `byteWorkPoll`, `fillFresh`,
+  `primitiveSend` and `interpret`.
+- 134's loop: the call placed in it gave the loop other instructions
+  (`fix/ways-134-in-pollIfDue.txt`). So the search is a function of its own,
+  `searchLong`, the same 325 instructions as `indexOfLong` had
+  (`fix/disassembly-134.txt`). A long search has one call more, for the whole of it.
+- 120, 121, 122 and 126, from the start to the poll and round again: the
+  same instructions with other registers. 126 has one `mov` fewer on its short
+  way, which `stringPrimitive` does not take. After a poll that parked, the comparison
+  has a few `mov` fewer and one load pair for two loads.
+- No function of the change calls `swift_retain` or `swift_release`.
+  `just arc-check` has not run (after the review).
+
+By the brief's rule no cost rule was run: the ways of an object that did not
+change differ in register names, and in 134's one call.
+
+**When it may not start over** (part 3), by reading. None of the three can
+be met by these five, so there is no test of one:
+
+| `startOverAfterPoll` returns when | |
+|---|---|
+| no primitive method is noted | `primitiveSend` stores the method before it runs a primitive (`Interpreter/Send.swift`, `w.pointee.primitiveMethod = method`) and `primitiveAgain` runs inside that. The one other caller of `primitive` is the by-hand broken variant `nativePrimitiveNoSave` (`Native/NativeInterface.swift`): there the primitive fails as before. An interpreter with no VM does not poll |
+| the worker holds an object (`held`) | set in `doesNotUnderstand` (`Send.swift`) and `createProcess` (`Processes/Scheduling.swift`) round their own allocations and 0 again after; no primitive of these five runs between, and the stop verifier (`verifyNothingKept`) reports a park at a poll with the word set |
+| the way is not `startsOver` | `goingOn` alone sets it, round one allocation, and puts it back; none of these five allocates |
+
+**The rule** (part 4). Row SAFE-23 says that the five start over.
+`changedPollFails` reaches them as it was, since they go through
+`startOverAfterPoll`: no second switch. The test is
+`aPolledReadStartsOverBesideABecome`: eight orders (the receiver, and the
+argument of the three that have one) and two in which other objects are
+exchanged, each with the switch off and on. With it on the eight answer what
+"As measured" has.
+
+**It ends** (part 5) as SAFE-20 now says: each further round needs another
+Process's exchange in a poll, and no number bounds those.
+
+**Open: 134's short needle** ("As measured", its last paragraph). It is older
+than this module and is not fixed: the brief leaves to the owner what a
+program sees beyond its table. SAFE-23 says that it is not held. A way: a
+needle that is not large is a chunk at most, so `searchLong` can take its hash
+at the start and compare it after a poll that parked, and start over when it
+differs. To start over after every park instead would not end beside frequent
+stops.
+
+### At the review's stop
+
+- The new test, twenty cases: debug (`fix/debug-3.txt`), release 20 of 20
+  (`bar/release-20/`, `bar/release-20.sum`). In release the order was made in
+  the first, second or third stop of the 400 cases; the test allows 10 000.
+- The suites nearest the change once in debug, 70 tests
+  (`bar/neighbours-debug.txt`): the start-over suites of decision 159, the
+  Strings, the long bytes, the Symbols, the zeroing, the two tables of
+  switches and invariants. The new test's ceiling on its stops came after
+  that run.
+- Not run: `just check`, every gate, every sanitizer, `just arc-check`.

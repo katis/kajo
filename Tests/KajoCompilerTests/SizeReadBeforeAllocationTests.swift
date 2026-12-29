@@ -34,6 +34,11 @@ private let sizeFiles: [(file: String, text: [UInt8])] = miniKernel + [
     Object >> primSymbol [ <primitive: 129> ^ #refused ]
     Object >> primRepaired [ <primitive: 131> ^ #refused ]
     Object >> bytes [ <primitive: 133> ^ -1 ]
+    Object >> primCompare: other [ <primitive: 120> ^ #refused ]
+    Object >> primSame: other [ "The kernel's own fallback for a String." <primitive: 121> ^ false ]
+    Object >> primHash [ <primitive: 122> ^ #refused ]
+    Object >> primScalars [ <primitive: 126> ^ #refused ]
+    Object >> primIndexOf: other from: i [ <primitive: 134> ^ #refused ]
     """),
     extend("Behavior", "Behavior >> basicNew: n [ <primitive: 3> ^ nil ]"),
     tonel("S", ivars: ["a", "b"], "S >> getB [ ^ b ]"),
@@ -146,6 +151,37 @@ private let sizeFiles: [(file: String, text: [UInt8])] = miniKernel + [
     D class >> copyOf: a to: k [ ^ a primFrom: 1 to: k ]
     D class >> textOf: a [ ^ a primText ]
     D class >> repairedOf: a [ ^ a primRepaired ]
+    D class >> compare: a with: b until: cell [
+        "This and the next four send their primitive until the cell is not 0, and answer what the last send did."
+        | v |
+        v := a primCompare: b.
+        [(cell at: 1) = 0] whileTrue: [v := a primCompare: b].
+        ^ v
+    ]
+    D class >> same: a with: b until: cell [
+        | v |
+        v := a primSame: b.
+        [(cell at: 1) = 0] whileTrue: [v := a primSame: b].
+        ^ v
+    ]
+    D class >> hash: a until: cell [
+        | v |
+        v := a primHash.
+        [(cell at: 1) = 0] whileTrue: [v := a primHash].
+        ^ v
+    ]
+    D class >> scalars: a until: cell [
+        | v |
+        v := a primScalars.
+        [(cell at: 1) = 0] whileTrue: [v := a primScalars].
+        ^ v
+    ]
+    D class >> index: a of: b until: cell [
+        | v |
+        v := a primIndexOf: b from: 1.
+        [(cell at: 1) = 0] whileTrue: [v := a primIndexOf: b from: 1].
+        ^ v
+    ]
     D class >> torn: a times: n [
         "The copies that are neither two sevens nor forty nines."
         | i o v torn |
@@ -334,6 +370,7 @@ private final class SizeRig: @unchecked Sendable {
         let v = vm.result(of: p)
         return vm.inspect { om in
             if v == image.nilObject { return "nil" }
+            if v == image.trueObject || v == image.falseObject { return "\(v == image.trueObject)" }
             if v.isSmallInteger { return "\(v.smallIntegerValue)" }
             if v.isObject && om.isBytes(v) { return String(decoding: om.bytes(of: v), as: UTF8.self) }
             return v.isObject ? "an object of class \(om.classIndex(of: v))" : "\(v)"
@@ -358,6 +395,41 @@ private final class SizeRig: @unchecked Sendable {
         let r = vm.stops.dropFirst(stops).first { $0.requester != k && $0.slowest == k }
         at.remove()
         return (a, b, r.map { "parked=\($0.slowestVia)" } ?? "no")
+    }
+
+    /// One stop of the world. When a worker is parked in it inside the
+    /// primitive whose method answers to `selector`, `a` and `b` are exchanged
+    /// there, as `become:` does it, and the cell's first slot is set to 1.
+    func exchange(_ a: Oop, _ b: Oop, insideOf selector: Oop, telling cell: Oop) -> Bool {
+        var made = false
+        unsafe vm.host { w in
+            _ = unsafe stopWorld(vm.state, w, retry: true) { _ in
+                let om = image.om
+                let inside = unsafe (0..<vm.state.pointee.workerCount).contains { k in
+                    let method = unsafe vm.state.worker(k).pointee.primitiveMethod
+                    return method != 0 && om.load(Oop(raw: method), MethodLayout.selector) == selector
+                }
+                guard inside, (try? om.becomeExchange(a, b)) != nil else { return }
+                om.store(cell, 0, Oop(smallInteger: 1))
+                made = true
+            }
+        }
+        return made
+    }
+
+    /// Until `cond`, for as long as chunks of bytes are read: it gives up when
+    /// none was for `sizeBound` seconds. The margin is the longest such quiet.
+    func whileItReads(_ what: String, _ cond: () -> Bool) -> Bool {
+        var seen = vm.counters[.byteChunks], since = DispatchTime.now().uptimeNanoseconds, longest = 0.0
+        defer { printMargin("sizeRead.polled." + what, .deadline, value: longest, bound: sizeBound) }
+        while true {
+            if cond() { return true }
+            let now = DispatchTime.now().uptimeNanoseconds, chunks = vm.counters[.byteChunks]
+            longest = Swift.max(longest, Double(now - since) / 1e9)
+            if chunks != seen { (seen, since) = (chunks, now) }
+            if Double(now - since) / 1e9 >= sizeBound { return cond() }
+            usleep(100)
+        }
     }
 
     /// How often a primitive started over, and the most rounds one took.
@@ -918,6 +990,70 @@ extension SizeReadBeforeAllocationTests {
             return
         }
         Issue.record("the order was not made in \(most) rounds: no exchange came before the check's last chunk")
+    }
+
+    /// The primitives that read a long object in chunks and make none (120,
+    /// 121, 122, 126, 134): an exchange in a parked poll of theirs, and the
+    /// answer is for the objects as they then are. Their polls have no hook. So
+    /// the Process sends the primitive again and again, and this thread stops
+    /// the world until it finds the worker inside that primitive, which parks
+    /// nowhere but at its poll. The exchange is made in that very stop, and with
+    /// it the Process is told to send no more: what it answers is what the send
+    /// that was parked answered. `other`: two objects the primitive does not
+    /// read are exchanged there, and it goes on.
+    @Test(arguments: [(120, "receiver"), (120, "argument"), (121, "receiver"), (121, "argument"), (122, "receiver"),
+                      (126, "receiver"), (134, "receiver"), (134, "argument"), (122, "other"), (134, "other")], [false, true])
+    func aPolledReadStartsOverBesideABecome(_ order: (Int, String), _ broken: Bool) throws {
+        let (n, which) = order, size = 300_000
+        let xs = String(repeating: "x", count: size), ends = String(repeating: "x", count: size - 1) + "y"
+        let found = String(repeating: "x", count: size - 6) + "needle", wide = String(repeating: "\u{e9}", count: size / 2)
+        // What is read at first, what the exchanged one becomes, and the
+        // right answers before and after.
+        let (receiver, argument, new, before, after): (String, String, String, String, String) = switch (n, which) {
+        case (120, "receiver"): (xs, xs, ends, "0", "1")
+        case (120, _): (xs, xs, ends, "0", "-1")
+        case (121, "receiver"): (xs, xs, xs, "true", "true")  // equal before and after
+        case (121, _): (xs, ends, xs, "false", "true")
+        case (122, _): (xs, "", wide, "\(utf8Hash(Array(xs.utf8)))", "\(utf8Hash(Array(wide.utf8)))")
+        case (126, _): (xs, "", wide, "\(size)", "\(size / 2)")
+        case (_, "argument"): (found, "ab", "needle", "0", "\(size - 5)")
+        default: (xs, "needle", found, "0", "\(size - 5)")
+        }
+        let (loop, sent) = switch n {
+        case 120: ("compare:with:until:", "primCompare:")
+        case 121: ("same:with:until:", "primSame:")
+        case 122: ("hash:until:", "primHash")
+        case 126: ("scalars:until:", "primScalars")
+        default: ("index:of:until:", "primIndexOf:from:")
+        }
+        let rig = try SizeRig(.offload) { $0.startOverSwitches.changedPollFails = broken }
+        let a = rig.string(receiver), b = rig.string(argument), c = rig.string(new), d = rig.string(xs)
+        let cell = try rig.made("array:with:", [Oop(smallInteger: 1), Oop(smallInteger: 0)])
+        let selector = try #require(rig.found(sent))
+        let from = which == "receiver" ? a : which == "argument" ? b : d
+        let parks = rig.vm.byteWorkCounters.parks
+        let p = try rig.spawn(loop, argument.isEmpty ? [a, cell] : [a, b, cell])
+        // The Process reads for as long as it is not told, so the stops have a
+        // ceiling of their own.
+        var stops = 0, made = false
+        let most = 10_000
+        let inTime = rig.whileItReads("exchange") {
+            stops += 1
+            made = rig.exchange(from, c, insideOf: selector, telling: cell)
+            return made || stops == most
+        }
+        printMargin("sizeRead.polled.stops", .ceiling, value: Double(stops), bound: Double(most), unit: "stops")
+        try #require(inTime && made, "the order was not made in \(stops) stops")
+        try #require(rig.whileItReads("end") { rig.vm.liveProcessCount == 0 })
+        let parked = rig.vm.byteWorkCounters.parks - parks, text = rig.text(p), change = which != "other"
+        let right = change ? after : before, refused = n == 121 ? "false" : "refused"
+        let line = "size-read polled \(n) \(which) broken=\(broken) stops=\(stops) parkedPolls=\(parked) before=\(before) answered=\(text) right=\(right) \(rig.again)"
+        print(line)
+        #expect(parked >= 1, "the order was not made: \(line)")
+        #expect(text == (change && broken ? refused : right) && rig.rounds == (change && !broken ? 1 : 0), "\(line)")
+        rig.vm.release(p)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
     }
 
     /// 129 with its bucket at the largest and no hole: it waits for a

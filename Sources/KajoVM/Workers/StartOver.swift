@@ -7,8 +7,9 @@
 // and answers `.none`, and `primitiveSend` (the one place the interpreter and
 // compiled code run a primitive in) runs the primitive again from its top.
 // Nothing is refused, and the fast way of an allocation has nothing of it.
-// A primitive that polls while it fills its own new object starts over the
-// same way when a poll finds its source changed (`startOverAfterPoll`).
+// A primitive that polls while it fills its own new object, or while it only
+// reads, starts over the same way when a poll finds an object of it changed
+// (`startOverAfterPoll`).
 //
 // It ends. A round is started over only by a park, so by another worker's
 // stop that ran, and the next round needs no wait for the same object: a
@@ -28,8 +29,8 @@ struct StartOverWords {
     /// The other workers' stops this worker parked in (`parkLocked`).
     var parks: UInt64 = 0
     /// An allocation of the primitive that runs parked and answered
-    /// `.none`, or a poll of its copy found an object changed: run the
-    /// primitive again.
+    /// `.none`, or a poll of it found an object changed: run the primitive
+    /// again.
     var wanted = false
     var way = AllocationWay.startsOver
     /// How often the primitive that runs has been started over.
@@ -78,8 +79,8 @@ struct StartOverTestSwitches: Sendable {
     /// 123 copies its argument by the count it read before the polls of its
     /// receiver's copy, and does not look at it again.
     var argumentNotCompared = false
-    /// An object changed in a poll fails the primitive that was copying it, as
-    /// before the module.
+    /// An object changed in a poll fails the primitive that was copying or
+    /// reading it, as before the module.
     var changedPollFails = false
 }
 
@@ -144,7 +145,7 @@ extension Machine {
     }
 
     /// A poll that parked found an object changed that the running primitive
-    /// copies from, and it has written into nothing but its own new object
+    /// copies from or reads, and it has written into nothing but its own new object
     /// `fresh` (or none yet): it starts over, `fresh` offered when it is still
     /// what was made (`whole`). The next round writes every slot or byte of
     /// it again. With nothing to offer an earlier round's offer ends here: it
@@ -161,6 +162,15 @@ extension Machine {
             withdrawOffer()
             _ = startOver()
         }
+    }
+
+    /// The same for a primitive that only reads (120, 121, 122, 126, 134).
+    /// False, for its loop to answer: it is not whole. Out of line: one call on
+    /// a way that is slow already.
+    @inline(never)
+    func readChangedInPoll() -> Bool {
+        startOverAfterPoll()
+        return false
     }
 
     /// The old object the last round was given, if it is what is asked for.

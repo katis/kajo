@@ -686,11 +686,11 @@ times, so the count is printed and not asserted.
 
 **Leads**, none fixed here:
 
-- **120, 121, 122, 126 and 134 still fail when a `become:` comes in one of
-  their polls** (96, 123, 127, 130 and 131 start over since the review, below).
-  They write nothing, so they could start over too. For 121 it matters most:
-  `String>>sameBytesAs:` answers `false` when the primitive fails, a wrong
-  answer with nothing said.
+- **120, 121, 122, 126 and 134 failed when a `become:` came in one of their
+  polls** (96, 123, 127, 130 and 131 start over since the review, below). They
+  start over too since `docs/modules/polled-reads-start-over.md`: they write
+  nothing. For 121 it mattered most: `String>>sameBytesAs:` answers `false`
+  when the primitive fails, a wrong answer with nothing said.
 - **`growBucket`'s compare by oop** (decision 156's lead): after a wait it is
   not reached any more, since an allocation that parked answers none there and
   129 starts over. By reading; no test makes that order.

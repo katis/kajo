@@ -15,10 +15,11 @@ import Synchronization
 // After a poll that parked, the primitive checks that its objects are what
 // they were (`BodySeen`: a two-way become in that stop may have swapped a
 // body under it, one of the same length and another kind too). If any changed
-// a primitive that has written only into its own new object starts over
-// (`startOverAfterPoll`: 96, 123, 127, 130, 131); any other fails. A chunk's addresses are computed from the
-// entry each time: a long byte object is a run, which never moves, but no
-// body pointer is kept across a poll.
+// a primitive that has written only into its own new object (96, 123, 127,
+// 130, 131), or nothing (120, 121, 122, 126, 134), starts over
+// (`startOverAfterPoll`); 38 has written into its receiver and fails. A
+// chunk's addresses are computed from the entry each time: a long byte object
+// is a run, which never moves, but no body pointer is kept across a poll.
 
 /// The chunk of byte work between two polls, and its accounting.
 enum ByteWork {
@@ -177,8 +178,9 @@ extension Machine {
 
     /// `body(lo, hi)` over [0, n) in chunks with a poll between; the
     /// objects `a` and `b` (b may be .none) must stay as they are across
-    /// a poll that parked. False when one changed (the primitive fails), or
-    /// when `body` answers false (stop early).
+    /// a poll that parked. False when one changed (the primitive starts
+    /// over: 120, 121, 122 and 126, which write nothing), or when `body`
+    /// answers false (stop early).
     func overChunks(_ n: Int, _ a: Oop, _ b: Oop, _ body: (Int, Int) -> Bool) -> Bool {
         let om = self.om
         if n <= ByteWork.chunk { return body(0, n) }
@@ -193,7 +195,9 @@ extension Machine {
             let stretch = end &- k
             k = end
             if k < n {
-                if byteWorkPoll(stretch), !sa.holds(self, a) || (b != .none && !sb.holds(self, b)) { return false }
+                if byteWorkPoll(stretch), !sa.holds(self, a) || (b != .none && !sb.holds(self, b)) {
+                    return readChangedInPoll()
+                }
             } else {
                 byteWorkEnd(stretch)
             }
@@ -283,7 +287,7 @@ extension Machine {
         unsafe beforeAllocationWait(workerOf(state), WellKnown.string)
     }
 
-    /// Primitive 121 for long objects: nil when a stop changed a length.
+    /// Primitive 121 for long objects: nil when a stop changed an object (it starts over).
     @inline(never)
     func sameBytesLong(_ a: Oop, _ b: Oop) -> Bool? {
         let n = Int(om.count(of: a))
@@ -298,7 +302,7 @@ extension Machine {
     }
 
     /// Primitive 120 for long objects: -1, 0 or 1; nil when a stop changed
-    /// a length.
+    /// an object (it starts over).
     @inline(never)
     func compareBytesLong(_ a: Oop, _ b: Oop) -> Int64? {
         let la = Int(om.count(of: a)), lb = Int(om.count(of: b))
@@ -314,7 +318,7 @@ extension Machine {
     }
 
     /// Primitive 122 for long objects (the same FNV-1a as
-    /// `byteObjectHash`); nil when a stop changed the length.
+    /// `byteObjectHash`); nil when a stop changed the object (it starts over).
     @inline(never)
     func byteHashLong(_ o: Oop) -> Int64? {
         var h: UInt64 = 0xCBF2_9CE4_8422_2325
@@ -331,7 +335,8 @@ extension Machine {
         return whole ? Int64(bitPattern: (h ^ (h &>> 62)) & 0x3FFF_FFFF_FFFF_FFFF) : nil
     }
 
-    /// Primitive 126 for long objects; nil when a stop changed the length.
+    /// Primitive 126 for long objects; nil when a stop changed the object
+    /// (it starts over).
     @inline(never)
     func scalarCountLong(_ o: Oop) -> Int64? {
         var k: Int64 = 0
@@ -366,11 +371,21 @@ extension Machine {
     }
 
     /// Primitive 134 for a long haystack or needle: the 1-based offset of
-    /// the first match from `start`, 0 for none; every comparison counts as
-    /// work and a poll comes after each chunk of it, inside one long
-    /// comparison too. nil when a stop changed a length.
+    /// the first match from `start`, 0 for none; nil when a stop changed an
+    /// object (it starts over). The search is a function of its own: a call in
+    /// it, on the way of a change, gave its loop other instructions.
     @inline(never)
     func indexOfLong(_ r: Oop, _ needle: Oop, from start: Int) -> Int64? {
+        if let i = searchLong(r, needle, from: start) { return i }
+        _ = readChangedInPoll()
+        return nil
+    }
+
+    /// Every comparison counts as work and a poll comes after each chunk of
+    /// it, inside one long comparison too. nil when a stop changed an object,
+    /// and only then.
+    @inline(never)
+    func searchLong(_ r: Oop, _ needle: Oop, from start: Int) -> Int64? {
         let hay = Int(om.count(of: r)), k = Int(om.count(of: needle))
         let was = BodySeen(om, r), sought = BodySeen(om, needle)
         var work = 0
