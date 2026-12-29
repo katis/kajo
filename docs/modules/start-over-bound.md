@@ -7,7 +7,7 @@ Brief, 2026-12-29, by the main session. Asked by the owner on 2026-12-29
 fixed "after the lookup work"). Item 2 of `docs/OPEN.md`, "Next, in
 order". Parts 1 to 3 are built ("As measured", "As built")
 and were reviewed twice ("After the review", "After the second review"); the
-heavy checks and the cost rule's readings are not done.
+gates are green ("The heavy checks") and **the cost rule is not met**: two rows.
 
 ## What it is
 
@@ -387,3 +387,50 @@ the collector fails when nothing parked. The red test above is repaired
   gate had not said so: it counted warnings by a pattern that the toolchain's
   colour codes break. It reads past them now (`scripts/plain-log.sh`), and a
   clean build of 3913ed04 counts that one warning and no other.
+
+### The heavy checks
+
+2026-12-29, on 7bd43126, the last commit with a product or script file (the
+third reading found no fault in the product lines). Files are in
+`~/kajo-scratch/start-over-bound/gates/`.
+
+**The cost rule is not met** (`cost/rule.txt`, written before the builds;
+`cost/raw.txt`, `cost/table.txt`, `cost/by-round.txt`). Aligned release,
+935a2433 against 7bd43126, medians of the first seven valid rounds of 14:
+
+| Row | Start, ms | Control / start | Final / start | Bound | |
+|---|--:|--:|--:|--:|---|
+| the loop, interpreted | 7728.9 | 1.0019 | 1.0001 | 1.01 | met |
+| the loop, hot JIT | 986.8 | 0.9998 | 1.0005 | 1.01 | met |
+| `basicNew`, interpreted | 6938.2 | 0.9998 | 0.9992 | 1.01 | met |
+| `basicNew`, hot JIT | 2914.9 | 0.9993 | 0.9995 | 1.01 | met |
+| `shallowCopy`, interpreted | 4514.6 | 1.0007 | 0.9941 | 1.01 | met |
+| `shallowCopy`, hot JIT | 3961.2 | 1.0007 | 0.9993 | 1.01 | met |
+| young collections (`survivors30`, a nursery of 256 KiB) | 1939.0 | 0.9975 | 0.9999 | 1.02 | met |
+| 5000 full collections, four workers | 3239.3 | 0.9975 | **1.0303** | 1.02 | **not met** |
+| a structure of four Int64 as the result (`R4i`) | 2057.2 | 0.9971 | **1.0507** | 1.02 | **not read**: 5 valid rounds of 14 |
+
+`R4i` lacks its seven rounds, but the final commit was slower in every one of
+the 14, and it runs 4.0 percent more instructions, 156 a call. The full
+collections run 0.2 percent more instructions. No cause was followed for
+either, nothing was run again and nothing was changed for them.
+
+**The gates**, each rc=0: `check-tier-test` 41 s, `clean-build` 20 (its last
+line: `gate check: warnings=0 errors=0`), `swift-test` 766, `kernel-test` 153,
+`jit-default` 157, `ios-check` 23, `arc-check` 141, `golden` 29, `model-check`
+63, `seeded` 309, `soak` 584, `tsan-load` 10584 with no report. No expected
+result moved.
+
+**`tsan-load` used 0.98 of its bound of 10800 s**; the night before it took
+8242. Its longest shard is the calling-C suites, one at a time, 9637 s; this
+module's `StructureMakingTests` is 301 of them. `StartOverBoundTests` runs beside
+them. A wait of decision 159's suite, `sizeRead.inside`, read 113 of 120 s.
+
+**The disassembly** (`disassembly.txt`, the same two builds): `interpret`,
+`primitiveSend`, `primBasicNew`, `Machine.allocate`, `allocateBytes`,
+`allocateYoungSlow` and a call of C with no structure (`foreignCall`,
+`foreignCallLookingUp`, `foreignAcross`) are the same, instruction for
+instruction. `leaveVM` runs two more, a load and a branch, when nothing is
+offered. `foreignStructuresCurrent` is 119 instructions where it was 104.
+
+Not run: `linux`, `apps`, `new-check`, any device, the dmg.
