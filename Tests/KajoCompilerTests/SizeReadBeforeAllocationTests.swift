@@ -1014,14 +1014,14 @@ extension SizeReadBeforeAllocationTests {
             let m = unsafe Machine(state: UnsafeMutableRawPointer(w).assumingMemoryBound(to: InterpreterState.self))
             let o = m.allocateOld(WellKnown.symbol, count: 5, bytes: true, keeping: .none)
             _ = m.startOver(offering: o)
-            let before = unsafe w.pointee.startOver.offered
+            let before = unsafe Int(w.pointee.startOver.offered)
             _ = m.beginAllocationRound(WellKnown.symbol)
-            let after = unsafe w.pointee.startOver.offered
+            let after = unsafe Int(w.pointee.startOver.offered)
             // The Symbol nobody filled is no Symbol any more.
             return [before, after, Int(m.om.classIndex(of: o))]
         }
-        print("size-read offer held=\(held[0] >= 0) atAWait=\(held[1]) class=\(held[2])")
-        #expect(held[0] >= 0 && held[1] == -1 && held[2] == Int(WellKnown.string), "\(held)")
+        print("size-read offer held=\(held[0] != 0) atAWait=\(held[1]) class=\(held[2])")
+        #expect(held[0] != 0 && held[1] == 0 && held[2] == Int(WellKnown.string), "\(held)")
         let end = try rig.finish()
         #expect(end == "loads", "\(end)")
     }
@@ -1039,17 +1039,17 @@ extension SizeReadBeforeAllocationTests {
             // from here to its clearing.
             unsafe w.pointee.primitiveMethod = o.raw
             _ = m.startOver(offering: o)
-            let before = unsafe w.pointee.startOver.offered
+            let before = unsafe Int(w.pointee.startOver.offered)
             unsafe w.pointee.startOver.wanted = false
             m.startOverAfterPoll()
-            let after = unsafe w.pointee.startOver.offered, wanted = unsafe w.pointee.startOver.wanted
+            let after = unsafe Int(w.pointee.startOver.offered), wanted = unsafe w.pointee.startOver.wanted
             m.withdrawOffer()
             unsafe w.pointee.startOver.wanted = false
             unsafe w.pointee.primitiveMethod = 0
             return [before, after, wanted ? 1 : 0]
         }
-        print("size-read offer after a check held=\(held[0] >= 0) after=\(held[1]) startsOver=\(held[2])")
-        #expect(held[0] >= 0 && held[1] == -1 && held[2] == 1, "\(held)")
+        print("size-read offer after a check held=\(held[0] != 0) after=\(held[1]) startsOver=\(held[2])")
+        #expect(held[0] != 0 && held[1] == 0 && held[2] == 1, "\(held)")
         let end = try rig.finish()
         #expect(end == "loads", "\(end)")
     }

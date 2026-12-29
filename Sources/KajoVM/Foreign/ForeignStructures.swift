@@ -571,12 +571,25 @@ func foreignStructureArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntr
 /// the moment it is made: an allocation's own `keeping` holds its object in
 /// a stop this worker makes and not in one it parks for while it allocates.
 /// `.none`, C not to be called: the heap is full (`Machine.failed`: the
-/// Process ends), no root is left, or a Process changed the Array.
+/// Process ends), no root is left, or the primitive starts over.
+///
+/// It starts over at most once for all of them (Workers/StartOver.swift): an
+/// allocation here that parked goes on, and when the last is made and one had
+/// parked, the Array with all of them is offered. The next round takes it and
+/// makes only what no longer fits. Starting over for each would make the
+/// earlier ones again each time, and never end in a heap with no room for that.
 @inline(never)
 private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: ForeignState, _ e: ForeignEntry,
                               _ plan: UnsafeMutablePointer<ForeignStructurePlan>, _ root: inout Int) -> Oop {
     let n = unsafe plan.pointee.ahead.count, room = unsafe n &+ plan.pointee.addresses
-    var hold = m.allocate(WellKnown.array, slots: room)
+    let parks = unsafe w.pointee.startOver.parks, way = unsafe w.pointee.startOver.way
+    // Not after C (a broken variant makes them there).
+    let sw = m.startOverSwitches, once = way == .startsOver && !sw.eachStartsOver && !sw.placesAfterPark
+    if once { unsafe w.pointee.startOver.way = .readsAgain }
+    defer { unsafe w.pointee.startOver.way = way }
+    var hold = once ? m.takeOffer(WellKnown.array, count: room, bytes: false) : .none
+    let taken = hold != .none
+    if !taken { hold = m.allocate(WellKnown.array, slots: room) }
     if hold == .none { return .none }
     let late = fs.switches.structureHeldLate
     if !late {
@@ -586,9 +599,12 @@ private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer,
     unsafe fs.awayRules.seam.at(.structureMaking, w.pointee.index)
     for i in 0..<n {
         let a = unsafe plan.pointee.ahead[i]
+        if taken && (sw.aheadNotChecked || foreignFitsAhead(m, e, a, m.om.load(hold, i))) { continue }
         let o: Oop
         if a.slots < 0 {
             o = foreignAllocateEight(m, a.classIndex, keeping: hold)
+        } else if a.classIndex == 0 && once {
+            o = m.allocateInstanceNow(e.addressClass, keeping: hold)
         } else if a.classIndex == 0 {
             o = m.allocate(e.addressClass, slots: m.om.classFormat(e.addressClass).namedSlots, keeping: hold)
         } else {
@@ -597,7 +613,8 @@ private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer,
         if o == .none { return .none }
         if !late {
             hold = unsafe foreignHoldNow(m, vm, root, room)
-            if hold == .none { return .none }
+            // Only after a park: a Process found the Array and exchanged it.
+            if hold == .none { return once ? m.startOver() : .none }
         }
         m.store(hold, i, o, .atPut)
     }
@@ -605,7 +622,17 @@ private func foreignMakeAhead(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer,
         root = unsafe foreignHoldRoot(vm, w, hold)
         if root < 0 { return .none }
     }
+    if once, unsafe w.pointee.startOver.parks != parks || (sw.everySlowWay && w.pointee.startOver.rounds == 0) { return m.startOver(offering: hold) }
     return hold
+}
+
+/// `o`, which an earlier round made ahead for `a`, is still what `a` asks for.
+private func foreignFitsAhead(_ m: Machine, _ e: ForeignEntry, _ a: ForeignAhead, _ o: Oop) -> Bool {
+    guard o.isObject else { return false }
+    let cls = a.classIndex == 0 ? e.addressClass : a.classIndex
+    guard m.om.classIndex(of: o) == cls, m.om.isBytes(o) == (a.slots < 0) else { return false }
+    let count = a.slots < 0 ? 8 : a.classIndex == 0 ? m.om.classFormat(cls).namedSlots : Int(a.slots)
+    return Int(m.om.count(of: o)) == count
 }
 
 /// The Array of what was made ahead as its root names it now: an Array
@@ -641,10 +668,12 @@ private func foreignTake(_ om: ObjectMemory, _ hold: Oop, _ i: Int, _ classIndex
 }
 
 /// Write the 8 bytes of a number into one of the byte objects made ahead.
-private func foreignFill(_ om: ObjectMemory, _ hold: Oop, _ i: Int, _ classIndex: UInt64, _ bits: UInt64) -> Oop {
-    let o = foreignTake(om, hold, i, classIndex, count: 8)
+/// Checked stores: it was held across the call, and across the waits of the
+/// allocations after it, so an old one may be relocating.
+private func foreignFill(_ m: Machine, _ hold: Oop, _ i: Int, _ classIndex: UInt64, _ bits: UInt64) -> Oop {
+    let o = foreignTake(m.om, hold, i, classIndex, count: 8)
     if o == .none { return o }
-    for k in 0..<8 { om.storeByte(o, k, UInt8(truncatingIfNeeded: bits &>> (8 &* UInt64(k)))) }
+    for k in 0..<8 { unsafe checkedStoreByte(m.state, o, k, UInt8(truncatingIfNeeded: bits &>> (8 &* UInt64(k)))) }
     return o
 }
 
@@ -673,16 +702,16 @@ private func foreignUnpack(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, 
             if Oop.fitsSmallInteger(x) {
                 v = Oop(smallInteger: x)
             } else if x < 0 {
-                v = foreignFill(om, hold, next &+ 1, WellKnown.largeNegativeInteger, 0 &- UInt64(bitPattern: x))
+                v = foreignFill(m, hold, next &+ 1, WellKnown.largeNegativeInteger, 0 &- UInt64(bitPattern: x))
             } else {
-                v = foreignFill(om, hold, next, WellKnown.largePositiveInteger, UInt64(x))
+                v = foreignFill(m, hold, next, WellKnown.largePositiveInteger, UInt64(x))
             }
         case .uint64:
             let x = unsafe p.loadUnaligned(as: UInt64.self)
-            v = x <= UInt64(Oop.smallIntegerMax) ? Oop(smallInteger: Int64(x)) : foreignFill(om, hold, next, WellKnown.largePositiveInteger, x)
+            v = x <= UInt64(Oop.smallIntegerMax) ? Oop(smallInteger: Int64(x)) : foreignFill(m, hold, next, WellKnown.largePositiveInteger, x)
         case .float32, .double:
             let d = unsafe f.type == .double ? p.loadUnaligned(as: Double.self) : Double(p.loadUnaligned(as: Float.self))
-            v = Oop(smallFloat: d) ?? foreignFill(om, hold, next, WellKnown.float, d.bitPattern)
+            v = Oop(smallFloat: d) ?? foreignFill(m, hold, next, WellKnown.float, d.bitPattern)
         case .address:
             v = foreignUnpackAddress(m, fs, e, unsafe p.loadUnaligned(as: UInt64.self), was: whole ? .none : om.load(o, i), hold: hold, next)
         case .structure:
@@ -731,7 +760,7 @@ private func foreignUnpackAddress(_ m: Machine, _ fs: ForeignState, _ e: Foreign
     guard hold != .none else { return m.nilObject }
     let o = om.load(hold, next)
     guard o.isObject, om.classIndex(of: o) == e.addressClass, !om.isBytes(o), om.count(of: o) >= 2 else { return m.nilObject }
-    let n = a <= UInt64(Oop.smallIntegerMax) ? Oop(smallInteger: Int64(a)) : foreignFill(om, hold, next &+ 1, WellKnown.largePositiveInteger, a)
+    let n = a <= UInt64(Oop.smallIntegerMax) ? Oop(smallInteger: Int64(a)) : foreignFill(m, hold, next &+ 1, WellKnown.largePositiveInteger, a)
     if n == .none { return m.nilObject }
     m.store(o, 0, n, .atPut)
     m.store(o, 1, Oop(smallInteger: fs.stamp), .atPut)

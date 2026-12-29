@@ -60,9 +60,9 @@ private func publish(_ n: NurseryPointer, _ i: Int, _ k: Int, _ pubs: inout RawA
 
 /// Participant `w`'s roots for nursery `k`: its current Process's stack
 /// from its base to the flushed sp, the `current`, receiver and method
-/// registers, and the oop its allocation slow path holds (not `result`:
-/// concurrent-young amendment 8). Then its Process counts as scanned for
-/// this collection. The host worker's roots are module 1's registry.
+/// registers, and the oops its allocation slow path holds and a primitive
+/// that starts over offers (not `result`: concurrent-young amendment 8).
+/// Then its Process counts as scanned for this collection. The host worker's roots are module 1's registry.
 func scanOwnStack(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, _ k: Int, _ out: inout RawArray<UInt64>) {
     let rule = unsafe y.pointee.config.testSwitches.handshakeStackScan
     if rule {
@@ -72,7 +72,8 @@ func scanOwnStack(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, _ k: I
             for v in unsafe [w.pointee.current.raw, w.pointee.interp.regs.receiver.raw, w.pointee.interp.regs.method.raw]
                 where unsafe inY(y, k, v) { out.append(v) }
         }
-        for v in unsafe [w.pointee.kept, w.pointee.held] where unsafe inY(y, k, v) { out.append(v) }
+        let offered = unsafe vm.pointee.config.startOverSwitches.roundIgnoresOffered ? 0 : w.pointee.startOver.offered
+        for v in unsafe [w.pointee.kept, w.pointee.held, offered] where unsafe inY(y, k, v) { out.append(v) }
         if unsafe w.pointee.index == vm.pointee.workerCount &- 1 { unsafe scanRegistry(vm, y, k, &out) }
     }
     let ri = unsafe w.pointee.record

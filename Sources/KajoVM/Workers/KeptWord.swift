@@ -17,6 +17,12 @@
 // slot, and the symbol table is weak); the method in `createProcess` (only
 // its class's dictionary names it, and another worker can replace it).
 //
+// `StartOverWords.offered`, a third word, is held between the rounds of a
+// primitive that starts over (Workers/StartOver.swift; the model: "what a
+// worker offers"). It is read and rewritten where the two are: by stops
+// (`appendKept`), rounds (`scanOwnStack`) and forwards (`forwardKept`); and
+// the instance walks leave out what it names (`pendingBuildingObjects`).
+//
 // Every other object a primitive uses after a wait is on its Process's
 // stack, in the pending table or reachable from one that is: the module's
 // doc has the table ("The sweep").
@@ -65,10 +71,10 @@ func beginAllocationKeeping(_ vm: VMPointer, _ w: WorkerPointer, _ held: Oop) ->
     return unsafe beginKeeping(w, held)
 }
 
-/// World stopped: what the workers keep and hold, appended to a stop's
-/// roots.
+/// World stopped: what the workers keep, hold and offer, appended to a
+/// stop's roots.
 func appendKept(_ vm: VMPointer, _ roots: inout [Oop]) {
-    let switches = unsafe vm.pointee.config.keptSwitches
+    let switches = unsafe vm.pointee.config.keptSwitches, noOffers = unsafe vm.pointee.config.startOverSwitches.stopIgnoresOffered
     for k in unsafe 0..<vm.pointee.workerCount {
         let kept = unsafe vm.worker(k).pointee.kept, held = unsafe vm.worker(k).pointee.held
         if kept != 0 && !switches.stopIgnoresKept {
@@ -76,6 +82,8 @@ func appendKept(_ vm: VMPointer, _ roots: inout [Oop]) {
             unsafe vm.count(.keptRoots)
         }
         if held != 0 && !switches.stopIgnoresHeld { roots.append(Oop(raw: held)) }
+        let offered = unsafe vm.worker(k).pointee.startOver.offered
+        if offered != 0 && !noOffers { roots.append(Oop(raw: offered)) }
     }
 }
 
@@ -88,10 +96,19 @@ func appendKept(_ vm: VMPointer, _ roots: inout [Oop]) {
 /// and the allocation's own stop with its own list (`keep`), both stale after
 /// a forward of the object kept: no allocation keeps a method. A forward of
 /// other objects would need both to read the word back (the model's rule
-/// `keptReadBack`).
+/// `keptReadBack`). An offer has no local beside it: the next round reads the
+/// word.
 func forwardKept(_ vm: VMPointer, _ map: [UInt64: UInt64]) -> Int {
-    if unsafe vm.pointee.config.keptSwitches.forwardLeavesKept { return 0 }
     var n = 0
+    if unsafe !vm.pointee.config.startOverSwitches.forwardLeavesOffered {
+        for k in unsafe 0..<vm.pointee.workerCount {
+            if let t = unsafe map[vm.worker(k).pointee.startOver.offered] {
+                unsafe vm.worker(k).pointee.startOver.offered = t
+                n += 1
+            }
+        }
+    }
+    if unsafe vm.pointee.config.keptSwitches.forwardLeavesKept { return n }
     for k in unsafe 0..<vm.pointee.workerCount {
         if let t = unsafe map[vm.worker(k).pointee.kept] {
             unsafe vm.worker(k).pointee.kept = t

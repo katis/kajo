@@ -154,7 +154,7 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         if c.argc == 1, !bridge.isRegistered(c.arg0) { return m.nilObject }
         guard let (conn, json) = bridge.takeRequest() else { return m.nilObject }
         let text = bridge.failNextAllocation() ? Oop.none : m.newString(json)
-        let a = text == .none ? Oop.none : m.allocate(WellKnown.array, slots: 2, keeping: text)
+        let a = text == .none ? Oop.none : m.arrayHolding(text, slots: 2)
         if a == .none {
             bridge.putBackRequest((conn, json))  // the heap is full: nothing is lost (item 19)
             return .none
@@ -260,7 +260,7 @@ private func encode(_ m: Machine, _ v: ShellValue) -> Oop {
 private func eventArray(_ m: Machine, _ e: ShellEvent) -> Oop {
     let value = encode(m, e.value)
     if value == .none { return .none }
-    let a = m.allocate(WellKnown.array, slots: 4, keeping: value)
+    let a = m.arrayHolding(value, slots: 4)
     if a == .none { return .none }
     m.store(a, 0, Oop(smallInteger: Int64(e.kind.rawValue)), .atPut)
     m.store(a, 1, Oop(smallInteger: Int64(e.target)), .atPut)

@@ -11,18 +11,26 @@
 // reads, starts over the same way when a poll finds an object of it changed
 // (`startOverAfterPoll`).
 //
-// It ends. A round is started over only by a park, so by another worker's
-// stop that ran, and the next round needs no wait for the same object: a
-// young one finds the room the collection made, an old one is the very object
-// the round before was given (`offer`), when its class and count are still
-// the ones asked for. They are not only when a change came between. (Giving
-// an old object up instead would not end: in a heap with room for one such
-// object each round waits for the collector to free the last round's, and
-// parks in its stops. So this does not hold with the pending table full, when
-// nothing can be offered, nor for several old objects made by one call, which
-// has one offer.)
+// It ends, in two rounds, and three for 129 (docs/modules/
+// start-over-bound.md has the table). A round is started over only by a park,
+// so by another worker's stop that ran, and the next round needs no wait for
+// the same object: a young one finds the room the collection made, an old one
+// is the very object the round before was given (`offered`), when its class
+// and count are still the ones asked for. They are not only when a change came
+// between, and each such change can cost one round more. (Giving an old object
+// up instead would not end: in a heap with room for one such object each round
+// waits for the collector to free the last round's, and parks in its stops.)
 //
-// Every word here is written and read by the worker's own thread alone.
+// There is one offer, so a call that makes several objects does not start
+// over for each. A structure's call makes them all, going on after a park, and
+// then starts over once with the Array that holds them (`foreignMakeAhead`);
+// an event's or a request's Array goes on (`arrayHolding`). 129's bucket is in
+// the symbol table when its Symbol is made.
+//
+// Every word here is written by the worker's own thread alone, and all but
+// `offered` read by it alone. That one is a root: a stop reads and a forward
+// rewrites it, as `Worker.kept` (Workers/KeptWord.swift, where the four
+// readers are named).
 
 /// The worker's words (`Worker.startOver`).
 struct StartOverWords {
@@ -36,9 +44,9 @@ struct StartOverWords {
     /// How often the primitive that runs has been started over.
     var rounds = 0
     var mostRounds = 0
-    /// The pending root (marked as being built, so no walk answers it) of
-    /// the old object the last round was given, or -1.
-    var offered = -1
+    /// The object the last round was given, or 0: a word of the worker's own,
+    /// so that no table can be too full for it. No instance walk answers it.
+    var offered: UInt64 = 0
 #if DEBUG
     /// `parks` when the primitive began, or last read its sizes.
     var parksAtRead: UInt64 = 0
@@ -57,7 +65,8 @@ enum AllocationWay: UInt8 {
     case goesOn
     /// As `goesOn`, for an instance of a class whose slot count was read:
     /// it answers no object when the class has another shape now, and its
-    /// caller reads the count again (`allocateInstanceNow`).
+    /// caller reads the count again (`allocateInstanceNow`). And for the
+    /// objects of a call that starts over once for all (`foreignMakeAhead`).
     case readsAgain
 }
 
@@ -85,6 +94,20 @@ struct StartOverTestSwitches: Sendable {
     /// 134's needle that is not large is compared by its class and count alone
     /// after a poll that parked, as before the hash.
     var needleHashNotCompared = false
+    /// Each allocation of a call that makes several objects starts it over, as
+    /// before the rounds had a bound.
+    var eachStartsOver = false
+    /// A structure's call takes what an earlier round made ahead without
+    /// looking at each object again.
+    var aheadNotChecked = false
+    /// A stop's roots leave the offered word out.
+    var stopIgnoresOffered = false
+    /// The worker's round acknowledgement leaves it out.
+    var roundIgnoresOffered = false
+    /// A forwarding stop leaves it naming the entry it freed.
+    var forwardLeavesOffered = false
+    /// An instance walk answers what it names.
+    var walkSeesOffered = false
 }
 
 /// One slow allocation, from its start.
@@ -136,15 +159,21 @@ extension Machine {
         return .none
     }
 
-    /// Start over with the old object `o` made: the next round's allocation
-    /// of the same class and count takes it. With the pending table full it
-    /// is garbage, well formed: nil or zero throughout.
+    /// Start over with the object `o` made: the next round's allocation of
+    /// the same class and count takes it. No wait from here to that round.
     func startOver(offering o: Oop) -> Oop {
         withdrawOffer()
-        if let vm = unsafe workerOf(state).pointee.vm, !startOverSwitches.oldNotOffered {
-            unsafe workerOf(state).pointee.startOver.offered = registerPending(vm, o, building: true)
-        }
+        if !startOverSwitches.oldNotOffered { unsafe workerOf(state).pointee.startOver.offered = o.raw }
         return startOver()
+    }
+
+    /// An Array of `slots` that will hold `first`, which the running primitive
+    /// has made: its second object and its last. `slots` is a number of the
+    /// code, so nothing a stop changes was read for it and the allocation goes
+    /// on after a park: `first` is not made a second time.
+    func arrayHolding(_ first: Oop, slots: Int) -> Oop {
+        if startOverSwitches.eachStartsOver { return allocate(WellKnown.array, slots: slots, keeping: first) }
+        return goingOn { allocate(WellKnown.array, slots: slots, keeping: first) }
     }
 
     /// A poll that parked found an object changed that the running primitive
@@ -176,12 +205,12 @@ extension Machine {
         return false
     }
 
-    /// The old object the last round was given, if it is what is asked for.
+    /// The object the last round was given, if it is what is asked for.
     func takeOffer(_ cls: UInt64, count: Int, bytes: Bool) -> Oop {
         let o = offeredObject()
         if o == .none { return o }
         if om.classIndex(of: o) == cls && om.isBytes(o) == bytes && Int(om.count(of: o)) == count {
-            endOffer()
+            unsafe workerOf(state).pointee.startOver.offered = 0
             return o
         }
         withdrawOffer()
@@ -189,15 +218,8 @@ extension Machine {
     }
 
     private func offeredObject() -> Oop {
-        let w = unsafe workerOf(state), h = unsafe w.pointee.startOver.offered
-        guard h >= 0, let vm = unsafe w.pointee.vm else { return .none }
-        return Oop(raw: unsafe vm.pointee.pendingSlots[h])
-    }
-
-    private func endOffer() {
-        let w = unsafe workerOf(state)
-        if let vm = unsafe w.pointee.vm { unsafe unregisterPending(vm, w.pointee.startOver.offered) }
-        unsafe w.pointee.startOver.offered = -1
+        let o = unsafe workerOf(state).pointee.startOver.offered
+        return o == 0 ? .none : Oop(raw: o)
     }
 
     /// Nobody took it: garbage. A Symbol with no bytes yet becomes a String,
@@ -206,7 +228,7 @@ extension Machine {
         let o = offeredObject()
         if o == .none { return }
         if om.classIndex(of: o) == WellKnown.symbol { discardSymbol(o) }
-        endOffer()
+        unsafe workerOf(state).pointee.startOver.offered = 0
     }
 
     /// `body` allocates after the primitive's effect.

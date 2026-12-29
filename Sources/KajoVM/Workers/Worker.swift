@@ -164,7 +164,8 @@ enum LeaveReason: UInt8, Sendable {
     /// module reads moves.
     var held: UInt64 = 0
     /// A primitive whose allocation parked starts over (Workers/
-    /// StartOver.swift): read and written by this worker's thread alone.
+    /// StartOver.swift): written by this worker's thread alone, and read by
+    /// it alone but for `offered`, a root.
     /// Last, so no offset the interpreter or a native module reads moves.
     var startOver = StartOverWords()
 

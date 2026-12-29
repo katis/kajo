@@ -5,7 +5,8 @@
 Brief, 2026-12-29, by the main session. Asked by the owner on 2026-12-29
 (a question dialog after decision 161: the rounds with no bound are
 fixed "after the lookup work"). Item 2 of `docs/OPEN.md`, "Next, in
-order". Not built.
+order". Parts 1 to 3 are built ("As measured", "As built"); the review, the
+heavy checks and the cost rule are not done.
 
 ## What it is
 
@@ -259,3 +260,60 @@ the same. Not built. By reading, it would need:
 
 With the number above a call is 2 or 3 rounds, so what stays without a bound
 is SAFE-23's rounds and the changes of others.
+
+## As built
+
+2026-12-29, by the build agent. The model first (`docs/models/
+young-collection.md`, "what a worker offers"), then the code. Files are in
+`~/kajo-scratch/start-over-bound/build/`.
+
+**The offer is a word of the worker's own** (`StartOverWords.offered`), the
+object itself in place of an index into the pending table: no byte more for a
+worker. It is read where the kept and the held word are:
+
+| the model | the code | broken variant |
+|---|---|---|
+| `offer`'s first step, its last | `startOver(offering:)`, `takeOffer` (`Workers/StartOver.swift`) | `oldNotOffered` |
+| `stopReadsOffered` | `appendKept` in `gatherRoots` | `stopIgnoresOffered` |
+| `roundReadsOffered` | `scanOwnStack` | `roundIgnoresOffered` |
+| `forwardRewritesOffered` | `forwardKept` in `forwardPendingRoots` | `forwardLeavesOffered` |
+| `walkSkipsOffered` | `pendingBuildingObjects` | `walkSeesOffered` |
+
+An offer still ends where a slow allocation begins. What a pending root is for
+its other users did not change.
+
+**A call that makes several objects** does not start over for each
+(`eachStartsOver` is the old way):
+
+- A structure's call (`foreignMakeAhead`) goes on after a park, and reads an
+  address class's slot count again when it changed. When all are made and one
+  had parked it starts over once, the Array offered. The next round takes it,
+  and makes again each object that is not what the call asks for
+  (`foreignFitsAhead`; `aheadNotChecked` takes them unseen, and a field too
+  large for a SmallInteger comes back nil).
+- 154 and 160: the Array's allocation goes on (`arrayHolding`).
+
+**A number made ahead is written with checked stores now** (`foreignFill`). By
+reading, not shown by a run: the store it used is for an object nobody else
+can have moved, and these are held across the call of C, as before, and now
+across the waits of the allocations after them too. A small old one can be
+relocating.
+
+**The rounds**, each case as in "As measured" (`debug-5.txt`): 1 after the
+first in all of them, with the table full too, and 2 for 129. Nothing that
+answered before fails now. The rows are SAFE-20, rewritten, and SAFE-24.
+
+**The disassembly** against 935a2433, release `kajo` (`disassembly.txt`):
+`interpret`, `primitiveSend`, `primBasicNew`, `allocateYoungSlow` and
+`doesNotUnderstand` are the same, instruction for instruction. 44 of 5877
+functions differ. A stop's roots and a round's stack scan read one word more
+for each worker.
+
+**Seen beside it, not this module's.** `anAnswerOfCBesideARedefinition`
+(`SizeReadForeignTests`), its case `smallAddresses`, fails in a debug build
+**on 935a2433 too, 8 of 8 there and 8 of 8 here** (`small/start.sum`,
+`small/now.sum`): "the order was not made". Each time round its loop allocates
+the same sizes, so the same object meets every full eden, and it is never the
+address. With garbage of scattered sizes in the loop, as the case beside it
+has, it passes 3 of 3 on both (`small/start-scatter.sum`,
+`small/now-scatter.sum`; the line is `small/scatter.patch`). Not committed.
