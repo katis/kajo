@@ -143,3 +143,119 @@ readings. `linux` is the main session's.
 ## Open questions
 
 None at the start.
+
+## As measured
+
+2026-12-29, by the build agent, on 935a2433 (its product code is 77aca410's)
+with the test alone: `Tests/KajoCompilerTests/StartOverBoundTests.swift`, kept
+as `part1/start-test.patch`. Files are under
+`~/kajo-scratch/start-over-bound/`. No hook was added: the one before an
+allocation's wait (`beforeAllocationWait`) is enough.
+
+### The cases
+
+**How a nearly full heap is made.** At every wait of an allocation the
+worker is held until a stop of the test is asked for. That stop collects and
+sets the soft limit so that old space has a fixed number of free blocks and no
+room in a block in use, as when other Processes had filled the rest. So the
+allocation that waited gets its object and nothing is left for another. **A
+call goes on when it has started over 1000 times**, a number named before the
+first run; there the limit is lifted, and the call ends.
+
+Rounds after the first, debug (`part1/start-debug-8.txt`); release read the
+same (`part1/start-release-1.txt`, but for the last row, whose text was then
+50 bytes shorter and whose Symbol did not wait):
+
+| The call | An entry left in the table | The table full |
+|---|--:|--:|
+| `Array new: 10000` (three blocks), no nursery | 1 | **goes on** |
+| the same, nursery of 64 KiB | 1 | **goes on** |
+| the same with no stop of the test, beside the collector alone | 1 | **goes on** |
+| a structure's call that makes 3841 objects, no nursery | **goes on** | |
+| the same, nursery of 64 KiB, both young modes | **goes on** | |
+| an event with a text of 80 000 bytes (154), no nursery | **goes on** | **goes on** |
+| the same, nursery of 64 KiB | 1 | **goes on** |
+| `asSymbol` that makes a bucket and a Symbol, no nursery | 2 | **goes on** |
+
+Both cases of SAFE-20 stand. Three things are worse than the brief has them:
+
+- **The full table needs no other Process.** A background worker that finds
+  no room waits for the collector and parks in the collector's own stops. One
+  Process that makes one large Array after another, in a heap with room for
+  one, went on by itself.
+- **The structure's call goes on with a nursery too**, when its objects are
+  more than an eden: a young object that parked is not placed, and the round
+  after it makes all of them again.
+- **There is a third case**: a text and then an Array (154, and by reading
+  160), in a VM with no nursery.
+
+### The positions
+
+| | | |
+|---|---|---|
+| 1 | holds | `registerPending` (`Processes/External.swift`) takes one of `pendingCapacity` entries under `pendingLock`; `StartOverWords.offered` is its index |
+| 2 | holds | every word is the worker's own; the one read from outside is `mostRounds`, by tests, in a stop. The entry it names in the table is what the collectors read. A word of the worker's that a stop reads is what `kept` and `held` are (`Workers/KeptWord.swift`) |
+| 3 | holds, but **a relocation rewrites no root**: an oop names an entry and a relocation moves bodies. What rewrites roots is a forwarding stop, and the product forwards methods only | the table: `gatherRoots`, `globalRoots` (`YoungCollection/Collect.swift`), `forwardPendingRoots`, `pendingBuildingObjects`. A worker's own words: `appendKept` (in `gatherRoots`), `scanOwnStack` (`YoungCollection/Rounds.swift`), `forwardKept`. The marker's roots are a stop's. A save has no reader of its own and meets no offer: it runs when every other Process is between bytecodes |
+| 4 | **does not hold** | also 154 and 160 (a text, an Array) and 129 (a bucket, a Symbol). The structures' calls are not limited to a VM with no nursery (above) |
+| 5 | **holds for one object, not for several** that are more than an eden | `allocateYoungSlow` asks for the room again just before it starts over, and nothing else uses the eden before the next round |
+| 6 | holds | `startOverAfterPoll` |
+
+The design stands on 2 and 3, and they hold.
+
+### The number
+
+From the code. A call that starts over because its allocations parked runs
+at most this many rounds, the first one counted:
+
+| | On 935a2433, table not full | The number to hold |
+|---|---|--:|
+| every primitive that makes one object | 2 | 2 |
+| 154, 160: a text, an Array of 2 or 4 | no number | 2 |
+| a structure's call: an Array and at most 4095 objects (`Header.maxSlots`; `foreignStructureLayouts` refuses more) | no number | 2 |
+| 129: a bucket (or the wait of a full one), a Symbol | 3 | 3 |
+
+One more for each time another Process changed what the call reads between
+two rounds: the class or the object exchanged or reshaped, a bucket filled by
+others' Symbols, a Process more for 162. Those are not bounded, as SAFE-23's
+are not.
+
+**How each is held.**
+
+- The offer is a word of the worker's own, a root as `kept` is. It takes the
+  place of the index: no byte more for a worker. It cannot be full.
+- 154 and 160: the Array has a fixed count, read from nothing a stop changes,
+  so its allocation goes on (`goingOn`), as one after an effect does.
+- A structure's call goes on through all of its allocations, and only then,
+  when one of them parked, starts over **once** with the Array of all of them
+  offered. The next round takes that Array, looks at each object in it, and
+  makes only what no longer fits a class. It cannot simply go on without a
+  second round: what the primitive read before (176's Array of arguments,
+  the binding) may be another after the park.
+- 129 needs nothing new: a bucket that was made is in the table, so the next
+  round needs only the Symbol.
+
+### A termination or a preemption between rounds
+
+What exists nearly does it. Primitives 27 and 150 make their send again at
+its bytecode: `requeueCurrent` with the pc less `sendLength`, the registers as
+the send left them, and it ends a Process with a terminate request instead. A
+primitive between two rounds has had no effect, so `primitiveAgain` could do
+the same. Not built. By reading, it would need:
+
+- for **a termination**: a look at the terminate request between rounds
+  (`terminatePendingLocked`, under the scheduler lock, when the worker's
+  attention word is set), the offer withdrawn, and `primitiveSend`'s way out
+  for a suspended Process, which is there;
+- for **a preemption**, the bound besides: the offer belongs to the worker and
+  the Process may go on on another, so it would be lost, and a Process
+  preempted in each second round would make its object again for good. It
+  would have to move to the Process's record (one more root), or a preemption
+  come only after a round that lost nothing;
+- a rule for a primitive reached by `perform:`, whose arguments have been
+  moved over the selector: the bytecode cannot be sent again as it is. 27 and
+  150 have the same question; it was not followed;
+- a change to what a program sees: a send that is made again looks its method
+  up again.
+
+With the number above a call is 2 or 3 rounds, so what stays without a bound
+is SAFE-23's rounds and the changes of others.
