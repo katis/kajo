@@ -7,12 +7,14 @@ Brief, 2026-12-29, by the main session. Decided in decision 154
 the main session"): the next step for the cost of a remote call is a
 step in the VM of its own, with its own brief and its own rule. It is
 item 1 of `docs/OPEN.md`, "Next, in order", so it starts without
-asking. Parts 1 to 3 are done ("As measured", "As built", at the end).
-The review added a bound on emptying the cache, which failed ("After the
-review"); the emptying was built again ("The emptying") and holds it for an
-install by a rough reading, the final one still to come. **One row of that round is over its bound**: a program that fills
-the whole cache between two stops reads 1.14 against 1.02. The heavy checks
-and part 4 wait for what is decided about it.
+asking. Built and measured to its end ("As measured", "As built", at the
+end). **The call's bound is not held with one worker: 27.1 microseconds
+against 20** (it was 29.5); with eight it is, 38.6 against 100. **One cost
+row is not met**: a program that fills the whole cache between two stops
+costs 1.139 of the start against 1.02, kept by the main session's decision for
+the owner to overturn. Every other cost row is met, the install's at 0.81 and
+0.73 of the start. `linux`, the sanitizer's whole gate and the night are the
+main session's.
 
 ## What it is
 
@@ -564,3 +566,85 @@ of the product.
 A lead, not changed here: `aFailureStopsTheVMUnderTrap` expects only that its
 child fails. Under the sanitizer the child always does, so it passes there
 whatever the VM does.
+
+### The heavy checks
+
+On 77aca410, the last commit with a product file, 2026-12-29 (`gates/check/`,
+`gates.log`): `failed=0`, 2322 seconds, every gate `rc=0 leftover=0`.
+
+| gate | s | gate | s |
+|---|--:|---|--:|
+| `check-tier-test` | 41 | `native-golden` | 187 |
+| `clean-build` | 20 | `native-kernel-test` | 121 |
+| `swift-test` | 777 | `native-cc` | 171 |
+| `kernel-test` | 151 | `native-jit` | 146 |
+| `jit-default` | 157 | `build-image` | 7 |
+| `ios-check` | 23 | `dev-image` | 4 |
+| `arc-check` | 142 | `tools-test` | 193 |
+| `golden` | 30 | `mac-shell-tests` | 152 |
+
+No size ceiling, golden checksum or fixture had to move: the kernel's native
+text is 4 424 472 bytes under its ceiling of 4 513 071. One expected result
+changed, the row in `TestSize.swift` said above. One margin is PAST,
+`sizeRead.polled.exchange`, at the same 1.0 of 1.0 as in decision 160's two
+runs of the gate. The module's own tests ran twenty times more in release, 20 of 20
+(`round4/release-20-summary.txt`). `linux` was not run here.
+
+### The cost
+
+The rule's final readings, ce6a0fc1 against 77aca410, the rule written first
+(`cost-final/rule.txt`, `raw.txt`, `table.txt`): aligned release builds, the
+start again as control, a row's round void when its control moves by more than
+1 percent, seven valid rounds a row, fourteen run.
+
+| row | control | final / start | bound | |
+|---|--:|--:|--:|---|
+| loop, interpreted | 1.0016 | 0.9984 | 1.01 | met |
+| loop, `--jit hot` | 0.9997 | 1.0004 | 1.01 | met |
+| `basicNew`, interpreted | 1.0022 | 0.9885 | 1.01 | met |
+| `basicNew`, hot | 1.0012 | 0.9993 | 1.01 | met |
+| `shallowCopy`, interpreted | 0.9978 | 0.9811 | 1.01 | met |
+| `shallowCopy`, hot | 1.0012 | 0.9899 | 1.01 | met |
+| a send to the receiver's class, interpreted | 0.9997 | 1.0001 | 1.01 | met |
+| the same, hot | 1.0000 | 1.0007 | 1.01 | met |
+| a send found five classes up, interpreted | 0.9996 | 0.9996 | 1.01 | met |
+| the same, hot | 0.9998 | 0.9998 | 1.01 | met |
+| install, interpreted | 1.0000 | 0.8139 | 1.02 | met |
+| install, hot | 1.0006 | 0.7331 | 1.02 | met |
+| a full collection, 4 workers | 1.0000 | 0.9999 | 1.02 | met |
+| **`filled`** | 1.0063 | **1.1390** | 1.02 | **not met** |
+
+`interpret` is 1816 instructions in both arms, one immediate apart, and lies at
+the same place in a line of 64 bytes (`cost-final/dis-*-interpret.txt`).
+
+**A scratch arm, information for the owner and no candidate**: the final commit
+with 4096 lines of one entry and the notes kept, 96 KiB as well. It reads
+1.035 on `filled`, 0.9999 to 1.0001 on the send rows, 0.848 and 0.737 on
+the installs, and walks 18.0 times a call where the built one walks 0.
+
+### The call against its bound
+
+30 launches a cell, interpreted, plain release builds, the two commits in turn,
+none bad; the classes of `~/kajo-scratch/remote-messages/try/` unchanged
+(`call/`, `start-table.txt`, `final-table.txt`). Median microseconds:
+
+| | 1 worker, start | final | bound | 8 workers, start | final | bound |
+|---|--:|--:|--:|--:|--:|--:|
+| **a call and its value** | 29.5 | **27.1** | 20, **not held** | 42.0 | **38.6** | 100, held |
+| `fork` and its end | 0.34 | 0.35 | | 9.76 | 9.73 | |
+| spawn and value | 4.72 | 4.71 | | 10.36 | 10.10 | |
+| three pipelined | 99.5 | 91.3 | | 126.1 | 122.0 | |
+| a local send through a connection, and value | 31.9 | 29.1 | | 48.8 | 46.2 | |
+
+The step took 2.4 microseconds, 8 percent, from a call. The `lookupSelector:`
+it asks once, 22 sends less, and 52 walks at about 30 nanoseconds are what
+went; the rest of a call is its other 586 sends and what they do. The
+question of decision 154 goes to the owner: whether an interpreted call inside
+one image needs 20.
+
+**A plain send in the same plain builds reads 6 percent slower: 20.5
+nanoseconds at the start, 21.8 now**, with one worker. The aligned builds read
+1.0001 on such a row, and there `interpret` differs by one immediate. In the
+plain builds the loop starts at 0 mod 64 at the start and at 36 mod 64 now, so its place is the
+likely reason; that was not shown by an arm that moves it (decision 105's
+lesson). The call's numbers above carry it.
