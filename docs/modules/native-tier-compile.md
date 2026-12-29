@@ -984,7 +984,8 @@ a poll. Each form turns off at run time (`KAJO_ENTER=0`: the arm C0).
   code read the interpreter's own cache (`W_CACHE` was
   `Worker.interp.cache`; `k_send`, `k_send_rest` and the inline sends;
   `VT_LOOKUP` is `lookupMiss`), so M gives native code a cache of its own
-  (1024 lines at the end of the worker, 24 KiB; `W_CACHE` moves, the layout
+  (1024 lines at the end of the worker, 24 KiB (since 2026-12-29:
+  `lookup-step.md`); `W_CACHE` moves, the layout
   hash changes, the generated code differs by that offset only).
   `lookupMiss` probes the native cache, then the full lookup; a method with
   a line and no primitive goes into the worker's pending word and the
@@ -1125,7 +1126,8 @@ the same ratio is 1.4 and the entry still gains 13 percent.
 2. `just arc-check` asserts that `interpret` calls no entry function and
    keeps its 1403 instructions; the entry sits behind `lookupMiss` and
    `doesNotUnderstand`, which the gate already names.
-3. Native code's own cache (24 KiB a worker, `W_CACHE` in the layout
+3. Native code's own cache (24 KiB a worker (since 2026-12-29:
+   `lookup-step.md`), `W_CACHE` in the layout
    hash), flushed with the interpreter's; a stop verifier that no
    enterable method sits in the interpreter's cache.
 4. The pending word: 0 at every stop (a verifier), and a forcing test for

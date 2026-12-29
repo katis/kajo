@@ -206,8 +206,8 @@ callee's body in the caller behind the send's own probe.
 - **Candidates.** In `jitAsk`'s caller, before the lock: for each plain
   send of the method, the lines of the worker's two caches that hold
   the send's selector (fact 77: both caches, 2048 lines, scanned once a
-  request); exactly one method among them is the guess. Up to four
-  guesses travel as weak slots of the request (fixed room, no
+  request; other sizes since 2026-12-29: `lookup-step.md`); exactly one
+  method among them is the guess. Up to four guesses travel as weak slots of the request (fixed room, no
   allocation under the lock; the slots are the requests' weak list, so
   a death clears one and a forward rewrites it).
 - **Eligible** (decided by the compile thread from the callee's own
@@ -1091,10 +1091,10 @@ objects.
   worker that reaches a method's threshold (`jitCount`, at a budget check
   or where native code left for the method) and has inlining on reads the
   method's bytecodes (pinned for good) for its first 16 distinct plain
-  send selectors, then the lines of its two lookup caches (the
-  interpreter's and native code's, 1024 each, one pass each) whose
-  selector is one of them; a selector whose lines all name one method
-  (not the asking method itself) gives a guess, at most four. No
+  send selectors, then the entries of its two lookup caches (the
+  interpreter's 2048 lines of two and native code's 2048 of one, one pass
+  each) whose selector is one of them; a selector whose entries all name
+  one method (not the asking method itself) gives a guess, at most four. No
   allocation: a stack buffer of 32 words. The guesses travel with the
   request (`jitAsk`): one slot of the requests' weak list each, taken
   under `requestLock` with the request's own (the room check counts them),

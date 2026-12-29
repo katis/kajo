@@ -527,7 +527,8 @@ jump cases did.
 ## Not done
 
 - **The global cache's misses after a pause.** Every pause still
-  flushes every worker's 1024 lines, so the first send of each site after
+  flushes every worker's 1024 lines (since 2026-12-29:
+  `lookup-step.md`), so the first send of each site after
   a stop misses. Not measured under the storm in this module; the inline
   cache that would answer it was bounded at 2 percent of a monomorphic
   kernel's cycles without pauses.

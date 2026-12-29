@@ -464,7 +464,7 @@ is the same in both arms (within 1 ms), the window held the same ten host
 stops in both arms (`stops_window=other:10:0.06` to `0.08`), and no stop
 of the compile thread's kind at all. Under the JIT the main worker
 flushed its caches 95 to 98 times in a session (one flush is two 1024-line
-tables cleared, at a budget check), entered compiled code 380 000 to
+tables cleared (since 2026-12-29: `lookup-step.md`), at a budget check), entered compiled code 380 000 to
 430 000 times and declined 939 000 to 946 000 entries; the compile thread
 used 828 to 887 ms of CPU in a 3.4 to 3.5 s window, about a quarter of one
 core (what the other cores did meanwhile was not recorded per launch). In this run

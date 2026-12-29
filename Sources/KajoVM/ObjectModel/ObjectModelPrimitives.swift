@@ -10,10 +10,11 @@
 //   76, 77     Character value, Character value: (any receiver)
 //   80 to 89   activation: closure value...valueWithArguments:, perform:
 //              family (Interpreter/Special.swift)
-//   90 to 98   respondsTo:, instVarAt:, instVarAt:put:, setReadOnly:,
+//   90 to 99   respondsTo:, instVarAt:, instVarAt:put:, setReadOnly:,
 //              isReadOnly, basicSize, shallowCopy, addSelector:withMethod:,
 //              removeSelector: (97 and 98 refused in a release image and
-//              for a sealed class since module 8d, ObjectModel/LiveMethods.swift)
+//              for a sealed class since module 8d, ObjectModel/LiveMethods.swift),
+//              lookupSelector:
 //   100 to 116 Context and BlockClosure (Frames.swift)
 //   120 to 136 Strings, Symbols, bytes (Strings.swift)
 //

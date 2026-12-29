@@ -37,12 +37,39 @@ private struct CacheRig {
     func words(_ p: CachePair) -> (cls: UInt64, sel: UInt64) { (h.image.classIndex(named: "C\(p.cls)")!, h.image.symbol("s\(p.sel)")!.raw) }
     func line(_ p: CachePair) -> Int { let w = words(p); return cacheIndex(w.cls, w.sel) }
 
-    /// Three pairs of one line that no other pair of `without` shares: of
-    /// three classes, by the hash.
+    /// The lines of the other pairs these tests send: `make0`... to nil,
+    /// `basicNew` to each class and each class's `perform`.
+    private func otherLines() throws -> Set<Int> {
+        let om = h.om
+        func sel(_ n: String) throws -> UInt64 { try #require(h.image.symbol(n), "no Symbol \(n)").raw }
+        var out: Set<Int> = []
+        for c in 0..<cacheClasses {
+            let ci = words(CachePair(cls: c, sel: 0)).cls
+            out.insert(cacheIndex(om.classIndex(of: h.image.nilObject), try sel("make\(c)")))
+            out.insert(cacheIndex(om.classIndex(of: om.classOop(ci)), try sel("basicNew")))
+            out.insert(cacheIndex(ci, try sel("perform\(c):")))
+        }
+        return out
+    }
+
+    /// Three pairs that share a line (three classes, by the hash), a line no
+    /// other pair the tests send lies on. The precondition: there is such a
+    /// line, and nothing stands on it. It fails with its own words when the
+    /// image's layout has moved, so that is not read as the cache's fault.
     func three() throws -> [CachePair] {
+        let others = try otherLines()
         var lines: [Int: [CachePair]] = [:]
         for c in 0..<cacheClasses { for s in 0..<cacheSelectors { lines[line(CachePair(cls: c, sel: s)), default: []].append(CachePair(cls: c, sel: s)) } }
-        return Array(try #require(lines.values.filter { $0.count >= 3 }.min { line($0[0]) < line($1[0]) }).prefix(3))
+        let shared = lines.filter { $0.value.count >= 3 }.keys.sorted()
+        let free = shared.filter { !others.contains($0) }
+        print("lookup cache: precondition: \(shared.count) lines with three pairs, \(free.count) of them with no other pair the tests send")
+        let at = try #require(free.first, "precondition: every line with three pairs has another pair the tests send: the image's layout, not the cache")
+        let p = Array(lines[at]!.prefix(3))
+        for half in [0, InterpreterState.cacheLines] {
+            let e = unsafe h.interpreter.state[0].cache[at + half]
+            try #require(e.selector == 0, "precondition: line \(at) holds class \(e.classIndex) selector \(e.selector) before the test: the image's layout, not the cache")
+        }
+        return p
     }
 
     /// The send, its answer and whether the full lookup ran for it.
