@@ -820,3 +820,12 @@ the next person does.
    Process. A haystack shorter than one chunk never polled, the
    exchange never landed, and the run hung beside the tests after it
    (decision 160).
+ - An exit test says nothing under the thread sanitizer. Its child is
+   started without the sanitizer's library and ends with SIGABRT before
+   the body: an empty body fails three of three, and a test that
+   expects only a failure passes whatever the product does. Such a
+   test is off there by name, and the empty body's kept stderr is the
+   evidence (decision 162).
+ - A cause read from a log line is looked for in a green run's log
+   before it is written. "Invalid dyld module map detected" was given
+   as why a child died; every green run prints it (decision 162).

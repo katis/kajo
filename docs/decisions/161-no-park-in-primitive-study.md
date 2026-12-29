@@ -76,3 +76,7 @@ every worker is between bytecodes) is recommended for a design.
 Whether anything is designed. Recommended: no design of B or C; the
 rounds with no bound get a module, model first, after the work now
 planned. `docs/OPEN.md` has both lines.
+
+**Answered by the owner, 2026-12-29** (a question dialog): keep what is
+built, no design of B or C; the rounds with no bound are fixed as a
+module of their own after the lookup step.

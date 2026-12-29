@@ -673,3 +673,17 @@ the next person does.
    clause decided, so it cost nothing this time. Before a study
    starts, name three kinds of case and say how each counts (decision
    161).
+ - A rule that counts an event also bounds what one of them costs. The
+   lookup step's rule counted misses and timed sends that hit; two
+   entries a line halved the misses and made each 13 percent dearer,
+   found by a row written for something else, and a program whose
+   every send misses reads 1.139 against that row's 1.02 (decision
+   162).
+ - A structure that is emptied or walked at every stop gets a row that
+   makes a stop an iteration before it grows. The cache went from 24 to
+   96 KiB under a rule with no such row; the review asked, and an
+   install read 1.27 (decision 162).
+ - A tie-break is followed past its first step. "A tie goes to the
+   smaller memory" left four candidates equal in misses and memory;
+   the builder chose, and the choice was accepted by name after the
+   numbers (decision 162).

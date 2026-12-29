@@ -12,29 +12,37 @@ Nothing here blocks work.
 
 1. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
-   30 microseconds with one worker against a bound of 20, so no wire
-   yet. Next for it, a step in the VM with a
-   brief and a rule of its own: `lookupSelector:` as a primitive and the lookup cache measured;
-   then the call against the same bound. Briefed
-   (`docs/modules/lookup-step.md`, its rule written first); not built.
+   30 microseconds with one worker against a bound of 20. The lookup
+   step is built (162) and the call reads 27.1, so still no wire: the
+   owner is asked whether the bound stands (below).
    Step R1b (the arrow in both
    parsers) is done on paper (2026-12-26, in that file): the arrow is a
    token of its own and a prefix of one message; not built. `fork` as a spawn waits for the
    owner (below).
 
+2. The rounds of a primitive that starts over get a bound (SAFE-20;
+   159, 161): with the pending table full, or when one call makes
+   several old objects, a nearly full heap can keep a call in its
+   rounds for good. Not seen in a run; known from the code. The
+   owner's answer, 2026-12-29: fixed as a module of its own after the
+   lookup step. It needs a root for the offered object, so the model
+   comes first. Not briefed.
+
 ## With the owner
 
- - An allocation that never parks inside a primitive (161, a study):
-   by the rule written before its numbers, stay with what is built
-   (159, 160). A reserve in each eden would be tiny and delete
-   nothing; a change of objects that waits until every worker is
-   between bytecodes would delete the start-over whole but wait for a
-   program's longest primitive (19 ms in the kernel's own tests).
-   Recommended: no design of either. To overturn if it reads wrong.
- - The rounds of a primitive that starts over have no bound in two
-   cases of a nearly full heap (SAFE-20; 159, 161): the one thing the
-   study says deserves a module, the model first. Recommended: yes,
-   after remote messages' next step. Not started.
+ - Does an interpreted call inside one image need 20 microseconds
+   (154, 162)? It reads 27.1 with one worker after the lookup step
+   (41, 30 before) and 38.6 with eight against 100. No wire is built
+   until the bound holds or the owner says it is wrong. Recommended:
+   it is no condition for the wire; the number is read again when the
+   call's classes move into the kernel, where its 586 sends are
+   written anew.
+ - The lookup cache's worst case (162): with two entries a line a
+   program whose every send misses runs 1.139 of before, against a
+   bound of 1.02 written first. Kept by the main session, to overturn
+   if it reads wrong: a call's 52 misses became 0.02 and the kernel's
+   tests miss half as often. The other way, 4096 lines of one entry,
+   reads 1.035 on that row and leaves a call 18 misses.
  - Remote messages, task groups and confined code (144,
    `docs/modules/remote-and-isolates.md`, part 8, "Still with the
    owner"): D1 to D11 to overturn if any reads wrong (`fork` means "in
@@ -289,16 +297,26 @@ Nothing here blocks work.
    frame must change them.
  - `mac-shell-tests` loses the name of a test that fails in its first
    run: the later run overwrites the record (152).
- - A call inside one image costs 30 microseconds with one worker
-   against a bound of 20 written first, and 42 with eight against 100
-   (154; it was 41 and 70 in 153). No part is large: 617 sends and 67
-   misses of the lookup cache a call. No wire until it holds or the
-   owner says the bound is wrong.
+ - A call inside one image costs 27.1 microseconds with one worker
+   against a bound of 20 written first, and 38.6 with eight against 100
+   (162; 30 and 42 in 154, 41 and 70 in 153). No part is large: 586
+   sends are left and the lookup cache no longer misses. No wire until
+   it holds or the owner says the bound is wrong.
+ - The lookup step (162). A plain send reads 6 percent slower in the
+   plain release build (20.5 to 21.8 nanoseconds) and 1.0001 of the
+   start in the aligned ones; the place of `interpret` in a line of 64
+   bytes moved, which no arm that moves it has shown to be the reason. The products are plain
+   builds. A third of the misses of the kernel's tests come from
+   emptying the cache after every stop, which only some stops need;
+   an install empties the installing worker's caches twice.
+ - An exit test's child under the thread sanitizer ends with SIGABRT
+   before the test's body (162). `aDebugBuildTrapsOnAnEntryLeft` is off
+   there; `aFailureStopsTheVMUnderTrap` expects only a failure and
+   passes there whatever the VM does. Which other exit tests do is not
+   read.
  - `--jit hot` lowers one method in a launch of 2000 calls, so its arm
    read the interpreter twice (153, 154). Why the call's methods do not
    get hot is not looked into.
- - `lookupSelector:` scans in Smalltalk: 0.7 microseconds in the
-   method's own class, 4.7 when the method is Object's (154).
  - Three kernel tests take about 455 of the 690 seconds of kernel tests
    in `swift-test`, and the whole-kernel run runs every kernel test
    once more (154). Whether one of the two can leave them out is not
@@ -526,6 +544,8 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
+The lookup step (162): no night, no whole sanitizer gate, no device;
+`linux` once by the main session.
 The polled reads (160): no night, no whole sanitizer gate, no device;
 `linux` once by the main session. The watcher's count kept across its
 sleep (158) and a primitive that

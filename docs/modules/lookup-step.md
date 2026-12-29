@@ -13,8 +13,9 @@ against 20** (it was 29.5); with eight it is, 38.6 against 100. **One cost
 row is not met**: a program that fills the whole cache between two stops
 costs 1.139 of the start against 1.02, kept by the main session's decision for
 the owner to overturn. Every other cost row is met, the install's at 0.81 and
-0.73 of the start. `linux`, the sanitizer's whole gate and the night are the
-main session's.
+0.73 of the start. Recorded as decision 162
+(`docs/decisions/162-lookup-step.md`), with `linux` by the main session; the
+sanitizer's whole gate is the night's.
 
 ## What it is
 
