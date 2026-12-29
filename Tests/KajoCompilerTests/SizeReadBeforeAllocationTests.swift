@@ -311,6 +311,8 @@ private final class SizeRig: @unchecked Sendable {
     private let driver: Oop
     private var pending: [Int] = []
     private let bridge: ShellBridge?
+    /// Why `exchange` could not make its exchange.
+    private var refusal: String?
 
     /// What the verifiers report is counted, not a trap: a broken variant's
     /// run goes on.
@@ -399,7 +401,8 @@ private final class SizeRig: @unchecked Sendable {
 
     /// One stop of the world. When a worker is parked in it inside the
     /// primitive whose method answers to `selector`, `a` and `b` are exchanged
-    /// there, as `become:` does it, and the cell's first slot is set to 1.
+    /// there, as `become:` does it, and the cell's first slot is set to 1. An
+    /// exchange that throws is kept in `refusal`.
     func exchange(_ a: Oop, _ b: Oop, insideOf selector: Oop, telling cell: Oop) -> Bool {
         var made = false
         unsafe vm.host { w in
@@ -409,12 +412,42 @@ private final class SizeRig: @unchecked Sendable {
                     let method = unsafe vm.state.worker(k).pointee.primitiveMethod
                     return method != 0 && om.load(Oop(raw: method), MethodLayout.selector) == selector
                 }
-                guard inside, (try? om.becomeExchange(a, b)) != nil else { return }
+                guard inside else { return }
+                do { try om.becomeExchange(a, b) } catch {
+                    refusal = "\(error)"
+                    return
+                }
                 om.store(cell, 0, Oop(smallInteger: 1))
                 made = true
             }
         }
         return made
+    }
+
+    /// Runs `loop`, which sends the primitive `sent` until the cell its last
+    /// argument is says no more, and makes the exchange in a parked poll of it.
+    /// Answers the Process, not released, the stops it took and the parked polls.
+    func exchangeInPoll(of sent: String, _ loop: String, _ args: [Oop], _ a: Oop, _ b: Oop) throws -> (process: Oop, stops: Int, parked: UInt64) {
+        let cell = try made("array:with:", [Oop(smallInteger: 1), Oop(smallInteger: 0)])
+        let selector = try #require(found(sent)), parks = vm.byteWorkCounters.parks
+        let p = try spawn(loop, args + [cell])
+        // The Process reads for as long as it is not told, so the stops have a
+        // ceiling of their own.
+        var stops = 0, exchanged = false
+        let most = 1000
+        let inTime = whileItReads("exchange") {
+            stops += 1
+            exchanged = exchange(a, b, insideOf: selector, telling: cell)
+            return exchanged || refusal != nil || stops == most
+        }
+        // With no exchange the Process would read on beside every later test.
+        if !exchanged { vm.inspect { $0.store(cell, 0, Oop(smallInteger: 1)) } }
+        if let refusal { print("size-read polled \(sent) the exchange was refused: \(refusal)") }
+        try #require(refusal == nil, "the exchange was refused: \(refusal ?? "")")
+        printMargin("sizeRead.polled.stops", .ceiling, value: Double(stops), bound: Double(most), unit: "stops")
+        try #require(inTime && exchanged, "the order was not made in \(stops) stops")
+        try #require(whileItReads("end") { vm.liveProcessCount == 0 })
+        return (p, stops, vm.byteWorkCounters.parks - parks)
     }
 
     /// Until `cond`, for as long as chunks of bytes are read: it gives up when
@@ -489,6 +522,10 @@ private let debugBuild = false
 #endif
 
 private let many = Oop(smallInteger: 20000)
+
+/// A search of it for `a` and another byte has done a chunk of work, and
+/// polls, when it has compared the `a` of its `ab`.
+private let insideAMatch = String(repeating: "x", count: ByteWork.chunk - 1) + "ab" + String(repeating: "x", count: 30_000)
 
 /// What a reshape round read: `line` for the output, `wrong` the counts that
 /// do not fit the class.
@@ -999,10 +1036,12 @@ extension SizeReadBeforeAllocationTests {
     /// the world until it finds the worker inside that primitive, which parks
     /// nowhere but at its poll. The exchange is made in that very stop, and with
     /// it the Process is told to send no more: what it answers is what the send
-    /// that was parked answered. `other`: two objects the primitive does not
-    /// read are exchanged there, and it goes on.
+    /// that was parked answered. `inside`: the argument is exchanged, and the
+    /// poll is the one inside a comparison, after the first byte of a match.
+    /// `other`: two objects the primitive does not read are exchanged there, and
+    /// it goes on.
     @Test(arguments: [(120, "receiver"), (120, "argument"), (121, "receiver"), (121, "argument"), (122, "receiver"),
-                      (126, "receiver"), (134, "receiver"), (134, "argument"), (122, "other"), (134, "other")], [false, true])
+                      (126, "receiver"), (134, "receiver"), (134, "argument"), (134, "inside"), (122, "other"), (134, "other")], [false, true])
     func aPolledReadStartsOverBesideABecome(_ order: (Int, String), _ broken: Bool) throws {
         let (n, which) = order, size = 300_000
         let xs = String(repeating: "x", count: size), ends = String(repeating: "x", count: size - 1) + "y"
@@ -1016,6 +1055,7 @@ extension SizeReadBeforeAllocationTests {
         case (121, _): (xs, ends, xs, "false", "true")
         case (122, _): (xs, "", wide, "\(utf8Hash(Array(xs.utf8)))", "\(utf8Hash(Array(wide.utf8)))")
         case (126, _): (xs, "", wide, "\(size)", "\(size / 2)")
+        case (_, "inside"): (insideAMatch, "ac", "abx", "0", "262144")
         case (_, "argument"): (found, "ab", "needle", "0", "\(size - 5)")
         default: (xs, "needle", found, "0", "\(size - 5)")
         }
@@ -1028,24 +1068,9 @@ extension SizeReadBeforeAllocationTests {
         }
         let rig = try SizeRig(.offload) { $0.startOverSwitches.changedPollFails = broken }
         let a = rig.string(receiver), b = rig.string(argument), c = rig.string(new), d = rig.string(xs)
-        let cell = try rig.made("array:with:", [Oop(smallInteger: 1), Oop(smallInteger: 0)])
-        let selector = try #require(rig.found(sent))
-        let from = which == "receiver" ? a : which == "argument" ? b : d
-        let parks = rig.vm.byteWorkCounters.parks
-        let p = try rig.spawn(loop, argument.isEmpty ? [a, cell] : [a, b, cell])
-        // The Process reads for as long as it is not told, so the stops have a
-        // ceiling of their own.
-        var stops = 0, made = false
-        let most = 10_000
-        let inTime = rig.whileItReads("exchange") {
-            stops += 1
-            made = rig.exchange(from, c, insideOf: selector, telling: cell)
-            return made || stops == most
-        }
-        printMargin("sizeRead.polled.stops", .ceiling, value: Double(stops), bound: Double(most), unit: "stops")
-        try #require(inTime && made, "the order was not made in \(stops) stops")
-        try #require(rig.whileItReads("end") { rig.vm.liveProcessCount == 0 })
-        let parked = rig.vm.byteWorkCounters.parks - parks, text = rig.text(p), change = which != "other"
+        let from = which == "receiver" ? a : which == "other" ? d : b
+        let (p, stops, parked) = try rig.exchangeInPoll(of: sent, loop, argument.isEmpty ? [a] : [a, b], from, c)
+        let text = rig.text(p), change = which != "other"
         let right = change ? after : before, refused = n == 121 ? "false" : "refused"
         let line = "size-read polled \(n) \(which) broken=\(broken) stops=\(stops) parkedPolls=\(parked) before=\(before) answered=\(text) right=\(right) \(rig.again)"
         print(line)
