@@ -65,6 +65,14 @@ public enum Instruction: Hashable, Sendable {
     /// open (parking, servicing the rounds it owes), then goes on with the
     /// object in the register again and the word cleared.
     case slowAllocate(keeping: Int)
+    /// What a worker offers (docs/modules/start-over-bound.md): a primitive
+    /// whose allocation parked starts over, and the object made, in register
+    /// `offering`, is offered to its next round. The register is dropped and
+    /// no local names the object: the worker's offered word alone does. The
+    /// worker may wait before the next round takes it (the polls in which 130
+    /// and 131 check a long object), as `slowAllocate` waits; then the round
+    /// takes it, into the register again, and the word is cleared.
+    case offer(offering: Int)
 }
 
 /// When a C call returns (`Instruction.call`).
@@ -100,6 +108,9 @@ public enum OldSpaceStep: Hashable, Sendable {
     /// and its held words, `primitiveMethod` among them) that names `from`
     /// names `to`; `from`'s entry is freed.
     case forward(from: Int, to: Int)
+    /// What a worker offers: an instance walk in a stop (primitives 167 to
+    /// 170) answers every old object there is but those being built.
+    case walk
 }
 
 public enum Generation: Hashable, Sendable {
@@ -287,6 +298,16 @@ public struct Configuration: Sendable {
     /// The worker goes on with what its kept word names, not with the local
     /// it had before the wait. Claim 1, when a stop forwarded the object.
     public var keptReadBack = true
+
+    // What a worker offers (docs/modules/start-over-bound.md).
+    /// A stop's roots hold every worker's offered word. Claim 1.
+    public var stopReadsOffered = true
+    /// A worker's H1 acknowledgement scans its offered word. Claim 1.
+    public var roundReadsOffered = true
+    /// A forwarding stop rewrites an offered word. Claim 1.
+    public var forwardRewritesOffered = true
+    /// A walk leaves out what an offered word names. Claim 11.
+    public var walkSkipsOffered = true
 
     public init(name: String, mode: Mode, nurseries: Int, objects: [ObjectSpec], workerNames: [String],
                 registers: [[Int?]], programs: [[Instruction]], oldSpace: [OldSpaceStep] = []) {
@@ -628,6 +649,41 @@ extension Configuration {
             workerNames: ["M"],
             registers: [[0]],
             programs: [[.flip, .slowAllocate(keeping: 0), .load(reg: 0, from: .reg(0), slot: 0)]],
+            oldSpace: oldSpace)
+        c.steppedStops = true
+        return c
+    }
+
+    /// What a worker offers: M's primitive starts over with K offered while O
+    /// stops the world; the next round takes K and reads through it. K is the
+    /// Array of a structure's call and X an object made ahead that only K
+    /// names; both young, or both old.
+    public static func offeredAcrossStops(_ oldSpace: [OldSpaceStep], old: Bool = false) -> Configuration {
+        let g = old ? Generation.old : .young(0)
+        var c = Configuration(
+            name: "offered across stops, K \(old ? "old" : "young")" + stops(oldSpace), mode: .local, nurseries: 1,
+            objects: [
+                ObjectSpec("K", g, slots: [1]),
+                ObjectSpec("X", g, slots: [nil]),
+                ObjectSpec("Y", .old, slots: [nil], root: true),
+            ],
+            workerNames: ["M"],
+            registers: [[0]],
+            programs: [[.offer(offering: 0), .load(reg: 0, from: .reg(0), slot: 0), .load(reg: 0, from: .reg(0), slot: 0)]],
+            oldSpace: oldSpace)
+        c.steppedStops = true
+        return c
+    }
+
+    /// What a worker offers, across the rounds of its own nursery's
+    /// collection: as `keptAcrossRounds`, the offered word in place of the kept.
+    public static func offeredAcrossRounds(_ oldSpace: [OldSpaceStep] = []) -> Configuration {
+        var c = Configuration(
+            name: "offered across rounds" + stops(oldSpace), mode: .offload, nurseries: 1,
+            objects: [ObjectSpec("K", .young(0), slots: [1]), ObjectSpec("X", .young(0), slots: [nil])],
+            workerNames: ["M"],
+            registers: [[0]],
+            programs: [[.flip, .offer(offering: 0), .load(reg: 0, from: .reg(0), slot: 0), .load(reg: 0, from: .reg(0), slot: 0)]],
             oldSpace: oldSpace)
         c.steppedStops = true
         return c

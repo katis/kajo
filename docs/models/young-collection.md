@@ -835,3 +835,57 @@ Not modelled: the table of pending roots, an allocation whose own stop
 collects (its `keeping` list), and more than one kept object. The earlier
 configurations keep their state counts
 (`theEarlierConfigurationsKeepTheirStateCounts`).
+
+## 2026-12-29: what a worker offers
+
+(`docs/modules/start-over-bound.md`, part 2, written before the code.) A
+primitive whose allocation parked is run again from its top, and the object
+that was made is offered to the next round. Until now it was a pending root,
+in a table that can be full. It becomes a word of the worker's own, which
+stops, rounds, forwards and the instance walks have to know.
+
+**New state and steps.** Each worker has an offered word (none outside a
+primitive that starts over). `offer(offering: r)`: the register is dropped,
+the word names its object and nothing else does; the worker waits as
+`slowAllocate` does (an offer may be held across the polls in which 130 and
+131 check a long object); then the next round takes the object into the
+register and clears the word. There is no local to go on with: the word is
+read when the object is taken. One stop work is new, `walk`: it answers every
+old object but those an offered word names. Claim 11: no walk answers an
+object that is offered.
+
+**Configurations** (`OfferedWordTests.swift`, `WhatAWorkerOffers`; the run is
+`~/kajo-scratch/start-over-bound/model/run-1.txt`). K is the Array of a
+structure's call, and X an object made ahead that only K names; M takes K and
+reads through both. Every claim holds in each, with no deadlock:
+
+| configuration | O's stops | states | longest trace | sequentially consistent |
+|---|---|--:|--:|--:|
+| offered across stops, K young | scavenge | 38 | 9 | 38 |
+| offered across stops, K young | promote-all, full collection | 69 | 13 | 69 |
+| offered across stops, K old | initial mark, then the sweep | 57 | 11 | 57 |
+| offered across stops, K old | forward K to Y, full collection | 71 | 13 | 71 |
+| offered across stops, K old | walk, full collection | 69 | 13 | 69 |
+| offered across stops, K young | promote-all, walk | 64 | 13 | 64 |
+| offered across rounds: M flips, then waits for its own nursery's collection | none | 174 | 50 | 90 |
+| the same | scavenge | 713 | 54 | 374 |
+
+**Each rule off**:
+
+| switch | what fails |
+|---|---|
+| `stopReadsOffered` off | claim 1 in the first three: freed by the scavenge, by the full collection, or by the sweep after an initial mark that did not mark it |
+| `roundReadsOffered` off | claim 1: M's H1 acknowledgement finds nothing and C's sweep frees it |
+| `forwardRewritesOffered` off | claim 1: the next stop takes a freed entry as a root, or M takes it |
+| `walkSkipsOffered` off | claim 11, for an old K and for a K that the walk's own promote-all made old |
+
+**What it says to the code.** The offered word is read and rewritten in the
+places the kept and the held word are, and one more reads it: the walks. A
+relocation is not among them: it moves a body and rewrites no root.
+
+Not modelled: what bounds the rounds (it is a count of one thread's own
+allocations, no interleaving), and that a small old object offered across a
+wait may be relocated under who fills it, which is why a slow allocation
+begins by ending an offer. A walk may answer X: what K holds is not marked,
+as the objects made ahead of a call of C never were. The earlier
+configurations keep their state counts.
