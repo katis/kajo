@@ -284,3 +284,16 @@ exchange that cannot be made, `notAnObject` (`fix2/refused-exchange.txt`).
 debug (`fix2/debug-2.txt`), and the two tests in release 20 of 20
 (`fix2/release-20/`, `.sum`). The order was made in five stops at most; the test
 allows 1000 now. No gate, no sanitizer and no `just arc-check` has run.
+
+**A call that keeps starting over is not preempted and not ended** (finding 5),
+by reading. `byteWorkPoll` parks for a stop and services rounds, no more, and
+`primitiveAgain` has no poll. The end of a time slice, a terminate and an
+interrupt are looked at in the interpreter's poll (`pollSlow`), which the worker
+reaches when the primitive has answered. A terminate of the Process
+meanwhile (`terminateProcess`) sets `terminateRequested`, returns at once, and
+the Process ends at the first budget check after the primitive. A save
+(`saveImageWithProcesses`) waits until then, and on the main worker so does the
+end of the turn. Stops go on: the worker parks at each poll. It lasts for as
+long as each round meets an exchange of its own objects, and holds for decision
+159's copies as well. One round alone is not preempted either, as before.
+SAFE-20 has the clause; no code.
