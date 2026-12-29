@@ -33,8 +33,8 @@ build)
   export NO_COLOR=1
   swift build -c release --product kajo --scratch-path $B/rel > $B/build-kajo.log 2>&1 || end 1 "kajo build failed ($B/build-kajo.log)"
   swift build --build-tests --scratch-path $B/debug > $B/build-tests.log 2>&1 || end 1 "test build failed ($B/build-tests.log)"
-  w=$(grep -h ': warning:' $B/build-kajo.log $B/build-tests.log | sort -u | wc -l)
-  wvm=$(grep -h '^/src/Sources/KajoVM/.*: warning:' $B/build-kajo.log | sort -u | wc -l)
+  w=$(/src/scripts/plain-log.sh $B/build-kajo.log $B/build-tests.log | grep ': warning:' | sort -u | wc -l)
+  wvm=$(/src/scripts/plain-log.sh $B/build-kajo.log | grep '^/src/Sources/KajoVM/.*: warning:' | sort -u | wc -l)
   end 0 "warnings=$w kajovm_warnings=$wvm (incremental builds show only what they compiled)"
   ;;
 golden)

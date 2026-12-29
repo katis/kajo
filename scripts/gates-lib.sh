@@ -201,8 +201,11 @@ gl_describe() {
 }
 
 gl_check_clean() {
-  local w=$(grep -E ':[0-9]+:[0-9]+: warning:' $1 | sort -u | wc -l | tr -d ' ')
-  local e=$(grep -cE '(:[0-9]+:[0-9]+: |^)error:' $1)
+  # The colour codes out first (scripts/plain-log.sh).
+  local plain
+  plain=$($GL_ROOT/scripts/plain-log.sh $1) || { print -r -- "gate check: the log cannot be read" >> $1; return 1 }
+  local w=$(print -r -- $plain | grep -E ':[0-9]+:[0-9]+: warning:' | sort -u | wc -l | tr -d ' ')
+  local e=$(print -r -- $plain | grep -cE '(:[0-9]+:[0-9]+: |^)error:')
   print -r -- "gate check: warnings=$w errors=$e" >> $1
   [[ $w == 0 && $e == 0 ]]
 }

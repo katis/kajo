@@ -947,5 +947,24 @@ sz=$(wc -c < $am | tr -d ' '); n=$((n + 1))
 [[ $sz -le 12288 ]] || { print "FAIL: AGENTS.md is $sz bytes, over 12288: a record goes to docs/decisions, a lesson to docs/lessons"; fail=1 }
 n=$((n + 1))
 if grep -q '@' $am; then print "FAIL: AGENTS.md holds an @ (an import loads a file at every start)"; fail=1; fi
+# The count of warnings and errors reads past the terminal's codes, which the
+# toolchain writes into a file too (scripts/plain-log.sh): the warning line is
+# one as Swift 6.4.4 wrote it.
+cw=$(mktemp -d ${TMPDIR:-/tmp}/kajo-clean-XXXXXX)
+print -r -- $'/r/Sources/KajoVM/X.swift:541:8: \e[1;33mwarning: \e[1;39mstruct \'X\' has storage involving unsafe types [\e]8;;https://docs.swift.org/x\e\\#StrictMemorySafety\e]8;;\e\\]\e[0;0m' > $cw/coloured
+print -r -- '/r/Sources/KajoVM/X.swift:541:8: warning: struct X has storage involving unsafe types' > $cw/plain
+print -r -- $'/r/Sources/KajoVM/X.swift:5:8: \e[1;31merror: \e[1;39mcannot find y in scope\e[0;0m' > $cw/error
+print -r -- $'\e[1;31merror: \e[1;39mfatalError\e[0;0m' > $cw/bare
+print -r -- $'[1 / 2] Compiling X\n  \e[0;36m|\e[0;0m \x60- \e[1;33mwarning: \e[1;39ma note under its line\nBuild complete!' > $cw/none
+for want in "coloured 1 0 1" "plain 1 0 1" "error 0 1 1" "bare 0 1 1" "none 0 0 0"; do
+  w=(${=want})
+  zsh -c 'GL_ROOT=$1; source $1/scripts/gates-lib.sh; gl_check_clean $2' cw $root $cw/$w[1]; rc=$?
+  n=$((n + 1)); [[ $rc == $w[4] && $(tail -1 $cw/$w[1]) == "gate check: warnings=$w[2] errors=$w[3]" ]] \
+    || { print "FAIL: a build log with $w[1]: rc=$rc $(tail -1 $cw/$w[1]), want warnings=$w[2] errors=$w[3] rc=$w[4]"; fail=1 }
+done
+rm -rf $cw
+# No script counts warnings in a log it reads itself.
+raw=$(cd $root/scripts && grep -nE "grep [^|]*warning:[^|]* \\\$" *.sh | grep -v '^check-tier-test.sh:'); n=$((n + 1))
+[[ -z $raw ]] || { print "FAIL: warnings counted past scripts/plain-log.sh: $raw"; fail=1 }
 print "check-tier-test: $n checks, $([[ $fail == 0 ]] && print ok || print FAILED)"
 exit $fail
