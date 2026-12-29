@@ -8,6 +8,7 @@ fixed "after the lookup work"). Item 2 of `docs/OPEN.md`, "Next, in
 order". Parts 1 to 3 are built ("As measured", "As built")
 and were reviewed twice ("After the review", "After the second review"); the
 gates are green ("The heavy checks") and **the cost rule is not met**: two rows.
+Recorded: decision 163.
 
 ## What it is
 

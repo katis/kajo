@@ -13,37 +13,34 @@ Nothing here blocks work.
 1. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20. The lookup
-   step is built (162) and the call reads 27.1, so still no wire: the
-   owner is asked whether the bound stands (below).
+   step is built (162) and the call reads 27.1. The owner's answer,
+   2026-12-29: the 20 is no condition for the wire; the number is read
+   again when the call's classes move into the kernel. So the wire's
+   steps are next for it.
    Step R1b (the arrow in both
    parsers) is done on paper (2026-12-26, in that file): the arrow is a
    token of its own and a prefix of one message; not built. `fork` as a spawn waits for the
    owner (below).
 
-2. The rounds of a primitive that starts over get a bound (SAFE-20;
-   159, 161): with the pending table full, or when one call makes
-   several old objects, a nearly full heap can keep a call in its
-   rounds for good. Not seen in a run; known from the code. The
-   owner's answer, 2026-12-29: fixed as a module of its own after the
-   lookup step. It needs a root for the offered object, so the model
-   comes first. Briefed (`docs/modules/start-over-bound.md`, its rule
-   written first); not built.
+2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
+   2026-12-29, 5878 s four nights before, and its bound was raised
+   from 10800 to 14400 so that a night does not end red on a clock.
+   Its length is the compiler's shard (9637 s) and in it the calling-C
+   suites, one at a time; `aRunWithAnEphemeronEnds` read 1143 s one
+   night and 2420 the next. To do: read where the shard's time goes,
+   split it, and put a gate's own seconds into the margins table.
 
 ## With the owner
 
- - Does an interpreted call inside one image need 20 microseconds
-   (154, 162)? It reads 27.1 with one worker after the lookup step
-   (41, 30 before) and 38.6 with eight against 100. No wire is built
-   until the bound holds or the owner says it is wrong. Recommended:
-   it is no condition for the wire; the number is read again when the
-   call's classes move into the kernel, where its 586 sends are
-   written anew.
- - The lookup cache's worst case (162): with two entries a line a
-   program whose every send misses runs 1.139 of before, against a
-   bound of 1.02 written first. Kept by the main session, to overturn
-   if it reads wrong: a call's 52 misses became 0.02 and the kernel's
-   tests miss half as often. The other way, 4096 lines of one entry,
-   reads 1.035 on that row and leaves a call 18 misses.
+ - The start-over bound's two cost rows (163): 5000 full collections
+   with four workers read 1.0303 of before against a bound of 1.02,
+   and a structure answered by C about 1.05 (the row lacks its valid
+   rounds; slower in each of 14). Kept by the main session, to
+   overturn if it reads wrong: the module ends calls that could go
+   round for good; the structure's 5 percent is what two faults shown
+   by a run cost to close; and the collections' 3 percent does not
+   follow the module's code (built at each of its commits the row
+   reads slow, fast, slow). Recommended: keep.
  - Remote messages, task groups and confined code (144,
    `docs/modules/remote-and-isolates.md`, part 8, "Still with the
    owner"): D1 to D11 to overturn if any reads wrong (`fork` means "in
@@ -222,11 +219,30 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
- - A primitive that starts over (159). The rounds have no bound in two
-   cases, as SAFE-20 says: the pending table full, and a call that
-   makes several old objects with no nursery; a bound needs a word of
-   the worker that every stop treats as a root, so the model comes
-   first. The order the second review found (a check that meets a
+ - The start-over bound (163). Full collections with four workers
+   have two states 3 percent apart, the same instructions and more
+   cycles inside the stops, and a build is in one of them (the start
+   fast, the end slow, the commits between slow and fast): what
+   chooses was not found, and four builds are kept to read it.
+   A structure answered by C runs 156 instructions more a call, not
+   broken down. The two rounds are by reading for the primitives no
+   test names (tested: 3, 129, 154, 160, a structure's call). No
+   number bounds the rounds another Process's changes cause, nor
+   SAFE-23's, and between rounds a Process is neither preempted nor
+   terminated (the brief says what that would take). Since when
+   `clean-build` counted 0 past coloured warnings is not known; 18
+   warnings stand in `Tests/`, which it does not compile. Four of the
+   five scripts that now fail on a log they cannot read have no test
+   of that (the devices', the dmg's, the new app's, Linux's), and the
+   first three were not run. Older than the module and open: a read-only
+   instance made ahead loses C's values with no error; elements made
+   ahead are answered by the walks before they are filled. Why
+   `smallAddresses` passed inside the gate and failed alone in a debug
+   build was not read. A hold of decision 159's suite read 113 s of
+   120 under the loaded sanitizer (64.9 the night before) and has 600
+   there now: why it grew was not read.
+ - A primitive that starts over (159). The rounds have a number since
+   163. The order the second review found (a check that meets a
    change with an earlier round's offer in place: two exchanges at
    exact places in 130 or 131) was not made; its test is on
    `startOverAfterPoll` itself. An address class that lost a slot
@@ -301,8 +317,9 @@ Nothing here blocks work.
  - A call inside one image costs 27.1 microseconds with one worker
    against a bound of 20 written first, and 38.6 with eight against 100
    (162; 30 and 42 in 154, 41 and 70 in 153). No part is large: 586
-   sends are left and the lookup cache no longer misses. No wire until
-   it holds or the owner says the bound is wrong.
+   sends are left and the lookup cache no longer misses. The bound is
+   no condition for the wire (the owner, 2026-12-29); read again when
+   the call's classes are kernel classes.
  - The lookup step (162). A plain send reads 6 percent slower in the
    plain release build (20.5 to 21.8 nanoseconds) and 1.0001 of the
    start in the aligned ones; the place of `interpret` in a line of 64
@@ -545,10 +562,11 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
-The lookup step (162): no night, no whole sanitizer gate, no device;
-`linux` once by the main session.
-The polled reads (160): no night, no whole sanitizer gate, no device;
-`linux` once by the main session. The watcher's count kept across its
+The start-over bound (163), the lookup step (162) and the polled reads
+(160): no night, no device, no `apps` or `new-check` for 163; one
+whole loaded sanitizer gate for all three and for decision 159's
+repaired tests (2026-12-29, on 7bd43126, no report); `linux` once
+each by the main session. The watcher's count kept across its
 sleep (158) and a primitive that
 starts over (159): one night has run them (2026-12-29: every gate
 green but `tsan-load`, red on three tests since repaired), no weekly

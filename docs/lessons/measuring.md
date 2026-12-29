@@ -687,3 +687,11 @@ the next person does.
    smaller memory" left four candidates equal in misses and memory;
    the builder chose, and the choice was accepted by name after the
    numbers (decision 162).
+ - A difference between two builds is read at the commits between them
+   before it is called the change's cost. Full collections read 3
+   percent slower at a module's end, in each of 14 rounds, with the
+   same instructions. Built at each product commit they read slow,
+   fast, slow, and the commit that added code to a stop was the fast
+   one. Two more builds and their runs took five minutes; the run's
+   own counters had already said the time was all inside the stops
+   (decision 163).

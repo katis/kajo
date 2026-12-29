@@ -162,3 +162,16 @@ the next person does.
    for a call that needs the lock's holder to go on. The count named a
    thin test nobody had recorded; a count made to clear a module is read
    for what it says of the test as well.
+ - A count that reads 0 has a test in which it reads 1, fed what the
+   tool really writes. `clean-build` counted warnings by a pattern; the
+   toolchain writes colour codes into a file too, between the place and
+   the word `warning:`, and the count read 0 past a warning in
+   `Sources/`. A review found it, no gate did, and since when it was
+   blind is not known (decision 163).
+ - A script that cannot read what it counts fails. Five scripts piped a
+   build log through a filter into a count; with the filter missing
+   each would have counted 0 and called the build clean (decision 163).
+ - A gate's own seconds are read against its bound, as a test's wait
+   is. `tsan-load` went from 5878 s to 10584 in four nights against
+   10800 and nothing said so: the margins table reads the tests' waits
+   only (decision 163).

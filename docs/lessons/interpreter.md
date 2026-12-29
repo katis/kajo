@@ -320,3 +320,9 @@ the next person does.
    kept its place in the needle across a poll; the needle was
    exchanged for one of the same length and the match went on with the
    other's bytes, to a position where neither is (decision 160).
+ - An allocation that goes on after a park has read nothing. Every
+   size and class it uses is read again after each park, and what it
+   has made so far stays out of other Processes' sight until it is
+   whole. A structure's call that went on placed an instance by a count
+   from before the park, and left its Array where an instance walk
+   answered it; starting over had hidden both (decision 163).

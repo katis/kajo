@@ -204,3 +204,8 @@ to 46.2; `fork` and a spawn unchanged.
  - The plain release build's place of `interpret` moves with any change
    before it and is worth 6 percent of a plain send here. The products
    are plain builds.
+
+**Answered by the owner, 2026-12-29** ("go with your recommendations"):
+the two-entry cache is kept with `filled` over its bound; the call's 20
+microseconds is no condition for the wire, and the number is read again
+when the call's classes move into the kernel.

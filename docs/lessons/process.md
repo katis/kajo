@@ -373,3 +373,11 @@ the next person does.
    search that answered for neither needle broke a row that was
    already there (SAFE-23); it was a bug to fix, told to the owner, not
    a choice to wait for (decision 160).
+ - The launch message says nothing the prompt file does not. A message
+   closed a directory the prompt allowed; the permission check refused
+   the builder there and it took another way (decision 163).
+ - A model shows its own rules, and what it leaves out is the review's
+   to read first. The offered word was modelled and was right the first
+   time. Both faults were in the code that goes on after a park, which
+   the model does not have; the review read there and made both
+   orders (decision 163).
