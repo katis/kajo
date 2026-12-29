@@ -17,18 +17,23 @@ Nothing here blocks work.
    2026-12-29: the 20 is no condition for the wire; the number is read
    again when the call's classes move into the kernel. So the wire's
    steps are next for it.
-   Step R1b (the arrow in both
-   parsers) is done on paper (2026-12-26, in that file): the arrow is a
-   token of its own and a prefix of one message; not built. `fork` as a spawn waits for the
+   The first is the arrow in both compilers (step R1b, on paper since
+   2026-12-26): briefed (`docs/modules/eventual-send.md`), not built.
+   It makes nothing that takes an eventual send; that is the step
+   after. `fork` as a spawn waits for the
    owner (below).
 
 2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
    2026-12-29, 5878 s four nights before, and its bound was raised
    from 10800 to 14400 so that a night does not end red on a clock.
    Its length is the compiler's shard (9637 s) and in it the calling-C
-   suites, one at a time; `aRunWithAnEphemeronEnds` read 1143 s one
-   night and 2420 the next. To do: read where the shard's time goes,
-   split it, and put a gate's own seconds into the margins table.
+   suites, one at a time: 152 tests, 7898 s together (6694 the night
+   before). One of them, `terminateTwiceWhileCHolds`, is 1261 s of
+   that (1844 the night before); the next is 477.
+   `aRunWithAnEphemeronEnds` read 1143 s one night and 2420 the next;
+   whether it runs in the chain was not read.
+   To do: read why that one test takes twenty minutes there, split
+   the chain, and put a gate's own seconds into the margins table.
 
 ## With the owner
 

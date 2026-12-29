@@ -1592,7 +1592,8 @@ What is there today:
   `[`, `(` or `:`. A pragma starts at exactly `<`. The type grammar has
   no `-`. So a `<-` token is never the start of a type or a pragma.
 - `<-` occurs in none of the 376 `.st` files of the repository, in none
-  of the corpus's 516 entries and in no Smalltalk text of a Swift test.
+  of the corpus's 243 entries (516 is its count of lines) and in no
+  Smalltalk text of a Swift test.
 
 How `<-` is parsed (the main session's decision, each line the owner's
 to overturn):
