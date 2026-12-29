@@ -803,3 +803,20 @@ the next person does.
    pending; a round read later is void and runs again with a longer
    Delay. A 2 s Delay was read as pending after the test's own thread
    had taken more than 2 s under the loaded sanitizer (decision 159).
+ - A hook that holds a worker in place of a wait of the VM answers
+   everything that wait answers. A test held a worker at an allocation
+   until a stop was asked for. No stop is asked for while a young
+   collection is open, and the collection needed the held worker's
+   round and its epoch word: both waited 120 s. The first repair
+   answered the rounds alone and did not cure it; the epoch word was
+   the second half. It was green in five gates and a night before
+   another Process met a full eden at that moment (decision 160).
+ - A ceiling counted in events is a clock unless each event needs
+   progress. "At most 1000 stops" took 0.17 s when the Process had not
+   begun: a stop with nothing running ends at once. A stop counts
+   toward the ceiling only when the VM has read a chunk since the last
+   one that counted, and a test holds that (decision 160).
+ - A case of a test that cannot make its order says so and ends its
+   Process. A haystack shorter than one chunk never polled, the
+   exchange never landed, and the run hung beside the tests after it
+   (decision 160).

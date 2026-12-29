@@ -10,19 +10,12 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The polled reads start over (159;
-   `docs/modules/polled-reads-start-over.md`). 120, 121, 122, 126 and
-   134 read a long byte object in chunks and fail when an exchange
-   lands in a parked poll of theirs; 121's fallback then answers
-   `false` for two long equal strings, and 120's and 134's raise an
-   error that names the wrong cause. The owner's answer, 2026-12-29:
-   they start over, as the copies do since 159. Briefed; not built.
-2. An allocation that never parks inside a primitive (159; the owner's
+1. An allocation that never parks inside a primitive (159; the owner's
    answer of 2026-12-27): a measured study of a reserve in each
    worker's eden with the collection at the next bytecode boundary,
    and a stop that changes objects only between bytecodes as the other
    way; numbers before any design. Not briefed.
-3. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
    yet. Next for it, a step in the VM with a
@@ -227,6 +220,16 @@ Nothing here blocks work.
    `basicNew` and `shallowCopy` cost about 1% (bound 2%), not followed
    up. The test of 130 and 131 in their check adds 29 s to a debug
    run.
+ - The polled reads (160). 134 takes a small needle exchanged for
+   another of the same class, count and hash for the same one (a hash
+   in place of a copy of up to 32,760 bytes; SAFE-23 says it). A call
+   that starts over again and again because another Process keeps
+   exchanging its object is neither preempted nor ended until it
+   answers (SAFE-20; decision 159's copies too). Nothing of its cost
+   was measured: the compiled ways of an unchanged object have no
+   instruction more, and a long search hashes a needle that is not
+   large once. By reading only: that 38, 96, 127, 130 and 131 never
+   read an object that is not large on both sides of a poll.
  - Read in the code beside the fix of what a worker keeps across a
    stop, none shown by a run (156;
    `docs/modules/kept-across-stops.md`, "The sweep"):
@@ -355,6 +358,12 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
+ - `basicNewSizeBesideARedefinition` (`addC:`, offload; decision 159's)
+   made the plain test gate red once beside the polled reads (160): two
+   waits of 120 s ran out. Its hook held a worker at an allocation
+   without answering an open young collection; repaired, and the order
+   made (120 s before, 0.03 s after). That the gate's red was this
+   order is inferred, not recorded by that run.
  - The three tests that made the night of 2026-12-29 red in
    `tsan-load` (159) are repaired and were run under the sanitizer
    with the gate's load beside them, alone. The whole gate has not run
@@ -509,7 +518,9 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
-The watcher's count kept across its sleep (158) and a primitive that
+The polled reads (160): no night, no whole sanitizer gate, no device;
+`linux` once by the main session. The watcher's count kept across its
+sleep (158) and a primitive that
 starts over (159): one night has run them (2026-12-29: every gate
 green but `tsan-load`, red on three tests since repaired), no weekly
 run, no plain `tsan`, no device.

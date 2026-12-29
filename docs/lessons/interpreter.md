@@ -311,3 +311,12 @@ the next person does.
    in a parked poll changed the argument, and only the receiver was
    compared. Every object still to be used is compared after every
    poll that parked (decision 159).
+ - After an exchange an oop a primitive holds may name any object. A
+   compare made after a parked poll looks at the kind of the object
+   (its bytes flag, its class, its count) before it reads the body by
+   that kind: a hash of "its bytes" was taken of an Array (decision
+   160).
+ - A poll may sit inside a comparison, not only between two. A search
+   kept its place in the needle across a poll; the needle was
+   exchanged for one of the same length and the match went on with the
+   other's bytes, to a position where neither is (decision 160).

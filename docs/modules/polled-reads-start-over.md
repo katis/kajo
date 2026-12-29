@@ -6,8 +6,10 @@ Brief, 2026-12-29, by the main session. A follow-up of decision 159
 (`docs/decisions/159-size-read-start-over.md`), asked by the owner on
 2026-12-29 ("go with your recommendations"). It extends a rule already
 built (row SAFE-23) to the five primitives the row leaves out; it
-decides no new one. Built 2026-12-29 ("As built", at the end); the
-review and the heavy checks are next.
+decides no new one. Built 2026-12-29, reviewed twice, and an older
+fault of 134 beside it fixed (a needle that is not large, exchanged
+for one of the same length). Recorded:
+`docs/decisions/160-polled-reads-start-over.md`.
 
 ## What it is
 

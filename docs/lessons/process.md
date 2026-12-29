@@ -363,3 +363,13 @@ the next person does.
    second test with the same line made the night of 2026-12-29 red.
    Search for the line the lesson quotes, in the commit that writes
    the lesson (decision 159).
+ - A reading says which build it is of. The main session read a new
+   compare as memory safe after any exchange: true of a release build,
+   where the read stays inside the object. A debug build asserts what
+   kind of object it reads and died. The second review found it by
+   running the order in the build the tests use (decision 160).
+ - A gap that both agents hand up as the owner's question is read
+   against the rules already decided before it goes to the owner. A
+   search that answered for neither needle broke a row that was
+   already there (SAFE-23); it was a bug to fix, told to the owner, not
+   a choice to wait for (decision 160).
