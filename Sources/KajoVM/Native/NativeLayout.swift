@@ -81,7 +81,8 @@ package enum NativeLayout {
             ("W_OUT_PC", outAt + UInt64(unsafe MemoryLayout<NativeOut>.offset(of: \NativeOut.pc)!)),
             ("W_NSENDS", countersAt + UInt64(MemoryLayout<NativeCounters>.offset(of: \NativeCounters.nativeSends)!)),
             ("W_NRETURNS", countersAt + UInt64(MemoryLayout<NativeCounters>.offset(of: \NativeCounters.nativeReturns)!)),
-            ("CACHE_ENTRIES", UInt64(InterpreterState.cacheEntries)),
+            // The lines: compiled code probes a line's first entry alone.
+            ("CACHE_ENTRIES", UInt64(InterpreterState.cacheLines)),
             ("CACHE_STRIDE", UInt64(MemoryLayout<CacheEntry>.stride)),
             ("CACHE_CLS", UInt64(MemoryLayout<CacheEntry>.offset(of: \CacheEntry.classIndex)!)),
             ("CACHE_SEL", UInt64(MemoryLayout<CacheEntry>.offset(of: \CacheEntry.selector)!)),

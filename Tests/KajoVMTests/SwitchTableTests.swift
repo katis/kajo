@@ -49,6 +49,7 @@ let switchTable: [String: SwitchRow] = [
     "TestSwitches.skipUnwindMarks": .test("ClosureTests.swift", "aNonLocalReturnRunsTheEnsureBlocksItCrosses"),
     "TestSwitches.superFromReceiverClass": .test("SendTests.swift", "superLooksUpFromTheMethodsClass"),
     "TestSwitches.lookupSkipsOwnClass": .test("LookupSelectorTests.swift", "theWholeImageAnswersAsTheScan"),
+    "TestSwitches.flushKeepsSecondEntries": .test("LookupCacheTests.swift", "emptyingALineEmptiesBothEntries"),
     "TestSwitches.noNormalization": .test("NumberTests.swift", "largeIntegerResultsAreNormalized"),
     "TestSwitches.noBoundaryCheck": .test("StringTests.swift", "aPositionInsideAScalarFails"),
     "TestSwitches.pinWalkSkipsContext": .test("ObjectModelVMTests.swift", "contextMaterializationKeepsTheFramePin"),

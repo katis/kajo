@@ -94,13 +94,6 @@ struct ErrorRecord: Sendable {
     var primitive = 0
 }
 
-/// One lookup cache line: class index, selector, method.
-struct CacheEntry {
-    var classIndex: UInt64
-    var selector: UInt64
-    var method: UInt64
-}
-
 /// The interpreter's state: the first field of a `Worker` (module 3), in
 /// the worker's 128-byte aligned allocation. Plain values and raw pointers
 /// only, so the loop, the send path and the primitives see no ARC.
@@ -114,7 +107,7 @@ struct CacheEntry {
     let doesNotUnderstand: Oop
     /// Selector oops for the special-send fallbacks, in opcode order.
     let specialSelectors: UnsafeMutablePointer<UInt64>
-    /// Direct mapped, `cacheEntries` lines.
+    /// `cacheLines` lines of two entries (LookupCache.swift).
     let cache: UnsafeMutablePointer<CacheEntry>
     /// Set by whoever wants this interpreter to stop at its next poll.
     /// Module 3 wires it to the safepoint protocol; here a test switch that
@@ -157,8 +150,6 @@ struct CacheEntry {
     /// bytes done since this worker's last such poll.
     var byteWork = ByteWorkCounters()
     var byteWorkUnpolled: UInt64 = 0
-
-    static let cacheEntries = 1024
 }
 
 /// The state behind a pointer, with the operations primitives and slow
@@ -452,7 +443,9 @@ struct CacheEntry {
     }
 
     func flushCache() {
-        unsafe Bytes.set(state.pointee.cache, 0, InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride)
+        let entries = unsafe state.pointee.om.config.testSwitches.flushKeepsSecondEntries ? InterpreterState.cacheLines
+            : InterpreterState.cacheEntries
+        unsafe Bytes.set(state.pointee.cache, 0, entries * MemoryLayout<CacheEntry>.stride)
         if let nc = unsafe workerOf(state).pointee.nativeCache, unsafe nc != state.pointee.cache { unsafe flushNativeCache(nc) }
         unsafe state.pointee.counters.cacheFlushes &+= 1
     }

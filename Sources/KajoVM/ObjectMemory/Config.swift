@@ -128,6 +128,8 @@ struct TestSwitches: Sendable {
     /// `lookupSelector:` (99) looks from the superclass of the class it is
     /// asked of, past the class's own methods.
     var lookupSkipsOwnClass = false
+    /// The lookup cache's lines keep their second entries when it is emptied.
+    var flushKeepsSecondEntries = false
     /// LargeInteger results are not normalized to SmallIntegers.
     var noNormalization = false
     /// The UTF-8 boundary check accepts any offset in range.

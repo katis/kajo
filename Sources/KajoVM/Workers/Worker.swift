@@ -300,8 +300,7 @@ extension Worker {
         let raw = unsafe UnsafeMutableRawPointer.allocate(byteCount: Worker.bytes, alignment: 128)
         let special = UnsafeMutablePointer<UInt64>.allocate(capacity: image.specialSelectors.count)
         for (i, s) in image.specialSelectors.enumerated() { unsafe special[i] = s.raw }
-        let cache = unsafe UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
-        unsafe cache.initialize(repeating: CacheEntry(classIndex: 0, selector: 0, method: 0), count: InterpreterState.cacheEntries)
+        let cache = unsafe makeCache(InterpreterState.cacheEntries)
         let leave = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
         unsafe leave.initialize(to: 0xFF)
         precondition(Opcode(rawValue: 0xFF) == nil, "the leave code must not be an opcode")

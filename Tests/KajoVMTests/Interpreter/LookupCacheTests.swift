@@ -1,0 +1,127 @@
+// The lookup cache's lines of two entries (docs/modules/lookup-step.md):
+// which pairs a line keeps, and that emptying it empties both.
+
+import Testing
+@testable import KajoVM
+
+/// 16 classes that inherit 64 methods, `s0` to `s63`, which answer their
+/// number: pairs enough that lines have three of them.
+private let cacheClasses = 16, cacheSelectors = 64
+private let cacheSource: String = {
+    var s = "class Top Object 0\n"
+    for k in 0..<cacheSelectors { s += "method Top s\(k) temps=0\n  push_int \(k)\n  return_top\nend\n" }
+    for c in 0..<cacheClasses {
+        s += "class C\(c) Top 0\nmethod UndefinedObject make\(c) temps=0\n  push_lit @C\(c)\n  send basicNew 0\n  return_top\nend\n"
+        s += "method C\(c) perform\(c): temps=0 prim=86\n  push_int -1\n  return_top\nend\n"
+    }
+    return s
+}()
+
+/// A class's number and a selector's.
+private struct CachePair: Hashable {
+    let cls: Int
+    let sel: Int
+}
+
+private struct CacheRig {
+    let h: Harness
+    let objects: [Oop]
+
+    init(broken: Bool = false) throws {
+        var sw = TestSwitches()
+        sw.flushKeepsSecondEntries = broken
+        h = try Harness(cacheSource, switches: sw)
+        objects = try (0..<cacheClasses).map { [h] in try h.run("make\($0)", []).get() }
+    }
+
+    func words(_ p: CachePair) -> (cls: UInt64, sel: UInt64) { (h.image.classIndex(named: "C\(p.cls)")!, h.image.symbol("s\(p.sel)")!.raw) }
+    func line(_ p: CachePair) -> Int { let w = words(p); return cacheIndex(w.cls, w.sel) }
+
+    /// Three pairs of one line that no other pair of `without` shares: of
+    /// three classes, by the hash.
+    func three() throws -> [CachePair] {
+        var lines: [Int: [CachePair]] = [:]
+        for c in 0..<cacheClasses { for s in 0..<cacheSelectors { lines[line(CachePair(cls: c, sel: s)), default: []].append(CachePair(cls: c, sel: s)) } }
+        return Array(try #require(lines.values.filter { $0.count >= 3 }.min { line($0[0]) < line($1[0]) }).prefix(3))
+    }
+
+    /// The send, its answer and whether the full lookup ran for it.
+    func send(_ p: CachePair) throws -> (answer: Int64, missed: Bool) {
+        let before = h.interpreter.counters.cacheMisses
+        let v = try h.interpreter.run(on: h.stack, receiver: objects[p.cls], selector: "s\(p.sel)", arguments: []).get()
+        return (v.smallIntegerValue, h.interpreter.counters.cacheMisses != before)
+    }
+
+    /// Which of `ps` the line's first and second entry hold (nil: another or none).
+    func entries(_ ps: [CachePair]) -> [Int?] {
+        [0, InterpreterState.cacheLines].map { half in
+            let e = unsafe h.interpreter.state[0].cache[line(ps[0]) + half]
+            return ps.firstIndex { let w = words($0); return e.classIndex == w.cls && e.selector == w.sel }
+        }
+    }
+}
+
+@Suite struct LookupCacheTests {
+    /// Two pairs of one line both stay, and of three the one asked for
+    /// longest ago leaves.
+    @Test func aLineKeepsTheTwoPairsAskedForLast() throws {
+        let t = try CacheRig()
+        defer { t.h.destroy() }
+        let p = try t.three()
+        var said: [String] = []
+        // Pair, whether it misses, and the line after it.
+        let steps: [(Int, Bool, [Int?])] = [
+            (0, true, [0, nil]), (1, true, [1, 0]), (0, false, [0, 1]), (1, false, [1, 0]), (0, false, [0, 1]),
+            (2, true, [2, 0]), (0, false, [0, 2]), (2, false, [2, 0]), (1, true, [1, 2]), (0, true, [0, 1]),
+        ]
+        for (i, missed, after) in steps {
+            let r = try t.send(p[i]), e = t.entries(p)
+            said.append("\(i):\(r.missed ? "miss" : "hit")")
+            #expect(r.answer == Int64(p[i].sel))
+            #expect(r.missed == missed && e == after, "step \(said.count): \(r) \(e), not \(missed) \(after)")
+        }
+        print("lookup cache: line \(t.line(p[0])) of \(InterpreterState.cacheLines), pairs \(p.map { "C\($0.cls)>>s\($0.sel)" }): \(said)")
+    }
+
+    /// `perform:` asks with no probe before it sends (its arity check): a
+    /// pair the line holds stays there once.
+    @Test func anAskWithNoProbeDoesNotDoubleAPair() throws {
+        let t = try CacheRig()
+        defer { t.h.destroy() }
+        let p = try t.three()
+        for i in [1, 0] { _ = try t.send(p[i]) }
+        #expect(t.entries(p) == [0, 1])
+        for i in [0, 1, 1, 0] {
+            let before = t.h.interpreter.counters.cacheMisses
+            let v = try t.h.interpreter.run(on: t.h.stack, receiver: t.objects[p[i].cls], selector: "perform\(p[i].cls):",
+                                            arguments: [t.h.image.symbol("s\(p[i].sel)")!]).get()
+            // The perform's own selector may miss; the performed pair does not.
+            print("lookup cache: perform of \(i): answer \(v.smallIntegerValue), misses \(t.h.interpreter.counters.cacheMisses - before), line \(t.entries(p))")
+            #expect(v.smallIntegerValue == Int64(p[i].sel))
+            #expect(t.entries(p) == [i, 1 - i])
+        }
+    }
+
+    /// An override loaded while the inherited method's pair stands in the
+    /// line's second entry. `broken`: the second entries are kept.
+    @Test(arguments: [false, true])
+    func emptyingALineEmptiesBothEntries(broken: Bool) throws {
+        let t = try CacheRig(broken: broken)
+        defer { t.h.destroy() }
+        let p = try t.three()
+        for i in [0, 1] { _ = try t.send(p[i]) }
+        #expect(t.entries(p) == [1, 0])
+        try t.h.image.load([(file: "over.kasm", text: "method C\(p[0].cls) s\(p[0].sel) temps=0\n  push_int 100\n  return_top\nend\n")])
+        let r = try t.send(p[0])
+        print("lookup cache: broken=\(broken) after the override: answer \(r.answer), missed \(r.missed)")
+        #expect(r.answer == (broken ? Int64(p[0].sel) : 100))
+    }
+
+    /// Rule 4 of the brief: at most 128 KiB in one interpreter's state.
+    @Test func theCacheIsAtMost128KiB() {
+        let bytes = InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride
+        print("lookup cache: \(bytes) bytes")
+        #expect(bytes <= 128 * 1024)
+        #expect(InterpreterState.cacheLines.nonzeroBitCount == 1)
+    }
+}

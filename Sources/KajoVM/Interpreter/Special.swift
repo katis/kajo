@@ -319,7 +319,7 @@ func superSend(_ s: StatePointer, _ pc: UnsafePointer<UInt8>, _ sp: UnsafeMutabl
         return unsafe doesNotUnderstand(s, r.pc, r.sp, r.fp, r.hdr, sel, argc, length)
     }
     let cls = UInt64(untagged(om.load(sup, ClassLayout.classIndex).raw))
-    let e = unsafe s.pointee.cache + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
+    let e = unsafe s.pointee.cache + cacheIndex(cls, sel)
     var method: UInt64
     if unsafe e.pointee.classIndex == cls && e.pointee.selector == sel {
         method = unsafe e.pointee.method

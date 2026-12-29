@@ -117,7 +117,7 @@ func send(_ s: StatePointer, _ om: ObjectMemory, _ r: Regs, _ sel: UInt64, _ arg
     if count { unsafe s.pointee.counters.sends &+= 1 }
     let rcv = unsafe (r.sp - argc).pointee
     let cls = classIndexOf(om, rcv)
-    let e = unsafe s.pointee.cache + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
+    let e = unsafe s.pointee.cache + cacheIndex(cls, sel)
     var method: UInt64
     if unsafe e.pointee.classIndex == cls && e.pointee.selector == sel {
         method = unsafe e.pointee.method
@@ -231,15 +231,20 @@ func bottomReturn(_ s: StatePointer, _ sp: UnsafeMutablePointer<UInt64>, _ fp: U
     return unsafe restoreLeaving(s)
 }
 
-/// A miss: full lookup, fill the line. 0 when nothing understands `sel` (part 3a: or the entry's pending method, NativeHot.swift).
+/// The send's probe did not answer (or there was none): the line's second
+/// entry, else the full lookup, which fills the line and is what
+/// `cacheMisses` counts. 0 when nothing understands `sel` (part 3a: or the
+/// entry's pending method, NativeHot.swift).
 @inline(never)
 func lookupMiss(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
+    let e = unsafe s.pointee.cache + cacheIndex(cls, sel)
+    let held = unsafe cacheFind(e, cls, sel)
+    if held != 0 { return held }
     if let j = unsafe workerOf(s).pointee.jit, unsafe j.pointee.entryOn { return unsafe lookupMissEntry(s, j, cls, sel) }
     unsafe s.pointee.counters.cacheMisses &+= 1
     let m = unsafe lookupMethod(s.pointee.om, nilObject: s.pointee.nilObject, classIndex: cls, selector: Oop(raw: sel))
     if m == .none { return 0 }
-    let e = unsafe s.pointee.cache + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
-    unsafe e.pointee = CacheEntry(classIndex: cls, selector: sel, method: m.raw)
+    unsafe cacheFill(e, cls, sel, m.raw)
     return m.raw
 }
 

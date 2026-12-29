@@ -58,7 +58,7 @@ private final class LookupRun {
 @Suite struct LookupSelectorTests {
     /// Every behavior against every selector. `broken`: the primitive starts
     /// at the superclass.
-    @Test(arguments: [false, true])
+    @Test(.weeklyUnderSanitizer("LookupSelectorTests.wholeImage"), arguments: [false, true])
     func theWholeImageAnswersAsTheScan(broken: Bool) throws {
         let t = try LookupRun(broken: broken)
         defer { t.end() }

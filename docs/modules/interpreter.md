@@ -136,14 +136,19 @@ jump table and the register map is unchanged.
 ## Send and the lookup cache (`Interpreter/Send.swift`)
 
 `send` is `@_transparent` into the loop: poll; class index (SmallInteger
-tag or one header load); probe the cache; on a hit `invoke`: the method's
-primitive out of line, else an inline activation. A miss is one call
-(`lookupMiss`) that walks the superclass chain's dictionaries
-(`lookupMethod`, bounded by the class count) and fills the line.
+tag or one header load); probe the line's first entry; on a hit `invoke`:
+the method's primitive out of line, else an inline activation. Anything else
+is one call (`lookupMiss`): the line's second entry, else a walk of the
+superclass chain's dictionaries (`lookupMethod`, bounded by the class count),
+which fills the line.
 
 - **Cache**: per interpreter (so per worker from module 3, rather than per
-  stack), 1024 direct-mapped lines `{classIndex, selector, method}`, index
-  `((selector >> 4) ^ classIndex) & 1023`. Flushed at every pause the
+  stack), 2048 lines of two entries `{classIndex, selector, method}`, 96 KiB,
+  line `((selector >> 4) ^ classIndex) & 2047` (`LookupCache.swift`; why this
+  form: `lookup-step.md`). The first entries lie together and the second
+  ones behind them, so the probe is a direct-mapped cache's. An answer from
+  the second entry changes places with the first; a new pair takes the first
+  and the older of the two leaves. Flushed at every pause the
   interpreter takes part in (collection, compaction, become: its lines are
   oops) and when the image has loaded files since the last run (a load can
   shadow an inherited method).

@@ -53,6 +53,10 @@ struct SizedTest {
 }
 
 let sizedTests: [String: SizedTest] = [
+    "LookupSelectorTests.wholeImage": SizedTest(
+        claim: "lookupSelector: answers what the scan in Smalltalk answers for every class and selector of the image, one Process (theWholeImageAnswersAsTheScan)",
+        tier: "skipped under a tier's sanitizer gate (676 s beside twelve loops); whole in the plain gates of every tier",
+        full: "in every gate, the weekly run's sanitizer gates included"),
     "ForeignStructureHoldTests.atTheHeapsEnd": SizedTest(
         claim: "a call with a structure that has no room for what it needs is refused before C is called, one Process filling a heap (atTheHeapsEndNoCallIsMadeInVain)",
         tier: "skipped under a tier's sanitizer gate; whole in the plain gates of every tier",

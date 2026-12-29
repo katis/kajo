@@ -7,7 +7,8 @@ Brief, 2026-12-29, by the main session. Decided in decision 154
 the main session"): the next step for the cost of a remote call is a
 step in the VM of its own, with its own brief and its own rule. It is
 item 1 of `docs/OPEN.md`, "Next, in order", so it starts without
-asking. Part 1 is measured ("As measured", at the end).
+asking. Parts 1 to 3 are done ("As measured", "As built", at the end);
+part 4 comes after the review.
 
 ## What it is
 
@@ -329,3 +330,75 @@ the superclass. The first, the third and the fourth test fail with it. The
 last test has none: a guard left out reads another object as a class and may
 trap. The row is `INT-19`. A superclass that changes was not tested, since no
 class can be given another one.
+
+### The cache
+
+2048 lines of two entries, today's hash, 96 KiB an interpreter state:
+the candidate "What the rule gives" names. `Interpreter/LookupCache.swift`
+holds the form: the entry, the number of lines, the line of a pair, the find
+and the fill. The first entries of all lines lie together and the second ones
+behind them, so what probes the first alone reads a direct-mapped cache.
+
+ - **The send's fast way** probes the first entry as before. In aligned
+   builds of ce6a0fc1 and of this step `interpret` is 1816 instructions
+   in both and one differs, in its immediate: `and x10, x10, #0x3ff` is
+   `#0x7ff` (`cache/dis-*-interpret.txt`, `cache/probe-*.txt`).
+ - **What the probe does not answer** goes to `lookupMiss`, the call it was.
+   That looks at the line's second entry first. Found there, the two change
+   places; else the dictionaries are walked, the new pair takes the first
+   entry and the older of the two leaves. `cacheMisses` counts the walks. It
+   is 79 instructions where it was 44; no ARC call in it.
+ - A lookup with no probe before it (`perform:`'s arity check, a marked
+   send, `doesNotUnderstand:`'s handler) is answered by the line too. It
+   walked every time before.
+ - **Compiled code**: nothing changes in `lower/`. `CACHE_ENTRIES` is the
+   number of lines, so its probe reads the first entries. Without
+   `--jit` it misses into `lookupMiss` and so finds the second. Its own
+   cache under `--jit` keeps one entry a line and has 2048 lines, 48 KiB
+   (it had 1024): the constant is shared. Its misses were not measured. The
+   compile request's guesses read 6144 entries where they read 2048.
+ - Emptying clears both entries. The broken variant is
+   `TestSwitches.flushKeepsSecondEntries`, the row `INT-20`.
+
+Counted with the product's own counters, launches of 2100 calls less
+launches of 100, over 2000 (`cache/built-counts.txt`):
+
+| | sends before, after | walks before, after |
+|---|--:|--:|
+| a call, 1 worker | 608.0, 586.0 | 52.0, 0.0 |
+| a call, 8 workers | 607.9, 585.9 | 51.4, 0.0 |
+| a spawn, 1 worker | 125.0, 125.0 | 4.0, 0.0 |
+
+The 22 sends that left a call are the scan's. The time of a call is not read
+here: that is part 4.
+
+`LookupCacheTests`: the line's two entries after each of ten sends of three
+pairs that share it, and which of them walked; `perform:` does not double a
+pair; an override loaded while the inherited method's pair stands in the
+second entry is found, and not with the switch; the size against the 128
+KiB. `aSelectorCollectedAndInternedAgainFindsNoStaleLine` plants its stale
+pair in either entry.
+
+### What was run
+
+ - The new tests, debug, and twenty times in release: 20 of 20. Once under
+   the thread sanitizer with twelve busy loops beside them: passed, 0
+   reports, 676 seconds, all but about 75 of them the whole-image
+   comparison (`cache/final-runs.txt`). That comparison is one Process, so
+   it now has a row in `sizedTests`: a tier's sanitizer gate leaves it to the
+   weekly run.
+ - Once, debug, the suites nearest the change (`cache/near.log`, the names
+   in `cache/near-filters.txt`): the interpreter's, the sends', closures',
+   Symbols', installs' and primitives' of the VM tests (100 tests), the
+   native engine's, the entry's and the inlined sends' (96 and 8), the
+   live classes' and installs' of the compiler tests (50). After part 2
+   the kernel's `ReflectionTest`, `ObjectTest`, `LiveCompileTest`,
+   `LiveClassTest` and `ForeignTest`.
+ - `lookupSelector:` in a loop, aligned release, a rough reading
+   (`prim/speed/rows.txt`): the method in the class itself 722 to 24
+   nanoseconds, one of Object 8300 to 29, none 13 700 to 33, the loop
+   among them.
+
+Not run, as the brief has it: `just check`, any gate, `just arc-check`,
+the cost rule's final readings, the call's bound. Not measured: what
+emptying 96 KiB in place of 24 costs a stop.

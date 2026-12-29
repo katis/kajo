@@ -170,6 +170,7 @@ work.
 | INT-17 | A symbol table that is full of dead Symbols is collected before an intern fails. | known-faults.md | `variant VMTestSwitches.symbolFullFailsAtOnce` |
 | INT-18 | The hot paths use no class and no existential, and a slow path is one out-of-line call. | AGENTS.md | none |
 | INT-19 | `Behavior>>lookupSelector:` (99) answers the method a send to an instance of the class would run, the object in the dictionary, or nil: what the scan in Smalltalk behind it answers. | lookup-step.md | `variant TestSwitches.lookupSkipsOwnClass`, `test LookupSelectorTests.swift aChangedClassAnswersItsNewMethod`, `test LookupSelectorTests.swift whatIsNoClassOrNoSymbolFails` |
+| INT-20 | Emptying a lookup cache empties both entries of every line: no old method is found in the second. | lookup-step.md, interpreter.md | `variant TestSwitches.flushKeepsSecondEntries`, `test SymbolInterningTests.swift aSelectorCollectedAndInternedAgainFindsNoStaleLine` |
 
 ## NAT: native code, the JIT, inlining
 

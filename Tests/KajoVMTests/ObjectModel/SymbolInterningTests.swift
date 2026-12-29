@@ -641,8 +641,10 @@ func theBrokenInsertIsSeenWhateverTheDelayByHand() throws {
 /// line can name a freed and reused entry. A line is planted on worker 1
 /// for a Symbol nothing holds; after the cycle that frees it, worker 1's
 /// first slice has flushed the line, and the bytes interned again are a
-/// new Symbol whose `perform:` does not find the planted method.
-@Test func aSelectorCollectedAndInternedAgainFindsNoStaleLine() throws {
+/// new Symbol whose `perform:` does not find the planted method. `second`:
+/// planted in the line's second entry.
+@Test(arguments: [false, true])
+func aSelectorCollectedAndInternedAgainFindsNoStaleLine(second: Bool) throws {
     let rt = try internRuntime(internAllSrc + "\n" + """
     method UndefinedObject zzPlanted temps=0
       push_int 66
@@ -676,7 +678,7 @@ func theBrokenInsertIsSeenWhateverTheDelayByHand() throws {
     let line = rt.vm.host { _ -> Int in
         let w = rt.vm.state.worker(1)
         let cls = classIndexOf(rt.image.om, rt.image.nilObject.raw)
-        let i = Int(truncatingIfNeeded: (gone.raw &>> 4) ^ cls) & (InterpreterState.cacheEntries - 1)
+        let i = cacheIndex(cls, gone.raw) + (second ? InterpreterState.cacheLines : 0)
         w.pointee.interp.cache[i] = CacheEntry(classIndex: cls, selector: gone.raw, method: planted.raw)
         return i
     }

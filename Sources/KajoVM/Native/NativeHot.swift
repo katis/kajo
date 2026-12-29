@@ -368,8 +368,8 @@ func nativeAllocSplit(_ vm: VMPointer, _ sum: [UInt64]) -> String {
 }
 
 /// Attach a worker's part 3a state (`attachNative`, with `--jit`): its
-/// table, and with the entry on a lookup cache of native code's own
-/// (`Worker.nativeCache`, the facts' `W_CACHE`).
+/// table, and with the entry on a lookup cache of native code's own, one
+/// entry a line (`Worker.nativeCache`, the facts' `W_CACHE`).
 func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     let hot = UnsafeMutablePointer<NativeHotEntry>.allocate(capacity: nativeHotEntries)
     unsafe hot.initialize(repeating: NativeHotEntry(), count: nativeHotEntries)
@@ -385,9 +385,7 @@ func attachJit(_ w: WorkerPointer, _ jit: NativeJitConfig) {
     unsafe j.pointee.specialGuessOn = jit.inline && jit.specialSends
     unsafe w.pointee.jit = j
     if jit.entry {
-        let cache = unsafe UnsafeMutablePointer<CacheEntry>.allocate(capacity: InterpreterState.cacheEntries)
-        unsafe cache.initialize(repeating: CacheEntry(classIndex: 0, selector: 0, method: 0), count: InterpreterState.cacheEntries)
-        unsafe w.pointee.nativeCache = cache
+        unsafe w.pointee.nativeCache = makeCache(InterpreterState.cacheLines)
     }
 }
 
@@ -530,9 +528,9 @@ func jitAsk(_ vm: VMPointer, _ b: UnsafeMutablePointer<NativeBinding>, _ m: UInt
 
 /// Inlined sends, part 1b (docs/modules/inlined-sends.md, "Candidates"):
 /// the guesses for method `m`'s plain sends from this worker's two lookup
-/// caches (the interpreter's and native code's, `cacheEntries` lines each,
-/// one pass over each): for each of the method's first 16 distinct plain
-/// send selectors, the method every line of that selector names when it is
+/// caches (the interpreter's and native code's, one pass over each): for
+/// each of the method's first 16 distinct plain send selectors, the method
+/// every entry of that selector names when it is
 /// exactly one (one class seen, or several that share the method); at most
 /// four into `out`, never `m` itself. Read on the asking worker's thread,
 /// inside the VM, before `requestLock`; no allocation (the poll's path).
@@ -586,12 +584,9 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
             pc += max(len, 1)
         }
         guard k > 0 else { return 0 }
-        func scan(_ cache: UnsafeMutablePointer<CacheEntry>) {
-            // The count read in an expression that is unsafe on every
-            // toolchain (the cache pointer beside it).
-            let lines = unsafe (InterpreterState.cacheEntries, cache).0
-            for line in 0..<lines {
-                let e = unsafe cache[line]
+        func scan(_ cache: UnsafeMutablePointer<CacheEntry>, _ entries: Int) {
+            for i in 0..<entries {
+                let e = unsafe cache[i]
                 guard e.selector != 0, e.method != 0 else { continue }
                 for j in 0..<k where unsafe sel[j] == e.selector {
                     let now = unsafe sel[16 + j]
@@ -599,8 +594,8 @@ func jitGuesses(_ s: StatePointer, _ m: UInt64, _ out: UnsafeMutablePointer<UInt
                 }
             }
         }
-        unsafe scan(s.pointee.cache)
-        if let nc = unsafe workerOf(s).pointee.nativeCache, unsafe nc != s.pointee.cache { unsafe scan(nc) }
+        unsafe scan(s.pointee.cache, InterpreterState.cacheEntries)
+        if let nc = unsafe workerOf(s).pointee.nativeCache, unsafe nc != s.pointee.cache { unsafe scan(nc, InterpreterState.cacheLines) }
         var g = 0
         for j in 0..<k where g < 4 {
             let c = unsafe sel[16 + j]
@@ -771,7 +766,7 @@ func lookupForNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 
 @inline(never)
 func lookupNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
     let nc = unsafe workerOf(s).pointee.nativeCache.unsafelyUnwrapped
-    let e = unsafe nc + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
+    let e = unsafe nc + cacheIndex(cls, sel)
     if unsafe e.pointee.classIndex == cls && e.pointee.selector == sel { return unsafe e.pointee.method }
     unsafe s.pointee.counters.cacheMisses &+= 1
     let m = unsafe lookupMethod(s.pointee.om, nilObject: s.pointee.nilObject, classIndex: cls, selector: Oop(raw: sel))
@@ -782,8 +777,8 @@ func lookupNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
 
 @inline(__always)
 func fillInterp(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64, _ m: UInt64) {
-    let e = unsafe s.pointee.cache + (Int(truncatingIfNeeded: (sel &>> 4) ^ cls) & (InterpreterState.cacheEntries &- 1))
-    unsafe e.pointee = CacheEntry(classIndex: cls, selector: sel, method: m)
+    let e = unsafe s.pointee.cache + cacheIndex(cls, sel)
+    if unsafe cacheFind(e, cls, sel) == 0 { unsafe cacheFill(e, cls, sel, m) }
 }
 
 /// Bound (a line) and no primitive.
@@ -1049,5 +1044,5 @@ extension VM {
 /// pause and after a publication; out of line).
 @inline(never)
 func flushNativeCache(_ nc: UnsafeMutablePointer<CacheEntry>) {
-    unsafe Bytes.set(nc, 0, InterpreterState.cacheEntries * MemoryLayout<CacheEntry>.stride)
+    unsafe Bytes.set(nc, 0, InterpreterState.cacheLines * MemoryLayout<CacheEntry>.stride)
 }
