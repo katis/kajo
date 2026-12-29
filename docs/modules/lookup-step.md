@@ -7,7 +7,7 @@ Brief, 2026-12-29, by the main session. Decided in decision 154
 the main session"): the next step for the cost of a remote call is a
 step in the VM of its own, with its own brief and its own rule. It is
 item 1 of `docs/OPEN.md`, "Next, in order", so it starts without
-asking. Not built.
+asking. Part 1 is measured ("As measured", at the end).
 
 ## What it is
 
@@ -149,3 +149,150 @@ loaded sanitizer whole are the main session's and the night's.
 
 None at the start. After rule 5: if the bound is not held, the owner's
 question of decision 154.
+
+## As measured
+
+Part 1, 2026-12-29, on ce6a0fc1 (the product code of 126fc0d5), before
+any change under `Sources/`. Files are under
+`~/kajo-scratch/lookup-step/`; how each case counts was written before a
+count (`part1/definitions.txt`), the counters are `part1/counters.patch`
+(they apply to ce6a0fc1), the runs `part1/run.sh`.
+
+**Two positions did not hold**: 2 (compiled code probes a lookup cache
+of this very form, and has no inline caches) and 4 (a call never sends
+the pair it asks `lookupSelector:` for). Neither carries the design; both
+change what is built.
+
+### What a call's misses are
+
+The call is `(api send: #enter) value` with the classes of
+`~/kajo-scratch/remote-messages/try/`, interpreted, calls 101 to 2100 of a
+launch. (The brief names `r1-try/`: those are R1's classes before the
+eight removals. The 617 sends and the 30 microseconds are of `try/`.)
+
+| a call and its value | 1 worker | 8 workers | a spawn, 1 worker |
+|---|--:|--:|--:|
+| lookups | 608.4 | 608.2 | 125.3 |
+| misses | 52.02 | 33.16 | 4.02 |
+| of them: another pair took the line | 52.00 | 32.97 | 4.00 |
+| the pair never asked for before | 0.02 | 0.19 | 0.02 |
+| emptied since it was filled | 0 | 0 | 0 |
+| distinct pairs in the 2000 | 294 | 245 to 278 a worker | 139 |
+
+(`part1/runs/call-table.txt`.) **All of them are conflicts.** 294 pairs do
+not fill 1024 lines; they collide in them, over and over:
+`OrderedCollection>>size` misses four times a call, against
+`Collection class>>slotAt:` on the same line. A walk reads 2.2 classes on
+the mean and at most 10; the longest run of probes in one dictionary is 13.
+Decision 154 counted 67.5: which pairs collide is the image's, and in this
+kernel and four more images whose Symbols and classes were shifted the
+control reads 52.0, 59.1, 54.0, 58.5 and 54.0.
+
+The kernel's tests (393, one worker, three runs within 100 misses of each
+other; `part1/runs/kernel-table.txt`): 128.4 million lookups, 5.216
+million misses: 55 percent conflicts, 13 percent conflicts on a line that
+was emptied as well, 31 percent emptied, 0.3 percent first asks. Nearly all
+of the emptied ones (1.623 of 1.627 million) follow a stop of the kind
+`other`, of which there are 8083. 17 008 distinct pairs, the longest walk
+11 classes.
+
+### The candidates
+
+Every candidate is a table of tags fed with the same lookups in the same
+run. "Two" is a line of two entries, the older one leaving; an answer
+from the second entry is a hit, and is given in brackets because the
+send's own probe does not find it. h0 is today's hash.
+
+| candidate | KiB | a call's misses | the kernel's tests, of today's |
+|---|--:|--:|--:|
+| 1024 lines, h0 (today) | 24 | 52.02 | 1 |
+| 2048, h0 | 48 | 28.02 | 0.836 |
+| 4096, h0 | 96 | 18.02 | 0.800 |
+| 4096, the best other hash | 96 | 12.52 | 0.530 |
+| 1024, the best other hash | 24 | 54.52 | 0.746 |
+| 512 of two, h0 | 24 | 20.02 (78.0) | 0.562 |
+| 1024 of two, h0 | 48 | 4.02 (48.0) | 0.507 |
+| 1024 of two, hash hC | 48 | **0.018** (62.1) | 0.474 |
+| 2048 of two, h0 | 96 | **0.018** (28.0) | 0.499 |
+| 2048 of two, hA, hB, hC | 96 | **0.018** (22.5, 50.0, 38.0) | 0.453, 0.469, 0.449 |
+
+0.018 is the floor: the 37 pairs first asked for in the window. In the four
+shifted images "2048 of two, h0" reads 0.02, 0.02, 0.02 and 3.02 and
+"1024 of two, hC" 3.02, 8.02, 16.02 and 3.02: the second one's floor on
+the try's own image is partly luck. This is information, not the rule's.
+
+### What the rule gives
+
+ - Five candidates pass the counts and tie at the fewest misses. The tie
+   goes to the smaller memory: **1024 lines of two with hC, 48 KiB**, which
+   must also pass the cost rule.
+ - A first, rough reading of the cost (`cache/rough1-kept.txt`: five
+   rounds, aligned release builds, a control; not the rule's final one)
+   reads that one at **1.017** on both send rows, interpreted, with the
+   control at 1.0001 and every run of an arm within 0.2 percent. hC takes
+   four more instructions a send. It fails the 1.01 and is not built.
+ - The next is a tie of four at 96 KiB, equal in misses and in memory, which
+   the rule does not decide. **2048 lines of two with today's hash** is
+   taken: its probe is today's, instruction for instruction (instructions
+   1.0000 on every interpreted row, times 0.988 to 1.000), and the other
+   three change the hash, in compiled code's probes too. The second entry
+   is looked at out of line, where a miss goes today.
+
+The send-heavy rows were named before they were read (`bar/rows.txt`):
+`sendown`, a send to a method of the receiver's class, and `send5up`, one
+found five classes up; 300 million sends each.
+
+### The five positions
+
+ 1. **Holds**, with one correction. One array of 1024 entries in each
+    interpreter's state, direct mapped, read and written by its own worker's
+    thread alone. It is not emptied in the stop: each worker empties its own
+    when it next sees that a stop has passed (`noteEpoch`), before it runs
+    again, and it does so after every stop, of whatever kind. No concurrent
+    protocol is touched.
+ 2. **Does not hold.** A compiled send has no inline cache. It probes a
+    lookup cache of the same entries with the same hash, at three places in
+    `lower/src/lib.rs`, the number of lines and the entry's layout taken from
+    `NativeLayout`. Without the interpreter's entry into compiled code (no
+    `--jit`) that cache *is* the interpreter's; with it, it is one of the
+    worker's own (`Worker.nativeCache`). So a change of the number of lines
+    reaches compiled code through its constant, and a change of the hash
+    would change the lowering. On a miss it does fall to the same lookup.
+ 3. **Holds.** `lookupMethod` walks from the class's object up, and
+    primitive 90 (`respondsTo:`) already uses it with no cache.
+ 4. **Does not hold.** The call asks for the method and runs that method
+    (`valueWithReceiver:arguments:`); the selector is never sent. A
+    primitive that filled the cache would put a pair there that nothing
+    sends, in the place of one that is sent. So it neither reads nor fills it.
+ 5. **Holds.** The method the scan answers is the object in the
+    dictionary, and `lookupMethod` answers the same slot.
+
+Beside them: the brief says `respondsTo:` asks `lookupSelector:`. It does
+not: it is primitive 90. `canUnderstand:`, the tests' runner, the
+protocol and `Foreign` do.
+
+### Memory
+
+24 KiB becomes 96 KiB an interpreter state, under the 128 allowed. A VM
+makes a state for every slot of its worker table (the main worker, the
+background workers, up to eight spares, the host's; 16 at most with
+nurseries) and up to three more (the marker, the young collector, the
+compile thread's):
+
+| background workers | slots | caches today | with 96 KiB |
+|---|--:|--:|--:|
+| 4 | 14 | 336 KiB | 1.3 MiB |
+| 12 | 16 | 384 KiB | 1.5 MiB |
+| 16 (only without nurseries) | 18 | 432 KiB | 1.7 MiB |
+
+The three others add 72 KiB today and 288 then. Under `--jit` compiled
+code's own cache, which takes its number of lines from the same constant,
+goes from 24 to 48 KiB a slot.
+
+### A lead
+
+A third of the misses of the kernel's tests come from emptying the cache
+after every stop. The entries are oops and oops do not change, so only a
+stop that changed a dictionary, freed an entry or forwarded a method needs
+it. Which stops those are is a protocol question (`INT-12`, the model of the
+native tier), not this step's.
