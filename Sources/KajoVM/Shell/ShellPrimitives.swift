@@ -159,6 +159,11 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
             bridge.putBackRequest((conn, json))  // the heap is full: nothing is lost (item 19)
             return .none
         }
+        // The Array may have waited: the registration is asked for again.
+        if c.argc == 1, !bridge.isRegistered(c.arg0) {
+            bridge.putBackRequest((conn, json))
+            return m.nilObject
+        }
         m.store(a, 0, Oop(smallInteger: Int64(conn)), .atPut)
         m.store(a, 1, text, .atPut)
         unsafe vm.count(.protocolRequests)

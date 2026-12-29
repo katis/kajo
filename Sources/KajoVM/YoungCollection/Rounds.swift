@@ -62,7 +62,8 @@ private func publish(_ n: NurseryPointer, _ i: Int, _ k: Int, _ pubs: inout RawA
 /// from its base to the flushed sp, the `current`, receiver and method
 /// registers, and the oops its allocation slow path holds and a primitive
 /// that starts over offers (not `result`: concurrent-young amendment 8).
-/// Then its Process counts as scanned for this collection. The host worker's roots are module 1's registry.
+/// Then its Process counts as scanned for this collection. The host
+/// worker's roots are module 1's registry.
 func scanOwnStack(_ vm: VMPointer, _ y: YoungPointer, _ w: WorkerPointer, _ k: Int, _ out: inout RawArray<UInt64>) {
     let rule = unsafe y.pointee.config.testSwitches.handshakeStackScan
     if rule {

@@ -967,7 +967,7 @@ func foreignArgument(_ m: Machine, _ fs: ForeignState, _ e: ForeignEntry, _ i: I
     case .structure, .structurePointer:
         // With no memory given: the checks alone (primitive 175). A call
         // with a structure makes its own (`foreignCallStructured`).
-        var cells = 0
+        var cells = unsafe ForeignFieldCells(at: UnsafeMutableRawPointer(bitPattern: 8)!)  // no Array, none written
         return unsafe foreignStructureArgument(m, fs, e, i, v, arena: arena, hold: .none, cells: &cells)
     case .void:
         return no("Void is not an argument")

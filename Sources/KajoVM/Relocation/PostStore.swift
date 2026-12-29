@@ -112,3 +112,10 @@ func checkedStoreByte(_ s: StatePointer, _ o: Oop, _ i: Int, _ v: UInt8) {
     let om = unsafe s.pointee.om
     if _slowPath(!om.storeByteChecked(o, i, v)) { unsafe postStoreSlowByte(s, o.raw, i, v) }
 }
+
+/// A checked store of a byte object's word `i` (its bytes in memory order).
+@inline(__always)
+func checkedStoreWord(_ s: StatePointer, _ o: Oop, _ i: Int, _ v: UInt64) {
+    let om = unsafe s.pointee.om
+    if _slowPath(!om.storeWordChecked(o, i, v)) { unsafe postStoreSlow(s, o.raw, i, v) }
+}

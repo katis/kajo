@@ -615,6 +615,7 @@ another worker's stop ran.
 So one call takes two rounds, and one more for each change of what it reads.
 
 (Both cases are closed since `docs/modules/start-over-bound.md`.)
+
 **Two cases the rule does not hold**, by reading (SAFE-20 says them too). With
 the pending table full an old object cannot be offered and is given up. And a
 call that makes several old objects (a structure's, in a VM with no nursery)

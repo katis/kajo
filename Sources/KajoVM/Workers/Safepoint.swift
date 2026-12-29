@@ -40,6 +40,7 @@ func enterVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 
 func leaveVM(_ vm: UnsafeMutablePointer<VMState>, _ w: WorkerPointer) -> UInt64 {
     let t0 = nanoseconds()
     unsafe verifyNothingKept(vm, w)
+    unsafe verifyNothingOffered(vm, w)
     // Module 6: no body pointer from here on.
     unsafe epochQuiesce(vm, w)
     unsafe lockCounted(vm.pointee.safepointLock, vm, contended: .safepointContended)

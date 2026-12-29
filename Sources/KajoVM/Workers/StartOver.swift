@@ -60,13 +60,14 @@ enum AllocationWay: UInt8 {
     /// It answers no object and the primitive starts over.
     case startsOver
     /// The primitive has had an effect and cannot be run twice (or the
-    /// allocation is no primitive's): it answers the object, whose size came
-    /// from nothing a stop changes.
+    /// allocation is no primitive's), or is a call that makes several objects
+    /// (`foreignMakeAhead`, `arrayHolding`): it answers the object, whose size
+    /// came from nothing a stop changes.
     case goesOn
     /// As `goesOn`, for an instance of a class whose slot count was read:
     /// it answers no object when the class has another shape now, and its
-    /// caller reads the count again (`allocateInstanceNow`). And for the
-    /// objects of a call that starts over once for all (`foreignMakeAhead`).
+    /// caller reads the count again (`allocateInstanceNow`) or starts over
+    /// (`foreignMakeAhead`). `allocateCounted` alone sets it.
     case readsAgain
 }
 
@@ -100,6 +101,14 @@ struct StartOverTestSwitches: Sendable {
     /// A structure's call takes what an earlier round made ahead without
     /// looking at each object again.
     var aheadNotChecked = false
+    /// A structure's call makes a planned instance after a park without
+    /// comparing the layouts again.
+    var plannedNotLooked = false
+    /// An instance walk answers the Array of what a structure's call makes
+    /// ahead.
+    var walkSeesAhead = false
+    /// A number made ahead of a call of C gets its bytes by raw stores.
+    var aheadStoredRaw = false
     /// A stop's roots leave the offered word out.
     var stopIgnoresOffered = false
     /// The worker's round acknowledgement leaves it out.
@@ -241,12 +250,22 @@ extension Machine {
         return o
     }
 
+    /// An instance whose slot count was read since the last park, or the debug
+    /// build says so. It goes on after a park of its own wait, but answers no
+    /// object when the class changed there.
+    @inline(__always)
+    func allocateCounted(_ cls: UInt64, slots: Int, keeping extra: Oop) -> Oop {
+        checkCountRead()
+        return goingOn(.readsAgain) { allocate(cls, slots: slots, keeping: extra) }
+    }
+
     /// An instance of the fixed class `cls`, for a primitive that has had
     /// its effect: the slot count is read again when a stop changed it, so
     /// the object may have fewer slots than the caller last saw.
     func allocateInstanceNow(_ cls: UInt64, keeping extra: Oop) -> Oop {
         while true {
-            let o = goingOn(.readsAgain) { allocate(cls, slots: om.classFormat(cls).namedSlots, keeping: extra) }
+            sizesReadFromHere()
+            let o = allocateCounted(cls, slots: om.classFormat(cls).namedSlots, keeping: extra)
             let w = unsafe workerOf(state)
             if unsafe o != .none || !w.pointee.startOver.wanted { return o }
             unsafe w.pointee.startOver.wanted = false
@@ -311,6 +330,18 @@ extension Machine {
         if o != .none { checkNoParkSinceRead() }
 #endif
         return o
+    }
+
+    /// A slot count is about to be used by an allocation that goes on: it was
+    /// read, or looked at again (`sizesReadFromHere`), since the last park.
+    @inline(__always)
+    func checkCountRead() {
+#if DEBUG
+        let w = unsafe workerOf(state)
+        if let vm = unsafe w.pointee.vm, unsafe w.pointee.primitiveMethod != 0 && w.pointee.startOver.parks != w.pointee.startOver.parksAtRead {
+            unsafe verifierFailed(vm, .stopVerifierFailures, "an instance is made by a slot count read before a stop")
+        }
+#endif
     }
 
     /// No stop until `noStopEnds`: a park, a poll between chunks of work or

@@ -130,6 +130,15 @@ func verifyNothingKept(_ vm: VMPointer, _ w: WorkerPointer) {
     if unsafe w.pointee.kept | w.pointee.held != 0 && vm.pointee.config.verifyStops { unsafe keptLeftSet(vm) }
 }
 
+/// At `leaveVM`: no primitive runs, so none offers. (Not at `park`: 130 and
+/// 131 poll with an offer.)
+@inline(__always)
+func verifyNothingOffered(_ vm: VMPointer, _ w: WorkerPointer) {
+    if unsafe w.pointee.startOver.offered != 0 && vm.pointee.config.verifyStops {
+        unsafe verifierFailed(vm, .stopVerifierFailures, "a worker offers an object outside a primitive")
+    }
+}
+
 @inline(never)
 private func keptLeftSet(_ vm: VMPointer) {
     unsafe verifierFailed(vm, .stopVerifierFailures, "a worker keeps an object outside an allocation")

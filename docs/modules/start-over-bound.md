@@ -75,6 +75,14 @@ The build agent does not change it after a number is seen.
     written after a number.
  6. **Memory**: at most 64 bytes more a worker. More: say why and stop.
 
+**A row added on 2026-12-29 by the main session after the review, before any
+reading of it.** None of rule 5's programs calls C. `R4i` of decision 155's
+cost programs: a structure of four Int64 as the result, one field read
+(`costR4i:with:`, in
+`~/kajo-scratch/ffi/structures-build/cost/st2/UndefinedObject.extension.st`),
+interpreted, at most 1.02 of 935a2433, with the control and the rounds of
+rule 5.
+
 ## Starting positions
 
 Written from reading, by the main session. Briefs written so have had
@@ -316,4 +324,45 @@ for each worker.
 the same sizes, so the same object meets every full eden, and it is never the
 address. With garbage of scattered sizes in the loop, as the case beside it
 has, it passes 3 of 3 on both (`small/start-scatter.sum`,
-`small/now-scatter.sum`; the line is `small/scatter.patch`). Not committed.
+`small/now-scatter.sum`; the line is `small/scatter.patch`), committed since.
+
+### After the review
+
+2026-12-29. The review read 935a2433 to 8258620f. The offered word was right.
+Two faults were in `foreignMakeAhead`, both from going on after a park.
+
+**An instance that did not fit its class.** The Array parked, the structure's
+class got a variable in that stop, and the instance was made next with the
+plan's count: `classChanged` compares with the format at its own start, and
+that was the new one. The class's next change was refused. Now, when the worker
+parked since the last look, the layouts are compared (`foreignStructuresCurrent`)
+before each instance, with no wait between, and the call starts over when they
+differ. That is one comparison for all the counts of the plan, and it covers a
+removed class. The numbers and the Array have a size nothing changes.
+`allocateCounted` is the one way an instance goes on after a park, and a debug
+build reports there a count not looked at since the last one, which the check
+of SAFE-22 did not see. Switch `plannedNotLooked`; test
+`aClassThatChangesInAParkOfTheMaking`, a class that got a variable and one that
+was removed.
+
+**Another Process could find the Array.** Until this module a park threw it
+away; now it is used after. The walks leave out the worker's own slot for it,
+and the pending root when there is no slot, from the making to the call's end,
+so also while C runs. The cells its tail held were read back and trusted; they
+are kept in the call's own memory now. That has no broken variant: nothing
+reads them back, and between their check and their use the worker does not park.
+Switch `walkSeesAhead`; test `noWalkAnswersTheArrayBeingMade`, for both ways.
+
+**The number stored raw after C** is a fault older than the module, by reading
+until now. It is shown: a number old by a collection while C held the call,
+its body copied and its entry not switched, lost C's value
+(`aNumberMadeAheadMovesWhileCHolds`, switch `aheadStoredRaw`). One checked store
+of the word in place of eight.
+
+**The smaller points.** 160 asks for the registration again after the Array's
+wait (without it the replaced Semaphore's Process got the request:
+`build/r2-160-before.txt`). The stop verifier reports an offer left when a
+worker leaves the VM. A case of the suite that does not end tells its Process
+to end and finishes its VM (`aCallThatDoesNotEndIsEnded`), and the case beside
+the collector fails when nothing parked. The red test above is repaired
+(569b2c0b).

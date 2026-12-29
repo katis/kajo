@@ -785,3 +785,16 @@ test removes). The structure suites again on 43f04fb2, both clean
 under the thread sanitizer, four now left to its weekly run, and all 34, the
 overwritten layouts among them, under the address sanitizer. The first run of the
 gate failed on two tables of tests (`check/`), fixed in 8ccfff6b.
+
+## Since `start-over-bound.md` (2026-12-29)
+
+- What a call makes ahead is made in one go: an allocation that parked goes
+  on, and the call starts over once with the Array of all of them. After a park
+  the layouts are compared again before each instance is made.
+- The instance walks do not answer that Array, from its making to the call's
+  end. Until then `Array allInstances` could answer it while C ran.
+- The cells of the `ExternalBytes` the address fields name are kept in the
+  call's own memory; the Array holds them and is not read back.
+- A number made ahead gets C's value by a checked store. The raw store it had
+  was lost when the number, old by a collection in the call, was being
+  relocated as C returned (`aNumberMadeAheadMovesWhileCHolds`).

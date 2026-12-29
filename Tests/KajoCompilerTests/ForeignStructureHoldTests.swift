@@ -40,6 +40,12 @@ StructHold class >> makeOld [
 StructHold class >> kept [ ^ Kept ]
 
 { #category : #a }
+StructHold class >> collect [
+\tSmalltalk primGarbageCollect.
+\t^ 0
+]
+
+{ #category : #a }
 StructHold class >> call [
 \tFS fill: Kept a: 9223372036854775807 b: 1.0e300 hold: 1.
 \t^ 0
@@ -71,7 +77,7 @@ private final class Held: @unchecked Sendable {
     private let ended = NSLock()
     private var done = false
 
-    init() throws {
+    init(_ configure: (inout VMConfig) -> Void = { _ in }) throws {
         var o = Headless.Options()
         o.heapMiB = 256
         o.workers = 3
@@ -81,6 +87,7 @@ private final class Held: @unchecked Sendable {
         vc.marking.markerThread = false
         vc.relocation.testSwitches.manualRelocation = true
         vc.nursery.bytes = 1 << 20
+        configure(&vc)
         var oc = c
         oc.onVerifyFailure = .record
         img = try Image.load(image: holdImage, config: oc)
@@ -208,6 +215,50 @@ extension ForeignCSuites {
         let right = try t.result("right"), moved = state() != before
         print("foreign structures moved relocated=\(relocated) moved=\(moved) right=\(right.smallIntegerValue)")
         #expect(moved && right.smallIntegerValue == 1)
+    }
+
+    /// A number made ahead of the call, old by a collection while C holds it,
+    /// is being relocated when C returns: its body is copied and its entry not
+    /// switched yet. The value C wrote is stored so that the switch does not
+    /// lose it; stored raw it goes into the body that is left. No walk answers
+    /// the Array of what was made ahead meanwhile.
+    @Test(arguments: [false, true]) func aNumberMadeAheadMovesWhileCHolds(raw: Bool) throws {
+        let most = 10
+        for round in 1...most {
+            let t = try Held { $0.startOverSwitches.aheadStoredRaw = raw }
+            _ = try t.result("make")
+            let caller = try t.start(), om = t.img.om
+            try #require(held())
+            _ = try t.result("collect")
+            let state = unsafe t.vm.state, slot = unsafe state.worker(1).pointee.foreignSpanBase + foreignSpanSlots
+            // `a` is past the SmallIntegers: the first object made ahead.
+            let (number, hidden): (Oop, Bool) = t.vm.inspect { om in
+                let hold = Oop(raw: unsafe foreignRootPeek(state, slot))
+                return (om.load(hold, 0), unsafe pendingBuildingObjects(state).contains(hold.raw))
+            }
+            #expect(om.headerWord(number.raw) & Header.youngBit == 0 && hidden)
+            let step = try #require(t.vm.stepBegin(number), "the relocation's CAS failed")
+            t.vm.stepCopy(step)
+            kt_release()
+            // The raw store does not wait for the switch and the call ends; the
+            // checked one waits, after the door.
+            #expect(waitUntil("foreign.structure.number") {
+                t.isDone || AwayWord.state(unsafe state.shared(1).pointee.away.load(ordering: .relaxed)) == AwayWord.inside
+            })
+            if raw { #expect(waitUntil("foreign.structure.number.done") { t.isDone }) } else { usleep(useconds_t(1000 * round)) }
+            t.vm.stepSwitch(step)
+            #expect(waitUntil("foreign.structure.done") { t.isDone })
+            #expect(t.vm.state(of: caller) == .terminated)
+            t.vm.release(caller)
+            let right = try t.result("right").smallIntegerValue
+            let redone = t.vm.inspect { _ in unsafe state.worker(1).pointee.relocation.storesRedone }
+            t.end()
+            print("foreign structures number moved raw=\(raw) round=\(round) storesRedone=\(redone) right=\(right)")
+            if !raw && redone == 0 { continue }  // the switch came before the store
+            #expect(right == (raw ? 0 : 1))
+            return
+        }
+        Issue.record("the order was not made in \(most) rounds: no store met the copy")
     }
 
     /// The class of a structure C will write into is not changed: refused

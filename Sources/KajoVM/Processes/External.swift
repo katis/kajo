@@ -365,8 +365,10 @@ func forwardPendingRoots(_ vm: VMPointer, from: [Oop], to: [Oop]) -> Int {
 }
 
 /// The objects no walk may answer: the pending roots that polled primitives
-/// are still building, and what the workers' primitives offer their next
-/// round. World stopped (the workers' words are their own).
+/// are still building, what the workers' primitives offer their next round,
+/// and the Array of what a structure's call has made ahead, from its making
+/// to the call's end (the worker's own slot, `foreignHoldRoot`). World
+/// stopped (the workers' words are their own).
 func pendingBuildingObjects(_ vm: VMPointer) -> Set<UInt64> {
     var out = Set<UInt64>()
     unsafe vm.pointee.pendingLock.lock()
@@ -374,10 +376,15 @@ func pendingBuildingObjects(_ vm: VMPointer) -> Set<UInt64> {
         unsafe out.insert(vm.pointee.pendingSlots[i])
     }
     unsafe vm.pointee.pendingLock.unlock()
-    if unsafe vm.pointee.config.startOverSwitches.walkSeesOffered { return out }
+    let sw = unsafe vm.pointee.config.startOverSwitches
     for k in unsafe 0..<vm.pointee.workerCount {
         let o = unsafe vm.worker(k).pointee.startOver.offered
-        if o != 0 { out.insert(o) }
+        if o != 0 && !sw.walkSeesOffered { out.insert(o) }
+        let base = unsafe vm.worker(k).pointee.foreignSpanBase
+        if base >= 0 && !sw.walkSeesAhead {
+            let hold = unsafe foreignRootPeek(vm, base &+ foreignSpanSlots)
+            if hold != 0 { out.insert(hold) }
+        }
     }
     return out
 }

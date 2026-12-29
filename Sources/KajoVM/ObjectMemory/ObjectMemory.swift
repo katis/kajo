@@ -264,6 +264,17 @@ import Synchronization
         return e2 == e1 && e1 & EntryState.relocatingBit == 0
     }
 
+    /// The same for the word at bytes 8i to 8i + 7 of a byte object.
+    @inline(__always)
+    func storeWordChecked(_ o: Oop, _ i: Int, _ v: UInt64) -> Bool {
+        assert(isUsedReference(o) && header(o).isBytes && UInt64(i) &<< 3 &+ 8 <= count(of: o))
+        let sw = unsafe stateWordAtomic(o.raw)
+        let e1 = unsafe sw.pointee.load(ordering: .relaxed)
+        storeSlot(atState: e1, i, v)
+        let e2 = unsafe sw.pointee.load(ordering: .sequentiallyConsistent)
+        return e2 == e1 && e1 & EntryState.relocatingBit == 0
+    }
+
     /// Store `v` into slot `i` of the body at state word `e` (no check):
     /// the post-store slow path's redo, the hazard primitive's stores
     /// through the body it holds. seq_cst (module 6; the young-collection

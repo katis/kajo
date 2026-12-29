@@ -889,3 +889,10 @@ wait may be relocated under who fills it, which is why a slow allocation
 begins by ending an offer. A walk may answer X: what K holds is not marked,
 as the objects made ahead of a call of C never were. The earlier
 configurations keep their state counts.
+
+Two things of `foreignMakeAhead` are held by tests and not by this model: a
+class changed in a park between two allocations of one call, which the call
+goes on after (`aClassThatChangesInAParkOfTheMaking`: the model has no class
+and no slot count), and the Array of what is made ahead, hidden from the walks
+while it is made and while C runs (`noWalkAnswersTheArrayBeingMade`: the
+model's walk leaves out the offered word alone).

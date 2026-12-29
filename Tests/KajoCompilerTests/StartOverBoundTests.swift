@@ -14,7 +14,8 @@ import KajoForeign
 // object, and nothing is left for one that a later round makes again.
 //
 // The rounds are counted. A call goes on when it has started over
-// `goesOn` times (a broken variant `goesOnBroken`); there the heap gets its room back, so the call ends and
+// `goesOn` times (a broken variant `goesOnBroken`); there the heap gets its
+// room back, so the call ends and
 // the test says the count.
 
 /// Far above any bound claimed here (2 rounds after the first at most).
@@ -29,6 +30,7 @@ private let boundFiles: [(file: String, text: [UInt8])] = miniKernel + [
     Object >> primNextEvent [ <primitive: 154> ^ #refused ]
     Object >> primSymbol [ <primitive: 129> ^ #refused ]
     Object >> primNextRequest [ <primitive: 160> ^ #refused ]
+    Object >> primNextRequest: s [ <primitive: 160> ^ #refused ]
     Object >> primCountOf: aClass [ <primitive: 168> ^ #refused ]
     """.utf8)),
     tonel("D", "Object", """
@@ -41,6 +43,8 @@ private let boundFiles: [(file: String, text: [UInt8])] = miniKernel + [
     ]
     D class >> event [ ^ self primNextEvent ]
     D class >> request [ ^ self primNextRequest ]
+    D class >> request: s [ ^ self primNextRequest: s ]
+    D class >> forever [ [true] whileTrue: [self yourself] ]
     D class >> count: aClass [ ^ self primCountOf: aClass ]
     D class >> interned: a [
         "First a whole block, which waits: the stop there leaves no room in any block, so the bucket waits too."
@@ -100,10 +104,10 @@ private let wideImage: [UInt8] = {
 
 private let boundWait = compilerTestsUnderThreadSanitizer ? 1200.0 : 240.0
 
-/// Until `cond`, for as long as the VM makes stops or collections: only
-/// `boundWait` seconds with neither give up.
-private func whileItStops(_ vm: VM, _ what: String?, _ cond: () -> Bool) -> Bool {
-    func words() -> [UInt64] { [vm.counters[.stops], vm.counters[.slices], vm.counters[.primitivesStartedOver]] }
+/// Until `cond`, for as long as the VM makes stops or starts primitives over:
+/// `quiet` seconds with neither give up.
+private func whileItStops(_ vm: VM, _ what: String?, quiet boundWait: Double = boundWait, _ cond: () -> Bool) -> Bool {
+    func words() -> [UInt64] { [vm.counters[.stops], vm.counters[.primitivesStartedOver]] }
     var last = words(), since = DispatchTime.now().uptimeNanoseconds, longest = 0.0
     defer { if let what { printMargin("startOverBound." + what, .deadline, value: longest, bound: boundWait) } }
     while true {
@@ -177,8 +181,14 @@ private final class RoomAtEachWait: @unchecked Sendable {
             // round and its epoch.
             unsafe epochAdvance(vm.state, vm.state.worker(k))
             unsafe serviceRounds(vm.state, vm.state.worker(k))
-            return requested
+            return requested || wentOn
         }
+    }
+
+    /// The heap's room back, and no worker is held any more.
+    func letGo() {
+        over.store(true, ordering: .relaxed)
+        om.softLimitBlocks = softLimit
     }
 
     /// One stop of the world that collects and leaves `room` free blocks and
@@ -196,8 +206,8 @@ private final class RoomAtEachWait: @unchecked Sendable {
     }
 
     /// Makes the stops until every Process has ended.
-    func run() -> Bool {
-        whileItStops(vm, "end") {
+    func run(quiet: Double = boundWait) -> Bool {
+        whileItStops(vm, "end", quiet: quiet) {
             if let room, holds.exchange(false, ordering: .acquiringAndReleasing) { leave(room) }
             return vm.liveProcessCount == 0
         }
@@ -269,7 +279,11 @@ private final class BoundRig {
 
     func run(_ sel: String, _ args: [Oop] = []) throws -> Oop {
         let p = try spawn(sel, args)
-        try #require(whileItStops(vm, "alone") { vm.liveProcessCount == 0 })
+        guard whileItStops(vm, "alone", { vm.liveProcessCount == 0 }) else {
+            let ended = abandon()
+            print("start-over-bound \(sel) given up: ended=\(ended) end=\(ended ? finish() : "no")")
+            throw NeitherEndedNorWentOn(ended: ended)
+        }
         return p
     }
 
@@ -290,6 +304,12 @@ private final class BoundRig {
         }
     }
 
+    /// Every Process told to end, and waited for.
+    func abandon() -> Bool {
+        vm.terminateAll()
+        return whileItStops(vm, "given up") { vm.liveProcessCount == 0 }
+    }
+
     func finish() -> String {
         unsafe vm.host { _ in for h in filled { unsafe unregisterPending(vm.state, h) } }
         let pending = vm.pendingRootCount
@@ -307,15 +327,24 @@ private struct BoundResult {
     var answer = "", rounds = 0, waits = 0, wentOn = false, end = "", line = ""
 }
 
+private struct NeitherEndedNorWentOn: Error { let ended: Bool }
+
 private func boundRound(_ name: String, _ rig: BoundRig, _ b: BoundConfig, room: Int?, first: Int, most: Int = goesOn, _ sel: String, _ args: [Oop] = [],
-                        inStop: ((ObjectMemory) -> Void)? = nil) throws -> BoundResult {
+                        quiet: Double = boundWait, inStop: ((ObjectMemory) -> Void)? = nil) throws -> BoundResult {
     let taken = b.full ? rig.fill() : 0
     // The Process is made while there is room; it begins after the first stop.
     let at = RoomAtEachWait(rig.vm, room: room, most: most, inStop: inStop)
     let before = rig.vm.mostStartOverRounds
     at.leave(first)
     let p = try rig.spawn(sel, args)
-    try #require(at.run(), "\(name): the call neither ended nor went on")
+    guard at.run(quiet: quiet) else {
+        // Nothing runs on beside the next test.
+        at.letGo()
+        let ended = rig.abandon()
+        at.remove()
+        print("start-over-bound \(name) given up: ended=\(ended) end=\(ended ? rig.finish() : "no")")
+        throw NeitherEndedNorWentOn(ended: ended)
+    }
     at.remove()
     var r = BoundResult()
     r.answer = rig.text(p)
@@ -353,7 +382,19 @@ struct StartOverBoundTests {
         let b = BoundConfig(nursery: 65536, young: .offload, marking: true, full: full)
         let r = try boundRound("one old object, alone", try BoundRig(boundImage, "D", b), b, room: nil, first: 4, "arrays:times:", [Self.slots, Oop(smallInteger: 20)])
         #expect(r.answer == "10000 slots" && r.end.hasPrefix("whole"), "\(r.line)")
-        #expect(r.rounds <= 1, "\(r.line)")
+        #expect(r.rounds >= 1, "the order was not made: no allocation parked: \(r.line)")
+        #expect(r.rounds == 1, "\(r.line)")
+    }
+
+    /// A call that neither ends nor goes on fails its test and leaves nothing
+    /// running.
+    @Test func aCallThatDoesNotEndIsEnded() throws {
+        let b = BoundConfig(nursery: 65536, young: .offload)
+        let rig = try BoundRig(boundImage, "D", b)
+        do {
+            _ = try boundRound("a loop", rig, b, room: 3, first: 64, "forever", quiet: 0.5)
+            Issue.record("a loop ended")
+        } catch let e as NeitherEndedNorWentOn { #expect(e.ended) }
     }
 
     /// The broken variant: the object is given up. The table has room.
@@ -387,8 +428,8 @@ struct StartOverBoundTests {
 
     /// The round that takes the Array of what was made ahead looks at each
     /// object in it: in the stops of the first round the first number is taken
-    /// out of the Array, as by a Process that found it. The number is made
-    /// again. Taken with no look, the field that needs it is nil.
+    /// out of the Array (as a `become:` of it would). The number is made again.
+    /// Taken with no look, the field that needs it is nil.
     @Test(arguments: [false, true])
     func whatWasMadeAheadIsLookedAtAgain(_ broken: Bool) throws {
         let b = BoundConfig(pendingCapacity: 1024)
@@ -426,6 +467,29 @@ struct StartOverBoundTests {
         withExtendedLifetime(bridge) {}
         #expect(r.answer == (which == "event" ? "4 slots" : "2 slots") && r.end.hasPrefix("whole"), "\(r.line)")
         #expect(c.broken ? r.wentOn : r.rounds == 1, "\(r.line)")
+    }
+
+    /// 160 asks for the registration before it makes the text and the Array, and
+    /// again after: another Semaphore registered in the Array's own wait, which
+    /// goes on, gets the request, and the one that asked gets nil.
+    @Test func aRequestWhoseSemaphoreIsReplacedInTheArraysWait() throws {
+        let b = BoundConfig()
+        let bridge = ShellBridge(ShellCallbacks())
+        let rig = try BoundRig(boundImage, "D", b, bridge: bridge)
+        let mine = rig.vm.newString("mine"), other = rig.image.nilObject
+        let h = unsafe rig.vm.host { _ in unsafe registerPending(rig.vm.state, mine) }
+        bridge.openProtocol()
+        _ = bridge.registerProtocol(mine, handle: -1)
+        bridge.postRequest(connection: 7, json: Array(String(repeating: "x", count: 80_000).utf8))
+        nonisolated(unsafe) var stops = 0
+        // The stops: before the call, in the text's wait, in the Array's.
+        let r = try boundRound("a request, its Semaphore replaced", rig, b, room: 3, first: 2, "request:", [mine]) { _ in
+            stops += 1
+            if stops == 3 { _ = bridge.registerProtocol(other, handle: -1) }
+        }
+        _ = h
+        #expect(stops == 3 && r.waits == 2, "the order was not made: stops=\(stops) \(r.line)")
+        #expect(r.answer == "nil" && bridge.queuedRequests == 1, "queued=\(bridge.queuedRequests) \(r.line)")
     }
 
     /// 129 makes a bucket and then the Symbol, both old: the bucket stays in
@@ -487,6 +551,19 @@ struct StartOverBoundTests {
         print(line)
         #expect(counted == (broken == "walk" ? "1" : "0") && used == (broken != "stop") && forwarded == (broken != "forward"), "\(line)")
         #expect(end.hasPrefix("whole"), "\(line)")
+    }
+
+    /// A worker that leaves the VM offers nothing: the stop verifier says so.
+    @Test(arguments: [false, true])
+    func anOfferLeftAtTheEndIsReported(_ left: Bool) throws {
+        let rig = try BoundRig(boundImage, "D", BoundConfig()), vm = rig.vm
+        let before = vm.counters[.stopVerifierFailures]
+        unsafe vm.host { w in unsafe w.pointee.startOver.offered = left ? rig.image.nilObject.raw : 0 }
+        let reported = vm.counters[.stopVerifierFailures] - before
+        unsafe vm.host { w in unsafe w.pointee.startOver.offered = 0 }
+        print("start-over-bound offer left=\(left) reported=\(reported)")
+        #expect(reported == (left ? 1 : 0))
+        _ = rig.finish()
     }
 
     /// The worker collects its own nursery with a young object that only its
