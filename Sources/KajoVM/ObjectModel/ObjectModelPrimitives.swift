@@ -37,7 +37,7 @@ enum ObjectModelPrimitives {
         (89, "perform:withArguments:", 2),
         (90, "respondsTo:", 1), (91, "instVarAt:", 1), (92, "instVarAt:put:", 2), (93, "setReadOnly:", 1),
         (94, "isReadOnly", 0), (95, "basicSize", 0), (96, "shallowCopy", 0), (97, "addSelector:withMethod:", 2),
-        (98, "removeSelector:", 1),
+        (98, "removeSelector:", 1), (99, "lookupSelector:", 1),
         (100, "Context sender", 0), (101, "Context tempAt:", 1), (102, "Context tempAt:put:", 2), (103, "Context pc", 0),
         (104, "Context method", 0), (105, "Context receiver", 0), (106, "Context closure", 0), (107, "Context isDead", 0),
         (108, "Context terminateTo:", 1), (109, "Context findNextUnwindContextUpTo:", 1),
@@ -120,6 +120,7 @@ func objectModelPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         return Oop(smallInteger: f.kind.isPointers ? count - Int64(f.namedSlots) : count / Int64(f.kind.elementBytes))
     case 96: return primShallowCopy(m, c)
     case 97, 98: return primInstallMethod(m, c, remove: n == 98)
+    case 99: return primLookupSelector(m, c)
     case 100...116: return contextPrimitive(n, m, c)
     case 120...136: return stringPrimitive(n, m, c)
     default: return .none
@@ -331,6 +332,20 @@ private func installRefusal(_ m: Machine, _ c: PrimitiveCall, remove: Bool) -> I
               verifyHeapMethod(om, c.arg1, classIndex: ci, nilObject: m.nilObject) == nil else { return .fails }
     }
     return nil
+}
+
+/// `aBehavior lookupSelector: aSymbol`: the method an instance of the class
+/// would run for a send of the Symbol, or nil: the walk of a send's miss from
+/// the receiver, which must be a class. Neither reads nor fills the lookup
+/// cache: who asks for a method seldom sends its selector next
+/// (docs/modules/lookup-step.md, position 4).
+private func primLookupSelector(_ m: Machine, _ c: PrimitiveCall) -> Oop {
+    let om = m.om
+    guard c.argc == 1, om.isBehavior(c.receiver), c.arg0.isObject, om.classIndex(of: c.arg0) == WellKnown.symbol else { return .none }
+    var start = c.receiver
+    if om.config.testSwitches.lookupSkipsOwnClass { start = om.load(start, ClassLayout.superclass) }
+    let found = lookupMethod(om, nilObject: m.nilObject, from: start, selector: c.arg0)
+    return found == .none ? m.nilObject : found
 }
 
 /// The method `sel` names in `cls`'s own dictionary, or nil.

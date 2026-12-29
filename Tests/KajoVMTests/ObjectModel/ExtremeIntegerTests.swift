@@ -66,6 +66,7 @@ private let cases: [PrimitiveCase] = {
     c.append(PrimitiveCase(prim: 101, receiver: "  push_this_context\n", args: [nil], count: 1))
     c.append(PrimitiveCase(prim: 102, receiver: "  push_this_context\n", args: [nil, "  push_int 7\n"], count: 1))
     c.append(PrimitiveCase(prim: 116, receiver: "  push_int 9\n  push_closure blk 1\n", args: [nil], count: 1))
+    c.append(PrimitiveCase(prim: 99, receiver: "  push_lit @Array\n", args: [nil], count: 0))
     c.append(PrimitiveCase(prim: 117, receiver: array3, args: [nil], count: 3))
     c.append(PrimitiveCase(prim: 118, receiver: "  push_nil\n", args: [nil], count: 0))
     for p in [124, 125, 132, 136] { c.append(PrimitiveCase(prim: p, receiver: text, args: [nil], count: 5)) }

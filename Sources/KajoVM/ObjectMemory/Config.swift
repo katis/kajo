@@ -125,6 +125,9 @@ struct TestSwitches: Sendable {
     /// `send_super` looks up from the receiver's class's superclass, not
     /// the method class's.
     var superFromReceiverClass = false
+    /// `lookupSelector:` (99) looks from the superclass of the class it is
+    /// asked of, past the class's own methods.
+    var lookupSkipsOwnClass = false
     /// LargeInteger results are not normalized to SmallIntegers.
     var noNormalization = false
     /// The UTF-8 boundary check accepts any offset in range.

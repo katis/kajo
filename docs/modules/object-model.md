@@ -365,7 +365,8 @@ context word (test switch `pinWalkSkipsContext`) it moves.
   `primitiveSend` with no further primitive. The arity is the found
   method's, or the Symbol's spelling when nothing understands it, so a
   Symbol that is not a selector of that arity fails the primitive.
-- **respondsTo:** (90) is a lookup.
+- **respondsTo:** (90) is a lookup, and so is `lookupSelector:` (99), which
+  answers the method.
 - **Installation** (97 `addSelector:withMethod:`, 98 `removeSelector:`):
   the method must have been compiled for the receiver (its `methodClass`)
   and pass the bytecode verifier against the receiver's shape; the new

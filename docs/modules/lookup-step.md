@@ -296,3 +296,36 @@ after every stop. The entries are oops and oops do not change, so only a
 stop that changed a dictionary, freed an entry or forwarded a method needs
 it. Which stops those are is a protocol question (`INT-12`, the model of the
 native tier), not this step's.
+
+## As built
+
+### The primitive
+
+Number 99, `primLookupSelector` (`ObjectModel/ObjectModelPrimitives.swift`).
+The receiver must be a class or a metaclass and the argument a Symbol; the
+walk is `lookupMethod`, the one a send's miss makes, started from the class
+object. It answers the method in the dictionary, or nil. Anything else fails
+it, and `Behavior>>lookupSelector:` runs the scan it was, which answers nil
+for what is no Symbol. It neither reads nor fills the lookup cache (position
+4). It makes nothing, so it cannot stop, park or start over.
+
+`LookupSelectorTests` (one image, the kernel and a probe class):
+
+ - every behavior of the image asked for every selector any of them has
+   and five that none has, 934 360 pairs: none differs from a table made
+   of the class's chain, nor, at every 997th pair, from the scan;
+ - 3000 asks are 3000 sends and 3000 primitive calls, none failed: it is
+   the primitive that answers;
+ - a class's methods installed, replaced and removed, both classes of the
+   sample reshaped and one removed: each ask between answers the method
+   the class has then;
+ - asked on worker 1, installed on worker 2, asked on worker 1;
+ - 14 receivers that are no class (an Array with a class's five slots, a
+   method, a method dictionary among them), 14 arguments that are no
+   Symbol and two other counts of arguments fail.
+
+The broken variant is `TestSwitches.lookupSkipsOwnClass`: the walk starts at
+the superclass. The first, the third and the fourth test fail with it. The
+last test has none: a guard left out reads another object as a class and may
+trap. The row is `INT-19`. A superclass that changes was not tested, since no
+class can be given another one.

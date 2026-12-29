@@ -290,6 +290,8 @@ Behavior >> includesSelector: aSymbol <Symbol> ^<Boolean> [
 
 { #category : #methods }
 Behavior >> lookupSelector: aSymbol <Symbol> ^<CompiledMethod | Nil> [
+	"The method an instance of the receiver runs for aSymbol, or nil. What is no Symbol names no method."
+	<primitive: 99>
 	| c |
 	c := self.
 	[c == nil] whileFalse: [

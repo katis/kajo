@@ -566,7 +566,13 @@ enum SpecialObjects {
 /// front of it. The walk is bounded by the class count, so a cycle cannot
 /// hang it.
 func lookupMethod(_ om: ObjectMemory, nilObject: Oop, classIndex: UInt64, selector: Oop) -> Oop {
-    var cls = om.classOop(classIndex)
+    lookupMethod(om, nilObject: nilObject, from: om.classOop(classIndex), selector: selector)
+}
+
+/// The same from a class object (primitive 99).
+@inline(__always)
+func lookupMethod(_ om: ObjectMemory, nilObject: Oop, from start: Oop, selector: Oop) -> Oop {
+    var cls = start
     var steps = om.classCount
     while cls != nilObject && steps > 0 {
         let d = om.load(cls, ClassLayout.methodDict)

@@ -48,6 +48,7 @@ let switchTable: [String: SwitchRow] = [
     "TestSwitches.trustLongLength": .test("LongBytesTests.swift", "aLoaderThatTrustsTheLengthLetsItPassTheRun"),
     "TestSwitches.skipUnwindMarks": .test("ClosureTests.swift", "aNonLocalReturnRunsTheEnsureBlocksItCrosses"),
     "TestSwitches.superFromReceiverClass": .test("SendTests.swift", "superLooksUpFromTheMethodsClass"),
+    "TestSwitches.lookupSkipsOwnClass": .test("LookupSelectorTests.swift", "theWholeImageAnswersAsTheScan"),
     "TestSwitches.noNormalization": .test("NumberTests.swift", "largeIntegerResultsAreNormalized"),
     "TestSwitches.noBoundaryCheck": .test("StringTests.swift", "aPositionInsideAScalarFails"),
     "TestSwitches.pinWalkSkipsContext": .test("ObjectModelVMTests.swift", "contextMaterializationKeepsTheFramePin"),
