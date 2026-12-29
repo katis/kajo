@@ -94,10 +94,12 @@ build() {
   local log=$out/build-$tag.log t0=$(date +%s)
   gtimeout 3600 xcodebuild -project $xcode -scheme $scheme -configuration $config -derivedDataPath $DD "$@" build > $log 2>&1
   local rc=$? secs=$(( $(date +%s) - t0 ))
-  local errors=$($root/scripts/plain-log.sh $log | grep -cE "(^|: )error:")
-  local warnings=$($root/scripts/plain-log.sh $log | grep -E "^/.*: warning:" | sort -u | wc -l | tr -d ' ')
+  # Not read is not 0.
+  $root/scripts/plain-log.sh $log > $log.plain || { print "$tag: FAILED the log cannot be read ($log)"; fail=1; return 1 }
+  local errors=$(grep -cE "(^|: )error:" $log.plain)
+  local warnings=$(grep -E "^/.*: warning:" $log.plain | sort -u | wc -l | tr -d ' ')
   print "$tag: exit=$rc errors=$errors warnings=$warnings seconds=$secs"
-  $root/scripts/plain-log.sh $log | grep -E "^/.*: (warning|error):" | sort -u | head -20
+  grep -E "^/.*: (warning|error):" $log.plain | sort -u | head -20
   [[ $rc == 0 && $errors == 0 && $warnings == 0 ]] || fail=1
 }
 

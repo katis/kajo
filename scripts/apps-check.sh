@@ -13,10 +13,12 @@ check() {
   local log=$DD-$name.log
   gtimeout 3600 xcodebuild "$@" -configuration Release -derivedDataPath $DD-$name clean build > $log 2>&1
   local rc=$?
-  local errors=$($root/scripts/plain-log.sh $log | grep -cE "(^|: )error:")
-  local warnings=$($root/scripts/plain-log.sh $log | grep -E "^/.*: warning:" | sort -u | wc -l | tr -d ' ')
+  # Not read is not 0.
+  $root/scripts/plain-log.sh $log > $log.plain || { print "$name: FAILED the log cannot be read ($log)"; fail=1; return 1 }
+  local errors=$(grep -cE "(^|: )error:" $log.plain)
+  local warnings=$(grep -E "^/.*: warning:" $log.plain | sort -u | wc -l | tr -d ' ')
   print "$name: exit=$rc errors=$errors warnings=$warnings log=$log"
-  $root/scripts/plain-log.sh $log | grep -E "^/.*: (warning|error):" | sort -u | head -20
+  grep -E "^/.*: (warning|error):" $log.plain | sort -u | head -20
   [[ $rc == 0 && $errors == 0 && $warnings == 0 ]] || fail=1
 }
 check macos -project $root/apps/KajoShell-macOS/KajoShell-macOS.xcodeproj -scheme Kajo

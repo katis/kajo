@@ -48,7 +48,8 @@ for config in Debug Release; do
   rc=$?
   cat $out/build-$config.txt
   cp $DD-build.log $out/build-$config.log 2> /dev/null
-  print "$config: build rc=$rc warnings=$($root/scripts/plain-log.sh $DD-build.log 2> /dev/null | grep -E '^/.*: warning:' | sort -u | wc -l | tr -d ' ')"
+  $root/scripts/plain-log.sh $DD-build.log > $DD-build.log.plain || { print "$config: FAILED the log cannot be read ($DD-build.log), build rc=$rc"; fail=1; break }
+  print "$config: build rc=$rc warnings=$(grep -E '^/.*: warning:' $DD-build.log.plain | sort -u | wc -l | tr -d ' ')"
   (( rc == 0 )) || { print "$config: FAILED the build or the install"; fail=1; break }
   TIMEOUT=90 $root/scripts/device.sh run $out/launch-$config.txt kajo-frames=3
   said=$(tr -d '\r' < $out/launch-$config-console.log | sed -n 's/^transcript: c-probe //p' | tail -1)

@@ -146,7 +146,7 @@ script_owes() {
     scripts/kajo.entitlements) print none ;;
     # The tier tool's own and the fuzz gate's: check-tier-test (tiertest
     # below) and the fuzzers owed (fuzzers_for).
-    scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|margins.py|fuzz.sh|fuzz-gate.sh)) print none ;;
+    scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|plain-log.sh|margins.py|fuzz.sh|fuzz-gate.sh)) print none ;;
     # The weekly run's own: check-tier-test reads their lists.
     scripts/(weekly.sh|broken-variants.sh|launchd/*)) print none ;;
     # The nightly run and the expected results' list: check-tier-test.
@@ -245,7 +245,7 @@ for f in $files; do [[ $f == models/* ]] && models=1; done
 # test is owed by a diff that touches a gate script.
 tiertest=0
 for f in $files; do
-  [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|margins.py|broken-variants.sh|test-bundles.sh|seeded.sh|linux.sh|linux-inside.sh|nightly.sh|expected-results.txt) ]] && tiertest=1
+  [[ $f == scripts/(check-tier.sh|check-tier-test.sh|gates-lib.sh|weekly.sh|fuzz.sh|fuzz-gate.sh|shell-matrix.sh|shell-report.py|plain-log.sh|margins.py|broken-variants.sh|test-bundles.sh|seeded.sh|linux.sh|linux-inside.sh|nightly.sh|expected-results.txt) ]] && tiertest=1
 done
 # A gate's own script owes that gate; a script with no row is unknown.
 owed=() unknown=()

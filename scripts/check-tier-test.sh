@@ -963,8 +963,25 @@ for want in "coloured 1 0 1" "plain 1 0 1" "error 0 1 1" "bare 0 1 1" "none 0 0 
     || { print "FAIL: a build log with $w[1]: rc=$rc $(tail -1 $cw/$w[1]), want warnings=$w[2] errors=$w[3] rc=$w[4]"; fail=1 }
 done
 rm -rf $cw
-# No script counts warnings in a log it reads itself.
-raw=$(cd $root/scripts && grep -nE "grep [^|]*warning:[^|]* \\\$" *.sh | grep -v '^check-tier-test.sh:'); n=$((n + 1))
-[[ -z $raw ]] || { print "FAIL: warnings counted past scripts/plain-log.sh: $raw"; fail=1 }
+# No script greps a log it has not read through plain-log.sh for "warning:" or
+# "error:": a grep line with either, or "(warning|error):", followed by a file
+# that is not a .plain one. Three lines show the errors of a failed build and
+# count nothing.
+raw_greps() { grep -nE "grep .*(warning|error)[)]?:[^\"']*[\"'] +[\"\$~/.A-Za-z]" "$@" | grep -vE "[\"'] +[\"]?[^ ]*\.plain([ \")]|$)" }
+raw=$(cd $root/scripts && raw_greps *.sh | grep -vE '^(check-tier-test\.sh:|(mac-shell|app-roundtrip|device)\.sh:[0-9]+:.*\|\| \{ grep -E "error:" )'); n=$((n + 1))
+[[ -z $raw ]] || { print "FAIL: a log searched past scripts/plain-log.sh: $raw"; fail=1 }
+print -rl -- 'w=$(grep -E "^/.*: warning:" $log | wc -l)' 'w=$(grep -E "^/.*: warning:" "$log" | wc -l)' "grep -E '^/.*: (warning|error):' \$log" 'e=$(grep -cE "(^|: )error:" $log)' \
+  'e=$(grep -cE "(^|: )error:" $log.plain)' 'x | grep -E "error:" | sort' > $cw.lines
+n=$((n + 1)); [[ $(raw_greps $cw.lines | cut -d: -f1 | tr '\n' ' ') == "1 2 3 4 " ]] \
+  || { print "FAIL: the search for raw greps finds lines $(raw_greps $cw.lines | cut -d: -f1 | tr '\n' ' ')of its samples, not 1 to 4"; fail=1 }
+rm -f $cw.lines
+# A log that cannot be read is not 0 warnings: apps-check.sh with builds that
+# are stood in for, and no plain-log.sh beside it.
+mkdir -p $cw/scripts $cw/bin && cp $root/scripts/apps-check.sh $cw/scripts
+print -l '#!/bin/sh' 'echo "Build complete"' > $cw/bin/gtimeout; chmod +x $cw/bin/gtimeout
+got=$(PATH=$cw/bin:$PATH DD=$cw/dd KAJO_APPS_ENGINE_CHECK=0 zsh $cw/scripts/apps-check.sh 2>&1); rc=$?
+n=$((n + 1)); [[ $rc != 0 && $got == *"macos: FAILED the log cannot be read"* && $got != *"warnings=0"* ]] \
+  || { print "FAIL: apps-check.sh counts a log it could not read: rc=$rc $got"; fail=1 }
+rm -rf $cw
 print "check-tier-test: $n checks, $([[ $fail == 0 ]] && print ok || print FAILED)"
 exit $fail

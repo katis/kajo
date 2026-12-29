@@ -379,8 +379,8 @@ the collector fails when nothing parked. The red test above is repaired
   `aClassThatChangesInAParkOfTheMaking`: an address, then a nested structure.
 - **A class removed by the primitive alone** (`primRemoveClass:as:`) kept its
   layout and its variable count, so the look passed. The look compares the
-  VM's own format of the class as well: not sealed, and the count. One load a
-  class, at every call with a structure. Case `removeRaw`.
+  VM's own format of the class as well: not sealed, and the count. One
+  table read a class, at each look. Case `removeRaw`.
 - The cases of a removed class count its instances, 0, and 1 with the look left
   out, in a release build too.
 - `ForeignFieldCells` holds a pointer and is `@safe` as `ForeignArena` is. The

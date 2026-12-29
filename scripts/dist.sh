@@ -144,10 +144,11 @@ build_frameworks() {
     gtimeout 3600 xcodebuild build -project $fw/KajoFrameworks.xcodeproj -scheme ${schemes[$p]} -configuration Release \
       -destination "generic/platform=${destof[$p]}" -derivedDataPath $fw/dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO > $work/fw-$p.log 2>&1
     rc=$?
-    errors=$($root/scripts/plain-log.sh $work/fw-$p.log | grep -cE "(^|: )error:")
-    warnings=$($root/scripts/plain-log.sh $work/fw-$p.log | grep -E "^/.*: warning:" | sort -u | wc -l | tr -d ' ')
+    $root/scripts/plain-log.sh $work/fw-$p.log > $work/fw-$p.log.plain || { log "frameworks $p: the log cannot be read ($work/fw-$p.log)"; return 1 }
+    errors=$(grep -cE "(^|: )error:" $work/fw-$p.log.plain)
+    warnings=$(grep -E "^/.*: warning:" $work/fw-$p.log.plain | sort -u | wc -l | tr -d ' ')
     log "frameworks $p: exit=$rc errors=$errors warnings=$warnings seconds=$(( $(date +%s) - t0 ))"
-    [[ $rc == 0 && $errors == 0 && $warnings == 0 ]] || { $root/scripts/plain-log.sh $work/fw-$p.log | grep -E "^/.*: (warning|error):" | sort -u | head; return 1; }
+    [[ $rc == 0 && $errors == 0 && $warnings == 0 ]] || { grep -E "^/.*: (warning|error):" $work/fw-$p.log.plain | sort -u | head; return 1; }
   done
   # The flags the slices were compiled with, read from the compile lines.
   : > $work/flags.txt
@@ -296,7 +297,8 @@ t0=$(date +%s)
 gtimeout 3600 xcodebuild -project $ck/apps/KajoShell-macOS/KajoShell-macOS.xcodeproj -scheme Kajo -configuration Release \
   -derivedDataPath $work/appdd MARKETING_VERSION=$version KAJO_APP_IMAGES=product KAJO=$cli KAJO_LOWER_DIR=$work/lower CODE_SIGN_IDENTITY=- build > $work/app.log 2>&1
 rc=$?
-errors=$($root/scripts/plain-log.sh $work/app.log | grep -cE "(^|: )error:"); warnings=$($root/scripts/plain-log.sh $work/app.log | grep -E "^/.*: warning:" | sort -u | wc -l | tr -d ' ')
+$root/scripts/plain-log.sh $work/app.log > $work/app.log.plain || die "the app's log cannot be read ($work/app.log)"
+errors=$(grep -cE "(^|: )error:" $work/app.log.plain); warnings=$(grep -E "^/.*: warning:" $work/app.log.plain | sort -u | wc -l | tr -d ' ')
 log "app: exit=$rc errors=$errors warnings=$warnings seconds=$(( $(date +%s) - t0 ))"
 [[ $rc == 0 && $errors == 0 ]] || die "the app did not build ($work/app.log)"
 app=$stage/Kajo.app
