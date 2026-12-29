@@ -56,13 +56,14 @@ struct BodySeen {
 
     /// The same for an object that need not be large and is read on both sides
     /// of a poll (134's needle). The body of one that is not large may be
-    /// relocated, so where it lies says nothing: `body` is its bytes' hash.
+    /// relocated, so where it lies says nothing: `body` is its bytes' hash, or 0
+    /// when it holds none (what a needle was exchanged for).
     init(needle o: Oop, _ m: Machine) {
         let h = m.om.header(o)
         count = m.om.count(of: o)
         classIndex = h.classIndex
         bytes = h.isBytes
-        body = h.isLarge ? m.om.stateWord(o.raw) : m.smallBytesHash(o)
+        body = h.isLarge ? m.om.stateWord(o.raw) : h.isBytes ? m.smallBytesHash(o) : 0
     }
 
     /// `needle` is still that object, asked after a poll that parked. Another
@@ -401,8 +402,9 @@ extension Machine {
         return nil
     }
 
-    /// The hash of the bytes of `o`, which is not large (32 760 bytes at most).
-    /// Out of line: asked before a search and after a poll that parked.
+    /// The hash of the bytes of `o`, a byte object that is not large (32 760
+    /// bytes at most). Out of line: asked before a search and after a poll that
+    /// parked or serviced a round.
     @inline(never)
     func smallBytesHash(_ o: Oop) -> UInt64 {
         startOverSwitches.needleHashNotCompared ? 0 : UInt64(bitPattern: om.byteObjectHash(o))

@@ -244,7 +244,8 @@ rounded up to words, and one word more pass a block of 32 768).
   32 760 at most, for the length of the search.
 - **The cost, from the code, not measured**: one hash of at most 32 760 bytes
   for each search of a receiver over 256 KiB, and one more after each poll that
-  parked. A poll that did not park has nothing new.
+  parked or serviced a round (`byteWorkPoll` answers true for both). A poll that
+  did neither has nothing new.
 - **The search's loop has the same instructions in the same order**, with two
   registers exchanged (`fix2/ways-E-needle-own-compare.txt`,
   `fix2/disassembly.txt`). What differs in `searchLong` is the call before the
@@ -297,3 +298,32 @@ end of the turn. Stops go on: the worker parks at each poll. It lasts for as
 long as each round meets an exchange of its own objects, and holds for decision
 159's copies as well. One round alone is not preempted either, as before.
 SAFE-20 has the clause; no code.
+
+### After the second review
+
+2026-12-29. It read e8541164 to 0febbca8: a fault of the product, one of the
+test, two points of text. Runs are in `fix3/`.
+
+**A needle exchanged for a small pointer object trapped a debug build.** The new
+object was hashed before its bytes flag was looked at, and `loadByte` asserts
+that its object holds bytes. Only an object with bytes is hashed now; the flag
+and the class tell the rest. The order `array` of
+`aNeedleOfTheSameCountStartsTheSearchOver` (a small Array for the needle) ends at
+the assertion on 0febbca8 (`fix3/array-on-0febbca8.txt`); now 134 starts over
+once and fails, for an argument that is no text. A release build started over
+before too, by reading.
+
+The search's loop has the same instructions as on e8541164 still
+(`fix3/ways-final.txt`, `fix3/disassembly.txt`): the differences are before
+the loop and in the comparison after a poll that answered true.
+
+**The test's ceiling of 1000 stops was a clock**, 0.17 s with no Process running
+(`review2/review2CeilingTime.txt`). A stop counts now only when a chunk was read
+since the last one that did, and a Process that does not start has the 120 s of
+quiet. `aStopWithNothingReadDoesNotCount` makes a second of stops with no
+Process: none counts. When the order cannot be made the Process is told to end
+and waited for, and the rig is finished, before the test fails.
+
+**Runs.** Debug (`fix3/debug.txt`); release 20 of 20 (`fix3/release-20/`,
+`.sum`): every order made within four stops. A forced refusal ends the Process
+and finishes the rig (`fix3/refused-gives-up.txt`).

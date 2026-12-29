@@ -426,41 +426,58 @@ private final class SizeRig: @unchecked Sendable {
 
     /// Runs `loop`, which sends the primitive `sent` until the cell its last
     /// argument is says no more, and makes the exchange in a parked poll of it.
-    /// Answers the Process, not released, the stops it took and the parked polls.
+    /// Answers the Process, not released, the stops it took and the parked
+    /// polls. When it cannot, the Process is told to end and waited for and the
+    /// rig is finished, so that nothing runs on beside the next test.
     func exchangeInPoll(of sent: String, _ loop: String, _ args: [Oop], _ a: Oop, _ b: Oop) throws -> (process: Oop, stops: Int, parked: UInt64) {
         let cell = try made("array:with:", [Oop(smallInteger: 1), Oop(smallInteger: 0)])
-        let selector = try #require(found(sent)), parks = vm.byteWorkCounters.parks
-        let p = try spawn(loop, args + [cell])
-        // The Process reads for as long as it is not told, so the stops have a
-        // ceiling of their own.
-        var stops = 0, exchanged = false
-        let most = 1000
-        let inTime = whileItReads("exchange") {
-            stops += 1
-            exchanged = exchange(a, b, insideOf: selector, telling: cell)
-            return exchanged || refusal != nil || stops == most
+        do {
+            let selector = try #require(found(sent)), parks = vm.byteWorkCounters.parks
+            let p = try spawn(loop, args + [cell])
+            let most = 1000
+            let s = stopsUntilExchanged(a, b, insideOf: selector, telling: cell, most: most)
+            if let refusal { print("size-read polled \(sent) the exchange was refused: \(refusal)") }
+            try #require(refusal == nil, "the exchange was refused: \(refusal ?? "")")
+            printMargin("sizeRead.polled.stops", .ceiling, value: Double(s.counted), bound: Double(most), unit: "stops")
+            try #require(s.exchanged, "the order was not made in \(s.all) stops, \(s.counted) of them after a chunk was read")
+            try #require(whileItReads("end") { vm.liveProcessCount == 0 })
+            return (p, s.all, vm.byteWorkCounters.parks - parks)
+        } catch {
+            vm.inspect { $0.store(cell, 0, Oop(smallInteger: 1)) }
+            let ended = until("given up") { vm.liveProcessCount == 0 }
+            print("size-read polled \(sent) given up: ended=\(ended) finish=\(ended ? try finish() : "no")")
+            throw error
         }
-        // With no exchange the Process would read on beside every later test.
-        if !exchanged { vm.inspect { $0.store(cell, 0, Oop(smallInteger: 1)) } }
-        if let refusal { print("size-read polled \(sent) the exchange was refused: \(refusal)") }
-        try #require(refusal == nil, "the exchange was refused: \(refusal ?? "")")
-        printMargin("sizeRead.polled.stops", .ceiling, value: Double(stops), bound: Double(most), unit: "stops")
-        try #require(inTime && exchanged, "the order was not made in \(stops) stops")
-        try #require(whileItReads("end") { vm.liveProcessCount == 0 })
-        return (p, stops, vm.byteWorkCounters.parks - parks)
+    }
+
+    /// Stops the world until one stop makes the exchange. The Process reads for
+    /// as long as it is not told, so there is a ceiling, and a stop counts toward
+    /// it only when a chunk was read since the last that did: a worker that is
+    /// not scheduled uses none up, and has `quiet` seconds.
+    func stopsUntilExchanged(_ a: Oop, _ b: Oop, insideOf selector: Oop, telling cell: Oop, most: Int,
+                             quiet: Double = sizeBound) -> (all: Int, counted: Int, exchanged: Bool) {
+        var all = 0, counted = 0, exchanged = false, chunks = vm.counters[.byteChunks]
+        _ = whileItReads("exchange", quiet: quiet) {
+            all += 1
+            exchanged = exchange(a, b, insideOf: selector, telling: cell)
+            let now = vm.counters[.byteChunks]
+            if now != chunks { (chunks, counted) = (now, counted + 1) }
+            return exchanged || refusal != nil || counted == most
+        }
+        return (all, counted, exchanged)
     }
 
     /// Until `cond`, for as long as chunks of bytes are read: it gives up when
-    /// none was for `sizeBound` seconds. The margin is the longest such quiet.
-    func whileItReads(_ what: String, _ cond: () -> Bool) -> Bool {
+    /// none was for `quiet` seconds. The margin is the longest such quiet.
+    func whileItReads(_ what: String, quiet: Double = sizeBound, _ cond: () -> Bool) -> Bool {
         var seen = vm.counters[.byteChunks], since = DispatchTime.now().uptimeNanoseconds, longest = 0.0
-        defer { printMargin("sizeRead.polled." + what, .deadline, value: longest, bound: sizeBound) }
+        defer { printMargin("sizeRead.polled." + what, .deadline, value: longest, bound: quiet) }
         while true {
             if cond() { return true }
             let now = DispatchTime.now().uptimeNanoseconds, chunks = vm.counters[.byteChunks]
             longest = Swift.max(longest, Double(now - since) / 1e9)
             if chunks != seen { (seen, since) = (chunks, now) }
-            if Double(now - since) / 1e9 >= sizeBound { return cond() }
+            if Double(now - since) / 1e9 >= quiet { return cond() }
             usleep(100)
         }
     }
@@ -1087,26 +1104,43 @@ extension SizeReadBeforeAllocationTests {
     /// what the haystack has), and between two positions (`absent` at the end,
     /// `needle` at the start). Without the hash the first answers a place where
     /// neither needle is and the second misses the match. A large needle is
-    /// told by its body, with the switch or without.
-    @Test(arguments: ["inside", "between", "large"], [false, true])
+    /// told by its body, with the switch or without. A small Array (`array`) is
+    /// told by its class and has no bytes to hash: 134 starts over, and fails
+    /// for an argument that is no text.
+    @Test(arguments: ["inside", "between", "large", "array"], [false, true])
     func aNeedleOfTheSameCountStartsTheSearchOver(_ order: String, _ broken: Bool) throws {
         let size = 300_000
         let (hay, old, new, before, after, stale) = switch order {
         case "inside": (insideAMatch, "ac", "cb", "0", "0", "262144")
+        case "array": (insideAMatch, "ac", "", "0", "refused", "")
         case "between": ("needle" + String(repeating: "x", count: size - 12) + "absent", "absent", "needle", "\(size - 5)", "1", "0")
         // More positions than a chunk, or the search does not poll.
         default: (String(repeating: "x", count: size + 40_000), String(repeating: "z", count: 40_000), String(repeating: "x", count: 40_000), "0", "1", "")
         }
         let rig = try SizeRig(.offload) { $0.startOverSwitches.needleHashNotCompared = broken }
-        let a = rig.string(hay), b = rig.string(old), c = rig.string(new)
+        let a = rig.string(hay), b = rig.string(old)
+        let c = order == "array" ? try rig.made("array:with:", [Oop(smallInteger: 2), Oop(smallInteger: 7)]) : rig.string(new)
         let isLarge = rig.vm.inspect { $0.header(b).isLarge }
         let (p, stops, parked) = try rig.exchangeInPoll(of: "primIndexOf:from:", "index:of:until:", [a, b], b, c)
-        let text = rig.text(p), missed = broken && !isLarge
+        let text = rig.text(p), missed = broken && (order == "inside" || order == "between")
         let line = "size-read needle \(order) broken=\(broken) large=\(isLarge) stops=\(stops) parkedPolls=\(parked) before=\(before) answered=\(text) right=\(after) \(rig.again)"
         print(line)
         #expect(parked >= 1 && isLarge == (order == "large"), "the order was not made: \(line)")
         #expect(text == (missed ? stale : after) && rig.rounds == (missed ? 0 : 1), "\(line)")
         rig.vm.release(p)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
+    /// The ceiling on the stops of `exchangeInPoll` is no clock: with no Process
+    /// to read, none of them counts.
+    @Test func aStopWithNothingReadDoesNotCount() throws {
+        let rig = try SizeRig(.offload)
+        let a = rig.string("a"), b = rig.string("b"), selector = try #require(rig.found("primHash"))
+        let cell = try rig.made("array:with:", [Oop(smallInteger: 1), Oop(smallInteger: 0)])
+        let s = rig.stopsUntilExchanged(a, b, insideOf: selector, telling: cell, most: 1000, quiet: 1)
+        print("size-read idle stops=\(s.all) counted=\(s.counted) exchanged=\(s.exchanged)")
+        #expect(s.all > 0 && s.counted == 0 && !s.exchanged)
         let end = try rig.finish()
         #expect(end == "loads", "\(end)")
     }
