@@ -221,6 +221,7 @@ private let sizeFiles: [(file: String, text: [UInt8])] = miniKernel + [
     D class >> remove: aClass as: aSymbol [ <primitive: 147> ^ #failed ]
     D class >> dropB: aClass [ ^ self redefine: {{{aClass. 1. #(1)}}. {{aClass. {}}}. {}. #gone. {{aClass. #(#a). #()}}} ]
     D class >> addC: aClass [ ^ self redefine: {{{aClass. 3. #(1 2 0)}}. {{aClass. {}}}. {}. #gone. {{aClass. #(#a #b #c). #()}}} ]
+    D class >> addC: aClass after: n [ self drop: n of: aClass. ^ self addC: aClass ]
     D class >> removeS: aClass [ ^ self remove: aClass as: #AnObsoleteS ]
     D class >> become: a with: b [ (a primBecome: b) == a ifTrue: [^ 1]. ^ 0 ]
     """),
@@ -251,12 +252,32 @@ private func stopRequested(_ vm: VM) -> Bool {
     return unsafe vm.state.pointee.safepoint.pointee.requested
 }
 
+/// Holds worker `k`, at a hook, until another has asked for a stop. It answers
+/// what a young collection asks of it meanwhile, as the wait it stands for
+/// does (`waitServicing`): no stop is asked for while a collection is open.
+private func holdUntilStop(_ what: String, _ vm: VM, _ k: Int) {
+    _ = until(what) {
+        if stopRequested(vm) { return true }
+        answerCollections(vm, k)
+        return false
+    }
+}
+
+/// A round of every worker, and its epoch word gone on: an open young
+/// collection ends with neither missing. As a poll does it; worker `k` holds no
+/// body pointer at a hook before a wait.
+private func answerCollections(_ vm: VM, _ k: Int) {
+    let w = unsafe vm.state.worker(k)
+    unsafe epochAdvance(vm.state, w)
+    unsafe serviceRounds(vm.state, w)
+}
+
 /// Runs `body` once, on the first worker whose allocation of a `cls` found
 /// no room.
 private final class AtAllocationWait: @unchecked Sendable {
     private let fired = Atomic<Bool>(false), changing = Atomic<Bool>(false), cls: UInt64, change: UInt64?
     let worker = Atomic<Int>(-1)
-    private let body: @Sendable () -> Void
+    private let body: @Sendable (Int) -> Void
     private let hook: UnsafeMutablePointer<NativeWrapperHook>
     private let vm: VM
     var inside: Bool { worker.load(ordering: .acquiring) >= 0 }
@@ -264,7 +285,7 @@ private final class AtAllocationWait: @unchecked Sendable {
     /// `change`: the primitive whose own stop is waited for. The stops other
     /// requests make before it (under a stress flag every allocation of the
     /// other Process makes one) are parked for, as the slow way's waits park.
-    init(_ vm: VM, _ cls: UInt64, change: UInt64? = nil, _ body: @escaping @Sendable () -> Void) {
+    init(_ vm: VM, _ cls: UInt64, change: UInt64? = nil, _ body: @escaping @Sendable (Int) -> Void) {
         self.vm = vm
         self.cls = cls
         self.change = change
@@ -278,7 +299,7 @@ private final class AtAllocationWait: @unchecked Sendable {
             guard k == allocationWaitHookKind, v & 0xFFFF_FFFF == me.cls, !me.fired.exchange(true, ordering: .acquiringAndReleasing) else { return }
             me.worker.store(Int(v >> 32), ordering: .releasing)
             if me.change != nil { me.parkUntilTheChange(Int(v >> 32)) }
-            me.body()
+            me.body(Int(v >> 32))
         }
         vm.setNativeWrapperHook(hook)
     }
@@ -291,6 +312,7 @@ private final class AtAllocationWait: @unchecked Sendable {
                 unsafe parkLocked(vm.state, vm.state.worker(k), via: .wait)
                 unsafe vm.state.pointee.safepointLock.unlock()
             }
+            answerCollections(vm, k)
             return false
         }
     }
@@ -384,7 +406,7 @@ private final class SizeRig: @unchecked Sendable {
     /// and how the holder parked in that stop.
     func beside(_ cls: UInt64, _ first: (String, [Oop]), _ second: (String, [Oop]), change: UInt64? = nil) throws -> (first: Oop, second: Oop, order: String) {
         let vm = self.vm
-        let at = AtAllocationWait(vm, cls, change: change) { _ = until("requested") { stopRequested(vm) } }
+        let at = AtAllocationWait(vm, cls, change: change) { k in holdUntilStop("requested", vm, k) }
         let a = try spawn(first.0, first.1)
         try #require(until("inside") { at.inside })
         let stops = vm.stops.count
@@ -590,6 +612,22 @@ struct SizeReadBeforeAllocationTests {
         #expect(r.ordered, "the order was not made: \(r.line)")
         #expect(r.wrong.isEmpty && !r.line.contains("cannot be reshaped") && r.line.hasSuffix("end=loads"), "\(r.line)")
         #expect(r.rounds == 1, "the primitive that waited did not end in its second round: \(r.line)")
+    }
+
+    /// The second Process fills its own worker's eden before it redefines, so a
+    /// young collection is open while the first is held: it needs a round of
+    /// the held worker, and no stop is asked for before it ends.
+    @Test func aHeldAllocationAnswersTheRoundsOfACollection() throws {
+        let rig = try SizeRig(.offload)
+        let r = try rig.beside(rig.index("S"), ("make:of:", [many, rig.cls("S")]), ("addC:after:", [rig.cls("S"), many]))
+        let w = rig.wrong("S")
+        let line = "size-read held beside a collection second=\(rig.text(r.second)) order=\(r.order) slots=\(w.slots) wrong=\(w.wrong) \(rig.again)"
+        print(line)
+        #expect(r.order != "no" && rig.text(r.second) == "nil", "the order was not made: \(line)")
+        #expect(w.slots == 3 && w.wrong.isEmpty && rig.rounds == 1, "\(line)")
+        rig.vm.release(r.first); rig.vm.release(r.second)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
     }
 
     // Position 3. With "dropB:" a debug build ends at the load past the end.
@@ -1201,7 +1239,7 @@ private final class StopAtEachRound: @unchecked Sendable {
             guard round == me.rounds.load(ordering: .relaxed), round < me.limit else { return }
             me.rounds.store(round + 1, ordering: .relaxed)
             me.holds.store(true, ordering: .releasing)
-            _ = until("round") { stopRequested(me.vm) }
+            holdUntilStop("round", me.vm, Int(v >> 32))
             me.holds.store(false, ordering: .releasing)
         }
         vm.setNativeWrapperHook(hook)

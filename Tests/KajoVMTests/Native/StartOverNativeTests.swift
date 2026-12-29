@@ -63,7 +63,9 @@ end
 """
 
 /// Holds the first worker whose allocation of an Array found no room until
-/// another worker has asked for a stop.
+/// another worker has asked for a stop. It answers what a young
+/// collection asks of it meanwhile (a round, its epoch): no stop is asked for
+/// while one is open.
 private final class HoldAtAllocation: @unchecked Sendable {
     let vm: VM
     let inside = Atomic<Bool>(false), met = Atomic<Bool>(false)
@@ -73,8 +75,14 @@ private final class HoldAtAllocation: @unchecked Sendable {
         guard k == allocationWaitHookKind, v & 0xFFFF_FFFF == WellKnown.array, !inside.exchange(true, ordering: .acquiringAndReleasing) else { return }
         met.store(eventually(120, margin: "startOver.native.requested") {
             unsafe vm.state.pointee.safepointLock.lock()
-            defer { unsafe vm.state.pointee.safepointLock.unlock() }
-            return unsafe vm.state.pointee.safepoint.pointee.requested
+            let requested = unsafe vm.state.pointee.safepoint.pointee.requested
+            unsafe vm.state.pointee.safepointLock.unlock()
+            if !requested {
+                let w = unsafe vm.state.worker(Int(v >> 32))
+                unsafe epochAdvance(vm.state, w)
+                unsafe serviceRounds(vm.state, w)
+            }
+            return requested
         }, ordering: .releasing)
     }
 }
