@@ -8,6 +8,7 @@ import Foundation
 import Testing
 @testable import KajoCompiler
 @testable import KajoVM
+import KajoAOT
 
 /// One built image for the suite: the kernel and `LookupProbe`.
 private let lookupImage: [UInt8] = {
@@ -23,14 +24,21 @@ private final class LookupRun {
     let vm: VM
     let probe: Oop
 
-    init(broken: Bool = false) throws {
+    init(broken: Bool = false, unnoted: Bool = false, jit: Bool = false) throws {
         var o = Headless.Options()
         o.heapMiB = 256
         o.workers = 2
-        let (vc, c) = try Headless.configs(o).get()
-        var oc = c
-        oc.testSwitches.lookupSkipsOwnClass = broken
-        img = try Image.load(image: lookupImage, config: oc)
+        if jit {
+            switch JitSetups.make(mode: "hot", image: lookupImage, library: checkoutLowerLibrary) {
+            case .success(let setup): setup.apply(to: &o)
+            case .failure(let f): throw RunError.vm("the JIT's set-up: \(f.word)")
+            }
+        }
+        var (vc, c) = try Headless.configs(o).get()
+        c.testSwitches.lookupSkipsOwnClass = broken
+        c.testSwitches.fillsNotNoted = unnoted
+        img = try Image.load(image: lookupImage, config: c)
+        if let f = Headless.afterLoad(img, &o, &vc) { throw f }
         vm = VM(image: img, config: vc)
         probe = img.om.classOop(img.classIndex(named: "LookupProbe")!)
     }
@@ -108,6 +116,41 @@ private final class LookupRun {
         }
         print("lookupSelector: broken=\(broken) whose method after each install: \(whose)")
         #expect(whose == (broken ? [0, 1, 1] : [0, 1, 2]))
+    }
+
+    /// The lookup caches' emptying (LookupCache.swift): each change of a class,
+    /// made on worker 2 while both workers' caches hold the pair, and then a
+    /// send of it on worker 2 and on worker 1. `jit`: with native code's own
+    /// cache beside the interpreter's (both are filled by an interpreted
+    /// send). `unnoted`: a fill leaves no note, so an emptying leaves the
+    /// entry, and the send after an install runs the method before it; the
+    /// changes after that are not made, since a freed method would be run.
+    @Test(arguments: [false, true], [false, true])
+    func aSendAfterAChangeFindsTheNewMethod(jit: Bool, unnoted: Bool) throws {
+        let t = try LookupRun(unnoted: unnoted, jit: jit)
+        defer { t.end() }
+        func both() throws -> [Int64] { [try t.answer("sendSample", worker: 2), try t.answer("sendSample", worker: 1)] }
+        func owned(_ i: Int) -> Bool { t.vm.host { _ in let w = t.vm.state.worker(i); return unsafe w.pointee.nativeCache != w.pointee.interp.cache } }
+        #expect(owned(1) == jit && owned(2) == jit)
+        _ = try t.answer("defineSample", worker: 2)
+        _ = try t.answer("installIn:", [1], worker: 2)
+        var got = [try both()]
+        _ = try t.answer("installIn:", [2], worker: 2)
+        got.append(try both())
+        if unnoted {
+            print("lookup cache: jit=\(jit) fills not noted: \(got)")
+            #expect(got == [[1, 1], [1, 1]])
+            return
+        }
+        _ = try t.answer("addShape", worker: 2)
+        got.append(try both())
+        _ = try t.answer("dropSample", worker: 2)
+        got.append(try both())
+        let freed = try t.answer("freeSample", worker: 2), used = try t.answer("reuseSample", worker: 2)
+        got.append(try both())
+        print("lookup cache: jit=\(jit) inherited, installed, reshaped, removed, another class of index \(freed) (now \(used)): \(got)")
+        #expect(got == [[1, 1], [2, 2], [3, 3], [1, 1], [7, 7]])
+        #expect(freed == used)
     }
 
     /// What is no class or no Symbol fails, the VM's own objects and an Array

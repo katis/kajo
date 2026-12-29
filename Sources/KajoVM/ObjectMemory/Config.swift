@@ -130,6 +130,8 @@ struct TestSwitches: Sendable {
     var lookupSkipsOwnClass = false
     /// The lookup cache's lines keep their second entries when it is emptied.
     var flushKeepsSecondEntries = false
+    /// A lookup cache is filled without the note its emptying goes by.
+    var fillsNotNoted = false
     /// LargeInteger results are not normalized to SmallIntegers.
     var noNormalization = false
     /// The UTF-8 boundary check accepts any offset in range.

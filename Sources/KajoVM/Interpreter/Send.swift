@@ -237,14 +237,15 @@ func bottomReturn(_ s: StatePointer, _ sp: UnsafeMutablePointer<UInt64>, _ fp: U
 /// entry's pending method, NativeHot.swift).
 @inline(never)
 func lookupMiss(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
-    let e = unsafe s.pointee.cache + cacheIndex(cls, sel)
-    let held = unsafe cacheFind(e, cls, sel)
+    let line = cacheIndex(cls, sel)
+    let held = unsafe cacheFind(s.pointee.cache + line, cls, sel)
     if held != 0 { return held }
     if let j = unsafe workerOf(s).pointee.jit, unsafe j.pointee.entryOn { return unsafe lookupMissEntry(s, j, cls, sel) }
     unsafe s.pointee.counters.cacheMisses &+= 1
     let m = unsafe lookupMethod(s.pointee.om, nilObject: s.pointee.nilObject, classIndex: cls, selector: Oop(raw: sel))
     if m == .none { return 0 }
-    unsafe cacheFill(e, cls, sel, m.raw)
+    unsafe cacheFill(s.pointee.cache, InterpreterState.cacheEntries, line, cls, sel, m.raw,
+                     unnoted: s.pointee.om.config.testSwitches.fillsNotNoted)
     return m.raw
 }
 

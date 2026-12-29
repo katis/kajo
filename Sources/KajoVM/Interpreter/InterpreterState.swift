@@ -443,10 +443,14 @@ struct ErrorRecord: Sendable {
     }
 
     func flushCache() {
-        let entries = unsafe state.pointee.om.config.testSwitches.flushKeepsSecondEntries ? InterpreterState.cacheLines
-            : InterpreterState.cacheEntries
-        unsafe Bytes.set(state.pointee.cache, 0, entries * MemoryLayout<CacheEntry>.stride)
-        if let nc = unsafe workerOf(state).pointee.nativeCache, unsafe nc != state.pointee.cache { unsafe flushNativeCache(nc) }
+        let cache = unsafe state.pointee.cache, sw = om.config.testSwitches
+        unsafe cacheEmpty(cache, InterpreterState.cacheEntries, keepSecond: sw.flushKeepsSecondEntries)
+        let broken = sw.flushKeepsSecondEntries || sw.fillsNotNoted
+        unsafe assert(broken || cacheIsEmpty(cache, InterpreterState.cacheEntries), "an entry of the lookup cache is left after an emptying")
+        if let nc = unsafe workerOf(state).pointee.nativeCache, unsafe nc != cache {
+            unsafe cacheEmpty(nc, InterpreterState.cacheLines)
+            unsafe assert(broken || cacheIsEmpty(nc, InterpreterState.cacheLines), "an entry of native code's lookup cache is left after an emptying")
+        }
         unsafe state.pointee.counters.cacheFlushes &+= 1
     }
 

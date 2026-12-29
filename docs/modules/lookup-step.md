@@ -8,9 +8,11 @@ the main session"): the next step for the cost of a remote call is a
 step in the VM of its own, with its own brief and its own rule. It is
 item 1 of `docs/OPEN.md`, "Next, in order", so it starts without
 asking. Parts 1 to 3 are done ("As measured", "As built", at the end).
-**The cache as built fails a bound the review added**: emptying it costs an
-install 27 percent ("After the review"). The heavy checks and part 4 wait
-for what is decided about it.
+The review added a bound on emptying the cache, which failed ("After the
+review"); the emptying was built again ("The emptying") and holds it for an
+install. **One row of that round is over its bound**: a program that fills
+the whole cache between two stops reads 1.14 against 1.02. The heavy checks
+and part 4 wait for what is decided about it.
 
 ## What it is
 
@@ -357,9 +359,9 @@ behind them, so what probes the first alone reads a direct-mapped cache.
    number of lines, so its probe reads the first entries. Without
    `--jit` it misses into `lookupMiss` and so finds the second. Its own
    cache under `--jit` keeps one entry a line and has 2048 lines, 48 KiB
-   (it had 1024): the constant is shared. Its misses were not measured. The
+   (it had 1024), its notes behind it: the constant is shared. Its misses were not measured. The
    compile request's guesses read 6144 entries where they read 2048.
- - Emptying clears both entries. The broken variant is
+ - Emptying clears both entries ("The emptying"). The broken variant is
    `TestSwitches.flushKeepsSecondEntries`, the row `INT-20`.
 
 Counted with the product's own counters, launches of 2100 calls less
@@ -457,3 +459,82 @@ and the code", describes present code and is corrected. The others are
 records of their time and point here: its "Part 1b",
 `native-tier-compile.md` in two places, `interpreter-speed.md`,
 `jit-setup.md`.
+
+### The emptying
+
+Round 3, 2026-12-29: the main session kept the 2048 lines of two if their
+emptying could hold the install rows' bound, by emptying only what was filled.
+
+**What it is** (`Interpreter/LookupCache.swift`). Behind a cache's entries lie
+its notes, a bit a line, 256 bytes. `cacheFill` is the one function that
+writes an entry, for the interpreter's cache and for native code's own, and it
+sets the line's bit. `cacheEmpty` empties the lines whose bit is set, both
+entries; past half of the lines it empties the whole at once. The exchange of
+a line's two entries in `cacheFind` notes nothing: the line was noted when
+either was filled, with no emptying since. The second emptying of an
+install finds no bit set and returns. Compiled code only loads from a cache
+(`lower/src/lib.rs` 1598 to 1627, 2817 to 2835, 3045 to 3062). A debug build
+looks at the whole of both caches after each emptying, and traps on an entry
+or a note left; a release build does not.
+
+**The grain** is a line, from counts and a clock in the scratch tree
+(`round3/grain/`). Lines filled at an emptying:
+
+| | emptyings | none | 1 to 63 | 64 to 511 | 512 to 1023 | more |
+|---|--:|--:|--:|--:|--:|--:|
+| the kernel's tests, interpreted | 11 407 | 3280 | 2704 | 4947 | 370 | 106 |
+| the install row | 1 500 015 | 500 014 | 999 999 | 1 | 1 | 0 |
+
+A program of its own that empties k scattered lines reads 28 nanoseconds
+for 4, 83 for 64, 409 for 512, 797 for 1024 and 1561 for all 2048, and 1100 to
+1300 for the whole at once (17 of each are the clock; the start's 24 KiB read
+564). The two meet near 1400 lines; half was taken, which 1 emptying in 100 of
+the kernel's tests passes.
+
+**The probes.** `interpret` is the 1816 instructions it was at 63e91491, not
+one different, and one immediate from the start's (`round3/dis-compare.txt`).
+`lookupNative`'s probe has the same instructions; the function around it has
+56 where it had 43, and saves two more pairs of registers on entry.
+`lookupMiss` has 96 where it had 79.
+
+**Read roughly**, not the rule's final readings (three rounds, aligned
+builds, the start ce6a0fc1; `round3/rough1.txt`):
+
+| row | control | final / start | bound |
+|---|--:|--:|---|
+| install, interpreted | 1.008 | 0.836 | 1.02 |
+| install, `--jit hot` | 0.998 | 0.726 | 1.02 |
+| a full collection, 4 workers | 0.999 | 0.998 | 1.02 |
+| filled: 4096 pairs, each found by a walk, then one stop | 0.991 | **1.144** | 1.02, **over** |
+
+**The last row is over, and not for its emptying.** It was named before it was
+read (`round3/rows.txt`): 4096 pairs a stop, 122 microseconds at the start,
+1924 of the 2048 lines filled. The start walks for every one of those sends,
+and so does this. The walks cost 30 nanoseconds each and now about 4 more:
+the second entry is looked at first, the pair that leaves the first
+entry is moved, and the line is noted. With the emptying of 7b2a7f6b, which
+notes nothing, the row reads 1.117 to 1.136; the note and the new emptying are the
+2 percent above that. The size is not the cause: 512 lines of two, the
+fallback, read 1.102 (`round3/rough3.txt`). Two entries that lie side by
+side read 1.161, and 1.109 with one compare left out as well. No form of a line of two that was tried is under 1.02. The row
+is the worst a program can do, a cache that never answers; the kernel's tests
+walk half as often as they did.
+
+**Tests.** `INT-21`, `TestSwitches.fillsNotNoted`.
+`aSendAfterAChangeFindsTheNewMethod`: with both workers' caches holding the
+pair, worker 2 installs an override, reshapes the class, removes the method,
+and removes the class and gives its index to another; after each a send on
+worker 2 and on worker 1 runs the new method, interpreted and with
+native code's own cache beside. With the switch both workers run the old
+one. `anEmptyingLeavesNoEntry`: both forms, filled in 0 to 2048 lines, either
+side of the half. `aDebugBuildTrapsOnAnEntryLeft`: an entry written without
+its note ends the process at the next emptying. The emptying of 7b2a7f6b's switch,
+`flushKeepsSecondEntries`, still fails its test.
+
+**Run** (`round3/`): the new tests in debug and twenty times in release, 20 of
+20 (`final-runs.txt`); once under the thread sanitizer beside twelve busy
+loops, 0 reports. Its first run was red on the exit test alone: the
+sanitizer's runtime aborts the child of an exit test, the good half's too, so
+the test is off under it. (`aFailureStopsTheVMUnderTrap`, which only expects
+the child to die, passes there and says nothing.) The nearest suites once, in
+debug: 101, 96, 8 and 51 tests (`near.log`).

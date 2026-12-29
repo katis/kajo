@@ -678,9 +678,13 @@ func aSelectorCollectedAndInternedAgainFindsNoStaleLine(second: Bool) throws {
     let line = rt.vm.host { _ -> Int in
         let w = rt.vm.state.worker(1)
         let cls = classIndexOf(rt.image.om, rt.image.nilObject.raw)
-        let i = cacheIndex(cls, gone.raw) + (second ? InterpreterState.cacheLines : 0)
-        w.pointee.interp.cache[i] = CacheEntry(classIndex: cls, selector: gone.raw, method: planted.raw)
-        return i
+        let i = cacheIndex(cls, gone.raw), cache = w.pointee.interp.cache
+        cacheFill(cache, InterpreterState.cacheEntries, i, cls, gone.raw, planted.raw)
+        // A pair no send asks for, over it: the planted one moves to the second entry.
+        if second { cacheFill(cache, InterpreterState.cacheEntries, i, UInt64(Header.maxClassIndex), gone.raw, planted.raw) }
+        let at = i + (second ? InterpreterState.cacheLines : 0)
+        precondition(cache[at].classIndex == cls && cache[at].selector == gone.raw)
+        return at
     }
     rt.vm.startCycle()
     rt.finishCycle()

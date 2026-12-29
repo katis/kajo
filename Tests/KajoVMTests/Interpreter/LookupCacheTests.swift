@@ -23,13 +23,16 @@ private struct CachePair: Hashable {
     let sel: Int
 }
 
+enum BrokenEmptying { case none, secondKept, unnoted }
+
 private struct CacheRig {
     let h: Harness
     let objects: [Oop]
 
-    init(broken: Bool = false) throws {
+    init(_ broken: BrokenEmptying = .none) throws {
         var sw = TestSwitches()
-        sw.flushKeepsSecondEntries = broken
+        sw.flushKeepsSecondEntries = broken == .secondKept
+        sw.fillsNotNoted = broken == .unnoted
         h = try Harness(cacheSource, switches: sw)
         objects = try (0..<cacheClasses).map { [h] in try h.run("make\($0)", []).get() }
     }
@@ -88,6 +91,15 @@ private struct CacheRig {
     }
 }
 
+/// A fill by hand and an emptying (the exit test's process).
+private func leaveAnEntry(unnoted: Bool) throws {
+    let t = try CacheRig()
+    let cache = unsafe t.h.interpreter.state[0].cache
+    cacheFill(cache, InterpreterState.cacheEntries, 5, 1, 16, 16, unnoted: unnoted)
+    t.h.interpreter.machine.flushCache()
+    t.h.destroy()
+}
+
 @Suite struct LookupCacheTests {
     /// Two pairs of one line both stay, and of three the one asked for
     /// longest ago leaves.
@@ -130,10 +142,11 @@ private struct CacheRig {
     }
 
     /// An override loaded while the inherited method's pair stands in the
-    /// line's second entry. `broken`: the second entries are kept.
-    @Test(arguments: [false, true])
-    func emptyingALineEmptiesBothEntries(broken: Bool) throws {
-        let t = try CacheRig(broken: broken)
+    /// line's second entry. Broken: the second entries are kept, or the
+    /// fills were not noted.
+    @Test(arguments: [BrokenEmptying.none, .secondKept, .unnoted])
+    func emptyingALineEmptiesBothEntries(broken: BrokenEmptying) throws {
+        let t = try CacheRig(broken)
         defer { t.h.destroy() }
         let p = try t.three()
         for i in [0, 1] { _ = try t.send(p[i]) }
@@ -141,8 +154,51 @@ private struct CacheRig {
         try t.h.image.load([(file: "over.kasm", text: "method C\(p[0].cls) s\(p[0].sel) temps=0\n  push_int 100\n  return_top\nend\n")])
         let r = try t.send(p[0])
         print("lookup cache: broken=\(broken) after the override: answer \(r.answer), missed \(r.missed)")
-        #expect(r.answer == (broken ? Int64(p[0].sel) : 100))
+        #expect(r.answer == (broken != .none ? Int64(p[0].sel) : 100))
+        let cache = unsafe t.h.interpreter.state[0].cache
+        t.h.interpreter.machine.flushCache()
+        #expect(cacheIsEmpty(cache, InterpreterState.cacheEntries) == (broken == .none))
     }
+
+    /// Both forms of a cache, filled in k lines (and in the last, whose bit
+    /// is a word's highest), then emptied: nothing is left, either side of
+    /// the count at which the whole is emptied at once. Not noted: all of it
+    /// is left.
+    @Test(arguments: [InterpreterState.cacheEntries, InterpreterState.cacheLines], [false, true])
+    func anEmptyingLeavesNoEntry(entries: Int, unnoted: Bool) {
+        let lines = InterpreterState.cacheLines, cache = makeCache(entries)
+        defer { destroyCache(cache) }
+        #expect(cacheIsEmpty(cache, entries))
+        var said: [String] = []
+        for k in [0, 1, 2, 64, lines / 2 - 1, lines / 2, lines / 2 + 1, lines] {
+            for i in 0..<k {
+                let line = (lines - 1 + i * 1009) & (lines - 1)
+                for sel in 1...2 { cacheFill(cache, entries, line, UInt64(line) + 1, UInt64(sel) << 4, 16, unnoted: unnoted) }
+            }
+            let left = { (0..<entries).filter { cache[$0].selector != 0 }.count }
+            let before = left()
+            #expect(before == (entries == lines ? k : 2 * k) || unnoted && before > 0)
+            cacheEmpty(cache, entries)
+            said.append("\(k):\(before)->\(left())")
+            #expect(left() == (unnoted ? before : 0))
+            #expect(cacheIsEmpty(cache, entries) == (left() == 0))
+        }
+        print("lookup cache: \(entries) entries unnoted=\(unnoted) lines filled:entries->left \(said)")
+    }
+
+    #if DEBUG
+    /// A write that went round the note, with no switch on: the look after
+    /// the next emptying ends the process, with its own words. Not under the
+    /// thread sanitizer: its runtime aborts the child of any exit test
+    /// ("Invalid dyld module map detected"), the good half's too.
+    @Test(.disabled(if: underThreadSanitizer, "the sanitizer aborts an exit test's child"))
+    func aDebugBuildTrapsOnAnEntryLeft() async throws {
+        await #expect(processExitsWith: .success) { try leaveAnEntry(unnoted: false) }
+        let r = try #require(await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) { try leaveAnEntry(unnoted: true) })
+        let said = String(decoding: r.standardErrorContent, as: UTF8.self)
+        #expect(said.contains("an entry of the lookup cache is left after an emptying"), "\(said.suffix(300))")
+    }
+    #endif
 
     /// Rule 4 of the brief: at most 128 KiB in one interpreter's state.
     @Test func theCacheIsAtMost128KiB() {

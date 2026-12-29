@@ -150,7 +150,8 @@ which fills the line.
   the second entry changes places with the first; a new pair takes the first
   and the older of the two leaves. Flushed at every pause the
   interpreter takes part in (collection, compaction, become: its lines are
-  oops) and when the image has loaded files since the last run (a load can
+  oops; only the lines filled since the last time are emptied, from a bit a
+  line that the one function that fills sets) and when the image has loaded files since the last run (a load can
   shadow an inherited method).
 - **Special sends** `+ - * < > <= >= =`: SmallInteger fast path on the
   tagged words, overflow detected with the `ReportingOverflow` operations;

@@ -115,6 +115,45 @@ LookupProbe class >> defineSample [
 	^ 0
 ]
 
+{ #category : #sending }
+LookupProbe class >> addShape [
+	"The class asked is reshaped (every method made again) and given an instance variable its method answers."
+	sampleB addInstVarName: 'more'.
+	sampleB compile: 'lookupSample more := 3. ^ more'.
+	^ 0
+]
+
+{ #category : #sending }
+LookupProbe class >> freeSample [
+	"The class asked removed and its index freed; answers the index."
+	| index |
+	index := sampleB classIndex.
+	Smalltalk removeClass: sampleB.
+	sampleB := nil.
+	Smalltalk garbageCollect.
+	^ index
+]
+
+{ #category : #sending }
+LookupProbe class >> dropSample [
+	sampleB removeSelector: #lookupSample.
+	^ 0
+]
+
+{ #category : #sending }
+LookupProbe class >> reuseSample [
+	"A class of another superclass with a method of the same selector, asked from now on; answers its index."
+	sampleB := Object subclass: #LookupSampleNew instanceVariableNames: '' classVariableNames: '' package: 'Kernel' tag: 'Tests-Live'.
+	sampleB compile: 'lookupSample ^ 7'.
+	^ sampleB classIndex
+]
+
+{ #category : #sending }
+LookupProbe class >> sendSample [
+	"One send of the changed selector: what the lookup cache of the worker it runs on finds."
+	^ sampleB basicNew lookupSample
+]
+
 { #category : #changing }
 LookupProbe class >> installIn: which [
 	"1 the superclass, 2 the class asked."

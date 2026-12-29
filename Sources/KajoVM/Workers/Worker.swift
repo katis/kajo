@@ -328,7 +328,7 @@ extension Worker {
         let s = unsafe w.pointee.interp
         unsafe s.om.destroyContext(s.context)
         unsafe s.specialSelectors.deallocate()
-        unsafe s.cache.deallocate()
+        unsafe destroyCache(s.cache)
         unsafe s.leaveCode.deallocate()
         unsafe w.pointee.dummy.deallocate()
         unsafe w.deinitialize(count: 1)

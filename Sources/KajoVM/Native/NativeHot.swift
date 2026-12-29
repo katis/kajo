@@ -399,7 +399,7 @@ func detachJit(_ w: WorkerPointer) {
         unsafe w.pointee.jit = nil
     }
     if let c = unsafe w.pointee.nativeCache, unsafe c != w.pointee.interp.cache {
-        unsafe c.deallocate()
+        unsafe destroyCache(c)
         unsafe w.pointee.nativeCache = w.pointee.interp.cache
     }
 }
@@ -766,19 +766,21 @@ func lookupForNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 
 @inline(never)
 func lookupNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
     let nc = unsafe workerOf(s).pointee.nativeCache.unsafelyUnwrapped
-    let e = unsafe nc + cacheIndex(cls, sel)
+    let line = cacheIndex(cls, sel)
+    let e = unsafe nc + line
     if unsafe e.pointee.classIndex == cls && e.pointee.selector == sel { return unsafe e.pointee.method }
     unsafe s.pointee.counters.cacheMisses &+= 1
     let m = unsafe lookupMethod(s.pointee.om, nilObject: s.pointee.nilObject, classIndex: cls, selector: Oop(raw: sel))
     if m == .none { return 0 }
-    unsafe e.pointee = CacheEntry(classIndex: cls, selector: sel, method: m.raw)
+    unsafe cacheFill(nc, InterpreterState.cacheLines, line, cls, sel, m.raw, unnoted: s.pointee.om.config.testSwitches.fillsNotNoted)
     return m.raw
 }
 
 @inline(__always)
 func fillInterp(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64, _ m: UInt64) {
-    let e = unsafe s.pointee.cache + cacheIndex(cls, sel)
-    if unsafe cacheFind(e, cls, sel) == 0 { unsafe cacheFill(e, cls, sel, m) }
+    let cache = unsafe s.pointee.cache, line = cacheIndex(cls, sel)
+    if unsafe cacheFind(cache + line, cls, sel) != 0 { return }
+    unsafe cacheFill(cache, InterpreterState.cacheEntries, line, cls, sel, m, unnoted: s.pointee.om.config.testSwitches.fillsNotNoted)
 }
 
 /// Bound (a line) and no primitive.
@@ -1038,11 +1040,4 @@ extension VM {
         guard let b = unsafe state.pointee.native else { return false }
         return unsafe nativeGroup(b.pointee.table, m.raw) != nil
     }
-}
-
-/// Part 3a: native code's own lookup cache cleared (`flushCache`, at every
-/// pause and after a publication; out of line).
-@inline(never)
-func flushNativeCache(_ nc: UnsafeMutablePointer<CacheEntry>) {
-    unsafe Bytes.set(nc, 0, InterpreterState.cacheLines * MemoryLayout<CacheEntry>.stride)
 }
