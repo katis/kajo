@@ -94,6 +94,7 @@ let switchTable: [String: SwitchRow] = [
     "StartOverTestSwitches.pollsCompareCounts": .test("SizeReadBeforeAllocationTests.swift", "aLongCopyBesideABecomeOfTheSameCount"),
     "StartOverTestSwitches.argumentNotCompared": .test("SizeReadBeforeAllocationTests.swift", "theArgumentOfAConcatenationBesideABecome"),
     "StartOverTestSwitches.changedPollFails": .test("SizeReadBeforeAllocationTests.swift", "aLongStringPrimitiveStartsOverInItsCopy"),
+    "StartOverTestSwitches.needleHashNotCompared": .test("SizeReadBeforeAllocationTests.swift", "aNeedleOfTheSameCountStartsTheSearchOver"),
     "StartOverTestSwitches.effectsRunAgain": .test("SizeReadBeforeAllocationTests.swift", "anEffectIsMadeOnce"),
     "NativeTierTestSwitches.primitiveMethodNotARoot": .byHand("docs/modules/primitive-stops.md",
         "KAJO_PRIMITIVE_METHOD_BROKEN=1 theBrokenVariantFreesTheMethodByHand: freed=true, then the read of the freed entry traps"),

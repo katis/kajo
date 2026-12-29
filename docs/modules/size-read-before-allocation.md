@@ -784,7 +784,7 @@ since the argument there is longer).
 The same question for every primitive that polls. The list is whole by a
 search: `byteWorkPoll` is the only poll in a primitive, and its callers are
 `zeroLongBytes`, `copyBytesPolled`, `overChunks`, `isValidUTF8Long`,
-`indexOfLong`, `primShallowCopy` and `primReplace`.
+`searchLong` (134), `primShallowCopy` and `primReplace`.
 
 | Primitive | Objects used after a poll | Compared |
 |---|---|---|
@@ -794,7 +794,7 @@ search: `byteWorkPoll` is the only poll in a primitive, and its callers are
 | 122, 126 | the receiver | after each poll |
 | 123 | receiver and argument | **both, since this fix**. In the argument's own copy the receiver is done with |
 | 130, 131 | the receiver, in the check and in the copy | in each. Between them lies the allocation, which starts over when it parked |
-| 134 | receiver and argument | both |
+| 134 | receiver and argument | both: the receiver and a large needle by the body, a needle that is not large by its bytes' hash (since `polled-reads-start-over.md`; until then by class and count alone) |
 | a long object's zeroing | the new object | its length and body |
 
 **What `just arc-check` found.** On 1c750bcf it was red: `foreignAnswer` had 4

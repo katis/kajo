@@ -208,13 +208,8 @@ exchanged, each with the switch off and on. With it on the eight answer what
 **It ends** (part 5) as SAFE-20 now says: each further round needs another
 Process's exchange in a poll, and no number bounds those.
 
-**Open: 134's short needle** ("As measured", its last paragraph). It is older
-than this module and is not fixed: the brief leaves to the owner what a
-program sees beyond its table. SAFE-23 says that it is not held. A way: a
-needle that is not large is a chunk at most, so `searchLong` can take its hash
-at the start and compare it after a poll that parked, and start over when it
-differs. To start over after every park instead would not end beside frequent
-stops.
+134's short needle ("As measured", its last paragraph) was left open here and
+is fixed since the review, below.
 
 ### At the review's stop
 
@@ -227,3 +222,65 @@ stops.
   switches and invariants. The new test's ceiling on its stops came after
   that run.
 - Not run: `just check`, every gate, every sanitizer, `just arc-check`.
+
+### After the review
+
+2026-12-29. The review read cea47ca0 to e8541164: no fault in it, five
+findings. Runs are in `fix2/`.
+
+**134's needle that is not large** (finding 1). `BodySeen` told such a needle by
+its class and count alone. The reviewer's order is worse than the one of "As
+measured": in the poll inside a comparison, after `a` of `ac`, the needle
+becomes `cb`, and the search answered 262144, where the haystack has `ab`:
+neither needle is there (`review/probe-inside-a-match.txt`). Now `searchLong`
+keeps the hash of such a needle's bytes in place of its body (`byteObjectHash`,
+`BodySeen.init(needle:_:)`) and takes it again after a poll that parked. When it
+differs, 134 starts over as for any other change. A large needle is told by its
+body, with no hash. Large is over 32 760 bytes (`Header.isLarge`: the bytes,
+rounded up to words, and one word more pass a block of 32 768).
+
+- **What a hash leaves**: another small needle of the same class, count and
+  hash is taken for the same one. Exact would be a copy of the needle's bytes,
+  32 760 at most, for the length of the search.
+- **The cost, from the code, not measured**: one hash of at most 32 760 bytes
+  for each search of a receiver over 256 KiB, and one more after each poll that
+  parked. A poll that did not park has nothing new.
+- **The search's loop has the same instructions in the same order**, with two
+  registers exchanged (`fix2/ways-E-needle-own-compare.txt`,
+  `fix2/disassembly.txt`). What differs in `searchLong` is the call before the
+  loop and the comparison after a poll that parked. Two other forms moved a
+  load inside the loop (`ways-A-*`, `ways-B-*`) and a third changed other
+  functions (`ways-D-*`); none was kept. `stringPrimitive`, `primitiveSend`, `interpret`,
+  `fillFresh` and `byteWorkPoll` are the same. 18 of 5870 functions differ: the
+  search, the two new ones, and those that read or copy the switches' struct,
+  one `Bool` longer.
+- The switch is `needleHashNotCompared`. The test,
+  `aNeedleOfTheSameCountStartsTheSearchOver`, makes the reviewer's order, the
+  one of "As measured", and a large needle's. With the switch on the first two
+  answer 262144 and 0, where 0 and 1 are right.
+
+**Can another primitive read an object that is not large on both sides of a
+poll?** No:
+
+| Primitive | |
+|---|---|
+| 38, bytes | no: it polls only in a copy of more than 256 KiB, and receiver and source both hold that many bytes |
+| 38, slots | no: only in a copy of more than 32 768 slots, which both hold |
+| 96 | no: only a receiver of more than 256 KiB, or 32 768 slots, is polled over |
+| 127 | no: only a part of more than 256 KiB, and the receiver holds the part |
+| 130, 131 | no: the check polls for a long byte object only (16 MiB), the copy past 256 KiB |
+
+120, 121, 122 and 126 poll over objects of more than 256 KiB. 123's short
+argument is read whole after its receiver's copy.
+
+**The poll inside a comparison** (finding 2) has its order in
+`aPolledReadStartsOverBesideABecome` too (`inside`): there the needle becomes
+one of another length.
+
+**A refused exchange** (finding 4) fails the test with its error: shown with an
+exchange that cannot be made, `notAnObject` (`fix2/refused-exchange.txt`).
+
+**Runs.** The two tests, 28 cases, with the tables of switches and invariants:
+debug (`fix2/debug-2.txt`), and the two tests in release 20 of 20
+(`fix2/release-20/`, `.sum`). The order was made in five stops at most; the test
+allows 1000 now. No gate, no sanitizer and no `just arc-check` has run.

@@ -1081,6 +1081,36 @@ extension SizeReadBeforeAllocationTests {
         #expect(end == "loads", "\(end)")
     }
 
+    /// 134's needle exchanged for another of its class and count. One that is
+    /// not large has no body whose place says so: its bytes' hash does. In the
+    /// poll inside a comparison (after `a` of `ac`; `cb` comes, and `ab` is
+    /// what the haystack has), and between two positions (`absent` at the end,
+    /// `needle` at the start). Without the hash the first answers a place where
+    /// neither needle is and the second misses the match. A large needle is
+    /// told by its body, with the switch or without.
+    @Test(arguments: ["inside", "between", "large"], [false, true])
+    func aNeedleOfTheSameCountStartsTheSearchOver(_ order: String, _ broken: Bool) throws {
+        let size = 300_000
+        let (hay, old, new, before, after, stale) = switch order {
+        case "inside": (insideAMatch, "ac", "cb", "0", "0", "262144")
+        case "between": ("needle" + String(repeating: "x", count: size - 12) + "absent", "absent", "needle", "\(size - 5)", "1", "0")
+        // More positions than a chunk, or the search does not poll.
+        default: (String(repeating: "x", count: size + 40_000), String(repeating: "z", count: 40_000), String(repeating: "x", count: 40_000), "0", "1", "")
+        }
+        let rig = try SizeRig(.offload) { $0.startOverSwitches.needleHashNotCompared = broken }
+        let a = rig.string(hay), b = rig.string(old), c = rig.string(new)
+        let isLarge = rig.vm.inspect { $0.header(b).isLarge }
+        let (p, stops, parked) = try rig.exchangeInPoll(of: "primIndexOf:from:", "index:of:until:", [a, b], b, c)
+        let text = rig.text(p), missed = broken && !isLarge
+        let line = "size-read needle \(order) broken=\(broken) large=\(isLarge) stops=\(stops) parkedPolls=\(parked) before=\(before) answered=\(text) right=\(after) \(rig.again)"
+        print(line)
+        #expect(parked >= 1 && isLarge == (order == "large"), "the order was not made: \(line)")
+        #expect(text == (missed ? stale : after) && rig.rounds == (missed ? 0 : 1), "\(line)")
+        rig.vm.release(p)
+        let end = try rig.finish()
+        #expect(end == "loads", "\(end)")
+    }
+
     /// 129 with its bucket at the largest and no hole: it waits for a
     /// collection as an allocation does, and the text is exchanged in that
     /// wait. The bucket holds dead Symbols, so the collection makes room.

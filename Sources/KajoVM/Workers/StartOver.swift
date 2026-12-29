@@ -82,6 +82,9 @@ struct StartOverTestSwitches: Sendable {
     /// An object changed in a poll fails the primitive that was copying or
     /// reading it, as before the module.
     var changedPollFails = false
+    /// 134's needle that is not large is compared by its class and count alone
+    /// after a poll that parked, as before the hash.
+    var needleHashNotCompared = false
 }
 
 /// One slow allocation, from its start.

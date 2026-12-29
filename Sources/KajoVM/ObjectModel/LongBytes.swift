@@ -14,7 +14,8 @@ import Synchronization
 // object that only the primitive holds is a pending root while it polls.
 // After a poll that parked, the primitive checks that its objects are what
 // they were (`BodySeen`: a two-way become in that stop may have swapped a
-// body under it, one of the same length and another kind too). If any changed
+// body under it, one of the same length and another kind too; 134's needle,
+// which may be small, by its bytes' hash). If any changed
 // a primitive that has written only into its own new object (96, 123, 127,
 // 130, 131), or nothing (120, 121, 122, 126, 134), starts over
 // (`startOverAfterPoll`); 38 has written into its receiver and fails. A
@@ -51,6 +52,25 @@ struct BodySeen {
         classIndex = h.classIndex
         bytes = h.isBytes
         body = h.isLarge ? om.stateWord(o.raw) : 0
+    }
+
+    /// The same for an object that need not be large and is read on both sides
+    /// of a poll (134's needle). The body of one that is not large may be
+    /// relocated, so where it lies says nothing: `body` is its bytes' hash.
+    init(needle o: Oop, _ m: Machine) {
+        let h = m.om.header(o)
+        count = m.om.count(of: o)
+        classIndex = h.classIndex
+        bytes = h.isBytes
+        body = h.isLarge ? m.om.stateWord(o.raw) : m.smallBytesHash(o)
+    }
+
+    /// `needle` is still that object, asked after a poll that parked. Another
+    /// that is not large, of the same class, count and hash, is taken for it.
+    func holds(_ m: Machine, needle o: Oop) -> Bool {
+        let now = BodySeen(needle: o, m)
+        if m.startOverSwitches.pollsCompareCounts { return now.count == count }
+        return now.count == count && now.classIndex == classIndex && now.bytes == bytes && now.body == body
     }
 
     /// `o` is still that object, asked after a poll that parked.
@@ -381,19 +401,26 @@ extension Machine {
         return nil
     }
 
+    /// The hash of the bytes of `o`, which is not large (32 760 bytes at most).
+    /// Out of line: asked before a search and after a poll that parked.
+    @inline(never)
+    func smallBytesHash(_ o: Oop) -> UInt64 {
+        startOverSwitches.needleHashNotCompared ? 0 : UInt64(bitPattern: om.byteObjectHash(o))
+    }
+
     /// Every comparison counts as work and a poll comes after each chunk of
     /// it, inside one long comparison too. nil when a stop changed an object,
     /// and only then.
     @inline(never)
     func searchLong(_ r: Oop, _ needle: Oop, from start: Int) -> Int64? {
         let hay = Int(om.count(of: r)), k = Int(om.count(of: needle))
-        let was = BodySeen(om, r), sought = BodySeen(om, needle)
+        let was = BodySeen(om, r), sought = BodySeen(needle: needle, self)
         var work = 0
         func pollIfDue() -> Bool {
             if work < ByteWork.chunk { return true }
             let w = work
             work = 0
-            return !byteWorkPoll(w) || (was.holds(self, r) && sought.holds(self, needle))
+            return !byteWorkPoll(w) || (was.holds(self, r) && sought.holds(self, needle: needle))
         }
         var i = start
         while i + k <= hay {
