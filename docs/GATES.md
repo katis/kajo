@@ -13,7 +13,7 @@ same commit.
 | When | What | Takes |
 |---|---|---|
 | Before a push | `just check [base]`: the fast gate | 19 minutes and the short gates the files owe |
-| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 3.5 hours |
+| Every night but Monday's, 02:00 | `scripts/nightly.sh`: the slow gates on master's head | about 4.5 hours |
 | Mondays, 02:00 | `scripts/weekly.sh`: every gate, full test sizes, the devices | about 6.3 hours |
 
 `just check [base]` (`scripts/check-tier.sh`) reads `git diff --name-only
@@ -117,7 +117,7 @@ On top of the tier: a gate's own script owes that gate (`script_owes`);
 | Tier | Gates, in order | Takes |
 |---|---|---|
 | smalltalk | `build-image` `dev-image` `kernel-test` `tools-test` `jit-default` `compiler-tests` `golden` `mac-shell-tests` | about 17 minutes |
-| swift | `clean-build` `swift-test` `tsan-load` `kernel-test` `jit-default` `linux` (build golden kernel-test stop) `apps` `new-check` | about 2.4 hours, 2 of them `tsan-load` |
+| swift | `clean-build` `swift-test` `tsan-load` `kernel-test` `jit-default` `linux` (build golden kernel-test stop) `apps` `new-check` | about 3.3 hours, 2.9 of them `tsan-load` |
 | core | `clean-build` `swift-test-load` `tsan-load` `ios-check` `arc-check` `seeded` `golden` `native-golden` `native-kernel-test` `native-cc` `native-jit` `test-release` `model-check` `soak` `fuzz` `apps` `kernel-test` `jit-default` `linux` (and vm-tests vm-tests-load) `new-check` `ab` `matrix-mac` `matrix-iphone` | about 4.3 hours |
 | weekly | `check-tier-test` `clean-build` `swift-test` `swift-test-load` `tsan` `tsan-load` `ios-check` `arc-check` `seeded` `golden` `native-golden` `native-kernel-test` `native-cc` `native-late` `native-memory` `native-jit` `lower-test` `test-release` `model-check` `soak` `fuzz` `apps` `kernel-test` `jit-default` `linux` `new-check` `ab` `broken-variants` `matrix-mac` `devices` | about 6.3 hours |
 

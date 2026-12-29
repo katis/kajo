@@ -234,7 +234,8 @@ private let sizeImage: [UInt8] = {
     return try! KernelBuild.build(sizeFiles, options: o).image
 }()
 
-private let sizeBound = 120.0
+// Under the loaded sanitizer a hold read 113 s (2026-12-29).
+private let sizeBound = compilerTestsUnderThreadSanitizer ? 600.0 : 120.0
 
 private func until(_ what: String, _ cond: () -> Bool) -> Bool {
     let t0 = DispatchTime.now().uptimeNanoseconds

@@ -78,7 +78,9 @@ gl_spec() {
     swift-test)      spec_cmd="scripts/test-bundles.sh $o/bundles/swift-test" ;;
     swift-test-load) spec_cmd="scripts/test-bundles.sh $o/bundles/swift-test-load"; spec_load=1 ;;
     tsan)            spec_cmd="scripts/test-bundles.sh $o/bundles/tsan --sanitize=thread --scratch-path .build/tsan-check"; spec_timeout=10800 ;;
-    tsan-load)       spec_cmd="scripts/test-bundles.sh $o/bundles/tsan-load --sanitize=thread --scratch-path .build/tsan-check"; spec_timeout=10800; spec_load=1 ;;
+    # Four hours: it took 10584 s on 2026-12-29 (5878 s four days before;
+    # the calling-C suites, which run one at a time, are its length).
+    tsan-load)       spec_cmd="scripts/test-bundles.sh $o/bundles/tsan-load --sanitize=thread --scratch-path .build/tsan-check"; spec_timeout=14400; spec_load=1 ;;
     ios-check)       spec_cmd="just ios-check"; spec_check=clean ;;
     arc-check)       spec_cmd="just arc-check" ;;
     # The seeded scheduler (docs/modules/seeded-scheduler.md, part 7): the
