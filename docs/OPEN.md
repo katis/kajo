@@ -26,7 +26,8 @@ Nothing here blocks work.
    rounds for good. Not seen in a run; known from the code. The
    owner's answer, 2026-12-29: fixed as a module of its own after the
    lookup step. It needs a root for the offered object, so the model
-   comes first. Not briefed.
+   comes first. Briefed (`docs/modules/start-over-bound.md`, its rule
+   written first); not built.
 
 ## With the owner
 
