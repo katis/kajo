@@ -10,33 +10,19 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. An allocation made after a size was read (157;
-   `docs/modules/size-read-before-allocation.md`, "As measured"). Part 1
-   made every order on 2026-12-27 with no stress flag, release, five
-   rounds alike; nothing is fixed. A redefinition in the wait of an
-   allocation's slow way: `basicNew` (3, 4), `shallowCopy` (96) and the
-   address answer of a C call make an instance with the old count, and
-   such an instance makes every later change of its class fail while it
-   lives. A `become:` in the wait, which a release image does not
-   refuse: `shallowCopy` reads past its source, and takes a byte
-   object's bytes for its slots, so a program chooses a reference word;
-   123, 127, 130 and 131 copy past the receiver's end or answer
-   ill-formed UTF-8, a long String included (17.8 MB from a receiver of
-   2 bytes). By reading only: 129 (`internSlow`). The kernel's tests
-   parked in the slow way 0 times in seven runs of about 2400 each. The
-   owner's answer, 2026-12-27 (the brief, "Open questions"): the
-   primitive starts over, in one place (an allocation that parked
-   places nothing, and the VM runs the primitive again), with a debug
-   check that no primitive keeps a size across a park. Nothing is
-   refused, and `become:` stays in release images. Parts 2 to 5
-   are being built since the evening of 2026-12-28 (the weekly run's
-   red came first and is fixed, 158). After it, by
-   the same answer: a
-   measured study of an allocation that never parks inside a primitive
-   (a reserve in each worker's eden, the collection at the next
-   bytecode boundary), with a stop that changes objects only between
-   bytecodes as the other way; numbers before any design.
-2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+1. The polled reads start over (159;
+   `docs/modules/polled-reads-start-over.md`). 120, 121, 122, 126 and
+   134 read a long byte object in chunks and fail when an exchange
+   lands in a parked poll of theirs; 121's fallback then answers
+   `false` for two long equal strings, and 120's and 134's raise an
+   error that names the wrong cause. The owner's answer, 2026-12-29:
+   they start over, as the copies do since 159. Briefed; not built.
+2. An allocation that never parks inside a primitive (159; the owner's
+   answer of 2026-12-27): a measured study of a reserve in each
+   worker's eden with the collection at the next bytecode boundary,
+   and a stop that changes objects only between bytecodes as the other
+   way; numbers before any design. Not briefed.
+3. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
    yet. Next for it, a step in the VM with a
@@ -226,6 +212,21 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - A primitive that starts over (159). The rounds have no bound in two
+   cases, as SAFE-20 says: the pending table full, and a call that
+   makes several old objects with no nursery; a bound needs a word of
+   the worker that every stop treats as a root, so the model comes
+   first. The order the second review found (a check that meets a
+   change with an earlier round's offer in place: two exchanges at
+   exact places in 130 or 131) was not made; its test is on
+   `startOverAfterPoll` itself. An address class that lost a slot
+   answers nil with no error (15,918 of 20,000 calls in its test). The
+   symbol table's broken variant read 0 lookups of 51,150 once in the
+   plain test gate, with a 20 ms pause in place of the hold it has
+   now: explained by reading, the 0 never made again. The interpreted
+   `basicNew` and `shallowCopy` cost about 1% (bound 2%), not followed
+   up. The test of 130 and 131 in their check adds 29 s to a debug
+   run.
  - Read in the code beside the fix of what a worker keeps across a
    stop, none shown by a run (156;
    `docs/modules/kept-across-stops.md`, "The sweep"):
@@ -237,10 +238,8 @@ Nothing here blocks work.
    (`ObjectModel/Strings.swift`); SAFE-18 as worded does not hold
    there until it is settled.
  - Seen beside the size read before an allocation (part 1 of
-   `docs/modules/size-read-before-allocation.md`, none followed). A
-   polled copy (`shallowCopy`, `replaceFrom:to:with:startingAt:`, the
-   byte copies) asks after a poll for the same count, not the same
-   kind: read, not shown. No check compares an instance's count with
+   `docs/modules/size-read-before-allocation.md`, none followed). No
+   check compares an instance's count with
    its class, neither the heap verifier nor the loader: an image with
    a wrong one saves and loads. After ExternalAddress gained a
    variable, 18 580 of a test's 20 000 C calls were refused (the VM
@@ -356,8 +355,17 @@ A wrong library, not found out:
 
 Tests that can fail a gate with no fault in the change:
 
+ - The three tests that made the night of 2026-12-29 red in
+   `tsan-load` (159) are repaired and were run under the sanitizer
+   with the gate's load beside them, alone. The whole gate has not run
+   on them: the night of 2026-12-30 is the first. The bundle grows
+   with every module (811 tests in the VM shard, 790 two nights
+   before), and each of the three had held for nights before it lost
+   to the load: a test that leans on a clock or on a count the
+   scheduler decides is found this way, one night at a time.
  - `tsan-load` took 10161 s of its 10800 s in the weekly run of
-   2026-12-28 (0.94), 9920 s that afternoon (158), 9685, 9548 and
+   2026-12-28 (0.94), 8242 s in the night of 2026-12-29 (159), 9920 s
+   on the afternoon of 2026-12-28 (158), 9685, 9548 and
    9769 s in three
    daytime runs on 2026-12-27 (156, 157), 7794 s the night before and
    5996 s the night before that. The compiler shard is the long one
@@ -501,9 +509,10 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer. No night has run
 with them.
-The watcher's count kept across its sleep (158): no night and no
-weekly run has run it, no device, and on Linux the kernel's tests and
-not the Swift suites.
+The watcher's count kept across its sleep (158) and a primitive that
+starts over (159): one night has run them (2026-12-29: every gate
+green but `tsan-load`, red on three tests since repaired), no weekly
+run, no plain `tsan`, no device.
 A primitive's checks in its own stop (157) and what a worker keeps
 across a stop (156): the weekly run of 2026-12-28 ran them, green in
 every gate but plain `tsan` (another test), `test-release` whole and

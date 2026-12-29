@@ -773,3 +773,33 @@ the next person does.
    their returns at a hook every call reaches: one call the other way
    and its hold was silently off for the rest of the round (decision
    158). Count both for the same calls, and print the ones left out.
+ - A broken variant's fault is held until it has been looked at, not
+   for a pause. The symbol table's broken insert published an entry
+   and filled it 20 ms later; in one gate no reader looked in those
+   20 ms and the test found 0 faults of 51,150 lookups. The insert now
+   waits at a hook until a reader has looked twice (with the pause at
+   1 microsecond the old test read 0 in 13 rounds of 40; decision 159).
+ - A number measured in one VM is used in another only when the same
+   worker does the same work in both. A test measured a heap's room
+   after a removal and filled a second heap by it; the worker that ran
+   the removal kept a block with room, and when the same worker
+   redefined, the stubs fitted with no collection. It failed on the
+   commit before the change it was blamed on (decision 159).
+ - A loop that waits for chance goes on until the thing has happened.
+   20,000 calls were to meet a full eden with one object in hand; in
+   one gate none did. The loop goes on until the class has changed,
+   ten times as many rounds at most, and the line says the count
+   (decision 159).
+ - A wait for a Process is on the VM's progress in every bundle. The
+   module's own test waited 240 s by the clock for 20,000 calls of C
+   and their refusals; alone under the sanitizer its four cases take
+   432 s, and under the night's load the wait ended with 1,688 calls
+   made. `waitAllTerminatedOnProgress` is the VM bundle's; a test in
+   the compiler bundle counts the same words and the calls of C
+   (decision 159).
+ - A test of a timer voids a round by the timer's own clock. A timer
+   never fires before its time, so what a test reads sooner than the
+   Delay's milliseconds after the spawn was read with the Delay
+   pending; a round read later is void and runs again with a longer
+   Delay. A 2 s Delay was read as pending after the test's own thread
+   had taken more than 2 s under the loaded sanitizer (decision 159).

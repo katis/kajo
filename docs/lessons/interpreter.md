@@ -305,3 +305,9 @@ the next person does.
    unwinder reads; a second argument to the method made the argument the
    second temp. A layout other code reads by index is said where the method
    is.
+ - What a primitive read of one object before a poll for another is
+   compared after it. A concatenation read its argument's count, then
+   copied its receiver in chunks with polls between them; an exchange
+   in a parked poll changed the argument, and only the receiver was
+   compared. Every object still to be used is compared after every
+   poll that parked (decision 159).

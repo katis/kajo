@@ -341,3 +341,25 @@ the next person does.
    counts looks that find every runner away, and nine of them take at
    least 4.5 ms and as long as the runners stay in Kajo code. The
    builder corrected it from the code (decision 158).
+ - Product code written to answer a review is read by a second
+   reviewer before it is recorded. The first review's findings were
+   fixed in five commits nobody but their author had read; a second
+   review found a fault in one of them and explained two red tests in
+   ten minutes, one by making it on the commit before the change
+   (decision 159).
+ - Rounds of a rare red count only when they can reach its condition.
+   Eighty rounds of a test passed and said nothing: the red needed
+   the same worker to run two steps, and the rounds never made that.
+   Say what the red needs first, then make it (decision 159).
+ - A module's new tests run once under the sanitizer with the gate's
+   load beside them before the night meets them. The brief left every
+   sanitizer to the night; the night was the first to run the
+   module's test under one, and it was red on that test's clock. The
+   run is the tests alone, a few minutes on the night's build
+   directory, not the gate (decision 159).
+ - A lesson that names a pattern in a test is followed by a search
+   for the pattern. The night of 2026-12-27 repaired one test that
+   asked two marking cycles of a fixed run, and wrote the lesson; a
+   second test with the same line made the night of 2026-12-29 red.
+   Search for the line the lesson quotes, in the commit that writes
+   the lesson (decision 159).

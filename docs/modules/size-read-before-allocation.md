@@ -25,6 +25,14 @@ They end at part 6, the stop for the review. The nightly run of
 2026-12-29 02:00 reads master's head: what lies there at 01:30 has its
 own tests green, or is not committed.
 
+**Built, reviewed twice and recorded:
+`docs/decisions/159-size-read-start-over.md`** (2026-12-29). The night
+of 2026-12-29 ran the final commit: every gate green but `tsan-load`,
+red on three tests that leaned on a clock or the scheduler, one of
+them this module's (`anAnswerOfCBesideARedefinition`); repaired in
+8c265ac2. What follows is the brief as it was written, then "As
+measured", "As built" and the rounds after it.
+
 One case is shown by a run (the review's probe, under a stress flag).
 The others stand by reading. Decision 157's lesson binds this brief: a
 fault found by reading is not built against until part 1 has made its
