@@ -10,7 +10,7 @@ item 1 of `docs/OPEN.md`, "Next, in order", so it starts without
 asking. Parts 1 to 3 are done ("As measured", "As built", at the end).
 The review added a bound on emptying the cache, which failed ("After the
 review"); the emptying was built again ("The emptying") and holds it for an
-install. **One row of that round is over its bound**: a program that fills
+install by a rough reading, the final one still to come. **One row of that round is over its bound**: a program that fills
 the whole cache between two stops reads 1.14 against 1.02. The heavy checks
 and part 4 wait for what is decided about it.
 
@@ -466,12 +466,12 @@ Round 3, 2026-12-29: the main session kept the 2048 lines of two if their
 emptying could hold the install rows' bound, by emptying only what was filled.
 
 **What it is** (`Interpreter/LookupCache.swift`). Behind a cache's entries lie
-its notes, a bit a line, 256 bytes. `cacheFill` is the one function that
-writes an entry, for the interpreter's cache and for native code's own, and it
+its notes, a bit a line, 256 bytes. Every new pair enters through
+`cacheFill`, for the interpreter's cache and for native code's own, and it
 sets the line's bit. `cacheEmpty` empties the lines whose bit is set, both
 entries; past half of the lines it empties the whole at once. The exchange of
-a line's two entries in `cacheFind` notes nothing: the line was noted when
-either was filled, with no emptying since. The second emptying of an
+a line's two entries in `cacheFind` writes both and notes nothing: it moves what
+is inside a line that was noted when either was filled, with no emptying since. The second emptying of an
 install finds no bit set and returns. Compiled code only loads from a cache
 (`lower/src/lib.rs` 1598 to 1627, 2817 to 2835, 3045 to 3062). A debug build
 looks at the whole of both caches after each emptying, and traps on an entry
@@ -533,8 +533,34 @@ its note ends the process at the next emptying. The emptying of 7b2a7f6b's switc
 
 **Run** (`round3/`): the new tests in debug and twenty times in release, 20 of
 20 (`final-runs.txt`); once under the thread sanitizer beside twelve busy
-loops, 0 reports. Its first run was red on the exit test alone: the
-sanitizer's runtime aborts the child of an exit test, the good half's too, so
-the test is off under it. (`aFailureStopsTheVMUnderTrap`, which only expects
-the child to die, passes there and says nothing.) The nearest suites once, in
+loops, 0 reports. Its first run was red on the exit test alone; the test is
+off under the sanitizer ("After the second review" says why). The nearest suites once, in
 debug: 101, 96, 8 and 51 tests (`near.log`).
+
+### After the second review
+
+The review of c8dfcd74, 2026-12-29, found no fault of correctness and no way
+for an entry to outlive an emptying. One line of product code came of it: a
+debug build asserts in `lookupNative` that native code's cache is not the
+interpreter's own memory, whose second entries a note by one entry a line
+would write into. No such call exists.
+
+**Decided by the main session, for the owner to overturn: what is built is
+kept with the row `filled` over its bound.** The row is not met and stays so;
+the bound is not moved, and no new one is written for it. It reads the price
+of a miss, which no rule of the brief had bounded; that gap is the main
+session's.
+
+**The trap test under the sanitizer.** The first text here gave the line
+"Invalid dyld module map detected" as the cause. It is not: green runs print it
+too. An exit test with an empty body fails there as well, three of three, as
+the trap test's good half does, three of three. Each child ends with SIGABRT
+and the same words on its stderr: "Interceptors are not working. This may be
+because ThreadSanitizer is loaded too late". The child is started
+without the sanitizer's library inserted and ends before the test's body
+(`round4/exit-tests-stderr.txt`). So the test is off there, and it says nothing
+of the product.
+
+A lead, not changed here: `aFailureStopsTheVMUnderTrap` expects only that its
+child fails. Under the sanitizer the child always does, so it passes there
+whatever the VM does.

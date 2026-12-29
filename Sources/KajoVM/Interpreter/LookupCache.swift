@@ -8,9 +8,11 @@
 //
 // An entry is oops: none may be found once its worker has seen that a stop
 // has passed (`Machine.flushCache`), or an old method runs. Behind a cache's
-// entries lie its notes, a bit a line: `cacheFill`, the one function that
-// writes an entry, sets the line's bit, and an emptying empties the lines
-// whose bit is set. Compiled code reads the entries and writes none.
+// entries lie its notes, a bit a line: every new pair enters through
+// `cacheFill`, which sets the line's bit, and an emptying empties the lines
+// whose bit is set. The exchange in `cacheFind` writes a line's two entries
+// too, with no note: it moves what is inside a line already noted. Compiled
+// code reads the entries and writes none.
 
 /// One lookup cache entry: class index, selector, method.
 struct CacheEntry {

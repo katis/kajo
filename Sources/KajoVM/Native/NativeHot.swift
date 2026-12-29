@@ -766,6 +766,9 @@ func lookupForNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 
 @inline(never)
 func lookupNative(_ s: StatePointer, _ cls: UInt64, _ sel: UInt64) -> UInt64 {
     let nc = unsafe workerOf(s).pointee.nativeCache.unsafelyUnwrapped
+    // One entry a line: a fill of the interpreter's memory by this size would
+    // write its note into the second entries.
+    unsafe assert(nc != s.pointee.cache, "native code's lookup with no cache of its own")
     let line = cacheIndex(cls, sel)
     let e = unsafe nc + line
     if unsafe e.pointee.classIndex == cls && e.pointee.selector == sel { return unsafe e.pointee.method }

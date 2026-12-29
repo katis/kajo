@@ -189,9 +189,10 @@ private func leaveAnEntry(unnoted: Bool) throws {
     #if DEBUG
     /// A write that went round the note, with no switch on: the look after
     /// the next emptying ends the process, with its own words. Not under the
-    /// thread sanitizer: its runtime aborts the child of any exit test
-    /// ("Invalid dyld module map detected"), the good half's too.
-    @Test(.disabled(if: underThreadSanitizer, "the sanitizer aborts an exit test's child"))
+    /// thread sanitizer: the child of an exit test is started without the
+    /// sanitizer's library inserted, and its runtime ends it with SIGABRT
+    /// ("Interceptors are not working") before the body, an empty one's too.
+    @Test(.disabled(if: underThreadSanitizer, "the sanitizer ends an exit test's child before its body"))
     func aDebugBuildTrapsOnAnEntryLeft() async throws {
         await #expect(processExitsWith: .success) { try leaveAnEntry(unnoted: false) }
         let r = try #require(await #expect(processExitsWith: .failure, observing: [\.standardErrorContent]) { try leaveAnEntry(unnoted: true) })
