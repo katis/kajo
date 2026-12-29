@@ -327,3 +327,37 @@ and waited for, and the rig is finished, before the test fails.
 **Runs.** Debug (`fix3/debug.txt`); release 20 of 20 (`fix3/release-20/`,
 `.sum`): every order made within four stops. A forced refusal ends the Process
 and finishes the rig (`fix3/refused-gives-up.txt`).
+
+### The heavy checks
+
+2026-12-29. Files are in `gates/`. The last commit that changes a product file is
+126fc0d5; b8bdf1bc after it changes two test files.
+
+- **On 126fc0d5** (`gates/check/gates.log`): `check-tier-test` 41 s,
+  `clean-build` 20, `kernel-test` 154, `jit-default` 158, `ios-check` 23,
+  `arc-check` 140, `golden` 29, each rc=0. **`swift-test` was red**, 802 s.
+- **The red**: `basicNewSizeBesideARedefinition` (`addC:`, the product's young
+  mode), a test of decision 159. Its hook holds a worker until a stop is asked
+  for; no stop is asked for while a young collection is open; and an open one
+  ends only when every worker has answered its round and its epoch word has
+  gone on. The held worker did neither. So a collection opened by the second
+  worker waited for the first, and the first for the stop, until the 120 s
+  ran out. The fault is the hold's: a worker in the product's own wait answers
+  both. **Shown by making the order**: a second Process that fills its eden
+  first ran out at 120 s, with the same two lines as the gate
+  (`fix3/forced-red-before.txt`). With the rounds answered alone it still did
+  (`forced-red-after.txt`); with the epoch too it takes 0.03 s
+  (`forced-red-after-2.txt`). That the gate's red was this order is read from
+  its lines: nothing recorded a collection there. The holds of
+  this suite and of `StartOverNativeTests` answer both now, and
+  `aHeldAllocationAnswersTheRoundsOfACollection` makes the order.
+  `SizeReadForeignTests` has no young collections beside its hold.
+- **On b8bdf1bc**: the start-over suite, debug and release 20 of 20
+  (`fix3/suites-20.sum`); `check-tier-test` 41 s and `swift-test` 768 s, rc=0
+  (`gates/check-2/gates.log`).
+- **Under the thread sanitizer** with twelve busy loops, once, on b8bdf1bc: the
+  two polled tests and the new one, rc=0, 133 s, no report
+  (`gates/tsan-run.txt`).
+- **Not run**: `linux`, which `just check` names for this diff (no Docker
+  here), and the night's: the loaded sanitizer whole, `seeded`, `soak`,
+  `model-check`, `test-release`, `fuzz`, the native gates, the apps.
