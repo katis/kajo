@@ -7,8 +7,10 @@ Brief, 2026-12-29, by the main session. Decided in decision 154
 the main session"): the next step for the cost of a remote call is a
 step in the VM of its own, with its own brief and its own rule. It is
 item 1 of `docs/OPEN.md`, "Next, in order", so it starts without
-asking. Parts 1 to 3 are done ("As measured", "As built", at the end);
-part 4 comes after the review.
+asking. Parts 1 to 3 are done ("As measured", "As built", at the end).
+**The cache as built fails a bound the review added**: emptying it costs an
+install 27 percent ("After the review"). The heavy checks and part 4 wait
+for what is decided about it.
 
 ## What it is
 
@@ -400,5 +402,58 @@ pair in either entry.
    among them.
 
 Not run, as the brief has it: `just check`, any gate, `just arc-check`,
-the cost rule's final readings, the call's bound. Not measured: what
-emptying 96 KiB in place of 24 costs a stop.
+the cost rule's final readings, the call's bound.
+
+### After the review
+
+The review of ce6a0fc1..7b2a7f6b, 2026-12-29, found no fault of
+correctness. No product code has changed since 7b2a7f6b but a comment.
+
+**The bound on emptying the cache is not met.** The review asked what
+emptying 96 KiB in place of 24 costs, and the main session set two rows at
+1.02 of the start each before a number existed. The rows were named before
+they were read (`cost/rows.txt`), the rule kept beside them
+(`cost/rule.txt`): aligned release builds of ce6a0fc1 and e36a7c33, the
+start again as control, seven rounds valid of ten (`cost/stop-table.txt`,
+`cost/stop-raw.txt`).
+
+| row | emptyings an iteration | start, us | final, us | final / start | |
+|---|--:|--:|--:|--:|---|
+| install: 143, then 97 | 3 | 5.44 | 6.90 | **1.269** | not met |
+| the same, `--jit hot` | 3 | 6.38 | 8.04 | **1.261** | not met |
+| a full collection, 4 workers | 3 | 649.1 | 650.4 | 1.002 | met |
+| 143 alone (decides nothing) | 1 | 2.69 | 3.20 | 1.187 | |
+| a whole `compile:` (decides nothing) | 3 | 797.5 | 798.8 | 1.002 | |
+
+The 72 KiB more cost 0.49 to 0.50 microseconds an emptying. A run of the
+kernel's tests makes about 11 400 (`part1/runs/kernel-table.txt`), so 6
+milliseconds in all. What a person or a tool does, a `compile:`, does not
+show it; a loop of bare installs does. The collection row could hardly have
+failed: its iteration is 650 microseconds of collection. Nothing was tuned.
+
+**Decided by the main session, on the candidates.** 1024 lines of two with
+hC was the rule's first choice of the five that tie; the main session
+accepts by name that it was dropped on a rough reading of five rounds
+(1.017 on both send rows), where rule 3 asks seven. The four that then tie in misses
+and memory are a gap in the rule, which is the main session's; the choice of
+today's hash among them, for the probe's instructions and an untouched
+`lower/`, was the build agent's and is accepted.
+
+**Two readings of one thing.** "What a call's misses are" gives 33.16
+misses a call with eight workers, "As built" 51.4 before the change. Both
+are right, of two builds. The counting build is slower, and in it 6280 of
+8425 slices begin on another worker than the slice before; in the plain
+build about 415 do (`fix/eight/moved.txt`). When the parts of one call run on several
+workers, pairs that would take each other's line lie in different caches.
+51.4 is the product's.
+
+**The scan for inlining guesses**: about 600 times in a `--jit hot` run of
+the kernel's tests, one worker, on the mean 5.0 microseconds before and 7.2 to 7.8 after;
+the longest single one in three runs 28 before and 115 after
+(`fix/guess/runs.txt`).
+
+The documents that name the old sizes: `inlined-sends.md`, "The candidates
+and the code", describes present code and is corrected. The others are
+records of their time and point here: its "Part 1b",
+`native-tier-compile.md` in two places, `interpreter-speed.md`,
+`jit-setup.md`.
