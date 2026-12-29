@@ -666,3 +666,10 @@ the next person does.
    registration at 1.2 microseconds; the classes of part 3 cost 13.8 for
    a spawn and its `value`, found by the next step's control row, and a
    bound of that step had been set from the 1.2 (decision 153).
+ - A rule written before the numbers is tried on the cases it must
+   sort. "Serves 999 of 1000 slow ways with no wait" did not say how a
+   slow way counts that needs no wait and is not served: nine in ten
+   were such, and the clause read 109 or 997 by the reading. Another
+   clause decided, so it cost nothing this time. Before a study
+   starts, name three kinds of case and say how each counts (decision
+   161).

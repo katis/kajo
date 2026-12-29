@@ -10,15 +10,7 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. An allocation that never parks inside a primitive (159; the owner's
-   answer of 2026-12-27): a measured study of a reserve in each
-   worker's eden with the collection at the next bytecode boundary,
-   and a stop that changes objects only between bytecodes as the other
-   way; numbers before any design. Briefed
-   (`docs/modules/no-park-in-primitive-study.md`, with the rule its
-   recommendation follows written first); a study, it changes nothing
-   of the product. Not yet measured.
-2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+1. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20, so no wire
    yet. Next for it, a step in the VM with a
@@ -30,6 +22,17 @@ Nothing here blocks work.
 
 ## With the owner
 
+ - An allocation that never parks inside a primitive (161, a study):
+   by the rule written before its numbers, stay with what is built
+   (159, 160). A reserve in each eden would be tiny and delete
+   nothing; a change of objects that waits until every worker is
+   between bytecodes would delete the start-over whole but wait for a
+   program's longest primitive (19 ms in the kernel's own tests).
+   Recommended: no design of either. To overturn if it reads wrong.
+ - The rounds of a primitive that starts over have no bound in two
+   cases of a nearly full heap (SAFE-20; 159, 161): the one thing the
+   study says deserves a module, the model first. Recommended: yes,
+   after remote messages' next step. Not started.
  - Remote messages, task groups and confined code (144,
    `docs/modules/remote-and-isolates.md`, part 8, "Still with the
    owner"): D1 to D11 to overturn if any reads wrong (`fork` means "in

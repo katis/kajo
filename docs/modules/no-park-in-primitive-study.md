@@ -12,7 +12,8 @@ way if the reserve costs too much". **A study: it changes nothing
 under `Sources/`, `lower/` or `Tests/` on master.** Its counters live
 in a scratch tree; what it commits is "As measured" in this file. It
 ends in a recommendation for the owner, who decides whether anything
-is designed.
+is designed. Measured on 2026-12-29 ("As measured"): by the rule, stay
+with A. Recorded: `docs/decisions/161-no-park-in-primitive-study.md`.
 
 ## What it is
 
