@@ -29,7 +29,7 @@ SizeProbe class >> smallAddresses [
 \tm := FT class >> #ptr:.
 \t(Foreign primResolve: m library: (Foreign libraryOf: m) addressClass: SmallAddress) == true ifFalse: [^ 'not resolved'].
 \ti := 1.
-\t[i <= 20000 or: [Changed isNil and: [i <= 200000]]] whileTrue: [last := {FT ptr: nil. last}. (last at: 1) isNil ifTrue: [nils := nils + 1]. i := i + 1].
+\t[i <= 20000 or: [Changed isNil and: [i <= 200000]]] whileTrue: [Array new: ((i * 2654435761 bitShift: -9) bitAnd: 63). last := {FT ptr: nil. last}. (last at: 1) isNil ifTrue: [nils := nils + 1]. i := i + 1].
 \tKept := last.
 \t^ nils
 ]
