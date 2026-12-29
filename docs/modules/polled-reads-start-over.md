@@ -107,3 +107,51 @@ seeded scheduler, the soak and Linux are the night's.
 None at the start. Anything that would change what a program sees
 beyond the table above is a question for the owner, with a
 recommendation.
+
+## As measured
+
+2026-12-29, by the build agent, on cea47ca0 with the test alone (no file
+under `Sources/` changed). Files are under
+`~/kajo-scratch/polled-reads-start-over/`.
+
+**How the order is made.** The polls of these five have no hook: the one
+`beside` uses is in the polls of a new object (`buildingPause`), and a call
+in `overChunks` would be on the way of a long object that did not change.
+So the test takes the way of `aLongStringPrimitiveStartsOverInItsCheck`, an
+exchange by the host, with its chance taken out. The Process sends the
+primitive again and again; the host stops the world until it finds the worker
+inside that primitive, which parks nowhere but at its poll, and exchanges the
+objects in that very stop. In the same stop it tells the Process to send no
+more, so the answer read is the parked send's.
+
+Each object has 300 000 bytes, so one poll. Debug (`part1/start-debug-2.txt`)
+and release (`part1/start-release.txt`) answered the same; one parked poll
+each, found in the first or second stop.
+
+| Primitive | Exchanged | Right before | Right after | Answered |
+|---|---|---|---|---|
+| 120 | receiver | 0 | 1 | failed |
+| 120 | argument | 0 | -1 | failed |
+| 121 | receiver, equal before and after | true | true | **false** (the kernel's fallback) |
+| 121 | argument | false | true | false (the kernel's fallback) |
+| 122 | receiver | 1341845990108612773 | 4500701439684989287 | failed |
+| 126 | receiver | 300000 | 150000 | failed |
+| 134 | receiver | 0 | 299995 | failed |
+| 134 | argument, another length | 0 | 299995 | failed |
+
+With two objects exchanged that the primitive does not read (122, 134) it
+goes on and answers right.
+
+**The table of "What it is" holds for a String and a Symbol, not for a
+ByteArray.** `ByteArray>>sameBytesAs:` falls back to a comparison element by
+element and `ByteArray>>hash` to `hashOfBytes`: after a failure both answer
+right, slowly.
+
+**Seen beside it, not in the brief: 134 with a short needle.** `BodySeen`
+compares the body of a large object only. A needle too short to be large,
+exchanged in a poll with another String of the same length, is not seen: the
+search goes on with the new needle from where it was, and answers for neither.
+In a receiver that begins with `needle` and ends with `absent`, `absent`
+exchanged with `needle` answered 0, where 299995 was right before and 1 after
+(`part1/probe-short-needle.txt`, the patch beside it; a probe, in no commit).
+120 to 122 and 126 cannot meet it: what they poll over is always large.
