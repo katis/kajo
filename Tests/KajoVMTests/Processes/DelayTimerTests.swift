@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 #if canImport(Darwin)
 import Darwin
@@ -73,24 +74,54 @@ func tenThousandFiredSourcesAreLetGo(_ form: DelayTimerForm) throws {
 /// counts the timer, the freed VM state is made hostile (as
 /// DelayEndTests.swift does), the source stays held past the end until it
 /// fires, fires into nothing (counted late) and is let go.
+///
+/// The test makes its own order, as `delayPendingAtTheEnd` does: what it
+/// reads before the Delay fires is read against the Delay's own clock. A
+/// timer never fires before its time, so a round whose last such reading was
+/// made sooner than the Delay's milliseconds after the spawn read a Delay
+/// still pending; a round whose thread was slower (the night of 2026-12-29
+/// under the loaded sanitizer: the 2 s had passed by the reading after the
+/// end) is void and runs again with a Delay four times longer, at most five
+/// rounds. The line says the rounds.
 @Test(arguments: [DelayTimerForm.strict, .percent])
 func aDelayPendingWhenTheVMEndsInASourceForm(_ form: DelayTimerForm) throws {
-    let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.delayTimer = form })
-    let p = rt.spawn("sleeper:", [int(2000)])
-    #expect(eventually { rt.state(p) == .waiting })
-    #expect(rt.vm.pendingRootCount == 1)
-    #expect(rt.vm.timersPending == 1)
-    #expect(rt.vm.life.sourceCounts.held == 1)
-    let end = rt.stop()
-    #expect(end.timersPending == 1)
-    #expect(end.undeliveredSignals == 0)
-    let scribble = Scribble(bytes: MemoryLayout<VMState>.stride, alignment: 128, count: 4096)
-    defer { scribble.free() }
-    #expect(rt.vm.life.sourceCounts.held == 1, "the source was let go before it fired")
-    #expect(eventually(mustCome) { rt.vm.lateSignals == 1 }, "the timer did not fire in \(mustCome) s")
-    #expect(rt.vm.timersPending == 0)
-    #expect(eventually(mustCome) { rt.vm.life.sourceCounts.alive == 0 }, "\(rt.vm.life.sourceCounts)")
-    #expect(rt.vm.life.sourceCounts.held == 0)
+    var ms = 2000, rounds = 0
+    while true {
+        rounds += 1
+        let rt = try Runtime(sleeperSrc, background: 1, configure: { $0.delayTimer = form })
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        let p = rt.spawn("sleeper:", [int(Int64(ms))])
+        let waiting = eventually { rt.state(p) == .waiting || rt.state(p) == .terminated } && rt.state(p) == .waiting
+        let roots = rt.vm.pendingRootCount, timers = rt.vm.timersPending, heldBefore = rt.vm.life.sourceCounts.held
+        // By hand (KAJO_DELAY_END_HOLD_MS): the test's thread held past the
+        // first round's Delay before the end, the night's order forced.
+        if rounds == 1, let h = ProcessInfo.processInfo.environment["KAJO_DELAY_END_HOLD_MS"].flatMap({ UInt32($0) }) { usleep(h * 1000) }
+        let end = rt.stop()
+        let scribble = Scribble(bytes: MemoryLayout<VMState>.stride, alignment: 128, count: 4096)
+        defer { scribble.free() }
+        let heldAfter = rt.vm.life.sourceCounts.held
+        // Read last: every reading above was made before this moment.
+        let readMs = Double(DispatchTime.now().uptimeNanoseconds &- t0) / 1e6
+        let void = readMs >= Double(ms)
+        print("delay-timer end form=\(form.name) round=\(rounds) ms=\(ms) readMs=\(String(format: "%.1f", readMs)) waiting=\(waiting) roots=\(roots) timers=\(timers) heldBefore=\(heldBefore) endTimersPending=\(end.timersPending) heldAfter=\(heldAfter) void=\(void)")
+        if void && rounds < 5 {
+            // The void round's timer fires into nothing and its source is
+            // let go, as the round that counts shows below.
+            ms *= 4
+            continue
+        }
+        #expect(!void, "five rounds, and the readings were never made before the Delay's time")
+        #expect(waiting && roots == 1 && timers == 1 && heldBefore == 1, "round \(rounds)")
+        #expect(end.timersPending == 1)
+        #expect(end.undeliveredSignals == 0)
+        #expect(heldAfter == 1, "the source was let go before it fired")
+        let bound = Double(ms) / 1000 + mustCome
+        #expect(eventually(bound) { rt.vm.lateSignals == 1 }, "the timer did not fire in \(bound) s")
+        #expect(rt.vm.timersPending == 0)
+        #expect(eventually(mustCome) { rt.vm.life.sourceCounts.alive == 0 }, "\(rt.vm.life.sourceCounts)")
+        #expect(rt.vm.life.sourceCounts.held == 0)
+        return
+    }
 }
 
 /// The delay primitive (25) with the extreme integers and the bounds it

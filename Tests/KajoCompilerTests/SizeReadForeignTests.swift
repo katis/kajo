@@ -84,6 +84,34 @@ private let sizeForeignImage: [UInt8] = {
     return try! KernelBuild.build(files).image
 }()
 
+/// A wait for `done` on the VM's own progress, never on the clock alone (as
+/// KajoVMTests' `waitAllTerminatedOnProgress`): its stops, slices,
+/// preemptions and terminations and its calls of C and their refusals, all
+/// atomic reads. Only a VM that makes none of them for `quiet` seconds, or
+/// one still making them at the ceiling, ends it unmet. It prints the two
+/// margins.
+private func waitOnProgress(_ vm: VM, _ name: String, _ done: () -> Bool) -> (met: Bool, waited: Double) {
+    let quiet = compilerTestsUnderThreadSanitizer ? 600.0 : 120.0, ceiling = compilerTestsUnderThreadSanitizer ? 3600.0 : 1800.0
+    func words() -> [UInt64] {
+        let c = vm.counters
+        return [c[.stops], c[.slices], c[.preemptions], c[.terminations], c[.foreignCalls], c[.foreignRefused]]
+    }
+    let t0 = Date()
+    var last = words(), lastChange = t0, longest = 0.0, met = false
+    while true {
+        if done() { met = true; break }
+        let t = Date(), now = words()
+        if now != last { last = now; lastChange = t }
+        longest = max(longest, t.timeIntervalSince(lastChange))
+        if t.timeIntervalSince(lastChange) > quiet || t.timeIntervalSince(t0) > ceiling { break }
+        usleep(2000)
+    }
+    let waited = Date().timeIntervalSince(t0)
+    printMargin(name + ".quiet", .quiet, value: longest, bound: quiet)
+    printMargin(name, .deadline, value: waited, bound: ceiling)
+    return (met, waited)
+}
+
 /// Not buffered: a run that hangs says where.
 private func trace(_ s: String) { FileHandle.standardError.write(Data("size-read trace \(s)\n".utf8)) }
 
@@ -99,8 +127,11 @@ private final class Held: @unchecked Sendable {
     func wait(_ k: Int) {
         worker.store(k, ordering: .releasing)
         defer { trace("let go met=\(met.load(ordering: .acquiring)) before=\(before.load(ordering: .relaxed))") }
-        let t0 = Date()
-        while Date().timeIntervalSince(t0) < 120 {
+        // The redefinition must come: the bound is one only a hang reaches
+        // (its Process compiles a class under whatever the build and the
+        // load make of it).
+        let t0 = Date(), bound = compilerTestsUnderThreadSanitizer ? 1800.0 : 600.0
+        while Date().timeIntervalSince(t0) < bound {
             if redefines.load(ordering: .acquiring) {
                 if requested { met.store(true, ordering: .releasing); return }
             } else if requested {
@@ -152,16 +183,20 @@ struct SizeReadForeignTests {
         vm.setNativeWrapperHook(p)
         let first = try #require(vm.spawn(receiver: driver, selector: a[0]))
         func ended(_ p: Oop) -> Bool { vm.state(of: p) == .terminated }
-        var t0 = Date()
-        while held.worker.load(ordering: .acquiring) < 0 && !ended(first) && Date().timeIntervalSince(t0) < 120 { usleep(200) }
+        _ = waitOnProgress(vm, "sizeRead.foreign.\(a[0]).inside") { held.worker.load(ordering: .acquiring) >= 0 || ended(first) }
         trace("inside \(held.worker.load(ordering: .acquiring))")
         let inside = held.worker.load(ordering: .acquiring)
         let slotsBefore = img.om.classFormat(cls).namedSlots
         let second = try #require(vm.spawn(receiver: driver, selector: a[1]))
         trace("second spawned")
-        t0 = Date()
-        while !(ended(first) && ended(second)) && Date().timeIntervalSince(t0) < 240 { usleep(2000) }
-        let both = ended(first) && ended(second)
+        // The first Process's calls and their refusals take as long as the
+        // build and the load make them: alone under the sanitizer the four
+        // cases took 432 s, and in the night of 2026-12-29, under its load,
+        // a wait of 240 s here ended with the calls still going (1,688
+        // answered of 20,000). The wait is on the VM's progress, and the
+        // line says its seconds.
+        let wait = waitOnProgress(vm, "sizeRead.foreign.\(a[0])") { ended(first) && ended(second) }
+        let both = wait.met
         trace("both ended \(both) met=\(held.met.load(ordering: .acquiring)) before=\(held.before.load(ordering: .relaxed)) redefines=\(held.redefines.load(ordering: .acquiring))")
         vm.setNativeWrapperHook(nil)
         // Before `inspect`: these enter the VM themselves.
@@ -176,7 +211,7 @@ struct SizeReadForeignTests {
         let line: String = vm.inspect { om in
             let slots = om.classFormat(cls).namedSlots
             let counts = om.allInstances(of: cls).map { Int(om.count(of: $0)) }
-            return "size-read C \(a[0]) \(a[1]) ended=\(both) inside=\(inside) met=\(held.met.load(ordering: .acquiring)) stopsBefore=\(held.before.load(ordering: .relaxed)) refused=\(refused) change=\(change) \(a[2]) slots=\(slotsBefore) to \(slots) instances=\(counts.count) wrong=\(counts.filter { $0 != slots })"
+            return "size-read C \(a[0]) \(a[1]) ended=\(both) waited=\(String(format: "%.1f", wait.waited)) inside=\(inside) met=\(held.met.load(ordering: .acquiring)) stopsBefore=\(held.before.load(ordering: .relaxed)) refused=\(refused) change=\(change) \(a[2]) slots=\(slotsBefore) to \(slots) instances=\(counts.count) wrong=\(counts.filter { $0 != slots })"
         }
         print(line)
         #expect(both && held.met.load(ordering: .acquiring) && line.contains("change=done"), "the order was not made: \(line)")

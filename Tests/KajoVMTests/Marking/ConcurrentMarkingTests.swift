@@ -5,6 +5,7 @@
 // marker thread: the test thread is the marker (`markStep`, `finalMark`,
 // `sweep`), so the interleaving with Smalltalk on worker 1 is exact.
 
+import Foundation
 #if canImport(Darwin)
 import Darwin
 #else
@@ -278,6 +279,13 @@ private func survivorAtSnapshot(scan: Bool) throws -> UInt64 {
 /// equal the stop-the-world run's.
 /// A release build runs a million iterations in about 20 ms, too few
 /// scavenges for several cycles.
+/// How many cycles fit beside one run is the marker thread's pace against
+/// the workers', which the scheduler decides: under the loaded sanitizer the
+/// nights read 5 to 8, and the night of 2026-12-29 read 2 and 1. The workers
+/// go again, each round's checksum compared, until two cycles have started
+/// (a cycle starts at a scavenge once the one before has completed);
+/// `KAJO_OLDHEAP_ROUNDS` asks for at least that many rounds by hand. The
+/// line says the rounds.
 #if DEBUG
 private let oldheapTestIterations = 1_000_000
 #else
@@ -308,18 +316,32 @@ func oldheapUnderConcurrentMarkingMatchesStopTheWorld(_ alwaysOn: Bool) throws {
                                  c.marking.stress = alwaysOn ? [.cycleAtEveryScavenge, .markingAlwaysOn] : [.cycleAtEveryScavenge]
                              })
         rt.start()
+        return (round(rt, concurrent), rt)
+    }
+    func round(_ rt: Runtime, _ concurrent: Bool) -> Int64 {
         var ps: [Oop] = []
         for i in 0..<4 { ps.append(rt.spawn("run:of:", [int(Int64(i)), int(4)])) }
         rt.waitAllTerminatedOnProgress("marking.oldheapUnderConcurrentMarking.\(alwaysOn).\(concurrent)")
-        return (ps.map { rt.result($0) }.reduce(0, &+), rt)
+        let sum = ps.map { rt.result($0) }.reduce(0, &+)
+        for p in ps { rt.vm.release(p) }
+        return sum
     }
     let (a, stw) = try once(false)
     #expect(stw.vm.markingCounters.cycles == 0)
     stw.stop()
     let (b, rt) = try once(true)
     #expect(a == b)
+    let atLeast = ProcessInfo.processInfo.environment["KAJO_OLDHEAP_ROUNDS"].flatMap { Int($0) } ?? 1
+    var rounds = 1
+    let first = rt.marking.cycles
+    while (rt.marking.cycles < 2 || rounds < atLeast) && rounds < 20 {
+        rounds += 1
+        let again = round(rt, true)
+        #expect(again == a, "round \(rounds): \(again) where the stop-the-world run answered \(a)")
+    }
     let c = rt.marking
-    #expect(c.cycles >= 2, "cycles \(c.cycles), completed \(c.cyclesCompleted), scavenges \(rt.vm.nurseryCounters.scavenges)")
+    print("oldheap under concurrent marking alwaysOn=\(alwaysOn) rounds=\(rounds) cycles=\(c.cycles) afterTheFirst=\(first) completed=\(c.cyclesCompleted)")
+    #expect(c.cycles >= 2, "cycles \(c.cycles), completed \(c.cyclesCompleted) after \(rounds) rounds")
     #expect(c.verifierRuns >= 1)
     #expect(c.missed == 0)
     rt.noFailures()
