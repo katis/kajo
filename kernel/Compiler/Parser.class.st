@@ -1,4 +1,4 @@
-"Recursive descent over the Scanner's tokens: the bootstrap compiler's parser in Smalltalk, with the same grammar and the same nesting limit. Since Types 1 (docs/modules/types-1.md) the pattern holds Strongtalk-style types, an argument's after its name and the result's after the whole pattern (TypeNode), with the bootstrap's grammar and refusals; typeSpans holds each written type's range, from its < to its >, for the source colourer."
+"Recursive descent over the Scanner's tokens: the bootstrap compiler's parser in Smalltalk, with the same grammar and the same nesting limit. Since Types 1 (docs/modules/types-1.md) the pattern holds Strongtalk-style types, an argument's after its name and the result's after the whole pattern (TypeNode), with the bootstrap's grammar and refusals; typeSpans holds each written type's range, from its < to its >, for the source colourer. An arrow marks the one message after it and leaves its precedence as it is (docs/modules/eventual-send.md): unary := [<-] identifier, binary := [<-] operator operand, keyword := [<-] (keyword operand)+."
 Class {
 	#name : #Parser,
 	#superclass : #Object,
@@ -39,6 +39,11 @@ Parser >> fail: aString [
 ]
 
 { #category : #accessing }
+Parser >> failEventualToSuper: aLine [
+	^ CompileError new line: aLine; signal: 'an eventual send to super'
+]
+
+{ #category : #accessing }
 Parser >> isBinary: aString [
 	^ self kind == #binary and: [self value = aString]
 ]
@@ -72,14 +77,15 @@ Parser >> negativeNumberFollows [
 
 { #category : #accessing }
 Parser >> parseBinaryMessages: receiver [
-	| r op line a |
+	| r op line a eventual |
 	r := receiver.
-	[self kind == #binary or: [self kind == #bar]] whileTrue: [
+	[eventual := self takeArrowBefore: #binary to: r.
+	 self kind == #binary or: [self kind == #bar]] whileTrue: [
 		op := self kind == #bar ifTrue: ['|'] ifFalse: [self value].
 		line := self line.
 		self advance.
 		a := self parseUnaryMessages: self parsePrimary.
-		r := (MessageNode receiver: r selector: op asSymbol arguments: {a} line: line) sourceStart: r sourceStart end: lastEnd; yourself].
+		r := (MessageNode receiver: r selector: op asSymbol arguments: {a} line: line eventual: eventual) sourceStart: r sourceStart end: lastEnd; yourself].
 	^ r
 ]
 
@@ -126,7 +132,7 @@ Parser >> parseCascade: receiver [
 	first := self parseMessages: receiver.
 	self kind == #semicolon ifFalse: [^ first].
 	first class == MessageNode ifFalse: [^ self fail: 'a cascade needs a message before ;'].
-	messages := OrderedCollection with: {first selector. first arguments. first line. first sourceStart. first sourceEnd}.
+	messages := OrderedCollection with: {first selector. first arguments. first line. first sourceStart. first sourceEnd. first isEventual}.
 	[self kind == #semicolon] whileTrue: [
 		self advance.
 		line := self line.
@@ -134,7 +140,8 @@ Parser >> parseCascade: receiver [
 		m := self parseMessages: placeholder.
 		m class == MessageNode ifFalse: [^ self fail: 'expected a message after ;'].
 		m receiver == placeholder ifFalse: [^ self fail: 'a cascade part is one message'].
-		messages add: {m selector. m arguments. line. first receiver sourceStart. lastEnd}].
+		(m isEventual and: [first isSuper]) ifTrue: [^ self failEventualToSuper: line].
+		messages add: {m selector. m arguments. line. first receiver sourceStart. lastEnd. m isEventual}].
 	^ CascadeNode receiver: first receiver messages: messages asArray line: receiver line
 ]
 
@@ -188,8 +195,8 @@ Parser >> parseLiteralArrayBody [
 					self advance].
 				out add: s asSymbol]
 			ifFalse: [
-		(self kind == #binary and: [self negativeNumberFollows not])
-			ifTrue: [out add: self value asSymbol. self advance]
+		(self kind == #arrow or: [self kind == #binary and: [self negativeNumberFollows not]])
+			ifTrue: [out add: (self kind == #arrow ifTrue: [#<-] ifFalse: [self value asSymbol]). self advance]
 			ifFalse: [
 		self kind == #bar
 			ifTrue: [out add: #|. self advance]
@@ -221,8 +228,9 @@ Parser >> parseLiteralToken [
 
 { #category : #accessing }
 Parser >> parseMessages: receiver [
-	| r line selector args a |
+	| r line selector args a eventual |
 	r := self parseBinaryMessages: (self parseUnaryMessages: receiver).
+	eventual := self takeArrowBefore: #keyword to: r.
 	self kind == #keyword ifTrue: [
 		line := self line.
 		selector := ''.
@@ -232,7 +240,8 @@ Parser >> parseMessages: receiver [
 			self advance.
 			a := self parsePrimary.
 			args add: (self parseBinaryMessages: (self parseUnaryMessages: a))].
-		r := (MessageNode receiver: r selector: selector asSymbol arguments: args asArray line: line) sourceStart: r sourceStart end: lastEnd; yourself].
+		r := (MessageNode receiver: r selector: selector asSymbol arguments: args asArray line: line eventual: eventual) sourceStart: r sourceStart end: lastEnd; yourself].
+	self refuseArrow.
 	^ r
 ]
 
@@ -380,12 +389,27 @@ Parser >> parseTemporaries [
 
 { #category : #accessing }
 Parser >> parseUnaryMessages: receiver [
-	| r |
+	| r eventual |
 	r := receiver.
-	[self kind == #identifier] whileTrue: [
-		r := (MessageNode receiver: r selector: self value asSymbol arguments: #() line: self line) sourceStart: r sourceStart end: scanner stop - 1; yourself.
+	[eventual := self takeArrowBefore: #unary to: r.
+	 self kind == #identifier] whileTrue: [
+		r := (MessageNode receiver: r selector: self value asSymbol arguments: #() line: self line eventual: eventual) sourceStart: r sourceStart end: scanner stop - 1; yourself.
 		self advance].
 	^ r
+]
+
+{ #category : #accessing }
+Parser >> refuseArrow [
+	"An arrow that no message took is an error, at its own line (the bootstrap's refuseArrow, in the same words)."
+	| line message |
+	self kind == #arrow ifFalse: [^ self].
+	line := self line.
+	self advance.
+	message := 'a message follows <-'.
+	self kind == #keyword
+		ifTrue: [message := 'a keyword message after <- in a keyword argument: put its receiver in parentheses']
+		ifFalse: [self negativeNumberFollows ifTrue: [message := message , ', not a negative number (an eventual minus is <- - 1)']].
+	^ CompileError new line: line; signal: message
 ]
 
 { #category : #accessing }
@@ -404,6 +428,25 @@ Parser >> setSource: aString position: aPosition line: aLine [
 	depth := 0.
 	lastEnd := aPosition - 1.
 	scanner next
+]
+
+{ #category : #accessing }
+Parser >> takeArrowBefore: aKind to: receiver [
+	"Whether the token is an arrow with a message of aKind (#unary, #binary, #keyword) after it. If so the arrow is consumed and the token is that message's first; if not, nothing has moved (one token of lookahead, the bootstrap's takeArrow). To super it is an error, at the arrow's line."
+	| save line k |
+	self kind == #arrow ifFalse: [^ false].
+	save := {scanner state. lastEnd}.
+	line := self line.
+	self advance.
+	k := self kind.
+	((aKind == #unary and: [k == #identifier])
+		or: [(aKind == #keyword and: [k == #keyword])
+		or: [aKind == #binary and: [k == #bar or: [k == #binary and: [self negativeNumberFollows not]]]]]) ifFalse: [
+			scanner restore: save first.
+			lastEnd := save last.
+			^ false].
+	(receiver class == VariableNode and: [receiver name = 'super']) ifTrue: [^ self failEventualToSuper: line].
+	^ true
 ]
 
 { #category : #accessing }
@@ -449,6 +492,7 @@ Parser >> parsePattern [
 		args add: {self value. self line}.
 		self advance.
 		types add: self parseArgumentType].
+	self kind == #arrow ifTrue: [^ self fail: '<- is the eventual send, not a selector to define'].
 	self kind == #identifier ifTrue: [selector := self value. self advance] ifFalse: [
 	(self kind == #binary or: [self kind == #bar]) ifTrue: [
 		selector := self kind == #bar ifTrue: ['|'] ifFalse: [self value].

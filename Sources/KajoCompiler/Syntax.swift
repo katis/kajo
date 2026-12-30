@@ -2,9 +2,10 @@ import KajoVM
 
 // Smalltalk method syntax: the scanner and the parser of the bootstrap
 // compiler (module 8b). Smalltalk-80's grammar with Pharo's pragmas and
-// dynamic arrays; no ScaledDecimal, no `_` assignment. The kernel's own
-// Scanner and Parser (kernel/Scanner.class.st, Parser.class.st) read the
-// same grammar and are checked against this one.
+// dynamic arrays, and the arrow, `receiver <- message`, an eventual send
+// (docs/modules/eventual-send.md); no ScaledDecimal, no `_` assignment. The
+// kernel's own Scanner and Parser (kernel/Scanner.class.st,
+// Parser.class.st) read the same grammar and are checked against this one.
 //
 // Untrusted input: every malformed text is a `CompileError`, never a trap
 // (the `fuzz-syntax` target holds the parser to that).
@@ -48,6 +49,9 @@ enum TokenKind: Equatable {
     case colon
     case leftParen, rightParen, leftBracket, rightBracket, leftBrace, rightBrace
     case bar
+    /// `<-`, a binary run of exactly these two: the message after it is
+    /// sent eventually. No selector; a Symbol in `#<-` and `#(<- 1)`.
+    case arrow
     case end
 }
 
@@ -215,6 +219,7 @@ struct Scanner {
             }
             let sel = String(decoding: bytes[s..<pos], as: UTF8.self)
             if sel == "|" { return tok(.bar) }
+            if sel == "<-" { return tok(.arrow) }
             return tok(.binary(sel))
         }
         _ = n
@@ -359,12 +364,16 @@ final class SendNode: Node {
     var receiver: Node { receiverSlot! }
     let selector: String
     let arguments: [Node]
+    /// Written with the arrow, `receiver <- message`: compiled as the
+    /// ordinary send of `Compiler.eventualSelector`, never inlined.
+    let isEventual: Bool
     /// Set by the analysis: compiled as jumps (ifTrue:, whileTrue:, to:do:, ...).
     var inlined = false
     /// The hidden temps an inlined loop uses (the limit, a counter).
     var hidden: [Variable] = []
-    init(_ receiver: Node, _ selector: String, _ arguments: [Node], line: Int) {
+    init(_ receiver: Node, _ selector: String, _ arguments: [Node], line: Int, eventual: Bool = false) {
         self.receiverSlot = receiver
+        self.isEventual = eventual
         self.selector = selector
         self.arguments = arguments
         super.init(line: line)
@@ -387,8 +396,10 @@ final class SendNode: Node {
 
 final class CascadeNode: Node {
     let receiver: Node
-    let messages: [(selector: String, arguments: [Node], line: Int, start: Int, end: Int)]
-    init(_ receiver: Node, _ messages: [(selector: String, arguments: [Node], line: Int, start: Int, end: Int)], line: Int) {
+    /// One message; each has an arrow of its own or none.
+    typealias Part = (selector: String, arguments: [Node], line: Int, start: Int, end: Int, eventual: Bool)
+    let messages: [Part]
+    init(_ receiver: Node, _ messages: [Part], line: Int) {
         self.receiver = receiver
         self.messages = messages
         super.init(line: line)
@@ -595,6 +606,8 @@ struct Parser {
             p.selector = "|"
             try advance()
             try argument(&self)
+        case .arrow:
+            throw fail("<- is the eventual send, not a selector to define")
         case .keyword:
             while case .keyword(let k) = token.kind {
                 p.selector += k
@@ -857,46 +870,152 @@ struct Parser {
         return try parseCascade(receiver)
     }
 
+    /// The token's line and whether it is a `;`, asked by functions of
+    /// their own: a debug build copies the whole token into the frame of
+    /// whoever reads a part of it, and these are read at every level of
+    /// nesting (`StackDepthTests`). Mutating, as `send` is, though they
+    /// change nothing: the parser is then passed by its address, where a
+    /// plain method's caller copies all of it into its own frame.
+    @inline(never) mutating func tokenLine() -> Int { token.line }
+    @inline(never) mutating func atSemicolon() -> Bool { token.kind == .semicolon }
+
     mutating func parseCascade(_ receiver: Node) throws(CompileError) -> Node {
         let first = try parseMessages(receiver)
-        guard token.kind == .semicolon else { return first }
+        guard atSemicolon() else { return first }
         guard let send = first as? SendNode else { throw fail("a cascade needs a message before ;") }
-        var messages: [(selector: String, arguments: [Node], line: Int, start: Int, end: Int)] =
-            [(send.selector, send.arguments, send.line, send.start, send.end)]
-        while token.kind == .semicolon {
+        var messages: [CascadeNode.Part] = [(send.selector, send.arguments, send.line, send.start, send.end, send.isEventual)]
+        while atSemicolon() {
             try advance()
-            let line = token.line
+            let line = tokenLine()
             // one message to the cascade's receiver: unary* binary* keyword?
             let placeholder = VariableNode("", line: line)
             guard let m = try parseMessages(placeholder) as? SendNode else { throw fail("expected a message after ;") }
             // flatten: the first message of the chain goes to the cascade's
             // receiver; further ones are not allowed without parentheses.
             guard m.receiver === placeholder else { throw fail("a cascade part is one message") }
-            messages.append((m.selector, m.arguments, line, send.receiver.start, lastEnd))
+            try addPart(m, to: &messages, of: send, line: line)
         }
         return CascadeNode(send.receiver, messages, line: receiver.line)
     }
 
-    /// unary* binary* keyword? applied to `receiver`.
-    mutating func parseMessages(_ receiver: Node) throws(CompileError) -> Node {
-        var r = try parseUnaryMessages(receiver)
-        r = try parseBinaryMessages(r)
-        if case .keyword = token.kind {
-            let line = token.line
-            var selector = ""
-            var args: [Node] = []
-            while case .keyword(let k) = token.kind {
-                selector += k
-                try advance()
-                let a = try parsePrimary()
-                args.append(try parseBinaryMessages(try parseUnaryMessages(a)))
-            }
-            let start = r.start
-            r = SendNode(r, selector, args, line: line)
-            r.start = start
-            r.end = lastEnd
+    /// A cascade's later part; `first` is the cascade's first message.
+    @inline(never)
+    mutating func addPart(_ m: SendNode, to messages: inout [CascadeNode.Part], of first: SendNode, line: Int) throws(CompileError) {
+        if m.isEventual && first.isSuper { throw CompileError(Parser.eventualToSuper, file: scanner.file, line: line) }
+        messages.append((m.selector, m.arguments, line, first.receiver.start, lastEnd, m.isEventual))
+    }
+
+    /// Which message of the grammar an arrow is asked about.
+    enum MessageKind { case unary, binary, keyword }
+
+    static let eventualToSuper = "an eventual send to super"
+
+    /// Whether the token is an arrow with a message of `kind` after it. If
+    /// so the arrow is consumed and the token is that message's first; if
+    /// not, nothing has moved. One token of lookahead, the scanner saved as
+    /// `typeFollows` does; functions of their own, never inlined back, so
+    /// that no level of nesting pays for the saved scanner
+    /// (`StackDepthTests`).
+    @inline(never)
+    mutating func takeArrow(before kind: MessageKind, to receiver: Node) throws(CompileError) -> Bool {
+        guard case .arrow = token.kind else { return false }
+        return try arrowMarks(kind, to: receiver)
+    }
+
+    @inline(never)
+    private mutating func arrowMarks(_ kind: MessageKind, to receiver: Node) throws(CompileError) -> Bool {
+        let save = (scanner, token, lastEnd)
+        try advance()
+        let follows: Bool
+        switch token.kind {
+        case .identifier: follows = kind == .unary
+        case .binary: follows = kind == .binary && !negativeNumberFollows
+        case .bar: follows = kind == .binary
+        case .keyword: follows = kind == .keyword
+        default: follows = false
         }
-        return r
+        guard follows else {
+            (scanner, token, lastEnd) = save
+            return false
+        }
+        if (receiver as? VariableNode)?.name == "super" {
+            throw CompileError(Parser.eventualToSuper, file: scanner.file, line: save.1.line)
+        }
+        return true
+    }
+
+    /// An arrow that no message took is an error, at its own line.
+    @inline(never)
+    mutating func refuseArrow() throws(CompileError) {
+        guard case .arrow = token.kind else { return }
+        let line = token.line
+        try advance()
+        var message = "a message follows <-"
+        if case .keyword = token.kind {
+            message = "a keyword message after <- in a keyword argument: put its receiver in parentheses"
+        } else if negativeNumberFollows {
+            message += ", not a negative number (an eventual minus is <- - 1)"
+        }
+        throw CompileError(message, file: scanner.file, line: line)
+    }
+
+    /// A send that ends with the token last consumed. A function of its
+    /// own for the callers' frames, as `takeArrow`.
+    @inline(never)
+    mutating func send(_ receiver: Node, _ selector: String, _ arguments: [Node], line: Int, eventual: Bool) -> Node {
+        let s = SendNode(receiver, selector, arguments, line: line, eventual: eventual)
+        s.start = receiver.start
+        s.end = lastEnd
+        return s
+    }
+
+    /// The token is a `-` with a digit right after it: a literal's sign.
+    var negativeNumberFollows: Bool {
+        let p = scanner.pos
+        return token.kind == .binary("-") && token.end == p && p < scanner.bytes.count && scanner.bytes[p] >= 48 && scanner.bytes[p] <= 57
+    }
+
+    /// unary* binary* keyword? applied to `receiver`, where
+    ///   unary := [<-] identifier, binary := [<-] operator operand,
+    ///   keyword := [<-] (keyword operand)+
+    /// so an arrow marks one message and leaves its precedence as it is. An
+    /// arrow still there after them marks none: an error.
+    mutating func parseMessages(_ receiver: Node) throws(CompileError) -> Node {
+        let r = try parseBinaryMessages(try parseUnaryMessages(receiver))
+        let eventual = try takeArrow(before: .keyword, to: r)
+        let line = tokenLine()
+        var selector = ""
+        var args: [Node] = []
+        while try takeKeyword(into: &selector) {
+            let a = try parsePrimary()
+            args.append(try parseBinaryMessages(try parseUnaryMessages(a)))
+        }
+        try refuseArrow()
+        return args.isEmpty ? r : send(r, selector, args, line: line, eventual: eventual)
+    }
+
+    /// A keyword, consumed and added to `selector`; false when the token is
+    /// none. This and `takeOperator` keep the token's copies out of the
+    /// recursive functions' frames.
+    @inline(never)
+    mutating func takeKeyword(into selector: inout String) throws(CompileError) -> Bool {
+        guard case .keyword(let k) = token.kind else { return false }
+        selector += k
+        try advance()
+        return true
+    }
+
+    /// A binary message's operator, consumed; nil when the token is none.
+    @inline(never)
+    mutating func takeOperator() throws(CompileError) -> String? {
+        let op: String
+        switch token.kind {
+        case .binary(let b): op = b
+        case .bar: op = "|"
+        default: return nil
+        }
+        try advance()
+        return op
     }
 
     /// A chain of unary and binary sends is a left-deep tree of any length:
@@ -905,32 +1024,22 @@ struct Parser {
     /// limit (module 8d held it; docs/modules/reserve-and-depth.md).
     mutating func parseUnaryMessages(_ receiver: Node) throws(CompileError) -> Node {
         var r = receiver
-        while case .identifier(let name) = token.kind {
-            let start = r.start
-            r = SendNode(r, name, [], line: token.line)
-            r.start = start
-            r.end = token.end
+        while true {
+            let eventual = try takeArrow(before: .unary, to: r)
+            guard case .identifier(let name) = token.kind else { return r }
+            let line = token.line
             try advance()
+            r = send(r, name, [], line: line, eventual: eventual)
         }
-        return r
     }
 
     mutating func parseBinaryMessages(_ receiver: Node) throws(CompileError) -> Node {
         var r = receiver
         while true {
-            let op: String
-            switch token.kind {
-            case .binary(let b): op = b
-            case .bar: op = "|"
-            default: return r
-            }
-            let line = token.line
-            try advance()
-            let a = try parseUnaryMessages(try parsePrimary())
-            let start = r.start
-            r = SendNode(r, op, [a], line: line)
-            r.start = start
-            r.end = lastEnd
+            let eventual = try takeArrow(before: .binary, to: r)
+            let line = tokenLine()
+            guard let op = try takeOperator() else { return r }
+            r = send(r, op, [try parseUnaryMessages(try parsePrimary())], line: line, eventual: eventual)
         }
     }
 
@@ -1027,8 +1136,7 @@ struct Parser {
         switch token.kind {
         case .binary("-") where allowNegative:
             // `-` directly followed by a number
-            let p = scanner.pos
-            guard p < scanner.bytes.count, scanner.bytes[p] >= 48, scanner.bytes[p] <= 57, token.end == p else { return nil }
+            guard negativeNumberFollows else { return nil }
             try advance()
             switch token.kind {
             case .integer(_, let mag):
@@ -1105,18 +1213,27 @@ struct Parser {
                     try advance()
                 }
                 out.append(.symbol(s))
-            case .binary(let b) where !(b == "-" && scanner.pos < scanner.bytes.count && token.end == scanner.pos
-                                        && scanner.bytes[scanner.pos] >= 48 && scanner.bytes[scanner.pos] <= 57):
-                try advance()
-                out.append(.symbol(b))
-            case .bar:
-                try advance()
-                out.append(.symbol("|"))
+            case .binary where !negativeNumberFollows, .bar, .arrow:
+                out.append(try parseOperatorSymbol())
             default:
                 guard let l = try parseLiteralToken(allowNegative: true) else { throw fail("unexpected token in a literal array") }
                 out.append(l)
             }
         }
+    }
+
+    /// An operator as a Symbol in a literal array: `|` and the arrow, which
+    /// are tokens of their own, are Symbols there too.
+    @inline(never)
+    mutating func parseOperatorSymbol() throws(CompileError) -> Literal {
+        let name: String
+        switch token.kind {
+        case .binary(let b): name = b
+        case .arrow: name = "<-"
+        default: name = "|"
+        }
+        try advance()
+        return .symbol(name)
     }
 
     mutating func parseByteArrayBody() throws(CompileError) -> Literal {

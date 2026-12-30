@@ -514,3 +514,227 @@ f ^<Pointer> <cfunction: 'f'>
 f ^<TimeVal[Int8]> <cfunction: 'f'>
 
 f: p <Pointer[Int32]> ^<Pointer[Void]> <cfunction: 'f'>
+
+f: x ^ x <- foo
+
+f: x ^ x<-foo
+
+f: x ^ x <- "a comment"
+	foo
+
+f: x with: y ^ x <- + y
+
+f: x with: y ^ x <- | y
+
+f: x with: y ^ x <- at: 1 put: y
+
+f: x x <- foo
+
+f: session ^ session <- profile <- name
+
+f: x with: y ^ x + y <- size
+
+f: x with: y ^ x + y <- at: a
+
+f: x with: y ^ x + y <- * a
+
+f: x with: y ^ x <- foo + y <- bar: a
+
+f: x with: y ^ x <- + y bar
+
+f: x ^ x <- foo bar
+
+f: x with: y ^ x foo: y <- bar
+
+f: x with: y ^ x foo: y <- + 1 bar: y <- baz
+
+f: x with: y ^ x <- foo: (y <- bar: 1) bar: 2
+
+f: x ^ x <- foo; <- bar; baz
+
+f: x ^ x foo; <- at: 1 put: 2; <- + 3; yourself
+
+f: x x + 1; <- size
+
+f: x ^ x <- ifTrue: [1]
+
+f: x ^ x <- ifTrue: [1] ifFalse: [^ 2]
+
+f: x ^ x <- and: [x]
+
+f: x ^ x <- ifNil: [1]
+
+f: x ^ x <- ifNotNil: [:e | e]
+
+f: x x <- timesRepeat: [a := x]
+
+f: x ^ [x] <- whileTrue
+
+f: x ^ [x] <- whileTrue: [a]
+
+f: x ^ [x] <- repeat
+
+f: x ^ 1 <- to: x do: [:i | i]
+
+f: x ^ 1 <- to: x by: 2 do: [:i | i]
+
+f: x | t | t := 0. x <- ifTrue: [t := t + 1]. ^ t
+
+f: x ^ x <- + 1
+
+f: x ^ x <- size
+
+f: x ^ x <- at: 1
+
+f: x ^ x <- value
+
+f: x ^ x <- == nil
+
+f: x ^ x <- isNil
+
+f: x ^ x foo; <- ifTrue: [1]
+
+f: x ^ x <- foo ifTrue: [1]
+
+f: x ^ x <- - 1
+
+f: x ^ x <- - -1
+
+f: x ^ [:e | e <- foo]
+
+f: x ^ {x <- foo. x <- + 1}
+
+f: x a := x <- foo. ^ self <- bar: super baz
+
+f: x with: y x <- y
+
+f: x ^ x <-1
+
+f: x ^ x<-1
+
+f: x ^ x <-1.5
+
+f: x with: y ^ x <-- y
+
+f: x with: y ^ x <-= y
+
+f ^ #<-
+
+f ^ #(<- 1)
+
+f ^ #(foo <- bar)
+
+f ^ #(#<- (<-))
+
+f ^ #(<-1)
+
+f ^ #(<--1)
+
+f: x ^ x <- 5
+
+f: x ^ x <- (x)
+
+f: x ^ x <- .
+
+f: x ^ x <-
+
+f: x ^ x <- 'a'
+
+f: x ^ x <- #a
+
+f: x ^ x <- [x]
+
+f: x ^ x <- {x}
+
+f: x ^ x <- ^ x
+
+f: x ^ x <- ; foo
+
+f: x ^ x <- <- foo
+
+f: x ^ (x <- )
+
+f: x ^ x foo <- 5
+
+f: x ^ x + x <- 5
+
+f: x ^ x foo; <- 5
+
+f: x ^ x <- -1
+
+f: x ^ x <--1
+
+f: x ^ x <- -1.5
+
+f: x ^ x foo: x <- 5
+
+f: x ^ x foo: x <- -1
+
+f: x ^ x foo: x <- bar: x
+
+f: x ^ x foo: 1 <- bar: 2
+
+f: x ^ x <- foo: 1 <- bar: 2
+
+f: x ^ x at: 1 put: 2 <- at: 3
+
+f: x ^ x yourself; foo: 1 <- bar: 2
+
+f ^ super <- foo
+
+f ^ super <- + 1
+
+f ^ super <- foo: 1
+
+f ^ super <- ifTrue: [1]
+
+f ^ (super) <- foo
+
+f ^ 1 + super <- foo
+
+f ^ super <- foo; bar
+
+f ^ super foo; <- bar
+
+f ^ super foo; bar; <- baz: 1
+
+<- x ^ x
+
+<- ^ 1
+
+f ^ <- foo
+
+f: x <- foo
+
+f: x ^ x + <- foo
+
+f: x ^ x foo: <- bar
+
+f: x ^ x foo; <- bar baz
+
+f: x ^ x; <- foo
+
+f: x
+	^ x
+		<-
+		5
+
+f: x
+	^ x
+		<-
+		-1
+
+f: x
+	^ x foo: 1
+		<-
+		bar: 2
+
+f
+	^ super
+		<-
+		foo
+
+f
+	^ super foo;
+		<-
+		bar

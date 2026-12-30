@@ -22,6 +22,10 @@ enum NestedConstruct: String, CaseIterable, CustomTestStringConvertible {
     /// closures (the syntax fuzzer's input of 2026-12-17: each closure's
     /// code generation holds an inlined body's, with a return in both).
     case inlinedBlocks, inlinedInClosures
+    /// The arrow (docs/modules/eventual-send.md): nesting in a cascade's
+    /// later parts and in a binary message's operand, which the arrow's
+    /// lookahead must not make dearer, and in an eventual send's arguments.
+    case cascadeArguments, binaryOperands, eventualArguments
 
     var testDescription: String { rawValue }
 
@@ -45,6 +49,9 @@ enum NestedConstruct: String, CaseIterable, CustomTestStringConvertible {
         case .inlinedInClosures:
             let open = (0..<d).map { $0 % 2 == 0 ? "x k: [^ " : "x ifNil: [^ " }.joined()
             return "f: x ^ " + open + "1" + rep("]", d)
+        case .cascadeArguments: return "f ^ " + rep("1 a; k: (", d) + "1" + rep(")", d)
+        case .binaryOperands: return "f ^ " + rep("1 + (", d) + "1" + rep(")", d)
+        case .eventualArguments: return "f ^ " + rep("1 <- k: (", d) + "1" + rep(")", d)
         case .typeParentheses: return "f: x <" + rep("(", d - 1) + "A" + rep(")", d - 1) + "> ^ x"
         }
     }

@@ -1,4 +1,4 @@
-"The compiler in Smalltalk: parse (Parser), analyse (scopes, captures, temp vectors), generate and assemble (BytecodeGenerator) a method of a class into CompiledCode. It follows the bootstrap compiler's rules exactly (Sources/KajoCompiler/Compiler.swift); CompilerTest compiles every method of the image with it and compares the result with the installed method, which the bootstrap compiled."
+"The compiler in Smalltalk: parse (Parser), analyse (scopes, captures, temp vectors), generate and assemble (BytecodeGenerator) a method of a class into CompiledCode. It follows the bootstrap compiler's rules exactly (Sources/KajoCompiler/Compiler.swift); CompilerTest compiles every method of the image with it and compares the result with the installed method, which the bootstrap compiled. An eventual send, receiver <- foo: a bar: b (docs/modules/eventual-send.md), is the ordinary send receiver eventualSend: #foo:bar: withArguments: {a. b}: never inlined, never a special send, in a cascade each part for itself."
 Class {
 	#name : #Compiler,
 	#superclass : #Object,
@@ -210,7 +210,7 @@ Compiler >> declare: aName kind: aKind in: aScope line: n [
 { #category : #analysis }
 Compiler >> inlinable: s [
 	| a sel |
-	s isSuper ifTrue: [^ false].
+	(s isSuper or: [s isEventual]) ifTrue: [^ false].
 	a := s arguments.
 	sel := s selector.
 	(#(#ifTrue: #ifFalse: #and: #or: #ifNil: #timesRepeat:) includes: sel) ifTrue: [^ self isBlock: a first args: 0].
@@ -483,24 +483,33 @@ Compiler >> gen: aNode in: r on: e value: wantValue [
 				b := self chainOfAnalysed: aNode.
 				self gen: b first in: r on: e value: true.
 				(b at: 2) do: [:t |
-					t arguments do: [:x | self gen: x in: r on: e value: true].
-					e add: {#source. t sourceStart. t sourceEnd}.
-					self send: t selector arguments: t arguments size on: e]].
+					t isEventual
+						ifTrue: [self genEventual: t selector arguments: t arguments start: t sourceStart end: t sourceEnd in: r on: e]
+						ifFalse: [
+							t arguments do: [:x | self gen: x in: r on: e value: true].
+							e add: {#source. t sourceStart. t sourceEnd}.
+							self send: t selector arguments: t arguments size on: e]]].
 		wantValue ifFalse: [self emit: e op: #pop].
 		^ self].
 	c == CascadeNode ifTrue: [^ self genCascade: aNode in: r on: e value: wantValue].
 	c == BraceNode ifTrue: [
-		self emit: e op: #pushNewArray a: aNode elements size.
-		aNode elements doWithIndex: [:x :i |
-			self emit: e op: #dup.
-			self pushLiteral: i on: e.
-			self gen: x in: r on: e value: true.
-			self emit: e op: #atPut.
-			self emit: e op: #pop].
+		self genArray: aNode elements in: r on: e.
 		wantValue ifFalse: [self emit: e op: #pop].
 		^ self].
 	c == BlockNode ifTrue: [wantValue ifTrue: [self genClosure: aNode in: r on: e]. ^ self].
 	^ self fail: 'unknown node' line: aNode line
+]
+
+{ #category : #generation }
+Compiler >> genArray: nodes in: r on: e [
+	"A new Array of the nodes' values, in order."
+	self emit: e op: #pushNewArray a: nodes size.
+	nodes doWithIndex: [:x :i |
+		self emit: e op: #dup.
+		self pushLiteral: i on: e.
+		self gen: x in: r on: e value: true.
+		self emit: e op: #atPut.
+		self emit: e op: #pop]
 ]
 
 { #category : #generation }
@@ -511,11 +520,14 @@ Compiler >> genCascade: aNode in: r on: e value: wantValue [
 	aNode messages doWithIndex: [:m :k | | last |
 		last := k = aNode messages size.
 		last ifFalse: [self emit: e op: #dup].
-		(m at: 2) do: [:x | self gen: x in: r on: e value: true].
-		e add: {#source. m at: 4. m at: 5}.
-		isSuper
-			ifTrue: [e add: {#send. #sendSuper. m first. (m at: 2) size}]
-			ifFalse: [self send: m first arguments: (m at: 2) size on: e].
+		(m at: 6)
+			ifTrue: [self genEventual: m first arguments: (m at: 2) start: (m at: 4) end: (m at: 5) in: r on: e]
+			ifFalse: [
+				(m at: 2) do: [:x | self gen: x in: r on: e value: true].
+				e add: {#source. m at: 4. m at: 5}.
+				isSuper
+					ifTrue: [e add: {#send. #sendSuper. m first. (m at: 2) size}]
+					ifFalse: [self send: m first arguments: (m at: 2) size on: e]].
 		last ifFalse: [self emit: e op: #pop]].
 	wantValue ifFalse: [self emit: e op: #pop]
 ]
@@ -546,6 +558,15 @@ Compiler >> genClosure: aNode in: r on: e [
 			ifTrue: [self emit: e op: #pushTemp a: (item real == r ifTrue: [item vectorTemp] ifFalse: [r copiedIndex: item])]
 			ifFalse: [self emit: e op: #pushTemp a: (item real == r ifTrue: [item index] ifFalse: [r copiedIndex: item])]].
 	e add: {#closure. code. s copied size}
+]
+
+{ #category : #generation }
+Compiler >> genEventual: aSelector arguments: nodes start: start end: end in: r on: e [
+	"<- message to the receiver on the stack: one ordinary send, marked with the range of the whole."
+	self pushLiteral: aSelector on: e.
+	self genArray: nodes in: r on: e.
+	e add: {#source. start. end}.
+	self send: #eventualSend:withArguments: arguments: 2 on: e
 ]
 
 { #category : #generation }

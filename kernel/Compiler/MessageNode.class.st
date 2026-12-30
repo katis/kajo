@@ -1,3 +1,4 @@
+"A send. isEventual: it was written with the arrow, receiver <- message (docs/modules/eventual-send.md), and compiles as the ordinary send eventualSend:withArguments:, never inlined."
 Class {
 	#name : #MessageNode,
 	#superclass : #ParseNode,
@@ -6,7 +7,8 @@ Class {
 		'selector',
 		'arguments',
 		'inlined',
-		'hidden'
+		'hidden',
+		'eventual'
 	]
 }
 
@@ -23,6 +25,11 @@ MessageNode >> beInlined [
 { #category : #accessing }
 MessageNode >> hidden [
 	^ hidden
+]
+
+{ #category : #accessing }
+MessageNode >> isEventual [
+	^ eventual
 ]
 
 { #category : #accessing }
@@ -46,15 +53,21 @@ MessageNode >> selector [
 ]
 
 { #category : #accessing }
-MessageNode >> setReceiver: r selector: s arguments: a [
+MessageNode >> setReceiver: r selector: s arguments: a eventual: aBoolean [
 	receiver := r.
 	selector := s.
 	arguments := a.
 	inlined := false.
+	eventual := aBoolean.
 	hidden := OrderedCollection new
 ]
 
 { #category : #accessing }
 MessageNode class >> receiver: r selector: s arguments: a line: n [
-	^ self new setReceiver: r selector: s arguments: a; line: n; yourself
+	^ self receiver: r selector: s arguments: a line: n eventual: false
+]
+
+{ #category : #accessing }
+MessageNode class >> receiver: r selector: s arguments: a line: n eventual: aBoolean [
+	^ self new setReceiver: r selector: s arguments: a eventual: aBoolean; line: n; yourself
 ]

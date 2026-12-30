@@ -1,4 +1,4 @@
-"Smalltalk method syntax to tokens: the bootstrap compiler's scanner (Sources/KajoCompiler/Syntax.swift) in Smalltalk, token for token. Positions are byte offsets into the source String. Token kinds are Symbols: #identifier #keyword #binary #integer #float #string #character #symbol #literalArrayStart #byteArrayStart #assign #caret #period #semicolon #colon #leftParen #rightParen #leftBracket #rightBracket #leftBrace #rightBrace #bar #end. Identifiers follow the bootstrap's one rule, asked of the VM (primitive 171, Scanner class>>identifierClassOf:, the review fixes, part 2): a letter (ASCII A-Z, a-z, _ or a Unicode alphabetic scalar) starts one, and letters, ASCII digits and other numeric scalars continue it."
+"Smalltalk method syntax to tokens: the bootstrap compiler's scanner (Sources/KajoCompiler/Syntax.swift) in Smalltalk, token for token. Positions are byte offsets into the source String. Token kinds are Symbols: #identifier #keyword #binary #integer #float #string #character #symbol #literalArrayStart #byteArrayStart #assign #caret #period #semicolon #colon #leftParen #rightParen #leftBracket #rightBracket #leftBrace #rightBrace #bar #arrow #end. The arrow is a binary run of exactly <- (docs/modules/eventual-send.md): receiver <- message sends the message eventually. It is no selector: #<- and <- in a literal array are the Symbol, a longer run (<--) is an ordinary operator, and x <-1 is x < -1, since a - before a digit ends a run. Identifiers follow the bootstrap's one rule, asked of the VM (primitive 171, Scanner class>>identifierClassOf:, the review fixes, part 2): a letter (ASCII A-Z, a-z, _ or a Unicode alphabetic scalar) starts one, and letters, ASCII digits and other numeric scalars continue it."
 Class {
 	#name : #Scanner,
 	#superclass : #Object,
@@ -128,6 +128,7 @@ Scanner >> next [
 				whileTrue: [position := position + 1].
 		name := source copyFrom: s to: position - 1.
 		name = '|' ifTrue: [^ self token: #bar value: nil].
+		name = '<-' ifTrue: [^ self token: #arrow value: nil].
 		^ self token: #binary value: name].
 	^ self fail: 'unexpected character'
 ]

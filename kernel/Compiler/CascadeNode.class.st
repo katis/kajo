@@ -1,4 +1,4 @@
-"messages: Arrays of selector, arguments, line and the source range (start, end; module 9b)."
+"messages: Arrays of selector, arguments, line and the source range (start, end; module 9b), and whether the part was written with an arrow of its own (docs/modules/eventual-send.md)."
 Class {
 	#name : #CascadeNode,
 	#superclass : #ParseNode,

@@ -51,6 +51,13 @@ import KajoVM
 //   first-use order with duplicates merged (the assembler), pragmas last.
 // - The special selectors (`Opcode.specialSelector`) compile to their
 //   opcodes, never under `super` or in a cascade's... no: in cascades too.
+// - The arrow (docs/modules/eventual-send.md). `r <- foo: a bar: b` is the
+//   ordinary send `r eventualSend: #foo:bar: withArguments: {a. b}`: the
+//   receiver, the selector as a literal Symbol, a new Array of the
+//   arguments in order, one send, marked with the range of the whole.
+//   Whatever its selector it is never inlined (its blocks are real blocks)
+//   and never a special send; in a cascade each part for itself. To
+//   `super` it is an error, which the parser gives.
 // - A pure expression for effect (a literal, a variable, a block) emits
 //   nothing.
 // - Blocks are numbered in the order their closures are generated
@@ -281,7 +288,7 @@ struct Compiler {
 
     /// Whether a send compiles inline (the rules at the top of the file).
     static func inlinable(_ s: SendNode) -> Bool {
-        if s.isSuper { return false }
+        if s.isSuper || s.isEventual { return false }
         let a = s.arguments
         switch s.selector {
         case "ifTrue:", "ifFalse:", "and:", "or:", "ifNil:", "timesRepeat:":
@@ -526,7 +533,7 @@ struct Compiler {
         case let c as CascadeNode:
             try genCascade(c, r, e, value: value)
         case let a as ArrayNode:
-            try genArray(a, r, e, value: value)
+            try genArray(a.elements, line: a.line, r, e, value: value)
         case let b as BlockNode:
             if value { try genClosure(b, r, e) }
         default:
@@ -586,6 +593,10 @@ struct Compiler {
             let (start, sends) = Compiler.chain(s)
             try gen(start, r, e, value: true)
             for t in sends {
+                if t.isEventual {
+                    try genEventual(t.selector, t.arguments, start: t.start, end: t.end, r, e, t.line)
+                    continue
+                }
                 for a in t.arguments { try gen(a, r, e, value: true) }
                 e.emit(.source(t.start, t.end), t.line)
                 send(t.selector, t.arguments.count, e, t.line)
@@ -601,26 +612,44 @@ struct Compiler {
         for (k, m) in c.messages.enumerated() {
             let last = k == c.messages.count - 1
             if !last { e.op(.dup, 0, 0, m.line) }
-            for a in m.arguments { try gen(a, r, e, value: true) }
-            e.emit(.source(m.start, m.end), m.line)
-            if isSuper { e.emit(.send(.sendSuper, m.selector, m.arguments.count), m.line) }
-            else { send(m.selector, m.arguments.count, e, m.line) }
+            if m.eventual {
+                try genEventual(m.selector, m.arguments, start: m.start, end: m.end, r, e, m.line)
+            } else {
+                for a in m.arguments { try gen(a, r, e, value: true) }
+                e.emit(.source(m.start, m.end), m.line)
+                if isSuper { e.emit(.send(.sendSuper, m.selector, m.arguments.count), m.line) }
+                else { send(m.selector, m.arguments.count, e, m.line) }
+            }
             if !last { e.op(.pop, 0, 0, m.line) }
         }
         if !value { e.op(.pop, 0, 0, c.line) }
     }
 
+    /// A new Array of the nodes' values, in order.
     @inline(never)
-    mutating func genArray(_ a: ArrayNode, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
-        e.op(.pushNewArray, a.elements.count, 0, a.line)
-        for (i, x) in a.elements.enumerated() {
+    mutating func genArray(_ elements: [Node], line: Int, _ r: Scope, _ e: Emitter, value: Bool) throws(CompileError) {
+        e.op(.pushNewArray, elements.count, 0, line)
+        for (i, x) in elements.enumerated() {
             e.op(.dup, 0, 0, x.line)
             pushInteger(Int64(i + 1), e, x.line)
             try gen(x, r, e, value: true)
             e.op(.atPut, 0, 0, x.line)
             e.op(.pop, 0, 0, x.line)
         }
-        if !value { e.op(.pop, 0, 0, a.line) }
+        if !value { e.op(.pop, 0, 0, line) }
+    }
+
+    /// What an eventual send is a send of.
+    static let eventualSelector = "eventualSend:withArguments:"
+
+    /// `<- message` to the receiver on the stack (the rule at the top).
+    @inline(never)
+    mutating func genEventual(_ selector: String, _ arguments: [Node], start: Int, end: Int,
+                              _ r: Scope, _ e: Emitter, _ line: Int) throws(CompileError) {
+        e.emit(.pushLiteral(.symbol(selector)), line)
+        try genArray(arguments, line: line, r, e, value: true)
+        e.emit(.source(start, end), line)
+        send(Compiler.eventualSelector, 2, e, line)
     }
 
     func send(_ selector: String, _ argc: Int, _ e: Emitter, _ line: Int) {
