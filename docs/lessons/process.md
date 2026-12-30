@@ -390,3 +390,9 @@ the next person does.
    out. The arrow's prompt said most sources with `<-` compiled as a
    send of the operator; they compiled only where a variable or a
    literal followed (decision 164).
+ - A failure that only counts gets its words in the same module that
+   looks for its cause, whatever the reading finds. NAT-15's failure
+   kept no message; the study read the cause out of the code the same
+   morning, and the message still went in: four `linux` runs after it
+   were green, and the next red names its caller without a rerun
+   (decision 165).

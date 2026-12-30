@@ -834,3 +834,8 @@ the next person does.
    argument and read exactly what keyword arguments read; the dearest
    new path was a block in the argument, through the new code
    generation, and the review found it missing (decision 164).
+ - A case that shows a fault by making the faulty steps itself is
+   evidence, not the fix's test. The case for the port table copied
+   `join`'s two lines apart: a right `join` would leave it red or not
+   compiling, and in a whole suite it would make the fault in another
+   test. It stays out of the tree and runs alone (decision 165).

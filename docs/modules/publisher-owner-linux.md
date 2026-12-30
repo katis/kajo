@@ -7,6 +7,8 @@ in order": a follow-up for a red a module's verification met (decision
 164). A study with one small change to a slow path of the VM core: the
 failure says who. No fix is asked before the cause is known.
 
+Recorded: decision 165.
+
 ## What happened
 
 `linux` on 796dbdfd, the VM tests under load (`vm-tests-load`, twelve

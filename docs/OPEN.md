@@ -10,20 +10,21 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The native verifier's failure on Linux (164): the VM tests under
-   load were red once on 2026-12-30, on a commit that changed nothing
-   in the VM: `randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends`,
-   config `collectEveryAllocation`, seed 2, one counted failure with no
-   message kept. Green in the run after it and in the six runs before
-   whose lines are kept. By reading, the one failure that keeps no
-   message is NAT-15's, the publishing thread's own state used by
-   another thread; on Linux the port that check compares comes from a
-   table (`Platform/LinuxThreads.swift`). Briefed
-   (`docs/modules/publisher-owner-linux.md`), not built: every use of
-   the state is read against the thread that makes it, the port table
-   against a thread whose port could change, and that failure keeps a
-   message naming the owner word and the caller. No fix before the
-   cause is known.
+1. A thread's port on Linux (165): a live thread's port can change.
+   `PlatformThread.join` and `detach` (`Platform/LinuxThreads.swift`)
+   remove the port table's entry of a `pthread_t` after glibc may have
+   given that value to a new thread; that thread's next look gives it
+   another port. Shown on Linux by a case kept out of the tree (port 2,
+   then 3, in the first round). NAT-15 compares ports, so the compile
+   thread's own uses are then refused: the red run of 2026-12-30 (164),
+   by reading, once in the twelve loaded `linux` runs whose lines are
+   kept. Until it is fixed a `linux` run can be red on any test that
+   expects no native verifier failure while a compile thread lives; such
+   a red now prints who, and is read for the words `the publishing
+   thread itself, whose port changed` before anything else. The fix, to
+   be briefed: a thread's port is its own for its life, a creator is
+   answered the thread's own, a port names its thread or nothing; with
+   it the marker's port (below, thin) and the table that never empties.
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
@@ -265,6 +266,17 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - On Linux the marker's CPU time can read 0 (165): a creator can be
+   answered an ended thread's port (an entry a raw `pthread_join` left,
+   as the tests' `TestThread` does), and `startMarkerThread` stores it
+   over the marker's own in a narrow order. The CPU lines of
+   `aParkedVMDoesNotWakeItsMarker` and of the marker in
+   `aParkedVMDoesNotWakeItsYoungCollector` then pass without measuring.
+   By reading; it goes with item 1's fix.
+ - No test in the tree reaches NAT-15's words "the publishing thread
+   itself, whose port changed", nor the Linux `hasPort` behind them
+   (165); the kept case reached `hasPort` once in a container. With the
+   fix they get a test or go.
  - The native kernel's size ceiling (164): `native-cc` reads 4 491 184
    text bytes against 4 513 071, so 21 887 bytes of room. The next
    module that adds kernel methods may pass it; whether test classes
@@ -620,7 +632,10 @@ Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer.
 The arrow (164): no night, no sanitizer, no device, no weekly run;
-`linux` red once and green once (item 1).
+`linux` red once (item 1) and green five times since, four of them on
+165's commit.
+NAT-15's message (165): no night, no sanitizer, no device, no weekly
+run.
 The start-over bound (163), the lookup step (162), the polled reads
 (160), the watcher's count kept across its sleep (158) and a primitive
 that starts over (159) with its repaired tests: one green night has

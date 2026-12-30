@@ -33,3 +33,13 @@ the next person does.
    rounds on Linux and 1 of 2000 on the Mac: rare is not absent, and the
    Mac's one round is why the fix is in the shared test and not a Linux
    row.
+ - A table keyed by a `pthread_t` gives the entry up before the value
+   can be another thread's, or is not keyed by it. After `pthread_join`
+   returns, glibc gives the value to the next thread made; the port
+   table removed its entry one line later, and a thread made in between
+   read port 2 and then 3. A check that compares ports then refused the
+   thread's own uses, once in twelve loaded runs (decision 165).
+ - An order only one system has is made on that system, by hand, before
+   rounds are counted on the other. Seventy loaded rounds on the Mac
+   could not show what Linux's table does; the two faulty steps pulled
+   apart in a container showed it in the first round (decision 165).
