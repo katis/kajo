@@ -124,9 +124,10 @@ Promise >> breakApartWith: anException <Exception> ^<Self> [
 { #category : #carrying }
 Promise >> hearOfEnd: aBlock <[Promise, ^Dynamic]> ^<Self> [
 	"Run aBlock with the promise once, however it ends, as whenOver: does, for the one who carries it: that is not asking, so an error that nobody asks for is still the group's. The block runs in the Process that ends the promise, never on the event loop for the sender's sake, and also when the whole group is cancelled. It is short and waits for nothing."
-	carrier isNil ifFalse: [^ self error: 'the promise has a carrier already'].
 	[] ensure: [ | now |
-		signal critical: [(now := state notNil) ifFalse: [carrier := aBlock]].
+		signal critical: [(now := state notNil) ifFalse: [ | before |
+			before := carrier.
+			carrier := before isNil ifTrue: [aBlock] ifFalse: [[:p | [before cull: p] ensure: [aBlock cull: p]]]]].
 		now ifTrue: [aBlock cull: self]]
 ]
 

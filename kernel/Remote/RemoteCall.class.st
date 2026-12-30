@@ -20,9 +20,10 @@ Class {
 		'waitsOn',
 		'result',
 		'passes',
-		'rule',
+		'kind',
 		'raw',
 		'references',
+		'passingOn',
 		'finished',
 		'settled',
 		'failure',
@@ -74,6 +75,7 @@ RemoteCall >> setConnection: aConnection id: anInteger selector: aSymbol chain: 
 	holes := #().
 	needsNoLine := false.
 	cancelled := false.
+	passingOn := false.
 	finished := false.
 	passes := false.
 	settled := false
@@ -97,6 +99,12 @@ RemoteCall >> failure: anError [
 { #category : #answer }
 RemoteCall >> isSettled [
 	^ settled
+]
+
+{ #category : #answer }
+RemoteCall >> kind [
+	"How the answer went by reference."
+	^ kind
 ]
 
 { #category : #answer }
@@ -127,11 +135,6 @@ RemoteCall >> result [
 ]
 
 { #category : #answer }
-RemoteCall >> rule [
-	^ rule
-]
-
-{ #category : #answer }
 RemoteCall >> settleWith: anErrorOrNil [
 	"Only the answer is kept."
 	failure := anErrorOrNil.
@@ -147,7 +150,7 @@ RemoteCall >> settleWith: anErrorOrNil [
 
 { #category : #answer }
 RemoteCall >> value [
-	"The promise of the answer, for a call that has it as an argument; made for the first that has. It never leaves the connection, so nobody gives it a block."
+	"Inside the lock: the promise of the answer as the called side has it, for a call that has it as an argument, and for who finds it in an answer; made for the first. Somebody may have given it a block, so it is settled apart."
 	value isNil ifTrue: [
 		value := Promise new.
 		settled ifTrue: [failure isNil ifTrue: [value resolve: result] ifFalse: [value breakWith: failure]]].
@@ -249,6 +252,12 @@ RemoteCall >> isCancelled [
 ]
 
 { #category : #running }
+RemoteCall >> isPassingOn [
+	"Whether the running Process sends this call's message on: the promise of that has no limit of its own."
+	^ passingOn
+]
+
+{ #category : #running }
 RemoteCall >> isToRun [
 	"Neither refused, nor broken with what it was sent to, nor cancelled."
 	^ failure isNil and: [cancelled not]
@@ -262,12 +271,15 @@ RemoteCall >> method: aMethod needsNoLine: aBoolean [
 
 { #category : #running }
 RemoteCall >> passOn [
-	"To a block, which runs. To what a promise becomes, or over the Remote's own connection: sent in this call's place in the line, so in the order of the calls, and then the line goes on. Nobody else has that promise, so it ends with this call."
-	| p |
-	target isBlock ifTrue: [^ target valueWithArguments: arguments].
-	p := ((target isKindOf: Promise) ifTrue: [target value] ifFalse: [target]) eventualSend: selector withArguments: arguments.
+	"To a block, which runs. To what a promise becomes, or over the Remote's own connection: sent in this call's place in the line, so in the order of the calls, and then the line goes on. Nobody else has that promise, so it ends with this call, wherever a cancel lands: the send is one exit block, and what follows it is watched from before it. It has no limit of its own: this call has one, which its sender may have changed, and ends it."
+	| receiver p |
+	target class == BlockClosure ifTrue: [^ target valueWithArguments: arguments].
+	receiver := (RemoteConnection is: target a: Promise) ifTrue: [target value] ifFalse: [target].
+	^ [[] ensure: [
+		passingOn := true.
+		[p := receiver eventualSend: selector withArguments: arguments] ensure: [passingOn := false]].
 	connection leaveLine: self.
-	^ [p value] ifCurtailed: [p cancel]
+	p value] ifCurtailed: [p isNil ifFalse: [p cancel]]
 ]
 
 { #category : #running }
@@ -275,14 +287,14 @@ RemoteCall >> run [
 	"The method that runs is the one whose mark was read: one compiled again meanwhile is for the next call. An answer that is a promise frees the line and is waited for."
 	holes do: [:h | (h at: 1) at: (h at: 2) put: (h at: 3) value].
 	result := method isNil ifTrue: [self passOn] ifFalse: [method valueWithReceiver: target arguments: arguments].
-	[result isKindOf: Promise] whileTrue: [
+	[RemoteConnection is: result a: Promise] whileTrue: [
 		connection leaveLine: self.
 		result := result value].
 	references := OrderedCollection new.
 	raw := connection flatten: result into: references.
 	(raw class == Array and: [(raw at: 1) == #reference]) ifTrue: [
 		passes := true.
-		rule := raw at: 3].
+		kind := raw at: 3].
 	finished := true
 ]
 

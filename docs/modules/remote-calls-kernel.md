@@ -227,14 +227,36 @@ probe (`probe/`, `probe-cancel.txt`):
    may be long.
  - **An object has a line for each connection it was given out over.** Two
    clients of one server object, each with a connection, may be inside it at
-   once. The try had one connection at a time and did not meet this.
+   once. The try had one connection at a time and did not meet this. **One
+   client over one connection can be inside it twice too**: a reference that
+   goes home is the object itself, and what is sent to it there goes over the
+   local connection, into a second line (the review's
+   `testHOverlapOverPair`). A callback that comes that way is let in by the
+   other line and not by the rule of re-entry.
+ - **Two ordinary shapes stand still until the limit**, though the call that
+   comes back is part of what is waited for:
+   `a <- echo: (b <- askBack: a)`, where `echo:` has the line of `a` while it
+   waits for its argument (the review's `testEArgumentThatAsksBack`; with
+   `(b <- askBack: a) value` it answers); and a served method that waits
+   through a group, `TaskGroup run: [:g | other <- askBack: self]` or `value`
+   in a task it spawned (`testDCallbackThroughRun`). Neither wait steps aside
+   from the line. The try did the same, and part 1 of the design recommends
+   the first form. It is a change to the line's rule and wants its own brief.
+ - **A cancel does not go behind a promise that a call answered with**
+   (`testGCancelOfAnsweredPromise`): the call is over, and others may have
+   the promise.
+ - **A marked method with a primitive cannot be called**: the way a checked
+   method is run refuses it. A method that sends it can.
  - **A call whose Process dies of a VM error is found by the limit**, not at
    once: nobody waits on a connection's group for it, and who waits is who
    looks for the dead (TASK-20). The cancel that follows the limit has a
    Process wait for the task, so the object's line goes on
    (`broken/dead-call-keeps-line.txt` is the hang without that).
  - **The limit holds for a message to a task's promise too**: 30 seconds from
-   the send, also when it is the task that takes long. `within:` gives more.
+   the send, also when it is the task that takes long. D9 speaks of another
+   image; this extends it. `within:` gives more.
+ - **A task that died as an argument's promise is found by the limit**: no
+   Process waits for such a promise any more, and only a wait finds the dead.
  - A table with thousands of calls under way at once is slow: 3000 messages
    to one another's answers take 0.4 s, 20 000 take 9. By reading, a removal
    from a Dictionary with consecutive numbers as keys moves the rest of its
@@ -285,7 +307,20 @@ Closed, all in Smalltalk:
 own, so that nothing runs in the one that reads messages; `beAsked` says
 that an error goes on by another way, so that `r <- a <- b` with a failing
 `a` tells its error once. `TaskGroup outermost` is a group inside no other,
-which a connection's is.
+which a connection's is. `Promise class>>new` is typed `^<Instance>` now, so
+that a subclass's is its own.
+
+**The task group's model and a group inside no other.** Claim 3 and
+`waitRefusesOuter` refuse a `wait` for a group around the sender's. In the
+model a group is always inside the one it is made in (`whereMade`), so a
+group that a task makes and that is inside none is not in it. Its page lists
+the case as not modelled: a longer-lived independent group whose task's
+`wait` "is refused too, though it could end". By reading, `outermost` takes
+that refusal away and no claim with it: the maker's group does not wait for
+the new one, so the tasks of the two are to each other as those of two
+groups that a Process outside made. Two such that wait for each other wait
+for ever, which the page has under "Does not hold". `outer` is set where a
+group is made, and no message changes it.
 
 ### What differs from the try
 
@@ -314,6 +349,26 @@ which a connection's is.
    test of the count of messages printed and asserted nothing; it is not
    here either. The other 40 are, most of them with more in them.
 
+**After the review** (`review-findings.md`; the tests on the classes as they
+were are in `fixes/`, one file each):
+
+ - Passing a message on is one exit block and is watched from before it. A
+   cancel that landed between the send and the wait left the inner call
+   running for nobody.
+ - The inner promise has no limit of its own: the call that passed the
+   message on has one, its sender may change it, and its end ends the inner.
+ - The promise of a call that is found in an answer is settled apart, and
+   broken when the connection ends.
+ - No Process waits for a promise that was given as an argument: its end is
+   heard (`hearOfEnd:`, which takes any number of blocks now). When the call
+   is over the other side is told to keep it no longer.
+ - `resolve:` or `breakWith:` by hand on a call's promise ends the call as a
+   cancel does, since nobody waits for the answer any more. It was that or a
+   refusal; both messages are public on every other promise, and D4 has one
+   kind of promise.
+ - What an object is, is read from its class outside the lock and goes with
+   the reference (`kindOf:`). A Fraction is looked into.
+
 A first form of the queue read whether it was empty outside its lock: two
 readers could take one batch, and a count came back twice. The try's test of
 cancels anywhere found it in 7 runs of 8 with 8 workers
@@ -336,13 +391,18 @@ nobody opens the gate until the limit has passed.
 ### Each rule taken out
 
 One change by hand on a copy of `kernel/`, the suite run, the output kept
-under `broken/` with what was changed (`broken/summary-*.txt`). For each
+under `broken/` with what was changed (`broken/summary-3.txt`, all 50 run
+again after the review; before it, `broken-7d7a7f6b/`). The tests' waits
+have a ceiling of 300 seconds, 8 for these runs, and say where both sides
+stand: one of the 50 still hangs, that with no limits, because `value` has
+no other end. For each
 row a test that it names fails or hangs with the row's rule gone. Not shown:
 `testHearingOfTheEndOnTheEventLoop` does something only where a shell runs
 the loop (`mac-shell-tests`), and two changes that no test tells from the
 code: a line's rest is not started when its connection has
 ended, and failures down a chain are ended one after another. Both only
-keep a stack from growing, and 20 000 deep did not reach its end.
+keep a stack from growing, and 20 000 deep did not reach its end (the first
+was too slow for the 8 seconds in its last run, and passed within 40 before).
 
 ### What a model of the two tables has to hold
 
@@ -363,6 +423,10 @@ and one ordered queue each way; and as rules, each with its removal:
  8. a cancel that crosses the answer, and one before the call has left;
  9. the end of a connection at every one of these places.
 
+And one thing for the wire: `#local`, the receiver itself in a message, is
+taken from any side today, also over a pair. It is right only where both
+sides are one image and must be refused from any other.
+
 Claims: no message names what the other side has dropped; when both sides
 are at rest and nobody holds a reference, both tables are empty; every
 question is answered, broken or cancelled once.
@@ -375,7 +439,12 @@ question is answered, broken or cancelled once.
    it is 4 748 624, 5.7 percent (`native-cc.txt`).
  - `EventualSendTest>>testAnObjectThatTakesNoEventualSend` expected a
    `doesNotUnderstand:` and now expects a broken promise with its text.
- - The kernel has 482 tests, was 398.
+ - The kernel has 491 tests, was 398.
+ - After the review the refusal of a receiver says what to do about it ("Make
+   it a RemoteObject, or answer true to passesByReference on its class
+   side"), which `EventualSendTest` asserts, and
+   `PromiseCarrierTest>>testHearsOnceHoweverItEnds` asserts that a promise
+   takes several carriers, where it asserted that a second is an error.
 
 ### The cost, read (part 5)
 
@@ -419,6 +488,13 @@ less than then (26.6 against 30.2) is the kernel's and the VM's of the days
 between. Nothing was tuned.
 
 ### Run
+
+After the review, on the final sources: `RemoteTest` with
+`RemoteProgramsTest`, `PromiseCarrierTest`, `EventualSendTest` and
+`TaskGroupTest`, 10 runs in each of the four cells (`runs/rule-2.txt`,
+`runs/ten-*.txt`), and the whole kernel's tests with 1 and 8 workers. The
+cost was not read again; the review's changes add work to a call only where
+a promise is passed. Before the review:
 
 `RemoteTest` with `RemoteProgramsTest`, `PromiseCarrierTest`,
 `EventualSendTest` and `TaskGroupTest`: 20 runs in each of four cells (1 and

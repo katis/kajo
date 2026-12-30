@@ -68,7 +68,7 @@ RemoteProgramsTest >> testCancelled [
 	"count stands behind save in the line: when it has answered, save is over, and the gate opens for nobody."
 	self both: [ | p |
 		p := api <- save.
-		shop entered wait.
+		self waitFor: shop entered.
 		p cancel.
 		(api <- count) value.
 		shop gate signal.
@@ -181,8 +181,8 @@ RemoteProgramsTest >> testTwoMeet [
 	self meetThePeer.
 	p := api <- meet: other.
 	q := apiOther <- meet: shop.
-	shop entered wait.
-	other entered wait.
+	self waitFor: shop entered.
+	self waitFor: other entered.
 	shop gate signal.
 	other gate signal.
 	self await: [here waits size = 2 and: [there waits size = 2]].

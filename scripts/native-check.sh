@@ -499,7 +499,7 @@ cc)
     # the ceilings are those and 2 percent.
     # Eventual sends (docs/modules/remote-calls-kernel.md): the classes of
     # kernel/Remote, what Promise and TaskGroup gained, and 83 tests with
-    # their probes took the text from 4 491 184 (the arrow's module) to
+    # their probes (as of a8e71041; what the review changed is not in it) took the text from 4 491 184 (the arrow's module) to
     # 4 909 748 and 4 909 528 (9.3 percent, 5.7 of them without the tests;
     # ~/kajo-scratch/remote-calls-kernel/native-cc.txt): the ceilings are
     # those and 2 percent.

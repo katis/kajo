@@ -15,15 +15,42 @@ RemoteTest >> makeAndRelease: aBlock [
 ]
 
 { #category : #'tests - any receiver' }
+RemoteTest >> testACancelAsACallIsPassedOn [
+	"The relay cancels the task that sent it the message when that is on its way and its promise is not yet in the hand of the call: what an ask does that lands there."
+	| probe relay p |
+	probe := RemoteProbe new.
+	relay := RemoteRelay new to: probe; yourself.
+	p := (Promise new resolve: relay; yourself) <- slowly.
+	self check: (self errorOf: [p value]) remoteClassName is: 'TaskCancelled'.
+	self check: (self nextOf: probe log) is: #ended.
+	self check: (probe <- enter) value is: #entered
+]
+
+{ #category : #'tests - any receiver' }
 RemoteTest >> testACancelGoesOnToWhatAPromiseBecame [
 	"The call that waits there for the promise's object has sent the message on."
 	| probe p |
 	probe := RemoteProbe new.
 	p := (Promise new resolve: probe; yourself) <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	p cancel.
-	self check: probe log next is: #ended.
+	self check: (self nextOf: probe log) is: #ended.
 	self check: (probe <- enter) value is: #entered
+]
+
+{ #category : #'tests - any receiver' }
+RemoteTest >> testAMessagePassedOnHasTheLimitOfItsCall [
+	"Sent on over a connection whose clock has gone past its limit twice when the gate opens; the promise that was asked has the local connection's, which is longer."
+	| probe r p |
+	self connectWithLimit: 40.
+	probe := RemoteProbe new.
+	r := self api: probe.
+	p := (Promise new resolve: r; yourself) <- slowly.
+	self waitFor: probe entered.
+	2 timesRepeat: [self check: (self errorOf: [(r <- enter) value]) class is: TimedOut].
+	self check: p isSettled is: false.
+	probe gate signal.
+	self check: p value is: #saved
 ]
 
 { #category : #'tests - any receiver' }
@@ -40,7 +67,7 @@ RemoteTest >> testAPromiseOfATaskTakesMessages [
 	late := (21 to: 40) collect: [:i | task <- add: i].
 	late last value.
 	self check: (early allSatisfy: [:p | p isResolved]) is: true.
-	self check: ((1 to: 40) collect: [:i | probe log next]) asArray is: (1 to: 40) asArray.
+	self check: ((1 to: 40) collect: [:i | (self nextOf: probe log)]) asArray is: (1 to: 40) asArray.
 	self check: ((task <- child: 1) in: [:p | (self errorOf: [p value]) remoteClassName]) is: 'RemoteRefused'
 ]
 
@@ -87,7 +114,7 @@ RemoteTest >> testAnObjectOfThisImage [
 	self check: p value is: 42.
 	self check: ([:x | x + 1] <- value: 2) value is: 3.
 	((1 to: 200) collect: [:i | probe <- add: i]) last value.
-	self check: ((1 to: 200) collect: [:i | probe log next]) asArray = (1 to: 200) asArray is: true.
+	self check: ((1 to: 200) collect: [:i | (self nextOf: probe log)]) asArray = (1 to: 200) asArray is: true.
 	self check: (self collectUntil: [(local lineOf: probe) isNil]) is: true
 ]
 
@@ -102,21 +129,35 @@ RemoteTest >> testAnObjectThatTakesNoMessage [
 ]
 
 { #category : #'tests - any receiver' }
+RemoteTest >> testAnUnsettledPromiseKeepsNoProcess [
+	"Nobody ever settles the promises: one that is an argument of a call that the limit ends, one inside what an argument became, and one in an answer."
+	| r before p kept |
+	Ephemeron ensureFinalizationProcess.
+	before := ProcessorScheduler primAllProcesses.
+	r := self api: RemoteProbe new.
+	p := (r <- echo: Promise new) within: 1.
+	self check: (self errorOf: [p value]) class is: TimedOut.
+	self await: [(there table at: 5) = 0].
+	p := r <- echo: Promise new.
+	p cancel.
+	self await: [(there table at: 5) = 0].
+	kept := (r <- echo: (Promise new resolve: {Promise new}; yourself)) value.
+	self check: kept first isSettled is: false.
+	kept := ((self api: [:x | {Promise new}]) <- value: 1) value.
+	self check: kept first isSettled is: false.
+	self waitUntilGone: before
+]
+
+{ #category : #'tests - any receiver' }
 RemoteTest >> testNothingRunsWhenNothingIsUnderWay [
-	"A connection where nothing is under way has no Process, so none keeps a run from ending: every Process that was not there before goes. A bound of a minute, for one that never does."
-	| r before left turns |
+	"A connection where nothing is under way has no Process, so none keeps a run from ending: every Process that was not there before goes."
+	| r before |
 	Ephemeron ensureFinalizationProcess.
 	before := ProcessorScheduler primAllProcesses.
 	(RemoteProbe new <- enter) value.
 	r := self api: RemoteProbe new.
 	(r <- enter) value.
-	turns := 0.
-	[left := ProcessorScheduler primAllProcesses reject: [:p | p isNil or: [p isTerminated or: [before anySatisfy: [:q | q == p]]]].
-	left isEmpty or: [turns = 600]] whileFalse: [
-		turns := turns + 1.
-		(Delay forMilliseconds: 100) wait].
-	Transcript showLine: testSelector , ': after ' , turns printString , ' looks ' , left size printString , ' Processes more than before'.
-	self check: left size is: 0
+	self waitUntilGone: before
 ]
 
 { #category : #'tests - any receiver' }
@@ -152,15 +193,34 @@ RemoteTest >> testACallWhoseProcessDiedGivesItsLineBack [
 ]
 
 { #category : #'tests - ends' }
+RemoteTest >> testACallWhosePromiseIsSettledByHand [
+	"Nobody waits for its answer any more: it ends as a cancel would end it. What is sent to the promise goes to what it was given."
+	| probe r p |
+	probe := RemoteProbe new.
+	r := self api: probe.
+	p := r <- slowly.
+	self waitFor: probe entered.
+	p resolve: r.
+	self check: (self nextOf: probe log) is: #ended.
+	self check: (p <- enter) value is: #entered.
+	p := r <- slowly.
+	self waitFor: probe entered.
+	p breakWith: (Error new messageText: 'by hand'; yourself).
+	self check: (self nextOf: probe log) is: #ended.
+	self check: (self errorOf: [(p <- enter) value]) messageText is: 'by hand'.
+	self idle
+]
+
+{ #category : #'tests - ends' }
 RemoteTest >> testACancelEndsTheCall [
 	| probe r p |
 	probe := RemoteProbe new.
 	r := self api: probe.
 	p := r <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	p cancel.
 	self check: (self errorOf: [p value]) class is: TaskCancelled.
-	self check: probe log next is: #ended.
+	self check: (self nextOf: probe log) is: #ended.
 	self check: (r <- enter) value is: #entered.
 	self check: probe log isEmpty is: true
 ]
@@ -171,7 +231,7 @@ RemoteTest >> testACancelOfACallInTheLine [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	held := r <- wait.
-	probe entered wait.
+	self waitFor: probe entered.
 	p := r <- add: 1.
 	after := r <- add: 2.
 	self await: [(there lineOf: probe) waiting size = 2].
@@ -180,7 +240,7 @@ RemoteTest >> testACancelOfACallInTheLine [
 	probe gate signal.
 	after value.
 	held value.
-	self check: probe log next is: 2.
+	self check: (self nextOf: probe log) is: 2.
 	self idle
 ]
 
@@ -201,12 +261,12 @@ RemoteTest >> testAConnectionEndsWithALongLine [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	r <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	20000 timesRepeat: [r <- add: 1].
 	self await: [(there lineOf: probe) waiting size = 20000].
 	here close.
-	self check: probe log next is: #ended.
-	there group wait.
+	self check: (self nextOf: probe log) is: #ended.
+	self waitForGroup: there group.
 	self check: probe log isEmpty is: true
 ]
 
@@ -227,11 +287,11 @@ RemoteTest >> testAGroupCancelsItsCalls [
 	r := self api: probe.
 	group := TaskGroup independent.
 	p := (group spawn: [{r <- slowly}]) value first.
-	probe entered wait.
+	self waitFor: probe entered.
 	group cancel.
-	group wait.
+	self waitForGroup: group.
 	self check: p isCancelled is: true.
-	self check: probe log next is: #ended.
+	self check: (self nextOf: probe log) is: #ended.
 	self idle
 ]
 
@@ -243,10 +303,10 @@ RemoteTest >> testAGroupWaitsForItsCalls [
 	r := self api: probe.
 	self check: (TaskGroup run: [:g | p := r <- echo: 1. #block]) is: #block.
 	self check: p isResolved is: true.
-	e := self errorOf: [TaskGroup run: [:g | p := r <- slowly. probe entered wait. g spawn: [self error: 'beside']. #block]].
+	e := self errorOf: [TaskGroup run: [:g | p := r <- slowly. self waitFor: probe entered. g spawn: [self error: 'beside']. #block]].
 	self check: e messageText is: 'beside'.
 	self check: p isCancelled is: true.
-	self check: probe log next is: #ended
+	self check: (self nextOf: probe log) is: #ended
 ]
 
 { #category : #'tests - ends' }
@@ -256,7 +316,7 @@ RemoteTest >> testAnErrorGoesDownALongChain [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	r <- wait.
-	probe entered wait.
+	self waitFor: probe entered.
 	p := r <- fail.
 	3000 timesRepeat: [p := p <- child].
 	probe gate signal.
@@ -304,9 +364,9 @@ RemoteTest >> testCloseReachesTheOtherSide [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	r <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	here close.
-	self check: probe log next is: #ended.
+	self check: (self nextOf: probe log) is: #ended.
 	self await: [there isClosed]
 ]
 
@@ -319,18 +379,18 @@ RemoteTest >> testDisconnectedBreaksEverything [
 	r whenBroken: [:e | heard nextPut: e class].
 	p := r <- slowly.
 	other := p <- enter.
-	probe entered wait.
+	self waitFor: probe entered.
 	here cut.
 	there cut.
 	self check: (self errorOf: [p value]) class is: Disconnected.
 	self check: (self errorOf: [other value]) class is: Disconnected.
-	self check: heard next is: Disconnected.
+	self check: (self nextOf: heard) is: Disconnected.
 	self check: r isBroken is: true.
 	p := r <- enter.
 	self check: (self errorOf: [p value]) class is: Disconnected.
 	self check: (self errorOf: [(p <- enter) value]) class is: Disconnected.
-	self check: probe log next is: #ended.
-	there group wait.
+	self check: (self nextOf: probe log) is: #ended.
+	self waitForGroup: there group.
 	self check: probe log isEmpty is: true
 ]
 
@@ -353,7 +413,7 @@ RemoteTest >> testAnAnswerThatDoesNotComeIsTimedOut [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	p := (r <- slowly) within: 600 seconds.
-	probe entered wait.
+	self waitFor: probe entered.
 	e := self errorOf: [(r <- enter) value].
 	self check: e class is: TimedOut.
 	self check: (e messageText beginsWith: 'no answer to call 2 #enter after 40 ms') is: true.
@@ -361,9 +421,9 @@ RemoteTest >> testAnAnswerThatDoesNotComeIsTimedOut [
 	probe gate signal.
 	self check: p value is: #saved.
 	p := r <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	self check: (self errorOf: [p value]) class is: TimedOut.
-	self check: {probe log next. probe log next. probe log next} is: #(#ended #saved #ended).
+	self check: {(self nextOf: probe log). (self nextOf: probe log). (self nextOf: probe log)} is: #(#ended #saved #ended).
 	self idle
 ]
 
@@ -375,14 +435,14 @@ RemoteTest >> testValueWithinIsNotCutShortByTheLimit [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	p := r <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	done := SharedQueue new.
 	[done nextPut: (self errorOf: [p valueWithin: 600 seconds])] fork.
 	self await: [p isAsked].
 	self check: (self errorOf: [(r <- enter) value]) class is: TimedOut.
 	self check: (self errorOf: [(r <- enter) value]) class is: TimedOut.
 	probe gate signal.
-	self check: done next is: #saved
+	self check: (self nextOf: done) is: #saved
 ]
 
 { #category : #'tests - passing' }
@@ -440,6 +500,21 @@ RemoteTest >> testAnAnswerThatDoesNotPass [
 ]
 
 { #category : #'tests - passing' }
+RemoteTest >> testAnObjectIsNotAskedWhatItIs [
+	"One that says it is a number, a Symbol or a Character is refused all the same. One that breaks when it is asked passes by reference, as argument, receiver and answer."
+	| r touchy |
+	r := self api: RemoteProbe new.
+	self check: (self errorOf: [r <- echo: RemoteFake new]) class is: RemoteRefused.
+	self check: (self errorOf: [r <- echo: (Fraction numerator: RemoteFake new denominator: 2)]) class is: RemoteRefused.
+	touchy := RemoteTouchy new.
+	self check: (touchy <- enter) value is: #entered.
+	self check: (touchy <- me) value class == Remote is: true.
+	self check: ((touchy <- me) <- enter) value is: #entered.
+	self assert: (r <- echo: touchy) value == touchy.
+	self check: ((r <- echo: touchy) <- enter) value is: #entered
+]
+
+{ #category : #'tests - passing' }
 RemoteTest >> testCallAndValue [
 	| r |
 	r := self api: RemoteProbe new.
@@ -456,6 +531,29 @@ RemoteTest >> testOnlyMarkedMethodsAreCalled [
 	#(#hidden #class #yourself #nope) do: [:s |
 		self check: (self errorOf: [(r eventualSend: s withArguments: #()) value]) messageText is: 'RemoteRefused: #' , s , ' of RemoteProbe is not marked <remote>'].
 	self check: (self errorOf: [(r <- instVarAt: 1) value]) class is: RemoteError
+]
+
+{ #category : #'tests - passing' }
+RemoteTest >> testTheMethodThatWasCheckedRuns [
+	"The call has been checked and stands in its line when the method is compiled again, without its mark."
+	| probe r held p |
+	Smalltalk isReleaseImage ifTrue: [^ self].
+	probe := RemoteProbe new.
+	r := self api: probe.
+	[RemoteProbe compile: 'changing
+		<remote>
+		^ #checked' classified: #all.
+	held := r <- wait.
+	self waitFor: probe entered.
+	p := r <- changing.
+	self await: [(there lineOf: probe) waiting size = 1].
+	RemoteProbe compile: 'changing
+		^ #unchecked' classified: #all.
+	probe gate signal.
+	self check: held value is: #waited.
+	self check: p value is: #checked.
+	self check: (self errorOf: [(r <- changing) value]) class is: RemoteError]
+		ensure: [RemoteProbe removeSelector: #changing]
 ]
 
 { #category : #'tests - passing' }
@@ -486,14 +584,14 @@ RemoteTest >> testWhatPassesByCopy [
 		self assert: v class == x class].
 	s := #[1 2 3] copy.
 	(r <- add: s) value.
-	back := probe log next.
+	back := (self nextOf: probe log).
 	self check: back is: s.
 	self assert: back ~~ s.
 	back at: 1 put: 9.
 	self check: {back. s} is: {#[9 2 3]. #[1 2 3]}.
 	a := {1. 'in'. {2}}.
 	(r <- add: a) value.
-	back := probe log next.
+	back := (self nextOf: probe log).
 	self assert: (back ~~ a and: [back last ~~ a last]).
 	a := Dictionary new at: #k put: {'v'}; yourself.
 	back := (r <- echo: a) value.
@@ -510,9 +608,9 @@ RemoteTest >> testABlockThatWaitsForTheSameConnection [
 	heard := SharedQueue new.
 	(r <- wait) whenResolved: [:x | heard nextPut: (r <- echo: 2) value].
 	(r <- zero) whenBroken: [:e | heard nextPut: (r <- echo: 3) value].
-	probe entered wait.
+	self waitFor: probe entered.
 	probe gate signal.
-	self check: heard next + heard next is: 5
+	self check: (self nextOf: heard) + (self nextOf: heard) is: 5
 ]
 
 { #category : #'tests - promises' }
@@ -557,7 +655,7 @@ RemoteTest >> testAPromiseOfAnObjectOfThisSideKeepsItsOrder [
 	(11 to: 20) do: [:i | p <- add: i].
 	(p <- enter) value.
 	early do: [:e | e value].
-	self check: ((1 to: 20) collect: [:i | mine log next]) asArray is: (1 to: 20) asArray
+	self check: ((1 to: 20) collect: [:i | (self nextOf: mine log)]) asArray is: (1 to: 20) asArray
 ]
 
 { #category : #'tests - promises' }
@@ -578,7 +676,7 @@ RemoteTest >> testAnAnswerThatIsAPromiseFreesTheLine [
 	mine := RemoteProbe new.
 	r := self api: probe.
 	p := r <- callAfterReturn: mine.
-	mine entered wait.
+	self waitFor: mine entered.
 	self check: (r <- enter) value is: #entered.
 	mine gate signal.
 	self check: p value is: #waited
@@ -609,7 +707,7 @@ RemoteTest >> testPipelining [
 	b child: c.
 	r := self api: a.
 	r <- wait.
-	a entered wait.
+	self waitFor: a entered.
 	before := here sentCount.
 	p1 := r <- child.
 	p2 := p1 <- child.
@@ -638,9 +736,9 @@ RemoteTest >> testAReferenceThatGoesHomeIsTheObject [
 	r := self api: probe.
 	self assert: (r <- echo: mine) value == mine.
 	(r <- add: mine) value.
-	self check: probe log next class is: Remote.
+	self check: (self nextOf: probe log) class is: Remote.
 	(r <- add: r) value.
-	self assert: probe log next == probe
+	self assert: (self nextOf: probe log) == probe
 ]
 
 { #category : #'tests - references' }
@@ -652,7 +750,7 @@ RemoteTest >> testAReleaseBehindACallInFlight [
 	r := self api: probe.
 	a := self api: arg.
 	held := r <- wait.
-	probe entered wait.
+	self waitFor: probe entered.
 	p := r <- echo: a.
 	other := r <- enter.
 	a release.
@@ -723,7 +821,7 @@ RemoteTest >> testAnAnswerThatNamesWhatIsGone [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	p := r <- wait.
-	probe entered wait.
+	self waitFor: probe entered.
 	here take: {#resolve. p id. {#yours. 999. nil}}.
 	self check: (self errorOf: [p value]) messageText is: 'RemoteRefused: an object of the message was released'.
 	probe gate signal.
@@ -744,9 +842,9 @@ RemoteTest >> testThreeSides [
 	self check: ((r <- child) <- echo: 3) value is: 3.
 	self check: ((r <- child) value <- size) value is: 42.
 	p := (r <- child) <- slowly.
-	probe entered wait.
+	self waitFor: probe entered.
 	p cancel.
-	self check: probe log next is: #ended.
+	self check: (self nextOf: probe log) is: #ended.
 	second first close
 ]
 
@@ -769,6 +867,41 @@ RemoteTest >> testTwoExportsAreOneRemote [
 ]
 
 { #category : #'tests - the line' }
+RemoteTest >> testABlockOfAPromiseInAnAnswer [
+	"The answer holds the promise of another call of the connection. A block given to it runs beside the line: it calls the object whose call has just answered, and another call stands before it."
+	| a b inner second heard |
+	a := RemoteProbe new.
+	b := RemoteProbe new.
+	inner := (a <- pairOf: b) value first.
+	self waitFor: b entered.
+	second := b <- enter.
+	heard := SharedQueue new.
+	inner whenResolved: [:v | heard nextPut: (b <- echo: v) value].
+	self await: [(RemoteConnection local lineOf: b) waiting size = 1].
+	b gate signal.
+	self check: second value is: #entered.
+	self check: (self nextOf: heard) is: #waited
+]
+
+{ #category : #'tests - the line' }
+RemoteTest >> testABlockOfAPromiseInAnAnswerThatIsCancelled [
+	"The other call is cancelled as it stands in its line, so its end is met where messages are read; the block waits for a call of the same connection."
+	| a b r inner heard |
+	a := RemoteProbe new.
+	b := RemoteProbe new.
+	r := RemoteConnection local.
+	b <- wait.
+	self waitFor: b entered.
+	inner := (a <- pairOf: b) value first.
+	heard := SharedQueue new.
+	inner whenBroken: [:e | heard nextPut: (a <- echo: e remoteClassName) value].
+	self await: [(r lineOf: b) waiting size = 1].
+	a held cancel.
+	self check: (self nextOf: heard) is: 'TaskCancelled'.
+	b gate signal
+]
+
+{ #category : #'tests - the line' }
 RemoteTest >> testACallThatIsNotWaitedForStaysInTheLine [
 	"The holder of the line waits for a block that waits for go. The call of another object has been answered, so the one sent before it has arrived."
 	| probe r in go p q |
@@ -777,7 +910,7 @@ RemoteTest >> testACallThatIsNotWaitedForStaysInTheLine [
 	in := Semaphore new.
 	go := Semaphore new.
 	p := r <- askAndLook: [:x | in signal. go wait. x].
-	in wait.
+	self waitFor: in.
 	q := r <- enter.
 	((self api: RemoteProbe new) <- enter) value.
 	self check: (there lineOf: probe) waiting size is: 1.
@@ -804,7 +937,7 @@ RemoteTest >> testACancelWhileOthersAreLetIn [
 	r := self api: probe.
 	in := Semaphore new.
 	p := r <- askAndLook: [:x | (r <- size) value. in signal. Semaphore new wait].
-	in wait.
+	self waitFor: in.
 	p cancel.
 	self check: (r <- size) value is: 42.
 	here close.
@@ -819,7 +952,7 @@ RemoteTest >> testAChainThroughManyAnswersIsLookedAtOnce [
 	probe child: probe.
 	r := self api: probe.
 	r <- wait.
-	probe entered wait.
+	self waitFor: probe entered.
 	first := r <- child.
 	p := first.
 	60 timesRepeat: [p := p <- childWith: p].
@@ -830,14 +963,30 @@ RemoteTest >> testAChainThroughManyAnswersIsLookedAtOnce [
 ]
 
 { #category : #'tests - the line' }
+RemoteTest >> testAPromiseInAnAnswerWhenTheConnectionEnds [
+	"The other call stands in its line and never begins."
+	| a b c inner |
+	a := RemoteProbe new.
+	b := RemoteProbe new.
+	c := RemoteConnection local.
+	b <- wait.
+	self waitFor: b entered.
+	inner := (a <- pairOf: b) value first.
+	self await: [(c lineOf: b) waiting size = 1].
+	c close.
+	self await: [inner isSettled].
+	self check: (self errorOf: [inner value]) class is: Disconnected
+]
+
+{ #category : #'tests - the line' }
 RemoteTest >> testAnObjectThatNeedsNoLine [
 	| probe r p q |
 	probe := RemoteProbe new lineRule: #noLine; yourself.
 	r := self api: probe.
 	p := r <- wait.
 	q := r <- wait.
-	probe entered wait.
-	probe entered wait.
+	self waitFor: probe entered.
+	self waitFor: probe entered.
 	probe gate signal; signal.
 	self check: {p value. q value} is: #(#waited #waited)
 ]
@@ -850,11 +999,11 @@ RemoteTest >> testAnotherConnectionsNumbersAreNoChain [
 	seen := SharedQueue new.
 	r := self api: [:x | seen nextPut: RemoteCall active chain. ((other first theRoot: (other last root: [:y | seen nextPut: RemoteCall active chain. y])) <- value: x) value].
 	self check: (r <- value: 3) value is: 3.
-	self check: {seen next. seen next} is: #(#() #()).
+	self check: {(self nextOf: seen). (self nextOf: seen)} is: #(#() #()).
 	r := self api: [:f | seen nextPut: RemoteCall active chain. (f <- value: 1) value].
 	self check: (r <- value: [:x | seen nextPut: RemoteCall active chain. x]) value is: 1.
-	self check: seen next is: #().
-	self check: seen next size is: 1.
+	self check: (self nextOf: seen) is: #().
+	self check: (self nextOf: seen) size is: 1.
 	other first close
 ]
 
@@ -864,7 +1013,7 @@ RemoteTest >> testCallsRunInTheOrderSent [
 	probe := RemoteProbe new.
 	r := self api: probe.
 	((1 to: 200) collect: [:i | r <- add: i]) last value.
-	self check: ((1 to: 200) collect: [:i | probe log next]) asArray = (1 to: 200) asArray is: true
+	self check: ((1 to: 200) collect: [:i | (self nextOf: probe log)]) asArray = (1 to: 200) asArray is: true
 ]
 
 { #category : #'tests - the line' }
@@ -884,8 +1033,8 @@ RemoteTest >> testCallsToTwoObjectsOverlap [
 	b := RemoteProbe new.
 	p := (self api: a) <- wait.
 	q := (self api: b) <- wait.
-	a entered wait.
-	b entered wait.
+	self waitFor: a entered.
+	self waitFor: b entered.
 	a gate signal.
 	b gate signal.
 	self check: {p value. q value} is: #(#waited #waited)

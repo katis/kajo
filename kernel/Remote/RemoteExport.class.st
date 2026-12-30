@@ -1,4 +1,4 @@
-"An object this side gave out: its number, how many times it was given, and its line. active is the call that runs. aside are calls that wait for an answer and let others in meanwhile, the innermost last; returning are those of them whose answer has come and that want their place back. loose counts the calls that stand in no line. Everything here is inside the connection's lock."
+"An object this side gave out: its number, how many times it was given, its kind (RemoteConnection class>>kindOf:), and its line. active is the call that runs. aside are calls that wait for an answer and let others in meanwhile, the innermost last; returning are those of them whose answer has come and that want their place back. loose counts the calls that stand in no line. Everything here is inside the connection's lock."
 Class {
 	#name : #RemoteExport,
 	#superclass : #Object,
@@ -6,7 +6,7 @@ Class {
 		'object',
 		'number',
 		'count',
-		'noLine',
+		'kind',
 		'loose',
 		'active',
 		'aside',
@@ -36,6 +36,11 @@ RemoteExport >> count: anInteger [
 ]
 
 { #category : #accessing }
+RemoteExport >> kind [
+	^ kind
+]
+
+{ #category : #accessing }
 RemoteExport >> number [
 	^ number
 ]
@@ -46,10 +51,10 @@ RemoteExport >> object [
 ]
 
 { #category : #accessing }
-RemoteExport >> setObject: anObject number: anInteger rule: aSymbolOrNil [
+RemoteExport >> setObject: anObject number: anInteger kind: aSymbol [
 	object := anObject.
 	number := anInteger.
-	noLine := aSymbolOrNil == #noLine.
+	kind := aSymbol.
 	count := 0.
 	loose := 0.
 	aside := OrderedCollection new.
@@ -78,7 +83,7 @@ RemoteExport >> isIdle [
 
 { #category : #line }
 RemoteExport >> isLoose: aCall [
-	^ noLine or: [aCall needsNoLine]
+	^ kind == #noLine or: [aCall needsNoLine]
 ]
 
 { #category : #line }

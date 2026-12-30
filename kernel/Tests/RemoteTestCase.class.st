@@ -1,4 +1,4 @@
-"What RemoteTest and RemoteProgramsTest share: two sides of one connection in this image, here and there. Every wait is for progress: a test that cannot go on is ended by its gate. What was compared is printed."
+"What RemoteTest and RemoteProgramsTest share: two sides of one connection in this image, here and there. Every wait is for progress. One that is not met within the ceiling fails and says where both sides stand; the ceiling is no part of what a test shows. What was compared is printed."
 Class {
 	#name : #RemoteTestCase,
 	#superclass : #TestCase,
@@ -17,7 +17,17 @@ RemoteTestCase >> api: anObject [
 
 { #category : #private }
 RemoteTestCase >> await: aBlock [
-	[aBlock value] whileFalse: [ProcessorScheduler yield]
+	| end |
+	end := Smalltalk microsecondClock + (self ceiling * 1000).
+	[aBlock value] whileFalse: [
+		Smalltalk microsecondClock > end ifTrue: [^ self fail: 'waited ' , self ceiling printString , ' ms: ' , self whereTheyStand].
+		ProcessorScheduler yield]
+]
+
+{ #category : #private }
+RemoteTestCase >> ceiling [
+	"Milliseconds for what must come, under any load."
+	^ 300 seconds
 ]
 
 { #category : #private }
@@ -60,14 +70,47 @@ RemoteTestCase >> idle [
 ]
 
 { #category : #private }
+RemoteTestCase >> nextOf: aSharedQueue [
+	self await: [aSharedQueue isEmpty not].
+	^ aSharedQueue next
+]
+
+{ #category : #private }
+RemoteTestCase >> waitFor: aSemaphore [
+	"The test is the only one that waits on it."
+	self await: [aSemaphore excessSignals > 0].
+	aSemaphore wait
+]
+
+{ #category : #private }
+RemoteTestCase >> waitForGroup: aTaskGroup [
+	| ended |
+	ended := Semaphore new.
+	[aTaskGroup wait. ended signal] fork.
+	self waitFor: ended
+]
+
+{ #category : #private }
+RemoteTestCase >> waitUntilGone: before [
+	"Until every Process that is not in before, a list of those that were there, has ended."
+	self await: [(ProcessorScheduler primAllProcesses anySatisfy: [:p |
+		(p isNil or: [p isTerminated]) not and: [(before anySatisfy: [:q | q == p]) not]]) not]
+]
+
+{ #category : #private }
 RemoteTestCase >> weak: anObject [
 	^ (WeakArray new: 1) at: 1 put: anObject; yourself
 ]
 
+{ #category : #private }
+RemoteTestCase >> whereTheyStand [
+	^ {here. there. RemoteConnection local} inject: '' into: [:text :c | text , c table printString , ' ' , c waits printString , ' ']
+]
+
 { #category : #running }
 RemoteTestCase >> setUp [
-	"The limit is far away: no test here waits for it that does not say so."
-	self connectWithLimit: 600 seconds
+	"The limit is a ceiling here too: no test waits for it that does not say so."
+	self connectWithLimit: self ceiling
 ]
 
 { #category : #running }

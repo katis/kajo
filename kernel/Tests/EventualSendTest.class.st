@@ -9,7 +9,7 @@ EventualSendTest >> testAnObjectThatTakesNoEventualSend [
 	"Every object takes the one send that an arrow is, and one that no message can reach answers a promise that breaks. A block receiver is not run as a loop."
 	| ran refused |
 	refused := [(3 <- foo: 4) value] on: RemoteError do: [:e | e messageText].
-	self assert: refused equals: 'RemoteRefused: an instance of SmallInteger takes no remote messages: its class does not pass by reference'.
+	self assert: refused equals: 'RemoteRefused: an instance of SmallInteger takes no remote messages: its class does not pass by reference. Make it a RemoteObject, or answer true to passesByReference on its class side'.
 	ran := false.
 	refused := [([ran := true. false] <- whileTrue) value] on: RemoteError do: [:e | e messageText].
 	self assert: refused equals: 'RemoteRefused: a block takes value and its argument forms, not #whileTrue'.

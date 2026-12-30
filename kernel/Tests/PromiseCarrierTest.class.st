@@ -68,6 +68,7 @@ PromiseCarrierTest >> testHearingOfTheEndIsNotAsking [
 		#answered]].
 	self check: e messageText is: 'unasked'.
 	self check: p isAsked is: false.
+	self check: heard size is: 1.
 	self assert: heard next == p.
 	self check: heard isEmpty is: true
 ]
@@ -107,7 +108,9 @@ PromiseCarrierTest >> testHearsOnceHoweverItEnds [
 	late := Promise new resolve: 1; yourself.
 	late hearOfEnd: [:p | heard add: #late].
 	self check: heard last is: #late.
-	self check: (self errorOf: [Promise new hearOfEnd: [:p | nil]; hearOfEnd: [:p | nil]]) class is: Error
+	late := Promise new hearOfEnd: [:p | heard add: #one]; hearOfEnd: [:p | heard add: #two]; hearOfEnd: [:p | heard add: #three]; yourself.
+	late resolve: 1.
+	self check: (heard asArray copyFrom: 8 to: 10) is: #(#one #two #three)
 ]
 
 { #category : #tests }

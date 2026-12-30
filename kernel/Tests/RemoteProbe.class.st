@@ -7,6 +7,7 @@ Class {
 		'entered',
 		'gate',
 		'child',
+		'held',
 		'lineRule',
 		'inside',
 		'most'
@@ -26,6 +27,12 @@ RemoteProbe >> entered [
 { #category : #accessing }
 RemoteProbe >> gate [
 	^ gate
+]
+
+{ #category : #accessing }
+RemoteProbe >> held [
+	"The promise in the last answer of pairOf:."
+	^ held
 ]
 
 { #category : #accessing }
@@ -166,6 +173,13 @@ RemoteProbe >> overlap: aRemote times: anInteger [
 	"The same of another object, through the reference that came."
 	<remote>
 	((1 to: anInteger) collect: [:i | aRemote <- overlap]) do: [:p | p value]
+]
+
+{ #category : #remote }
+RemoteProbe >> pairOf: other [
+	"The answer holds the promise of another call."
+	<remote>
+	^ {held := other <- wait}
 ]
 
 { #category : #remote }

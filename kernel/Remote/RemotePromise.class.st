@@ -1,8 +1,8 @@
 "The promise of an eventual send. A message sent to it with the arrow leaves at once and names the answer to come (pipelining), so three calls that need each other are on their way before the first is answered.
 
-It belongs to the task group it was sent in: a run: waits for it, a cancel of the group cancels it, and an error that nobody asks for is the group's. A cancel, whoever sent it, ends the call where it runs.
+It belongs to the task group it was sent in: a run: waits for it, a cancel of the group cancels it, and an error that nobody asks for is the group's. A cancel, whoever sent it, ends the call where it runs, and so does resolve: or breakWith: by hand: nobody waits for the answer any more. A call that has answered with a promise is over, and a cancel does not go behind that promise, which others may have.
 
-An answer that has not come within the connection's limit (30 seconds unless it was made with another) breaks it with TimedOut, whose text says what stands in the way as far as this side knows. within: gives one call a limit of its own.
+An answer that has not come within the connection's limit (30 seconds unless it was made with another) breaks it with TimedOut, whose text says what stands in the way as far as this side knows. within: gives one call a limit of its own. A message to a promise that is no call's has the limit too, counted from its send, also when it is a task of this image that takes long.
 
 The variables from id on are read and written inside the connection's lock, but for sources and limit, where a late reading does no harm."
 Class {
@@ -67,6 +67,7 @@ RemotePromise >> whileWaiting: aBlock [
 RemotePromise >> eventualSend: aSymbol withArguments: anArray ^<Promise> [
 	"To the answer, when there is one."
 	| p |
+	self isSettledByHand ifTrue: [^ value eventualSend: aSymbol withArguments: anArray].
 	connection isNil ifFalse: [^ connection send: aSymbol arguments: anArray to: self].
 	self isSettled ifFalse: [^ super eventualSend: aSymbol withArguments: anArray].
 	"It never left: the connection had ended, or its group had stopped."
@@ -74,6 +75,12 @@ RemotePromise >> eventualSend: aSymbol withArguments: anArray ^<Promise> [
 	p := RemotePromise ownedBy: TaskGroup enclosing.
 	self isBroken ifTrue: [p breakWith: self error] ifFalse: [p cancel].
 	^ p
+]
+
+{ #category : #limit }
+RemotePromise >> hasNoLimit [
+	"Another promise's limit ends this one (RemoteCall>>passOn)."
+	limit := 1 bitShift: 60
 ]
 
 { #category : #limit }
@@ -132,6 +139,12 @@ RemotePromise >> hasArrived [
 { #category : #private }
 RemotePromise >> isHome [
 	^ home == true
+]
+
+{ #category : #private }
+RemotePromise >> isSettledByHand [
+	"Whether somebody gave it a value before the answer came, which ends the call as a cancel does."
+	^ self isResolved and: [self hasArrived not]
 ]
 
 { #category : #private }

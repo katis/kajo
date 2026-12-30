@@ -1,10 +1,10 @@
 "One side of a connection, over which eventual sends go (docs/modules/remote-and-isolates.md, part 1). Today both ends are in one image: pair makes two sides joined by a queue each way, loop makes one that is its own other side, and local is the loop that an eventual send to an object of this image takes, so that a fake in a test and a real peer cannot differ.
 
-What passes by copy: nil, Booleans, numbers, Characters, Strings, Symbols, ByteArrays, and Arrays, OrderedCollections and Dictionaries of what passes. By reference: an instance of a class that says so (RemoteObject), a block, a Remote, a Promise. A key of a Dictionary passes by copy only. Everything else is refused at the send, before anything has left.
+What passes by copy: nil, Booleans, Integers, Floats, Fractions, Characters, Strings, Symbols, ByteArrays, and Arrays, OrderedCollections and Dictionaries of what passes. By reference: an instance of a class that says so (RemoteObject), a block, a Remote, a Promise. A key of a Dictionary passes by copy only. Everything else is refused at the send, before anything has left.
 
 The calls that arrive are tasks of the connection's group, so a connection that ends leaves none behind. close ends both sides: each promise without an answer is broken with Disconnected, and so is every later send.
 
-The tables, all inside lock: exports (objects given to the other side, by number; byObject finds them), imports (what each Remote here holds of the other side), questions (calls that left and have no answer), answers (calls that arrived, until the other side says that it names the answer no more), laters (promises of the other side, by number), given (this side's promises that the other side waits for). One side's numbers are positive and the other's negative. Inside lock nothing takes the lock of a promise that somebody else has, or a group's, and no code of a user's class runs.
+The tables, all inside lock: exports (objects given to the other side, by number; byObject finds them), imports (what each Remote here holds of the other side), questions (calls that left and have no answer), answers (calls that arrived, until the other side says that it names the answer no more), laters (promises of the other side, by number), given (this side's promises that the other side waits for). One side's numbers are positive and the other's negative. Inside lock nothing takes the lock of a promise that somebody else has, or a group's, and no object of a user's is asked anything: what it is was read before (kindOf:). What is sent to one there is identityHash, and lookupSelector: and name to its class; who redefines those runs in the lock, and an error or a wait there stops the connection.
 
 A message is an Array: #call, #resolve, #reject, #finish (answers named no more), #cancel, #release, #settle, #fail (one of given), #abort. In it a collection is {#array. elements} and so on (flatten:into:), so an Array is never data."
 Class {
@@ -128,7 +128,7 @@ RemoteConnection >> shut: aBoolean [
 		lock critical: [closed ifFalse: [
 			aBoolean ifTrue: [self put: {#abort}].
 			closed := true.
-			broken := questions values asArray , laters values asArray.
+			broken := questions values asArray , laters values asArray , ((answers values collect: [:c | c valueOrNil]) reject: [:p | p isNil]) asArray.
 			told := watchers.
 			self setTables]].
 		broken isNil ifFalse: [
@@ -175,7 +175,7 @@ RemoteConnection >> arrive: m [
 		target := m at: 3.
 		kind := target at: 1.
 		kind == #yours ifTrue: [self enter: call at: (exports at: (target at: 2) ifAbsent: [nil]) into: starts].
-		kind == #local ifTrue: [self enter: call at: (self exportFor: (target at: 2) rule: (target at: 3)) into: starts].
+		kind == #local ifTrue: [self enter: call at: (self exportFor: (target at: 2) kind: (target at: 3)) into: starts].
 		kind == #answer ifTrue: [ | before |
 			before := answers at: (target at: 2) ifAbsent: [nil].
 			before isNil
@@ -205,7 +205,7 @@ RemoteConnection >> cancel: anInteger [
 RemoteConnection >> rejected: anInteger named: aName text: aText [
 	| p |
 	lock critical: [
-		p := questions removeKey: anInteger ifAbsent: [nil].
+		p := self takeQuestion: anInteger.
 		p isNil ifFalse: [
 			p failure: (RemoteError named: aName text: aText).
 			done addLast: anInteger]].
@@ -222,14 +222,14 @@ RemoteConnection >> resolved: anInteger with: raw [
 	"An answer that is an object of this side is still named by the other side, for as long as the promise lives: what is sent to it goes there first, behind what was sent before."
 	| p x |
 	lock critical: [
-		p := questions removeKey: anInteger ifAbsent: [nil].
+		p := self takeQuestion: anInteger.
 		p isNil ifTrue: [self giveBack: raw] ifFalse: [ | home |
 			x := self decodeAnswer: raw.
 			home := raw class == Array and: [(raw at: 1) == #yours].
-			(x isKindOf: RemoteError) ifTrue: [p failure: x. home := false] ifFalse: [p arrived: x home: home].
+			x class == RemoteError ifTrue: [p failure: x. home := false] ifFalse: [p arrived: x home: home].
 			home ifTrue: [Ephemeron key: p value: anInteger finalizer: [:i | self finish: i]] ifFalse: [done addLast: anInteger]]].
 	p isNil ifTrue: [^ self].
-	(x isKindOf: RemoteError) ifTrue: [p breakApartWith: x] ifFalse: [p resolveApart: x]
+	x class == RemoteError ifTrue: [p breakApartWith: x] ifFalse: [p resolveApart: x]
 ]
 
 { #category : #'messages in' }
@@ -241,7 +241,7 @@ RemoteConnection >> settledLater: m [
 			ifTrue: [RemoteError named: (m at: 3) text: (m at: 4)]
 			ifFalse: [p isNil ifTrue: [self giveBack: (m at: 3)] ifFalse: [self decodeAnswer: (m at: 3)]]].
 	p isNil ifTrue: [^ self].
-	(x isKindOf: RemoteError) ifTrue: [p breakApartWith: x] ifFalse: [p resolveApart: x]
+	x class == RemoteError ifTrue: [p breakApartWith: x] ifFalse: [p resolveApart: x]
 ]
 
 { #category : #'messages in' }
@@ -274,9 +274,9 @@ RemoteConnection >> flush [
 
 { #category : #'messages out' }
 RemoteConnection >> heardOfEnd: aPromise [
-	"aPromise is over: the other side is told of a cancel, whoever sent it. Here too when it was cancelled before it left: then it has no number yet, and leave: finds it settled."
-	aPromise isCancelled ifTrue: [lock critical: [
-		(aPromise id notNil and: [(questions removeKey: aPromise id ifAbsent: [nil]) notNil]) ifTrue: [self put: {#cancel. aPromise id}]]].
+	"aPromise is over. When this connection did not settle it, somebody cancelled it or settled it by hand, and the other side is told that nobody wants the answer. Here too when it was cancelled before it left: then it has no number yet, and leave: finds it settled."
+	(aPromise hasArrived or: [aPromise failure notNil]) ifFalse: [lock critical: [
+		(aPromise id notNil and: [(self takeQuestion: aPromise id) notNil]) ifTrue: [self put: {#cancel. aPromise id}]]].
 	aPromise forgetSources
 ]
 
@@ -290,21 +290,13 @@ RemoteConnection >> put: aMessage [
 
 { #category : #'messages out' }
 RemoteConnection >> startLaters [
-	"In an exit block, outside the lock. A promise that the other side cannot know: a task waits for it and sends what came, which may hold others."
+	"In an exit block, outside the lock. A promise that the other side cannot know: when it is over, a task sends what came. No Process waits for it, since it may never be settled."
 	| list |
 	after isEmpty ifTrue: [^ self].
 	list := lock critical: [ | all | all := after. after := OrderedCollection new. all].
-	list do: [:each | group spawn: [ | references raw failure |
-		references := OrderedCollection new.
-		[raw := self flatten: each last value into: references] on: Error do: [:e | failure := RemoteError from: e].
-		[] ensure: [
-			lock critical: [
-				given removeKey: each first ifAbsent: [nil].
-				failure isNil
-					ifTrue: [references do: [:r | self name: r for: nil]. self put: {#settle. each first. raw}]
-					ifFalse: [self put: {#fail. each first. failure remoteClassName. failure remoteText}]].
-			self startLaters].
-		nil]]
+	list do: [:each |
+		each last beAsked.
+		each last hearOfEnd: [:p | group spawn: [self tellLater: each first of: p. nil]]]
 ]
 
 { #category : #'messages out' }
@@ -315,6 +307,33 @@ RemoteConnection >> takeDone [
 	all := done asArray.
 	done := OrderedCollection new.
 	^ all
+]
+
+{ #category : #'messages out' }
+RemoteConnection >> takeQuestion: anInteger [
+	"Inside the lock: the promise of a call that is over for this side, or nil. The promises that the call was given and that nobody has settled are nothing to it any more: the other side need not keep them."
+	| p |
+	p := questions removeKey: anInteger ifAbsent: [^ nil].
+	given isEmpty ifFalse: [
+		(given keys select: [:n | (given at: n) == anInteger]) do: [:n |
+			given removeKey: n.
+			self put: {#fail. n. 'TaskCancelled'. 'the call that it was an argument of is over'}]].
+	^ p
+]
+
+{ #category : #'messages out' }
+RemoteConnection >> tellLater: anInteger of: aPromise [
+	"By a task: aPromise, one of given, is over. What came may hold others."
+	| references raw failure |
+	references := OrderedCollection new.
+	[raw := self flatten: aPromise value into: references] on: Error do: [:e | failure := RemoteError from: e].
+	[] ensure: [
+		lock critical: [(given includesKey: anInteger) ifTrue: [
+			given removeKey: anInteger.
+			failure isNil
+				ifTrue: [references do: [:r | self name: r for: nil]. self put: {#settle. anInteger. raw}]
+				ifFalse: [self put: {#fail. anInteger. failure remoteClassName. failure remoteText}]]].
+		self startLaters]
 ]
 
 { #category : #passing }
@@ -370,10 +389,13 @@ RemoteConnection >> flatten: anObject into: references [
 
 { #category : #passing }
 RemoteConnection >> flatten: x into: references inside: path [
-	"Outside the lock: x as a message holds it, copied, so that nobody changes it afterwards; or RemoteRefused. What passes by reference is {#reference. x. its line's rule}, collected in references, and gets its number in the step in which the message leaves (name:for:). path holds the collections x is inside."
+	"Outside the lock: x as a message holds it, by its class and not by what it says it is, copied, so that nobody changes it afterwards; or RemoteRefused. What passes by reference is {#reference. x. its kind}, collected in references, and gets its number in the step in which the message leaves (name:for:). path holds the collections x is inside."
 	| class out held |
-	(x isNil or: [x == true or: [x == false or: [x isSymbol or: [x isInteger or: [x isCharacter or: [x isFloat or: [x isFraction]]]]]]]) ifTrue: [^ x].
 	class := x class.
+	(RemoteConnection passesAsItIs: class) ifTrue: [^ x].
+	class == Fraction ifTrue: [
+		(self flatten: x numerator into: references inside: path) isInteger & (self flatten: x denominator into: references inside: path) isInteger ifTrue: [^ x].
+		^ RemoteRefused signal: 'a Fraction of what are no Integers does not pass'].
 	class == String ifTrue: [^ x copyFrom: 1 to: x byteSize].
 	class == ByteArray ifTrue: [^ x copy].
 	(class == Array or: [class == OrderedCollection or: [class == Dictionary]]) ifFalse: [^ self refer: x into: references].
@@ -411,19 +433,19 @@ RemoteConnection >> missing [
 { #category : #passing }
 RemoteConnection >> name: aReference for: aCallIdOrNil [
 	"Inside the lock, where the message leaves: what the other side finds x by."
-	| x rule e |
+	| x kind e |
 	x := aReference at: 2.
-	rule := aReference at: 3.
+	kind := aReference at: 3.
 	aReference at: 3 put: nil.
-	((x isKindOf: Remote) and: [x connection == self]) ifTrue: [^ aReference at: 1 put: #yours; at: 2 put: x number].
-	(x isKindOf: Promise) ifTrue: [
-		((x isKindOf: RemotePromise) and: [x connection == self and: [(x hasArrived and: [x isHome]) or: [questions includesKey: x id]]])
+	(kind == #remote and: [x connection == self]) ifTrue: [^ aReference at: 1 put: #yours; at: 2 put: x number].
+	kind == #promise ifTrue: [
+		(x class == RemotePromise and: [x connection == self and: [(x hasArrived and: [x isHome]) or: [questions includesKey: x id]]])
 			ifTrue: [^ aReference at: 1 put: #answer; at: 2 put: x id].
 		nextLater := nextLater + side.
 		given at: nextLater put: aCallIdOrNil.
 		after addLast: {nextLater. x}.
 		^ aReference at: 1 put: #later; at: 2 put: nextLater].
-	e := self exportFor: x rule: rule.
+	e := self exportFor: x kind: kind.
 	e count: e count + 1.
 	aReference at: 1 put: #mine; at: 2 put: e number
 ]
@@ -431,12 +453,13 @@ RemoteConnection >> name: aReference for: aCallIdOrNil [
 { #category : #passing }
 RemoteConnection >> refer: x into: references [
 	"x does not pass by copy."
-	| reference |
-	(x isKindOf: Remote) ifTrue: [x isBroken ifTrue: [^ RemoteRefused signal: 'the Remote was released, or its connection has ended']] ifFalse: [
-		((x isKindOf: RemotePromise) and: [x connection == self and: [x hasArrived and: [x isHome not]]])
+	| reference kind |
+	kind := RemoteConnection kindOf: x.
+	x class == Remote ifTrue: [x isBroken ifTrue: [^ RemoteRefused signal: 'the Remote was released, or its connection has ended']] ifFalse: [
+		(x class == RemotePromise and: [x connection == self and: [x hasArrived and: [x isHome not]]])
 			ifTrue: [^ self flatten: x arrivedValue into: references].
-		(RemoteConnection isReference: x) ifFalse: [^ RemoteRefused signal: 'an instance of ' , x class name , ' does not pass: its class does not say how']].
-	reference := {#reference. x. RemoteConnection ruleOf: x}.
+		kind isNil ifTrue: [^ RemoteRefused signal: 'an instance of ' , x class name , ' does not pass: its class does not say how']].
+	reference := {#reference. x. kind}.
 	references addLast: reference.
 	^ reference
 ]
@@ -450,11 +473,11 @@ RemoteConnection >> drop: anExport [
 ]
 
 { #category : #references }
-RemoteConnection >> exportFor: anObject rule: aSymbolOrNil [
-	"Inside the lock."
+RemoteConnection >> exportFor: anObject kind: aSymbol [
+	"Inside the lock, so the kind was read before (kindOf:)."
 	^ byObject at: anObject ifAbsent: [ | e |
 		nextExport := nextExport + 1.
-		e := RemoteExport new setObject: anObject number: nextExport rule: aSymbolOrNil; yourself.
+		e := RemoteExport new setObject: anObject number: nextExport kind: aSymbol; yourself.
 		exports at: nextExport put: e.
 		byObject at: anObject put: e.
 		e]
@@ -508,8 +531,8 @@ RemoteConnection >> leave: p to: aTarget selector: aSymbol arguments: raw refere
 	| problem sweep |
 	sweep := false.
 	lock critical: [ | target |
-		target := closed ifTrue: [Disconnected new] ifFalse: [(aTarget isKindOf: RemotePromise) ifTrue: [self targetFor: aTarget] ifFalse: [aTarget]].
-		(target isKindOf: Exception) ifTrue: [problem := target] ifFalse: [p isSettled ifFalse: [
+		target := closed ifTrue: [Disconnected new] ifFalse: [aTarget class == RemotePromise ifTrue: [self targetFor: aTarget] ifFalse: [aTarget]].
+		target class == Array ifFalse: [problem := target] ifTrue: [p isSettled ifFalse: [
 			nextCall := nextCall + side.
 			p setConnection: self id: nextCall selector: aSymbol sources: sources.
 			questions at: nextCall put: p.
@@ -524,20 +547,22 @@ RemoteConnection >> leave: p to: aTarget selector: aSymbol arguments: raw refere
 { #category : #sending }
 RemoteConnection >> receiver: aReceiver [
 	"Outside the lock: how a message names aReceiver, or the promise it is, or the error for one that takes no message."
-	(aReceiver isKindOf: RemotePromise) ifTrue: [(aReceiver connection == self) ifTrue: [^ aReceiver]].
-	((aReceiver isKindOf: Remote) and: [aReceiver connection == self]) ifTrue: [
+	| kind |
+	(aReceiver class == RemotePromise and: [aReceiver connection == self]) ifTrue: [^ aReceiver].
+	(aReceiver class == Remote and: [aReceiver connection == self]) ifTrue: [
 		aReceiver hold isReleased ifTrue: [^ RemoteRefused signal: 'the Remote was released'].
 		^ {#yours. aReceiver number}].
-	(RemoteConnection isReference: aReceiver) ifFalse: [
-		^ RemoteError named: 'RemoteRefused' text: 'an instance of ' , aReceiver class name , ' takes no remote messages: its class does not pass by reference'].
-	^ {#local. aReceiver. RemoteConnection ruleOf: aReceiver}
+	kind := RemoteConnection kindOf: aReceiver.
+	kind isNil ifTrue: [
+		^ RemoteError named: 'RemoteRefused' text: 'an instance of ' , aReceiver class name , ' takes no remote messages: its class does not pass by reference. Make it a RemoteObject, or answer true to passesByReference on its class side'].
+	^ {#local. aReceiver. kind}
 ]
 
 { #category : #sending }
 RemoteConnection >> send: aSymbol arguments: anArray to: aReceiver ^<Promise> [
 	"An eventual send, aReceiver being a Remote or a promise of this connection or any object of this side. The call belongs to the group the sender runs in. All from the making of the promise on is one exit block: a group waits for what it owns, so its promise must leave or be broken."
 	| references raw target owner call chain sources p |
-	(aSymbol isSymbol and: [anArray class == Array]) ifFalse: [^ self error: 'an eventual send takes a Symbol and an Array of the arguments'].
+	(aSymbol class == Symbol and: [anArray class == Array]) ifFalse: [^ self error: 'an eventual send takes a Symbol and an Array of the arguments'].
 	references := OrderedCollection new.
 	raw := anArray isEmpty ifTrue: [#()] ifFalse: [self flatten: anArray into: references].
 	target := self receiver: aReceiver.
@@ -546,10 +571,11 @@ RemoteConnection >> send: aSymbol arguments: anArray to: aReceiver ^<Promise> [
 	chain := (call notNil and: [call connection == self]) ifTrue: [call chainForSends] ifFalse: [#()].
 	sources := OrderedCollection new.
 	target == aReceiver ifTrue: [sources addLast: aReceiver].
-	references do: [:r | (((r at: 2) isKindOf: RemotePromise) and: [(r at: 2) connection == self]) ifTrue: [sources addLast: (r at: 2)]].
+	references do: [:r | ((r at: 2) class == RemotePromise and: [(r at: 2) connection == self]) ifTrue: [sources addLast: (r at: 2)]].
 	sources do: [:each | each beAsked].
 	[] ensure: [
 		p := RemotePromise ownedBy: owner.
+		(call notNil and: [call isPassingOn]) ifTrue: [p hasNoLimit].
 		p hearOfEnd: [:x | self heardOfEnd: x].
 		self leave: p to: target selector: aSymbol arguments: raw references: references chain: chain sources: sources].
 	^ p
@@ -567,10 +593,10 @@ RemoteConnection >> targetFor: aPromise [
 	aPromise hasArrived ifTrue: [
 		aPromise isHome ifTrue: [^ {#answer. aPromise id}].
 		x := aPromise arrivedValue.
-		(x isKindOf: Remote) ifTrue: [^ {#yours. x number}].
+		x class == Remote ifTrue: [^ {#yours. x number}].
 		^ self takesNone: x].
 	(questions includesKey: aPromise id) ifTrue: [^ {#answer. aPromise id}].
-	^ aPromise failure ifNil: [TaskCancelled new]
+	^ aPromise failure ifNil: [aPromise isBroken ifTrue: [aPromise error] ifFalse: [TaskCancelled new]]
 ]
 
 { #category : #serving }
@@ -578,7 +604,7 @@ RemoteConnection >> enter: aCall at: anExportOrNil into: starts [
 	"Inside the lock: aCall has its object. It goes into the object's line, or into starts: to run now, or with its refusal."
 	| refusal |
 	refusal := anExportOrNil isNil ifTrue: ['no such object'] ifFalse: [
-		aCall failure isNil ifTrue: [self refusalOf: aCall for: anExportOrNil object] ifFalse: [nil]].
+		aCall failure isNil ifTrue: [self refusalOf: aCall for: anExportOrNil] ifFalse: [nil]].
 	refusal isNil ifFalse: [aCall failure: (RemoteError named: 'RemoteRefused' text: refusal)].
 	aCall failure isNil ifFalse: [
 		anExportOrNil isNil ifFalse: [self drop: anExportOrNil].
@@ -592,7 +618,7 @@ RemoteConnection >> enter: aCall at: anExportOrNil into: starts [
 RemoteConnection >> give: aCall its: aSettledCall into: starts [
 	"Inside the lock: aCall was sent to an answer that is known now."
 	aSettledCall failure isNil ifFalse: [aCall failure: aSettledCall failure. ^ starts addLast: aCall].
-	aSettledCall passes ifTrue: [^ self enter: aCall at: (self exportFor: aSettledCall result rule: aSettledCall rule) into: starts].
+	aSettledCall passes ifTrue: [^ self enter: aCall at: (self exportFor: aSettledCall result kind: aSettledCall kind) into: starts].
 	aCall failure: (self takesNone: aSettledCall result).
 	starts addLast: aCall
 ]
@@ -619,17 +645,18 @@ RemoteConnection >> over: aCall [
 ]
 
 { #category : #serving }
-RemoteConnection >> refusalOf: aCall for: anObject [
-	"Inside the lock, before the call stands in a line: why it may not be made, or nil. What stands for another object asks there."
-	| s m mark |
+RemoteConnection >> refusalOf: aCall for: anExport [
+	"Inside the lock, before the call stands in a line: why it may not be made, or nil. What stands for another object asks there. The object itself is asked nothing."
+	| s class m mark |
 	s := aCall selector.
-	((anObject isKindOf: Remote) or: [anObject isKindOf: Promise]) ifTrue: [^ nil].
-	anObject isBlock ifTrue: [
+	(anExport kind == #remote or: [anExport kind == #promise]) ifTrue: [^ nil].
+	anExport kind == #block ifTrue: [
 		(#(#value #value: #value:value: #value:value:value: #value:value:value:value:) includes: s) ifFalse: [^ 'a block takes value and its argument forms, not #' , s].
 		^ s numArgs = aCall arguments size ifTrue: [nil] ifFalse: ['wrong number of arguments for #' , s]].
-	m := anObject class lookupSelector: s.
+	class := anExport object class.
+	m := class lookupSelector: s.
 	mark := m isNil ifTrue: [nil] ifFalse: [RemoteConnection markOf: m].
-	mark isNil ifTrue: [^ '#' , s , ' of ' , anObject class name , ' is not marked <remote>'].
+	mark isNil ifTrue: [^ '#' , s , ' of ' , class name , ' is not marked <remote>'].
 	m numArgs = aCall arguments size ifFalse: [^ 'wrong number of arguments for #' , s].
 	aCall method: m needsNoLine: mark == #noLine.
 	^ nil
@@ -663,7 +690,7 @@ RemoteConnection >> settle: aCall [
 			aCall export: nil.
 			self drop: e]].
 	self startLaters.
-	value isNil ifFalse: [failure isNil ifTrue: [value resolve: aCall result] ifFalse: [value breakWith: failure]].
+	value isNil ifFalse: [failure isNil ifTrue: [value resolveApart: aCall result] ifFalse: [value breakApartWith: failure]].
 	^ starts
 ]
 
@@ -723,7 +750,7 @@ RemoteConnection >> sweep [
 		late := questions values asArray select: [:p | p isLateAfter: tick].
 		late do: [:p | p failure: (TimedOut new after: p limit; messageText: (self whyLate: p); yourself)].
 		late do: [:p |
-			questions removeKey: p id.
+			self takeQuestion: p id.
 			self put: {#cancel. p id}].
 		done isEmpty ifFalse: [self put: {#finish. self takeDone}].
 		sweeping := more := closed not and: [questions isEmpty not]].
@@ -788,10 +815,26 @@ RemoteConnection class >> pairWithLimit: milliseconds <Integer> ^<Array[RemoteCo
 ]
 
 { #category : #rules }
-RemoteConnection class >> isReference: x ^<Boolean> [
-	"Whether x passes by reference."
-	(x isBlock or: [(x isKindOf: Remote) or: [x isKindOf: Promise]]) ifTrue: [^ true].
-	^ (x class respondsTo: #passesByReference) and: [x class passesByReference]
+RemoteConnection class >> is: x a: aClass [
+	"As isKindOf:, which x could answer itself."
+	| c |
+	c := x class.
+	[c isNil] whileFalse: [
+		c == aClass ifTrue: [^ true].
+		c := c superclass].
+	^ false
+]
+
+{ #category : #rules }
+RemoteConnection class >> kindOf: x [
+	"How x passes by reference, or nil when it does not: #remote, #promise, #block, #noLine or #line. Read outside the lock and by the class of x: only passesByReference, of its class, and lineRule, of a RemoteObject, are a user's to answer."
+	| c |
+	c := x class.
+	c == BlockClosure ifTrue: [^ #block].
+	c == Remote ifTrue: [^ #remote].
+	(self is: x a: Promise) ifTrue: [^ #promise].
+	((c respondsTo: #passesByReference) and: [c passesByReference == true]) ifFalse: [^ nil].
+	^ ((self is: x a: RemoteObject) and: [x lineRule == #noLine]) ifTrue: [#noLine] ifFalse: [#line]
 ]
 
 { #category : #rules }
@@ -813,7 +856,8 @@ RemoteConnection class >> markOf: aMethod [
 ]
 
 { #category : #rules }
-RemoteConnection class >> ruleOf: x [
-	"The rule of x's line, asked where x is sent from: a method of its class, so never inside the lock."
-	^ (x isKindOf: RemoteObject) ifTrue: [x lineRule] ifFalse: [nil]
+RemoteConnection class >> passesAsItIs: aClass [
+	"What never changes and holds nothing."
+	^ aClass == SmallInteger or: [aClass == Symbol or: [aClass == UndefinedObject or: [aClass == True or: [aClass == False or: [aClass == Character or: [
+		aClass == SmallFloat or: [aClass == Float or: [aClass == LargePositiveInteger or: [aClass == LargeNegativeInteger]]]]]]]]]
 ]
