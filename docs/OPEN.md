@@ -21,7 +21,9 @@ Nothing here blocks work.
    kept the Process from its call is not known: by reading, something
    on its way needs the lock the hook holds. Decision 130 fixed one
    such way (a time slice that ends) and left "other ways" not
-   verified: this is one of them, seen. To be read and briefed.
+   verified: this is one of them, seen. Briefed
+   (`docs/modules/watcher-window-test.md`), not built: the way is found
+   and forced, and the test is made to make its order.
    (The other test red that day, the relocation helper that waited for
    "running" in place of the store, is fixed: the method says when its
    frame holds the object.)
