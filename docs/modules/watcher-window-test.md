@@ -189,3 +189,46 @@ is not a way.
 **Starting positions.** All four hold. One of the brief's sentences is
 narrower than it reads: "each of which goes away and wakes the watcher"
 is true of a poll that finds the watcher asleep.
+
+### Part 2: the way, forced
+
+`KAJO_WINDOW_LATE_SPAWN=1` (by hand, read by the test) holds the
+spawning thread after its Process is ready and before the inspection,
+outside the VM, until the window is open or 2 seconds. It uses the hook of
+`enterVM` the relocation tests have (`setEnterWindow`), so no switch of
+the product is new. On the test as it was, 3 runs of 3 failed, both arms
+each time (`~/kajo-scratch/watcher-window-test/forced/before-1.txt` to
+`before-3.txt`; the seam alone: `forced/seam-only.diff`):
+
+    foreign followup window broken=true fired=2 heldInHook=false ranWhileHeld=true sparesStarted=1 watcherWakes=2 spawnS=10.008 stops=2
+
+The red's line but for `watcherWakes`, which read 2 in the three broken
+arms and 2, 3 and 3 in the other three (the red: 3). It counts how often
+the watcher slept before the third poll as well. The red's other signs
+are there too: `held` in 0.003 s at most, `end` in 0.002 s, and the 10 s
+in the spawn (`spawnS`, printed by the seam). That the natural red was
+this way is inferred from these signs; it was not caught as itself.
+
+A first form of the seam held the thread inside the VM and forced
+nothing (`forced/inside-the-vm/`): the Process's compile makes a stop of
+its own, which waited for the held thread.
+
+### Part 3: what changes in the test, written before the change
+
+The test's thread must be out of the VM before the window can open, and
+the Process must not be able to reach the gate before that.
+
+- The Process first reads a byte from the tests' pipe, in C, with nothing
+  forked yet. The test arms the hook and writes the byte only after
+  `spawnRaw` has returned. From then until the long call is in C the
+  test's thread reads C's words and nothing of the VM.
+- Arming later alone would not do: the Process would poll the gate, the
+  forked Process ready beside it, for as long as the spawn takes, and a
+  poll seen at two looks gets that Process a spare before the window. In
+  the pipe there is no ready Process, so nothing wakes the watcher.
+- Why both claims stand: from the byte on the Process does what it did
+  (fork, poll, long call), the hook is called at the same place under the
+  same guard, and no `#expect` changes.
+- The line gains the VM's stops when the hook is armed and at the end: a
+  stop that lands in the window is counted when it ends, so the next red
+  of this kind names itself.
