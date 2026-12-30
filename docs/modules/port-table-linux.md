@@ -106,6 +106,72 @@ the hand-back.
  - What reads the CPU time of a thread after it ended (a report read
    after a join) was not read: part 1.
 
+## As measured (part 1, 2026-12-30, on 47994a4d)
+
+By reading only. What did not hold of the starting positions, first:
+
+ - **The list of a port's readers was not whole.** The CPU-time read has
+   more callers than the list names, and three of them do not read a
+   stored number but the creator's `PlatformThread.port` (the compile
+   thread's, `Shell/Shell.swift:726`, `770`, `822`). The table below is the
+   list.
+ - The rest held as written: no signal is sent by port (no `pthread_kill`
+   nor the like under `Sources/`); `LinuxThreads.swift` has no branch for a
+   seeded build (that build is Darwin's only); five state structs outside
+   `Platform/` keep a `PlatformThread?` (`Worker`, `YoungThread`,
+   `NativePublisher`, the run slots' `watcher`, `MarkerThread`). The 55
+   warnings of a Linux build cannot be read here.
+
+### Who writes and reads a port
+
+| Place | Thread | What it needs | After the thread's end |
+|---|---|---|---|
+| `Run.swift:114` a worker's `machThread` | the worker, once | its own port | the number stays in the line |
+| `YoungCollection/Owner.swift:153` `collectorMachThread` | the young collector, once | its own | stays |
+| `Marker.swift:343` `machThread` | the marker, once | its own | stays |
+| `Marker.swift:403` the same word | the creator, after `create` | the marker's own port, before a worker starts (`stallsEnabled` asks for a number that is not 0) | stays |
+| `NativeUnits.swift:970` the owner word | the publishing thread, once | its own; the same number at each later `own` (`mayUse`, 470) | the joiner stores 0 |
+| `NativeUnits.swift:594` to `605` the refused use | any | the caller's own; is a stored port the caller's | not read |
+| `Pacing.swift:226`, `227` `fromPort` | a stalling worker | the marker's `pthread_t`, while the marker lives (the marker is joined after the workers) | not read |
+| `MarkingHost.swift:168`, `347`; `VM.swift:1068`; `YoungHost.swift:238` CPU time | a host | the entry's clock | nil, which they answer as 0 or nil |
+| `Shell.swift:726`, `770`, `822` CPU time of the compile thread by `t.port` | a host | the same | the joiner has set `thread` to nil |
+| `VM.swift:1086`, `Shell.swift:1152` `threadID(port:)` | a host | the number itself | the number |
+
+**CPU time of an ended thread.** A host may ask a VM that was shut down:
+the three stored words are never set back. Today the clock of an ended
+thread reads as an error and the answer is nil. No reader under `Sources/`
+keeps a report for after the join by this way: the compile thread's CPU
+after its end is in the record it handed over
+(`Clock.threadCPUNs`, its own clock), and so are the marker's and the
+collectors' sums. So an entry that goes at the thread's end takes nothing
+from anybody. One thing gets better: a clock id is made from the kernel's
+thread id, which the kernel gives again, so an entry kept for good could
+one day name another thread's clock.
+
+### The table's writers, joins and detaches
+
+ - `ThreadTable.port(of:verify:)` registers: by the creator in `create` and
+   at every `PlatformThread.port` (`verify` false), by the thread itself at
+   every `ThisThread.port()` (`verify` true).
+ - `ThreadTable.joined` removes from `byThread` only, by `pthread_t`: from
+   `join` and from `detach`. Nothing removes from `byPort`.
+ - Under `Sources/` every `pthread_join` and `pthread_detach` is in
+   `Platform/`. `join` is called by `VM.shutdown` for each worker,
+   `stopWatcher`, `stopYoungCollector`, `stopMarkerThread` and
+   `stopPublisherThread`; `detach` by `VM.shutdown` for a worker left in C.
+ - Threads the table did not make: the host's (the main thread, a test's, a
+   dispatch queue's) get an entry at their first look. None is joined by
+   `join`, so none of their entries ever went.
+ - The tests' raw joins: `TestThread.join` (`Processes/Runtime.swift:207`)
+   and `MainThreadTests.swift:73`. A thread of theirs that read its port
+   leaves both entries for good, and the next thread with its `pthread_t`
+   has a creator that is answered the dead port.
+
+### What `ThisThread.port()` costs today, by its code
+
+`pthread_getcpuclockid`, the table's lock, one look in `byThread`, one in
+`byPort`, the unlock: at each `own` of the publishing thread.
+
 ## Parts
 
  1. **Read.** Every reader and writer of the table and of a port, and
