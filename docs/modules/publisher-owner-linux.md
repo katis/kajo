@@ -124,6 +124,136 @@ until its first act (`ownPublisherState`).
    a number of times written first.
  - Nothing about the other verifier failures, which keep their text.
 
+## As measured (part 1, 2026-12-30, on ea8c2ec5)
+
+**Found by reading, first: on Linux a live thread's port can change.** No
+use of the state by another thread was found. The way:
+
+ 1. A thread A has ended. Its joiner is in `PlatformThread.join`
+    (`LinuxThreads.swift`), between `pthread_join(raw, nil)` (line 102)
+    and `ThreadTable.joined(raw)` (line 103). A's `pthread_t` is free from
+    line 102 on; the table's entry for it goes only at line 103.
+ 2. Any thread of the process creates a thread B, and glibc gives B the
+    same `pthread_t`. The creator's look (line 96, `verify: false`) finds
+    A's entry and answers A's port.
+ 3. B's first act (`ownPublisherState`) asks for its own port: the entry's
+    clock is not B's, so B gets a new port, n (lines 49 to 54), and the
+    owner word is n.
+ 4. A's joiner goes on: line 103 removes the entry of that `pthread_t`,
+    which is B's now.
+ 5. B's next `ThisThread.port()` finds no entry and gets n + 1 or later.
+    The owner word says n. From here every `own` of B's fails the check.
+
+It needs a second VM (or any other joiner) ending at the moment a VM
+starts, which the random programs' shard has all the time, and the joiner
+stopped between two lines, which load makes likelier. It ends in what the
+red run showed: failures counted, no text, a right answer. That the red
+run was this is not shown: no run on Linux has printed the ports yet.
+
+`detach` (lines 109 and 110) has the same window for a thread that has
+ended, and a surer case: for a thread that still runs (a worker left in C
+by `VM.shutdown`) line 110 removes a live thread's own entry, so that
+thread's next port is a new one. Nothing reads it today: such a worker
+stored its port once, at `backgroundLoop`'s start (`Run.swift:114`).
+
+**The table's logic run.** `LinuxThreads.swift` builds on Linux only. Its
+`ThreadTable`, `create` and `join` were copied into a program on the Mac
+(`~/kajo-scratch/publisher-owner-linux/part1/table/main.swift`) with two
+stand-ins: a Swift mutex, and the thread's id for its CPU clock. The rule
+is beside it (`rule.txt`), written first.
+
+| Run | Threads that read two ports in their life |
+|---|---|
+| the order made (join's two lines apart, a new thread between), 20 runs (`made.txt`) | 20 of 20: A 1, B 2, then 3 |
+| nothing made, 8 threads that each create and join, 3 runs of 200 007 threads (`natural.txt`) | 4558, 4656, 4328 |
+| the same with a `join` that removes the entry only when it still holds the joined thread's port, 3 runs | 0, 0, 0 |
+| beside twelve busy loops, 12 of 12 alive at the end, one run each (`natural-loaded.txt`) | 4453; 0 with the other `join` |
+
+These counts are of Darwin's `pthread_t` and of threads that do nothing
+else. They are no rate for Linux.
+
+### Every use and its thread (rule 1)
+
+The word: 0, `starting`, or the port P the publishing thread stored. "The
+publishing thread" is the compile thread, or the module files' publisher
+thread; a binding has one `NativePublisher` and starts at most one of the
+two (`VM.swift:403`). `ownState` is `fileprivate`; in its file it is
+touched by `init`, `free` and `own` only, so `own` is the one way to it.
+
+| Use | Reached from | Thread | The word |
+|---|---|---|---|
+| `NativeBinding.swift:436`, the spans' start | the bind | the one that makes the VM | 0: no thread was started |
+| `NativeBinding.swift:502`, the units released | `unbindNative`, from `VM.destroy` (`VM.swift:598`) and the standalone interpreter's `destroy` (`Interpreter.swift:42`) | the host's | 0: `shutdown` joined and stored 0 (below); the interpreter starts none |
+| `NativeCompile.swift:690`, and `handOverRecord` (411) called at 691 | `startCompileThread`, from `VM.start` | the host's | 0: `starting` is stored after, at 692 |
+| `NativeCompile.swift:618` `compileLoop`; 650 and 659 `gatherWait`; 411 at the loop's end (641) | the compile thread's entry, after `ownPublisherState` (695) | the publishing thread | P |
+| `NativeCompile.swift:669` `compileStep`, and what it calls: `takeRequest` (`NativeUnits.swift:650`), `serviceRetired` (`NativeRetirement.swift:291`; it calls 411 at 373 and `nativeRebindService`, `NativeDeps.swift:271`), `compileBatch` (745; 411 at its end and at 965), `stopCompiling` (734), `publishCompiled` (1001), `nativeRebindDefer` (`NativeDeps.swift:263`) | `compileLoop` | the publishing thread | P |
+| the same | `VM.compileNativeNext` (`NativeCompile.swift:1170`), tests only | the test's | 0: no test that starts the thread takes a step itself. The files that take steps were listed by search (24 under `Tests/`, with `publishNativeNext` and `serviceNativeRetired`), and every `thread: true` in them read |
+| `publishNext`: `takeRequest`, `serviceRetired`, `resolve` (`NativeUnits.swift:680`), 725, 751, `nativeRebindDefer` | `publisherLoop` | the publishing thread | P |
+| the same | `VM.publishNativeNext` (`VM.swift:179`), tests only | the test's, or one thread it makes for it | 0: thread off, each by name (`LateBindingTests` 216, 268, 310, 351) or by default (`retireRuntime`) |
+| `serviceRetired` | `VM.serviceNativeRetired` (`VM.swift:248`), tests only | the test's | 0: thread off (`JitTests.swift:436`, `RetirementTests.swift` 446, 456, 626, 636, the seeded variants) |
+| `NativeCompile.swift:423` `compileRecord` | the reports, any thread; under `jitReportReadsOwn` only | any | P: the broken variant, the failure wanted. Off, the line is not reached |
+| `CompileRecordTests.swift:48` | the hook `.lowered` | the publishing thread | P |
+
+`enterTimed` and `leaveTimed` take the pointer `own` gave their caller.
+`setNativePublishHook`, `nativeRequests`, `NativePublisher.handed` and
+`.thread` are fields beside the state, not in it. A worker reaches none of
+these: its requests go through the queue under `requestLock`.
+
+**In the red run** the compile thread runs, no replacing step does
+(`special` runs without it), and the assertion is read before the VM ends.
+The host's own uses up to there are the bind and the start, both at 0. So
+the failing use was the compile thread's own, at a port other than P. That
+is a deduction from the table; the message is to show it.
+
+### The first and the last moments
+
+ - From `starting` (`NativeCompile.swift:692`, `NativeUnits.swift:876`) to
+   the thread's first act: the host creates the thread, stores
+   `ps.thread` and returns from `VM.start`. The workers run already
+   (`VM.start` makes them first) and none uses the state. No use.
+ - From the thread's last use (`handOverRecord`, 641) to the store of 0
+   (`NativeUnits.swift:899`): `stopPublisherThread` waits in the join. No
+   use. A reader on another thread takes the record handed over.
+ - Not read before: **the compile thread is stopped in one place**,
+   `stopPublisherThread`, for both kinds of thread: first in
+   `VM.shutdown` (`VM.swift:415`), and by `endNativePublication`. It joins
+   with no bound, stores 0, and forgets the thread, so a second call does
+   nothing. A VM closed while a worker is in C has joined the publishing
+   thread first; `destroy` then keeps the whole VM and never reaches
+   `unbindNative`.
+
+### The port table, the other ways
+
+| A live thread's port changes, or two share one | Found |
+|---|---|
+| a late `joined` or `detach` (above) | yes |
+| the thread's clock reads differently later | no: glibc makes the clock id from the thread's id, which it keeps; an error reads as -1, and a creator's -1 only makes the thread's own first look register anew, before it stores a port |
+| the creator's registration overwrites the thread's own | no: with `verify: false` an entry that is there is answered, never replaced |
+| two live threads, one port | no: one `pthread_t` belongs to one live thread, and a thread that looks for itself takes an entry only when the clock is its own |
+| the number wraps | after 2^32 threads |
+
+Beside it, not this module's: the creator's look (line 96, and `port`,
+line 114) can answer the port of an ended thread. `startMarkerThread`
+stores that answer over the port the marker stored itself
+(`Marker.swift:403`), so on Linux the marker's CPU time can read as
+nothing. And `byPort` is never emptied: an entry stays for each thread the
+process ever made.
+
+### The starting positions
+
+ - The list of uses: held; the lines are above.
+ - The start, the first act, the stop: held. What was not read is above.
+ - A test drives the steps when no thread runs: held, each caller read.
+ - The failing test's threads: the test's own thread as host, the workers,
+   the watcher, the marker, the young collector and the compile thread,
+   and in the same process every other test of the shard with theirs.
+ - "An entry is removed at `join` and at `detach`": held, and it is the
+   fault: what is removed is whatever entry has that `pthread_t` then.
+ - Part 3 asks for a switch that widens the window. The window is inside
+   `LinuxThreads.swift`, which this brief does not change and the Mac does
+   not build, so there is none. The program above and the case kept for
+   Linux (As built) stand in its place.
+
 ## Checks
 
 The builder's own tests; then the review (step 4a), since part 2 changes
