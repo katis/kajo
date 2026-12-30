@@ -56,11 +56,6 @@ TaskGroup >> atMost: aNumber <Integer> ^<Self> [
 ]
 
 { #category : #accessing }
-TaskGroup >> beOutermost [
-	outer := nil
-]
-
-{ #category : #accessing }
 TaskGroup >> outer ^<TaskGroup | Nil> [
 	"The group this one was made in: the one whose run: block its maker was in, or else the one of its maker's task."
 	^ outer
@@ -84,6 +79,11 @@ TaskGroup >> promiseOf: aPromiseClass <Promise class> ^<Promise> [
 
 { #category : #accessing }
 TaskGroup >> setIndependent: aBoolean [
+	self setIndependent: aBoolean outer: TaskGroup enclosing
+]
+
+{ #category : #accessing }
+TaskGroup >> setIndependent: aBoolean outer: aTaskGroupOrNil [
 	independent := aBoolean.
 	signal := SharedSignal new.
 	leaving := OrderedCollection new.
@@ -94,7 +94,7 @@ TaskGroup >> setIndependent: aBoolean [
 	promises := IdentitySet new.
 	running := 0.
 	queue := OrderedCollection new.
-	outer := TaskGroup enclosing
+	outer := aTaskGroupOrNil
 ]
 
 { #category : #errors }
@@ -427,7 +427,7 @@ TaskGroup class >> new [
 { #category : #'instance creation' }
 TaskGroup class >> outermost ^<TaskGroup> [
 	"An independent group that is inside no other, whoever makes it: for something many use and nobody's task owns, such as a connection. Who makes it sends it cancel."
-	^ self independent beOutermost; yourself
+	^ self basicNew setIndependent: true outer: nil; yourself
 ]
 
 { #category : #'instance creation' }
