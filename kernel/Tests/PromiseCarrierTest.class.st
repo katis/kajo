@@ -11,15 +11,6 @@ PromiseCarrierTest >> awaitEnd: aPromise [
 ]
 
 { #category : #private }
-PromiseCarrierTest >> forked: aBlock [
-	"Fork aBlock. Answers a promise that is resolved when its Process has ended, however it ended."
-	| done |
-	done := Promise new.
-	[aBlock ensure: [done resolve: true]] fork.
-	^ done
-]
-
-{ #category : #private }
 PromiseCarrierTest >> check: actual is: expected [
 	"Compare, and print what was compared on every run."
 	Transcript showLine: testSelector , ': ' , actual printString.
@@ -29,6 +20,15 @@ PromiseCarrierTest >> check: actual is: expected [
 { #category : #private }
 PromiseCarrierTest >> errorOf: aBlock [
 	^ aBlock on: Error do: [:e | e]
+]
+
+{ #category : #private }
+PromiseCarrierTest >> forked: aBlock [
+	"Fork aBlock. Answers a promise that is resolved when its Process has ended, however it ended."
+	| done |
+	done := Promise new.
+	[aBlock ensure: [done resolve: true]] fork.
+	^ done
 ]
 
 { #category : #tests }
@@ -81,14 +81,14 @@ PromiseCarrierTest >> testACarrierTakenAwayHearsNothing [
 
 { #category : #tests }
 PromiseCarrierTest >> testAGroupInsideNoOther [
-	"Made in a task of a group, and still inside none: a task of it may wait for the group of its maker."
+	"Made in a task of a group, and still inside none: a task of it may wait for the group of its maker. The task that may not handles its own error: one that nobody handles stops the task for a debugger in a target that serves, and the test stood still there (decision 168)."
 	| inner outer |
 	outer := TaskGroup independent.
 	inner := (outer spawn: [{TaskGroup outermost. TaskGroup independent}]) value.
 	self check: (inner collect: [:g | g outer == outer]) asArray is: #(false true).
 	self check: inner first outer is: nil.
 	self check: (inner first spawn: [outer wait. #waited]) value is: #waited.
-	self check: (self errorOf: [(inner last spawn: [outer wait. #waited]) value]) class is: Error
+	self check: (inner last spawn: [self errorOf: [outer wait. #waited]]) value class is: Error
 ]
 
 { #category : #tests }

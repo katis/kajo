@@ -5,7 +5,9 @@ Class {
 	#instVars : [
 		'sides',
 		'here',
-		'there'
+		'there',
+		'developer',
+		'letGo'
 	]
 }
 
@@ -71,9 +73,35 @@ RemoteTestCase >> idle [
 ]
 
 { #category : #private }
+RemoteTestCase >> isOfThisTest: aDebugStop [
+	"A stop is listed a moment before it has noted its frames: then not yet."
+	| frames mine |
+	mine := self class name , '>>'.
+	frames := aDebugStop notedSummary at: 'frames' ifAbsent: [#()].
+	^ frames anySatisfy: [:f | (f at: 'method') beginsWith: mine]
+]
+
+{ #category : #private }
+RemoteTestCase >> letTasksGo [
+	"What the developer does here with a task that an error stopped: end it."
+	((Debugger stops reject: [:s | letGo includes: s]) select: [:s | self isOfThisTest: s]) do: [:s |
+		letGo add: s.
+		s command: #terminateReplyTo:session: arguments: #() replyTo: {OrderedCollection new. nil}]
+]
+
+{ #category : #private }
 RemoteTestCase >> nextOf: aSharedQueue [
 	self await: [aSharedQueue isEmpty not].
 	^ aSharedQueue next
+]
+
+{ #category : #private }
+RemoteTestCase >> stopDeveloper [
+	"Ask it to end, as terminate does, and wait for its end."
+	developer ifNotNil: [:d |
+		self await: [d isTerminated or: [d primInterrupt: 1]].
+		self await: [d isTerminated]].
+	developer := nil
 ]
 
 { #category : #private }
@@ -110,13 +138,15 @@ RemoteTestCase >> whereTheyStand [
 
 { #category : #running }
 RemoteTestCase >> setUp [
-	"The limit is a ceiling here too: no test waits for it that does not say so."
+	"The limit is a ceiling here too: no test waits for it that does not say so. In a target that serves, an error that nobody handles stops its task for a debugger, and whoever waits for the task waits until the developer lets it go. A Process stands in for the developer, for the stops of this test only, as in TaskGroupTest."
+	letGo := OrderedCollection new.
+	Debugger stopsErrors ifTrue: [developer := [[true] whileTrue: [self letTasksGo. (Delay forMilliseconds: 1) wait]] fork].
 	self connectWithLimit: self ceiling
 ]
 
 { #category : #running }
 RemoteTestCase >> tearDown [
-	sides first close
+	[sides first close] ensure: [self stopDeveloper]
 ]
 
 { #category : #testing }
