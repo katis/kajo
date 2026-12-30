@@ -281,7 +281,7 @@ A refused use of the publishing thread's state now reads, in
    word (`NativePublisherMisuse`), each taken by one compare-exchange; the
    first four refused uses of a VM are kept, since after a port change
    every later use fails too. They are not in the binding's own list
-   (`NativeBound.messages`), which is written inside participations and
+   (`NativeBoundList.messages`), which is written inside participations and
    stops without a lock, where a refused caller may be anywhere.
    `nativeVerifierMessages` answers the list and then these, so each test
    that prints it prints them, the random programs' line among them: it
@@ -317,6 +317,41 @@ round's end (`rounds/rounds.sh`).
    beside each other as in the red run: 10 rounds, or what 60 minutes hold.
  - Seen: a round whose log holds "used by another thread". A round red for
    another reason is kept and said.
+
+**Not seen**, on 783e8d94: A in 60 rounds of 60 (09:19 to 09:34,
+`rounds/A.txt`), B in 10 rounds of 10 (09:34 to 10:26, seven tests each,
+`rounds/B.txt`). Every round passed with 12 of 12 loops alive at its end. So
+no second way showed itself; the rounds could not show part 1's.
+
+**The case for Linux** is a test kept out of the tree, since it is
+expected to fail until the port table is fixed:
+`~/kajo-scratch/publisher-owner-linux/part1/PortAcrossJoinTests.swift.txt`.
+It makes the order of part 1 with the real `PlatformThread.create`,
+`ThreadTable.joined` and `ThisThread.port()`: join's two lines apart, a new
+thread with the same `pthread_t` between them. It was compiled and run on
+the Mac in a scratch copy, with a `joined` that does nothing: 10003 and
+10003, passed (`runs/case-on-mac.txt`). It has not run on Linux.
+
+What a fix has to keep, for its brief: the entry a joiner removes is the
+joined thread's own, not whatever has that `pthread_t` by then. In the
+copied table a `join` that notes the port before it joins, and removes the
+entry only when it still holds that port, read no change in 800 000
+threads. `detach` of a thread that still runs needs its own answer.
+
+### Part 4: texts
+
+NAT-15's row is as it was: the rule, its broken variant and the verifier's
+words did not change. No test switch was added, so the switch table is as
+it was.
+
+### What ran
+
+Debug, by name, on part 2's code: `CompileRecordOwnerTests`,
+`CompileRecordTests`, `SwitchTableTests`, `InvariantsTests`,
+`CoreWordRuleTests`, `PlatformRuleTests`, `PlatformTests` and the files
+`JitTests`, `HotTests`, `LateBindingTests`, `RetirementTests`: 89 and 1
+tests passed (`runs/suites.txt`). The random programs' tests under the hot
+JIT ran in B. No gate, no sanitizer, no Linux, no device.
 
 ## Checks
 
