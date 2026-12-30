@@ -165,3 +165,47 @@ None for the owner before the build. To overturn afterwards, as with
 every decision under the delegation of 2026-12-24: what a local eventual
 send does (decision 153), the default of the line, the names of the
 classes.
+
+## As measured (part 1, 2026-12-30, on af7bdb2b)
+
+Files: `~/kajo-scratch/remote-calls-kernel/part1/`. The try's four text
+files copied and made into class files by `gen2.py`; the release `kajo`.
+
+**What loads and passes: all of it.** The image builds (255 classes, 3126
+methods), the 42 tests pass with 1 and with 8 workers (`try-w1.txt`,
+`try-w8.txt`), and the programs print what they printed on df931ad7: the
+two columns of the nine agree, twoMeet, laterPromise and the unmarked long
+poll end in `TimedOut` (`programs-w1.txt`, `programs-w8.txt`). Nothing the
+kernel changed since then broke anything; the only change of a class the
+try uses is `lookupSelector:`, a primitive now (162).
+
+**The starting positions.** All hold but one: the arrow's tests do not
+stand unchanged beside a definition on `Object`. `EventualSendTest>>
+testAnObjectThatTakesNoEventualSend` asserts that an eventual send to an
+object that takes none ends in `doesNotUnderstand:`, "until something takes
+one" (`probe-eventual.txt`). It has to change with this module, and row
+IMG-19 names it. The other four pass.
+
+**The six ways round**, and where each can be closed:
+
+| What the try did | Where the kernel closes it |
+|---|---|
+| Put `asked` back after `whenOver:` | `Promise`: a block for who carries the promise and does not want its value |
+| Overrode the private `waitUnless:` for the line | `Promise`: a method around the wait, there for a subclass to redefine |
+| Caught every Error of a call | Not asked: the debugger's stop |
+| Left an Ephemeron registered after `release` | Not asked |
+| Ended the local connection by hand (`endLocal`), since its two Processes wait for ever (`endless.txt`: a run of one local call is stopped after 10 s) | The connection: a Process reads only while there are messages, so none waits when nothing is under way |
+| Scanned for the method | Closed by 162 |
+
+**Four faults of the try that a kernel class cannot have**, each shown by a
+probe (`probe/`, `probe-cancel.txt`):
+
+ - A served method that ends its own Process answers nil to the caller, as
+   if it had returned.
+ - A block given with `whenResolved:` runs in the Process that reads the
+   connection. One that waits for another call of that connection waits for
+   the reader, which is itself: only the limit ends it.
+ - The local connection takes the task group of whoever needed it first as
+   the group around its own, and keeps it.
+ - By reading: a call carries the numbers of the calls it was sent from
+   also over another connection, where they are other calls' numbers.
