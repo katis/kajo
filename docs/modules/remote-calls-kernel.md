@@ -1,0 +1,167 @@
+# Calls as kernel classes: what takes an eventual send
+
+## Status
+
+Brief, 2026-12-30, by the main session. Item 1 of `docs/OPEN.md`, "Next,
+in order": the step after the arrow (decision 164) in
+`docs/modules/remote-and-isolates.md`, part 7, "Tasks and remote
+messages". Smalltalk in the kernel and its tests. No change to the VM,
+to the compilers or to the checker. No wire: both ends of every
+connection are in one image.
+
+## What there is
+
+ - The arrow compiles in both compilers to the ordinary send
+   `r eventualSend: #foo: withArguments: {a}` (164). Nothing in the
+   kernel takes that send; only the arrow's own test class does.
+ - Task groups and `Promise` are kernel classes (decisions 152, 154;
+   rows TASK-1 to TASK-21), with what a call needed of them.
+ - Remote messages inside one image were tried twice as throwaway
+   classes outside the repository (decisions 153, 154):
+   `~/kajo-scratch/remote-messages/src/` (`1-remote.txt`,
+   `2-connection.txt`, `3-tests.txt`, `4-programs.txt`; about 890 lines
+   of classes and 890 of tests and programs), made into class files by
+   `part2/gen2.py`, with the reports `r1.md` and `part2/r1c.md`. Two
+   connections joined by a queue; the two tables, the counts and the
+   Ephemeron release; the line of an object with re-entry for the
+   waited chain as its default and `<remote: #noLine>`; a limit for
+   every answer; a local receiver behind a connection inside the
+   image. 42 tests, 150 of 150 release runs with 1 to 12 workers; nine
+   programs on which a local receiver and the peer agree; five programs
+   about the line. In those classes the eventual send is written out as
+   a message (`api send: #fetchUser`).
+ - `Behavior>>lookupSelector:` is a primitive since decision 162.
+
+## The rule
+
+ 1. **The arrow works, inside one image.** `r <- foo: a` answers a
+    promise at once, for every receiver:
+     - a remote reference: the message goes across its connection;
+     - a promise: the message goes to what the promise becomes
+       (pipelining), for a promise of a call and for a task's promise
+       alike (D4: one promise);
+     - any other object: the send goes the way a send to a peer goes,
+       through a connection inside the image (decision 153: D10 is
+       withdrawn; a local eventual send does not run at once).
+    What each answers, breaks with and refuses is what the try's
+    classes did under decisions 153 and 154. The nine programs agree
+    for a local receiver and the peer, written with the arrow.
+ 2. **The try's classes are the kernel's**, in a tag directory of their
+    own, with the try's tests and programs as kernel SUnit tests. What
+    decisions 153 and 154 decided holds as decided: the default of an
+    object's line, `<remote: #noLine>`, the limit (D9), a call in the
+    group it was sent in (D5), a connection as a group (D7), a broken
+    promise nobody asked (D8), a refusal at the send, the four rules
+    the first try added, `Remote` refusing `value`, `size`, `at:`,
+    `at:put:` and `copy`.
+ 3. **No way round is left that the kernel can close.** The try had to
+    reach into `Promise` and the group (`r1c.md`, "What still needs a
+    way round"). As kernel classes:
+     - a connection hears of its promise's end without that counting as
+       asking (decided in 154), so D8 holds for a call;
+     - the line learns that a call waits through a seam `Promise`
+       offers, not by overriding a private method of it;
+     - no `instVarAt:`, no overriding of another class's private
+       method, no reading of another object's variables;
+     - the connection for local sends keeps no image from ending: a
+       program run with `kajo run` that made local eventual sends ends
+       by itself.
+    Two are not asked and are said in "As built" as they stand: the
+    debugger's stop in a called method (a call catches every Error to
+    send it back), and giving an Ephemeron up. If either needs the VM,
+    it is named for its own brief.
+ 4. **Each rule that must stay true has its row** in
+    `docs/INVARIANTS.md` (the TASK section or one of its own) naming the
+    test that holds it, in the same commit as the classes. A rule whose
+    test passes with the rule removed is not held: for each row the
+    builder says what was removed to see the test fail.
+ 5. **Nothing of task groups changes its meaning.** Rows TASK-1 to
+    TASK-21 and their tests pass unchanged; what `Promise` or
+    `TaskGroup` gains for point 3 is new protocol with its own tests.
+    If a row has to change, that is said first and the model
+    (`models/`, the task group's) is read for whether it changes too.
+ 6. **The cost is read again, as built.** A call and its `value` inside
+    one image, against the bounds written before the first try: 20
+    microseconds with one worker, 100 with eight. By the try's method
+    (`part2/measure-c.sh`, 30 launches a cell, the release `kajo`,
+    interpreted and `--compile all`), beside the try's last reading
+    (30.2 and 42.5). The owner's answer of 2026-12-29: the 20 is no
+    condition for the wire. So the numbers are said, and nothing is
+    tuned to them here.
+ 7. **Expected results that move are named first.** The native kernel
+    image's size ceilings move with the classes (`scripts/native-check.sh`:
+    the measured text and 2 percent, in the same commit, the comment
+    saying why, as each module before did); the kernel's count of tests
+    grows. Nothing else should move; what does is said.
+
+## Starting positions
+
+From the main session's reading of the reports and the design; each is
+checked before it is built on.
+
+ - The try's classes were written against the kernel of df931ad7
+   (2026-12-26). The kernel has changed since (decisions 155 to 167):
+   whether they load and pass as they are on today's kernel is the
+   first thing read.
+ - `gen2.py` makes class files from the four text files; the files in
+   `part2/r1-try/` are the first try's, not the last.
+ - The arrow's test classes (`kernel/Tests/EventualRecorder`,
+   `EventualSendSample`, `EventualSendTest`) define
+   `eventualSend:withArguments:` on a class of their own; whether they
+   stand beside a definition on `Object` unchanged is read.
+ - `Object` is sealed in parts and its protocol is small on purpose
+   (the paper experiment of `remote-and-isolates-paper.md`): one new
+   method on `Object` is what the arrow needs; nothing else is added
+   there.
+ - The native kernel image has 21 887 bytes of room under its ceiling
+   (164).
+
+## Parts
+
+ 1. **Read and load.** The try's classes on today's kernel, in scratch:
+    what loads, what passes, what the kernel's changes since broke. The
+    six ways round, each with where the kernel can close it. Into "As
+    measured".
+ 2. **The seams in `Promise` and the group** that point 3 needs, test
+    first, with rows where they are rules.
+ 3. **The classes and their tests in the kernel**, the send written out
+    replaced by `eventualSend:withArguments:` in the classes and by the
+    arrow in the tests and programs.
+ 4. **The arrow for a promise and for any other object**, with the nine
+    programs for a local receiver and the peer.
+ 5. **The cost, read** (point 6).
+ 6. **Texts**: the rows; `docs/CONTEXT.md` for the words (remote
+    reference, connection, line, export); the class comments; in
+    `docs/modules/remote-and-isolates.md`, part 1 and the steps of part
+    7, what is now built and what part 1 says that the classes do
+    otherwise; this brief's "As measured" and "As built".
+
+Stop after part 6, edits committed and the builder's own tests passing,
+for the review (step 4a).
+
+## What is not asked
+
+ - No wire, no transport, no second image, no development-protocol
+   channel moved.
+ - No change to the VM, the compilers, the checker (the arrow's one type
+   rule is the next brief) or the colourer.
+ - `fork` as a spawn in the current group (D1) waits for the owner.
+ - No model of the two tables here: it comes before the wire, as its
+   own step, and "As built" lists what such a model has to hold.
+ - No tuning for the bound.
+
+## Checks
+
+The builder's own tests (the kernel's SUnit tests, by `kajo test`, with
+1 and with 8 workers, interpreted and under the JIT's default). Then the
+review. Then the fast gate as `just check --dry-run` lists it, without
+`linux`, and `native-cc` for the ceilings. `linux`, the night's gates and
+a count of runs across workers are the main session's, under a rule
+written before the hand-back.
+
+## Open questions
+
+None for the owner before the build. To overturn afterwards, as with
+every decision under the delegation of 2026-12-24: what a local eventual
+send does (decision 153), the default of the line, the names of the
+classes.

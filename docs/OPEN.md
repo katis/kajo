@@ -19,9 +19,11 @@ Nothing here blocks work.
    steps are next for it.
    The arrow is built in both compilers (164): `r <- foo: a` is the
    ordinary send `r eventualSend: #foo: withArguments: {a}`. Nothing
-   takes that send yet. Next: what answers it in the kernel (a
-   `Promise`, and step R1's classes out of the tests), and with it the
-   checker's one rule for the arrow; to be briefed. `fork` as a spawn
+   takes that send yet. Next: what answers it in the kernel, briefed
+   (`docs/modules/remote-calls-kernel.md`), not built: the classes of
+   step R1 become kernel classes and the arrow works inside one image.
+   After it, to be briefed: the checker's one rule for the arrow, and a
+   model of the two tables before any wire. `fork` as a spawn
    waits for the owner (below).
 
 2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
