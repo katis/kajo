@@ -1,4 +1,4 @@
-"Checks one method's parse tree (the kernel compiler's Parser) against the types the image writes (Types 2; the experiment's OTMethodCheck), or one signature without a method against what it narrows and against the classes that answer it (runSignature): types each expression, checks each send, assignment and return, and records the diagnostics, the counts the experiment reports (sends; sends whose receiver type is known; sends resolved to a signature; sends whose result is known) and the dependency keys the check read. Quiet (inference of an unannotated callee's result) records nothing but the returns."
+"Checks one method's parse tree (the kernel compiler's Parser) against the types the image writes (Types 2; the experiment's OTMethodCheck), or one signature without a method against what it narrows and against the classes that answer it (runSignature): types each expression, checks each send, assignment and return, and records the diagnostics, the counts the experiment reports (sends; sends whose receiver type is known; sends resolved to a signature; sends whose result is known) and the dependency keys the check read. Quiet (inference of an unannotated callee's result) records nothing but the returns. An eventual send, receiver <- message (docs/modules/eventual-send.md), is not typed yet: its receiver and arguments are checked as expressions, it answers Dynamic, and whatever its selector it is no test, no branch and no loop."
 Class {
 	#name : #MethodTypeCheck,
 	#superclass : #Object,
@@ -181,7 +181,7 @@ MethodTypeCheck >> assignsOuter: aNode in: env [
 MethodTypeCheck >> conditionNarrowing: aNode in: env [
 	"{variable name. its type when aNode is true. its type when false} (nil: unchanged) when aNode tests a variable: a nil test (v isNil, v notNil, v == nil, v ~~ nil, v = nil, v ~= nil), with the typeTests switch a type test (v isKindOf: C, v isString and the other isX), a conjunction (true only) and a disjunction of tests of one variable (true only); else nil."
 	| r s a b t cur |
-	aNode class == MessageNode ifFalse: [^ nil].
+	(aNode class == MessageNode and: [aNode isEventual not]) ifFalse: [^ nil].
 	r := aNode receiver.
 	s := aNode selector.
 	(s == #and: and: [aNode arguments first class == BlockNode]) ifTrue: [
@@ -195,7 +195,7 @@ MethodTypeCheck >> conditionNarrowing: aNode in: env [
 		(a notNil and: [b notNil and: [a first = b first and: [(a at: 2) notNil and: [(b at: 2) notNil]]]]) ifFalse: [^ nil].
 		^ {a first. Type union: {a at: 2. b at: 2}. nil. #typeTest}].
 	checker typeTests ifTrue: [
-	((s == #== and: [r class == MessageNode and: [r selector == #class and: [r receiver class == VariableNode]]]) and: [aNode arguments first class == VariableNode]) ifTrue: [
+	((s == #== and: [r class == MessageNode and: [r isEventual not and: [r selector == #class and: [r receiver class == VariableNode]]]]) and: [aNode arguments first class == VariableNode]) ifTrue: [
 			^ (Smalltalk classNamed: aNode arguments first name) ifNotNil: [:c | {r receiver name. Type of: c. nil. #typeTest}]]].
 	(r class == VariableNode and: [(#('self' 'super' 'thisContext') includes: r name) not]) ifFalse: [^ nil].
 	cur := self currentTypeOf: r name in: env.
@@ -253,7 +253,7 @@ MethodTypeCheck >> loopOnce: aNode in: env [
 MethodTypeCheck >> narrowAfter: aStatement in: env [
 	"After `cond ifTrue: [^ ...]` the variable cond tests has its type for false for the rest of the scope, after `cond ifFalse: [^ ...]` its type for true, after `v ifNil: [^ ...]` v is not nil."
 	| sel test blk t |
-	aStatement class == MessageNode ifFalse: [^ self].
+	(aStatement class == MessageNode and: [aStatement isEventual not]) ifFalse: [^ self].
 	sel := aStatement selector.
 	blk := aStatement arguments isEmpty ifTrue: [nil] ifFalse: [aStatement arguments first].
 	(blk notNil and: [blk class == BlockNode and: [blk statements notEmpty and: [blk statements last class == ReturnNode]]]) ifFalse: [^ self].
@@ -463,6 +463,14 @@ MethodTypeCheck >> dynamicVars: aSet in: aType except: aDictionary [
 	d := Dictionary new.
 	aSet do: [:v | (aDictionary includesKey: v) ifFalse: [d at: v put: Type dynamic]].
 	^ BlockType args: (aType args collect: [:t | t substitute: d self: nil instance: nil]) result: aType result
+]
+
+{ #category : #sending }
+MethodTypeCheck >> eventual: aSymbol to: rt args: argNodes node: aNode in: env [
+	"An eventual send to a receiver of type rt: its arguments are checked as expressions, nothing is asked of rt, and what it answers is not known."
+	argNodes do: [:a | self typeOf: a in: env].
+	self countSend: rt result: Type dynamic node: aNode selector: aSymbol.
+	^ Type dynamic
 ]
 
 { #category : #sending }
@@ -698,7 +706,9 @@ MethodTypeCheck >> cascade: aNode in: env [
 	rt := self typeOf: aNode receiver in: env.
 	t := rt.
 	aNode messages do: [:m |
-		t := self send: (m at: 1) to: rt lookup: nil args: (m at: 2) node: aNode in: env].
+		t := (m at: 6)
+			ifTrue: [self eventual: (m at: 1) to: rt args: (m at: 2) node: aNode in: env]
+			ifFalse: [self send: (m at: 1) to: rt lookup: nil args: (m at: 2) node: aNode in: env]].
 	^ t
 ]
 
@@ -731,6 +741,9 @@ MethodTypeCheck >> literalType: anObject [
 { #category : #walking }
 MethodTypeCheck >> message: aNode in: env [
 	| rt narrowed |
+	aNode isEventual ifTrue: [
+		rt := self typeOf: aNode receiver in: env.
+		^ self eventual: aNode selector to: rt args: aNode arguments node: aNode in: env].
 	aNode isSuper ifTrue: [
 		base superclass isNil ifTrue: [aNode arguments do: [:a | self typeOf: a in: env]. ^ Type dynamic].
 		^ self send: aNode selector to: selfType lookup: base superclass args: aNode arguments node: aNode in: env].

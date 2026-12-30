@@ -70,6 +70,48 @@ TypeCheckerTest >> testABindingWithAStructure [
 ]
 
 { #category : #tests }
+TypeCheckerTest >> testAnEventualSendIsNoControlFlow [
+	"docs/modules/eventual-send.md, 'Decided here' 8: after each form that narrows a variable when it is an ordinary send, the variable has its whole type when it is an eventual one. Each source is checked both ways: without the arrow it is clean."
+	| kinds wrong |
+	wrong := OrderedCollection new.
+	kinds := [:src | ((checker checkSource: src named: 'test' bindings: (Dictionary new at: 's' put: (checker table typeOfText: 'String | Nil' params: #()); yourself)) diagnostics collect: [:d | d kind]) asArray].
+	#('[s@ ifNil: [^ 1]. s asUppercase] value'
+		'[s isNil@ ifTrue: [^ 1]. s asUppercase] value'
+		'[s notNil@ ifFalse: [^ 1]. s asUppercase] value'
+		'[s@ isNil ifTrue: [^ 1]. s asUppercase] value'
+		's notNil@ ifTrue: [s asUppercase]'
+		's notNil@ and: [s asUppercase isEmpty]'
+		's@ notNil ifTrue: [s asUppercase]'
+		's@ ifNotNil: [s asUppercase]'
+		'(s notNil@ and: [true]) ifTrue: [s asUppercase]'
+		'[s notNil]@ whileTrue: [s asUppercase]'
+		's@ class == String ifTrue: [s asUppercase]') do: [:form |
+			(kinds value: (form copyReplaceAll: '@' with: '')) = #() ifFalse: [wrong add: 'ordinary: ' , form].
+			(kinds value: (form copyReplaceAll: '@' with: ' <-')) = #(#maybeNil) ifFalse: [wrong add: 'eventual: ' , form]].
+	self assert: wrong asArray equals: #()
+]
+
+{ #category : #tests }
+TypeCheckerTest >> testAnEventualSendIsNotTyped [
+	"docs/modules/eventual-send.md, 'Decided here' 8: nothing is asked of the receiver's type, the answer is Dynamic, and the receiver and the arguments are checked as expressions, in a cascade too."
+	| kinds |
+	kinds := [:src | ((checker checkSource: src named: 'test' bindings: Dictionary new) diagnostics collect: [:d | d kind]) asArray].
+	self assert: (kinds value: '3 zork') equals: #(#dnu).
+	self assert: (kinds value: '3 <- zork') equals: #().
+	self assert: (kinds value: '3 zork; yourself') equals: #(#dnu).
+	self assert: (kinds value: '3 <- zork; <- zork: 4; yourself') equals: #().
+	self assert: (kinds value: '3 <- foo; zork') equals: #(#dnu).
+	self assert: (kinds value: '3 zork <- foo') equals: #(#dnu).
+	self assert: (kinds value: '3 <- foo: 4 zork') equals: #(#dnu).
+	self assert: (kinds value: '3 yourself; <- foo: 4 zork') equals: #(#dnu).
+	self assert: (kinds value: '3 <- foo: [4 zork]') equals: #(#dnu).
+	self assert: (kinds value: '(3 <- printString) zork') equals: #().
+	self assert: (kinds value: '(3 yourself; <- printString) zork') equals: #().
+	self assert: (self resultOf: '3 printString' bindings: #()) equals: 'String'.
+	self assert: (self resultOf: '3 <- printString' bindings: #()) equals: 'Dynamic'
+]
+
+{ #category : #tests }
 TypeCheckerTest >> testArgType [
 	self assert: (self kindsOf: #okArgType) equals: #().
 	self assert: (self kindsOf: #badArgType) equals: #(#argType)
