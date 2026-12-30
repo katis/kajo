@@ -9,6 +9,8 @@ in order" (its second half): a test of calling C that was red once in the
 fast gate (decision 166). A study and a fix of the test. No change to the
 product is asked.
 
+Recorded: decision 167.
+
 ## What happened
 
 The fast gate's `swift-test` on 1768db1e, 2026-12-30, the compiler shard,

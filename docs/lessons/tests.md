@@ -853,3 +853,20 @@ the next person does.
    a scratch copy, made it red every time with the old wait and green
    with the new one, which waits for a word the method sets after the
    store (decision 166).
+ - A hook that holds a lock of the product waits for nothing that can
+   need that lock, and the test's own thread counts: here the spawn's
+   inspection stops the world, the stop's verifier takes the scheduler
+   lock, and the Process waited for the stop while the hook waited for
+   the Process. What the test does around its window is finished before
+   the window can open (decision 167; decision 130 had fixed one such
+   way and named the rest as not verified).
+ - A round that did not make the order shows nothing: it is void and
+   made again, a bounded number of times, and it is told by what came
+   before the checked moment only, so that voiding cannot hide a wrong
+   answer. The window test's product arm passed when a spare had run
+   the forked Process before the window; the review found it with one
+   sleep of 900 microseconds (decision 167).
+ - A condition given to a wait goes from false to true and stays. A
+   helper that reads it once more after its loop made a red of a round
+   whose give-up was true at the first look and false at the second
+   (decision 167, found by the second reading).

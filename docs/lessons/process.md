@@ -401,3 +401,7 @@ the next person does.
    which `scripts/linux.sh` builds and mounts for the gate's pieces, and
    three tests failed on that alone; the script is read for what a piece
    needs before the piece is copied (decision 166).
+ - A change made to answer a review is read again when it is more than a
+   line, test or not. The void round answered the first review and held
+   a race of its own, which the second reading showed in three minutes
+   by making the gap wide (decision 167).
