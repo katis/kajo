@@ -497,14 +497,16 @@ cc)
     # the layouts and their tests took the text to 4 424 580 and 4 424 584
     # (2.0 percent; ~/kajo-scratch/ffi/structures-build/check-cc/native-cc.txt):
     # the ceilings are those and 2 percent.
-    # Eventual sends (docs/modules/remote-calls-kernel.md): the classes of
-    # kernel/Remote, what Promise and TaskGroup gained, and 83 tests with
-    # their probes (as of a8e71041; what the review changed is not in it) took the text from 4 491 184 (the arrow's module) to
-    # 4 909 748 and 4 909 528 (9.3 percent, 5.7 of them without the tests;
-    # ~/kajo-scratch/remote-calls-kernel/native-cc.txt): the ceilings are
-    # those and 2 percent.
+    # Eventual sends (docs/modules/remote-calls-kernel.md, decision 168):
+    # the classes of kernel/Remote, what Promise and TaskGroup gained, and
+    # 103 tests with their probes took the text from 4 491 184 (the
+    # arrow's module) to 5 026 368 and 5 026 288 (11.9 percent; before
+    # the review's four rounds it was 4 909 748, 9.3 percent, 5.7 of
+    # them without the tests;
+    # ~/kajo-scratch/remote-calls-kernel/verify/cc1/native-cc.txt): the
+    # ceilings are those and 2 percent.
     if [[ $config == lowered-subset ]]; then
-      ck=${KAJO_SIZE_CEILING_KERNEL:-5007942} cs=${KAJO_SIZE_CEILING_SAMPLE:-5007718}
+      ck=${KAJO_SIZE_CEILING_KERNEL:-5126895} cs=${KAJO_SIZE_CEILING_SAMPLE:-5126813}
       if (( tk <= ck && ts <= cs )); then print "size $config ok: under the ceilings $ck and $cs"
       else print "size $config FAIL: $tk of the kernel image's ceiling $ck, $ts of the Sample image's $cs"; fail=1; fi
     fi
