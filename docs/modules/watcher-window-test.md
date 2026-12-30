@@ -106,3 +106,86 @@ night's.
 ## Open questions
 
 None for the owner.
+
+## As measured
+
+### Part 1: the steps, by reading (2026-12-30, on 3a6a4715)
+
+The red run says more than its line. The test prints a margin when a
+wait took longer than any before it under the name
+(`printLargestMargin`). In the red run's broken arm:
+
+- `foreign.followup.window.held` printed nothing, so the wait for the
+  long call took no more than the 0.009 s of the arm before it;
+- `foreign.followup.window.end` printed 0.002 s;
+- the two arms took 12.07 s, against 7.13 s in the green run, of which
+  5 s is the green broken arm's wait for a Process that does not run
+  (the red arm's `ran` was true, and that wait's bound is 5 s in any
+  case). So about 2 s are the two VMs and 10 s are the hook's.
+
+So the hook's 10 seconds passed outside the test's three waits. Of what
+the test's thread does after it arms the hook, one call is left:
+`spawnRaw`. It had made the Process ready and had not returned.
+
+**The way the numbers fit.** `ShellVM.spawn` makes the Process ready
+(`Shell/Shell.swift:899`) and then reads its id with `vm.inspect`
+(`:900`), which stops the world (`Workers/VM.swift:957`, `:1006`). In a
+build with the stop verifier the stop's work takes the scheduler lock
+(`Workers/Safepoint.swift:589`, `verifySchedule`, `:782`). The Process
+runs from the moment it is ready. When the test's thread is off its core
+for as long as the Process needs to compile its line and to poll the gate
+three times, the window opens before the inspection, and then:
+
+1. the hook holds the scheduler lock and waits for the long call;
+2. the inspection has asked for the stop and waits for the scheduler
+   lock in `verifySchedule`;
+3. the Process, back from a poll of the gate or about to go on, waits at
+   the door (`awayDoor`, `Safepoint.swift:274`) or at a poll (`park`) for
+   that stop's end.
+
+A ring of three, which the hook's bound ends. Then the stop ends,
+`spawnRaw` returns, and the Process makes its long call at once (`held`
+in milliseconds) with the forked Process still ready: it wakes the
+watcher, which sees the call twice and starts a spare (`sparesStarted=1`,
+`ranWhileHeld=true`), and goes to sleep again with the hook's guard
+passed a second time (`fired=2`).
+
+**Every step between the gate's opening and the long call** that takes
+the scheduler lock, or waits for something its holder blocks. The
+Process's path is: C returns from the gate, the door, a send or a few,
+the first `FT hold` (its primitive fails, `Foreign call:receiver:arguments:`
+resolves the function and calls it), away, C.
+
+| step | where | does the red fit |
+|---|---|---|
+| a stop somebody else asked for, whose work takes the lock: the Process waits at the door, at a poll or in an allocation | `Safepoint.swift:274`, `:296`, `Poll.swift:27`; the work: `verifySchedule` `:782`, `gatherRoots` `:704`, `verifyNativeAtStop` (`NativeUnits.swift:1137`, with native code only) | yes, when the stop is the spawn's own inspection (above): the only stop that also explains where the 10 s went |
+| the same, the stop a collector's (an initial mark after a young collection, a marker's stop, a full collection) | `YoungCollection/Owner.swift:219`, `Marking/` | the line's four counts, yes; the place of the 10 s, no: `held` would read 10 s |
+| a young collection that stands in `claimAndScanParked` for the lock while the Process needs its eden half or a stop | `YoungCollection/Collect.swift:633` | as the row above |
+| going away with work waiting and the watcher asleep: it is woken under the lock | `Safepoint.swift:164`, `:205` | no: at the hook `watcherAwake` is true (every return from the watcher's wait is by a signal that follows the store of true, or from the timed wait, during which it is true); a wake of the condition with no signal would make it false, and then `held` would read 10 s |
+| the slice ends | `Poll.swift:89` | no: the VM has no slice (decision 130) |
+| more runners in Kajo code than asked for (`overCap`): a poll of the gate that lasted two of the watcher's looks got a spare before the window; the Process leaves at its next budget check | `Poll.swift:98`; its dequeue, `Run.swift:122` | no: the forked Process has run by then, so nothing is ready beside the long call, nobody wakes the watcher after the hook, and `fired` stays 1; `held` would read 10 s |
+| a budget check with an outside signal to drain, a terminate or an interrupt | `Poll.swift:53`, `:60`, `:69` | no: the test has no Delay and asks for neither; a finalization signal needs a full collection |
+| a save's hold, the stress stops, a step | `Poll.swift:36`, `:54`, `Processes/Debugging.swift` | no: none is on |
+| the stack grows | `Processes/StackGrowth.swift:32` | no: 65536 words, the same path in every run |
+| the resolve of `FT hold` | `Foreign/ForeignCall.swift:716` | no: it takes the foreign table's and the pending roots' locks, never the scheduler's; no Semaphore in the kernel's code on the way |
+
+The hook is called with the lock held in both arms (`Spares.swift:297`,
+`:308`), so both arms have this way. No step is wrong in itself: nothing
+in the product waits for a Process while it holds the scheduler lock;
+only the test's hook does. It is the test's fault.
+
+**Rule 4, the C globals.** The functions this test uses with state are
+the gate, the hold and the count. Every test that calls or resets one of
+them is in `ForeignCSuites`, which is serialized, or in a helper of its
+suites. The suites outside it that use the tests' library in the same
+process (`ForeignCopyTests`, `ForeignSliceTests`, `ForeignMainRuntimeTests`,
+the JIT's cache, the size read's, the start-over's and the structure
+making's) call functions with no state of these three
+(`kt_fill_check`, `kt_strlen`, `kt_sleep_us`, `kt_is_main_thread`, the
+echoes). `ForeignEngineTests` is of another bundle and calls the
+stateless ones. So no other test touches them while this one runs, and it
+is not a way.
+
+**Starting positions.** All four hold. One of the brief's sentences is
+narrower than it reads: "each of which goes away and wakes the watcher"
+is true of a poll that finds the watcher asleep.
