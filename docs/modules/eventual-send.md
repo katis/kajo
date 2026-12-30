@@ -7,7 +7,7 @@ in order": the first of the wire's steps for remote messages
 (`docs/modules/remote-and-isolates.md`, part 2 and step R1b). The owner's
 answers behind it: the eventual send is syntax, `<-` (answer 9, 2026-12-24);
 the call's 20 microseconds is no condition for the wire (2026-12-29).
-Parts 1 to 5 built 2026-12-30 ("As built" at the end); not yet reviewed.
+Parts 1 to 5 built 2026-12-30 ("As built" at the end); reviewed the same day.
 
 A feature outside the core by `docs/PROCESS.md`'s table: the two
 compilers, the type checker and the colourer. Nothing in `Sources/KajoVM/`
@@ -235,7 +235,8 @@ one function (`refuseArrow`), so "Decided here" 7 needs no case of its own.
 A send's node and a cascade's part carry the flag (`isEventual`; the sixth
 of a cascade part's fields).
 
-The refusals, the same words in both compilers, at the arrow's own line:
+The arrow's own refusals, the same words in both compilers, at the arrow's
+own line:
 
 | Source | Message |
 |---|---|
@@ -244,6 +245,12 @@ The refusals, the same words in both compilers, at the arrow's own line:
 | `a foo: b <- bar: c`, `x <- at: 1 <- put: 2` | a keyword message after <- in a keyword argument: put its receiver in parentheses |
 | `super <- foo`, `super foo; <- bar` | an eventual send to super |
 | `<- x`, as a method's pattern | <- is the eventual send, not a selector to define |
+
+A token after the arrow that does not scan is not the arrow's to refuse:
+both compilers refuse it at the same line, each scanner in its own words,
+as they did before the arrow (`x <- 99r1` is "radix 99 not in 2...36" from
+the bootstrap and "radix not in 2...36" from the kernel; one such entry is
+pinned as each says it).
 
 A compile error has a line and no column, so "the same position" is the
 same line. An arrow with nothing before it (`^ <- foo`) is "expected an
@@ -266,31 +273,47 @@ does; a test holds that.
 compiler and by the new one gave the same image byte for byte
 (`build/same-bytes.txt`). The image build itself is not fully
 reproducible: in 2 runs of 8 of the starting commit's compiler, and in 5 of
-7 of the new one's, a few small words differ, always in one or two of the
-same three places.
+7 of the new one's, a few small words differ from the image the others
+gave. By place (the offset of its first word), the runs that differ there:
+
+| Place | The starting commit's, of 8 | The new one's, of 7 |
+|---|---|---|
+| 2054120 | 2 | 1 |
+| 3663328 | 0 | 2 |
+| 6677040 | 1 | 3 |
+
+What the words are was not looked at.
 
 **The parser's stack** at the deepest nesting, before and after
-(`part1/stack-*-before*.txt`, `build/stack-*-final.txt`):
+(`part1/stack-*-before*.txt`, `build/stack-*-final.txt`, and
+`build/review-*.txt` for the eventual sends in a block):
 
 | Construct | Debug | Release |
 |---|---|---|
-| Inlined blocks (the largest) | 389 008, 384 176 | 73 696, 69 600 |
+| Inlined blocks | 389 008, 384 176 | 73 696, 69 600 |
+| Eventual sends, each in the last one's block argument (new) | 384 176 | 69 600 |
 | Keyword arguments | 233 872, 229 040 | 48 608, 44 512 |
 | A binary operand | 256 912, 258 224 | 57 312, 50 144 |
-| Eventual arguments (new) | 229 040 | 44 512 |
+| Eventual sends in parentheses as arguments (new) | 229 040 | 44 512 |
 
-In a release build no construct uses more than it did (one reads 8 bytes
-more). In a debug build the
+The two largest are the same because the parser is the deepest phase in
+both, and it reads the two alike. Code generation alone is dearest for the
+eventual blocks, and stays under the parser: 317 200 bytes debug and 60 288
+release, against 300 160 and 57 472 for inlined blocks and the parser's
+375 456 and 63 424 (`build/phase-debug.txt`, `phase-release.txt`; a program
+of its own, not in the suite). In a release build every construct reads
+what it did or less, but for nested assignments, whose reading varies from
+run to run: 19 568 bytes before, 19 568 to 19 728 after. In a debug build the
 largest shrank, and some smaller ones grew by up to 1 560 bytes in all (one
-percent). The test's limits are unchanged; three constructs were added. The
+percent). The test's limits are unchanged; four constructs were added. The
 first form, with the arrow asked for inside the recursive functions, cost 24 864
 bytes in a debug build: a debug build copies the token, or the whole
 parser, into the frame of whoever reads a part of it, so the reads moved
 into small functions that take the parser by its address.
 
 **Tests.** `EventualSendTests.swift`: three tables (46 sends beside their
-plain sources, 11 things that are no arrow, 47 refusals), each source an entry of
-the corpus (104 added); the source map; both Tonel readers; the programs
+plain sources, 11 things that are no arrow, 48 refusals), each source an
+entry of the corpus (105 added); the source map; both Tonel readers; the programs
 under the JIT, every one bound, once as the bootstrap compiled them and
 once as the kernel's compiler did. `EventualSendTest` (kernel) runs the 14
 programs of `EventualSendSample` interpreted, from both compilers.

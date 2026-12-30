@@ -738,3 +738,6 @@ f
 	^ super foo;
 		<-
 		bar
+
+f: x
+	^ x <- 99r1

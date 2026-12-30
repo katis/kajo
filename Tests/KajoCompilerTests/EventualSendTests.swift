@@ -157,6 +157,13 @@ let arrowRefusals: [(source: String, line: Int, message: String)] = [
     ("f\n\t^ super foo;\n\t\t<-\n\t\tbar", 3, eventualToSuper),
 ]
 
+/// A token after the arrow that does not scan is the scanner's refusal, not
+/// the arrow's: both compilers refuse it at the same line, each scanner in
+/// words of its own.
+let unscannableAfterTheArrow: [(source: String, line: Int, bootstrap: String, kernel: String)] = [
+    ("f: x\n\t^ x <- 99r1", 2, "radix 99 not in 2...36", "radix not in 2...36"),
+]
+
 /// nil when two methods hold the same code, the source map left out, else
 /// the first difference.
 func sameButTheMap(_ a: AssembledMethod, _ b: AssembledMethod) -> String? {
@@ -211,10 +218,14 @@ func arrowOutcome(_ source: String) -> String {
     }
 
     /// Each refusal has its message at its line, in both compilers: the
-    /// corpus passes when both wrongly accept.
+    /// corpus passes when both wrongly accept. The arrow's own are in the
+    /// same words; a token that does not scan is in each scanner's.
     @Test func bothCompilersRefuseWithTheSameMessageAtTheSameLine() throws {
-        let sources = arrowRefusals.map(\.source)
-        let expected = arrowRefusals.map { "refused line \($0.line): \($0.message)" }
+        let table = arrowRefusals.map { ($0.source, $0.line, $0.message, $0.message) }
+            + unscannableAfterTheArrow.map { ($0.source, $0.line, $0.bootstrap, $0.kernel) }
+        let sources = table.map(\.0)
+        let expected = table.map { "refused line \($0.1): \($0.2)" }
+        let expectedOfTheKernel = table.map { "refused line \($0.1): \($0.3)" }
         let mine = sources.map(arrowOutcome)
         for (k, s) in sources.enumerated() { #expect(mine[k] == expected[k], "the bootstrap on <\(s)>") }
         let image = try Image.load(image: kernelImage)
@@ -223,7 +234,7 @@ func arrowOutcome(_ source: String) -> String {
             "[Compiler compile: '\(s.replacingOccurrences(of: "'", with: "''"))' in: MakeFuzzSample. 'accepted'] on: CompileError do: [:e | 'refused line ' , e line printString , ': ' , e reason]"
         })
         #expect(theirs.count == sources.count)
-        for (k, s) in sources.enumerated() where k < theirs.count { #expect(theirs[k] == expected[k], "the kernel on <\(s)>") }
+        for (k, s) in sources.enumerated() where k < theirs.count { #expect(theirs[k] == expectedOfTheKernel[k], "the kernel on <\(s)>") }
     }
 
     /// The kernel's compiler makes the bootstrap's method of every source of
@@ -269,7 +280,8 @@ func arrowOutcome(_ source: String) -> String {
         var text = try String(contentsOf: url, encoding: .utf8)
         if text.hasSuffix("\n") { text.removeLast() }
         let corpus = Set(text.components(separatedBy: "\n\u{1E}\n"))
-        let missing = (arrowSends.map(\.source) + notArrows.map(\.source) + arrowRefusals.map(\.source)).filter { !corpus.contains($0) }
+        let missing = (arrowSends.map(\.source) + notArrows.map(\.source) + arrowRefusals.map(\.source)
+            + unscannableAfterTheArrow.map(\.source)).filter { !corpus.contains($0) }
         #expect(missing.isEmpty, "\(missing.count) missing: \(missing.prefix(5))")
     }
 }
@@ -277,10 +289,13 @@ func arrowOutcome(_ source: String) -> String {
 @Suite(.serialized) struct EventualSendJitTests {
     /// The programs of `EventualSendSample` compiled to native code, once as
     /// the bootstrap made them and once made from the same sources by the
-    /// kernel's compiler and installed in a class of the test's own: every
-    /// program is bound before the runs that count, those runs enter native
-    /// code, and each sends and answers what `EventualSendTest class>>programs`
-    /// says (the interpreted runs are the kernel's own `EventualSendTest`).
+    /// kernel's compiler and installed in a class of the test's own. Of the
+    /// programs it shows that every one is bound to its native code before
+    /// and after the runs that count, and that each sends and answers there
+    /// what `EventualSendTest class>>programs` says. The counters at the end
+    /// are the whole VM's: they show that it entered native code during
+    /// those runs, not whose (the interpreted runs are the kernel's own
+    /// `EventualSendTest`).
     @Test func theProgramsRunCompiledToNativeCode() throws {
         let t = try jitServeTarget()
         defer { t.close() }
@@ -305,7 +320,8 @@ func arrowOutcome(_ source: String) -> String {
             let after = t.look
             print("eventual-send jit class=\(c) programs=\(selectors.count) nativeSends=\(after.native.nativeSends &- before.native.nativeSends) \(t.lookLine(after))")
             #expect(selectors.allSatisfy { after.isBound("\(c)>>\($0)") }, "\(c): \(t.lookLine(after))")
-            #expect(after.jit.entered > before.jit.entered && after.native.nativeSends > before.native.nativeSends, "\(c): \(t.lookLine(after))")
+            #expect(after.jit.entered > before.jit.entered && after.native.nativeSends > before.native.nativeSends,
+                    "the VM entered no native code during the runs of \(c): \(t.lookLine(after))")
         }
     }
 }

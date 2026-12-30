@@ -230,6 +230,13 @@ as they are understood.
 - **Inlined block**: a literal block of `ifTrue:`, `whileTrue:`, `to:do:`
   and the other inlined selectors, compiled as jumps in the enclosing
   method or block; its temps are that scope's.
+- **Eventual send**: a send written `receiver <- message`. It is to answer
+  a promise at once and the message to arrive later, in another image or at
+  what a promise becomes. Both compilers make it the ordinary send
+  `eventualSend:withArguments:`, never inlined; nothing takes one yet.
+- **The arrow**: the token `<-` of an eventual send, a prefix of the one
+  message after it, whose precedence it leaves as it is. It is no selector
+  and no assignment.
 - **Image build**: Tonel files to an image: define, compile, install,
   initialize in a VM, save (`kajo build-image`).
 - **Entry point**: special object 7 of an image, the object `kajo run` and

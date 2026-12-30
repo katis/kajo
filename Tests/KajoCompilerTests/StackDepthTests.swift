@@ -26,6 +26,9 @@ enum NestedConstruct: String, CaseIterable, CustomTestStringConvertible {
     /// later parts and in a binary message's operand, which the arrow's
     /// lookahead must not make dearer, and in an eventual send's arguments.
     case cascadeArguments, binaryOperands, eventualArguments
+    /// Eventual sends nested through a block argument that returns: a level
+    /// holds the frames of the send, its Array, the closure and the return.
+    case eventualBlocks
 
     var testDescription: String { rawValue }
 
@@ -52,6 +55,7 @@ enum NestedConstruct: String, CaseIterable, CustomTestStringConvertible {
         case .cascadeArguments: return "f ^ " + rep("1 a; k: (", d) + "1" + rep(")", d)
         case .binaryOperands: return "f ^ " + rep("1 + (", d) + "1" + rep(")", d)
         case .eventualArguments: return "f ^ " + rep("1 <- k: (", d) + "1" + rep(")", d)
+        case .eventualBlocks: return "f: x ^ " + rep("x <- k: [^ ", d) + "1" + rep("]", d)
         case .typeParentheses: return "f: x <" + rep("(", d - 1) + "A" + rep(")", d - 1) + "> ^ x"
         }
     }
