@@ -135,8 +135,12 @@ struct PortTableTestSwitches: Sendable {
     }
 
     /// The slot's destructor, on the thread that ends: a joiner returns
-    /// after it. (A destructor of another slot that asked for the port after
-    /// this one would be given a new one, whose entry goes the same way.)
+    /// after it. A destructor of another slot that asks for the port after
+    /// this one is given a new port, whose entry goes the same way within
+    /// the system's rounds of destructors (four in glibc). One given in the
+    /// last round, after this slot's turn, is left: its entry stays, and can
+    /// later name a `pthread_t` that is another thread's. No key of Kajo's
+    /// has such a destructor.
     private static func threadEnds(_ slot: UnsafeMutableRawPointer?) {
         guard let s = unsafe slot?.assumingMemoryBound(to: Slot.self) else { return }
         let port = unsafe s.pointee.port

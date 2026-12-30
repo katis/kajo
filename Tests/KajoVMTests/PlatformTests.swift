@@ -25,30 +25,40 @@ private struct Waiting {
 }
 
 /// A `PlatformThread` that looks at its own port twice, each look and its
-/// end after one `go`.
+/// end after one turn. Its waits for a turn have no bound: a test gives all
+/// three on every way out (`release`). The test's waits have `reached`'s
+/// ceiling; after one that ran out nothing is joined, and this object, kept
+/// for good from the start of the thread, is still there for it.
 private final class HeldThread: @unchecked Sendable {
+    let seen = SeenPorts()
     private let turns = DispatchSemaphore(value: 0), looked = DispatchSemaphore(value: 0)
-    private let ports = Mutex<[UInt32]>([])
-    private var taken = 0
+    private let done = DispatchSemaphore(value: 0)
 
     func start() -> PlatformThread? {
-        unsafe PlatformThread.create(priority: .utility, arg: Unmanaged.passUnretained(self).toOpaque()) { arg in
+        unsafe PlatformThread.create(priority: .utility, arg: Unmanaged.passRetained(self).toOpaque()) { arg in
             let me = unsafe Unmanaged<HeldThread>.fromOpaque(arg).takeUnretainedValue()
-            for _ in 0..<2 {
-                me.turns.wait()
-                me.ports.withLock { $0.append(ThisThread.port()) }
-                me.looked.signal()
-            }
             me.turns.wait()
+            me.seen.first = ThisThread.port()
+            me.looked.signal()
+            me.turns.wait()
+            me.seen.second = ThisThread.port()
+            me.looked.signal()
+            me.turns.wait()
+            me.done.signal()
             return nil
         }.0
     }
-    func go(_ n: Int) { for _ in 0..<n { turns.signal() } }
-    /// The next port the thread read of itself (waits for it).
-    func look() -> UInt32 {
-        looked.wait()
-        defer { taken += 1 }
-        return ports.withLock { $0[taken] }
+    /// One turn, and the wait for the look it lets the thread make.
+    func look(_ what: String, sourceLocation: SourceLocation = #_sourceLocation) -> Bool {
+        turns.signal()
+        return reached(looked, what, sourceLocation: sourceLocation)
+    }
+    /// Every turn there can be: a signal too many holds nobody.
+    func release() { for _ in 0..<3 { turns.signal() } }
+    /// Let go and got to its end, so that a join does not block.
+    func ends(_ what: String, sourceLocation: SourceLocation = #_sourceLocation) -> Bool {
+        release()
+        return reached(done, what, sourceLocation: sourceLocation)
     }
 }
 
@@ -145,21 +155,21 @@ private final class HeldThread: @unchecked Sendable {
         for round in 1...100_000 {
             let before = HeldThread()
             let a = unsafe try #require(before.start())
-            before.go(3)
+            guard before.ends("the thread before: two looks and its end (round \(round))") else { return }
             unsafe pthread_join(a.raw, nil)
             let held = HeldThread()
             let b = unsafe try #require(held.start())
+            defer { held.release() }
             let answered = unsafe b.port, same = unsafe a.raw == b.raw
-            held.go(1)
-            let first = held.look()
+            guard held.look("the thread's first look (round \(round))") else { return }
             let alive = ThreadTelemetry.sample(port: answered)
-            held.go(1)
-            let second = held.look()
-            held.go(1)
+            guard held.look("the thread's second look (round \(round))"),
+                  held.ends("the thread's end after two looks (round \(round))") else { return }
             unsafe b.join()
             if !same { continue }
+            let first = held.seen.first, second = held.seen.second
             let after = unsafe PlatformThread.fromPort(first) != nil || ThreadTelemetry.sample(port: first) != nil
-            print("platform port raw join: round=\(round) before=\(before.look()) creator=\(answered) thread=\(first), \(second) "
+            print("platform port raw join: round=\(round) before=\(before.seen.first) creator=\(answered) thread=\(first), \(second) "
                   + "sampled=\(alive != nil) named after the join=\(after)")
             #expect(first != 0 && answered == first && second == first)
             #expect(alive != nil)
@@ -174,21 +184,20 @@ private final class HeldThread: @unchecked Sendable {
     /// its CPU time until it ends (the seeded build's detach joins).
     @Test func aDetachedThreadsPortStaysItsOwn() throws {
         let held = HeldThread()
-        _ = Unmanaged.passRetained(held)  // the thread is never joined
         let t = unsafe try #require(held.start())
+        defer { held.release() }
         let answered = unsafe t.port
-        held.go(1)
-        let first = held.look()
+        guard held.look("the thread's first look, before its detach") else { return }
         unsafe t.detach()
-        held.go(1)
-        let second = held.look()
+        guard held.look("the thread was detached; its second look") else { return }
+        let first = held.seen.first, second = held.seen.second
         let alive = ThreadTelemetry.sample(port: first)
         print("platform port detach: creator=\(answered) thread=\(first), \(second) sampled=\(alive != nil)")
         #expect(first != 0 && answered == first && second == first)
         #expect(alive != nil)
-        held.go(1)
+        held.release()
         if onLinux {
-            #expect(eventually(120, margin: "platform.detachedEnd") { unsafe PlatformThread.fromPort(first) == nil },
+            #expect(eventually(Double(heldThreadBound), margin: "platform.detachedEnd") { unsafe PlatformThread.fromPort(first) == nil },
                     "port \(first) names a thread after its detached thread ended")
         }
     }

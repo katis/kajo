@@ -215,11 +215,18 @@ for the review (step 4a).
 
  - **No Linux build has compiled this, and no Linux run has run it.** What
    stands in its place is below ("The Linux files on the Mac").
- - One order is outside the rule's words: a destructor of another
-   thread-specific slot that asks for the port after this slot's own
-   destructor ran is given a new port, whose entry goes the same way. That
-   thread has left its function and is ending. Nothing in Kajo has such a
-   destructor.
+ - One order is outside the rule, and `PLAT-5` says so: a destructor of
+   another thread-specific slot that asks for the port after this slot's
+   own destructor ran is given a new port. Its entry goes the same way
+   while the system still makes another round of destructors (glibc makes
+   four). If the other destructor keeps setting its own slot and asks in
+   the last round, after this slot's turn, the new entry is never taken out
+   and can later name a `pthread_t` that is another thread's. The review
+   searched: no key in Kajo has such a destructor (`priorityKey` and
+   `seededKey` are made with none, the C sources have only `static
+   __thread` in `dlmalloc.c`, `ImageLoadTally` lies in Foundation's thread
+   dictionary without a `deinit`). Not excluded: a user's C library that
+   calls back into Kajo from a destructor.
  - A host that read an entry just before its thread ended may read the
    clock just after: the clock is read outside the table's lock, as before
    (rule 7). It gets an error, unless the kernel gave the thread id again
@@ -253,12 +260,21 @@ number), so its text is the same on both.
    dictionary; before, each side took it once at the start and the joiner
    once. A look takes none.
  - **`ThisThread.port()`** was `pthread_self`, `pthread_getcpuclockid`, the
-   lock, two looks in dictionaries and the unlock. It is the check that the
-   table was made (a load and a compare, which was there before),
-   `pthread_getspecific`, a compare and one load. Nothing in it counts a
-   reference, and it uses no class and no existential: read in the
-   disassembly of an optimised build of the Linux file, before and after
-   (`~/kajo-scratch/port-table-linux/build/glibc-shapes/disasm.txt`).
+   lock, two looks in dictionaries and the unlock, after a call of
+   `swift_once` for the table's static. After a thread's first look it is,
+   on Linux: that call of `swift_once`, probably a call of `PortTable.port`,
+   a call of `pthread_getspecific`, a compare and a load. No
+   `pthread_getcpuclockid`, no lock, no look in a dictionary; no reference
+   counted, no class, no existential. This is by reading and by a probe, not
+   by a disassembly of a Linux build. The review's probe
+   (`~/kajo-scratch/port-table-linux/review/once.swift`) shows that for
+   `aarch64-unknown-linux-gnu` 6.4.4 at `-O` calls `swift_once` at every
+   access to a `static let` (`once-aarch64-unknown-linux-gnu.ll`,
+   `once-linux-644.ll`), where for the Mac it emits a load and a compare
+   first (`once-arm64-apple-macosx26.0.ll`). The builder's disassembly
+   (`build/glibc-shapes/disasm.txt`) is of the Linux file compiled for the
+   Mac: it shows the rest, and `PortTable.port` as a function of its own in
+   spite of `@inline(__always)`.
  - `PlatformThread` on Linux is the `pthread_t` and the port. In `Worker`
    the field after it stays where it was (an optional `pthread_t` took 9
    bytes of 16, this takes 13); the native records' offsets are computed
@@ -290,6 +306,19 @@ rounds its variant's arm failed, since it compared with what A's creator
 had been answered, which under the variant can be the thread before A. It
 compares with what A read of itself. Then 100 rounds quiet and 30 beside
 twelve busy loops passed (`runs/rounds-quiet.txt`, `rounds-loaded.txt`).
+
+**After the review.** The test's own waits in both suites have a ceiling of
+120 s (`reached`), the one the tests' waits for a thread's end have: a wait
+takes microseconds, so only a blocked thread meets it, and a loaded
+sanitizer run stays far below. One that runs out records how far the order
+got, lets the held threads go and ends the test. The detach test no longer
+waits for an entry of a port that changed, which took it to that ceiling on
+the old logic. What the threads hand the test is atomic, or an array of a
+maker's own read after its join: the thread sanitizer on Linux does not see
+`Synchronization.Mutex`. With `begin` made to block and a
+ceiling of 1 s, each of the six tests that hold threads ended with its issue
+(`broken/begin-blocks.txt`). One hang is left: a thread blocked in the
+slot's destructor holds its joiner.
 
 **The Linux files on the Mac.** `build/glibc-shapes/run.sh` compiles the
 tree's `LinuxThreads.swift`, `LinuxPriority.swift`, `LinuxTelemetry.swift`,
