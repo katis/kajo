@@ -21,10 +21,11 @@ Nothing here blocks work.
    kept. Until it is fixed a `linux` run can be red on any test that
    expects no native verifier failure while a compile thread lives; such
    a red now prints who, and is read for the words `the publishing
-   thread itself, whose port changed` before anything else. The fix, to
-   be briefed: a thread's port is its own for its life, a creator is
-   answered the thread's own, a port names its thread or nothing; with
-   it the marker's port (below, thin) and the table that never empties.
+   thread itself, whose port changed` before anything else. The fix is
+   briefed (`docs/modules/port-table-linux.md`), not built: a thread's
+   port is its own for its life, a creator is answered the thread's
+   own, a port names its thread or nothing; with it the marker's port
+   (below, thin) and the table that never empties.
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
