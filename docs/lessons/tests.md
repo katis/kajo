@@ -844,3 +844,12 @@ the next person does.
    port table's tests waited on semaphores with none; a fault that
    blocks would have shown as a hung shard that prints nothing
    (decision 166, found by review).
+ - A test waits for the state it asserts, not for one that comes
+   before it, and a window read out of a test is shown by making it
+   wide. The relocation helper waited until its Process was running and
+   then expected the frame to hold an object the method stores two sends
+   later: red once on Linux in years of runs, and 400 loaded rounds
+   could not repeat it. A loop of a million turns before the store, in
+   a scratch copy, made it red every time with the old wait and green
+   with the new one, which waits for a word the method sets after the
+   store (decision 166).

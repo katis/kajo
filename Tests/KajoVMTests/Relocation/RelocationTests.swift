@@ -165,7 +165,11 @@ private func framePin(rule: Bool) throws {
     let p = rt.spawn("holdFirst")
     let vm = rt.vm
     let t = TestThread { _ = vm.runOneSlice(worker: 1) }
-    #expect(eventually { rt.state(p) == .running })
+    // Running is not enough: the method makes two sends before it stores
+    // `a` in its temp, and a final mark in between finds nothing to pin
+    // (decision 166: red once on Linux). The method says when its frame
+    // holds the object.
+    #expect(eventually { rt.global(10) == Oop(smallInteger: 1) }, "the frame never held the object")
     rt.vm.startCycle()
     _ = rt.vm.markStep(10_000_000)
     rt.vm.finalMark()  // the frame holds `a`: frame-pinned

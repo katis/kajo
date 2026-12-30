@@ -10,25 +10,21 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Two tests that wait for less than they assert, each red once on
-   2026-12-30 (166).
-   `RelocationTests`' helper `framePin` (two tests) waits until its
-   Process is running and then marks, but the method makes two sends
-   before it stores the object in its temp: a final mark in between
-   finds nothing to pin (`linux`, the plain VM tests, once in four runs;
-   shown on the tree before 166 by widening the window). The fix is the
-   test's: wait for the store.
+1. A test of calling C that was red once (166):
    `ForeignAwayFollowupTests.aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen`,
-   its broken arm (the fast gate's `swift-test`, once; green in the run
-   after it and 40 of 40 alone): the test's hook holds the scheduler
-   lock and waits up to 10 seconds for the Process's long call to be in
-   C; the wait ran out (`fired=2 heldInHook=false sparesStarted=1`,
-   where a green line reads `fired=1 sparesStarted=0`), so the order
-   was never made. What kept the Process from its call is not known:
-   by reading, something on its way needs the lock the hook holds.
-   Decision 130 fixed one such way (a time slice that ends) and left
-   "other ways" not verified: this is one of them, seen. To be read and
-   briefed.
+   its broken arm (the fast gate's `swift-test` on 2026-12-30, once;
+   green in the run after it, 40 of 40 alone, and in every kept line
+   before). The test's hook holds the scheduler lock and waits up to 10
+   seconds for the Process's long call to be in C; the wait ran out
+   (`fired=2 heldInHook=false sparesStarted=1`, where a green line
+   reads `fired=1 sparesStarted=0`), so the order was never made. What
+   kept the Process from its call is not known: by reading, something
+   on its way needs the lock the hook holds. Decision 130 fixed one
+   such way (a time slice that ends) and left "other ways" not
+   verified: this is one of them, seen. To be read and briefed.
+   (The other test red that day, the relocation helper that waited for
+   "running" in place of the store, is fixed: the method says when its
+   frame holds the object.)
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
@@ -633,8 +629,8 @@ generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer.
 The arrow (164): no night, no sanitizer, no device, no weekly run;
 `linux` red once on it (the port table's fault by reading, 165, fixed
-in 166), green eight times since and red once on a relocation test
-(item 1).
+in 166), green nine times since and red once on a relocation test
+(its wait fixed the same day).
 NAT-15's message (165) and the port table (166): no night, no device,
 no weekly run, no seeded build; no sanitizer runs their Linux side
 (the table's logic is the Mac's too, and `tsan-load` runs its tests).

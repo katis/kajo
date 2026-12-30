@@ -14,7 +14,8 @@ import Testing
 
 /// Pair (pairSrc) plus: `mkSparse:` (global 7 := an Array of n Pairs with x
 /// = 1..n, global 8 := an Array of every 20th), `holdFirst` (a frame that
-/// holds `(global 8) at: 1` in a temp forever).
+/// holds `(global 8) at: 1` in a temp forever, and sets global 10 to 1 once
+/// it does).
 let relocSrc = pairSrc + """
 ; t0 = n, t1 = i, t2 = all, t3 = keep, t4 = p
 method UndefinedObject mkSparse: temps=4
@@ -79,7 +80,7 @@ done:
   push_int 0
   return_top
 end
-; (global 8) at: 1 in a temp, then spin forever
+; (global 8) at: 1 in a temp, global 10 := 1 to say so, then spin forever
 method UndefinedObject holdFirst temps=1
   push_nil
   push_int 8
@@ -87,6 +88,11 @@ method UndefinedObject holdFirst temps=1
   push_int 1
   send at: 1
   store_temp 0
+  push_nil
+  push_int 10
+  push_int 1
+  send g:put: 2
+  pop
 loop:
   push_temp 0
   pop
