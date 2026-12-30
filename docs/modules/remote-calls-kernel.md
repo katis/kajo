@@ -521,7 +521,9 @@ between. Nothing was tuned.
 After the review, on the final sources: `RemoteTest` with
 `RemoteProgramsTest`, `PromiseCarrierTest`, `EventualSendTest` and
 `TaskGroupTest`, 10 runs in each of the four cells (`runs/rule-2.txt`,
-`runs/ten-*.txt`), and the whole kernel's tests with 1 and 8 workers. The
+`runs/ten-*.txt`; again after the second reading, `rule-3.txt`,
+`tenb-*.txt`), none red, and the whole kernel's tests with 1 and 8 workers.
+The kernel image's text is then 4 992 728 bytes, 15 214 under its ceiling. The
 cost was not read again. By reading, what the two readings changed adds to a
 call with no promise in it two looks at empty lists, and a list of a
 promise's numbers is kept only for one that has a promise as an argument.
