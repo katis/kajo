@@ -18,8 +18,20 @@ import KajoForeign
 @testable import KajoCompiler
 @testable import KajoVM
 
-/// How often the watcher's hook came to its window.
-private final class Fired: Sendable { let n = Atomic<Int>(0) }
+/// The watcher's window of one round (F2's test): what its hook saw as it
+/// opened, and the test's word that the round is given up.
+private final class WatcherWindow: Sendable {
+    let vm = Mutex<ShellVM?>(nil)
+    let armed = Atomic<Bool>(false), heldInHook = Atomic<Bool>(false), gaveUp = Atomic<Bool>(false)
+    /// How often the hook came past its guard; the first time is the window.
+    let fired = Atomic<Int>(0)
+    /// Written before `opened`, which is written before the gate is opened.
+    let count = Atomic<Int>(-1), spares = Atomic<Int>(-1), opened = Atomic<Bool>(false)
+
+    /// The VM's count of spares started: a load of its counters' atomics, no
+    /// lock and no entry (the hook holds the scheduler lock).
+    var sparesNow: Int { Int(vm.withLock { $0 }?.vm.counters[.sparesStarted] ?? 0) }
+}
 
 /// KAJO_WINDOW_LATE_SPAWN=1 (by hand, docs/modules/watcher-window-test.md):
 /// the spawning thread is held after its Process is ready and before the
@@ -27,6 +39,10 @@ private final class Fired: Sendable { let n = Atomic<Int>(0) }
 /// watcher's hook has the window or 2 s: the test before its Process
 /// waited for a byte failed 3 of 3. The hook of `enterVM` that the
 /// relocation tests use; it acts on the thread that made it only.
+/// For a plain run by hand, never under a sanitizer: the hook is two plain
+/// words meant to be set before any worker runs, and this VM is started, so
+/// a worker that enters at that moment races with the store (it could read
+/// the function with no context, and trap).
 private final class LateSpawn: @unchecked Sendable {
     let thread = pthread_self(), vm: VM, forks: UInt64
     let windowOpen: @Sendable () -> Bool
@@ -202,25 +218,52 @@ extension ForeignCSuites {
         /// the ready Process waits for the long call (8fca07b with the seam
         /// alone: `~/kajo-scratch/ffi/leave-vm/followup/f2-seam-only.diff`).
         /// It must run within the bound while C holds.
+        ///
+        /// A round is void when a spare was started, or the forked Process had
+        /// counted, before the window opened: a poll of the gate stayed in C
+        /// over two of the watcher's looks, so the watcher gave the forked
+        /// Process a runner, and no ready Process stands beside the long call.
+        /// Such a round shows nothing (the product's arm would pass, the
+        /// broken one fail) and is made again on a new VM, at most
+        /// `windowRounds` times (docs/modules/watcher-window-test.md).
+        /// KAJO_WINDOW_EARLY_SPARE=<microseconds> (by hand) makes a call of
+        /// that length after the fork, in the first round, or in the first
+        /// KAJO_WINDOW_EARLY_SPARE_ROUNDS rounds.
         @Test(arguments: [false, true])
         func aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen(broken: Bool) throws {
-            let armed = Atomic<Bool>(false), heldInHook = Atomic<Bool>(false)
-            let fired = Fired()
+            let windowRounds = 4
+            for round in 1...windowRounds {
+                let voided = try windowRound(broken: broken, round: round, last: round == windowRounds)
+                if !voided {
+                    printMargin("foreign.followup.window.rounds.\(broken)", .ceiling, value: Double(round),
+                                bound: Double(windowRounds), unit: "rounds")
+                    return
+                }
+            }
+        }
+
+        /// One round; answers whether it was void and is to be made again.
+        func windowRound(broken: Bool, round: Int, last: Bool) throws -> Bool {
+            let window = WatcherWindow()
             var sw = ForeignTestSwitches()
             sw.watcherNoRecheck = broken
             sw.watcherBeforeSleep = {
-                // Only once the Process polls the gate (each poll is a short
-                // call that wakes the watcher): the watcher's first sleep at
-                // its start must not take the window, since the hook holds
-                // the scheduler lock and the Process could not be dequeued.
-                guard armed.load(ordering: .relaxed), kt_gate_polls() >= 3,
-                      fired.n.wrappingAdd(1, ordering: .relaxed).oldValue == 0 else { return }
+                // Only once the Process polls the gate (a poll that finds the
+                // watcher asleep wakes it): the watcher's first sleep at its
+                // start must not take the window, since the hook holds the
+                // scheduler lock and the Process could not be dequeued.
+                guard window.armed.load(ordering: .relaxed), kt_gate_polls() >= 3,
+                      window.fired.wrappingAdd(1, ordering: .relaxed).oldValue == 0 else { return }
+                // What stands beside the call to come.
+                window.count.store(Int(kt_count_now()), ordering: .relaxed)
+                window.spares.store(window.sparesNow, ordering: .relaxed)
+                window.opened.store(true, ordering: .releasing)
                 // Open the Process's gate and hold the watcher in its window
-                // until the long call is in C.
+                // until the long call is in C (or the round is given up).
                 kt_gate_open()
                 let t0 = Date()
-                while kt_holding() == 0 && Date().timeIntervalSince(t0) < 10 { usleep(200) }
-                heldInHook.store(kt_holding() == 1, ordering: .relaxed)
+                while kt_holding() == 0 && !window.gaveUp.load(ordering: .relaxed) && Date().timeIntervalSince(t0) < 10 { usleep(200) }
+                window.heldInHook.store(kt_holding() == 1, ordering: .relaxed)
             }
             // The follow-up of the thin tests of 2026-12-21: no time slice.
             // The hook runs with the scheduler lock held (Spares.swift,
@@ -232,22 +275,29 @@ extension ForeignCSuites {
             // With no slice nothing preempts the Process on that path; the
             // claim (the call goes away inside the window) is unchanged.
             let vm = try foreignShell(sw, workers: 1, sliceMs: 0)
-            defer { _ = vm.close(); kt_pipe_close() }
+            window.vm.withLock { $0 = vm }
+            defer { _ = vm.close(); kt_pipe_close(); window.vm.withLock { $0 = nil } }
             #expect(kt_pipe_open() == 0)
             kt_count_reset()
             kt_gate_reset()
             // One worker: the forked Process is ready while this one polls
-            // the gate with short calls (each goes away and wakes the
-            // watcher), then goes into a long call.
+            // the gate with short calls (one that finds the watcher asleep
+            // wakes it), then goes into a long call.
             // The fork below the spawned Process's priority (1): a slice
             // that ends while this one polls must not run it before the hold
             // (beside twelve loops it did, 1 run of 5, with no spare started).
             // KAJO_WINDOW_SPIN=1 (by hand, the follow-up of the thin tests
             // of 2026-12-21): the Process spins in Kajo code for longer than
             // a slice between the gate's opening and its long call.
-            let spin = ProcessInfo.processInfo.environment["KAJO_WINDOW_SPIN"] == "1" ? " 1 to: 3000000 do: [:i | i + 1]." : ""
-            if ProcessInfo.processInfo.environment["KAJO_WINDOW_LATE_SPAWN"] == "1" {
-                _ = LateSpawn(vm.vm, { fired.n.load(ordering: .relaxed) > 0 })
+            let env = ProcessInfo.processInfo.environment
+            let spin = env["KAJO_WINDOW_SPIN"] == "1" ? " 1 to: 3000000 do: [:i | i + 1]." : ""
+            var early = ""
+            if let us = env["KAJO_WINDOW_EARLY_SPARE"].flatMap({ Int($0) }),
+               round <= env["KAJO_WINDOW_EARLY_SPARE_ROUNDS"].flatMap({ Int($0) }) ?? 1 {
+                early = " FT sleepUs: \(us)."
+            }
+            if env["KAJO_WINDOW_LATE_SPAWN"] == "1" {
+                _ = LateSpawn(vm.vm, { window.fired.load(ordering: .relaxed) > 0 })
             }
             // The spawn is over before the window can open (docs/modules/
             // watcher-window-test.md). `spawnRaw` makes the Process ready
@@ -259,28 +309,49 @@ extension ForeignCSuites {
             // it). So the Process first reads a byte from the pipe, nothing
             // forked yet and nothing for the watcher to do; it is written
             // once the spawn has returned and the Process reads, and from
-            // then until the long call is in C this thread touches nothing
-            // of the VM. A stop that lands in the window all the same is in
-            // `stopsAtEnd` and not in `stopsAtArm`.
-            let p = try spawnRaw(vm, "FT pipeRead. [FT count] forkAt: 0. [FT gate = 0] whileTrue.\(spin) FT hold. 0")
+            // then until the long call is in C this thread only loads
+            // atomics: C's words, the window's and the VM's counters. It
+            // enters no VM and takes no lock of one.
+            let p = try spawnRaw(vm, "FT pipeRead. [FT count] forkAt: 0.\(early) [FT gate = 0] whileTrue.\(spin) FT hold. 0")
             #expect(until("foreign.followup.window.reader") { kt_pipe_readers() == 1 })
             let stopsAtArm = vm.vm.counters[.stops]
-            armed.store(true, ordering: .relaxed)
+            window.armed.store(true, ordering: .relaxed)
             #expect(kt_pipe_write(1) == 1)
-            #expect(until("foreign.followup.window.held") { kt_holding() == 1 })
+            // Ends early when a spare was started and the window has not
+            // opened: the round is void, and the hook may never come.
+            #expect(until("foreign.followup.window.held") {
+                kt_holding() == 1 || (window.sparesNow > 0 && !window.opened.load(ordering: .acquiring))
+            })
+            // Read once. In a round whose window made the long call it was
+            // opened before the call held, which was seen above.
+            let opened = window.opened.load(ordering: .acquiring)
+            let countAtWindow = opened ? window.count.load(ordering: .relaxed) : -1
+            let sparesAtWindow = opened ? window.spares.load(ordering: .relaxed) : window.sparesNow
+            let void = sparesAtWindow > 0 || countAtWindow > 0
+            // A void round's Process may still poll, and its hook may still
+            // come: both are let go, and the call is in C before it is
+            // released (a release before the hold would be lost).
+            if void { window.gaveUp.store(true, ordering: .relaxed) }
+            kt_gate_open()
+            if void { #expect(until("foreign.followup.window.voidHeld") { kt_holding() == 1 }) }
             let bound: Double = compilerTestsUnderThreadSanitizer ? 30 : 5
-            let ran = until(broken ? nil : "foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
+            let ran = void ? kt_count_now() >= 1 : until(broken ? nil : "foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
             kt_release()
             #expect(until("foreign.followup.window.end") { vm.state(of: p) == .terminated })
             vm.release(p)
-            let inHook = heldInHook.load(ordering: .relaxed)
-            print("foreign followup window broken=\(broken) fired=\(fired.n.load(ordering: .relaxed)) heldInHook=\(inHook) ranWhileHeld=\(ran) sparesStarted=\(vm.vm.counters[.sparesStarted]) watcherWakes=\(vm.vm.counters[.watcherWakes]) stopsAtArm=\(stopsAtArm) stopsAtEnd=\(vm.vm.counters[.stops])")
+            let inHook = window.heldInHook.load(ordering: .relaxed)
+            print("foreign followup window broken=\(broken) round=\(round) void=\(void) fired=\(window.fired.load(ordering: .relaxed)) countAtWindow=\(countAtWindow) sparesAtWindow=\(sparesAtWindow) heldInHook=\(inHook) ranWhileHeld=\(ran) sparesStarted=\(vm.vm.counters[.sparesStarted]) watcherWakes=\(vm.vm.counters[.watcherWakes]) stopsAtArm=\(stopsAtArm) stopsAtEnd=\(vm.vm.counters[.stops])")
+            if void {
+                #expect(!last, "every round was void: a spare was started (\(sparesAtWindow)) or the forked Process had counted (\(countAtWindow); -1: the window never opened) before the window, so no ready Process stood beside the long call")
+                return true
+            }
             #expect(inHook, "the long call was not made inside the watcher's window")
             if broken {
                 #expect(!ran, "with no second look the ready Process ran while C held")
             } else {
                 #expect(ran, "the ready Process did not run while C held: the watcher slept through the call")
             }
+            return false
         }
 
         /// F3: one background worker and one spare, three readers in C:

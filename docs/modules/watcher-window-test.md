@@ -2,7 +2,8 @@
 
 ## Status
 
-Built, 2026-12-30, parts 1 to 4; not reviewed, no gate run yet. Brief,
+Built and reviewed, 2026-12-30; the review's findings done, no gate run
+yet. Brief,
 2026-12-30, by the main session. Item 1 of `docs/OPEN.md`, "Next,
 in order" (its second half): a test of calling C that was red once in the
 fast gate (decision 166). A study and a fix of the test. No change to the
@@ -160,11 +161,11 @@ resolves the function and calls it), away, C.
 | step | where | does the red fit |
 |---|---|---|
 | a stop somebody else asked for, whose work takes the lock: the Process waits at the door, at a poll or in an allocation | `Safepoint.swift:274`, `:296`, `Poll.swift:27`; the work: `verifySchedule` `:782`, `gatherRoots` `:704`, `verifyNativeAtStop` (`NativeUnits.swift:1137`, with native code only) | yes, when the stop is the spawn's own inspection (above): the only stop that also explains where the 10 s went |
-| the same, the stop a collector's (an initial mark after a young collection, a marker's stop, a full collection) | `YoungCollection/Owner.swift:219`, `Marking/` | the line's four counts, yes; the place of the 10 s, no: `held` would read 10 s |
+| the same, the stop a collector's (an initial mark after a young collection, a marker's stop, a full collection) | `YoungCollection/Owner.swift:219`, `Marking/` | the line's four counts, yes; the place of the 10 s only if the test's thread was late in `spawnRaw` as well, else `held` would read 10 s. Two rare things at once: unlikely, not strictly excluded |
 | a young collection that stands in `claimAndScanParked` for the lock while the Process needs its eden half or a stop | `YoungCollection/Collect.swift:633` | as the row above; and the VM made no young collection in the six arms where it was counted (`part1/early-spare-1.txt` to `-3.txt`, `flips=0 own=0`) |
 | going away with work waiting and the watcher asleep: it is woken under the lock | `Safepoint.swift:164`, `:205` | no: at the hook `watcherAwake` is true (every return from the watcher's wait is by a signal that follows the store of true, or from the timed wait, during which it is true); a wake of the condition with no signal would make it false, and then `held` would read 10 s |
 | the slice ends | `Poll.swift:89` | no: the VM has no slice (decision 130) |
-| more runners in Kajo code than asked for (`overCap`): a poll of the gate that lasted two of the watcher's looks got a spare before the window; the Process leaves at its next budget check | `Poll.swift:98`; its dequeue, `Run.swift:122` | no: the forked Process has run by then, so nothing is ready beside the long call, nobody wakes the watcher after the hook, and `fired` stays 1; `held` would read 10 s. With the spare before the third poll it is another failure (below, "Found beside") |
+| more runners in Kajo code than asked for (`overCap`): a poll of the gate that lasted two of the watcher's looks got a spare before the window; the Process leaves at its next budget check | `Poll.swift:98`; its dequeue, `Run.swift:122` | no: the forked Process has run by then, so nothing is ready beside the long call, nobody wakes the watcher after the hook, and `fired` stays 1; `held` would read 10 s. The spare before the window has other outcomes too (below, "the void round") |
 | a budget check with an outside signal to drain, a terminate or an interrupt | `Poll.swift:53`, `:60`, `:69` | no: the test has no Delay and asks for neither; a finalization signal needs a full collection |
 | a save's hold, the stress stops, a step | `Poll.swift:36`, `:54`, `Processes/Debugging.swift` | no: none is on |
 | the stack grows | `Processes/StackGrowth.swift:32` | no: 65536 words, the same path in every run |
@@ -176,12 +177,18 @@ in the product waits for a Process while it holds the scheduler lock;
 only the test's hook does. It is the test's fault.
 
 **Rule 4, the C globals.** The functions this test uses with state are
-the gate, the hold and the count. Every test that calls or resets one of
+the gate, the hold and the count, and since part 3 the pipe (`kt_fds`,
+`kt_readers`), whose users are `ForeignAwayTests` and
+`ForeignAwayFollowupTests` alone, both in `ForeignCSuites`.
+`kt_pipe_open` does not reset `kt_readers`: a reader an earlier red test
+left in C would break the wait for `kt_pipe_readers() == 1`. A reset there
+would not be right: that reader, coming back later, would take the count
+below 0. Every test that calls or resets one of
 them is in `ForeignCSuites`, which is serialized, or in a helper of its
 suites. The suites outside it that use the tests' library in the same
 process (`ForeignCopyTests`, `ForeignSliceTests`, `ForeignMainRuntimeTests`,
 the JIT's cache, the size read's, the start-over's and the structure
-making's) call functions with no state of these three
+making's) call functions with no state of these
 (`kt_fill_check`, `kt_strlen`, `kt_sleep_us`, `kt_is_main_thread`, the
 echoes). `ForeignEngineTests` is of another bundle and calls the
 stateless ones. So no other test touches them while this one runs, and it
@@ -230,9 +237,10 @@ the Process must not be able to reach the gate before that.
 - Why both claims stand: from the byte on the Process does what it did
   (fork, poll, long call), the hook is called at the same place under the
   same guard, and no `#expect` changes.
-- The line gains the VM's stops when the hook is armed and at the end: a
-  stop that lands in the window is counted when it ends, so the next red
-  of this kind names itself.
+- The line gains the VM's stops when the hook is armed and at the end. A
+  stop is counted when it ends, so the two differ after a stop in the
+  window and after one between the window and the line; a young collection
+  is not a stop.
 
 ## As built
 
@@ -240,7 +248,7 @@ the Process must not be able to reach the gate before that.
 `Sources/`, no switch, no expected result changed.
 
 - `ForeignAwayFollowupTests.aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen`
-  as part 3 says. No `#expect` it had changed; it gained two of its own
+  as part 3 says, in rounds since the review (below). No `#expect` it had changed; it gained two of its own
   order (the pipe opened, the byte written) and a wait with a margin
   (`foreign.followup.window.reader`: the Process is in the pipe's read
   before the hook is armed). A first form without that wait passed as well,
@@ -260,6 +268,8 @@ What ran, debug, alone on the machine (`~/kajo-scratch/watcher-window-test/`):
 | the suite `ForeignAwayFollowupTests` once | 4 tests passed | `runs/suite.txt` |
 | the committed source (a comment and the seam's lifetime changed after the runs above): plain and forced, once each | 2 of 2 passed | `runs/final.txt`, `forced/final.txt` |
 
+(These are of 7c12ae4d; the runs after the review are below.)
+
 In all 17 passing runs of the test as built the product's arm read
 `heldInHook=true ranWhileHeld=true sparesStarted=1` and the broken arm
 `fired=1 heldInHook=true ranWhileHeld=false sparesStarted=0`, with
@@ -271,21 +281,55 @@ In all 17 passing runs of the test as built the product's arm read
   inferred from its signs (part 1) and the forced run's same ones.
 - A collector's stop or collection inside the window would still make the
   hook's wait run out. None was seen; `stopsAtEnd` past `stopsAtArm` would
-  name a stop.
-- No run under load or a sanitizer yet (after the review).
+  hint at a stop, and nothing on the line at a young collection.
+- No run under load or a sanitizer yet.
 
-### Found beside: a poll seen twice before the window
+### A poll seen twice before the window: the void round
 
-The hook takes the window from the third poll on. If one of the first
-polls stays in C over two of the watcher's looks (the Process's thread off
-its core for half a millisecond or more in the call), the watcher gives
-the forked Process a spare before the window. Then nothing is ready, no
-later poll wakes the watcher, the hook never comes and the gate never
-opens: `held` runs out at its 120 s and the line reads `fired=0`. Forced
-by hand with a 3 ms call after the fork, on the test as built with short
-bounds, 3 of 3 (`part1/early-spare-*.txt`,
-`part1/early-spare-short-bounds.diff`). It is not the red's line, it
-is in neither of the two kept gate runs, and by reading the test before
-this change had it too. It is
-the test's and is left as it is: a round that started a spare before the
-window could be void and made again.
+Found while forcing, read further by the review, fixed after it. The hook
+takes the window from the third poll on. If one of the first polls stays
+in C over two of the watcher's looks (the Process's thread off its core
+for half a millisecond or more in the call), the watcher gives the forked
+Process a spare before the window, and no ready Process stands beside the
+long call. Two outcomes:
+
+- The watcher sleeps before the third poll. No later poll wakes it, the
+  hook never comes and the gate stays shut: `fired=0`, and `held` and then
+  `end` ran out at 120 s each, about four minutes an arm.
+- The watcher, still awake, evaluates again after the third poll, finds
+  nothing ready and calls the hook. The window opens and the long call is
+  made in it, but the forked Process has counted already. **The product's
+  arm passed and had shown nothing**; the broken arm failed at `!ran`.
+  (The review's probe: 900 and 1100 microseconds, `review/probe-1.txt`.)
+
+By reading, the test had both before this module. Now the hook stores the
+count and the spares started as the window opens (`countAtWindow`,
+`sparesAtWindow`; -1: the window never opened). A round is void when a
+spare was started or the forked Process had counted before the window. It
+is printed and made again on a new VM, four rounds at most
+(`foreign.followup.window.rounds.<broken>`); the fourth being void fails
+the test and says why. A round that is not void asserts what the arm
+asserted. The wait for `held` ends early when a spare is started and no
+window is open; the gate is then opened, the hook told to let go, and the
+call released once it is in C, so a void round costs a VM and no bound.
+
+`KAJO_WINDOW_EARLY_SPARE=<microseconds>` (by hand) makes a call of that
+length after the fork in the first round, or in the first
+`KAJO_WINDOW_EARLY_SPARE_ROUNDS` rounds. Files in `forced/early-spare/`:
+
+| run | result | files |
+|---|---|---|
+| 900, 1100 and 3000 microseconds, 2 runs each | 6 of 6 passed: round 1 void in both arms (`fired=0`), round 2 as before | `us*.txt` |
+| 3000, every round | failed in both arms, as it must: four void rounds, then the words; 4.1 s in all | `every-round.txt` |
+| a scratch form that gives up 100 ms later, so that the hook can come: 700, 900 and 1100, 3 runs each | 9 of 9 passed; in four product arms round 1 read `fired=1 countAtWindow=1 sparesAtWindow=1 heldInHook=true` and was void (the second outcome) | `late-give-up-*.txt`, `late-give-up.diff` |
+
+The second outcome came in the product's arm only; in the broken arm the
+review saw it, and the same line of the test voids it. At 700 the broken
+arm's round 1 got no spare and counted, as it should.
+
+After this change, nothing forced: 10 of 10 alone, every arm one round,
+none void (`runs/review/alone-*.txt`); the suite once, 4 tests passed
+(`runs/review/suite.txt`); `KAJO_WINDOW_LATE_SPAWN=1` and
+`KAJO_WINDOW_SPIN=1` once each, passed (`forced/review-*.txt`). One
+comment changed after these; the committed source ran once more
+(`runs/review/final.txt`).
