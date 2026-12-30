@@ -209,3 +209,168 @@ probe (`probe/`, `probe-cancel.txt`):
    the group around its own, and keeps it.
  - By reading: a call carries the numbers of the calls it was sent from
    also over another connection, where they are other calls' numbers.
+
+## As built (parts 2 to 4 and 6, 2026-12-30)
+
+### What is not there
+
+ - **The debugger does not stop in a called method.** A call catches every
+   Error to send it back, so a fault in a served method is seen only as the
+   caller's `RemoteError`: a class name and a text.
+ - **An Ephemeron cannot be given up.** After `release` that of the
+   reference stays registered until a full collection has found it.
+ - **A call sent by a Process in no group belongs to nobody.** Its error is
+   silent when nobody asks (D8 has no group to give it to). That ends with
+   D1, the owner's. In an independent group such an error is told when the
+   group ends, as TASK-12 has it, and the group keeps the promise until then;
+   for a call sent by a served method the group is the connection's, and that
+   may be long.
+ - **An object has a line for each connection it was given out over.** Two
+   clients of one server object, each with a connection, may be inside it at
+   once. The try had one connection at a time and did not meet this.
+ - **A call whose Process dies of a VM error is found by the limit**, not at
+   once: nobody waits on a connection's group, and who waits is who looks for
+   the dead (TASK-20).
+ - **The limit holds for a message to a task's promise too**: 30 seconds from
+   the send, also when it is the task that takes long. `within:` gives more.
+ - A table with thousands of calls under way at once is slow: 3000 messages
+   to one another's answers take 0.4 s, 20 000 take 9. By reading, a removal
+   from a Dictionary with consecutive numbers as keys moves the rest of its
+   run. Not looked into.
+
+### Where it is
+
+`kernel/Remote/`: `Remote`, `RemoteObject`, `RemotePromise`,
+`RemoteConnection`, `RemoteCall`, `RemoteExport`, `RemoteHold`,
+`RemoteQueue`, and the errors `RemoteError`, `RemoteRefused`,
+`Disconnected`. One method on `Object`, `eventualSend:withArguments:`.
+Tests: `RemoteTest`, `RemoteProgramsTest`, `PromiseCarrierTest`. Rows
+`TASK-22` to `TASK-24` and `CALL-1` to `CALL-17`.
+
+### What each receiver does with the arrow
+
+| Receiver | `r <- foo: a` |
+|---|---|
+| A `Remote` | goes over its connection. A released one refuses at the send |
+| The promise of a call | goes over the same connection at once and names the answer to come |
+| Any other promise (a task's, `Promise new`) | goes over the local connection and stands in the promise's own line; when the value is known it is sent on to that, in the order of the sends. A broken promise breaks it, with a `RemoteError` that names the error |
+| A `RemoteObject`, an instance of another class whose class side answers true to `passesByReference`, a block | goes over the local connection, into the object's line |
+| Anything else (a number, nil, a String, an Array, a class) | answers a promise that is broken: a `RemoteError` that names `RemoteRefused` |
+
+An argument that does not pass is refused at the send, whatever the
+receiver. The promise belongs to the group the sender runs in (D5).
+
+### The ways round
+
+Closed, all in Smalltalk:
+
+ - **Hearing of the end**: `Promise>>hearOfEnd:`. The block runs once in the
+   Process that ends the promise, does not count as asking, and unlike one of
+   `whenOver:` does not become an event of the UI's loop, where a cancel of
+   the group would lose it.
+ - **A call that waits**: `Promise>>whileWaiting:`, a method around the wait
+   that a subclass may redefine; `RemotePromise` does. No private method is
+   overridden.
+ - **No `instVarAt:`** and no reading of another object's variables.
+ - **No Process keeps an image from ending.** `RemoteQueue` has a reader only
+   while there are messages, and the connection's clock is there only while
+   an answer is out. A run of one local call ends by itself with 1 and 8
+   workers in 0.33 s, up to a quarter of a second of it the clock's last
+   turn (`hand/ends.txt`).
+
+`Promise` gained two more for a connection: `resolveApart:` and
+`breakApartWith:` settle it and leave somebody's block to a Process of its
+own, so that nothing runs in the one that reads messages; `beAsked` says
+that an error goes on by another way, so that `r <- a <- b` with a failing
+`a` tells its error once. `TaskGroup outermost` is a group inside no other,
+which a connection's is.
+
+### What differs from the try
+
+ - **The local connection is a loop**: one connection that is its own other
+   side, where the try had a pair. An object that is a receiver here and an
+   argument there has one line so, and the numbers of a chain mean the same.
+ - **An argument is copied outside the connection's lock** and gets its
+   numbers inside it, in one step with the message's leaving. The try checked
+   first and copied later, and another Process could change the Array between.
+   No code of a user's class runs inside the lock.
+ - **The numbers of a chain stay in their connection**, and a wait lets calls
+   in only for an answer of the same one.
+ - **A cancel goes on** through a promise or a third side to the call that was
+   made there.
+ - **A call that ended with no answer is broken**, not answered with nil.
+ - **Time is counted by the clock's turns and not read**, so a saved image goes
+   on with what was left of a limit. A limit is never short, and up to two
+   turns (half a second at most) long.
+ - **The mark of a method is kept in 256 places that hold it weakly**; the try's
+   table kept every method that was ever called.
+ - **A key of a Dictionary passes by copy only**, and a Remote refuses
+   `shallowCopy` too.
+ - **The rules of a line that decision 153 turned down are gone** (an error at
+   the wait, stepping aside at any wait, a line with no re-entry), and with
+   them one test of the try, `testACallThatWouldWaitForItselfIsRefused`. The
+   test of the count of messages printed and asserted nothing; it is not
+   here either. The other 40 are, most of them with more in them.
+
+A first form of the queue read whether it was empty outside its lock: two
+readers could take one batch, and a count came back twice. The try's test of
+cancels anywhere found it in 7 runs of 8 with 8 workers
+(`broken/queue-two-readers.txt`); `testAQueueHasOneReaderAtATime` is its own.
+
+**A saved image.** Tried by hand, not a test: an image saved with a call at
+its gate, one in the line behind it and a pair of sides answers all three
+after it is resumed, and in the run that saved it (`hand/save-1.txt`,
+`save-2.txt`).
+
+### The tests that end in `TimedOut`
+
+None waits for a limit to come before something else. In `testLaterPromise`,
+`testLongPollInLine` and `testTwoMeet` the calls stand still for ever; the
+test waits until each stands in its line and only then gives one of them a
+limit of a millisecond. In `testAnAnswerThatDoesNotComeIsTimedOut`,
+`testATimeLimitCancelsTheCall` and `testValueWithinIsNotCutShortByTheLimit`
+nobody opens the gate until the limit has passed.
+
+### Each rule taken out
+
+One change by hand on a copy of `kernel/`, the suite run, the output kept
+under `broken/` with what was changed (`broken/summary-*.txt`). For each
+row a test that it names fails or hangs with the row's rule gone. Not shown:
+`testHearingOfTheEndOnTheEventLoop` does something only where a shell runs
+the loop (`mac-shell-tests`), and two changes that no test tells from the
+code: a line's rest is not started when its connection has
+ended, and failures down a chain are ended one after another. Both only
+keep a stack from growing, and 20 000 deep did not reach its end.
+
+### What a model of the two tables has to hold
+
+For the wire's step, before it is built. The two sides with their tables
+and one ordered queue each way; and as rules, each with its removal:
+
+ 1. a count goes up in the step in which the message that names the object
+    leaves, and an import's in the step in which it arrives;
+ 2. a release carries the count that was held, once, and a reference that
+    comes after it is a new one;
+ 3. a reference that comes again between the end of its Ephemeron and the
+    mourning is kept;
+ 4. an object with calls in its line stays, with the same line;
+ 5. arguments become objects in the order of the messages;
+ 6. an answer to a cancelled or timed-out question gives its counts back;
+ 7. an answer is kept until it is named no more, and "no more" goes behind
+    the last message that names it;
+ 8. a cancel that crosses the answer, and one before the call has left;
+ 9. the end of a connection at every one of these places.
+
+Claims: no message names what the other side has dropped; when both sides
+are at rest and nobody holds a reference, both tables are empty; every
+question is answered, broken or cancelled once.
+
+### Expected results that moved
+
+ - `scripts/native-check.sh`, the ceilings: 4 513 071 to 5 007 942 for the
+   kernel image and 4 513 075 to 5 007 718 for the Sample's. The text grew
+   from 4 491 184 to 4 909 748 bytes, 9.3 percent; without the module's tests
+   it is 4 748 624, 5.7 percent (`native-cc.txt`).
+ - `EventualSendTest>>testAnObjectThatTakesNoEventualSend` expected a
+   `doesNotUnderstand:` and now expects a broken promise with its text.
+ - The kernel has 481 tests, was 398.

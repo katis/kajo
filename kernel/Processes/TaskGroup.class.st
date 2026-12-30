@@ -22,6 +22,7 @@ What to know:
  - An exit block that never ends holds its group.
  - A run: whose group somebody cancels signals nothing for it: it answers what its block answers. A block that asks a cancelled promise gets TaskCancelled.
  - promise answers one that somebody else settles, a call that a task did not make. The group waits for it as for a task; cancel cancels it and waits for nobody. When it broke and nobody has asked it (value, whenResolved:, whenBroken: or whenOver:) by the time the group ends, its error is the group's, as a task's is. promiseOf: does the same for a subclass of Promise.
+ - An eventual send (receiver <- message) in the block of a run: or in a task belongs to the group: the group waits for the answer, its cancel ends the call, and an error that nobody asks for is the group's (RemotePromise). One sent by a Process in no group belongs to nobody: ask for its value.
  - A group keeps nothing of a task that has ended, neither the task nor what it answered: whoever holds the promise does.
  - An independent group made in a task is not cancelled with the task. Send cancel in an ensure:. It counts as made inside the task's group: none of its tasks may wait for that one. TaskGroup outermost is inside no group, for what outlives its maker."
 Class {

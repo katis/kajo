@@ -6,16 +6,13 @@ Class {
 
 { #category : #tests }
 EventualSendTest >> testAnObjectThatTakesNoEventualSend [
-	"Until something takes one, an eventual send ends in doesNotUnderstand: of the one selector, and a block receiver is not run as a loop."
-	| caught ran |
-	caught := [3 <- foo: 4] on: MessageNotUnderstood do: [:e | e message].
-	self assert: caught selector equals: #eventualSend:withArguments:.
-	self assert: caught arguments first == #foo:.
-	self assert: (caught arguments at: 2) equals: #(4).
+	"Every object takes the one send that an arrow is, and one that no message can reach answers a promise that breaks. A block receiver is not run as a loop."
+	| ran refused |
+	refused := [(3 <- foo: 4) value] on: RemoteError do: [:e | e messageText].
+	self assert: refused equals: 'RemoteRefused: an instance of SmallInteger takes no remote messages: its class does not pass by reference'.
 	ran := false.
-	caught := [[ran := true. false] <- whileTrue] on: MessageNotUnderstood do: [:e | e message].
-	self assert: caught selector equals: #eventualSend:withArguments:.
-	self assert: caught arguments first == #whileTrue.
+	refused := [([ran := true. false] <- whileTrue) value] on: RemoteError do: [:e | e messageText].
+	self assert: refused equals: 'RemoteRefused: a block takes value and its argument forms, not #whileTrue'.
 	self deny: ran
 ]
 

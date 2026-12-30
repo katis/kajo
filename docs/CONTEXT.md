@@ -230,10 +230,10 @@ as they are understood.
 - **Inlined block**: a literal block of `ifTrue:`, `whileTrue:`, `to:do:`
   and the other inlined selectors, compiled as jumps in the enclosing
   method or block; its temps are that scope's.
-- **Eventual send**: a send written `receiver <- message`. It is to answer
-  a promise at once and the message to arrive later, in another image or at
+- **Eventual send**: a send written `receiver <- message`. It answers a
+  promise at once, and the message arrives later: over a connection, or at
   what a promise becomes. Both compilers make it the ordinary send
-  `eventualSend:withArguments:`, never inlined; nothing takes one yet.
+  `eventualSend:withArguments:`, never inlined; every object takes it.
 - **The arrow**: the token `<-` of an eventual send, a prefix of the one
   message after it, whose precedence it leaves as it is. It is no selector
   and no assignment.
@@ -772,6 +772,36 @@ as they are understood.
   **cancelled**; it is **over** when any of the three has happened. It
   need not have a task behind it. Whoever sent it `value`, `whenResolved:`,
   `whenBroken:` or `whenOver:` has **asked** it.
+- **Carrier** (of a promise): who passes a promise on and does not want its
+  value, as a connection does. It hears of the promise's end (`hearOfEnd:`)
+  and has not asked it by that.
 - **Ask** (of a task): the request that a task stops, taken at its next
   send, or after the exit block it is in. **Cancel** marks and asks every
   task and waits for none; **wait** answers when they have ended.
+
+## Eventual sends over a connection (2026-12-30)
+
+- **Remote reference**: an object that stands for one on the other side of a
+  connection (`Remote`). It takes eventual sends and refuses the plain ones.
+- **Connection**: what eventual sends go over, in order
+  (`RemoteConnection`). It has two **sides**, each with its own tables and a
+  task group in which the calls that arrive run. Today both are in one
+  image. A **loop** is a connection that is its own other side; the **local**
+  one is the loop that a send to an object of this image takes.
+- **Call**: an eventual send that has left, and what runs for it on the other
+  side (`RemoteCall`). An **answer** resolves or breaks its promise.
+- **Pipelining**: a send to the promise of an answer that has not come. It
+  leaves at once and names that answer.
+- **Passing**: an argument or an answer passes **by copy** (data) or **by
+  reference** (an object whose class says so, a block, a remote reference, a
+  promise), or it is refused at the send.
+- **Export**, **import**: an object that a side has given out, with its number
+  and how many times it was given (`RemoteExport`); what the other side
+  holds of it (`RemoteHold`). The count goes back when the remote reference
+  is released or forgotten.
+- **Line** (of an object): the order in which the calls to it over one
+  connection run, one at a time. **Re-entry**: a call comes in while the one
+  that has the line waits for an answer that the call is part of (the
+  **waited chain**). A method marked `<remote: #noLine>` stands in no line.
+- **Limit** (of an answer): the time after which a promise of a call is
+  broken with `TimedOut` and the call is cancelled.

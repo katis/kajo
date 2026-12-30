@@ -303,6 +303,6 @@ Promise >> isUnheard ^<Boolean> [
 ]
 
 { #category : #'instance creation' }
-Promise class >> new ^<Promise> [
+Promise class >> new ^<Instance> [
 	^ self basicNew setSignal: SharedSignal new group: nil task: nil; yourself
 ]

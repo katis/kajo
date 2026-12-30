@@ -209,6 +209,12 @@ Object >> doesNotUnderstand: aMessage <Message> ^<Dynamic> [
 ]
 
 { #category : #'message handling' }
+Object >> eventualSend: aSymbol <Symbol> withArguments: anArray <Array> ^<Promise> [
+	"What receiver <- message compiles to: it answers a promise at once, and the message arrives later. To an object of this image it goes the way it would go to a peer, through a connection inside the image, so the object must pass by reference (RemoteObject, a block) and the method be marked <remote>. To a promise it goes to what the promise becomes; a Remote sends it across (docs/modules/remote-calls-kernel.md)."
+	^ RemoteConnection local send: aSymbol arguments: anArray to: self
+]
+
+{ #category : #'message handling' }
 Object >> perform: aSymbol <Symbol> ^<Dynamic> [
 	<primitive: 86>
 	^ self perform: aSymbol withArguments: #()

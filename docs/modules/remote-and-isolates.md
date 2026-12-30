@@ -1,7 +1,9 @@
 # Remote references and isolates: a proposal
 
-For the owner to read. Nothing is built and nothing of Kajo was run for
-this. The names are not decided. What other systems do, with a link for
+For the owner to read. When it was written nothing was built and nothing
+of Kajo was run for it. Since then task groups, the arrow and eventual
+sends inside one image are kernel classes; "As built" under parts 1 and 7
+says where they are and what they do otherwise. What other systems do, with a link for
 each claim, is in `docs/modules/remote-and-isolates-survey.md`; this file
 says what Kajo could do, and its part 8 has the owner's answers.
 
@@ -97,6 +99,32 @@ under the owner's delegation (part 2, D1 to D11).
 Each has its reasons below, with what is not known said first.
 
 ## 1. Remote messages
+
+**As built (2026-12-30, `docs/modules/remote-calls-kernel.md`).** Everything
+in this part but the wire and the transports is in `kernel/Remote/`, with
+both sides of a connection in one image. The classes differ from the text
+below in these points:
+
+- The object a message goes to need not be a remote reference: every object
+  takes the arrow, and one of this image is reached through a connection
+  inside the image (decision 153).
+- A remote reference refuses `value`, `size`, `at:`, `at:put:` and `copy`
+  itself, since every other object answers them.
+- A refusal of an argument is signalled at the send, so a handler around the
+  `value` does not see it. A refusal by the called side (no such method, no
+  mark) breaks the promise.
+- Every answer comes back, asked for or not: a broken one that nobody asks
+  for is the group's error (D8), so there is no "want the answer".
+- There is a message the list below lacks: "this answer is named no more"
+  (`#finish`). Without it the called side would keep every answer.
+- A key of a Dictionary passes by copy only.
+- The debugger does not stop in a called method yet: a call catches every
+  Error to send it back.
+- An object's line is one for each connection it was given out over: calls
+  that come over two connections may overlap.
+- A connection inside one image is saved with the image and goes on when it
+  resumes, since both its sides are there. What is said below about a saved
+  image is for a connection to another one.
 
 Not known: what one call costs; in which order calls that arrive
 together should run; whether a release that waits for the collector is
@@ -1570,6 +1598,12 @@ its `value` cost 30 microseconds with one worker and 42 with eight,
 against the same bounds of 20 and 100: no wire yet. Next for the cost:
 `lookupSelector:` as a primitive and the lookup cache, a step in the VM.
 
+*Built (2026-12-30, `docs/modules/remote-calls-kernel.md`): the arrow takes
+every receiver.* The classes of step R1 are in `kernel/Remote/`, the ways
+round they needed are protocol of `Promise` and `TaskGroup`, and D5 to D9
+hold for a call sent with the arrow. D1 does not: a call sent by a Process
+in no group belongs to nobody, and its error is silent when nobody asks.
+
 **Step R1b, on paper beside it: the arrow in the grammar.** Both
 parsers' rules read, the `<` of a typed pattern and a negative literal
 after the arrow (`x <-1`) checked, every corpus entry scanned. It
@@ -1644,7 +1678,6 @@ message, in a cascade, in a keyword argument, `<-1`, `<--`, `#<-`,
 - Completion and a diagnostic from the type checker that know what is
   public.
 - The rule in the type checker for the eventual send (part 3).
-- The arrow in both compilers. No VM core.
 - The wire written down, in its text form first.
 - The count of the inspector's and the debugger's requests on the
   phone's link, which the development protocol's move waits for.
