@@ -108,6 +108,13 @@ RemoteProbe >> childWith: anObject [
 ]
 
 { #category : #remote }
+RemoteProbe >> dieHere [
+	"As a VM error ends a Process: where it stands, and nothing of it runs."
+	<remote>
+	ProcessorScheduler activeProcess primTerminate
+]
+
+{ #category : #remote }
 RemoteProbe >> each: aCollection do: aBlock [
 	<remote>
 	^ aCollection collect: [:x | (aBlock <- value: x) value]

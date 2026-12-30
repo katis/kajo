@@ -229,8 +229,10 @@ probe (`probe/`, `probe-cancel.txt`):
    clients of one server object, each with a connection, may be inside it at
    once. The try had one connection at a time and did not meet this.
  - **A call whose Process dies of a VM error is found by the limit**, not at
-   once: nobody waits on a connection's group, and who waits is who looks for
-   the dead (TASK-20).
+   once: nobody waits on a connection's group for it, and who waits is who
+   looks for the dead (TASK-20). The cancel that follows the limit has a
+   Process wait for the task, so the object's line goes on
+   (`broken/dead-call-keeps-line.txt` is the hang without that).
  - **The limit holds for a message to a task's promise too**: 30 seconds from
    the send, also when it is the task that takes long. `within:` gives more.
  - A table with thousands of calls under way at once is slow: 3000 messages
@@ -373,4 +375,54 @@ question is answered, broken or cancelled once.
    it is 4 748 624, 5.7 percent (`native-cc.txt`).
  - `EventualSendTest>>testAnObjectThatTakesNoEventualSend` expected a
    `doesNotUnderstand:` and now expects a broken promise with its text.
- - The kernel has 481 tests, was 398.
+ - The kernel has 482 tests, was 398.
+
+### The cost, read (part 5)
+
+30 launches a cell, the release `kajo` (a plain build, not an aligned one),
+240 launches interleaved, none bad; nothing else of Kajo ran, and the load
+stood near 2. `cost/rule.txt` was written first; `cost/raw.txt`,
+`cost/table.txt`. "Try" is the try's classes on the kernel of af7bdb2b,
+launched beside them; "then" is its reading of 2026-12-26. The image is that
+of a8e71041; the commit after it changes only what a cancel does. Medians in
+microseconds:
+
+| | 1 worker: built | try | then | 8 workers: built | try | then |
+|---|--:|--:|--:|--:|--:|--:|
+| `fork` and its end | 0.32 | 0.33 | 0.32 | 9.8 | 9.7 | 9.7 |
+| spawn and `value` | 4.7 | 4.7 | 4.8 | 10.6 | 10.4 | 10.4 |
+| **a call and `value`** | **33.4** | 26.6 | 30.2 | **50.9** | 38.7 | 42.5 |
+| the same, sent in no group | 28.9 | | | 42.0 | | |
+| with 100 characters | 37.4 | 31.3 | 35.1 | 58.3 | 44.3 | 49.6 |
+| three pipelined | 114 | 90 | 101 | 178 | 120 | 128 |
+| three, each waited for | 109 | 81 | 93 | 174 | 127 | 139 |
+| a call to an object of this image | 37.4 | 29.1 | 33.0 | 57.7 | 46.0 | 50.5 |
+
+With every method compiled before the start (`--compile all`):
+
+| | 1 worker: built | try | then | 8 workers: built | try | then |
+|---|--:|--:|--:|--:|--:|--:|
+| **a call and `value`** | **19.6** | 15.1 | 16.5 | **37.1** | 34.0 | 36.1 |
+| the same, sent in no group | 17.7 | | | 34.0 | | |
+| three pipelined | 58.9 | 45.7 | 49.8 | 134 | 87 | 93 |
+| a call to an object of this image | 21.7 | 17.0 | 18.4 | 38.4 | 33.4 | 33.0 |
+
+The bound of 20 with one worker is not held interpreted (33.4) and is held
+compiled (19.6); the bound of 100 with eight is held. **The classes cost more
+than the try's**, 6.8 microseconds a call with one worker and 12.2 with
+eight, interpreted. Of these 4.5 and 8.9 are the group: the benchmark sends
+from a task, and a call sent there now belongs to the task's group (D5), where
+the try's belonged to none unless it was given one. The other 2.3 and 3.3 were
+not split. The three pipelined are the dearest against the try with eight
+workers (1.48 times); why was not looked into. That the try itself reads
+less than then (26.6 against 30.2) is the kernel's and the VM's of the days
+between. Nothing was tuned.
+
+### Run
+
+`RemoteTest` with `RemoteProgramsTest`, `PromiseCarrierTest`,
+`EventualSendTest` and `TaskGroupTest`: 20 runs in each of four cells (1 and
+8 workers, interpreted and the default JIT), 80 of 80 green for each suite,
+the number written before the first (`runs/rule.txt`, `runs/twenty-*.txt`).
+The whole kernel's tests with 1 and 8 workers. The checker finds nothing in
+the new classes (`hand/types.txt`).

@@ -323,7 +323,7 @@ work.
 | CALL-13 | The messages of one direction are taken once each, in order, by one Process at a time. | remote-calls-kernel.md | `kernel RemoteTest>>testAQueueHasOneReaderAtATime`, `kernel RemoteTest>>testCancelsAnywhereLeaveNothing` |
 | CALL-14 | No block that somebody gave to a promise runs in the Process that takes a connection's messages. | remote-calls-kernel.md | `kernel RemoteTest>>testABlockThatWaitsForTheSameConnection` |
 | CALL-15 | When a connection ends, each promise with no answer breaks with `Disconnected`, the calls it served are stopped, and no call of a line begins. | remote-calls-kernel.md, remote-and-isolates.md | `kernel RemoteTest>>testDisconnectedBreaksEverything`, `kernel RemoteTest>>testCloseReachesTheOtherSide`, `kernel RemoteTest>>testAConnectionEndsWithALongLine` |
-| CALL-16 | A call whose Process ended before it answered breaks its promise; it never answers nil for it. | remote-calls-kernel.md | `kernel RemoteTest>>testACallThatEndsItsOwnProcessHasNoAnswer` |
+| CALL-16 | A call whose Process ended before it answered breaks its promise, and never answers nil for it; one whose Process died where it stood gives its line back once it is cancelled. | remote-calls-kernel.md | `kernel RemoteTest>>testACallThatEndsItsOwnProcessHasNoAnswer`, `kernel RemoteTest>>testACallWhoseProcessDiedGivesItsLineBack` |
 | CALL-17 | Messages to a promise that is no call's go to what it becomes, in the order sent, before and after it is known. | remote-calls-kernel.md, remote-and-isolates.md | `kernel RemoteTest>>testAPromiseOfATaskTakesMessages`, `kernel RemoteTest>>testAPromiseOfATaskThatHasNoObject` |
 
 ## HOST: the host surface, shells, apps

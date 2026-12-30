@@ -195,7 +195,9 @@ RemoteConnection >> cancel: anInteger [
 			task := call cancel.
 			(call export notNil and: [call export waiting includes: call]) ifTrue: [starts add: call].
 			answers do: [:c | (c dropPending: call) ifTrue: [starts add: call]]]].
-	task isNil ifFalse: [task cancel].
+	task isNil ifFalse: [
+		task cancel.
+		task isSettled ifFalse: [self seeOut: task]].
 	starts do: [:c | self over: c]
 ]
 
@@ -631,6 +633,12 @@ RemoteConnection >> refusalOf: aCall for: anObject [
 	m numArgs = aCall arguments size ifFalse: [^ 'wrong number of arguments for #' , s].
 	aCall method: m needsNoLine: mark == #noLine.
 	^ nil
+]
+
+{ #category : #serving }
+RemoteConnection >> seeOut: aPromise [
+	"The promise of a cancelled call's task. A task that died where it stood (a VM error) told nobody, and its group finds that out only when somebody waits: a Process waits here, or the call would keep its line for ever."
+	[[aPromise value] on: Error do: [:e | nil]] forkAt: ProcessorScheduler userSchedulingPriority
 ]
 
 { #category : #serving }

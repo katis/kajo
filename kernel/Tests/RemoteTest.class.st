@@ -141,6 +141,17 @@ RemoteTest >> testACallThatEndsItsOwnProcessHasNoAnswer [
 ]
 
 { #category : #'tests - ends' }
+RemoteTest >> testACallWhoseProcessDiedGivesItsLineBack [
+	"Nobody hears of such an end, so the limit is the order: the cancel that follows it sees to the dead, and the next call to the object runs."
+	| r p |
+	r := self api: RemoteProbe new.
+	p := (r <- dieHere) within: 1.
+	self check: (self errorOf: [p value]) class is: TimedOut.
+	self check: (r <- enter) value is: #entered.
+	self idle
+]
+
+{ #category : #'tests - ends' }
 RemoteTest >> testACancelEndsTheCall [
 	| probe r p |
 	probe := RemoteProbe new.
