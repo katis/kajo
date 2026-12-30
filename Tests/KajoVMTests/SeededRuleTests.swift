@@ -194,6 +194,10 @@ let coreWordTable: [String: CoreWordRow] = [
     "NativeUnitsShared.shutdown": .notPoint("relaxed only"),
     "NativeUnitsShared.epochWaitMaxNs": .notPoint("the publishing thread's number for the reports: relaxed, one writer"),
     "NativePublisherOwner.thread": .notPoint("a check of who uses the publishing thread's own state (docs/modules/jit-report-race.md): relaxed, no protocol reads it"),
+    "NativePublisherMisuse.state": .notPoint("a failure's message: taken once by a compare-exchange, stored releasing once its words are written; no protocol reads it"),
+    "NativePublisherMisuse.owner": .notPoint("a failure's message, as NativePublisherMisuse.state"),
+    "NativePublisherMisuse.caller": .notPoint("a failure's message, as NativePublisherMisuse.state"),
+    "NativePublisherMisuse.who": .notPoint("a failure's message, as NativePublisherMisuse.state"),
     "NativeUnitsShared.unbinds": .notPoint("inlined sends, part 1a: relaxed only, bumped in a stop and read by a worker's poll after it lived through the stop (the stop's mutex orders them)"),
     // Calling C, part 3 (docs/modules/ffi-leave-vm.md): the run slots.
     "WorkerShared.exited": .notPoint("calling C, part 3, the follow-up: stored once (release) when a worker's thread leaves its loop, read (acquire) by shutdown before it joins"),

@@ -471,6 +471,39 @@ struct NativePublisherOwner: ~Copyable {
     }
 }
 
+/// One use of the publishing thread's own state that the check refused, in
+/// words: what the owner word read just after the check, the calling
+/// thread's port, and what the caller is. Kept with no lock, since the
+/// caller may be inside the VM or hold any of its locks, and since the
+/// binding's list of messages is written inside participations and stops
+/// only. The first `kept` of a VM are kept; `VM.nativeVerifierMessages` puts
+/// them into text.
+struct NativePublisherMisuse: ~Copyable {
+    static let kept = 4
+    static let free: UInt32 = 0, taken: UInt32 = 1, written: UInt32 = 2
+    /// Taken by the caller that writes the three words, then stored
+    /// `written` (releasing; the reader's load acquires).
+    let state = Atomic<UInt32>(NativePublisherMisuse.free)
+    let owner = Atomic<UInt64>(0)
+    let caller = Atomic<UInt32>(0)
+    /// A worker's index, or one of the three below.
+    let who = Atomic<Int>(0)
+    static let neither = -1, mainThread = -2, publishingThread = -3
+
+    /// The failure's text (`docs/INVARIANTS.md`, NAT-15).
+    static func text(owner: UInt64, caller: UInt32, who: Int) -> String {
+        let word = owner == 0 ? "none" : owner == NativePublisherOwner.starting ? "starting" : "port \(owner)"
+        let name = switch who {
+        case neither: "neither a worker of the VM nor the main thread"
+        case mainThread: "the process's main thread"
+        case publishingThread: "the publishing thread itself, whose port changed"
+        default: "worker \(who) of the VM"
+        }
+        return "the publishing thread's own state used by another thread while it lives: the owner word reads \(word), "
+            + "the caller's port is \(caller), the caller is \(name)"
+    }
+}
+
 /// The publisher's state. Written before the publisher thread starts (the
 /// worker, the interval, a test's hook) or by the host alone (`thread`);
 /// the cursor the publishing thread moves is an allocation of its own, so
@@ -483,6 +516,8 @@ struct NativePublisherOwner: ~Copyable {
     /// reached through `own` on the publisher's pointer (below) only.
     fileprivate let ownState: UnsafeMutablePointer<NativePublisherOwn>
     let owner: UnsafeMutablePointer<NativePublisherOwner>
+    /// The uses the check refused (`NativePublisherMisuse.kept` of them).
+    fileprivate let misuses: UnsafeMutablePointer<NativePublisherMisuse>
     fileprivate let vm: VMPointer?
     /// The compile thread's record as it last handed it over
     /// (`handOverRecord`), for any thread. The lock is a leaf: it is held
@@ -508,6 +543,8 @@ struct NativePublisherOwner: ~Copyable {
         unsafe ownState.initialize(to: o)
         unsafe owner = .allocate(capacity: 1)
         unsafe owner.initialize(to: NativePublisherOwner())
+        unsafe misuses = .allocate(capacity: NativePublisherMisuse.kept)
+        for i in 0..<NativePublisherMisuse.kept { unsafe (misuses + i).initialize(to: NativePublisherMisuse()) }
         unsafe handed = .make(NativeCompileRecord())
     }
 
@@ -517,6 +554,8 @@ struct NativePublisherOwner: ~Copyable {
         unsafe ownState.deallocate()
         unsafe owner.deinitialize(count: 1)
         unsafe owner.deallocate()
+        unsafe misuses.deinitialize(count: NativePublisherMisuse.kept)
+        unsafe misuses.deallocate()
         unsafe handed.free()
     }
 }
@@ -528,15 +567,56 @@ extension UnsafeMutablePointer where Pointee == NativePublisher {
     /// that only the fields read here are loaded, never `thread`, which the
     /// host writes.
     var own: UnsafeMutablePointer<NativePublisherOwn> {
-        if unsafe !pointee.owner.pointee.mayUse { unsafe publisherStateMisused(pointee.vm) }
+        if unsafe !pointee.owner.pointee.mayUse { unsafe publisherStateMisused(self) }
         return unsafe pointee.ownState
+    }
+
+    /// The texts of the refused uses that were kept, the first one first
+    /// (any thread).
+    var misuseMessages: [String] {
+        var out: [String] = []
+        for i in 0..<NativePublisherMisuse.kept {
+            let m = unsafe pointee.misuses + i
+            guard unsafe m.pointee.state.load(ordering: .acquiring) == NativePublisherMisuse.written else { continue }
+            out.append(unsafe NativePublisherMisuse.text(owner: m.pointee.owner.load(ordering: .relaxed),
+                                                         caller: m.pointee.caller.load(ordering: .relaxed),
+                                                         who: m.pointee.who.load(ordering: .relaxed)))
+        }
+        return out
     }
 }
 
+/// The check refused the calling thread: say who it is, keep it, count it.
+/// Takes no lock of the VM (`NativePublisherMisuse`).
 @inline(never)
-private func publisherStateMisused(_ vm: VMPointer?) {
-    let what = "the publishing thread's own state used by another thread while it lives"
-    guard let vm = unsafe vm else { preconditionFailure("kajo verify: native: \(what)") }
+private func publisherStateMisused(_ ps: UnsafeMutablePointer<NativePublisher>) {
+    let owner = unsafe ps.pointee.owner.pointee.thread.load(ordering: .relaxed)
+    let caller = ThisThread.port()
+    var who = NativePublisherMisuse.neither
+    if owner != 0 && owner != NativePublisherOwner.starting && ThisThread.hasPort(UInt32(truncatingIfNeeded: owner)) {
+        who = NativePublisherMisuse.publishingThread
+    } else if ThisThread.isMain {
+        who = NativePublisherMisuse.mainThread
+    } else if let vm = unsafe ps.pointee.vm {
+        for i in unsafe 0..<vm.pointee.workerCount {
+            // 0: a worker with no thread of its own (the main worker, the
+            // host's), or one that has not run yet.
+            let port = unsafe vm.shared(i).pointee.machThread.load(ordering: .relaxed)
+            if port != 0 && ThisThread.hasPort(port) { who = i; break }
+        }
+    }
+    for i in 0..<NativePublisherMisuse.kept {
+        let m = unsafe ps.pointee.misuses + i
+        guard unsafe m.pointee.state.compareExchange(expected: NativePublisherMisuse.free, desired: NativePublisherMisuse.taken,
+                                                     ordering: .relaxed).exchanged else { continue }
+        unsafe m.pointee.owner.store(owner, ordering: .relaxed)
+        unsafe m.pointee.caller.store(caller, ordering: .relaxed)
+        unsafe m.pointee.who.store(who, ordering: .relaxed)
+        unsafe m.pointee.state.store(NativePublisherMisuse.written, ordering: .releasing)
+        break
+    }
+    let what = NativePublisherMisuse.text(owner: owner, caller: caller, who: who)
+    guard let vm = unsafe ps.pointee.vm else { preconditionFailure("kajo verify: native: \(what)") }
     unsafe verifierFailed(vm, .nativeVerifierFailures, "native: " + what)
 }
 

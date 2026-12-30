@@ -231,6 +231,9 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         guard let b = unsafe state.pointee.native else { return [] }
         var m: [String] = []
         withWorldStopped { m = unsafe b.pointee.bound.pointee.messages }
+        // Beside the list: the uses of the publishing thread's own state its
+        // check refused, which are kept with no lock (`NativePublisherMisuse`).
+        if let ps = unsafe b.pointee.publisher { m += unsafe ps.misuseMessages }
         return m
     }
     var nativeEpochLeaves: UInt64 {

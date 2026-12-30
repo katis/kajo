@@ -254,6 +254,70 @@ process ever made.
    not build, so there is none. The program above and the case kept for
    Linux (As built) stand in its place.
 
+## As built
+
+### Part 2: the message
+
+A refused use of the publishing thread's state now reads, in
+`VM.nativeVerifierMessages`, and in the trap's line where failures trap:
+
+> the publishing thread's own state used by another thread while it lives:
+> the owner word reads port 11011, the caller's port is 3859, the caller is
+> neither a worker of the VM nor the main thread
+
+ - The owner word is `none`, `starting` or `port N`. The slow path reads it
+   again: the check itself (`mayUse`) is not touched, so a word that moves
+   between the two loads is shown as it is after. `none` can come from
+   there only.
+ - The caller is `worker I of the VM`, `the process's main thread`,
+   `neither a worker of the VM nor the main thread`, or, beyond what rule 2
+   asks, `the publishing thread itself, whose port changed`. On Linux the
+   last is told by the port table's entry for the owner's port: its
+   `pthread_t` and its CPU clock are the caller's
+   (`ThisThread.hasPort`, `Platform/ThreadIdentity.swift`; on the Mac a
+   thread keeps its port, so there it compares the two). It is what part
+   1's order would print. No Linux build has compiled that branch yet.
+ - **No lock of the VM.** The words go into four slots beside the owner
+   word (`NativePublisherMisuse`), each taken by one compare-exchange; the
+   first four refused uses of a VM are kept, since after a port change
+   every later use fails too. They are not in the binding's own list
+   (`NativeBound.messages`), which is written inside participations and
+   stops without a lock, where a refused caller may be anywhere.
+   `nativeVerifierMessages` answers the list and then these, so each test
+   that prints it prints them, the random programs' line among them: it
+   needed no change. On Linux `hasPort` takes the port table's lock, which
+   `ThisThread.port()` has just taken in the check itself.
+ - No counter is added; four `Atomic`s with their rows in the core words'
+   table.
+ - The fast path: in a release `kajo` before and after, each of the 17
+   functions that hold the check has the same instructions but one, on
+   the refused side: the call's argument
+   (`~/kajo-scratch/publisher-owner-linux/build/compare.txt`).
+
+Tests, in `CompileRecordOwnerTests`: the broken variant's test reads the
+owner's port, its own and "neither" from the message; before the change it
+failed on an empty list (`build/owner-before.txt`).
+`theMessageNamesTheOwnerWordAndTheCaller` has the other words, a worker by
+its index, the order and the four kept of six.
+
+### Part 3: the rounds, written before the first
+
+By part 1 the Mac cannot show the order found: a port there is the
+kernel's. The rounds ask whether there is another way to the same failure.
+Each round is one test process beside twelve busy loops, made as
+`scripts/gates-lib.sh` makes a loaded gate's (`gtimeout 1500 yes`, one
+replaced when it ends), the debug build, the loops alive counted at each
+round's end (`rounds/rounds.sh`).
+
+ - **A**: the failing test, config `collectEveryAllocation` alone
+   (`KAJO_RANDOM_ONLY`), its ten seeds, seed 2 among them: 60 rounds, or
+   what 60 minutes hold.
+ - **B**: every random programs' test under the hot JIT, all their
+   configurations side by side in one process, so that VMs start and end
+   beside each other as in the red run: 10 rounds, or what 60 minutes hold.
+ - Seen: a round whose log holds "used by another thread". A round red for
+   another reason is kept and said.
+
 ## Checks
 
 The builder's own tests; then the review (step 4a), since part 2 changes
