@@ -265,7 +265,7 @@ RemoteCall >> method: aMethod needsNoLine: aBoolean [
 
 { #category : #running }
 RemoteCall >> passOn [
-	"To a block, which runs. To what a promise becomes, or over the Remote's own connection: sent in this call's place in the line, so in the order of the calls, and then the line goes on. Nobody else has that promise, so it ends with this call, wherever a cancel lands: the send is one exit block, and what follows it is watched from before it. It has no limit of its own: this call has one, which its sender may have changed, and ends it. What else a receiver sends as it takes the message keeps its limit."
+	"To a block, which runs. To what a promise becomes, or over the Remote's own connection: sent in this call's place in the line, so in the order of the calls, and then the line goes on. Nobody else has that promise, unless a receiver with an eventualSend:withArguments: of its own answers one it had (then its limit and its end are this call's all the same), so it ends with this call, wherever a cancel lands: the send is one exit block, and what follows it is watched from before it. It has no limit of its own: this call has one, which its sender may have changed, and ends it. What else a receiver sends as it takes the message keeps its limit."
 	| receiver |
 	target class == BlockClosure ifTrue: [^ target valueWithArguments: arguments].
 	receiver := (RemoteConnection is: target a: Promise) ifTrue: [target value] ifFalse: [target].

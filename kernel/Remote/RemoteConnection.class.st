@@ -692,18 +692,19 @@ RemoteConnection >> seeOut: aPromise [
 
 { #category : #serving }
 RemoteConnection >> settle: aCall [
-	"The answer goes out, what was sent to it goes into its line, and the line of aCall goes on, in one step. Answers the calls whose turn it is now."
-	| starts failure value |
+	"The answer goes out, what was sent to it goes into its line, and the line of aCall goes on, in one step. Answers the calls whose turn it is now. A call that failed ends the one it had passed its message on to, which nobody else may do when its Process died. When the connection has ended nothing is said, so nothing is named."
+	| starts failure value passedOn |
 	starts := OrderedCollection new.
 	failure := aCall outcome.
 	lock critical: [
 		aCall isSettled ifFalse: [
-			aCall isCancelled ifFalse: [
+			(closed or: [aCall isCancelled]) ifFalse: [
 				failure isNil
 					ifTrue: [
 						aCall references do: [:r | self name: r for: nil].
 						self put: {#resolve. aCall id. aCall raw}]
 					ifFalse: [self put: {#reject. aCall id. failure remoteClassName. failure remoteText}]].
+			failure isNil ifFalse: [passedOn := aCall passedOn].
 			aCall settleWith: failure.
 			value := aCall valueOrNil.
 			aCall takePending do: [:c | self give: c its: aCall into: starts]].
@@ -712,6 +713,7 @@ RemoteConnection >> settle: aCall [
 			aCall export: nil.
 			self drop: e]].
 	self startLaters.
+	passedOn isNil ifFalse: [passedOn cancel].
 	value isNil ifFalse: [failure isNil ifTrue: [value resolveApart: aCall result] ifFalse: [value breakApartWith: failure]].
 	^ starts
 ]

@@ -260,7 +260,15 @@ probe (`probe/`, `probe-cancel.txt`):
  - **A Process that a VM error ends inside a connection's lock keeps the lock**,
    as with any Mutex, and the connection stands, its clock too. Met by a test
    that ended a Process at the wrong moment (`broken/summary-4.txt`, the two
-   that hung).
+   that hung). **One that dies as it leads the wait of a group** (the
+   connection's, for calls that it serves) leaves the others who wait there
+   behind a dead leader: `SharedSignal` has no way past it. That is older than
+   this module.
+ - **A class with an `eventualSend:withArguments:` of its own that answers a
+   promise it already had** gives it away when a message is passed on to it:
+   that promise loses its limit and ends with the call, and a cancel of it
+   may come from the Process that reads messages, where a block of `whenOver:`
+   on it would then run.
  - **The limit holds for a message to a task's promise too**: 30 seconds from
    the send, also when it is the task that takes long. D9 speaks of another
    image; this extends it. `within:` gives more.
@@ -397,6 +405,13 @@ its removal, `broken/checked-and-looked-up-again.txt`):
  - Only that promise has no limit, and not what else a receiver sends as it
    takes the message.
 
+**After the third reading** (`fixes/third-before-*.txt`): a block of
+`hearOfEnd:` can be taken back only until the promise is settled, since the
+set is then read outside the lock; a call that failed ends the one it had
+passed its message on to, also when somebody found its Process dead and no
+cancel came; and a call that ends after its connection names nothing in its
+answer (by reading, no test makes that order).
+
 A first form of the queue read whether it was empty outside its lock: two
 readers could take one batch, and a count came back twice. The try's test of
 cancels anywhere found it in 7 runs of 8 with 8 workers
@@ -421,7 +436,7 @@ nobody opens the gate until the limit has passed.
 One change by hand on a copy of `kernel/`, the suite run, the output kept
 under `broken/` with what was changed (`broken/summary-3.txt`, all 50 run
 again after the review, and `summary-4.txt` and `summary-5.txt`, those that the
-second reading touched; before the review, `broken-7d7a7f6b/`). The tests' waits
+second reading touched, and `summary-6.txt`, the third; before the review, `broken-7d7a7f6b/`). The tests' waits
 have a ceiling of 300 seconds, 8 for these runs, and say where both sides
 stand: one of the 50 still hangs, that with no limits, because `value` has
 no other end. For each
@@ -468,7 +483,7 @@ question is answered, broken or cancelled once.
    it is 4 748 624, 5.7 percent (`native-cc.txt`).
  - `EventualSendTest>>testAnObjectThatTakesNoEventualSend` expected a
    `doesNotUnderstand:` and now expects a broken promise with its text.
- - The kernel has 498 tests, was 398.
+ - The kernel has 501 tests, was 398.
  - After the review the refusal of a receiver says what to do about it ("Make
    it a RemoteObject, or answer true to passesByReference on its class
    side"), which `EventualSendTest` asserts, and
@@ -522,8 +537,9 @@ After the review, on the final sources: `RemoteTest` with
 `RemoteProgramsTest`, `PromiseCarrierTest`, `EventualSendTest` and
 `TaskGroupTest`, 10 runs in each of the four cells (`runs/rule-2.txt`,
 `runs/ten-*.txt`; again after the second reading, `rule-3.txt`,
-`tenb-*.txt`), none red, and the whole kernel's tests with 1 and 8 workers.
-The kernel image's text is then 4 992 728 bytes, 15 214 under its ceiling. The
+`tenb-*.txt`, and after the third, `rule-4.txt`, `tenc-*.txt`), none red, and the whole kernel's tests with 1 and 8 workers.
+**The kernel image's text is then 5 026 368 bytes, 18 426 over its ceiling**
+(`aot-third.txt`, `size/`): the ceiling is that of a8e71041 and was not moved. The
 cost was not read again. By reading, what the two readings changed adds to a
 call with no promise in it two looks at empty lists, and a list of a
 promise's numbers is kept only for one that has a promise as an argument.

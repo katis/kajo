@@ -16,9 +16,9 @@ RemoteTest >> makeAndRelease: aBlock [
 
 { #category : #'tests - any receiver' }
 RemoteTest >> testACallPassedOnEndsThoughItsPasserDied [
-	"The Process that sent the message on dies where it stands, so nothing of it runs. The limit of its call ends the call that it had made."
+	"The Process that sent the message on dies where it stands, so nothing of it runs. The limit of its call ends the call that it had made. The dead Process led the wait of the connection's group, which has no way past it, so that connection is closed."
 	| probe passer sent known p |
-	probe := RemoteProbe new.
+	[probe := RemoteProbe new.
 	known := Promise new resolve: (RemoteRelay new to: probe then: [:x | passer := ProcessorScheduler activeProcess. sent := x]; yourself); yourself.
 	p := known <- slowly.
 	"It has asked for the value and waits: it holds no lock."
@@ -28,7 +28,29 @@ RemoteTest >> testACallPassedOnEndsThoughItsPasserDied [
 	p within: 1.
 	self check: (self errorOf: [p value]) class is: TimedOut.
 	self check: (self nextOf: probe log) is: #ended.
-	self check: (probe <- enter) value is: #entered
+	self check: (probe <- enter) value is: #entered] ensure: [RemoteConnection local close]
+]
+
+{ #category : #'tests - any receiver' }
+RemoteTest >> testACallPassedOnEndsWhenItsDeadPasserIsFound [
+	"Another call that is served waited first, so it leads the wait of the group and finds the dead one at once: the call fails, and no cancel or limit comes."
+	| other lead in go line probe passer sent p |
+	[other := RemoteProbe new.
+	in := Semaphore new.
+	go := Semaphore new.
+	lead := (other <- askAndLook: [:x | in signal. go wait. x]) within: self ceiling.
+	self waitFor: in.
+	line := RemoteConnection local lineOf: other.
+	self await: [line aside notEmpty and: [line aside first waitsOn notNil and: [line aside first waitsOn isAsked]]].
+	probe := RemoteProbe new.
+	p := ((Promise new resolve: (RemoteRelay new to: probe then: [:x | passer := ProcessorScheduler activeProcess. sent := x]; yourself); yourself) <- slowly) within: self ceiling.
+	self await: [sent notNil and: [sent isAsked and: [passer state == #waiting]]].
+	passer primTerminate.
+	self check: (self errorOf: [p value]) remoteClassName is: 'TaskCancelled'.
+	self check: (self nextOf: probe log) is: #ended.
+	self check: (probe <- enter) value is: #entered.
+	go signal.
+	self check: lead value is: 0] ensure: [RemoteConnection local close]
 ]
 
 { #category : #'tests - any receiver' }

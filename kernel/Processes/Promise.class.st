@@ -129,12 +129,12 @@ Promise >> hasCarrier ^<Boolean> [
 
 { #category : #carrying }
 Promise >> hearNoMore: aBlock ^<Self> [
-	"Take back a block given with hearOfEnd:. Nothing happens for one that is not there, or that has its turn already."
-	[] ensure: [signal critical: [
+	"Take back a block given with hearOfEnd:. Nothing happens for one that is not there, or once the promise is settled: the blocks are then in the hands of who tells them, outside the lock (tellOver), and each has its turn."
+	[] ensure: [signal critical: [state isNil ifTrue: [
 		carriers == aBlock ifTrue: [carriers := nil] ifFalse: [
 			carriers class == IdentitySet ifTrue: [
 				carriers remove: aBlock ifAbsent: [nil].
-				carriers isEmpty ifTrue: [carriers := nil]]]]]
+				carriers isEmpty ifTrue: [carriers := nil]]]]]]
 ]
 
 { #category : #carrying }

@@ -40,6 +40,22 @@ PromiseCarrierTest >> testACancelOfManyPromisesTellsEachCarrier [
 ]
 
 { #category : #tests }
+PromiseCarrierTest >> testACarrierTakenAwayAsTheEndIsTold [
+	"A block that has not been taken back when the promise ends has its turn. One cancel ends both promises, and whichever carrier is told first takes the other's back."
+	| group heard one two p q |
+	heard := OrderedCollection new.
+	group := TaskGroup independent.
+	p := group promise.
+	q := group promise.
+	one := [:x | heard add: #one. q hearNoMore: two].
+	two := [:x | heard add: #two. p hearNoMore: one].
+	p hearOfEnd: one.
+	q hearOfEnd: two.
+	group cancel.
+	self check: heard size is: 2
+]
+
+{ #category : #tests }
 PromiseCarrierTest >> testACarrierTakenAwayHearsNothing [
 	| p heard one two |
 	heard := OrderedCollection new.
@@ -96,6 +112,35 @@ PromiseCarrierTest >> testBeAskedCountsAsAsking [
 		group promise breakWith: Error new; beAsked.
 		#answered]) is: #answered.
 	self check: (self errorOf: [TaskGroup run: [:group | group promise breakWith: Error new. #answered]]) class is: Error
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testCarriersTakenAwayBesideTheEnd [
+	"In 2000 rounds one Process settles the promise as another takes 40 of its 80 blocks back. The other 40 hear once each. Whether the two meet is the scheduler's."
+	| missed twice errors |
+	missed := 0.
+	twice := 0.
+	errors := 0.
+	2000 timesRepeat: [ | p counts drop go a b |
+		p := Promise new.
+		counts := Array new: 40.
+		1 to: 40 do: [:i |
+			counts at: i put: 0.
+			p hearOfEnd: [:x | counts at: i put: (counts at: i) + 1]].
+		drop := (1 to: 40) collect: [:i | [:x | i]].
+		drop do: [:each | p hearOfEnd: each].
+		go := false.
+		a := [[go] whileFalse: [ProcessorScheduler yield]. p resolve: 1] fork.
+		b := [
+			[go] whileFalse: [ProcessorScheduler yield].
+			[drop do: [:each | p hearNoMore: each]] on: Error do: [:e | errors := errors + 1]] fork.
+		go := true.
+		self awaitEnd: a.
+		self awaitEnd: b.
+		counts do: [:n |
+			n = 0 ifTrue: [missed := missed + 1].
+			n > 1 ifTrue: [twice := twice + 1]]].
+	self check: {missed. twice. errors} is: #(0 0 0)
 ]
 
 { #category : #tests }
