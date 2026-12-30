@@ -4,7 +4,7 @@ What passes by copy: nil, Booleans, Integers, Floats, Fractions, Characters, Str
 
 The calls that arrive are tasks of the connection's group, so a connection that ends leaves none behind. close ends both sides: each promise without an answer is broken with Disconnected, and so is every later send.
 
-The tables, all inside lock: exports (objects given to the other side, by number; byObject finds them), imports (what each Remote here holds of the other side), questions (calls that left and have no answer), answers (calls that arrived, until the other side says that it names the answer no more), laters (promises of the other side, by number), given (this side's promises that the other side waits for). One side's numbers are positive and the other's negative. Inside lock nothing takes the lock of a promise that somebody else has, or a group's, and no object of a user's is asked anything: what it is was read before (kindOf:). What is sent to one there is identityHash, and lookupSelector: and name to its class; who redefines those runs in the lock, and an error or a wait there stops the connection.
+The tables, all inside lock: exports (objects given to the other side, by number; byObject finds them), imports (what each Remote here holds of the other side), questions (calls that left and have no answer), answers (calls that arrived, until the other side says that it names the answer no more), laters (promises of the other side, by number), given (this side's promises that the other side waits for: {the call each was an argument of, or nil. the promise. the block it was given}). One side's numbers are positive and the other's negative. Inside lock nothing takes the lock of a promise that somebody else has, or a group's, and no object of a user's is asked anything: what it is was read before (kindOf:). What is sent to one there is identityHash, and lookupSelector: and name to its class; who redefines those runs in the lock, and an error or a wait there stops the connection.
 
 A message is an Array: #call, #resolve, #reject, #finish (answers named no more), #cancel, #release, #settle, #fail (one of given), #abort. In it a collection is {#array. elements} and so on (flatten:into:), so an Array is never data."
 Class {
@@ -25,6 +25,7 @@ Class {
 		'laters',
 		'given',
 		'after',
+		'left',
 		'done',
 		'watchers',
 		'nextExport',
@@ -70,6 +71,7 @@ RemoteConnection >> setSide: anInteger limit: milliseconds [
 	closed := false.
 	sweeping := false.
 	after := OrderedCollection new.
+	left := OrderedCollection new.
 	done := OrderedCollection new.
 	self setTables
 ]
@@ -130,7 +132,9 @@ RemoteConnection >> shut: aBoolean [
 			closed := true.
 			broken := questions values asArray , laters values asArray , ((answers values collect: [:c | c valueOrNil]) reject: [:p | p isNil]) asArray.
 			told := watchers.
+			given do: [:entry | (entry at: 3) isNil ifFalse: [left addLast: {entry at: 2. entry at: 3}]].
 			self setTables]].
+		self letPromisesGo.
 		broken isNil ifFalse: [
 			broken do: [:p | p breakApartWith: Disconnected new].
 			told do: [:b | [b cull: Disconnected new] fork].
@@ -187,17 +191,19 @@ RemoteConnection >> arrive: m [
 { #category : #'messages in' }
 RemoteConnection >> cancel: anInteger [
 	"The other side wants the answer no more, and will not name it. What was sent to it is broken."
-	| call task starts |
+	| call task passedOn starts |
 	starts := OrderedCollection new.
 	lock critical: [
 		call := answers removeKey: anInteger ifAbsent: [nil].
 		call isNil ifFalse: [
 			task := call cancel.
+			passedOn := call passedOn.
 			(call export notNil and: [call export waiting includes: call]) ifTrue: [starts add: call].
 			answers do: [:c | (c dropPending: call) ifTrue: [starts add: call]]]].
 	task isNil ifFalse: [
 		task cancel.
 		task isSettled ifFalse: [self seeOut: task]].
+	passedOn isNil ifFalse: [passedOn cancel].
 	starts do: [:c | self over: c]
 ]
 
@@ -209,6 +215,7 @@ RemoteConnection >> rejected: anInteger named: aName text: aText [
 		p isNil ifFalse: [
 			p failure: (RemoteError named: aName text: aText).
 			done addLast: anInteger]].
+	self letPromisesGo.
 	p isNil ifFalse: [p breakApartWith: p failure]
 ]
 
@@ -228,6 +235,7 @@ RemoteConnection >> resolved: anInteger with: raw [
 			home := raw class == Array and: [(raw at: 1) == #yours].
 			x class == RemoteError ifTrue: [p failure: x. home := false] ifFalse: [p arrived: x home: home].
 			home ifTrue: [Ephemeron key: p value: anInteger finalizer: [:i | self finish: i]] ifFalse: [done addLast: anInteger]]].
+	self letPromisesGo.
 	p isNil ifTrue: [^ self].
 	x class == RemoteError ifTrue: [p breakApartWith: x] ifFalse: [p resolveApart: x]
 ]
@@ -277,7 +285,17 @@ RemoteConnection >> heardOfEnd: aPromise [
 	"aPromise is over. When this connection did not settle it, somebody cancelled it or settled it by hand, and the other side is told that nobody wants the answer. Here too when it was cancelled before it left: then it has no number yet, and leave: finds it settled."
 	(aPromise hasArrived or: [aPromise failure notNil]) ifFalse: [lock critical: [
 		(aPromise id notNil and: [(self takeQuestion: aPromise id) notNil]) ifTrue: [self put: {#cancel. aPromise id}]]].
+	self letPromisesGo.
 	aPromise forgetSources
+]
+
+{ #category : #'messages out' }
+RemoteConnection >> letPromisesGo [
+	"In an exit block, outside the lock: the promises that calls which are over were given hear nothing more for them."
+	| list |
+	left isEmpty ifTrue: [^ self].
+	list := lock critical: [ | all | all := left. left := OrderedCollection new. all].
+	list do: [:each | each first hearNoMore: each last]
 ]
 
 { #category : #'messages out' }
@@ -290,13 +308,17 @@ RemoteConnection >> put: aMessage [
 
 { #category : #'messages out' }
 RemoteConnection >> startLaters [
-	"In an exit block, outside the lock. A promise that the other side cannot know: when it is over, a task sends what came. No Process waits for it, since it may never be settled."
+	"In an exit block, outside the lock. A promise that the other side cannot know: when it is over, a task sends what came. No Process waits for it, since it may never be settled. Its call may be over before the promise has the block."
 	| list |
 	after isEmpty ifTrue: [^ self].
 	list := lock critical: [ | all | all := after. after := OrderedCollection new. all].
-	list do: [:each |
-		each last beAsked.
-		each last hearOfEnd: [:p | group spawn: [self tellLater: each first of: p. nil]]]
+	list do: [:n | | entry block |
+		entry := lock critical: [given at: n ifAbsent: [nil]].
+		entry isNil ifFalse: [
+			block := [:p | group spawn: [self tellLater: n of: p. nil]].
+			(entry at: 2) beAsked; hearOfEnd: block.
+			(lock critical: [(given includesKey: n) ifTrue: [entry at: 3 put: block. true] ifFalse: [false]])
+				ifFalse: [(entry at: 2) hearNoMore: block]]]
 ]
 
 { #category : #'messages out' }
@@ -311,13 +333,13 @@ RemoteConnection >> takeDone [
 
 { #category : #'messages out' }
 RemoteConnection >> takeQuestion: anInteger [
-	"Inside the lock: the promise of a call that is over for this side, or nil. The promises that the call was given and that nobody has settled are nothing to it any more: the other side need not keep them."
+	"Inside the lock: the promise of a call that is over for this side, or nil. The promises that the call was given and that nobody has settled are nothing to it any more: the other side need not keep them, and letPromisesGo, which the sender sends after the lock, takes the blocks back."
 	| p |
 	p := questions removeKey: anInteger ifAbsent: [^ nil].
-	given isEmpty ifFalse: [
-		(given keys select: [:n | (given at: n) == anInteger]) do: [:n |
-			given removeKey: n.
-			self put: {#fail. n. 'TaskCancelled'. 'the call that it was an argument of is over'}]].
+	p takeLent ifNotNil: [:numbers | numbers do: [:n |
+		(given removeKey: n ifAbsent: [nil]) ifNotNil: [:entry |
+			(entry at: 3) isNil ifFalse: [left addLast: {entry at: 2. entry at: 3}].
+			self put: {#fail. n. 'TaskCancelled'. 'the call that it was an argument of is over'}]]].
 	^ p
 ]
 
@@ -442,8 +464,9 @@ RemoteConnection >> name: aReference for: aCallIdOrNil [
 		(x class == RemotePromise and: [x connection == self and: [(x hasArrived and: [x isHome]) or: [questions includesKey: x id]]])
 			ifTrue: [^ aReference at: 1 put: #answer; at: 2 put: x id].
 		nextLater := nextLater + side.
-		given at: nextLater put: aCallIdOrNil.
-		after addLast: {nextLater. x}.
+		given at: nextLater put: {aCallIdOrNil. x. nil}.
+		aCallIdOrNil isNil ifFalse: [(questions at: aCallIdOrNil) addLent: nextLater].
+		after addLast: nextLater.
 		^ aReference at: 1 put: #later; at: 2 put: nextLater].
 	e := self exportFor: x kind: kind.
 	e count: e count + 1.
@@ -575,7 +598,6 @@ RemoteConnection >> send: aSymbol arguments: anArray to: aReceiver ^<Promise> [
 	sources do: [:each | each beAsked].
 	[] ensure: [
 		p := RemotePromise ownedBy: owner.
-		(call notNil and: [call isPassingOn]) ifTrue: [p hasNoLimit].
 		p hearOfEnd: [:x | self heardOfEnd: x].
 		self leave: p to: target selector: aSymbol arguments: raw references: references chain: chain sources: sources].
 	^ p
@@ -732,7 +754,7 @@ RemoteConnection >> standing [
 	"Inside the lock: which calls stand in which line, and behind what, as text."
 	| list |
 	list := OrderedCollection new.
-	given keysAndValuesDo: [:n :call | call isNil ifFalse: [list addLast: 'call ' , call printString , ' waits for a promise of this side that nobody has settled']].
+	given do: [:entry | (entry at: 1) isNil ifFalse: [list addLast: 'call ' , (entry at: 1) printString , ' waits for a promise of this side that nobody has settled']].
 	exports do: [:e |
 		((e active isNil ifTrue: [#()] ifFalse: [{e active}]) , e aside asArray) do: [:c | c waitsOn isNil ifFalse: [
 			list addLast: c printString , ' has the line of ' , e object class name , ' and waits for the answer to call ' , c waitsOn id printString , ' #' , c waitsOn selector]].
@@ -754,6 +776,7 @@ RemoteConnection >> sweep [
 			self put: {#cancel. p id}].
 		done isEmpty ifFalse: [self put: {#finish. self takeDone}].
 		sweeping := more := closed not and: [questions isEmpty not]].
+	self letPromisesGo.
 	late do: [:p | p breakApartWith: p failure].
 	^ more
 ]

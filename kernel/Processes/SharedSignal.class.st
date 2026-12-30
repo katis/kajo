@@ -48,7 +48,7 @@ SharedSignal >> changeInExit: aBlock [
 		aBlock value.
 		over := ended.
 		ended := nil].
-	over isNil ifFalse: [self tell: over from: 1]
+	over isNil ifFalse: [self tell: over]
 ]
 
 { #category : #changing }
@@ -59,10 +59,10 @@ SharedSignal >> ended: aPromise [
 ]
 
 { #category : #changing }
-SharedSignal >> tell: promises from: index [
-	"An error in one block does not keep the next from its turn."
-	index = promises size ifTrue: [^ (promises at: index) tellOver].
-	[(promises at: index) tellOver] ensure: [self tell: promises from: index + 1]
+SharedSignal >> tell: promises [
+	"The cancel of a group can end very many: one after another, and not one inside the other. An error in one block does not keep the next from its turn."
+	[[promises isEmpty] whileFalse: [promises removeFirst tellOver]]
+		ensure: [promises isEmpty ifFalse: [self tell: promises]]
 ]
 
 { #category : #signals }

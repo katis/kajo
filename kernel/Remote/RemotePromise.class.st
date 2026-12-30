@@ -1,6 +1,6 @@
 "The promise of an eventual send. A message sent to it with the arrow leaves at once and names the answer to come (pipelining), so three calls that need each other are on their way before the first is answered.
 
-It belongs to the task group it was sent in: a run: waits for it, a cancel of the group cancels it, and an error that nobody asks for is the group's. A cancel, whoever sent it, ends the call where it runs, and so does resolve: or breakWith: by hand: nobody waits for the answer any more. A call that has answered with a promise is over, and a cancel does not go behind that promise, which others may have.
+It belongs to the task group it was sent in: a run: waits for it, a cancel of the group cancels it, and an error that nobody asks for is the group's. A cancel, whoever sent it, ends the call where it runs, and so does resolve: or breakWith: by hand: nobody waits for the answer any more. When the method has answered with a promise it is over, and though the caller still waits for that, a cancel does not go behind it: others may have it.
 
 An answer that has not come within the connection's limit (30 seconds unless it was made with another) breaks it with TimedOut, whose text says what stands in the way as far as this side knows. within: gives one call a limit of its own. A message to a promise that is no call's has the limit too, counted from its send, also when it is a task of this image that takes long.
 
@@ -18,7 +18,8 @@ Class {
 		'arrived',
 		'home',
 		'answer',
-		'failure'
+		'failure',
+		'lent'
 	]
 }
 
@@ -103,6 +104,13 @@ RemotePromise >> within: milliseconds <Integer> ^<Self> [
 ]
 
 { #category : #private }
+RemotePromise >> addLent: anInteger [
+	"Inside the connection's lock: a promise with this number went along as an argument."
+	lent isNil ifTrue: [lent := OrderedCollection new].
+	lent addLast: anInteger
+]
+
+{ #category : #private }
 RemotePromise >> arrived: anObject home: aBoolean [
 	"home: the value is an object of this side. What is sent to it through this promise still goes the long way, behind what was sent before."
 	answer := anObject.
@@ -167,6 +175,15 @@ RemotePromise >> needsAnyOf: anArray [
 { #category : #private }
 RemotePromise >> sources [
 	^ sources
+]
+
+{ #category : #private }
+RemotePromise >> takeLent [
+	"Inside the connection's lock, once: the numbers of addLent:, or nil."
+	| all |
+	all := lent.
+	lent := nil.
+	^ all
 ]
 
 { #category : #'instance creation' }

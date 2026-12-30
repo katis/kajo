@@ -23,7 +23,7 @@ Class {
 		'kind',
 		'raw',
 		'references',
-		'passingOn',
+		'passedOn',
 		'finished',
 		'settled',
 		'failure',
@@ -75,7 +75,6 @@ RemoteCall >> setConnection: aConnection id: anInteger selector: aSymbol chain: 
 	holes := #().
 	needsNoLine := false.
 	cancelled := false.
-	passingOn := false.
 	finished := false.
 	passes := false.
 	settled := false
@@ -145,6 +144,7 @@ RemoteCall >> settleWith: anErrorOrNil [
 	method := nil.
 	raw := nil.
 	references := nil.
+	passedOn := nil.
 	failure isNil ifFalse: [result := nil]
 ]
 
@@ -252,12 +252,6 @@ RemoteCall >> isCancelled [
 ]
 
 { #category : #running }
-RemoteCall >> isPassingOn [
-	"Whether the running Process sends this call's message on: the promise of that has no limit of its own."
-	^ passingOn
-]
-
-{ #category : #running }
 RemoteCall >> isToRun [
 	"Neither refused, nor broken with what it was sent to, nor cancelled."
 	^ failure isNil and: [cancelled not]
@@ -271,15 +265,21 @@ RemoteCall >> method: aMethod needsNoLine: aBoolean [
 
 { #category : #running }
 RemoteCall >> passOn [
-	"To a block, which runs. To what a promise becomes, or over the Remote's own connection: sent in this call's place in the line, so in the order of the calls, and then the line goes on. Nobody else has that promise, so it ends with this call, wherever a cancel lands: the send is one exit block, and what follows it is watched from before it. It has no limit of its own: this call has one, which its sender may have changed, and ends it."
-	| receiver p |
+	"To a block, which runs. To what a promise becomes, or over the Remote's own connection: sent in this call's place in the line, so in the order of the calls, and then the line goes on. Nobody else has that promise, so it ends with this call, wherever a cancel lands: the send is one exit block, and what follows it is watched from before it. It has no limit of its own: this call has one, which its sender may have changed, and ends it. What else a receiver sends as it takes the message keeps its limit."
+	| receiver |
 	target class == BlockClosure ifTrue: [^ target valueWithArguments: arguments].
 	receiver := (RemoteConnection is: target a: Promise) ifTrue: [target value] ifFalse: [target].
 	^ [[] ensure: [
-		passingOn := true.
-		[p := receiver eventualSend: selector withArguments: arguments] ensure: [passingOn := false]].
+		passedOn := receiver eventualSend: selector withArguments: arguments.
+		passedOn class == RemotePromise ifTrue: [passedOn hasNoLimit]].
 	connection leaveLine: self.
-	p value] ifCurtailed: [p isNil ifFalse: [p cancel]]
+	passedOn value] ifCurtailed: [passedOn isNil ifFalse: [passedOn cancel]]
+]
+
+{ #category : #running }
+RemoteCall >> passedOn [
+	"The promise of the message that this call sent on, or nil. Kept here, since the Process that waits for it may die where it stands."
+	^ passedOn
 ]
 
 { #category : #running }

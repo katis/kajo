@@ -31,7 +31,7 @@ RemoteProbe >> gate [
 
 { #category : #accessing }
 RemoteProbe >> held [
-	"The promise in the last answer of pairOf:."
+	"The promise in the last answer of pairOf:, or that callAfterReturn: answered with."
 	^ held
 ]
 
@@ -99,7 +99,7 @@ RemoteProbe >> askNotAndLook: aBlock [
 RemoteProbe >> callAfterReturn: aRemote [
 	"The answer is a promise: the line is free while it is made."
 	<remote>
-	^ aRemote <- wait
+	^ held := aRemote <- wait
 ]
 
 { #category : #remote }

@@ -12,7 +12,7 @@ value on the event loop would stop the app's screen, so in a development image i
 
 Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:. One that a group should own is made by TaskGroup>>promise, or promiseOf: for a subclass.
 
-Who carries a promise and does not want its value, as a connection does (RemoteConnection), has messages of its own: hearOfEnd: tells it of the end and does not count as asking; resolveApart: and breakApartWith: settle it and run nobody's block in the sender; beAsked says that its error goes on to somebody. A subclass that has something to do around a wait redefines whileWaiting:."
+Who carries a promise and does not want its value, as a connection does (RemoteConnection), has messages of its own: hearOfEnd: tells it of the end and does not count as asking, and hearNoMore: takes that back; resolveApart: and breakApartWith: settle it and run nobody's block in the sender; beAsked says that its error goes on to somebody. A subclass that has something to do around a wait redefines whileWaiting:."
 Class {
 	#name : #Promise,
 	#superclass : #Object,
@@ -24,7 +24,7 @@ Class {
 		'value',
 		'reactions',
 		'asked',
-		'carrier'
+		'carriers'
 	]
 }
 
@@ -122,12 +122,29 @@ Promise >> breakApartWith: anException <Exception> ^<Self> [
 ]
 
 { #category : #carrying }
+Promise >> hasCarrier ^<Boolean> [
+	"Whether a block of hearOfEnd: waits for the end."
+	^ carriers notNil
+]
+
+{ #category : #carrying }
+Promise >> hearNoMore: aBlock ^<Self> [
+	"Take back a block given with hearOfEnd:. Nothing happens for one that is not there, or that has its turn already."
+	[] ensure: [signal critical: [
+		carriers == aBlock ifTrue: [carriers := nil] ifFalse: [
+			carriers class == IdentitySet ifTrue: [
+				carriers remove: aBlock ifAbsent: [nil].
+				carriers isEmpty ifTrue: [carriers := nil]]]]]
+]
+
+{ #category : #carrying }
 Promise >> hearOfEnd: aBlock <[Promise, ^Dynamic]> ^<Self> [
-	"Run aBlock with the promise once, however it ends, as whenOver: does, for the one who carries it: that is not asking, so an error that nobody asks for is still the group's. The block runs in the Process that ends the promise, never on the event loop for the sender's sake, and also when the whole group is cancelled. It is short and waits for nothing."
+	"Run aBlock with the promise once, however it ends, as whenOver: does, for one who carries it: that is not asking, so an error that nobody asks for is still the group's. The block runs in the Process that ends the promise, never on the event loop for the sender's sake, and also when the whole group is cancelled. It is short and waits for nothing. Any number of blocks may be given, and they run in no order; the same one twice is one."
 	[] ensure: [ | now |
-		signal critical: [(now := state notNil) ifFalse: [ | before |
-			before := carrier.
-			carrier := before isNil ifTrue: [aBlock] ifFalse: [[:p | [before cull: p] ensure: [aBlock cull: p]]]]].
+		signal critical: [(now := state notNil) ifFalse: [
+			carriers isNil ifTrue: [carriers := aBlock] ifFalse: [
+				carriers class == IdentitySet ifFalse: [carriers := IdentitySet new add: carriers; yourself].
+				carriers add: aBlock]]].
 		now ifTrue: [aBlock cull: self]]
 ]
 
@@ -173,7 +190,7 @@ Promise >> settle: aSymbol with: anObject [
 	state isNil ifFalse: [^ false].
 	value := anObject.
 	state := aSymbol.
-	(reactions isNil and: [carrier isNil]) ifFalse: [signal ended: self].
+	(reactions isNil and: [carriers isNil]) ifFalse: [signal ended: self].
 	(task isNil and: [group notNil and: [aSymbol ~~ #broken or: [asked]]]) ifTrue: [group letGo: self].
 	^ true
 ]
@@ -200,15 +217,24 @@ Promise >> settleNow: aSymbol with: anObject [
 ]
 
 { #category : #private }
+Promise >> tellCarriers: aCollection [
+	"There can be very many: one after another, and not one inside the other. One that fails, or ends the Process, leaves the rest their turn; only such ones nest."
+	[[aCollection isEmpty] whileFalse: [aCollection removeFirst cull: self]]
+		ensure: [aCollection isEmpty ifFalse: [self tellCarriers: aCollection]]
+]
+
+{ #category : #private }
 Promise >> tellOver [
 	"In the Process that ended the promise, in an exit block (SharedSignal>>change:). The carrier first."
 	| given heard |
 	given := reactions.
-	heard := carrier.
-	carrier := nil.
+	heard := carriers.
+	carriers := nil.
 	state == #cancelled ifTrue: [reactions := nil].
 	heard isNil ifTrue: [^ self tellOver: given from: 1].
-	[heard cull: self] ensure: [self tellOver: given from: 1]
+	[heard class == IdentitySet
+		ifTrue: [self tellCarriers: (OrderedCollection withAll: heard)]
+		ifFalse: [heard cull: self]] ensure: [self tellOver: given from: 1]
 ]
 
 { #category : #private }

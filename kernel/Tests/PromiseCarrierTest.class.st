@@ -5,6 +5,16 @@ Class {
 }
 
 { #category : #private }
+PromiseCarrierTest >> awaitEnd: aProcess [
+	"With a ceiling, that is no part of what a test shows."
+	| end |
+	end := Smalltalk microsecondClock + (300 seconds * 1000).
+	[aProcess isTerminated] whileFalse: [
+		Smalltalk microsecondClock > end ifTrue: [^ self fail: 'waited 300 s for ' , aProcess printString].
+		ProcessorScheduler yield]
+]
+
+{ #category : #private }
 PromiseCarrierTest >> check: actual is: expected [
 	"Compare, and print what was compared on every run."
 	Transcript showLine: testSelector , ': ' , actual printString.
@@ -14,6 +24,38 @@ PromiseCarrierTest >> check: actual is: expected [
 { #category : #private }
 PromiseCarrierTest >> errorOf: aBlock [
 	^ aBlock on: Error do: [:e | e]
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testACancelOfManyPromisesTellsEachCarrier [
+	"One cancel ends more promises than a stack is deep in frames, as that of a group with many calls does."
+	| group heard n teller |
+	n := 60000.
+	heard := 0.
+	group := TaskGroup independent.
+	1 to: n do: [:i | group promise hearOfEnd: [:p | heard := heard + 1]].
+	teller := [group cancel] fork.
+	self awaitEnd: teller.
+	self check: heard is: n
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testACarrierTakenAwayHearsNothing [
+	| p heard one two |
+	heard := OrderedCollection new.
+	one := [:x | heard add: #one].
+	two := [:x | heard add: #two].
+	p := Promise new.
+	self check: p hasCarrier is: false.
+	p hearOfEnd: one; hearOfEnd: two; hearNoMore: one; hearNoMore: one.
+	self check: p hasCarrier is: true.
+	p resolve: 1.
+	self check: heard asArray is: #(#two).
+	p hearNoMore: two.
+	p := Promise new hearOfEnd: one; hearNoMore: one; yourself.
+	self check: p hasCarrier is: false.
+	p resolve: 1.
+	self check: heard size is: 1
 ]
 
 { #category : #tests }
@@ -110,7 +152,24 @@ PromiseCarrierTest >> testHearsOnceHoweverItEnds [
 	self check: heard last is: #late.
 	late := Promise new hearOfEnd: [:p | heard add: #one]; hearOfEnd: [:p | heard add: #two]; hearOfEnd: [:p | heard add: #three]; yourself.
 	late resolve: 1.
-	self check: (heard asArray copyFrom: 8 to: 10) is: #(#one #two #three)
+	self check: (heard includes: #one) & (heard includes: #two) & (heard includes: #three) is: true.
+	self check: heard size is: 10
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testManyCarriersAllHear [
+	"More than a stack is deep in frames. One of them fails and one ends the Process that tells them: the others hear all the same."
+	| p heard n teller |
+	n := 60000.
+	heard := 0.
+	p := Promise new.
+	1 to: n do: [:i | p hearOfEnd: [:x |
+		heard := heard + 1.
+		i = 1000 ifTrue: [Error new signal: 'one of them'].
+		i = 2000 ifTrue: [ProcessorScheduler activeProcess terminate]]].
+	teller := [[p resolve: 1] on: Error do: [:e | nil]] fork.
+	self awaitEnd: teller.
+	self check: heard is: n
 ]
 
 { #category : #tests }

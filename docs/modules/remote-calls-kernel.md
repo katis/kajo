@@ -245,6 +245,11 @@ probe (`probe/`, `probe-cancel.txt`):
  - **A cancel does not go behind a promise that a call answered with**
    (`testGCancelOfAnsweredPromise`): the call is over, and others may have
    the promise.
+ - **A promise that nobody settles stays with the connection when it came
+   inside an answer or inside what an argument became.** It is no call's own
+   argument, so no call's end frees it: an entry in `given` here and one in
+   `laters` there, and a block with the promise, until it is settled or the
+   connection ends; for the local connection that is the image's life.
  - **A marked method with a primitive cannot be called**: the way a checked
    method is run refuses it. A method that sends it can.
  - **A call whose Process dies of a VM error is found by the limit**, not at
@@ -252,6 +257,10 @@ probe (`probe/`, `probe-cancel.txt`):
    looks for the dead (TASK-20). The cancel that follows the limit has a
    Process wait for the task, so the object's line goes on
    (`broken/dead-call-keeps-line.txt` is the hang without that).
+ - **A Process that a VM error ends inside a connection's lock keeps the lock**,
+   as with any Mutex, and the connection stands, its clock too. Met by a test
+   that ended a Process at the wrong moment (`broken/summary-4.txt`, the two
+   that hung).
  - **The limit holds for a message to a task's promise too**: 30 seconds from
    the send, also when it is the task that takes long. D9 speaks of another
    image; this extends it. `within:` gives more.
@@ -320,7 +329,8 @@ that refusal away and no claim with it: the maker's group does not wait for
 the new one, so the tasks of the two are to each other as those of two
 groups that a Process outside made. Two such that wait for each other wait
 for ever, which the page has under "Does not hold". `outer` is set where a
-group is made, and no message changes it.
+group is made, and no message but that set-up (`setIndependent:outer:`)
+changes it.
 
 ### What differs from the try
 
@@ -350,7 +360,9 @@ group is made, and no message changes it.
    here either. The other 40 are, most of them with more in them.
 
 **After the review** (`review-findings.md`; the tests on the classes as they
-were are in `fixes/`, one file each):
+were are in `fixes/`, one file each: eight failed there;
+`testTheMethodThatWasCheckedRuns` passes, as it should, and what shows it is
+its removal, `broken/checked-and-looked-up-again.txt`):
 
  - Passing a message on is one exit block and is watched from before it. A
    cancel that landed between the send and the wait left the inner call
@@ -361,13 +373,29 @@ were are in `fixes/`, one file each):
    broken when the connection ends.
  - No Process waits for a promise that was given as an argument: its end is
    heard (`hearOfEnd:`, which takes any number of blocks now). When the call
-   is over the other side is told to keep it no longer.
+   is over the other side is told to keep it no longer, and the promise is
+   rid of the block (`hearNoMore:`).
  - `resolve:` or `breakWith:` by hand on a call's promise ends the call as a
    cancel does, since nobody waits for the answer any more. It was that or a
    refusal; both messages are public on every other promise, and D4 has one
    kind of promise.
  - What an object is, is read from its class outside the lock and goes with
    the reference (`kindOf:`). A Fraction is looked into.
+
+**After the second reading** (the section of that name in the same file;
+`fixes/second-before-*.txt`):
+
+ - The blocks of `hearOfEnd:` are told in a loop and not one inside the
+   other. With 40 000 of them the Process that settled the promise died and
+   none was told. The step that tells of the promises which one cancel of a
+   group ended (`SharedSignal>>tell:`) had the same shape and lost a third of
+   60 000: every promise of a call has a carrier, so a group of calls would
+   have met it. The user's own blocks of `whenOver:` on one promise are still
+   told one inside the other.
+ - The inner promise of a message passed on is kept in the call, and a cancel
+   ends it there too: a Process that dies where it stood runs no exit.
+ - Only that promise has no limit, and not what else a receiver sends as it
+   takes the message.
 
 A first form of the queue read whether it was empty outside its lock: two
 readers could take one batch, and a count came back twice. The try's test of
@@ -392,7 +420,8 @@ nobody opens the gate until the limit has passed.
 
 One change by hand on a copy of `kernel/`, the suite run, the output kept
 under `broken/` with what was changed (`broken/summary-3.txt`, all 50 run
-again after the review; before it, `broken-7d7a7f6b/`). The tests' waits
+again after the review, and `summary-4.txt` and `summary-5.txt`, those that the
+second reading touched; before the review, `broken-7d7a7f6b/`). The tests' waits
 have a ceiling of 300 seconds, 8 for these runs, and say where both sides
 stand: one of the 50 still hangs, that with no limits, because `value` has
 no other end. For each
@@ -439,7 +468,7 @@ question is answered, broken or cancelled once.
    it is 4 748 624, 5.7 percent (`native-cc.txt`).
  - `EventualSendTest>>testAnObjectThatTakesNoEventualSend` expected a
    `doesNotUnderstand:` and now expects a broken promise with its text.
- - The kernel has 491 tests, was 398.
+ - The kernel has 498 tests, was 398.
  - After the review the refusal of a receiver says what to do about it ("Make
    it a RemoteObject, or answer true to passesByReference on its class
    side"), which `EventualSendTest` asserts, and
@@ -493,8 +522,10 @@ After the review, on the final sources: `RemoteTest` with
 `RemoteProgramsTest`, `PromiseCarrierTest`, `EventualSendTest` and
 `TaskGroupTest`, 10 runs in each of the four cells (`runs/rule-2.txt`,
 `runs/ten-*.txt`), and the whole kernel's tests with 1 and 8 workers. The
-cost was not read again; the review's changes add work to a call only where
-a promise is passed. Before the review:
+cost was not read again. By reading, what the two readings changed adds to a
+call with no promise in it two looks at empty lists, and a list of a
+promise's numbers is kept only for one that has a promise as an argument.
+Before the review:
 
 `RemoteTest` with `RemoteProgramsTest`, `PromiseCarrierTest`,
 `EventualSendTest` and `TaskGroupTest`: 20 runs in each of four cells (1 and

@@ -15,11 +15,28 @@ RemoteTest >> makeAndRelease: aBlock [
 ]
 
 { #category : #'tests - any receiver' }
+RemoteTest >> testACallPassedOnEndsThoughItsPasserDied [
+	"The Process that sent the message on dies where it stands, so nothing of it runs. The limit of its call ends the call that it had made."
+	| probe passer sent known p |
+	probe := RemoteProbe new.
+	known := Promise new resolve: (RemoteRelay new to: probe then: [:x | passer := ProcessorScheduler activeProcess. sent := x]; yourself); yourself.
+	p := known <- slowly.
+	"It has asked for the value and waits: it holds no lock."
+	self await: [sent notNil and: [sent isAsked and: [passer state == #waiting]]].
+	passer primTerminate.
+	self await: [passer isTerminated].
+	p within: 1.
+	self check: (self errorOf: [p value]) class is: TimedOut.
+	self check: (self nextOf: probe log) is: #ended.
+	self check: (probe <- enter) value is: #entered
+]
+
+{ #category : #'tests - any receiver' }
 RemoteTest >> testACancelAsACallIsPassedOn [
 	"The relay cancels the task that sent it the message when that is on its way and its promise is not yet in the hand of the call: what an ask does that lands there."
 	| probe relay p |
 	probe := RemoteProbe new.
-	relay := RemoteRelay new to: probe; yourself.
+	relay := RemoteRelay new to: probe then: [GroupTask active promise cancel]; yourself.
 	p := (Promise new resolve: relay; yourself) <- slowly.
 	self check: (self errorOf: [p value]) remoteClassName is: 'TaskCancelled'.
 	self check: (self nextOf: probe log) is: #ended.
@@ -149,6 +166,39 @@ RemoteTest >> testAnUnsettledPromiseKeepsNoProcess [
 ]
 
 { #category : #'tests - any receiver' }
+RemoteTest >> testAnotherSendOfWhoPassesOnKeepsItsLimit [
+	"What a promise became sends a message of its own as it takes the one that is passed on. Nobody opens the gate of that one."
+	| probe r other p |
+	self connectWithLimit: 40.
+	probe := RemoteProbe new.
+	r := self api: RemoteProbe new.
+	p := (Promise new resolve: (RemoteRelay new to: probe then: [other := r <- wait]; yourself); yourself) <- slowly.
+	self await: [other notNil and: [other isSettled]].
+	self check: (self errorOf: [other value]) class is: TimedOut.
+	self check: p isSettled is: false.
+	probe gate signal.
+	self check: p value is: #saved
+]
+
+{ #category : #'tests - any receiver' }
+RemoteTest >> testCallsThatAreOverLeaveNothingWithTheirPromise [
+	"One promise, never settled meanwhile, is an argument of many calls: cancelled, refused, and cut off by the end of the connection. No carrier of theirs stays with it."
+	| r p calls |
+	r := self api: RemoteProbe new.
+	p := Promise new.
+	200 timesRepeat: [(r <- echo: p) cancel].
+	self await: [p hasCarrier not].
+	calls := (1 to: 20) collect: [:i | r <- nope: p].
+	calls do: [:c | self check: (self errorOf: [c value]) remoteClassName is: 'RemoteRefused'].
+	self await: [p hasCarrier not].
+	r <- echo: p.
+	self check: p hasCarrier is: true.
+	here close.
+	self await: [p hasCarrier not].
+	self check: (p resolve: 1) is: true
+]
+
+{ #category : #'tests - any receiver' }
 RemoteTest >> testNothingRunsWhenNothingIsUnderWay [
 	"A connection where nothing is under way has no Process, so none keeps a run from ending: every Process that was not there before goes."
 	| r before |
@@ -209,6 +259,21 @@ RemoteTest >> testACallWhosePromiseIsSettledByHand [
 	self check: (self nextOf: probe log) is: #ended.
 	self check: (self errorOf: [(p <- enter) value]) messageText is: 'by hand'.
 	self idle
+]
+
+{ #category : #'tests - ends' }
+RemoteTest >> testACancelDoesNotGoBehindAPromiseThatWasAnswered [
+	"The method is over and has answered with the promise of another call, which others may have: that call goes on."
+	| probe mine r p |
+	probe := RemoteProbe new.
+	mine := RemoteProbe new.
+	r := self api: probe.
+	p := r <- callAfterReturn: mine.
+	self waitFor: mine entered.
+	p cancel.
+	self await: [(there table at: 4) = 0].
+	mine gate signal.
+	self check: probe held value is: #waited
 ]
 
 { #category : #'tests - ends' }
