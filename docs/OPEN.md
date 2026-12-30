@@ -43,9 +43,12 @@ Nothing here blocks work.
    in the compiler's shard and read 2785 s there (1143 and 2420 on
    the nights before); how much of that is its body was not read.
    The plain test gate read 774 s with the split and 831 s without
-   it, one run each.
+   it, one run each. The night after, without the split, `tsan-load`
+   read 8515 s: the gate's time moves by a fifth from run to run, so
+   one run each way cannot tell a split from the spread.
    To do: cut the chain itself into two or three processes, each one
-   at a time inside, under a rule written first; read why the longest
+   at a time inside, under a rule written first that reads more than
+   one run each way; read why the longest
    tests take minutes under the sanitizer; and put a gate's own
    seconds into the margins table.
 
@@ -579,17 +582,12 @@ No night has run with decision 138's fix; no device and no Linux VM test
 has run it.
 Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
-The new fuzz seed has not been through the fuzzer. No night has run
-with them.
-The start-over bound (163), the lookup step (162) and the polled reads
-(160): no night, no device, no `apps` or `new-check` for 163; one
-whole loaded sanitizer gate for all three and for decision 159's
-repaired tests (2026-12-29, on 7bd43126, no report); `linux` once
-each by the main session. The watcher's count kept across its
-sleep (158) and a primitive that
-starts over (159): one night has run them (2026-12-29: every gate
-green but `tsan-load`, red on three tests since repaired), no weekly
-run, no plain `tsan`, no device.
+The new fuzz seed has not been through the fuzzer.
+The start-over bound (163), the lookup step (162), the polled reads
+(160), the watcher's count kept across its sleep (158) and a primitive
+that starts over (159) with its repaired tests: one green night has
+run them (2026-12-30, on 53baaa10, every gate), no weekly run, no
+plain `tsan`, no device.
 A primitive's checks in its own stop (157) and what a worker keeps
 across a stop (156): the weekly run of 2026-12-28 ran them, green in
 every gate but plain `tsan` (another test), `test-release` whole and
