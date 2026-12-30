@@ -839,3 +839,8 @@ the next person does.
    `join`'s two lines apart: a right `join` would leave it red or not
    compiling, and in a whole suite it would make the fault in another
    test. It stays out of the tree and runs alone (decision 165).
+ - A test's wait for another thread has a ceiling, and a wait that runs
+   out says how far the order got and lets the held threads go. The
+   port table's tests waited on semaphores with none; a fault that
+   blocks would have shown as a hung shard that prints nothing
+   (decision 166, found by review).

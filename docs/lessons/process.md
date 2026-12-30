@@ -396,3 +396,8 @@ the next person does.
    morning, and the message still went in: four `linux` runs after it
    were green, and the next red names its caller without a rerun
    (decision 165).
+ - A piece run by hand gets what the gate's script gives it. The main
+   session's container for the fix's tests had no lowering library,
+   which `scripts/linux.sh` builds and mounts for the gate's pieces, and
+   three tests failed on that alone; the script is read for what a piece
+   needs before the piece is copied (decision 166).

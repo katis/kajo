@@ -7,6 +7,8 @@ in order": the fix of the fault decision 165 found. A change to the
 platform module's Linux side (`Sources/KajoVM/Platform/`), with one new
 invariant row.
 
+Recorded: decision 166.
+
 ## What happened
 
 Decision 165 (`docs/modules/publisher-owner-linux.md`, "As measured"). On

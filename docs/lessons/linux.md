@@ -43,3 +43,14 @@ the next person does.
    rounds are counted on the other. Seventy loaded rounds on the Mac
    could not show what Linux's table does; the two faulty steps pulled
    apart in a container showed it in the first round (decision 165).
+ - What a build agent cannot run is built so that it can: the logic in a
+   type both systems build, the system's own part thin. The port
+   table's tests ran red on the old logic and green on the new on the
+   Mac before any Linux build; the first Linux build then had no new
+   warning and each test printed what the hand-back had said it would
+   (decision 166).
+ - A test keeps what its threads hand it in atomics, in arrays of each
+   thread's own read after a join, or in a `LockedState`, never under
+   `Synchronization.Mutex`: on Linux the sanitizer does not see that
+   lock. The rule was in the product's comment and a new test broke it;
+   the review found it (decision 166).
