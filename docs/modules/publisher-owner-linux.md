@@ -193,6 +193,7 @@ touched by `init`, `free` and `own` only, so `own` is the one way to it.
 | `serviceRetired` | `VM.serviceNativeRetired` (`VM.swift:248`), tests only | the test's | 0: thread off (`JitTests.swift:436`, `RetirementTests.swift` 446, 456, 626, 636, the seeded variants) |
 | `NativeCompile.swift:423` `compileRecord` | the reports, any thread; under `jitReportReadsOwn` only | any | P: the broken variant, the failure wanted. Off, the line is not reached |
 | `CompileRecordTests.swift:48` | the hook `.lowered` | the publishing thread | P |
+| `CompileRecordOwnerTests.swift:121` (part 2's test, 783e8d94) | `theMessageNamesTheOwnerWordAndTheCaller` | a thread of the test's, one at a time; no publishing thread was started | what the test wrote: `starting`, or 2^32, which is no thread's port. The refusal is wanted; the word is 0 again after each |
 
 `enterTimed` and `leaveTimed` take the pointer `own` gave their caller.
 `setNativePublishHook`, `nativeRequests`, `NativePublisher.handed` and
@@ -232,12 +233,34 @@ is a deduction from the table; the message is to show it.
 | two live threads, one port | no: one `pthread_t` belongs to one live thread, and a thread that looks for itself takes an entry only when the clock is its own |
 | the number wraps | after 2^32 threads |
 
-Beside it, not this module's: the creator's look (line 96, and `port`,
-line 114) can answer the port of an ended thread. `startMarkerThread`
-stores that answer over the port the marker stored itself
-(`Marker.swift:403`), so on Linux the marker's CPU time can read as
-nothing. And `byPort` is never emptied: an entry stays for each thread the
-process ever made.
+Beside it, not this module's, for the brief of the fix:
+
+ - **The creator's look can answer an ended thread's port** (line 96, and
+   `port`, line 114): with `verify: false` a stale entry is taken as it is.
+   A stale entry needs no race: a thread joined by a raw `pthread_join`
+   keeps its entry for good. The tests' `TestThread.join`
+   (`Runtime.swift:207`) is one, and its thread has an entry once it read
+   its port.
+ - **The marker's port can stay the dead one.** `startMarkerThread` stores
+   its look (line 114) into `machThread` after the thread was made
+   (`Marker.swift:403`); the marker stores its own
+   (`Marker.swift:343`). The dead port stays only in one order: the
+   creator looks before the marker's first look, and stores after the
+   marker's store. In the other orders the creator's look answers the
+   marker's new port, or the marker's store comes last. So this end does
+   need a race, a narrow one, where the stale entry does not.
+ - **Then two tests measure less than they say.** `markerCPUNanoseconds`
+   answers 0 when the port's clock no longer reads, so
+   `aParkedVMDoesNotWakeItsMarker`'s line on CPU and the marker's in
+   `aParkedVMDoesNotWakeItsYoungCollector` pass with nothing measured.
+   Their lines on the marker's wake-ups are counts of the marker's own and
+   still measure; so does the young collector's CPU, whose port only that
+   thread stores.
+ - **A joiner that waits for the table's lock** at line 103 widens part 1's
+   window as a stopped joiner does; every `port()` of every thread takes
+   that lock.
+ - `byPort` is never emptied: an entry stays for each thread the process
+   ever made.
 
 ### The starting positions
 
@@ -276,7 +299,12 @@ A refused use of the publishing thread's state now reads, in
    `pthread_t` and its CPU clock are the caller's
    (`ThisThread.hasPort`, `Platform/ThreadIdentity.swift`; on the Mac a
    thread keeps its port, so there it compares the two). It is what part
-   1's order would print. No Linux build has compiled that branch yet.
+   1's order would print. **No Linux build has compiled that branch, and no
+   test in the tree reaches it on either system**: the test compares its
+   words only, and on the Mac a refused caller's port is never the
+   owner's. If `hasPort` wrongly answered false, the message would say
+   "neither" of the compile thread itself. The case for Linux asks it
+   (part 3).
  - **No lock of the VM.** The words go into four slots beside the owner
    word (`NativePublisherMisuse`), each taken by one compare-exchange; the
    first four refused uses of a VM are kept, since after a port change
@@ -285,14 +313,33 @@ A refused use of the publishing thread's state now reads, in
    stops without a lock, where a refused caller may be anywhere.
    `nativeVerifierMessages` answers the list and then these, so each test
    that prints it prints them, the random programs' line among them: it
-   needed no change. On Linux `hasPort` takes the port table's lock, which
-   `ThisThread.port()` has just taken in the check itself.
+   needed no change.
+ - **One departure from rule 3's words, on Linux.** The rule allows no lock
+   "that a thread inside the VM could hold", and the port table's lock is
+   one: the compile thread takes it at every `own`, also inside a
+   participation. The slow path takes it again, in `port()` and `hasPort`.
+   It is safe: the caller cannot hold it, since the check's own `port()`
+   has just released it; and it is a leaf, held for one look or insert in a
+   dictionary, with nothing waited for under it. On the Mac no such lock
+   is taken.
+ - **What a refused use costs on Linux**: that lock up to `workerCount` + 3
+   times, the check's own included (three times when the caller is the
+   publishing thread itself, which is asked first), and a string built,
+   which only a build that traps reads. After a port change that is every
+   later `own`, also when the four slots are full.
  - No counter is added; four `Atomic`s with their rows in the core words'
    table.
- - The fast path: in a release `kajo` before and after, each of the 17
-   functions that hold the check has the same instructions but one, on
-   the refused side: the call's argument
-   (`~/kajo-scratch/publisher-owner-linux/build/compare.txt`).
+ - The fast path, in a release `kajo` before and after
+   (`~/kajo-scratch/publisher-owner-linux/build/checks.py` counts it, output
+   in `checks.txt`): 17 functions hold the check, 20 checks in all. The
+   check's own load, compares and branches are the same in all 17; on the
+   refused side the call's argument is another. In 7 nothing else differs.
+   In 6 one to three loads or stores of `NativePublisher`'s later fields
+   are 8 bytes further, since it has one more pointer. In 2
+   (`compileRecord`, `gatherWait`) the same instructions use other
+   registers. Two changed more, neither hot: `bindNative` (1624 to 1622
+   instructions) and `unbindNative` (243 to 247), which inline the
+   publisher's making and its `free`.
 
 Tests, in `CompileRecordOwnerTests`: the broken variant's test reads the
 owner's port, its own and "neither" from the message; before the change it
@@ -318,19 +365,43 @@ round's end (`rounds/rounds.sh`).
  - Seen: a round whose log holds "used by another thread". A round red for
    another reason is kept and said.
 
-**Not seen**, on 783e8d94: A in 60 rounds of 60 (09:19 to 09:34,
+**Not seen**, on part 2's sources: A in 60 rounds of 60 (09:19 to 09:34,
 `rounds/A.txt`), B in 10 rounds of 10 (09:34 to 10:26, seven tests each,
 `rounds/B.txt`). Every round passed with 12 of 12 loops alive at its end. So
 no second way showed itself; the rounds could not show part 1's.
 
-**The case for Linux** is a test kept out of the tree, since it is
-expected to fail until the port table is fixed:
+Which binary: both ran with `--skip-build`, and the rounds' files do not
+record it. The files' times say it (read after the review): the debug test
+binary was linked at 09:16:22, seven seconds after the last edit of a
+source, and 783e8d94 took those sources at 09:19:38. It was still that
+binary after the rounds, when a plain `swift test` found nothing to build
+(`runs/suites.txt`). `A.txt` says `dirty=0` and `B.txt` `dirty=1`: during B
+this document had one changed line, a type's name, committed with 8a10c3e7;
+no source was changed.
+
+**The case for Linux** is a test kept out of the tree:
 `~/kajo-scratch/publisher-owner-linux/part1/PortAcrossJoinTests.swift.txt`.
 It makes the order of part 1 with the real `PlatformThread.create`,
-`ThreadTable.joined` and `ThisThread.port()`: join's two lines apart, a new
-thread with the same `pthread_t` between them. It was compiled and run on
-the Mac in a scratch copy, with a `joined` that does nothing: 10003 and
-10003, passed (`runs/case-on-mac.txt`). It has not run on Linux.
+`ThreadTable.joined` and `ThisThread.port()`: join's two steps apart, a new
+thread B with the same `pthread_t` between them. By reading it fails on
+today's table.
+
+ - **It shows today's fault and is no test of a fix.** It drives the two
+   steps itself, so a fix inside `join` does not reach it: it would stay
+   red on a right product, or no longer compile. It must be rewritten with
+   the fix, or the fix gives the real `join` a seam between its steps that
+   a test can drive.
+ - **It runs alone**, by `--filter`. In a whole suite a thread of another
+   test can take A's `pthread_t` after the raw join; the late `joined`
+   then removes that live thread's entry, and the case makes the fault in
+   the other test.
+ - After the port it asks `ThisThread.hasPort` with B's first port: on B,
+   true expected; on the test's own thread, false. This is the one run of
+   the branch that names the publishing thread.
+
+It was compiled and run on the Mac in a scratch copy, with a `joined` that
+does nothing: 9739 and 9739, true and false, passed
+(`runs/case-on-mac-2.txt`). It has not run on Linux.
 
 What a fix has to keep, for its brief: the entry a joiner removes is the
 joined thread's own, not whatever has that `pthread_t` by then. In the
