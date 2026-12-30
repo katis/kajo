@@ -18,11 +18,12 @@ Nothing here blocks work.
    whose lines are kept. By reading, the one failure that keeps no
    message is NAT-15's, the publishing thread's own state used by
    another thread; on Linux the port that check compares comes from a
-   table (`Platform/LinuxThreads.swift`). To do, with a brief of its
-   own: that failure keeps a message naming the owner word and the
-   caller, every use of the state is read against the thread that
-   makes it, and the port table against a thread whose port could
-   change.
+   table (`Platform/LinuxThreads.swift`). Briefed
+   (`docs/modules/publisher-owner-linux.md`), not built: every use of
+   the state is read against the thread that makes it, the port table
+   against a thread whose port could change, and that failure keeps a
+   message naming the owner word and the caller. No fix before the
+   cause is known.
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
