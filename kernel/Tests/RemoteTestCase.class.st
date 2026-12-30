@@ -17,11 +17,12 @@ RemoteTestCase >> api: anObject [
 
 { #category : #private }
 RemoteTestCase >> await: aBlock [
+	"Until aBlock is true, looked at a millisecond apart, with a ceiling that says where both sides stand. It sleeps between its looks: a wait that yielded, again and again, kept the young collection of a Process that allocates from ending when the VM had two workers (decision 168; the fault is the scheduler's, and older)."
 	| end |
 	end := Smalltalk microsecondClock + (self ceiling * 1000).
 	[aBlock value] whileFalse: [
 		Smalltalk microsecondClock > end ifTrue: [^ self fail: 'waited ' , self ceiling printString , ' ms: ' , self whereTheyStand].
-		ProcessorScheduler yield]
+		(Delay forMilliseconds: 1) wait]
 ]
 
 { #category : #private }

@@ -5,13 +5,18 @@ Class {
 }
 
 { #category : #private }
-PromiseCarrierTest >> awaitEnd: aProcess [
-	"With a ceiling, that is no part of what a test shows."
-	| end |
-	end := Smalltalk microsecondClock + (300 seconds * 1000).
-	[aProcess isTerminated] whileFalse: [
-		Smalltalk microsecondClock > end ifTrue: [^ self fail: 'waited 300 s for ' , aProcess printString].
-		ProcessorScheduler yield]
+PromiseCarrierTest >> awaitEnd: aPromise [
+	"Wait for a Process of forked: to end, with a ceiling that is no part of what a test shows; past it this signals TimedOut. The wait sleeps. One that looked at the Process and yielded, again and again, kept the young collection of a Process that allocates from ending when the VM had two workers, and two tests here stood still (decision 168; the fault is the scheduler's, and older)."
+	aPromise valueWithin: 300 seconds
+]
+
+{ #category : #private }
+PromiseCarrierTest >> forked: aBlock [
+	"Fork aBlock. Answers a promise that is resolved when its Process has ended, however it ended."
+	| done |
+	done := Promise new.
+	[aBlock ensure: [done resolve: true]] fork.
+	^ done
 ]
 
 { #category : #private }
@@ -34,7 +39,7 @@ PromiseCarrierTest >> testACancelOfManyPromisesTellsEachCarrier [
 	heard := 0.
 	group := TaskGroup independent.
 	1 to: n do: [:i | group promise hearOfEnd: [:p | heard := heard + 1]].
-	teller := [group cancel] fork.
+	teller := self forked: [group cancel].
 	self awaitEnd: teller.
 	self check: heard is: n
 ]
@@ -116,12 +121,12 @@ PromiseCarrierTest >> testBeAskedCountsAsAsking [
 
 { #category : #tests }
 PromiseCarrierTest >> testCarriersTakenAwayBesideTheEnd [
-	"In 2000 rounds one Process settles the promise as another takes 40 of its 80 blocks back. The other 40 hear once each. Whether the two meet is the scheduler's."
+	"In 2000 rounds one Process settles the promise as another takes 40 of its 80 blocks back. The other 40 hear once each. Whether the two meet is the scheduler's. The two sleep until their start: two that looked at a flag and yielded held both of two workers while this Process waited for its young collection (awaitEnd:)."
 	| missed twice errors |
 	missed := 0.
 	twice := 0.
 	errors := 0.
-	2000 timesRepeat: [ | p counts drop go a b |
+	2000 timesRepeat: [ | p counts drop start a b |
 		p := Promise new.
 		counts := Array new: 40.
 		1 to: 40 do: [:i |
@@ -129,12 +134,12 @@ PromiseCarrierTest >> testCarriersTakenAwayBesideTheEnd [
 			p hearOfEnd: [:x | counts at: i put: (counts at: i) + 1]].
 		drop := (1 to: 40) collect: [:i | [:x | i]].
 		drop do: [:each | p hearOfEnd: each].
-		go := false.
-		a := [[go] whileFalse: [ProcessorScheduler yield]. p resolve: 1] fork.
-		b := [
-			[go] whileFalse: [ProcessorScheduler yield].
-			[drop do: [:each | p hearNoMore: each]] on: Error do: [:e | errors := errors + 1]] fork.
-		go := true.
+		start := Semaphore new.
+		a := self forked: [start wait. p resolve: 1].
+		b := self forked: [
+			start wait.
+			[drop do: [:each | p hearNoMore: each]] on: Error do: [:e | errors := errors + 1]].
+		start signal; signal.
 		self awaitEnd: a.
 		self awaitEnd: b.
 		counts do: [:n |
@@ -212,7 +217,7 @@ PromiseCarrierTest >> testManyCarriersAllHear [
 		heard := heard + 1.
 		i = 1000 ifTrue: [Error new signal: 'one of them'].
 		i = 2000 ifTrue: [ProcessorScheduler activeProcess terminate]]].
-	teller := [[p resolve: 1] on: Error do: [:e | nil]] fork.
+	teller := self forked: [[p resolve: 1] on: Error do: [:e | nil]].
 	self awaitEnd: teller.
 	self check: heard is: n
 ]
