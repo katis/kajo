@@ -186,3 +186,40 @@ it found. `linux` is the main session's.
 None for the owner before the build. To overturn afterwards if any reads
 wrong: "Decided here" 1 (two arguments and no `Message`), 4 (`super`),
 8 (no type yet).
+
+## As measured (part 1, 2026-12-30, on 01bd4d37)
+
+Every starting position held; the lines are the starting commit's.
+
+| Position | Held | Where |
+|---|---|---|
+| The scanners' binary run, the `-` before a digit | yes | `Syntax.swift` 209 to 219; `Scanner.class.st`, `next`, the last `ifTrue:` |
+| Three places lose an arrow of its own kind | yes | `parseLiteralArrayBody` (1108; the kernel's 191), `parsePattern` (590; 453), `parseBinaryMessages` (923; 77). The other readers of a binary token ask for `<`, `>`, `,`, `-` or `||` by name |
+| A keyword's arguments are primary, unary, binary | yes | `parseMessages`, 891; 233 |
+| The send nodes and a cascade's parts | yes | `SendNode` 356, `CascadeNode` 388; `MessageNode`, `parseCascade:` 129 and 137 |
+| One function decides inlining, one a special send | yes | `inlinable` 283, `send` 626; `inlinable:` 211, `send:arguments:on:` 751. The kernel's code generation asks the node's flag (`chainOfAnalysed:`), which `inlinable:` set |
+| `foreignForm` builds a send the source lacks | yes | 1018; 387 |
+| The checker is the only other walker | yes | `MethodTypeCheck`; `assigned:into:` and `rangeOf:` walk too, by class, and need nothing |
+| Nothing prints a tree; who uses `Scanner` | yes | `TonelWriter` also through `Scanner class>>patternEndIn:`, which is the Parser's pattern |
+| 243 entries, no `<-` anywhere | yes | 242 separators; no `.st` file of `kernel/`, `tools/`, `types/`, `apps/` |
+| `sourceRangeAt:` | yes | `CompiledMethod.class.st` 172 |
+| The fuzzers' seeds | yes | method sources and class files, read whole |
+
+"A search for senders finds an eventual send" ("Decided here" 1) is so in
+`DevSession>>methodSenders:`, which looks for the selector among the
+literals: `x <- + 1` is found, where the special send `x + 1` is not.
+
+**The cases today** (`~/kajo-scratch/eventual-send/part1/cases-on-the-start.txt`,
+the tests of `EventualSendTests.swift` before a compiler was touched; both
+compilers alike in each). A source with an arrow compiles only where a
+variable or a literal follows it, as a send of the binary selector `<-`:
+`x <- y`, `x <- 5`, `x <- (x)`, `x <- -1`, `x <--1`, `super <- 1`. An
+arrow before a name that is no variable is "undeclared variable", one
+before a keyword or an operator "expected an expression". `<- x` defines a
+method.
+
+**The parser's stack** (bytes at the deepest nesting, 32;
+`part1/stack-debug-before.txt`, `stack-debug-before-2.txt`, and the release
+build's beside them): inlined blocks 389 008 debug and 73 696 release, the
+largest; keyword arguments 233 872 and 48 608; a binary operand 256 912 and
+57 312.
