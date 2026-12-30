@@ -381,3 +381,12 @@ the next person does.
    time. Both faults were in the code that goes on after a park, which
    the model does not have; the review read there and made both
    orders (decision 163).
+ - A gate red on a test the diff cannot reach is read to the line that
+   counted before it is run again, and the rule for the second run is
+   written first. A second green run tells that the red is not every
+   run; it does not make the first green, and the red gets its own
+   job (decision 164).
+ - What a prompt says the code does today is checked by a run or left
+   out. The arrow's prompt said most sources with `<-` compiled as a
+   send of the operator; they compiled only where a variable or a
+   literal followed (decision 164).

@@ -829,3 +829,8 @@ the next person does.
  - A cause read from a log line is looked for in a green run's log
    before it is written. "Invalid dyld module map detected" was given
    as why a child died; every green run prints it (decision 162).
+ - A depth test of new syntax nests it through the new code, not only
+   through the parser. The arrow's case nested parentheses in an
+   argument and read exactly what keyword arguments read; the dearest
+   new path was a block in the argument, through the new code
+   generation, and the review found it missing (decision 164).

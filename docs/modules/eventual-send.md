@@ -8,6 +8,7 @@ in order": the first of the wire's steps for remote messages
 answers behind it: the eventual send is syntax, `<-` (answer 9, 2026-12-24);
 the call's 20 microseconds is no condition for the wire (2026-12-29).
 Parts 1 to 5 built 2026-12-30 ("As built" at the end); reviewed the same day.
+Recorded: decision 164.
 
 A feature outside the core by `docs/PROCESS.md`'s table: the two
 compilers, the type checker and the colourer. Nothing in `Sources/KajoVM/`

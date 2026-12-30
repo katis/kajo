@@ -10,20 +10,35 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
+1. The native verifier's failure on Linux (164): the VM tests under
+   load were red once on 2026-12-30, on a commit that changed nothing
+   in the VM: `randomProgramsAgreeWithTheirModelUnderTheHotJitSpecialSends`,
+   config `collectEveryAllocation`, seed 2, one counted failure with no
+   message kept. Green in the run after it and in the six runs before
+   whose lines are kept. By reading, the one failure that keeps no
+   message is NAT-15's, the publishing thread's own state used by
+   another thread; on Linux the port that check compares comes from a
+   table (`Platform/LinuxThreads.swift`). To do, with a brief of its
+   own: that failure keeps a message naming the owner word and the
+   caller, every use of the state is read against the thread that
+   makes it, and the port table against a thread whose port could
+   change.
+
+2. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
    have what a call needed of them and the call was read again (154):
    30 microseconds with one worker against a bound of 20. The lookup
    step is built (162) and the call reads 27.1. The owner's answer,
    2026-12-29: the 20 is no condition for the wire; the number is read
    again when the call's classes move into the kernel. So the wire's
    steps are next for it.
-   The first is the arrow in both compilers (step R1b, on paper since
-   2026-12-26): briefed (`docs/modules/eventual-send.md`), not built.
-   It makes nothing that takes an eventual send; that is the step
-   after. `fork` as a spawn waits for the
-   owner (below).
+   The arrow is built in both compilers (164): `r <- foo: a` is the
+   ordinary send `r eventualSend: #foo: withArguments: {a}`. Nothing
+   takes that send yet. Next: what answers it in the kernel (a
+   `Promise`, and step R1's classes out of the tests), and with it the
+   checker's one rule for the arrow; to be briefed. `fork` as a spawn
+   waits for the owner (below).
 
-2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
+3. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
    2026-12-29, 5878 s four nights before, and its bound was raised
    from 10800 to 14400 so that a night does not end red on a clock.
    Its length is the calling-C suites, which run one at a time. Tried
@@ -63,6 +78,14 @@ Nothing here blocks work.
    by a run cost to close; and the collections' 3 percent does not
    follow the module's code (built at each of its commits the row
    reads slow, fast, slow). Recommended: keep.
+ - The arrow (164), each to overturn if it reads wrong: an eventual
+   send is two arguments, the selector and an Array, and no `Message`
+   object; `super <- foo` is an error; the checker gives the send no
+   type yet; `x <- 5`, `x <- (y)` and a method named `<-` no longer
+   compile, and `x <- y` means an eventual send of `y` (no source of
+   the repository used any); an eventual send takes more than 255
+   arguments; ten constructs use about one percent more parser stack
+   in a debug build.
  - Remote messages, task groups and confined code (144,
    `docs/modules/remote-and-isolates.md`, part 8, "Still with the
    owner"): D1 to D11 to overturn if any reads wrong (`fork` means "in
@@ -241,6 +264,18 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - The native kernel's size ceiling (164): `native-cc` reads 4 491 184
+   text bytes against 4 513 071, so 21 887 bytes of room. The next
+   module that adds kernel methods may pass it; whether test classes
+   belong in what the ceiling measures was not asked.
+ - An image build is not the same bytes every time (164): a few words
+   differ at three places in some builds of one source, and two
+   `linux` runs of one commit printed two image hashes. What the
+   words are was not read. `docs/lessons/kernel-and-image.md` says
+   the Mac's two images were equal.
+ - The two scanners word two refusals differently (164): an unexpected
+   character and a radix out of range are named by the bootstrap and
+   not by the kernel's. IMG-19 says the exception.
  - The start-over bound (163). Full collections with four workers
    have two states 3 percent apart, the same instructions and more
    cycles inside the stops, and a build is in one of them (the start
@@ -583,6 +618,8 @@ has run it.
 Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer.
+The arrow (164): no night, no sanitizer, no device, no weekly run;
+`linux` red once and green once (item 1).
 The start-over bound (163), the lookup step (162), the polled reads
 (160), the watcher's count kept across its sleep (158) and a primitive
 that starts over (159) with its repaired tests: one green night has
