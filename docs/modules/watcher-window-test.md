@@ -307,7 +307,8 @@ count and the spares started as the window opens (`countAtWindow`,
 `sparesAtWindow`; -1: the window never opened). A round is void when a
 spare was started or the forked Process had counted before the window. It
 is printed and made again on a new VM, four rounds at most
-(`foreign.followup.window.rounds.<broken>`); the fourth being void fails
+(the rounds made are the margin `foreign.followup.window.rounds.<broken>`,
+printed on every way out, the failing one too); the fourth being void fails
 the test and says why. A round that is not void asserts what the arm
 asserted. The wait for `held` ends early when a spare is started and no
 window is open; the gate is then opened, the hook told to let go, and the
@@ -333,3 +334,25 @@ none void (`runs/review/alone-*.txt`); the suite once, 4 tests passed
 `KAJO_WINDOW_SPIN=1` once each, passed (`forced/review-*.txt`). One
 comment changed after these; the committed source ran once more
 (`runs/review/final.txt`).
+
+**The give-up is latched** (the second reading's finding). `until` looks at
+its condition once more after its loop. The loop could end on "a spare and
+no window open", the hook open the window, and the second look, the call
+not yet in C, answer false: a red test for a round rightly void. The
+closure now keeps its decision. Shown in scratch copies whose `until`
+waits between the two looks for the window to open (20 ms at most) and
+whose hook opens the gate 5 ms after it noted the window
+(`forced/latch/gap.py`), 900 microseconds in three forced rounds, 6 runs
+each: without the latch 2 of 6 runs were red at that `#expect`
+(`forced/latch/red-*.txt`); with it 0 of 6, the order having come in 2 of
+them (`givenUp=true openedAfter=true holding=0`, `green-*.txt`). The other
+runs did not make the order: whether the hook comes at all after a spare
+is chance. The gap of 2 ms alone made none in 5 runs
+(`forced/latch/gap-2ms/`); the reviewer's made it once
+(`review/gap-900.txt`).
+
+After the latch, on the committed source (`runs/latch/`): 10 of 10 alone,
+none void; `KAJO_WINDOW_LATE_SPAWN=1` once, passed; 900 microseconds in
+three forced rounds once, passed in round 4 of both arms; every round
+forced, failed as it must with its margin 4 of 4; the suite once, 4 tests
+passed.

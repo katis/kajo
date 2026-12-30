@@ -232,13 +232,15 @@ extension ForeignCSuites {
         @Test(arguments: [false, true])
         func aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen(broken: Bool) throws {
             let windowRounds = 4
+            var made = 0
+            // On every way out: four void rounds and a throw have their margin too.
+            defer {
+                printMargin("foreign.followup.window.rounds.\(broken)", .ceiling, value: Double(made),
+                            bound: Double(windowRounds), unit: "rounds")
+            }
             for round in 1...windowRounds {
-                let voided = try windowRound(broken: broken, round: round, last: round == windowRounds)
-                if !voided {
-                    printMargin("foreign.followup.window.rounds.\(broken)", .ceiling, value: Double(round),
-                                bound: Double(windowRounds), unit: "rounds")
-                    return
-                }
+                made = round
+                if try !windowRound(broken: broken, round: round, last: round == windowRounds) { return }
             }
         }
 
@@ -318,9 +320,13 @@ extension ForeignCSuites {
             window.armed.store(true, ordering: .relaxed)
             #expect(kt_pipe_write(1) == 1)
             // Ends early when a spare was started and the window has not
-            // opened: the round is void, and the hook may never come.
+            // opened: the round is void, and the hook may never come. Latched:
+            // `until` looks once more after its loop, and the hook may have
+            // opened the window by then with the long call not yet in C.
+            var givenUp = false
             #expect(until("foreign.followup.window.held") {
-                kt_holding() == 1 || (window.sparesNow > 0 && !window.opened.load(ordering: .acquiring))
+                if !givenUp { givenUp = window.sparesNow > 0 && !window.opened.load(ordering: .acquiring) }
+                return givenUp || kt_holding() == 1
             })
             // Read once. In a round whose window made the long call it was
             // opened before the call held, which was seen above.
