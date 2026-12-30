@@ -24,7 +24,8 @@ private final class Fired: Sendable { let n = Atomic<Int>(0) }
 /// KAJO_WINDOW_LATE_SPAWN=1 (by hand, docs/modules/watcher-window-test.md):
 /// the spawning thread is held after its Process is ready and before the
 /// inspection that reads the Process's id (`ShellVM.spawn`), until the
-/// watcher's hook has the window or 2 s. The hook of `enterVM` that the
+/// watcher's hook has the window or 2 s: the test before its Process
+/// waited for a byte failed 3 of 3. The hook of `enterVM` that the
 /// relocation tests use; it acts on the thread that made it only.
 private final class LateSpawn: @unchecked Sendable {
     let thread = pthread_self(), vm: VM, forks: UInt64
@@ -36,7 +37,7 @@ private final class LateSpawn: @unchecked Sendable {
         forks = vm.counters[.forks]
         unsafe vm.setEnterWindow({ ctx, _ in
             unsafe Unmanaged<LateSpawn>.fromOpaque(ctx!).takeUnretainedValue().entered()
-        }, context: Unmanaged.passUnretained(self).toOpaque())
+        }, context: Unmanaged.passRetained(self).toOpaque())  // never given back: the close enters the VM too
     }
     private func entered() {
         guard pthread_equal(pthread_self(), thread) != 0, !held, vm.counters[.forks] > forks else { return }
@@ -231,10 +232,10 @@ extension ForeignCSuites {
             // With no slice nothing preempts the Process on that path; the
             // claim (the call goes away inside the window) is unchanged.
             let vm = try foreignShell(sw, workers: 1, sliceMs: 0)
-            defer { _ = vm.close() }
+            defer { _ = vm.close(); kt_pipe_close() }
+            #expect(kt_pipe_open() == 0)
             kt_count_reset()
             kt_gate_reset()
-            armed.store(true, ordering: .relaxed)
             // One worker: the forked Process is ready while this one polls
             // the gate with short calls (each goes away and wakes the
             // watcher), then goes into a long call.
@@ -245,12 +246,27 @@ extension ForeignCSuites {
             // of 2026-12-21): the Process spins in Kajo code for longer than
             // a slice between the gate's opening and its long call.
             let spin = ProcessInfo.processInfo.environment["KAJO_WINDOW_SPIN"] == "1" ? " 1 to: 3000000 do: [:i | i + 1]." : ""
-            let late = ProcessInfo.processInfo.environment["KAJO_WINDOW_LATE_SPAWN"] == "1"
-                ? LateSpawn(vm.vm, { fired.n.load(ordering: .relaxed) > 0 }) : nil
-            defer { withExtendedLifetime(late) {} }
-            let tSpawn = Date()
-            let p = try spawnRaw(vm, "[FT count] forkAt: 0. [FT gate = 0] whileTrue.\(spin) FT hold. 0")
-            let spawnS = Date().timeIntervalSince(tSpawn)
+            if ProcessInfo.processInfo.environment["KAJO_WINDOW_LATE_SPAWN"] == "1" {
+                _ = LateSpawn(vm.vm, { fired.n.load(ordering: .relaxed) > 0 })
+            }
+            // The spawn is over before the window can open (docs/modules/
+            // watcher-window-test.md). `spawnRaw` makes the Process ready
+            // and then stops the world to read its id; the stop's verifier
+            // takes the scheduler lock, which the hook holds, and the
+            // Process waits at the door for that stop: with this thread off
+            // its core in between, the call could not be made inside the
+            // window (red once, 2026-12-30; KAJO_WINDOW_LATE_SPAWN=1 forces
+            // it). So the Process first reads a byte from the pipe, nothing
+            // forked yet and nothing for the watcher to do; it is written
+            // once the spawn has returned and the Process reads, and from
+            // then until the long call is in C this thread touches nothing
+            // of the VM. A stop that lands in the window all the same is in
+            // `stopsAtEnd` and not in `stopsAtArm`.
+            let p = try spawnRaw(vm, "FT pipeRead. [FT count] forkAt: 0. [FT gate = 0] whileTrue.\(spin) FT hold. 0")
+            #expect(until("foreign.followup.window.reader") { kt_pipe_readers() == 1 })
+            let stopsAtArm = vm.vm.counters[.stops]
+            armed.store(true, ordering: .relaxed)
+            #expect(kt_pipe_write(1) == 1)
             #expect(until("foreign.followup.window.held") { kt_holding() == 1 })
             let bound: Double = compilerTestsUnderThreadSanitizer ? 30 : 5
             let ran = until(broken ? nil : "foreign.followup.window.ran", bound) { kt_count_now() >= 1 }
@@ -258,7 +274,7 @@ extension ForeignCSuites {
             #expect(until("foreign.followup.window.end") { vm.state(of: p) == .terminated })
             vm.release(p)
             let inHook = heldInHook.load(ordering: .relaxed)
-            print("foreign followup window broken=\(broken) fired=\(fired.n.load(ordering: .relaxed)) heldInHook=\(inHook) ranWhileHeld=\(ran) sparesStarted=\(vm.vm.counters[.sparesStarted]) watcherWakes=\(vm.vm.counters[.watcherWakes]) spawnS=\(String(format: "%.3f", spawnS)) stops=\(vm.vm.counters[.stops])")
+            print("foreign followup window broken=\(broken) fired=\(fired.n.load(ordering: .relaxed)) heldInHook=\(inHook) ranWhileHeld=\(ran) sparesStarted=\(vm.vm.counters[.sparesStarted]) watcherWakes=\(vm.vm.counters[.watcherWakes]) stopsAtArm=\(stopsAtArm) stopsAtEnd=\(vm.vm.counters[.stops])")
             #expect(inHook, "the long call was not made inside the watcher's window")
             if broken {
                 #expect(!ran, "with no second look the ready Process ran while C held")

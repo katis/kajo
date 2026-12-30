@@ -767,9 +767,12 @@ its second look to its wait.
 
 *Test.*
 `ForeignAwayFollowupTests.aCallThatGoesAwayWhileTheWatcherDecidesToSleepIsSeen`.
-One worker. The Process forks a Process that counts in C, polls a C gate
-with short calls (each goes away and wakes the watcher), and then makes a
-long call. The seam `watcherBeforeSleep` opens the gate at the watcher's
+One worker. The Process reads a byte from a pipe, which the test writes
+once its spawn has returned (docs/modules/watcher-window-test.md: the
+spawn ends in a stop, and a stop in the window waits for the hook's
+lock), forks a Process that counts in C, polls a C gate with short calls
+(one that finds the watcher asleep wakes it), and then makes a long
+call. The seam `watcherBeforeSleep` opens the gate at the watcher's
 first "nothing to do" and holds it there until the long call is in C.
 
 | | the forked Process ran while C held | spares started |
