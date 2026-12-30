@@ -657,7 +657,8 @@ as they are understood.
   runs, skipped there and counted until its cause is fixed or decided
   (`linuxFindings`). Not a Linux row.
 - **Port table**: the Linux platform module's numbering of threads, in
-  place of Darwin's Mach thread port, with each thread's CPU-time clock.
+  place of Darwin's Mach thread port, with each live thread's CPU-time
+  clock. A thread's port is its own from its start to its end.
 - **Each system's forms**: the two sets of definitions of the platform
   module's entries, Darwin's and Linux's; the core outside the platform
   module names neither system.

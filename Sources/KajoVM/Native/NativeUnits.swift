@@ -486,9 +486,9 @@ struct NativePublisherMisuse: ~Copyable {
     let state = Atomic<UInt32>(NativePublisherMisuse.free)
     let owner = Atomic<UInt64>(0)
     let caller = Atomic<UInt32>(0)
-    /// A worker's index, or one of the three below.
+    /// A worker's index, or one of the two below.
     let who = Atomic<Int>(0)
-    static let neither = -1, mainThread = -2, publishingThread = -3
+    static let neither = -1, mainThread = -2
 
     /// The failure's text (`docs/INVARIANTS.md`, NAT-15).
     static func text(owner: UInt64, caller: UInt32, who: Int) -> String {
@@ -496,7 +496,6 @@ struct NativePublisherMisuse: ~Copyable {
         let name = switch who {
         case neither: "neither a worker of the VM nor the main thread"
         case mainThread: "the process's main thread"
-        case publishingThread: "the publishing thread itself, whose port changed"
         default: "worker \(who) of the VM"
         }
         return "the publishing thread's own state used by another thread while it lives: the owner word reads \(word), "
@@ -593,16 +592,14 @@ private func publisherStateMisused(_ ps: UnsafeMutablePointer<NativePublisher>) 
     let owner = unsafe ps.pointee.owner.pointee.thread.load(ordering: .relaxed)
     let caller = ThisThread.port()
     var who = NativePublisherMisuse.neither
-    if owner != 0 && owner != NativePublisherOwner.starting && ThisThread.hasPort(UInt32(truncatingIfNeeded: owner)) {
-        who = NativePublisherMisuse.publishingThread
-    } else if ThisThread.isMain {
+    if ThisThread.isMain {
         who = NativePublisherMisuse.mainThread
     } else if let vm = unsafe ps.pointee.vm {
         for i in unsafe 0..<vm.pointee.workerCount {
             // 0: a worker with no thread of its own (the main worker, the
             // host's), or one that has not run yet.
             let port = unsafe vm.shared(i).pointee.machThread.load(ordering: .relaxed)
-            if port != 0 && ThisThread.hasPort(port) { who = i; break }
+            if port == caller { who = i; break }
         }
     }
     for i in 0..<NativePublisherMisuse.kept {

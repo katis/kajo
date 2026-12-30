@@ -349,6 +349,12 @@ failed on an empty list (`build/owner-before.txt`).
 `theMessageNamesTheOwnerWordAndTheCaller` has the other words, a worker by
 its index, the order and the four kept of six.
 
+**Since `docs/modules/port-table-linux.md` (2026-12-30)** a thread's port
+on Linux is its own for its life, so the words `the publishing thread
+itself, whose port changed` and `ThisThread.hasPort` are gone; a caller is a
+worker when its port is the one in the worker's line, and the message takes
+no lock on Linux either.
+
 ### Part 3: the rounds, written before the first
 
 By part 1 the Mac cannot show the order found: a port there is the

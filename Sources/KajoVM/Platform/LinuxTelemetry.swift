@@ -2,7 +2,7 @@
 import Glibc
 
 // Telemetry on Linux (docs/modules/linux.md). A thread's CPU time is read
-// from its CPU-time clock (LinuxThreads.swift's table). What Linux does not
+// from its CPU-time clock, in its port's entry (PortTable.swift). What Linux does not
 // give here prints as unknown: a sample's current and base priorities and
 // run state are -1; the per-thread counters (cycles, instructions,
 // per-core-type time) read nothing, so their readers say not ok
@@ -19,13 +19,13 @@ struct ThreadSample: Sendable {
 }
 
 enum ThreadTelemetry {
-    /// The thread of `port`'s sample (nil for port 0, an unknown port, or a
-    /// thread whose clock no longer reads, an ended one).
+    /// The thread of `port`'s sample (nil for port 0, or one whose thread
+    /// has ended: its entry is gone, or its clock no longer reads).
     static func sample(port: UInt32) -> ThreadSample? {
         if port == 0 { return nil }
         guard let e = ThreadTable.entry(port), e.clock != -1 else { return nil }
         var ts = timespec()
-        guard unsafe clock_gettime(e.clock, &ts) == 0 else { return nil }
+        guard unsafe clock_gettime(clockid_t(e.clock), &ts) == 0 else { return nil }
         let ns = UInt64(truncatingIfNeeded: ts.tv_sec) &* 1_000_000_000 &+ UInt64(truncatingIfNeeded: ts.tv_nsec)
         return ThreadSample(cpuNs: ns, curpri: -1, basepri: -1, runState: -1)
     }

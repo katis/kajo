@@ -343,6 +343,7 @@ work.
 | PLAT-2 | In `Platform/`, each system's imports sit in that system's own branch. | linux.md | `test PlatformRuleTests.swift eachSystemsImportsSitInItsOwnBranch` |
 | PLAT-3 | The VM core builds with strict memory safety and with no warning, for macOS and for iOS: every unsafe construct carries `unsafe`. | AGENTS.md | `gate clean-build`, `gate ios-check` |
 | PLAT-4 | The compilers and the generator hold no `unsafe`, and code outside the core should not need it. | AGENTS.md | none |
+| PLAT-5 | A thread's port is its own for its life: it reads one number however other threads come, end, are joined or are detached; its creator is answered that number; the port names that thread while it lives and nothing after its end; and no number is given twice (Linux's table; on the Mac the port is the kernel's, which may give a number again). | port-table-linux.md | `variant PortTableTestSwitches.keyedByThread`, `variant PortTableTestSwitches.notesAnEndedThread`, `test PortTableTests.swift aCreatorIsAnsweredTheThreadsOwnPort`, `test PortTableTests.swift aPortNamesItsThreadOrNothing`, `test PortTableTests.swift aDetachedThreadKeepsItsPortUntilItEnds`, `test PortTableTests.swift portsAreGivenOnceWhileThreadsComeAndGo`, `test PlatformTests.swift aCreatorsPortIsTheThreadsOwnAfterARawJoin`, `test PlatformTests.swift aDetachedThreadsPortStaysItsOwn` |
 
 ## TEST: rules about tests and gates
 

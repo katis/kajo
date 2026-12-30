@@ -480,7 +480,9 @@ discardable (same line, same code).
 `LinuxFiles.swift`, `LinuxNativeLoading.swift`, `LinuxDigest.swift`.
 `SHA256.swift` (FIPS 180-4 in Swift, no unsafe code) is compiled on both
 systems so a Mac test can compare it with `CC_SHA256`; the Mac's `Digest`
-keeps CommonCrypto. On the Mac every Linux file compiles to nothing.
+keeps CommonCrypto. `PortTable.swift`, the logic of Linux's thread ports,
+is compiled on both too, so that its tests run on the Mac; only Linux's
+threads use it. On the Mac every Linux file compiles to nothing.
 
 | entry | Linux |
 |---|---|
@@ -489,8 +491,8 @@ keeps CommonCrypto. On the Mac every Linux file compiles to nothing.
 | `PlatformCondition.wait(_:relativeNs:)` | `pthread_cond_timedwait` until `clock_gettime(CLOCK_MONOTONIC)` + ns |
 | `PoolLock` | a `pthread_mutex` |
 | `LockedState` | shared, unchanged |
-| `PlatformThread.create`, `join` | `pthread_create` through a trampoline that sets the new thread's priority label, then runs the entry (Glibc's entry takes an optional pointer); `join` also drops the thread from the port table |
-| `PlatformThread.port`, `fromPort`, `ThisThread.port()` | a small number from the platform module's table (1, 2, 3..., never reused, 0 none), each entry the `pthread_t` and its CPU-time clock from `pthread_getcpuclockid`; a thread that asks for its own port is checked against its clock, so a reused `pthread_t` value gets a new entry |
+| `PlatformThread.create`, `join` | `pthread_create` through a trampoline that sets the new thread's priority label, takes the port `create` got for it, then runs the entry (Glibc's entry takes an optional pointer); `join` and `detach` leave the port table alone |
+| `PlatformThread.port`, `fromPort`, `ThisThread.port()` | a small number from the platform module's table (1, 2, 3..., never reused, 0 none), each entry the `pthread_t` and its CPU-time clock from `pthread_getcpuclockid`. The thread's own for its life (docs/modules/port-table-linux.md): it lies in a thread-specific slot, given by `create` or at a foreign thread's first look, and the slot's destructor takes the entry out as the thread ends |
 | `ThisThread.isMain` | `gettid() == getpid()`; `gettid` declared by `@_silgen_name` in `LinuxThreads.swift` (Glibc does not show it), as `Telemetry.swift` declares `proc_pidinfo` |
 | `ThisThread.id()`, `ThreadTelemetry.threadID(port:)` | the port number |
 | `ThreadPriority` (current, currentRaw, setCurrent) | the same struct and values; a label in a thread-specific slot (`pthread_key`); never set reads `default` |
@@ -498,7 +500,7 @@ keeps CommonCrypto. On the Mac every Linux file compiles to nothing.
 | `ticks()`, `timebase`, `ticksToNs`, `nsToTicks` | nanoseconds of `CLOCK_MONOTONIC`, timebase 1/1, the same conversion code |
 | `nanoseconds()`, `Clock.uptimeNs`, `threadCPUNs`, `wallNs` | `clock_gettime` on `CLOCK_MONOTONIC`, `CLOCK_THREAD_CPUTIME_ID`, `CLOCK_REALTIME` |
 | `Sleep.microseconds`, `Sleep.yield` | shared: `usleep`, `sched_yield` |
-| `ThreadTelemetry.sample(port:)` | the CPU time from the entry's clock; current priority, base priority and run state -1 (unknown); nil when the clock no longer reads (an ended thread) |
+| `ThreadTelemetry.sample(port:)` | the CPU time from the entry's clock; current priority, base priority and run state -1 (unknown); nil when the thread has ended (its entry is gone, or its clock no longer reads) |
 | `ThreadTelemetry.counts`, `CoreTime.now` | nothing read: 0 bytes answered, `ok` false |
 | `thermalStateNow` | 9 (unknown) |
 | `VirtualMemory.reserve`, `release` | `mmap(MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE)`, `munmap` |
@@ -1175,7 +1177,7 @@ missed (3584), 0 fallbacks, 0 stalls, 366 flips (366).
   runs, skipped there until the owner decides (`linuxFindings`,
   `.linuxFinding`).
 - **Port table**: the Linux platform module's numbering of threads
-  (Darwin's Mach thread port), with each thread's CPU-time clock.
+  (Darwin's Mach thread port), with each live thread's CPU-time clock.
 
 ### The sentence for AGENTS.md's Verification (handed back, not edited)
 

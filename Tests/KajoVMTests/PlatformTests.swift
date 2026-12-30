@@ -8,6 +8,12 @@
 #if canImport(CommonCrypto)
 import CommonCrypto
 #endif
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+import Dispatch
 import Synchronization
 import Testing
 @testable import KajoVM
@@ -16,6 +22,34 @@ private struct Waiting {
     let m: PlatformMutex
     let c: PlatformCondition
     let flag: UnsafeMutablePointer<Atomic<Int>>
+}
+
+/// A `PlatformThread` that looks at its own port twice, each look and its
+/// end after one `go`.
+private final class HeldThread: @unchecked Sendable {
+    private let turns = DispatchSemaphore(value: 0), looked = DispatchSemaphore(value: 0)
+    private let ports = Mutex<[UInt32]>([])
+    private var taken = 0
+
+    func start() -> PlatformThread? {
+        unsafe PlatformThread.create(priority: .utility, arg: Unmanaged.passUnretained(self).toOpaque()) { arg in
+            let me = unsafe Unmanaged<HeldThread>.fromOpaque(arg).takeUnretainedValue()
+            for _ in 0..<2 {
+                me.turns.wait()
+                me.ports.withLock { $0.append(ThisThread.port()) }
+                me.looked.signal()
+            }
+            me.turns.wait()
+            return nil
+        }.0
+    }
+    func go(_ n: Int) { for _ in 0..<n { turns.signal() } }
+    /// The next port the thread read of itself (waits for it).
+    func look() -> UInt32 {
+        looked.wait()
+        defer { taken += 1 }
+        return ports.withLock { $0[taken] }
+    }
 }
 
 @Suite struct PlatformTests {
@@ -100,6 +134,65 @@ private struct Waiting {
         #expect(ThisThread.port() != 0 && ThisThread.port() != port)
         #expect(ThreadTelemetry.sample(port: ThisThread.port()) != nil)
     }
+
+    /// PLAT-5 through the product's own threads: a thread that starts after
+    /// one with the same `pthread_t` was joined raw reads one port, its
+    /// creator was answered that port, and its CPU time is read by it while
+    /// it lives. On Linux the port names nothing after the join; on the Mac
+    /// the kernel may give the number again. Linux before 2026-12-30: the
+    /// creator is answered the ended thread's port.
+    @Test func aCreatorsPortIsTheThreadsOwnAfterARawJoin() throws {
+        for round in 1...100_000 {
+            let before = HeldThread()
+            let a = unsafe try #require(before.start())
+            before.go(3)
+            unsafe pthread_join(a.raw, nil)
+            let held = HeldThread()
+            let b = unsafe try #require(held.start())
+            let answered = unsafe b.port, same = unsafe a.raw == b.raw
+            held.go(1)
+            let first = held.look()
+            let alive = ThreadTelemetry.sample(port: answered)
+            held.go(1)
+            let second = held.look()
+            held.go(1)
+            unsafe b.join()
+            if !same { continue }
+            let after = unsafe PlatformThread.fromPort(first) != nil || ThreadTelemetry.sample(port: first) != nil
+            print("platform port raw join: round=\(round) before=\(before.look()) creator=\(answered) thread=\(first), \(second) "
+                  + "sampled=\(alive != nil) named after the join=\(after)")
+            #expect(first != 0 && answered == first && second == first)
+            #expect(alive != nil)
+            if onLinux { #expect(!after, "port \(first) names a thread after its thread was joined") }
+            return
+        }
+        Issue.record("no thread got the pthread_t of the one before it in 100000 rounds: nothing shown")
+    }
+
+    #if !KAJO_SEEDED
+    /// PLAT-5: a thread detached while it runs keeps its port, which reads
+    /// its CPU time until it ends (the seeded build's detach joins).
+    @Test func aDetachedThreadsPortStaysItsOwn() throws {
+        let held = HeldThread()
+        _ = Unmanaged.passRetained(held)  // the thread is never joined
+        let t = unsafe try #require(held.start())
+        let answered = unsafe t.port
+        held.go(1)
+        let first = held.look()
+        unsafe t.detach()
+        held.go(1)
+        let second = held.look()
+        let alive = ThreadTelemetry.sample(port: first)
+        print("platform port detach: creator=\(answered) thread=\(first), \(second) sampled=\(alive != nil)")
+        #expect(first != 0 && answered == first && second == first)
+        #expect(alive != nil)
+        held.go(1)
+        if onLinux {
+            #expect(eventually(120, margin: "platform.detachedEnd") { unsafe PlatformThread.fromPort(first) == nil },
+                    "port \(first) names a thread after its detached thread ended")
+        }
+    }
+    #endif
 
     /// The double mapping of ADR 0007: a word stored through the heap is
     /// read through its alias, and the other way round.

@@ -209,6 +209,136 @@ for the review (step 4a).
  - The tests' `TestThread` may keep its raw join: rule 1 holds with it.
  - No Linux run by the builder, no Docker.
 
+## As built
+
+### Not met, and not run here
+
+ - **No Linux build has compiled this, and no Linux run has run it.** What
+   stands in its place is below ("The Linux files on the Mac").
+ - One order is outside the rule's words: a destructor of another
+   thread-specific slot that asks for the port after this slot's own
+   destructor ran is given a new port, whose entry goes the same way. That
+   thread has left its function and is ending. Nothing in Kajo has such a
+   destructor.
+ - A host that read an entry just before its thread ended may read the
+   clock just after: the clock is read outside the table's lock, as before
+   (rule 7). It gets an error, unless the kernel gave the thread id again
+   in between.
+
+### Part 2: the table
+
+`Platform/PortTable.swift` is the table's logic, a struct over a pthread
+key, compiled on both systems and used by Linux's threads only
+(`LinuxThreads.swift`). It names no `pthread_t` (its bits) and no clock (a
+number), so its text is the same on both.
+
+ - **The brief's way, with one step added.** A thread's port is in a slot
+   of the thread. `PlatformThread.create` takes the number and an empty
+   entry before `pthread_create`, hands the number to the trampoline and
+   keeps it in the `PlatformThread`. A foreign thread gets one at its first
+   look. The slot's destructor takes the entry out, and nothing else does;
+   `join` and `detach` are the one system call each. No thread is looked up
+   by its `pthread_t`.
+ - **The step added: who fills the entry.** Both sides do. The thread, as
+   its first act, so that whoever reads a port the thread stored finds it;
+   the creator, after `pthread_create`, so that the port has its CPU clock
+   when `create` returns (rule 2 with 3). The creator can come late, after
+   a short thread has ended: it fills an entry that is there and empty, and
+   never brings one back. Without that an entry of a dead thread would stay
+   for good; its broken variant is `notesAnEndedThread`.
+ - A slot that cannot be made or set ends the process with a message: a
+   thread without one would have another port at each look.
+ - **The locks.** `create` takes the table's lock twice and the new thread
+   once at its start and once at its end, each for one change of a
+   dictionary; before, each side took it once at the start and the joiner
+   once. A look takes none.
+ - **`ThisThread.port()`** was `pthread_self`, `pthread_getcpuclockid`, the
+   lock, two looks in dictionaries and the unlock. It is the check that the
+   table was made (a load and a compare, which was there before),
+   `pthread_getspecific`, a compare and one load. Nothing in it counts a
+   reference, and it uses no class and no existential: read in the
+   disassembly of an optimised build of the Linux file, before and after
+   (`~/kajo-scratch/port-table-linux/build/glibc-shapes/disasm.txt`).
+ - `PlatformThread` on Linux is the `pthread_t` and the port. In `Worker`
+   the field after it stays where it was (an optional `pthread_t` took 9
+   bytes of 16, this takes 13); the native records' offsets are computed
+   from the type.
+
+**The tests** (`PortTableTests`, both systems, a table of its own each; the
+orders are made with semaphores). Seen red first on today's logic put into
+the shared type (`broken/todays-logic.txt`, its source beside it), and each
+runs the broken variant beside the product:
+
+| Rule | Test | Today's logic, and the variant | The product |
+|---|---|---|---|
+| 1 | `aThreadKeepsItsPortWhenTheOneBeforeItIsJoinedLate` (165's case) | B reads 2, then 3 | 2, 2 |
+| 2 | `aCreatorIsAnsweredTheThreadsOwnPort` | the creator is answered A's port, with A's clock | B's own, with B's entry, before B ran |
+| 3 | `aPortNamesItsThreadOrNothing` | 20 of 20 ended threads named, 20 entries left | 0, 0 |
+| 3 | `aCreatorDoesNotNoteAThreadThatHasEnded` | the entry is there after the end | none |
+| 4 | `aDetachedThreadKeepsItsPortUntilItEnds` | 1, then 2; the entry never goes | 1, 1; gone at the end |
+| 5 | `portsAreGivenOnceWhileThreadsComeAndGo` | 1600 threads: 1327 creators wrong, 1600 entries left | ports 1 to 1600, 0, 0 |
+
+165's case is the first one: `joined`, the joiner's second step, is in the
+shared type for the variant only, and under the product's logic does
+nothing. `PlatformTests` has two tests on the product's own
+`PlatformThread`, on both systems: `aCreatorsPortIsTheThreadsOwnAfterARawJoin`
+and `aDetachedThreadsPortStaysItsOwn`. On Linux both would be red on
+47994a4d; on the Mac they hold by the kernel's ports.
+
+`aCreatorIsAnsweredTheThreadsOwnPort` was itself wrong at first: in 4 of 30
+rounds its variant's arm failed, since it compared with what A's creator
+had been answered, which under the variant can be the thread before A. It
+compares with what A read of itself. Then 100 rounds quiet and 30 beside
+twelve busy loops passed (`runs/rounds-quiet.txt`, `rounds-loaded.txt`).
+
+**The Linux files on the Mac.** `build/glibc-shapes/run.sh` compiles the
+tree's `LinuxThreads.swift`, `LinuxPriority.swift`, `LinuxTelemetry.swift`,
+`LinuxLocks.swift`, `Locks.swift` and `PortTable.swift` with strict memory
+safety against a module named `Glibc` that declares glibc's types and
+signatures (an integer `pthread_t`, a 32-bit key, the nonnull marks, written
+from memory of its headers) over the Mac's calls, and runs the product's
+own `create`, `join`, `detach` and `sample`. No warning in the six files;
+five of six checks red on 47994a4d's files, none on these
+(`build/shapes-old.txt`, `shapes-new.txt`). It is no Linux run: the thread
+library, the clocks and the C headers are not Linux's.
+
+### Part 3: the marker's port
+
+`startMarkerThread`'s store stays: it makes the port visible before a
+worker starts, which the marker's own store does not promise. With rule 2
+it is the same number, so no order of the two stores matters.
+`theMarkersPortReadsItsCPUTimeAfterACycle` runs on both systems; it does not
+make the old narrow order, which rule 2's tests cover. The two parked tests
+that could pass with nothing measured (165) now first wait until the
+marker's port reads a CPU time.
+
+### Part 4: the words go
+
+`the publishing thread itself, whose port changed`, its constant, the
+`hasPort` of both systems and `Platform/ThreadIdentity.swift` are gone. The
+product can no longer refuse the publishing thread its own state for that
+reason, so the words would never be true; and a test could reach them only
+by breaking the process's one table on Linux, under every other test's
+threads. A caller is a worker when its port is the one in the worker's line.
+The refused path takes no lock now. `mayUse` is not touched. The next red of
+NAT-15 on Linux, if there is one, is another thread and says which.
+
+### Part 5: texts
+
+`PLAT-5` with both variants, the switch table's struct and two rows,
+`docs/modules/linux.md`'s table of forms, `docs/CONTEXT.md`'s port table,
+a dated note in `docs/modules/publisher-owner-linux.md`.
+
+### What ran
+
+Debug, by name: `PortTableTests`, `PlatformTests`, `PlatformRuleTests`,
+`CoreWordRuleTests`, `SwitchTableTests`, `InvariantsTests`,
+`CompileRecordOwnerTests`, `CompileRecordTests`, `LinuxRowsTests` and the
+four marker and young collector tests touched or beside them
+(`runs/suites-final.txt`). A clean debug build has no warning of the Swift
+compiler (`build/clean-build.txt`; its one line is clang's on an unused
+argument). No gate, no sanitizer, no seeded build, no Linux, no device.
+
 ## Checks
 
 The builder's own tests on the Mac. Then the review, since the change is

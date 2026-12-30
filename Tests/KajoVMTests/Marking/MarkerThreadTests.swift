@@ -100,9 +100,31 @@ private func threadedRuntime(_ change: (inout MarkingConfig) -> Void = { _ in })
 
 private func sleepMs(_ ms: Int) { usleep(useconds_t(ms * 1000)) }
 
+/// The marker's port, which its creator stores too, is the marker's own:
+/// the CPU time read by it is there once a cycle ran. On Linux a creator could be
+/// answered an ended thread's port, whose CPU time read 0
+/// (docs/modules/port-table-linux.md; the made order is in `PlatformTests`).
+@Test func theMarkersPortReadsItsCPUTimeAfterACycle() throws {
+    // Threads that read a port and are joined raw come before the marker.
+    for _ in 0..<8 { TestThread { _ = ThisThread.port() }.join() }
+    let rt = try threadedRuntime()
+    let port = unsafe rt.vm.state.pointee.marking!.pointee.thread.pointee.thread!.port
+    let c0 = rt.marking.cyclesCompleted
+    rt.vm.startCycle()
+    #expect(cycleDone(rt, c0 + 1, within: underThreadSanitizer ? 600 : 120) != nil)
+    let stored = unsafe rt.vm.state.pointee.marking!.pointee.machThread.pointee.load(ordering: .relaxed)
+    let cpu = rt.vm.markerCPUNanoseconds, own = rt.marking.markerCpuNs
+    print("marker port: creator=\(port) stored=\(stored) cpu=\(cpu) ns, its own marking \(own) ns")
+    #expect(port != 0 && stored == port)
+    #expect(cpu > 0)
+    rt.stop()
+}
+
 @Test func aParkedVMDoesNotWakeItsMarker() throws {
     let rt = try threadedRuntime()
     #expect(rt.vm.hasMarkerThread)
+    // The line on CPU below measures only if the port reads one.
+    #expect(eventually(120, margin: "marker.cpuReads") { rt.vm.markerCPUNanoseconds > 0 })
     sleepMs(100)  // threads started and waiting
     let cpu0 = rt.vm.markerCPUNanoseconds, waits0 = rt.marking.markerWaits
     sleepMs(1000)

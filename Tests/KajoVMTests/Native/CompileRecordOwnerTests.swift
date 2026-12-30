@@ -110,7 +110,7 @@ private extension VM {
         let rt = try jitRuntime(batch: 4, start: false)
         let ps = unsafe try #require(rt.vm.state.pointee.native?.pointee.publisher)
         let word = unsafe ps.pointee.owner
-        // Port 0 is no thread's, so no caller is the owner by it.
+        // No thread's port: ports have 32 bits.
         let foreign = UInt64(1) << 32
         var ports: [UInt32] = []
         func use(_ owner: UInt64, asWorker: Bool) {
@@ -142,7 +142,6 @@ private extension VM {
         let head = "the publishing thread's own state used by another thread while it lives: the owner word reads "
         let who = [(NativePublisherOwner.starting, 1, "starting", "worker 1 of the VM"),
                    (0, NativePublisherMisuse.mainThread, "none", "the process's main thread"),
-                   (7, NativePublisherMisuse.publishingThread, "port 7", "the publishing thread itself, whose port changed"),
                    (7, neither, "port 7", "neither a worker of the VM nor the main thread")]
         for (owner, caller, reads, name) in who {
             #expect(NativePublisherMisuse.text(owner: owner, caller: 9, who: caller) == head + "\(reads), the caller's port is 9, the caller is \(name)")

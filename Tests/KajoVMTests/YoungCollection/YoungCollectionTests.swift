@@ -642,6 +642,8 @@ private func youngRootAtSnapshot(scan: Bool) throws -> UInt64 {
     let rt = try Runtime(youngSrc, background: 2, configure: { $0.young.mode = .offload })
     #expect(rt.vm.youngMode == .offload)
     #expect(eventually { rt.vm.youngCollectorQoS != .unspecified })
+    // The marker's line below measures only if its port reads a CPU time.
+    #expect(eventually(120, margin: "young.markerCpuReads") { rt.vm.markerCPUNanoseconds > 0 })
     usleep(100_000)
     let cpu0 = rt.vm.youngCollectorCPUNanoseconds, w0 = rt.vm.youngCounters.collectorWakeups
     let m0 = rt.vm.markerCPUNanoseconds, mw0 = rt.marking.markerWaits

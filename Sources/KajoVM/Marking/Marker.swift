@@ -398,8 +398,9 @@ func startMarkerThread(_ vm: VMPointer) {
     }
     precondition(rc == 0, "pthread_create failed: \(rc)")
     unsafe mk.pointee.thread.pointee.thread = t
-    // Allocation stalls: the port is the marker's own store too; storing
-    // it here makes it visible before `VM.start` starts any worker.
+    // Allocation stalls: the port is the marker's own store too, the same
+    // number (docs/INVARIANTS.md, PLAT-5); storing it here makes it visible
+    // before `VM.start` starts any worker.
     if let t = unsafe t { unsafe mk.pointee.machThread.pointee.store(t.port, ordering: .relaxed) }
 }
 

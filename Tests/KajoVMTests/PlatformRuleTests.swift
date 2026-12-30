@@ -70,7 +70,7 @@ let platformOnlyNames: Set<String> = [
     // Linux's forms (docs/modules/linux.md, part 2)
     "clock_gettime", "pthread_condattr_t", "pthread_condattr_init", "pthread_condattr_setclock",
     "pthread_condattr_destroy", "pthread_cond_timedwait", "pthread_getcpuclockid", "pthread_key_t",
-    "pthread_key_create", "pthread_getspecific", "pthread_setspecific", "shm_open", "shm_unlink", "ftruncate",
+    "pthread_key_create", "pthread_key_delete", "pthread_getspecific", "pthread_setspecific", "shm_open", "shm_unlink", "ftruncate",
     "clockid_t", "CLOCK_MONOTONIC", "MAP_SHARED", "MAP_FIXED", "MAP_ANONYMOUS", "MAP_NORESERVE", "MADV_REMOVE",
     "O_RDWR", "gettid",
 ]

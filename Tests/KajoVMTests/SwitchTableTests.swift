@@ -40,9 +40,14 @@ let switchStructs: [(file: String, name: String)] = [
     ("Workers/OwnStop.swift", "OwnStopTestSwitches"),
     // A primitive whose allocation parked starts over: the same.
     ("Workers/StartOver.swift", "StartOverTestSwitches"),
+    // The port table (docs/modules/port-table-linux.md): given to a table as
+    // it is made; the process's own table on Linux has none set.
+    ("Platform/PortTable.swift", "PortTableTestSwitches"),
 ]
 
 let switchTable: [String: SwitchRow] = [
+    "PortTableTestSwitches.keyedByThread": .test("PortTableTests.swift", "aThreadKeepsItsPortWhenTheOneBeforeItIsJoinedLate"),
+    "PortTableTestSwitches.notesAnEndedThread": .test("PortTableTests.swift", "aCreatorDoesNotNoteAThreadThatHasEnded"),
     "TestSwitches.ignorePins": .test("CompactionTests.swift", "withoutThePinRuleThePinnedObjectMoves"),
     "TestSwitches.trustCountField": .test("LongBytesPrimitiveTests.swift", "aLongByteArrayIsIndexedPastTheCountField"),
     "TestSwitches.trustLongLength": .test("LongBytesTests.swift", "aLoaderThatTrustsTheLengthLetsItPassTheRun"),
