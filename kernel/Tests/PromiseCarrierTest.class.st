@@ -1,0 +1,140 @@
+"What Promise and TaskGroup give to who carries a promise and does not want its value, a connection above all (docs/modules/remote-calls-kernel.md): hearOfEnd:, whileWaiting:, resolveApart:, breakApartWith:, beAsked and TaskGroup outermost. Every order is made; every wait is for progress."
+Class {
+	#name : #PromiseCarrierTest,
+	#superclass : #TestCase
+}
+
+{ #category : #private }
+PromiseCarrierTest >> check: actual is: expected [
+	"Compare, and print what was compared on every run."
+	Transcript showLine: testSelector , ': ' , actual printString.
+	self assert: actual equals: expected
+]
+
+{ #category : #private }
+PromiseCarrierTest >> errorOf: aBlock [
+	^ aBlock on: Error do: [:e | e]
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testAGroupInsideNoOther [
+	"Made in a task of a group, and still inside none: a task of it may wait for the group of its maker."
+	| inner outer |
+	outer := TaskGroup independent.
+	inner := (outer spawn: [{TaskGroup outermost. TaskGroup independent}]) value.
+	self check: (inner collect: [:g | g outer == outer]) asArray is: #(false true).
+	self check: inner first outer is: nil.
+	self check: (inner first spawn: [outer wait. #waited]) value is: #waited.
+	self check: (self errorOf: [(inner last spawn: [outer wait. #waited]) value]) class is: Error
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testAWaitGoesThroughWhileWaiting [
+	"Every wait for the value, around the wait and before the answer; a block given waits for nothing."
+	| p log |
+	log := OrderedCollection new.
+	p := PromiseCarrierProbe new log: log; yourself.
+	p whenResolved: [:v | nil].
+	self check: log asArray is: #().
+	p resolve: 5.
+	self check: p value is: 5.
+	self check: (p valueWithin: 60000) is: 5.
+	self check: log asArray is: #(#begin #end #begin #end).
+	p := PromiseCarrierProbe new log: log; yourself.
+	self check: (self errorOf: [p valueWithin: 1]) class is: TimedOut.
+	self check: (self errorOf: [p value]) class is: TaskCancelled.
+	self check: log size is: 8
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testBeAskedCountsAsAsking [
+	"Whoever carries the error on says so, before the break or after it: then it is not the group's too."
+	self check: (TaskGroup run: [:group |
+		group promise beAsked; breakWith: Error new.
+		group promise breakWith: Error new; beAsked.
+		#answered]) is: #answered.
+	self check: (self errorOf: [TaskGroup run: [:group | group promise breakWith: Error new. #answered]]) class is: Error
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testHearingOfTheEndIsNotAsking [
+	"A broken promise that only its carrier heard of is the error of its group (D8)."
+	| heard e p |
+	heard := SharedQueue new.
+	e := self errorOf: [TaskGroup run: [:group |
+		p := group promise.
+		p hearOfEnd: [:x | heard nextPut: x].
+		p breakWith: (Error new messageText: 'unasked'; yourself).
+		#answered]].
+	self check: e messageText is: 'unasked'.
+	self check: p isAsked is: false.
+	self assert: heard next == p.
+	self check: heard isEmpty is: true
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testHearingOfTheEndOnTheEventLoop [
+	"A carrier's block is not the screen's: it runs also after a cancel of the group, where the promise ended. Shown where a shell runs the loop."
+	| group p heard given started |
+	UIEventLoop isRunning ifFalse: [started := UIEventLoop start].
+	UIEventLoop isRunning ifFalse: [^ Transcript showLine: testSelector , ': no event loop in this host'].
+	[group := TaskGroup independent.
+	p := group promise.
+	heard := SharedQueue new.
+	given := Semaphore new.
+	UIEventLoop soon: [p hearOfEnd: [:x | heard nextPut: ProcessorScheduler activeProcess]. given signal].
+	given wait.
+	group cancel.
+	self check: heard next == ProcessorScheduler activeProcess is: true]
+		ensure: [started == true ifTrue: [UIEventLoop stop]]
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testHearsOnceHoweverItEnds [
+	| heard group promises late |
+	heard := OrderedCollection new.
+	group := TaskGroup independent.
+	promises := (1 to: 5) collect: [:i | group promise hearOfEnd: [:p | heard add: i]; yourself].
+	promises first resolve: 1; resolve: 2.
+	(promises at: 2) breakWith: Error new.
+	(promises at: 3) cancel; cancel.
+	(promises at: 4) whenOver: [:p | heard add: #whenOver].
+	(promises at: 4) resolve: 3.
+	self check: heard asArray is: #(1 2 3 4 #whenOver).
+	(promises at: 2) beAsked.
+	group cancel.
+	self check: heard asArray is: #(1 2 3 4 #whenOver 5).
+	late := Promise new resolve: 1; yourself.
+	late hearOfEnd: [:p | heard add: #late].
+	self check: heard last is: #late.
+	self check: (self errorOf: [Promise new hearOfEnd: [:p | nil]; hearOfEnd: [:p | nil]]) class is: Error
+]
+
+{ #category : #tests }
+PromiseCarrierTest >> testSettledApartRunsNoBlockInTheSender [
+	"A block that somebody gave runs in a Process of its own; with none the promise is settled when this answers."
+	| ran p me |
+	me := ProcessorScheduler activeProcess.
+	p := Promise new.
+	p resolveApart: 1.
+	self check: {p isResolved. p value} is: #(true 1).
+	p := Promise new.
+	p breakApartWith: Error new.
+	self check: p isBroken is: true.
+	ran := SharedQueue new.
+	p := Promise new.
+	p whenResolved: [:v | ran nextPut: {v. ProcessorScheduler activeProcess == me}].
+	p resolveApart: 2.
+	self check: ran next is: #(2 false).
+	self check: p value is: 2.
+	p := Promise new.
+	p whenBroken: [:e | ran nextPut: {e messageText. ProcessorScheduler activeProcess == me}].
+	p breakApartWith: (Error new messageText: 'b'; yourself).
+	self check: ran next is: #('b' false).
+	p := Promise new.
+	p whenOver: [:x | ran nextPut: {x value. ProcessorScheduler activeProcess == me}].
+	p resolveApart: 3.
+	self check: ran next is: #(3 false).
+	p resolveApart: 4.
+	self check: p value is: 3
+]

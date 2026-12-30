@@ -23,7 +23,7 @@ What to know:
  - A run: whose group somebody cancels signals nothing for it: it answers what its block answers. A block that asks a cancelled promise gets TaskCancelled.
  - promise answers one that somebody else settles, a call that a task did not make. The group waits for it as for a task; cancel cancels it and waits for nobody. When it broke and nobody has asked it (value, whenResolved:, whenBroken: or whenOver:) by the time the group ends, its error is the group's, as a task's is. promiseOf: does the same for a subclass of Promise.
  - A group keeps nothing of a task that has ended, neither the task nor what it answered: whoever holds the promise does.
- - An independent group made in a task is not cancelled with the task. Send cancel in an ensure:."
+ - An independent group made in a task is not cancelled with the task. Send cancel in an ensure:. It counts as made inside the task's group: none of its tasks may wait for that one. TaskGroup outermost is inside no group, for what outlives its maker."
 Class {
 	#name : #TaskGroup,
 	#superclass : #Object,
@@ -52,6 +52,11 @@ TaskGroup >> atMost: aNumber <Integer> ^<Self> [
 	"At most so many tasks run at once from now on; the others start as places come free, in the order they were spawned."
 	aNumber < 1 ifTrue: [^ self error: 'atMost: takes a number of 1 or more'].
 	[] ensure: [signal critical: [limit := aNumber. self startQueued]]
+]
+
+{ #category : #accessing }
+TaskGroup >> beOutermost [
+	outer := nil
 ]
 
 { #category : #accessing }
@@ -416,6 +421,12 @@ TaskGroup class >> independent ^<TaskGroup> [
 { #category : #'instance creation' }
 TaskGroup class >> new [
 	^ self error: 'TaskGroup run: [:group | ...], or TaskGroup independent'
+]
+
+{ #category : #'instance creation' }
+TaskGroup class >> outermost ^<TaskGroup> [
+	"An independent group that is inside no other, whoever makes it: for something many use and nobody's task owns, such as a connection. Who makes it sends it cancel."
+	^ self independent beOutermost; yourself
 ]
 
 { #category : #'instance creation' }

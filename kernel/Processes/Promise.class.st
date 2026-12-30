@@ -10,7 +10,9 @@ whenOver: gives a block that runs, once, however the promise ends: resolved, bro
 
 value on the event loop would stop the app's screen, so in a development image it is an error there; a release image waits.
 
-Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:. One that a group should own is made by TaskGroup>>promise, or promiseOf: for a subclass."
+Nothing here needs a task behind the promise: Promise new is settled by whoever made it, with resolve: or breakWith:. One that a group should own is made by TaskGroup>>promise, or promiseOf: for a subclass.
+
+Who carries a promise and does not want its value, as a connection does (RemoteConnection), has messages of its own: hearOfEnd: tells it of the end and does not count as asking; resolveApart: and breakApartWith: settle it and run nobody's block in the sender; beAsked says that its error goes on to somebody. A subclass that has something to do around a wait redefines whileWaiting:."
 Class {
 	#name : #Promise,
 	#superclass : #Object,
@@ -21,7 +23,8 @@ Class {
 		'state',
 		'value',
 		'reactions',
-		'asked'
+		'asked',
+		'carrier'
 	]
 }
 
@@ -75,15 +78,15 @@ Promise >> valueWithin: milliseconds <Integer> ^<Dynamic> [
 
 { #category : #asking }
 Promise >> waitUnless: aBlock [
-	"Wait until there is something to answer, and answer true; or until aBlock, looked at with each signal, is true, and answer false."
+	"Wait until there is something to answer, and answer true; or until aBlock, looked at with each signal, is true, and answer false. No error is signalled inside whileWaiting:, so whoever redefines it sees its block come back, or the Process end."
 	| me own answered |
 	(UIEventLoop isActive and: [Smalltalk isReleaseImage not]) ifTrue: [^ self error: 'value would stop the UI''s event loop: use whenResolved:'].
 	me := ProcessorScheduler activeProcess.
-	self waitUntil: [
+	self whileWaiting: [self waitUntil: [
 		asked ifFalse: [self noteAsked].
 		own := task notNil and: [task process == me].
 		answered := self isOver or: [group notNil and: [group stopsItsBlock]].
-		own or: [answered or: aBlock]].
+		own or: [answered or: aBlock]]].
 	own ifTrue: [^ self error: 'a task cannot wait for its own value'].
 	^ answered
 ]
@@ -104,6 +107,39 @@ Promise >> whenOver: aBlock <[Promise, ^Dynamic]> ^<Self> [
 Promise >> whenResolved: aBlock <[Object, ^Dynamic]> ^<Self> [
 	"Run aBlock with the value once it is known."
 	self when: #resolved do: aBlock
+]
+
+{ #category : #carrying }
+Promise >> beAsked ^<Self> [
+	"It counts as asked from now on: its error, if it breaks, goes on to somebody by another way."
+	[] ensure: [signal critical: [self noteAsked]]
+]
+
+{ #category : #carrying }
+Promise >> breakApartWith: anException <Exception> ^<Self> [
+	"As breakWith:, for a sender that must run nobody's block (resolveApart:)."
+	self settleApart: #broken with: anException detached
+]
+
+{ #category : #carrying }
+Promise >> hearOfEnd: aBlock <[Promise, ^Dynamic]> ^<Self> [
+	"Run aBlock with the promise once, however it ends, as whenOver: does, for the one who carries it: that is not asking, so an error that nobody asks for is still the group's. The block runs in the Process that ends the promise, never on the event loop for the sender's sake, and also when the whole group is cancelled. It is short and waits for nothing."
+	carrier isNil ifFalse: [^ self error: 'the promise has a carrier already'].
+	[] ensure: [ | now |
+		signal critical: [(now := state notNil) ifFalse: [carrier := aBlock]].
+		now ifTrue: [aBlock cull: self]]
+]
+
+{ #category : #carrying }
+Promise >> resolveApart: anObject <Object> ^<Self> [
+	"As resolve:, for a sender that must run nobody's block, because others wait for what it does next: with a block of whenResolved: or whenOver: to run, a Process of its own settles the promise and runs it. With none the promise is settled when this answers. Nothing happens when it was settled before."
+	self settleApart: #resolved with: anObject
+]
+
+{ #category : #carrying }
+Promise >> whileWaiting: aBlock <[^Dynamic]> ^<Self> [
+	"Evaluate aBlock, which waits until the promise is over or the waiter gives up. Here for a subclass to redefine that has something to do before and after a wait; it evaluates aBlock once and signals no error. A Process that is terminated in its wait does not come back from aBlock."
+	aBlock value
 ]
 
 { #category : #private }
@@ -136,9 +172,19 @@ Promise >> settle: aSymbol with: anObject [
 	state isNil ifFalse: [^ false].
 	value := anObject.
 	state := aSymbol.
-	reactions isNil ifFalse: [signal ended: self].
+	(reactions isNil and: [carrier isNil]) ifFalse: [signal ended: self].
 	(task isNil and: [group notNil and: [aSymbol ~~ #broken or: [asked]]]) ifTrue: [group letGo: self].
 	^ true
+]
+
+{ #category : #private }
+Promise >> settleApart: aSymbol with: anObject [
+	"Whether there is a block to run is read in the step that settles: one given later runs in who gives it."
+	| given |
+	signal change: [
+		(given := state isNil and: [reactions notNil]) ifFalse: [
+			((self settle: aSymbol with: anObject) and: [task isNil]) ifTrue: [signal wake]]].
+	given ifTrue: [[self settleNow: aSymbol with: anObject] fork]
 ]
 
 { #category : #private }
@@ -154,11 +200,14 @@ Promise >> settleNow: aSymbol with: anObject [
 
 { #category : #private }
 Promise >> tellOver [
-	"In the Process that ended the promise, in an exit block (SharedSignal>>change:)."
-	| given |
+	"In the Process that ended the promise, in an exit block (SharedSignal>>change:). The carrier first."
+	| given heard |
 	given := reactions.
+	heard := carrier.
+	carrier := nil.
 	state == #cancelled ifTrue: [reactions := nil].
-	self tellOver: given from: 1
+	heard isNil ifTrue: [^ self tellOver: given from: 1].
+	[heard cull: self] ensure: [self tellOver: given from: 1]
 ]
 
 { #category : #private }
