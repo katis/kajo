@@ -656,7 +656,14 @@ func verdict(_ o: SeededOutcome<SeededVMResult>) -> VariantVerdict {
 /// found in 1...200 (its fault needs a store buffer) and has no row. Under
 /// the walk at 0.5 stopReleasedAsParked was first found at seed 1571.
 let variantGateSeeds: [SeededVariant: [UInt64]] = [
-    .stopReleasedAsParked: [2, 3, 4], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
+    // A slice's start moves the worker's epoch word (decision 169): the
+    // epoch and the word are points, so every slice's start has two more.
+    // stopReleasedAsParked moved from seed 2 to 6 (43 hits of 200),
+    // nativeReuseOnStopEpoch from 1 to 14 (17 of 200) and
+    // fastStopperLoadsFirst from 15 to 4 (19 of 200); every other row's
+    // seeds still hold a failing one, and seeds 1 to 200 pass unbroken for
+    // all 32 (epoch-progress/verify/seeded-search/search-all-200.txt).
+    .stopReleasedAsParked: [4, 5, 6], .publishBeforeClearing: [1, 2, 3], .internNoSecondLookup: [1, 2, 3],
     .youngDeletionBarrier: [1, 2, 3], .hazardRule: [55, 56, 57],
     .secondHandshake: [1, 2, 3], .handshakeStackScan: [1, 2, 3],
     // The native tier's core, part 2 (docs/modules/native-tier-core.md,
@@ -677,7 +684,7 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // 14 (5 hits of 200; ffi/price/step5/search-all-200.txt, where every
     // other row's first seed is still inside its gate seeds).
     .publishLineBeforeUnit: [14, 15, 16],
-    .nativeReuseWithoutCodeEpoch: [1, 2, 3], .nativeReuseOnStopEpoch: [1, 2, 3],
+    .nativeReuseWithoutCodeEpoch: [1, 2, 3], .nativeReuseOnStopEpoch: [12, 13, 14],
     .nativeDeathKeepsLine: [1, 2, 3], .nativeDeathBeforeBound: [1, 2, 3],
     // Part 3's follow-up: nativeReuseOneReading is not found in 1...200
     // (hits 0, part3-followup/runs/seeded-search-nativeReuseOneReading-2.txt)
@@ -726,7 +733,7 @@ let variantGateSeeds: [SeededVariant: [UInt64]] = [
     // returns and its door wakes the stopper, so the stop is late, never
     // wrong; ForeignFastWayTests.aCallThatGoesAwayUnderAStopperWakesIt holds
     // the worker before its store and shows the stop waiting for the call.
-    .fastNoLoadAfterBack: [3, 4, 5], .fastStopperLoadsFirst: [15, 16, 17], .fastBackReadAsAway: [9, 10, 11],
+    .fastNoLoadAfterBack: [3, 4, 5], .fastStopperLoadsFirst: [4, 5, 6], .fastBackReadAsAway: [9, 10, 11],
 ]
 
 @Suite struct SeededVariantTests {
