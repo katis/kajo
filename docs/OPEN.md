@@ -16,10 +16,16 @@ Nothing here blocks work.
    on the other worker from ending (its wait for the epoch lasts as
    long as the loop). Older than 168: shown by a ten-line probe on the
    kernel of af7bdb2b. Not with `--young stw`, and not with one, three,
-   four or eight workers. Why the looping worker never passes the epoch
-   is not known. Its own module, to be briefed: a failing test first,
-   and the change starts in the model. The tests of 168 step around it;
-   older waits that loop in yield (`TaskGroupTest>>await:`) pass.
+   four or eight workers. By reading and a second probe (a loop with
+   no yield does not do it): a worker moves its epoch word at a slow
+   poll or a wait, a slice's start sets the poll's countdown anew, and
+   a worker that yields and takes the same Process again reaches
+   neither. If so, any worker that switches Processes often does the
+   same while the others are busy; not shown. Briefed
+   (`docs/modules/epoch-progress.md`), not built: a failing test
+   first, and the change starts in the model. The tests of 168 step
+   around it; older waits that loop in yield
+   (`TaskGroupTest>>await:`) pass.
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
    classes are kernel classes and the arrow takes every receiver
