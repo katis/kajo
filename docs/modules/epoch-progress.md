@@ -282,6 +282,20 @@ With `--young stw` every cell of every shape is done, 3 of 3, but
 
 Parts 2 to 5, 2026-12-31. Work files in `~/kajo-scratch/epoch-progress/`.
 
+**What is not met, first.**
+
+ - The cost rule's first reading of one row was over the bound: the two
+   Processes that wake each other read 1.021 of the base, the control 1.008.
+   Under the clause written before for a near row it ran again with five runs
+   and read 1.012, the control 1.020. Both are kept below.
+ - The seeded build was not run. Its held seeds (`variantGateSeeds`) are an
+   expected result this change can move: the epoch and a worker's word are
+   scheduling points there (`VMWord`), so every slice's start has two points
+   more and the same seed gives another interleaving.
+ - `yieldHigh` with one worker still stands, 18 runs of 18, as it must: the
+   scheduler's priority rule, seen in part 1. The count written before said
+   so before any run after the fix, in an amendment.
+
 **The fix.** One line at the top of `runSlice` (`Workers/Run.swift`): the
 worker's epoch word moves as at a slow poll (`epochAdvance`: E acquire, the
 word release). It is the brief's first way. Every slice begins there: a
@@ -344,11 +358,61 @@ progress of the allocating Process: 20 of 20 in a debug build, 5 of 5 beside
 twelve busy loops, 20 of 20 in a release build, each with 15 to 18
 collections against the 3 a run must have (`runs/new-*.txt`).
 
+**The table of rule 2 again** (`part1/table-head.md`): 720 runs, 702 done and
+the 18 above. The longest epoch wait of any run is 9.9 ms, with eight workers;
+with two to four it is at most 0.1 ms, where the loop's whole length stood
+before. The streams of short Processes, up to 371 ms before, read at most
+0.1 ms. The main session's probe (`runs/probe-head.txt`): with two workers its
+yield arm is done after 41 106 yields, the longest wait 0.001 ms, where it
+gave up at 3 000 000.
+
+**The cost** (rule 6; `cost/rule.txt`, written before the builds;
+`cost/bench.txt`): aligned builds, the base built twice, three runs an arm
+with the arms' order rotated, the median. Nothing of Kajo ran beside it.
+`interpret` and `runSlice` start at the same addresses in all three builds.
+`yield` is 30 000 000 yields on one worker, `pair` 8 000 000 exchanges between
+two Processes on one worker.
+
+| row | base ms (fastest) | control / base | head / base | fastest head / base | instructions head / base | slices | checksums |
+|---|--:|--:|--:|--:|--:|--:|---|
+| yield:1 | 1733.4 (1732.2) | 1.002 | 1.013 | 1.012 | 1.0128 | 30000002 | equal |
+| pair:1 | 2005.3 (2002.8) | 1.008 | 1.021 | 1.004 | 1.0077 | 16000002 | equal |
+| alloc:1 | 2812.9 (2806.6) | 1.000 | 0.997 | 0.999 | 1.0000 | 1 | equal |
+| alloc:8 | 442.9 (429.5) | 0.986 | 0.980 | 1.006 | 1.0029 | 8 | equal |
+| arith:1 | 1788.3 (1740.3) | 0.999 | 0.999 | 1.002 | 1.0000 | 1 | equal |
+| arith:8 | 247.2 (247.2) | 1.000 | 1.000 | 1.000 | 1.0000 | 8 | equal |
+| fib:1 | 1358.9 (1356.4) | 0.999 | 0.998 | 0.999 | 1.0000 | 1 | equal |
+| fib:8 | 178.3 (177.9) | 0.999 | 1.000 | 1.001 | 1.0000 | 8 | equal |
+| ivars:1 | 1783.1 (1782.2) | 1.000 | 1.000 | 0.998 | 1.0000 | 1 | equal |
+| ivars:8 | 233.2 (233.1) | 1.000 | 1.000 | 1.000 | 1.0000 | 8 | equal |
+| sends:1 | 1647.6 (1647.2) | 1.002 | 1.003 | 1.002 | 1.0000 | 1 | equal |
+| sends:8 | 216.6 (216.3) | 1.002 | 1.000 | 1.001 | 1.0000 | 8 | equal |
+| storeheavy:1 | 2074.3 (2073.0) | 1.000 | 1.000 | 1.000 | 1.0000 | 1 | equal |
+| storeheavy:8 | 271.5 (271.4) | 1.000 | 1.000 | 1.000 | 1.0000 | 8 | equal |
+| st-closures:1 | 3199.0 (3190.0) | 0.995 | 0.997 | 0.999 | 1.0000 | 2 | equal |
+| st-closures:8 | 414.4 (413.5) | 1.004 | 1.004 | 0.999 | 1.0000 | 9 | equal |
+| st-ivars:1 | 1781.4 (1780.9) | 1.000 | 1.000 | 1.000 | 1.0000 | 2 | equal |
+| st-ivars:8 | 232.9 (232.6) | 1.002 | 1.001 | 1.001 | 1.0000 | 9 | equal |
+| st-sends:1 | 1370.6 (1370.6) | 1.002 | 1.001 | 1.000 | 1.0000 | 2 | equal |
+| st-sends:8 | 180.2 (179.9) | 0.999 | 0.999 | 0.999 | 1.0000 | 9 | equal |
+
+Again with five runs, for the near row (`cost/near.txt`):
+
+| row | base ms (fastest) | control / base | head / base | fastest head / base | instructions head / base | slices | checksums |
+|---|--:|--:|--:|--:|--:|--:|---|
+| yield:1 | 1734.4 (1733.1) | 1.000 | 1.012 | 1.011 | 1.0127 | 30000002 | equal |
+| pair:1 | 2003.9 (1994.7) | 1.020 | 1.012 | 1.007 | 1.0077 | 16000002 | equal |
+
+A slice's start costs 16 instructions and about 0.7 ns of the 58 ns of a
+yield. The kernels run one slice a worker, or two; their rows are controls.
+
 **What was run**: the VM's suites for the young collection, relocation,
 marking, the nursery, the workers and Processes in the release test build
 (267 tests, `runs/suites-release.txt`), the random programs with ten seeds a
 configuration (`runs/random-release.txt`), `just model-check`
-(`model/model-check.txt`), `just arc-check` (`runs/arc-check.txt`). A debug
+(`model/model-check.txt`), `just arc-check` (`runs/arc-check.txt`), the
+kernel's tests with two and with eight workers
+(`runs/kernel-test-w2.txt`, `-w8.txt`). A debug
 run of the same suites was stopped at 53 tests passed and none failed, for
 its length. Not run, for after the review: `just check` and every other gate,
 every sanitizer.
