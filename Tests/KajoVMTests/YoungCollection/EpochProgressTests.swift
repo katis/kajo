@@ -5,13 +5,16 @@
 // and a young collection on another worker waited for it as long as that went
 // on.
 //
-// What ends a test is progress, never a clock and never a count that runs
-// on without the allocating Process. Each loop counts its rounds by the
-// worker it runs on, and the test watches the VM's words: a worker *stood*
-// when it made `standRounds` more rounds while E and its own word stayed the
-// same with the word below E (`watch`). A round has at least one poll, so
-// that many rounds hold a slice's start or a slow poll, and either would have
-// taken E. A thread off the CPU makes no rounds, so no load can show it.
+// What ends a test is progress, never a clock and never a fixed amount of
+// work: the allocating Process and the loops go on until the test ends them.
+// Each loop counts its rounds by the worker it runs on, and the test watches
+// the VM's words. A worker *stood* when it made `standRounds` more rounds
+// while E and its own word stayed the same, the word below E and not 0
+// (`watch`). A round has at least one poll, so that many rounds hold a slice's
+// start or a slow poll, and with the rule either takes E: a thread off the
+// CPU makes no rounds, so load alone cannot make a worker stand. And a test
+// that no worker stood passes only when a worker made as many rounds between
+// the first and the last of the collections it saw: room for a stand.
 
 #if canImport(Darwin)
 import Darwin
@@ -22,39 +25,29 @@ import Synchronization
 import Testing
 @testable import KajoVM
 
-/// Globals: 11 set when the allocating Process has ended, 13 and 14 the
-/// Semaphores, 15 set by the test to end the loops, 17 set when the pair's
-/// loop has ended, 20 + w the rounds made on worker w, 40 + i set when loop i
-/// has begun.
+/// Globals: 13 and 14 the Semaphores, 15 set by the test to end every loop,
+/// 17 set when the pair's loop has ended, 20 + w the rounds made on worker w,
+/// 40 + i set when loop i has begun.
 private let progressSrc = """
-; t0 = n, t1 = i: n Arrays of 8, then global 11 := 1
-method UndefinedObject progressAllocate: temps=1
-  push_int 1
-  store_temp 1
+; Arrays of 8 until global 15 is set
+method UndefinedObject progressAllocate temps=0
 loop:
-  push_temp 1
-  push_temp 0
-  le
-  jump_if_false done
+  push_nil
+  push_int 15
+  send globalAt: 1
+  push_nil
+  identical
+  jump_if_false ended
   push_lit @Array
   push_int 8
   send new: 1
   pop
-  push_temp 1
-  push_int 1
-  add
-  store_temp 1
   jump loop
-done:
-  push_nil
-  push_int 11
-  push_int 1
-  send globalAt:put: 2
-  pop
+ended:
   push_int 0
   return_top
 end
-; Yield until global 11 or 15 is set: answers the rounds.
+; Yield until global 15 is set: answers the rounds.
 ; t0 = the loop's number, t1 = rounds, t2 = 20 + the worker
 method UndefinedObject progressYield: temps=2
   push_int 0
@@ -67,12 +60,6 @@ method UndefinedObject progressYield: temps=2
   send globalAt:put: 2
   pop
 loop:
-  push_nil
-  push_int 11
-  send globalAt: 1
-  push_nil
-  identical
-  jump_if_false ended
   push_nil
   push_int 15
   send globalAt: 1
@@ -119,12 +106,6 @@ method UndefinedObject progressPair: temps=2
   send globalAt:put: 2
   pop
 loop:
-  push_nil
-  push_int 11
-  send globalAt: 1
-  push_nil
-  identical
-  jump_if_false ended
   push_nil
   push_int 15
   send globalAt: 1
@@ -212,17 +193,22 @@ private enum Shape: String, CaseIterable, Sendable {
     case mainTurn
 }
 
-/// The collections the allocating Process must have had, and the rounds a
-/// worker makes behind the epoch before it is said to stand: ten times the
-/// polls between two slow polls (`pollEvery`, 1024 here).
-private let wantedCollections: UInt64 = 3
+/// The rounds a worker makes behind the epoch before it is said to stand: ten
+/// times the polls between two slow polls (`pollEvery`, 1024 here).
 private let standRounds: Int64 = 10_240
+/// What a run in which no worker stands must have had before it may end: so
+/// many collections beside the loops, and on one worker so many rounds
+/// between the first of them and the last.
+private let wantedCollections: UInt64 = 3
+private let wantedRounds = standRounds
 
 /// A worker that stood: the words as they were read then.
 private struct Stand: Equatable, CustomStringConvertible {
     var worker: Int, epoch: UInt64, word: UInt64, rounds: Int64
-    /// The nurseries whose collection was past its finish and not done:
-    /// between the two are only the sweep and the wait for the epoch.
+    /// The nurseries whose collection was not done and not collecting: past
+    /// its finish, in the sweep or the wait for the epoch, or for an instant
+    /// while it opens. With a word below E the first is meant: E is above it
+    /// because a collection has reached its wait.
     var waiting: [Int]
     var description: String { "worker \(worker) made \(rounds) rounds with its word at \(word) and E at \(epoch), waiting nurseries \(waiting)" }
 }
@@ -234,34 +220,75 @@ private func waitingNurseries(_ vm: VM) -> [Int] {
     }
 }
 
-/// Watch until the allocating Process has ended (nil) or a worker stands.
-/// With no stop: a stop waits for the collection that stands, and would hang
-/// here, and its poll would move the words that are watched.
-/// The rounds are read before and after the two words: the later sample's
-/// count before its words, the earlier one's after, so every round of the
-/// difference was made between the two looks at the same two words. The
-/// epoch only grows and a word only takes it, so equal at both looks is
-/// unmoved between them.
-private func watch(_ rt: Runtime, workers: Range<Int>) -> Stand? {
+/// What a run is watched for.
+private enum Until { case aWorkerStands, enoughWasSeen }
+
+/// What the watch saw.
+private struct Seen {
+    var stand: Stand? = nil
+    /// The epochs passed since the allocating Process was spawned: with no
+    /// marking cycle, the collections that reached their wait.
+    var collections: UInt64 = 0
+    /// The most rounds one worker made between the first of them and the
+    /// last.
+    var rounds: Int64 = 0
+}
+
+/// Watch until a worker stands, or (`enoughWasSeen`) until the wanted
+/// collections and rounds were seen. With no stop: a stop waits for the
+/// collection that stands, and would hang here, and its poll would move the
+/// words that are watched.
+///
+/// A stand: the rounds are read before and after the two words, the later
+/// look's count before its words, the earlier one's after, so every round of
+/// the difference was made between two looks at the same two words. E only
+/// grows. A word takes E, `quiescentEpoch` (never below E) or, on the way into
+/// the VM and out of a wait, 0 for a moment; E starts at 1, so a word that
+/// stands is never 0, and a 0 is not behind. Any other word was E once, and
+/// comes back to an old value never: equal at both looks is unmoved.
+///
+/// The rounds beside: the first look after the first epoch reads its counts
+/// after E; when a later look finds E moved, the counts of the look before it
+/// were read while E had not moved yet. The difference lies between the two.
+private func watch(_ rt: Runtime, workers: Range<Int>, from start: UInt64, until: Until) -> Seen {
     let vm = rt.vm
     func rounds(_ w: Int) -> Int64 { vm.globalNow(20 + w).smallIntegerValue }
     var behind: [Int: (epoch: UInt64, word: UInt64, rounds: Int64)] = [:]
-    // The ceiling is for a fault this test does not name (nothing ends and
-    // nothing stands): a failure of its own, never read as either answer.
+    var seen = Seen()
+    var first: [Int64]? = nil, last: [Int64] = [], lastEpoch = start
+    // The ceiling is for a fault this test does not name (what is watched for
+    // never comes): a failure of its own, never read as either answer.
     let end = now() + 1_800_000_000_000
-    while vm.globalNow(11) == rt.image.nilObject {
+    while true {
         if now() > end {
-            Issue.record("neither ended nor stood in 1800 s: \(vm.collectorNow), behind \(behind)")
-            return nil
+            Issue.record("not seen in 1800 s: \(until), so far \(seen); \(vm.collectorNow), behind \(behind)")
+            return seen
         }
+        // Every Process goes on until the test ends it.
+        if vm.counters[.terminations] > 0 {
+            Issue.record("a Process ended before the test ended it (process errors \(vm.counters[.processErrors])), so far \(seen)")
+            return seen
+        }
+        let counts = workers.map(rounds)
+        atomicMemoryFence(ordering: .sequentiallyConsistent)
+        let e = vm.globalEpoch
+        if e != lastEpoch {
+            atomicMemoryFence(ordering: .sequentiallyConsistent)
+            if let first { seen.rounds = zip(last, first).map { $0 - $1 }.max() ?? 0 } else { first = workers.map(rounds) }
+            seen.collections = e - start
+            lastEpoch = e
+            if until == .enoughWasSeen && seen.collections >= wantedCollections && seen.rounds >= wantedRounds { return seen }
+        }
+        last = counts
         for w in workers {
             let before = rounds(w)
             atomicMemoryFence(ordering: .sequentiallyConsistent)
             let epoch = vm.globalEpoch, word = vm.epochWord(worker: w)
-            guard word < epoch else { behind[w] = nil; continue }
+            guard word != 0, word < epoch else { behind[w] = nil; continue }
             if let b = behind[w], b.epoch == epoch, b.word == word {
                 if before - b.rounds >= standRounds {
-                    return Stand(worker: w, epoch: epoch, word: word, rounds: before - b.rounds, waiting: waitingNurseries(vm))
+                    seen.stand = Stand(worker: w, epoch: epoch, word: word, rounds: before - b.rounds, waiting: waitingNurseries(vm))
+                    return seen
                 }
                 continue
             }
@@ -270,13 +297,12 @@ private func watch(_ rt: Runtime, workers: Range<Int>) -> Stand? {
         }
         usleep(200)
     }
-    return nil
 }
 
 /// Runs `shape`: the loops first, then, once each has begun, the allocating
-/// Process beside them. Answers the worker that stood, if one did, and
-/// prints what it compared.
-private func standing(_ shape: Shape, _ configure: (inout VMConfig) -> Void = { _ in }) throws -> Stand? {
+/// Process beside them, until the watch has what it waits for. Answers what
+/// it saw, and prints it beside what is wanted.
+private func run(_ shape: Shape, until: Until, _ configure: (inout VMConfig) -> Void = { _ in }) throws -> Seen {
     let background = shape == .threeYields ? 4 : shape == .mainTurn ? 1 : 2
     let rt = try Runtime(progressSrc, background: background, pollEvery: 1024, start: false, configure: { c in
         c.nursery.bytes = 1 << 19
@@ -305,45 +331,52 @@ private func standing(_ shape: Shape, _ configure: (inout VMConfig) -> Void = { 
     // ends with its Process.
     let turn = shape == .mainTurn ? TestThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) } : nil
     #expect(eventually(600) { loops.indices.allSatisfy { vm.globalNow(40 + $0) != rt.image.nilObject } })
-    let allocates = rt.spawn("progressAllocate:", [int(100_000)])
-    let stand = watch(rt, workers: 0..<(background + 1))
+    let start = vm.globalEpoch
+    let allocates = rt.spawn("progressAllocate")
+    let seen = watch(rt, workers: 0..<(background + 1), from: start, until: until)
     vm.setGlobalNow(15, int(1))
     rt.waitAllTerminatedOnProgress("epochProgress.\(shape.rawValue)")
     turn?.join()
     let rounds = loops.map { rt.result($0) }
     #expect(rt.result(allocates) == 0)
     vm.shutdown()
-    let collections = vm.youngCounters.collectionsLocal
     let wait = vm.youngLog.map(\.epochWaitNs).max() ?? 0
-    print("epoch-progress \(shape.rawValue) stood=\(stand.map { "\($0)" } ?? "none") standRounds=\(standRounds) rounds=\(rounds) collections=\(collections) wanted=\(wantedCollections) slices=\(vm.counters[.slices]) stops=\(vm.counters[.stops]) longestEpochWaitMs=\(Double(wait) / 1e6)")
-    #expect(collections >= wantedCollections)
-    #expect(rounds.allSatisfy { $0 > 0 })
+    print("epoch-progress \(shape.rawValue) stood=\(seen.stand.map { "\($0)" } ?? "none") standRounds=\(standRounds) collectionsBeside=\(seen.collections) wantedCollections=\(wantedCollections) roundsBeside=\(seen.rounds) wantedRounds=\(wantedRounds) roundsInAll=\(rounds) collections=\(vm.youngCounters.collectionsLocal) slices=\(vm.counters[.slices]) stops=\(vm.counters[.stops]) longestEpochWaitMs=\(Double(wait) / 1e6)")
     rt.stop(shutdown: false)
-    return stand
+    return seen
+}
+
+/// No worker stood, and one had the room to.
+private func expectNoStand(_ seen: Seen) {
+    #expect(seen.stand == nil)
+    #expect(seen.collections >= wantedCollections)
+    #expect(seen.rounds >= wantedRounds)
 }
 
 @Suite(.serialized) struct AWorkersEpochWordMovesWhileItRuns {
     @Test(arguments: Shape.allCases)
     fileprivate func aYoungCollectionEndsBesideShortSlices(_ shape: Shape) throws {
-        #expect(try standing(shape) == nil)
+        expectNoStand(try run(shape, until: .enoughWasSeen))
     }
 
     /// The broken variant (`sliceKeepsEpoch`, the code at 27fd6159), in
     /// every shape: the fault itself. The loop's worker went on for ten
     /// thousand rounds with its word below E, and a collection was waiting.
+    /// The allocating Process goes on until then, however late the loop's
+    /// worker comes into the VM.
     @Test(arguments: Shape.allCases)
     fileprivate func withTheWordKeptAcrossSlicesTheCollectionStands(_ shape: Shape) throws {
-        let stand = try #require(try standing(shape) { $0.young.testSwitches.sliceKeepsEpoch = true })
+        let stand = try #require(try run(shape, until: .aWorkerStands) { $0.young.testSwitches.sliceKeepsEpoch = true }.stand)
         #expect(stand.word < stand.epoch && stand.rounds >= standRounds && !stand.waiting.isEmpty)
     }
 
     /// The mechanism, by its other end: with the variant, a slow poll in
     /// every slice moves the word all the same.
     @Test func withASlowPollInEverySliceTheCollectionEnds() throws {
-        #expect(try standing(.yield) {
+        expectNoStand(try run(.yield, until: .enoughWasSeen) {
             $0.pollEvery = 2
             $0.young.testSwitches.sliceKeepsEpoch = true
-        } == nil)
+        })
     }
 
     /// The word itself: the epoch moves while one worker runs nothing but
@@ -388,7 +421,7 @@ private func wordAfterSlices(_ configure: (inout VMConfig) -> Void = { _ in }) t
     let epoch = rt.vm.globalEpoch
     moreSlices(rt, 1000)
     let word = rt.vm.epochWord(worker: 1)
-    rt.vm.setGlobal(11, int(1))
+    rt.vm.setGlobal(15, int(1))
     rt.waitAllTerminatedOnProgress("epochProgress.word")
     rt.stop()
     return (before, epoch, word)
@@ -405,7 +438,6 @@ private func blocksLeft(_ mode: YoungMode, _ configure: (inout VMConfig) -> Void
     })
     rt.sparseCycle()
     rt.vm.setGlobal(21, int(0))
-    rt.vm.setGlobal(11, rt.image.nilObject)
     rt.start()
     rt.spawn("progressYield:", [int(0)])
     moreSlices(rt, 1000)
@@ -415,7 +447,7 @@ private func blocksLeft(_ mode: YoungMode, _ configure: (inout VMConfig) -> Void
     moreSlices(rt, 1000)
     rt.vm.freePendingNow()
     let left = rt.vm.pendingBlocksNow.count
-    rt.vm.setGlobal(11, int(1))
+    rt.vm.setGlobal(15, int(1))
     rt.waitAllTerminatedOnProgress("epochProgress.relocation")
     rt.stop()
     return (evacuated, left)

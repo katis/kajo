@@ -243,11 +243,11 @@ inside a collection spins with yields (a 20 µs sleep every 64 spins); it
 runs only while a collection is open. It asks nobody: it ends because every
 worker's word moves by the worker's own progress, at its slow polls and,
 since 2026-12-31 (docs/modules/epoch-progress.md), at every slice's start.
+Until then workers whose slices each ended before a slow poll and that
+always had a next Process kept it waiting for as long as that went on.
 A worker in a blocking region is the exception: it keeps its word, the wait
 has no proxy for it as a round has, and a host call that lasts keeps every
 other worker's young collection from ending for as long (open).
-Until then workers whose slices each ended before a slow poll and that
-always had a next Process kept it waiting for as long as that went on.
 
 ## The model and the code
 

@@ -365,22 +365,36 @@ sees the worker stand under it, in every shape; the test of the word and the tes
 relocator's blocks turn it on too. The row is YOUNG-15. The switch took a
 byte of padding: no field after it moved.
 
-**The tests** (`EpochProgressTests.swift`), as they are since the review. In
-their first form a loop gave up after 1 000 000 yields with no progress of
-the allocating Process; in a release build that is 0.09 s, which a thread off
-the CPU reaches, and the broken variant passed for any reason a loop gave up.
-Now each loop counts its rounds by the worker it runs on, and the test reads
-the VM's words with no stop: a worker *stood* when it made 10 240 more rounds
-while E and its own word stayed the same with the word below E. A round has a
-poll in it, so that many hold a slice's start or a slow poll (every 1024
-polls), and with the rule either takes E: a thread off the CPU makes no
-rounds and shows nothing. The broken variant asserts exactly that reading,
-and that a collection was past its finish and not done at that moment, in all
-four shapes. The allocating Process starts only when every loop has begun.
+**The tests** (`EpochProgressTests.swift`), as they are since the two
+readings of the review. In their first form a loop gave up after 1 000 000
+yields with no progress of the allocating Process; in a release build that is
+0.09 s, which a thread off the CPU reaches. In their second the allocating
+Process made 100 000 objects, which fit in one slice: with the loop's worker
+late into the VM it had ended before the two met, so the variant could fail
+with the fault in place and the fixed arm pass having shown nothing. Now
+nothing in a run is a fixed amount: the loops and the allocating Process go
+on until the test ends them.
+
+ - Each loop counts its rounds by the worker it runs on, and the test reads
+   the VM's words with no stop. A worker *stood* when it made 10 240 more
+   rounds while E and its own word stayed the same, the word below E and not 0
+   (a worker stores 0 for a moment on its way in; E starts at 1). A round has
+   a poll in it, so that many hold a slice's start or a slow poll (every 1024
+   polls), and with the rule either takes E.
+ - The broken variant runs until a worker stands, in all four shapes, and
+   asserts that reading and that a collection was not done at that moment.
+ - The fixed arm, and the arm with a slow poll in every slice, run until three
+   collections were made and one worker made 10 240 rounds between the first
+   of them and the last, and assert both: as many rounds as a stand takes.
+ - A Process that ends before the test ends it is a failure at once; what
+   never comes is one after 1800 s.
+
 20 of 20 in a debug build, 20 of 20 in a release build, and 20 of 20 of each
-beside twelve busy loops (`runs/ar-*.txt`). The variant stood in 320 runs of
-320. A loop of the fixed arm made up to 1 121 427 rounds in a loaded release
-run and stood in none: more rounds than the whole of the old give-up count.
+beside twelve busy loops (`runs/br-*.txt`): the variant stood in 320 runs of
+320, and no worker stood in the 400 others, each with at least 10 242 rounds
+beside at least 3 collections. In a scratch copy that delays an idle worker
+after its wake, 5 of 5 at 0, 3 and 20 ms (`runs/wake-*.txt`): at 20 ms a stand
+came as late as E at 124, after 122 collections nobody held up.
 
 **The table of rule 2 again** (`part1/table-head.md`): 720 runs, 702 done and
 the 18 above. The longest epoch wait of any run is 9.9 ms, with eight workers;
@@ -453,11 +467,10 @@ every sanitizer.
    the main worker): `epochsDuringCall=[2, 2, 2, 2] mainWord=1
    collections=18 longestEpochWaitMs=2012.348458`. A region that is quiescent
    is a newly moved word: a module of its own, model first.
- - A budget check is also where a main worker's turn drains outside signals,
-   where the JIT counts, where a runner over the cap gives way and where the
-   deadline is read. A worker with short slices alone reaches none of these
-   within a turn. None is waited for by another thread without its own bound:
-   a turn ends at its budget, which its loop reads between slices.
+ - A budget check is also where outside signals are drained inside a main
+   turn and where the JIT counts, and a worker with short slices alone
+   reaches none within a turn. No other thread waits for either without a
+   bound: a turn ends at its budget, which its loop reads between slices.
  - A long byte primitive moves the word between chunks only while the flag
    word is set, so a collection may wait for the rest of one such primitive.
    It ends with the primitive.
