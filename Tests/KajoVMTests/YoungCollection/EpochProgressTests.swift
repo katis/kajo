@@ -15,7 +15,12 @@
 // CPU makes no rounds, so load alone cannot make a worker stand. And a test
 // that no worker stood passes only when a worker made as many rounds as a
 // stand takes and then went on through the wanted collections, making rounds
-// between each and the next: each had to wait for that worker's word.
+// between each and the next: each of them found that worker running since
+// the last. With the fault, a worker that always has a next Process gets past
+// one at most. (A collection counted so is not shown to have waited for that
+// worker: while another worker is not yet in the VM, one worker runs the
+// loop and the allocating Process in turn, a round a slice. That passes with
+// the fault only if the other stays out for the whole of it, 17 s or more.)
 
 #if canImport(Darwin)
 import Darwin
@@ -239,9 +244,10 @@ private struct Seen {
 }
 
 /// Watch until a worker stands, or (`enoughWasSeen`) until a worker has gone
-/// through the wanted collections after its wanted rounds. With no stop: a stop waits for the
-/// collection that stands, and would hang here, and its poll would move the
-/// words that are watched.
+/// through the wanted collections after its wanted rounds. With no stop: a
+/// stop waits for the collection that stands, and would hang here, and its
+/// poll would move the words that are watched. It says where it is once a
+/// minute, so a run that is cut off from outside leaves its reason.
 ///
 /// A stand: the rounds are read before and after the two words, the later
 /// look's count before its words, the earlier one's after, so every round of
@@ -277,10 +283,15 @@ private func watch(_ rt: Runtime, workers: Range<Int>, from start: UInt64, until
     // The ceiling is for a fault this test does not name (what is watched for
     // never comes): a failure of its own, never read as either answer.
     let end = now() + 1_800_000_000_000
+    var said = now()
     while true {
         if now() > end {
             Issue.record("not seen in 1800 s: \(until), so far \(seen); \(vm.collectorNow), behind \(behind)")
             return seen
+        }
+        if now() - said > 60_000_000_000 {
+            print("epoch-progress watching for \(until): so far \(seen); \(vm.collectorNow), behind \(behind)")
+            said = now()
         }
         // Every Process goes on until the test ends it.
         if vm.counters[.terminations] > 0 {

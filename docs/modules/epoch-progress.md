@@ -480,8 +480,9 @@ every sanitizer.
    inside a main turn; the turn ends at its budget, which its loop reads
    between slices. And the JIT's ticks and its flush after a publication
    (`jitBudgetCheck`; calls are counted elsewhere, where native code leaves
-   for a method with none). By reading, the late flush costs speed and no
-   fault, and no thread waits for it: a method bound while the worker holds it
+   for a method with none). So an interpreted method that runs only in short
+   slices gets no tick and is asked for by its calls out of native code
+   alone. By reading, the late flush costs speed and no fault, and no thread waits for it: a method bound while the worker holds it
    in its lookup cache stays interpreted at a send until the line is taken by
    another or a stop flushes the caches. A frame of a bound method still
    enters its native code at a slice's start (`drive`). How much speed it
