@@ -171,3 +171,109 @@ tests; the broken variant; the VM's suites for the young collection,
 relocation and the workers; the probe. Then the review. The fast gate
 after the review, when the main session says go; `tsan-load`, `linux`
 and the seeded build are the main session's and the night's.
+
+## As measured
+
+Part 1, 2026-12-31, on 27fd6159, before any change under `Sources/`. Work
+files in `~/kajo-scratch/epoch-progress/`.
+
+**What did not hold, first.**
+
+ - "A slice's start sets the countdown to 1 when the worker's attention word
+   is set, which is how a stop and an open round are seen at once." Two words
+   have that name. The one `runSlice` reads (`WorkerShared.attention`) is a
+   terminate or an interrupt asked for one Process. Stops and rounds are in
+   the flag word, which every poll loads whatever the countdown is
+   (`safepointFlag`; `pollSlow`'s first load). The mechanism does not rest on
+   the sentence.
+ - "A stream of short Processes would do the same": it does not stand. Each
+   Process forked is an allocation, so the streaming worker's own nursery
+   fills, and its own collection's waits move its word. The other collection
+   waits as long as that takes: up to 5 ms with two workers and 0.36 s with
+   eight (`chains`).
+ - The list of places that move the word was short, not wrong: also
+   `serviceRounds`, `byteWorkPoll` when the flag word is not 0, a C call that
+   goes away and comes back, and a collector's service points. A loop of
+   yields reaches none of them.
+
+**The mechanism is shown.** The tests are
+`Tests/KajoVMTests/YoungCollection/EpochProgressTests.swift`, run on this
+commit's `Sources/` (`red/swift-red-debug.txt`):
+
+| test | read |
+|---|---|
+| two workers, a loop of yields | gave up after 1 003 405 yields, 1 000 000 of them with no progress of the allocating Process; the epoch wait 3.1 s, the loop's length |
+| two workers, two Processes that wake each other | gave up after 1 001 408 rounds |
+| four workers, three loops of yields | gave up |
+| one turn of the main worker with a Process that yields | gave up: inside a long turn it is a worker like the others |
+| the first again with `pollEvery` 2, so that every slice has a slow poll | ends after 16 177 yields, the longest epoch wait 0.004 ms |
+| the word itself: the epoch goes from 1 to 2 beside a loop of yields | 1000 slices later the word is still 1 |
+
+The fifth row is what forces the reading: nothing differs but whether a slice
+reaches a slow poll.
+
+**The table of rule 2** (`part1/table.sh`, `part1/table-base.md`): each cell
+three runs, relocation on; the time is the longest epoch wait. "Stood": a
+loop made 1 000 000 rounds before the allocating Process ended. `yields`,
+`pairs`, `chains`, `yieldLow` and `yieldHigh` run one loop for each worker but
+one; `yieldLow` and `yieldHigh` at a lower and a higher priority than the
+allocating Process.
+
+| shape | young | engine | 1 | 2 | 3 | 4 | 8 |
+|---|---|---|---|---|---|---|---|
+| yield | offload | interpreter | done 3 | STOOD 3 (92.8 ms) | done 3 (2.4 ms) | done 3 (0.7 ms) | done 3 (0.1 ms) |
+| yields | offload | interpreter | done 3 | STOOD 3 (101.5 ms) | STOOD 3 (345.9 ms) | STOOD 3 (1127.9 ms) | STOOD 3 (1880.6 ms) |
+| pair | offload | interpreter | done 3 | STOOD 3 (312.8 ms) | done 3 (0.2 ms) | done 3 (0.2 ms) | done 3 (0.3 ms) |
+| pairs | offload | interpreter | done 3 | STOOD 3 (331.7 ms) | STOOD 3 (1147.9 ms) | STOOD 3 (3980.5 ms) | STOOD 3 (5967.0 ms) |
+| chain | offload | interpreter | done 3 | done 3 (5.4 ms) | done 3 (0.1 ms) | done 3 (0.1 ms) | done 3 (0.1 ms) |
+| chains | offload | interpreter | done 3 | done 3 (4.7 ms) | done 3 (27.5 ms) | done 3 (71.5 ms) | done 3 (359.1 ms) |
+| yieldLow | offload | interpreter | done 3 | STOOD 3 (91.4 ms) | STOOD 3 (349.9 ms) | STOOD 3 (1111.2 ms) | STOOD 3 (1911.4 ms) |
+| yieldHigh | offload | interpreter | STOOD 3 | STOOD 3 (93.2 ms) | STOOD 3 (344.0 ms) | STOOD 3 (1118.2 ms) | STOOD 3 (1790.4 ms) |
+| yield | offload | JIT hot | done 3 | STOOD 3 (102.6 ms) | done 3 (0.8 ms) | done 3 (0.7 ms) | done 3 (0.1 ms) |
+| yield | offload | compiled | done 3 | STOOD 3 (88.7 ms) | done 3 (0.7 ms) | done 3 (0.4 ms) | done 3 (0.2 ms) |
+| yields | offload | JIT hot | done 3 | STOOD 3 (105.6 ms) | STOOD 3 (353.0 ms) | STOOD 3 (1165.5 ms) | STOOD 3 (1865.0 ms) |
+| yields | offload | compiled | done 3 | STOOD 3 (89.9 ms) | STOOD 3 (285.6 ms) | STOOD 3 (958.1 ms) | STOOD 3 (1628.1 ms) |
+| pair | offload | JIT hot | done 3 | STOOD 3 (318.4 ms) | done 3 (0.3 ms) | done 3 (0.2 ms) | done 3 (0.1 ms) |
+| pair | offload | compiled | done 3 | STOOD 3 (276.3 ms) | done 3 (0.3 ms) | done 3 (0.2 ms) | done 3 (0.1 ms) |
+| pairs | offload | JIT hot | done 3 | STOOD 3 (322.9 ms) | STOOD 3 (1202.2 ms) | STOOD 3 (3967.3 ms) | STOOD 3 (6233.1 ms) |
+| pairs | offload | compiled | done 3 | STOOD 3 (259.6 ms) | STOOD 3 (900.8 ms) | STOOD 3 (3109.3 ms) | STOOD 3 (5902.9 ms) |
+| chain | offload | JIT hot | done 3 | done 3 (6.9 ms) | done 3 (0.2 ms) | done 3 (0.1 ms) | done 3 (0.2 ms) |
+| chain | offload | compiled | done 3 | done 3 (5.2 ms) | done 3 (0.1 ms) | done 3 (0.1 ms) | done 3 (0.1 ms) |
+| chains | offload | JIT hot | done 3 | done 3 (7.3 ms) | done 3 (30.9 ms) | done 3 (73.6 ms) | done 3 (371.0 ms) |
+| chains | offload | compiled | done 3 | done 3 (5.1 ms) | done 3 (26.2 ms) | done 3 (73.9 ms) | done 3 (366.4 ms) |
+| yieldLow | offload | JIT hot | done 3 | STOOD 3 (106.6 ms) | STOOD 3 (363.4 ms) | STOOD 3 (1167.6 ms) | STOOD 3 (1885.8 ms) |
+| yieldLow | offload | compiled | done 3 | STOOD 3 (79.6 ms) | STOOD 3 (285.8 ms) | STOOD 3 (936.6 ms) | STOOD 3 (1600.4 ms) |
+| yieldHigh | offload | JIT hot | STOOD 3 | STOOD 3 (104.1 ms) | STOOD 3 (354.7 ms) | STOOD 3 (1169.2 ms) | STOOD 3 (1846.3 ms) |
+| yieldHigh | offload | compiled | STOOD 3 | STOOD 3 (92.4 ms) | STOOD 3 (285.1 ms) | STOOD 3 (933.7 ms) | STOOD 3 (1598.4 ms) |
+
+With `--young stw` every cell of every shape is done, 3 of 3, but
+`yieldHigh` with one worker, which stands 3 of 3 in each engine.
+
+ - With `--young offload` every shape but the streams stands wherever each
+   other worker has a next Process, with two to eight workers, in all three
+   engines. "With any number of workers" is shown.
+ - `yieldHigh` with one worker stands with `--young stw` too and with no
+   epoch wait at all: the yielding Process has the higher priority and there
+   is no other worker. That is the scheduler's rule, not this fault.
+ - The first run of the JIT's arm was void: a bare `kajo run` interprets
+   (`engine=interpreter`). The arms are `--jit off`, `--jit hot` with
+   `jitLowered` above 0, and `--compile all` (`engine=compiled`).
+
+**What was not known.**
+
+ - *Relocation.* Its epoch is not waited for: `tryFreePending` looks and goes
+   on, after each block, during the sweep, and at every pause, which frees
+   all. So nothing stands; but beside a loop of yields no evacuated block is
+   freed by epoch, with `--young offload` and with `stw` (3 of 3 blocks still
+   held 1000 slices later, in both), until the next pause.
+ - *Other waits.* From the list of every wait and spin in `Sources/KajoVM`: a
+   stop asks through the flag word, a save through a stop, a run slot
+   through the watcher, the code epoch's word is quiescent as soon as a slice
+   ends (`drive`). None counts on a slow poll by itself. But a stop waits for
+   every open young collection (`waitForCollectionsLocked`), and so do the
+   next flip of the main worker and every later collection's opener once a
+   stop is wanted: they stand behind this one.
+ - *Native slices* start in `runSlice` and end as the interpreter's do
+   (`drive`); a compiled loop of yields stands as an interpreted one does.
+ - *What a worker holds between two slices*: nothing the rule protects; said
+   from the code at the fix ("As built").
