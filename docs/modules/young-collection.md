@@ -218,8 +218,10 @@ without.
 
 `blockingBegin` services owed rounds, then marks the worker blocking (under
 the mutex); inside, rounds are acknowledged by proxy with its flushed stack
-scanned, and its epoch word is kept. Users: the shell call (primitive 29,
-around the hook) and the test primitive 39 `slowPeek:`. `blockingEnd`
+scanned, and its epoch word is kept. Users: the views call (primitive 150)
+and the client's call (164), the shell call (29, around the hook), the image
+saver's write (`SavedProcesses.swift`), the opening of a C library
+(`ForeignCall.swift`), and the test primitive 39 `slowPeek:`. `blockingEnd`
 clears the mark (rounds opened meanwhile were acknowledged by proxy: the
 model's finding 5).
 
@@ -241,6 +243,9 @@ inside a collection spins with yields (a 20 µs sleep every 64 spins); it
 runs only while a collection is open. It asks nobody: it ends because every
 worker's word moves by the worker's own progress, at its slow polls and,
 since 2026-12-31 (docs/modules/epoch-progress.md), at every slice's start.
+A worker in a blocking region is the exception: it keeps its word, the wait
+has no proxy for it as a round has, and a host call that lasts keeps every
+other worker's young collection from ending for as long (open).
 Until then workers whose slices each ended before a slow poll and that
 always had a next Process kept it waiting for as long as that went on.
 

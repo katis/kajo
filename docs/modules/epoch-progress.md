@@ -179,6 +179,11 @@ files in `~/kajo-scratch/epoch-progress/`.
 
 **What did not hold, first.**
 
+ - "Every shape is tried": the table below is not every shape, which the
+   review found. A worker inside a blocking region (a host call, `blockingBegin`)
+   keeps its word for as long as the call lasts, and so holds another
+   worker's young collection, with any slices. It is older than this module,
+   is not cured by it, and is under "Seen beside it, not changed".
  - "A slice's start sets the countdown to 1 when the worker's attention word
    is set, which is how a stop and an open round are seen at once." Two words
    have that name. The one `runSlice` reads (`WorkerShared.attention`) is a
@@ -197,8 +202,9 @@ files in `~/kajo-scratch/epoch-progress/`.
    yields reaches none of them.
 
 **The mechanism is shown.** The tests are
-`Tests/KajoVMTests/YoungCollection/EpochProgressTests.swift`, run on this
-commit's `Sources/` (`red/swift-red-debug.txt`):
+`Tests/KajoVMTests/YoungCollection/EpochProgressTests.swift` in their first
+form, run on this commit's `Sources/` (`red/swift-red-debug.txt`; the review
+had their give-up count replaced, "As built"):
 
 | test | read |
 |---|---|
@@ -251,7 +257,12 @@ With `--young stw` every cell of every shape is done, 3 of 3, but
 
  - With `--young offload` every shape but the streams stands wherever each
    other worker has a next Process, with two to eight workers, in all three
-   engines. "With any number of workers" is shown.
+   arms. "With any number of workers" is shown.
+ - What each arm covers, by `nativeEntries` over `slices` in the kept rows:
+   `--compile all` entered native code once in every slice of every shape;
+   `--jit hot` in 1 to 16 percent of the slices of the cells that stood, so
+   it is mostly the interpreter with a compiler beside it. Native slices are
+   covered by the compiled arm.
  - `yieldHigh` with one worker stands with `--young stw` too and with no
    epoch wait at all: the yielding Process has the higher priority and there
    is no other worker. That is the scheduler's rule, not this fault.
@@ -304,7 +315,8 @@ background worker's, a slice of the main worker's turn, a test's
 (`runSlice` calls `drive` for all). The second way, a waiter that raises the
 attention word, is not added: no shape of the table and no form of the model
 stands without it, and it would add a reader's rule to a word with two
-meanings already.
+meanings already. It would not help the one shape known to stand still, a
+worker inside a blocking region, which polls no more than it begins slices.
 
 **The one place the word newly moves, and what the worker holds there.** From
 the code:
@@ -349,14 +361,26 @@ its `poll` in a run with no pause.
 (`YoungTestSwitches.sliceKeepsEpoch`), as every rule of the young collection
 has, and not a row of `scripts/broken-variants.sh`: that list is for variants
 a test process does not survive. `withTheWordKeptAcrossSlicesTheCollectionStands`
-sees the loop give up under it; the test of the word and the test of the
+sees the worker stand under it, in every shape; the test of the word and the test of the
 relocator's blocks turn it on too. The row is YOUNG-15. The switch took a
 byte of padding: no field after it moved.
 
-**The tests** (`EpochProgressTests.swift`), all bounded by rounds with no
-progress of the allocating Process: 20 of 20 in a debug build, 5 of 5 beside
-twelve busy loops, 20 of 20 in a release build, each with 15 to 18
-collections against the 3 a run must have (`runs/new-*.txt`).
+**The tests** (`EpochProgressTests.swift`), as they are since the review. In
+their first form a loop gave up after 1 000 000 yields with no progress of
+the allocating Process; in a release build that is 0.09 s, which a thread off
+the CPU reaches, and the broken variant passed for any reason a loop gave up.
+Now each loop counts its rounds by the worker it runs on, and the test reads
+the VM's words with no stop: a worker *stood* when it made 10 240 more rounds
+while E and its own word stayed the same with the word below E. A round has a
+poll in it, so that many hold a slice's start or a slow poll (every 1024
+polls), and with the rule either takes E: a thread off the CPU makes no
+rounds and shows nothing. The broken variant asserts exactly that reading,
+and that a collection was past its finish and not done at that moment, in all
+four shapes. The allocating Process starts only when every loop has begun.
+20 of 20 in a debug build, 20 of 20 in a release build, and 20 of 20 of each
+beside twelve busy loops (`runs/ar-*.txt`). The variant stood in 320 runs of
+320. A loop of the fixed arm made up to 1 121 427 rounds in a loaded release
+run and stood in none: more rounds than the whole of the old give-up count.
 
 **The table of rule 2 again** (`part1/table-head.md`): 720 runs, 702 done and
 the 18 above. The longest epoch wait of any run is 9.9 ms, with eight workers;
@@ -419,6 +443,16 @@ every sanitizer.
 
 **Seen beside it, not changed**
 
+ - **A blocking region keeps the epoch wait waiting** (the review). Rounds
+   are acknowledged by proxy there; the epoch wait has no proxy, and
+   `blockingBegin` keeps the word because a primitive may hold a body pointer
+   (39 does). So a host call that lasts keeps every other worker's young
+   collection from ending as long as it lasts. Users in the product:
+   primitives 150, 164 and 29, the image saver's write and the opening of a C
+   library. The review's run (`review/probe-hostcall.txt`, a 2 s host call on
+   the main worker): `epochsDuringCall=[2, 2, 2, 2] mainWord=1
+   collections=18 longestEpochWaitMs=2012.348458`. A region that is quiescent
+   is a newly moved word: a module of its own, model first.
  - A budget check is also where a main worker's turn drains outside signals,
    where the JIT counts, where a runner over the cap gives way and where the
    deadline is read. A worker with short slices alone reaches none of these

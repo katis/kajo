@@ -279,7 +279,8 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
 
 /// Wait until every participant's epoch word passed `s` (step 6). It asks
 /// nobody: a worker that runs moves its word at its slow polls and at every
-/// slice's start (`runSlice`), so within `pollEvery` polls. Waiting
+/// slice's start (`runSlice`). A worker in a blocking region moves it at
+/// neither: this wait lasts as long as the region does. Waiting
 /// workers are quiescent (amendment 14); a participant collector keeps its
 /// own word current and services rounds meanwhile, or two collectors
 /// waiting for each other's epochs would stall. A spin with yields: it

@@ -958,7 +958,13 @@ between two instructions (the finding on the 0 before E, above).
 the scheduler (that a worker always has a next Process is the loop itself), a
 slice's length (a slice in which the countdown runs out is the `poll`
 instruction, not in these programs), preemption, the main worker's turn, and
-native code. A wait that ends, but late (a stream of short Processes), is no
+native code. A blocking region always has its next step here
+(`blockingLoad`), so fairness ends every region: a host call that does not
+return, which in the code keeps the epoch wait waiting, shows as neither a
+livelock nor a deadlock (`call` has a form that returns only after the
+collection, `blockingLoad` has none). And the model's worker holds nothing at
+`slice` by construction: what a real slice leaves in the worker is argued
+from the code (the brief's "As built"), not checked. A wait that ends, but late (a stream of short Processes), is no
 cycle. It keeps every state with its steps in memory, so it is for some
 hundred thousand states; it ran on the eight forms and on `epochs`, `away`
 and `mainAway`, which have no cycle because no program loops. The earlier

@@ -270,13 +270,15 @@ by every turn.
 
 A slice's start sets the countdown to `pollEvery` again, so a worker whose
 slices each end sooner (a yield, a wait, a short Process) reaches no budget
-check for as long as it finds a next Process. Whatever must happen within
-`pollEvery` polls of a running worker therefore also happens at a slice's
-start or in the worker's loop: the epoch word moves in `runSlice`
-(docs/modules/epoch-progress.md, YOUNG-15), a background worker drains the
-external queue before each dequeue, and a terminate asked for is taken where
-its Process suspends. A stop and a round need neither: every poll loads the
-flag word.
+check for as long as it finds a next Process. Of what a budget check does,
+three things happen elsewhere too: the epoch word moves at a slice's start
+(`runSlice`; docs/modules/epoch-progress.md, YOUNG-15), a background worker
+drains the external queue before each dequeue, and a terminate asked for is
+taken where its Process suspends. The rest does not: a main worker's turn
+drains outside signals only at its start and at a budget check, and the
+JIT's counting happens at a budget check alone (the brief's "Seen beside it,
+not changed" has the list). A stop and a round need no budget check: every
+poll loads the flag word.
 
 `arm64` of the hot path (release build of `just arc-check`): at a send the
 poll is `ldr; subs; str; b.eq` on the countdown (`[x19, #0x130]`), then
