@@ -365,7 +365,7 @@ sees the worker stand under it, in every shape; the test of the word and the tes
 relocator's blocks turn it on too. The row is YOUNG-15. The switch took a
 byte of padding: no field after it moved.
 
-**The tests** (`EpochProgressTests.swift`), as they are since the two
+**The tests** (`EpochProgressTests.swift`), as they are since the three
 readings of the review. In their first form a loop gave up after 1 000 000
 yields with no progress of the allocating Process; in a release build that is
 0.09 s, which a thread off the CPU reaches. In their second the allocating
@@ -383,18 +383,26 @@ on until the test ends them.
    polls), and with the rule either takes E.
  - The broken variant runs until a worker stands, in all four shapes, and
    asserts that reading and that a collection was not done at that moment.
- - The fixed arm, and the arm with a slow poll in every slice, run until three
-   collections were made and one worker made 10 240 rounds between the first
-   of them and the last, and assert both: as many rounds as a stand takes.
+ - The fixed arm, and the arm with a slow poll in every slice, run until one
+   worker has made 10 240 rounds beside the collections, as many as a stand
+   takes, and three more collections have come after them, each with rounds of
+   that worker since the last that counted; both are asserted. The third reading
+   asked for the collections after the rounds: the rounds could all lie before
+   the first collection that had to wait for the worker, and the run ended at
+   the look that found E moved, before anyone knew whether the word would.
  - A Process that ends before the test ends it is a failure at once; what
    never comes is one after 1800 s.
 
 20 of 20 in a debug build, 20 of 20 in a release build, and 20 of 20 of each
-beside twelve busy loops (`runs/br-*.txt`): the variant stood in 320 runs of
-320, and no worker stood in the 400 others, each with at least 10 242 rounds
-beside at least 3 collections. In a scratch copy that delays an idle worker
-after its wake, 5 of 5 at 0, 3 and 20 ms (`runs/wake-*.txt`): at 20 ms a stand
-came as late as E at 124, after 122 collections nobody held up.
+beside twelve busy loops (`runs/cr-*.txt`): the variant stood in 320 runs of
+320, and no worker stood in the 400 others, each with at least 11 156 rounds
+of one worker and three collections after its wanted rounds. In a scratch copy
+that delays an idle worker after its wake, 5 of 5 at 0, 3 and 20 ms
+(`runs/wake3-*.txt`): at 20 ms a stand came as late as E at 124. And the fixed
+arm's own criterion with the switch on, an idle worker's wake 50 ms late and
+15 ms at each collection's start (`runs/fault3.txt`): a stand in 30 runs of
+30, in 16 of them after the wanted rounds had been made, the order that had
+passed before.
 
 **The table of rule 2 again** (`part1/table-head.md`): 720 runs, 702 done and
 the 18 above. The longest epoch wait of any run is 9.9 ms, with eight workers;
@@ -467,10 +475,17 @@ every sanitizer.
    the main worker): `epochsDuringCall=[2, 2, 2, 2] mainWord=1
    collections=18 longestEpochWaitMs=2012.348458`. A region that is quiescent
    is a newly moved word: a module of its own, model first.
- - A budget check is also where outside signals are drained inside a main
-   turn and where the JIT counts, and a worker with short slices alone
-   reaches none within a turn. No other thread waits for either without a
-   bound: a turn ends at its budget, which its loop reads between slices.
+ - Two more things happen at a budget check alone, and a worker with short
+   slices alone reaches none within a turn. Outside signals are drained there
+   inside a main turn; the turn ends at its budget, which its loop reads
+   between slices. And the JIT's ticks and its flush after a publication
+   (`jitBudgetCheck`; calls are counted elsewhere, where native code leaves
+   for a method with none). By reading, the late flush costs speed and no
+   fault, and no thread waits for it: a method bound while the worker holds it
+   in its lookup cache stays interpreted at a send until the line is taken by
+   another or a stop flushes the caches. A frame of a bound method still
+   enters its native code at a slice's start (`drive`). How much speed it
+   costs such a worker is not known.
  - A long byte primitive moves the word between chunks only while the flag
    word is set, so a collection may wait for the rest of one such primitive.
    It ends with the primitive.

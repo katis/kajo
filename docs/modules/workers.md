@@ -278,7 +278,7 @@ taken where its Process suspends. The deadline is read between the slices of
 a main turn too, and a background runner over the cap gives its slot back at
 its dequeue. Two things happen at a budget check alone: inside a main turn
 the drain of outside signals (it is drained at the turn's start as well), and
-the JIT's counting. A stop and a round need no budget check: every poll loads
+the JIT's ticks with its flush of the lookup caches after a publication. A stop and a round need no budget check: every poll loads
 the flag word.
 
 `arm64` of the hot path (release build of `just arc-check`): at a send the

@@ -13,8 +13,9 @@
 // (`watch`). A round has at least one poll, so that many rounds hold a slice's
 // start or a slow poll, and with the rule either takes E: a thread off the
 // CPU makes no rounds, so load alone cannot make a worker stand. And a test
-// that no worker stood passes only when a worker made as many rounds between
-// the first and the last of the collections it saw: room for a stand.
+// that no worker stood passes only when a worker made as many rounds as a
+// stand takes and then went on through the wanted collections, making rounds
+// between each and the next: each had to wait for that worker's word.
 
 #if canImport(Darwin)
 import Darwin
@@ -196,9 +197,10 @@ private enum Shape: String, CaseIterable, Sendable {
 /// The rounds a worker makes behind the epoch before it is said to stand: ten
 /// times the polls between two slow polls (`pollEvery`, 1024 here).
 private let standRounds: Int64 = 10_240
-/// What a run in which no worker stands must have had before it may end: so
-/// many collections beside the loops, and on one worker so many rounds
-/// between the first of them and the last.
+/// What a run in which no worker stands must have had before it may end: one
+/// worker made so many rounds beside the collections, and after them so many
+/// more collections reached their wait, with rounds of that worker before
+/// each.
 private let wantedCollections: UInt64 = 3
 private let wantedRounds = standRounds
 
@@ -232,10 +234,12 @@ private struct Seen {
     /// The most rounds one worker made between the first of them and the
     /// last.
     var rounds: Int64 = 0
+    /// The most collections a worker went through after its wanted rounds.
+    var after: UInt64 = 0
 }
 
-/// Watch until a worker stands, or (`enoughWasSeen`) until the wanted
-/// collections and rounds were seen. With no stop: a stop waits for the
+/// Watch until a worker stands, or (`enoughWasSeen`) until a worker has gone
+/// through the wanted collections after its wanted rounds. With no stop: a stop waits for the
 /// collection that stands, and would hang here, and its poll would move the
 /// words that are watched.
 ///
@@ -250,12 +254,26 @@ private struct Seen {
 /// The rounds beside: the first look after the first epoch reads its counts
 /// after E; when a later look finds E moved, the counts of the look before it
 /// were read while E had not moved yet. The difference lies between the two.
+///
+/// The collections after: the rounds may all lie before the first collection
+/// that finds the worker's word behind, and the look that finds E moved comes
+/// before anyone knows whether that word will move. So from the look at which
+/// a worker has its wanted rounds, a collection counts for it when a look
+/// finds E moved and the worker had made rounds, before that move, since the
+/// last look that counted. It ran on after an epoch, and the collection of
+/// that epoch ended, since there is one allocating Process and its next
+/// collection opens after. A worker whose word stays, and that finds a next
+/// Process each time, is behind from the first move on and holds up that
+/// collection: it is counted once at most.
 private func watch(_ rt: Runtime, workers: Range<Int>, from start: UInt64, until: Until) -> Seen {
     let vm = rt.vm
     func rounds(_ w: Int) -> Int64 { vm.globalNow(20 + w).smallIntegerValue }
     var behind: [Int: (epoch: UInt64, word: UInt64, rounds: Int64)] = [:]
     var seen = Seen()
     var first: [Int64]? = nil, last: [Int64] = [], lastEpoch = start
+    // By worker: the collections counted after its wanted rounds (nil before
+    // it has them), and its rounds read after E at the look that counted.
+    var after = [UInt64?](repeating: nil, count: workers.count), mark = [Int64](repeating: 0, count: workers.count)
     // The ceiling is for a fault this test does not name (what is watched for
     // never comes): a failure of its own, never read as either answer.
     let end = now() + 1_800_000_000_000
@@ -274,10 +292,27 @@ private func watch(_ rt: Runtime, workers: Range<Int>, from start: UInt64, until
         let e = vm.globalEpoch
         if e != lastEpoch {
             atomicMemoryFence(ordering: .sequentiallyConsistent)
-            if let first { seen.rounds = zip(last, first).map { $0 - $1 }.max() ?? 0 } else { first = workers.map(rounds) }
+            let moved = workers.map(rounds)
+            if let first {
+                for i in moved.indices {
+                    if let n = after[i] {
+                        if last[i] > mark[i] {
+                            after[i] = n + 1
+                            mark[i] = moved[i]
+                        }
+                    } else if last[i] - first[i] >= wantedRounds {
+                        after[i] = 0
+                        mark[i] = moved[i]
+                    }
+                    seen.rounds = max(seen.rounds, last[i] - first[i])
+                    seen.after = max(seen.after, after[i] ?? 0)
+                }
+            } else {
+                first = moved
+            }
             seen.collections = e - start
             lastEpoch = e
-            if until == .enoughWasSeen && seen.collections >= wantedCollections && seen.rounds >= wantedRounds { return seen }
+            if until == .enoughWasSeen && seen.after >= wantedCollections { return seen }
         }
         last = counts
         for w in workers {
@@ -341,19 +376,22 @@ private func run(_ shape: Shape, until: Until, _ configure: (inout VMConfig) -> 
     #expect(rt.result(allocates) == 0)
     vm.shutdown()
     let wait = vm.youngLog.map(\.epochWaitNs).max() ?? 0
-    print("epoch-progress \(shape.rawValue) stood=\(seen.stand.map { "\($0)" } ?? "none") standRounds=\(standRounds) collectionsBeside=\(seen.collections) wantedCollections=\(wantedCollections) roundsBeside=\(seen.rounds) wantedRounds=\(wantedRounds) roundsInAll=\(rounds) collections=\(vm.youngCounters.collectionsLocal) slices=\(vm.counters[.slices]) stops=\(vm.counters[.stops]) longestEpochWaitMs=\(Double(wait) / 1e6)")
+    print("epoch-progress \(shape.rawValue) stood=\(seen.stand.map { "\($0)" } ?? "none") standRounds=\(standRounds) collectionsBeside=\(seen.collections) roundsBeside=\(seen.rounds) wantedRounds=\(wantedRounds) collectionsAfter=\(seen.after) wantedCollections=\(wantedCollections) roundsInAll=\(rounds) collections=\(vm.youngCounters.collectionsLocal) slices=\(vm.counters[.slices]) stops=\(vm.counters[.stops]) longestEpochWaitMs=\(Double(wait) / 1e6)")
     rt.stop(shutdown: false)
     return seen
 }
 
-/// No worker stood, and one had the room to.
+/// No worker stood, and one had the room to and went on through the wanted
+/// collections after it.
 private func expectNoStand(_ seen: Seen) {
     #expect(seen.stand == nil)
-    #expect(seen.collections >= wantedCollections)
     #expect(seen.rounds >= wantedRounds)
+    #expect(seen.after >= wantedCollections)
 }
 
 @Suite(.serialized) struct AWorkersEpochWordMovesWhileItRuns {
+    /// The fixed arm: after ten thousand rounds of one worker, three more
+    /// collections reach their wait beside it, and no worker stands.
     @Test(arguments: Shape.allCases)
     fileprivate func aYoungCollectionEndsBesideShortSlices(_ shape: Shape) throws {
         expectNoStand(try run(shape, until: .enoughWasSeen))
