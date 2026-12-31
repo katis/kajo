@@ -167,7 +167,8 @@ private final class StopRig: @unchecked Sendable {
     private let driver: Oop
     private var pending: [Int] = []
 
-    init(stress: StressFlags = [], nursery: Int = 0, workers: Int = 2, _ configure: (inout OwnStopTestSwitches) -> Void = { _ in }) throws {
+    init(stress: StressFlags = [], nursery: Int = 0, workers: Int = 2, verifyStops: Bool = true,
+         _ configure: (inout OwnStopTestSwitches) -> Void = { _ in }) throws {
         var c = ObjectMemoryConfig()
         c.stress = stress
         image = try Image.load(image: try StopRig.built(), config: c)
@@ -177,7 +178,7 @@ private final class StopRig: @unchecked Sendable {
         vc.marking.enabled = false
         vc.relocation.enabled = false
         vc.young.mode = .stw
-        vc.verifyStops = true
+        vc.verifyStops = verifyStops
         configure(&vc.ownStopSwitches)
         vm = VM(image: image, config: vc)
         driver = image.om.classOop(image.classIndex(named: "D")!)
@@ -525,8 +526,16 @@ private final class ForkedLink: Sendable {
 /// A word of an idle worker that a redefinition must not forward: `kept`,
 /// whose allocation goes on with a copy, or the result register, which no
 /// forward rewrites. Nothing in the product puts a method in either.
+///
+/// Without the stop verifiers: the planted `kept` is this test's own breach
+/// of the rule they hold (a worker's words are 0 at `leaveVM`), and the
+/// other worker is not always idle yet when it is planted. The spawn of
+/// `run` wakes both workers; the one that finds no Process goes idle again
+/// through `leaveVM`, and beside a load it was still on that way: the
+/// verifier trapped in 18 of 600 runs (decision 169). What is asserted
+/// here is the own stop's check, which reads the words itself.
 private func copiedRound(kept: Bool, _ configure: Configure = { _ in }) throws -> (answer: String, slots: Int) {
-    let rig = try StopRig(configure)
+    let rig = try StopRig(verifyStops: false, configure)
     let vm = rig.vm, s = rig.cls(rig.s), m = try #require(rig.method(s, "getB"))
     let at = AtOwnStop(vm, primitive: 146) { k in
         let other = unsafe vm.state.worker(k == 1 ? 2 : 1)
