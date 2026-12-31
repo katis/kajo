@@ -613,13 +613,14 @@ TaskGroupTest >> testASubclassHearsOfItsCancel [
 
 { #category : #tests }
 TaskGroupTest >> testATaskInACCallEndsWhenTheCallReturns [
-	"The group waits for it. Tried until the task was seen in C both before and after the cancel."
-	| source target cell tries met |
+	"The group waits for it. Tried until the task was seen in C both before and after the cancel: only then was the cancel asked while C held the call, and it is taken at the first poll after the return, before the task reads stop. A cancel asked of a task that runs is taken at its next budget check, and a task that read stop first has ended with its value."
+	| source target cell tries met values |
 	Foreign isAvailable ifFalse: [^ self].
 	source := ByteArray new: 4000000.
 	1 to: source size by: 7 do: [:i | source at: i put: i \\ 251].
 	target := ByteArray new: (LibZ compressBound: source size).
 	tries := 0.
+	values := 0.
 	met := false.
 	[met or: [tries = 50]] whileFalse: [ | group p log stop |
 		tries := tries + 1.
@@ -636,9 +637,11 @@ TaskGroupTest >> testATaskInACCallEndsWhenTheCallReturns [
 		stop := true.
 		group wait.
 		self assert: p task process isTerminated.
-		self assert: p isCancelled.
+		met ifTrue: [self assert: p isCancelled] ifFalse: [
+			p isResolved ifTrue: [values := values + 1].
+			self assert: (p isCancelled or: [p isResolved])].
 		self check: (self sorted: log) is: #(#ensure)].
-	Transcript showLine: 'in C when it was cancelled: ' , met printString , ' at try ' , tries printString.
+	Transcript showLine: 'in C when it was cancelled: ' , met printString , ' at try ' , tries printString , ', ended with its value before: ' , values printString.
 	self assert: met
 ]
 
