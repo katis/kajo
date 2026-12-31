@@ -148,7 +148,9 @@ The claims, and how the model checks each:
    new-half object holds.
 
 Plus **no deadlock**: a state where no thread can move and the run is not
-finished is a violation. Livelock is not checked.
+finished is a violation. Livelock is checked by a second search, on the
+configurations whose workers loop ("2026-12-31" below); the others have no
+cycle.
 
 ## The model
 
@@ -352,7 +354,8 @@ where that convention is generous.
   bus error) is out of reach. Claim 4 covers workers' body pointers only.
 - The old-space marker is abstract: its marks are "reachable at the
   pause", not the SATB marking of ADR 0006.
-- Safety and deadlock only. A collector's epoch wait is a spin in the code;
+- Safety and deadlock only, but for the short slices' livelock check
+  ("2026-12-31" below). A collector's epoch wait is a spin in the code;
   here it re-scans only after a word it read changed, so a wait that can
   never succeed is a deadlock the explorer reports, and a spin that would
   have repeated the same reads is not explored again.
@@ -896,3 +899,72 @@ goes on after (`aClassThatChangesInAParkOfTheMaking`: the model has no class
 and no slot count), and the Array of what is made ahead, hidden from the walks
 while it is made and while C runs (`noWalkAnswersTheArrayBeingMade`: the
 model's walk leaves out the offered word alone).
+
+## 2026-12-31: a worker's word moves while it runs
+
+(`docs/modules/epoch-progress.md`, written before the fix.) The model had no
+step for a slice that ends and a next one that begins with no slow poll and
+no wait, and no worker that loops: every program ended, and at its end the
+worker left the VM, which made its word quiescent. So it could not show a
+worker whose word stands.
+
+**New step.** `slice(then:whileCollecting:)`: a round the worker owes is
+serviced first (one of the slice's polls found the attention word not 0);
+else the slice's start moves the epoch word, E (acquire), the word (release);
+then the program goes on from instruction `then` while the nursery's
+collection is not done, and past the step once it is. With `sliceMovesEpoch`
+off the word stays. A word that has E already is not stored again: the code
+stores the same value, which no reader can tell, and here the store buffer
+would grow for ever.
+
+**New check: no livelock** (`ModelKit/FairCycles.swift`, `fairCycles`). A
+looping worker always has a step, so a collector that waits for it is no
+deadlock, and no claim breaks. The check asks for a run that never finishes
+although it is fair: each thread that has a step from some moment on takes
+one (a store buffer's drain is a thread too). In a finite graph such a run
+stays in one strongly connected component, and a component holds one exactly
+when each thread takes a step inside it or has none in one of its states. A
+search for the cycle was chosen over a rule on the worker's steps ("every
+cycle of its own moves its word") because it names no cause: it would also
+report a wait that the second way of the brief, a waiter that asks, left
+standing.
+
+**Configurations** (`Configuration.shortSlices`, `ShortSlicesTests.swift`):
+one or two workers loop, each slice reading Q (young, in Y) through a body
+pointer in one instruction and again in a blocking region; W collects its own
+nursery (`local`) or flips and waits while C collects it (`offload`).
+
+| configuration | states | sequentially consistent | the word stays: states | sequentially consistent |
+|---|--:|--:|--:|--:|
+| local, 1 looping | 1,595 | 772 | 1,315 | 668 |
+| local, 2 looping | 56,175 | 15,151 | 35,087 | 11,213 |
+| offload, 1 looping | 4,697 | 1,520 | 3,937 | 1,282 |
+| offload, 2 looping | 162,723 | 31,903 | 102,851 | 21,177 |
+
+With the move every claim holds, the run finishes, and no fair run stays in a
+cycle. Without it (the code at 27fd6159) every claim holds too, no state is a
+deadlock, no run finishes, and in each of the eight forms one component keeps
+a fair run for ever: the collector has read the looping worker's word at its
+epoch, and the worker's slices go round (46 steps to it in the shortest).
+
+**Where the word may move** has its control: `epochMovesUnderAPointer` moves
+it where the blocking region has taken its pointer and not yet read through
+it, and claim 4 breaks in all eight. The pointer is inside a blocking region
+because without one the epoch rule is not what keeps a body in this model: a
+drain round always follows the last copy, and the worker acknowledges it
+between two instructions (the finding on the 0 before E, above).
+
+**What the check cannot see.** Whatever the model leaves out: Processes and
+the scheduler (that a worker always has a next Process is the loop itself), a
+slice's length (a slice in which the countdown runs out is the `poll`
+instruction, not in these programs), preemption, the main worker's turn, and
+native code. A wait that ends, but late (a stream of short Processes), is no
+cycle. It keeps every state with its steps in memory, so it is for some
+hundred thousand states; it ran on the eight forms and on `epochs`, `away`
+and `mainAway`, which have no cycle because no program loops. The earlier
+configurations keep their state counts.
+
+| model | code | broken variant |
+|---|---|---|
+| `slice`, `sliceMovesEpoch` | `epochAdvance` at the top of `runSlice` | `YoungTestSwitches.sliceKeepsEpoch` |
+| `epochMovesUnderAPointer` | none: never the code | |

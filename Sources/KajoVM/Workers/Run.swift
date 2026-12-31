@@ -3,6 +3,18 @@
 /// method, module 2's `restore`), or activate its bottom frame on its first
 /// run. Terminates it when it returns, fails or is terminated.
 func runSlice(_ vm: VMPointer, _ w: WorkerPointer, _ p: Oop) {
+    // A slice's start moves the epoch word, as a slow poll does (YOUNG-15,
+    // docs/modules/epoch-progress.md): slices that each end before
+    // `pollEvery` polls, one after another, reach no slow poll and no wait,
+    // and a young collection on another worker waited for this word as long
+    // as they went on. The worker holds no body pointer here. The last
+    // slice's loop has returned, native code too (`drive`), and with it the
+    // registers derived from bodies; its hazard slots were released inside
+    // its primitives; the slow paths of the dequeue are over. What is left
+    // is `p`, an entry its record roots, and pointers into records and
+    // stacks, which are not on the heap. The bases of the method `p` runs
+    // are derived again below, after the word.
+    if unsafe !vm.pointee.config.young.testSwitches.sliceKeepsEpoch { unsafe epochAdvance(vm, w) }
     let om = unsafe vm.pointee.om
     let s = unsafe w.pointer(to: \Worker.interp)!
     let ri = intSlot(om, p, ProcessLayout.record)

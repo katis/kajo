@@ -258,6 +258,7 @@ let switchTable: [String: SwitchRow] = [
     "YoungTestSwitches.arrayCopyOrdering": .test("YoungCollectionTests.swift", "copyAcrossTheScan"),
     "YoungTestSwitches.youngRoots": .test("YoungCollectionTests.swift", "youngRootAtSnapshot"),
     "YoungTestSwitches.mainCollectsItsOwnNursery": .test("MainOffloadTests.swift", "mainCollects"),
+    "YoungTestSwitches.sliceKeepsEpoch": .test("EpochProgressTests.swift", "progresses"),
     "YoungTestSwitches.hook": .test("YoungSupport.swift", "install"),
     "YoungTestSwitches.hookContext": .test("YoungSupport.swift", "install"),
     "VMTestSwitches.noPendingRoots": .test("ProcessTests.swift", "withoutPendingRootsTheSemaphoresAreLostToACollection"),

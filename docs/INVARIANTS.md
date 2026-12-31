@@ -118,6 +118,7 @@ work.
 | YOUNG-12 | The array copy's stores are visible before its barrier reads the remembered word. | model young-collection | `variant YoungTestSwitches.arrayCopyOrdering`, `model YoungCollectionModelTests.swift theArrayCopyStoreLosesARememberedHolder` |
 | YOUNG-13 | The main worker never collects its own nursery while the collector thread runs. | main-offload.md | `variant YoungTestSwitches.mainCollectsItsOwnNursery`, `verifier "the main worker collected nursery"` |
 | YOUNG-14 | The main worker opens its collection though a stop is wanted; it does not wait for the stop. | final-mark.md | `variant YoungTestSwitches.mainWaitsForWantedStops` |
+| YOUNG-15 | A worker that runs moves its epoch word within `pollEvery` polls, however short its slices are: a slice's start moves it. | epoch-progress.md, model young-collection | `variant YoungTestSwitches.sliceKeepsEpoch`, `test EpochProgressTests.swift aYoungCollectionEndsBesideShortSlices`, `model ShortSlicesTests.swift withoutTheMoveAtASlicesStartACollectionNeverEnds` |
 
 ## SAFE: workers, safepoints, Processes, the end of a VM
 

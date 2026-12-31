@@ -73,6 +73,13 @@ public enum Instruction: Hashable, Sendable {
     /// and 131 check a long object), as `slowAllocate` waits; then the round
     /// takes it, into the register again, and the word is cleared.
     case offer(offering: Int)
+    /// A slice ends and the worker takes the next Process at once: no slow
+    /// poll and no wait between (docs/modules/epoch-progress.md; `runSlice`
+    /// after `runSlice`). The slice's own polls see the attention word, so a
+    /// round the worker owes is serviced first. Then on from instruction
+    /// `then` while nursery `whileCollecting`'s collection is not done, and
+    /// past this instruction once it is: a loop, the first of the model.
+    case slice(then: Int, whileCollecting: Int)
 }
 
 /// When a C call returns (`Instruction.call`).
@@ -309,6 +316,16 @@ public struct Configuration: Sendable {
     /// A walk leaves out what an offered word names. Claim 11.
     public var walkSkipsOffered = true
 
+    // A worker's word moves while it runs (docs/modules/epoch-progress.md).
+    /// A slice's start moves the worker's epoch word, as a slow poll does.
+    /// Off: a worker whose slices are short keeps the word it had. Livelock
+    /// (`fairCycles`).
+    public var sliceMovesEpoch = true
+    /// A control for claim 4, never a rule: the word moves where a primitive
+    /// has taken a body pointer in a blocking region and not yet read
+    /// through it.
+    public var epochMovesUnderAPointer = false
+
     public init(name: String, mode: Mode, nurseries: Int, objects: [ObjectSpec], workerNames: [String],
                 registers: [[Int?]], programs: [[Instruction]], oldSpace: [OldSpaceStep] = []) {
         self.name = name
@@ -466,6 +483,30 @@ extension Configuration {
                  .blockingLoad(reg: 1, from: .reg(0), slot: 0), .leave, .enter,
                  .load(reg: 0, from: .root(0), slot: 0), .load(reg: 1, from: .reg(0), slot: 0)],
             ])
+        c.bodyPointers = true
+        return c
+    }
+
+    /// Each of `loopers` runs short slices until nursery 0's collection is
+    /// done, and in each reads Q (young, in Y) through a body pointer, once
+    /// in one instruction and once inside a blocking region (whose rounds
+    /// are acknowledged by proxy, so that the epoch rule alone keeps the
+    /// body): no slow poll but for a round, no wait. W collects nursery 0 itself
+    /// (`local`), or flips and waits while C collects it (`offload`). Claim
+    /// 4, and no livelock (docs/modules/epoch-progress.md).
+    public static func shortSlices(_ mode: Mode, loopers: Int = 1) -> Configuration {
+        var c = Configuration(
+            name: "short slices, \(mode), \(loopers) looping", mode: mode, nurseries: 1,
+            objects: [
+                ObjectSpec("G", .old, slots: [1], root: true, rememberedFor: [0]),
+                ObjectSpec("Q", .young(0), slots: [nil]),
+            ],
+            workerNames: ["W", "M", "N"].dropLast(2 - loopers),
+            registers: [[]] + Array(repeating: [nil, nil], count: loopers),
+            programs: [mode == .local ? [.collect] : [.flip, .waitDone]]
+                + Array(repeating: [.load(reg: 0, from: .root(0), slot: 0), .load(reg: 1, from: .reg(0), slot: 0),
+                                    .blockingLoad(reg: 1, from: .reg(0), slot: 0),
+                                    .slice(then: 0, whileCollecting: 0)], count: loopers))
         c.bodyPointers = true
         return c
     }

@@ -268,6 +268,16 @@ of its queue, the send rewound) when `mach_absolute_time() >= deadline`.
 Background slices are 5 ms (`sliceNs`, 0 = none); the main deadline is set
 by every turn.
 
+A slice's start sets the countdown to `pollEvery` again, so a worker whose
+slices each end sooner (a yield, a wait, a short Process) reaches no budget
+check for as long as it finds a next Process. Whatever must happen within
+`pollEvery` polls of a running worker therefore also happens at a slice's
+start or in the worker's loop: the epoch word moves in `runSlice`
+(docs/modules/epoch-progress.md, YOUNG-15), a background worker drains the
+external queue before each dequeue, and a terminate asked for is taken where
+its Process suspends. A stop and a round need neither: every poll loads the
+flag word.
+
 `arm64` of the hot path (release build of `just arc-check`): at a send the
 poll is `ldr; subs; str; b.eq` on the countdown (`[x19, #0x130]`), then
 `ldr` of the flag pointer from the state, `ldr; cbz` of the flag; at a

@@ -4,7 +4,8 @@ import Synchronization
 // docs/models/relocation.md, steps `M poll`, `M leaveVM`, `M enterVM`,
 // `R addPending`, `R tryFreePending`). A global epoch E; each worker's
 // epoch word in its shared line holds the E it last saw at a point where
-// it held no body pointer: every poll slow path and every park store it,
+// it held no body pointer: every poll slow path, every park and every
+// slice's start (`runSlice`) store it,
 // `leaveVM` stores quiescent, `enterVM` first 0 and then E. The relocator
 // records an evacuated block with s = E and increments E; the block is
 // freed when every worker's word is past s. Every pause frees every
@@ -29,7 +30,7 @@ private func epochWord(_ vm: VMPointer, _ w: WorkerPointer) -> UnsafeMutablePoin
     return unsafe vm.shared(w.pointee.index)
 }
 
-/// A poll slow path or a park: the worker holds no body pointer (the
+/// A poll slow path, a park or a slice's start: the worker holds no body pointer (the
 /// interpreter's two cached pointers are into objects pinned for good).
 /// E (acquire), then the word (release).
 @inline(__always)

@@ -277,3 +277,89 @@ With `--young stw` every cell of every shape is done, 3 of 3, but
    (`drive`); a compiled loop of yields stands as an interpreted one does.
  - *What a worker holds between two slices*: nothing the rule protects; said
    from the code at the fix ("As built").
+
+## As built
+
+Parts 2 to 5, 2026-12-31. Work files in `~/kajo-scratch/epoch-progress/`.
+
+**The fix.** One line at the top of `runSlice` (`Workers/Run.swift`): the
+worker's epoch word moves as at a slow poll (`epochAdvance`: E acquire, the
+word release). It is the brief's first way. Every slice begins there: a
+background worker's, a slice of the main worker's turn, a test's
+(`runOneSliceOn`), interpreted, compiled or entering compiled code
+(`runSlice` calls `drive` for all). The second way, a waiter that raises the
+attention word, is not added: no shape of the table and no form of the model
+stands without it, and it would add a reader's rule to a word with two
+meanings already.
+
+**The one place the word newly moves, and what the worker holds there.** From
+the code:
+
+ - The slice before has returned from `drive`: the interpreter's registers in
+   Swift locals and a native frame are gone, and the Process's own registers
+   are saved in it as indices, never addresses (`suspendLocked`), or the
+   Process has ended (`terminateCurrent`).
+ - The hazard slots are taken and released inside one primitive
+   (`hazardAcquire`, `hazardRelease`), and a primitive has returned.
+ - The dequeue (`dequeueLocked`), the drain of outside signals and the main
+   turn's bookkeeping read bodies through `om.load`, which derives the
+   address anew at each access and keeps none.
+ - What is left is `p`, an entry: the epoch rule protects bodies and deferred
+   entries, and `p` is neither freed nor deferred, because its record names it
+   and a record's Process is a root of rounds (`claimAndScanParked`) and stops
+   (`gatherRoots`). The record and the stack are not on the heap.
+ - Remembered and deletion buffers may name entries, as they may at a slow
+   poll: they are published at rounds, and `freeDeferred` asks the entry's
+   remembered word again after the epoch.
+ - The bases of the method the slice runs are derived after the store
+   (`restore`, `invoke`). Loads before the store cannot pass it (release);
+   loads after it cannot pass the load of E (acquire), so they see every
+   switch made before the E they claim. A store seen late leaves an older
+   word, which only waits longer; that is why no 0 is stored first, as at a
+   slow poll and unlike at an entry.
+
+So a slice's start holds less than a slow poll does, where a Process's frame
+is live. The model's claim 4 holds with the move and breaks when the word
+moves under a held pointer.
+
+**The model** (`docs/models/young-collection.md`, "2026-12-31"): the step
+`slice`, the switch `sliceMovesEpoch`, and a search for a fair run that never
+ends (`ModelKit/FairCycles.swift`). On the code as it was it finds one in
+each of eight forms; with the move none, and every claim holds. The 141
+distinct result lines of the earlier young-collection configurations (states,
+transitions, longest trace) are the same before and after
+(`model/a`, `model/b`). Relocation's model is unchanged: a slice's start is
+its `poll` in a run with no pause.
+
+**The broken variant** is a switch the suite turns on
+(`YoungTestSwitches.sliceKeepsEpoch`), as every rule of the young collection
+has, and not a row of `scripts/broken-variants.sh`: that list is for variants
+a test process does not survive. `withTheWordKeptAcrossSlicesTheCollectionStands`
+sees the loop give up under it; the test of the word and the test of the
+relocator's blocks turn it on too. The row is YOUNG-15. The switch took a
+byte of padding: no field after it moved.
+
+**The tests** (`EpochProgressTests.swift`), all bounded by rounds with no
+progress of the allocating Process: 20 of 20 in a debug build, 5 of 5 beside
+twelve busy loops, 20 of 20 in a release build, each with 15 to 18
+collections against the 3 a run must have (`runs/new-*.txt`).
+
+**What was run**: the VM's suites for the young collection, relocation,
+marking, the nursery, the workers and Processes in the release test build
+(267 tests, `runs/suites-release.txt`), the random programs with ten seeds a
+configuration (`runs/random-release.txt`), `just model-check`
+(`model/model-check.txt`), `just arc-check` (`runs/arc-check.txt`). A debug
+run of the same suites was stopped at 53 tests passed and none failed, for
+its length. Not run, for after the review: `just check` and every other gate,
+every sanitizer.
+
+**Seen beside it, not changed**
+
+ - A budget check is also where a main worker's turn drains outside signals,
+   where the JIT counts, where a runner over the cap gives way and where the
+   deadline is read. A worker with short slices alone reaches none of these
+   within a turn. None is waited for by another thread without its own bound:
+   a turn ends at its budget, which its loop reads between slices.
+ - A long byte primitive moves the word between chunks only while the flag
+   word is set, so a collection may wait for the rest of one such primitive.
+   It ends with the primitive.

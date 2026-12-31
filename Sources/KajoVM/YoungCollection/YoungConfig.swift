@@ -146,6 +146,10 @@ typealias YoungHook = @convention(c) (UnsafeMutableRawPointer?, Int, Int) -> Voi
     /// thread) although the collector thread runs. The main-thread verifier counts every such collection
     /// (`youngOnMainFailures`, docs/modules/main-offload.md).
     var mainCollectsItsOwnNursery = false
+    /// A slice's start leaves the worker's epoch word as it was, the broken
+    /// variant (docs/modules/epoch-progress.md): a worker whose slices are
+    /// all short keeps every young collection from ending.
+    var sliceKeepsEpoch = false
     var hook: YoungHook? = nil
     var hookContext: UnsafeMutableRawPointer? = nil
 

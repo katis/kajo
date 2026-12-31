@@ -301,6 +301,7 @@ struct Model {
         case .cacheUse: return "send through the cache"
         case let .slowAllocate(k): return "slow allocation keeping r\(k)"
         case let .offer(k): return "starts over offering r\(k)"
+        case .slice: return "slice ends, the next begins"
         }
     }
 
@@ -383,6 +384,14 @@ struct Model {
             out.append(Step(label: labels ? label() : "", next: next, violation: v))
         }
         for w in 0..<config.workers { workerSteps(s, w, emit) }
+        collectorThreadSteps(s, emit)
+        if config.recordReader { readerSteps(s, emit) } else { oldSpaceSteps(s, emit) }
+        for t in s.memory.buffers.indices { drainSteps(s, t, emit) }
+        return out
+    }
+
+    /// The collector thread C: its collection, or the next of its queue.
+    func collectorThreadSteps(_ s: State, _ emit: Emit) {
         if let c = s.collector {
             collectorSteps(s, c, participant: nil, emit)
         } else if let k = s.queue.first {
@@ -391,22 +400,17 @@ struct Model {
             n.collector = CollectorState(k: k, kind: config.barrierOnRound ? .h0 : .h1)
             emit("C takes nursery \(k)'s collection from the queue", n, nil)
         }
-        if config.recordReader { readerSteps(s, emit) } else { oldSpaceSteps(s, emit) }
-        drainSteps(s, emit)
-        return out
     }
 
     func threadName(_ t: Int) -> String {
         t < config.workers ? workerName(t) : (t == collectorThread ? "C" : config.recordReader ? "R" : "O")
     }
 
-    func drainSteps(_ s: State, _ emit: Emit) {
-        for t in s.memory.buffers.indices {
-            for i in s.memory.drainable(t) {
-                var n = s
-                let e = n.memory.drain(t, i)
-                emit("\(threadName(t)) drain: \(wordName(e.address)) = \(valueName(e.address, e.value)) (\(e.order) store becomes visible)", n, nil)
-            }
+    func drainSteps(_ s: State, _ t: Int, _ emit: Emit) {
+        for i in s.memory.drainable(t) {
+            var n = s
+            let e = n.memory.drain(t, i)
+            emit("\(threadName(t)) drain: \(wordName(e.address)) = \(valueName(e.address, e.value)) (\(e.order) store becomes visible)", n, nil)
         }
     }
 
@@ -722,7 +726,7 @@ struct Model {
             case 1:
                 let p = s.memory.load(w, L.offset(o), .relaxed)!
                 n.workers[w].a = p
-                n.workers[w].step = 2
+                n.workers[w].step = config.epochMovesUnderAPointer ? 4 : 2
                 emit("\(tag) body pointer from offset[\(name(o))] (relaxed) -> \(p == 0 ? "old body" : "copy"); blocks", n, useAfterFree(s, who, o))
             case 2:
                 let v = s.memory.load(w, L.slot(o, slot), .relaxed)!
@@ -733,6 +737,10 @@ struct Model {
                     violation = Violation(claim: .noPrematureReuse, message: "\(who) reads \(name(o)) through a pointer into its old body, which was reused")
                 }
                 emit("\(tag) reads \(name(o)).s\(slot) through the pointer -> \(name(v))", n, violation)
+            case 4: // a control, never the code: the word moves here
+                n.workers[w].step = 2
+                let did = moveEpoch(&n, w)
+                emit("\(tag) the word moves under the pointer\(did)", n, nil)
             default: // blockingEnd (mutex)
                 guard s.memory.isDrained(w) else { return }
                 n.workers[w].blocking = false
@@ -837,7 +845,31 @@ struct Model {
             n.workers[w].offered = -1
             complete(&n, w)
             emit("\(tag) the next round takes \(name(ws.offered)), the offered word cleared", n, useAfterFree(s, who, ws.offered))
+
+        case let .slice(then, k):
+            // The attention word is not 0: one of the slice's polls was slow.
+            if let j = owedRound(s, w) {
+                serviceRound(s, w, j, tag, emit)
+                return
+            }
+            let did = config.sliceMovesEpoch ? moveEpoch(&n, w) : "; epoch[\(who)] stays"
+            if s.nurseries[k].done && s.nurseries[k].round > 0 { complete(&n, w) } else {
+                n.workers[w].pc = then
+                n.workers[w].step = 0
+            }
+            emit("\(tag) no slow poll, no wait\(did)", n, nil)
         }
+    }
+
+    /// `epochAdvance`: E (acquire), the word (release). A word that has E
+    /// already is not stored again: the code stores the same value, which no
+    /// reader can tell, and here every round of a loop would add a store to
+    /// the buffer.
+    func moveEpoch(_ n: inout State, _ w: Int) -> String {
+        let e = n.memory.load(w, layout.globalEpoch, .acquire)!
+        if n.memory.load(w, layout.epoch(w), .relaxed)! == e { return "; epoch[\(workerName(w))] is E already" }
+        n.memory.store(w, layout.epoch(w), e, .release)
+        return "; E (acquire) -> \(e), epoch[\(workerName(w))] := \(e) (release)"
     }
 
     /// Calling C, part 3: when C returns.
@@ -1625,7 +1657,7 @@ struct Model {
         guard ws.pc < config.programs[w].count, ws.a == 0 else { return false }
         switch config.programs[w][ws.pc] {
         case let .load(_, from, _): return ws.step == 1 && resolve(s, w, from) == o
-        case let .blockingLoad(_, from, _): return ws.step == 2 && resolve(s, w, from) == o
+        case let .blockingLoad(_, from, _): return (ws.step == 2 || ws.step == 4) && resolve(s, w, from) == o
         default: return false
         }
     }

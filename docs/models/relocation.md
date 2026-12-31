@@ -355,6 +355,12 @@ not traces: the model cannot show them.
   holds one object here.
 - **One block for all old bodies**, as the brief says; a hazard skip on
   either object keeps the block.
+- **A slice's start is `M poll`** (2026-12-31,
+  docs/modules/epoch-progress.md): `runSlice` moves the epoch word with the
+  poll's two steps (E acquire, the word release) and never parks, so it is
+  the poll of a run in which no pause is requested. The model has it already
+  and its state counts are as they were. The relocator waits for no epoch
+  (`tryFreePending` looks and goes on), so it has no wait to hold up.
 - **The relocator is not an epoch participant**: it is the one freeing, and
   holds body pointers only inside the copy of one object.
 - **Freeing takes effect at once** in global memory, without the free-list

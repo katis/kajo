@@ -238,7 +238,11 @@ leaving. The
 young collector thread waits untimed on its own condition between
 collections (a queued collection and shutdown signal it). The epoch wait
 inside a collection spins with yields (a 20 µs sleep every 64 spins); it
-runs only while a collection is open.
+runs only while a collection is open. It asks nobody: it ends because every
+worker's word moves by the worker's own progress, at its slow polls and,
+since 2026-12-31 (docs/modules/epoch-progress.md), at every slice's start.
+Until then workers whose slices each ended before a slow poll and that
+always had a next Process kept it waiting for as long as that went on.
 
 ## The model and the code
 
@@ -255,6 +259,7 @@ step at once, or something the model does not have, it is under Deviations.
 | `... acknowledges H1: stack scan finds ..., publishes ..., records new half` | `serviceRounds` → `roundWork(.h1)` → `scanOwnStack`, `publish` |
 | `... waits: epoch := quiescent` / `wakes: epoch := E` | `waitServicing`: `epochQuiesce`, `pthread_cond_wait`, `epochWake` (0, E, the word: finding 3) |
 | `poll: E (acquire), epoch := E (release)` | `pollSlow` → `epochAdvance` |
+| `slice ends, the next begins: no slow poll, no wait; E (acquire), epoch := E (release)` | `runSlice` → `epochAdvance` |
 | `store ...: barrierWord (relaxed)` | `storeWithBarrier` (inline at every site) |
 | `store ...: old ... collecting[k] (acquire): del[k] += v` | `storeWithBarriers` → `youngDeletionBarrier` → `youngDeletionRecord` |
 | `store ...: snoop: ... remember` | not built (finding 2) |

@@ -419,7 +419,7 @@ as they are understood.
   the relocator reverts and skips a hazarded object.
 - **Epoch**: a global counter the relocator increments when it evacuates a
   block, and each worker's epoch word: the epoch it last saw where it held
-  no body pointer (a poll slow path, a park), 0 while entering the VM,
+  no body pointer (a poll slow path, a park, a slice's start), 0 while entering the VM,
   quiescent outside it.
 - **Pending block**: an evacuated block waiting until every worker's epoch
   word is past the epoch recorded with it, or the next pause, whichever is

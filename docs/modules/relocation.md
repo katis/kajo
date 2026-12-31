@@ -193,7 +193,9 @@ across more than one access.
 ## Epochs
 
 `epochAdvance` (E acquire, the word release) at the top of every poll slow
-path (`pollSlow`) and in `park`; `epochQuiesce` (quiescent, release) at the
+path (`pollSlow`), in `park` and, since 2026-12-31
+(docs/modules/epoch-progress.md), at every slice's start (`runSlice`);
+`epochQuiesce` (quiescent, release) at the
 start of `leaveVM`; `epochEnter` in `enterVM` after the worker counts as
 active and before any heap access: 0 (seq_cst), E (seq_cst), the word := E
 (release). `addPending` records the block with s = E and increments E
@@ -202,7 +204,8 @@ seq_cst loads and frees each pending block whose s is below all of them
 (`releaseEvacuatedBlock`: not in use, used 0, one fewer block in use, on
 top of the pool at once). The marker worker is not a participant (it is the
 one freeing). A block frees when every worker has passed a poll slow path
-(every `pollEvery` = 1024 polls), parked, or left the VM since its switch;
+(every `pollEvery` = 1024 polls), parked, begun a slice, or left the VM
+since its switch;
 the sweeper's apply stop frees the rest.
 
 ## The model and the code
@@ -220,7 +223,7 @@ functions. No step changed order; the model is unchanged.
 | `M hazard: hz := o (seq_cst)`, `offset (seq_cst)` spin | `hazardAcquire` (plus the held-slot count, below) |
 | `M hazard: ... through p` | `copySlots` (seq_cst stores, barriers) |
 | `M hazard: hz := 0 (release)` | `hazardRelease` |
-| `M poll: E (acquire)`, `epoch[M] := E (release)`, park | `epochAdvance` in `pollSlow` and `park` |
+| `M poll: E (acquire)`, `epoch[M] := E (release)`, park | `epochAdvance` in `pollSlow`, `park` and `runSlice` (a slice's start, which never parks) |
 | `M leaveVM` | `epochQuiesce`, first in `leaveVM` |
 | `M enterVM` (mutex, 0 seq_cst, E seq_cst, E release) | `enterVM`: the mutex section, then `epochEnter` (finding 1) |
 | `R poll` | `markerPoll` from `relocatePass`, between objects only |
