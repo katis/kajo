@@ -175,3 +175,12 @@ the next person does.
    is. `tsan-load` went from 5878 s to 10584 in four nights against
    10800 and nothing said so: the margins table reads the tests' waits
    only (decision 163).
+ - A ceiling is set from the gate's own script on the final head, not
+   from the builder's cell. The size ceilings set at the first
+   hand-back were passed by the review's rounds, and the first whole
+   gate was the one to say so (decision 168).
+ - A gate that only one test in it can turn red for a kind of fault is
+   a thin place: nothing but `testRunOfTheWholeKernelReplies` runs the
+   kernel's tests through a serving target or with two workers, and it
+   says "no reply" after 1800 s without the standing test's name
+   (decision 168).

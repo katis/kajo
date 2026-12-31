@@ -405,3 +405,21 @@ the next person does.
    line, test or not. The void round answered the first review and held
    a race of its own, which the second reading showed in three minutes
    by making the gap wide (decision 167).
+ - A red read to one cause is run again before that cause is called
+   the only one. The whole kernel's Swift test got no reply for two
+   reasons, the first hang stood before the second, and a second
+   hour's gate was spent finding that out; ten minutes with a serving
+   `kajo` and `kajo debug list` would have shown the stopped task
+   (decision 168).
+ - A review reads again until a reading finds nothing. Four readings by
+   one reviewer found 11, 3, 3 and no faults; most of the second's and
+   the third's were in the fixes for the reading before (decision 168).
+ - A builder's cells take the worker counts the gates use, two and
+   three among them, not only one and many. Two workers is where a
+   fault of the VM's showed, and it is what the Swift test that runs
+   the whole kernel serves with (decision 168).
+ - A kernel file edited by hand goes through the byte-for-byte test
+   before a gate (`swift test --filter
+   bothPackagesAreWrittenBackByteForByte`, 15 s): the writer sorts a
+   category's methods, and a helper put where it read well made two
+   tests red an hour later (decision 168).

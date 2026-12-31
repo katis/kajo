@@ -305,3 +305,26 @@ the next person does.
    sealed class (9b): so a removed class took a method on its class
    side, and once the class was freed the saved image was refused at
    load. Found by a review's probe with no race at all (decision 157).
+ - A list of blocks is told in a loop, never by one block calling the
+   next. A promise's carriers nested so, and 40 000 calls given one
+   promise killed the Process that resolved it; `SharedSignal` had told
+   its waiters the same way since task groups (decision 168, the
+   second reading).
+ - What takes a listener away reads the state inside the lock that the
+   telling sets it in. `hearNoMore:` raced with the telling of the end:
+   in 20 000 rounds six blocks were never told, one was told twice and
+   139 errors were signalled, any of which would have ended a
+   connection's reader (decision 168, the third reading).
+ - What ends a thing does not hang on a Process that can die where it
+   stands. An inner call was ended by its passer's Process; when that
+   died the call lived for ever, and once fixed for one finder it lived
+   on when another found the dead Process first. The call itself now
+   holds what must end with it (decision 168, both readings).
+ - What crosses a boundary is decided by the class's identity, never by
+   asking the object what it is: the object's answer is a user's code,
+   and it ran inside the connection's lock (decision 168, the first
+   reading).
+ - A comment that says a thing never leaves a place is a claim with a
+   test. "The plain promise of an answer never leaves the connection"
+   was false in three ways, each found by a probe of ten lines
+   (decision 168, the first reading).

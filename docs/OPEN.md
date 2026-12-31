@@ -10,23 +10,31 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. Remote messages (`docs/modules/remote-and-isolates.md`): task groups
-   have what a call needed of them and the call was read again (154):
-   30 microseconds with one worker against a bound of 20. The lookup
-   step is built (162) and the call reads 27.1. The owner's answer,
-   2026-12-29: the 20 is no condition for the wire; the number is read
-   again when the call's classes move into the kernel. So the wire's
-   steps are next for it.
-   The arrow is built in both compilers (164): `r <- foo: a` is the
-   ordinary send `r eventualSend: #foo: withArguments: {a}`. Nothing
-   takes that send yet. Next: what answers it in the kernel, briefed
-   (`docs/modules/remote-calls-kernel.md`), not built: the classes of
-   step R1 become kernel classes and the arrow works inside one image.
-   After it, to be briefed: the checker's one rule for the arrow, and a
-   model of the two tables before any wire. `fork` as a spawn
-   waits for the owner (below).
+1. The young collection's wait with two workers (168): with exactly two
+   workers and the default young collector, a Process that loops in
+   `ProcessorScheduler yield` keeps the young collection of a Process
+   on the other worker from ending (its wait for the epoch lasts as
+   long as the loop). Older than 168: shown by a ten-line probe on the
+   kernel of af7bdb2b. Not with `--young stw`, and not with one, three,
+   four or eight workers. Why the looping worker never passes the epoch
+   is not known. Its own module, to be briefed: a failing test first,
+   and the change starts in the model. The tests of 168 step around it;
+   older waits that loop in yield (`TaskGroupTest>>await:`) pass.
 
-2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
+2. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
+   classes are kernel classes and the arrow takes every receiver
+   inside one image (168). To be briefed, in this order, each from the
+   owner's answers of 2026-12-30: one line per object for all its
+   connections and at home (with what the chain of a re-entry means
+   across connections, the stepping aside for an argument's promise,
+   and a class to inherit from whose calls give the line up at a
+   wait); `fork` joins the group, with a root group for the app (D1);
+   then the checker's one rule for the arrow, and a model of the two
+   tables before any wire. The cost is read again with the line's
+   module: 33.4 microseconds with one worker on a8e71041 and not since
+   (the 20 is no condition; the owner, 2026-12-29).
+
+3. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
    2026-12-29, 5878 s four nights before, and its bound was raised
    from 10800 to 14400 so that a night does not end red on a clock.
    Its length is the calling-C suites, which run one at a time. Tried
@@ -76,8 +84,9 @@ Nothing here blocks work.
    in a debug build.
  - Remote messages, task groups and confined code (144,
    `docs/modules/remote-and-isolates.md`, part 8, "Still with the
-   owner"): D1 to D11 to overturn if any reads wrong (`fork` means "in
-   the current group"; a broken promise nobody asked is an error);
+   owner"): D2 to D11 to overturn if any reads wrong (a broken promise
+   nobody asked is an error); D1, `fork` means "in the current group",
+   has the owner's yes (2026-12-30, 168);
    `copy`, `at:` and `size` leave Object; may a class keep constants
    (recommended yes); is "the object's own" by object or by class
    (recommended by class); agent code in a Release app, later.
@@ -86,12 +95,23 @@ Nothing here blocks work.
    at once, because a test with a local stand-in passed where the real
    peer fails (five of nine short programs). A stand-in goes behind a
    connection inside the image.
- - Task groups (149): may every `fork` become owned at about three times
-   today's cost with one worker (0.4 to 1.2 microseconds; nothing shows
-   with eight)? Recommended yes. If yes, a Process knows its group by a
-   new variable in the VM (recommended) or by walking the stack. A
-   broken promise of a plain `fork` that nobody asked would only be
-   reported, never be a group's error (recommended: accept).
+ - Task groups (149): every `fork` becomes owned (the owner's yes,
+   2026-12-30, 168), at about three times today's cost with one worker
+   when it was read (0.4 to 1.2 microseconds; nothing shows with
+   eight). Still to overturn if either reads wrong: a Process knows its
+   group by a new variable in the VM (recommended) or by walking the
+   stack; a broken promise of a plain `fork` that nobody asked would
+   only be reported, never be a group's error (recommended: accept).
+ - Calls as kernel classes (168), kept by the main session, each to
+   overturn if it reads wrong: "one line per object, for all
+   connections and at home" was chosen under the owner's word to pick
+   the best after the prior art (none of five systems scopes the
+   exclusion by connection); the owner's "DurableObject" sentence is
+   read as an idea for the line's brief (a class whose calls give the
+   line up at a wait), not as an order; a message passed on has the
+   limit of its call; a call's promise settled by hand ends the call as
+   a cancel does; the module's tests step around the VM's two-worker
+   fault instead of waiting for its fix.
  - Task groups as built (152): an unhandled error in a task stops the
    debugger in that task, also when the code around `run:` would have
    handled it (recommended: keep, look again after some use); `10
@@ -166,6 +186,13 @@ Nothing here blocks work.
 
 ## Decided, not done
 
+ - One line per object, for all its connections and at home (the
+   owner's word and the prior art, 2026-12-30, 168): today an object
+   has a line for each connection and a second one at home, and CALL-7
+   claims only one connection. The line's default stays: held across a
+   wait, with re-entry for the waited chain (153). `fork` joins the
+   group (D1, the owner's yes the same day): a call sent by a Process
+   in no group belongs to nobody until then. Both in "Next, in order".
  - The verifier stays inside the stop of an install (157, "The
    verifier in the stop: answered"; the owner left the choice to the
    main session, 2026-12-27). Owed with it: a test that fails when the
@@ -177,9 +204,8 @@ Nothing here blocks work.
  - Remote messages and confined code (144), after calling C from apps
    unless the owner wants it sooner: the module try ran (147) and stage 0
    is built (148), task groups are (152), step R1 ran (153) and again
-   with what it needed of task groups (154). When calls become kernel
-   classes: a way to hear of a promise's end that does not count as
-   asking (154). Stage 1's
+   with what it needed of task groups (154), and calls are kernel
+   classes (168). Stage 1's
    brief owes, from the
    try: a faster form of a name than a Binding read at every use (dear,
    147); a rule on a method's literals that holds at every install, not
@@ -257,7 +283,8 @@ Nothing here blocks work.
    collector's stop inside the window would still make its hook's wait
    run out; how often a round is void under load is not measured (the
    margin `foreign.followup.window.rounds.<arm>` reads it, four void
-   rounds fail). The tests' `until` reads its condition twice;
+   rounds fail; one round of four in both arms in the night of
+   2026-12-31). The tests' `until` reads its condition twice;
    `kt_pipe_open` does not reset the count of readers.
  - One order is outside PLAT-5 (166): a thread whose other slots'
    destructors ask for its port as it ends is given another, and one
@@ -266,10 +293,28 @@ Nothing here blocks work.
    from one is not excluded. `fromPort` makes a `pthread_t` from an
    entry, which may be another thread's if the thread ends between the
    look and the use; its one caller does nothing with it on Linux.
- - The native kernel's size ceiling (164): `native-cc` reads 4 491 184
-   text bytes against 4 513 071, so 21 887 bytes of room. The next
-   module that adds kernel methods may pass it; whether test classes
-   belong in what the ceiling measures was not asked.
+ - The native kernel's size ceiling (168): `native-cc` reads 5 033 572
+   text bytes against 5 126 895 (the reading of cc1ccd55 and 2
+   percent). Calls as kernel classes took it up 11.9 percent, much of
+   it tests; whether test classes belong in what the ceiling measures
+   was not asked. In the review's rounds the text grew more than the
+   source: the product's subset took in 35 and 16 more methods.
+ - Calls as kernel classes (168; the record's first section has the
+   whole list): the cost was not read after the review's four rounds;
+   two ordinary shapes stand still until the limit (an argument whose
+   maker calls the receiver back, a served method that waits through
+   a group or a task it spawned); a Process that dies where it stands
+   stops a connection whose lock it holds, and a group's waiters when
+   it leads their wait (`Mutex`, `SharedSignal`, older); a promise
+   inside an answer that nobody settles keeps an entry on each side
+   for the connection's life; `Promise>>tellOver:from:` nests for a
+   user's own `whenOver:` blocks; 20 000 pipelined calls take 9 s (a
+   Dictionary with consecutive keys, by reading); the debugger does
+   not stop in a called method; one test has a clock of 30 s
+   (`testACallPassedOnEndsWhenItsDeadPasserIsFound`); `#local` is
+   accepted from any side, which must go before a wire; after a whole
+   run through a serving target one stop is left ("TranscriptTestProbe
+   cannot print itself", an older test's by its name).
  - An image build is not the same bytes every time (164): a few words
    differ at three places in some builds of one source, and two
    `linux` runs of one commit printed two image hashes. What the
@@ -620,15 +665,14 @@ has run it.
 Structures for calling C (155) ran on the Mac alone: no device, no
 generated app, and on Linux the kernel's tests and not the Swift suites.
 The new fuzz seed has not been through the fuzzer.
-The arrow (164): no night, no sanitizer, no device, no weekly run;
-`linux` red once on it (the port table's fault by reading, 165, fixed
-in 166), green nine times since and red once on a relocation test
-(its wait fixed the same day).
-The watcher's window test as changed (167) and the frame-pin tests'
-wait: no night, no sanitizer, no load.
-NAT-15's message (165) and the port table (166): no night, no device,
-no weekly run, no seeded build; no sanitizer runs their Linux side
-(the table's logic is the Mac's too, and `tsan-load` runs its tests).
+The arrow (164), NAT-15's message (165), the port table (166), the
+watcher's window test as changed and the frame-pin tests' wait (167)
+and calls as kernel classes (168): one green night has run them
+(2026-12-31, on ebffab47, every gate, the loaded sanitizer, the seeded
+build and `linux` among them); no weekly run, no plain `tsan`, no
+device. No sanitizer runs the Linux side of 165 and 166 (the table's
+logic is the Mac's too, and `tsan-load` runs its tests). The cost of a
+call was not read on the final commit of 168.
 The start-over bound (163), the lookup step (162), the polled reads
 (160), the watcher's count kept across its sleep (158) and a primitive
 that starts over (159) with its repaired tests: one green night has

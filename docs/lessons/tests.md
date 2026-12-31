@@ -870,3 +870,25 @@ the next person does.
    helper that reads it once more after its loop made a red of a round
    whose give-up was true at the first look and false at the second
    (decision 167, found by the second reading).
+ - A kernel test runs in three ways, and a new test class is run in all
+   three before it is handed back: under `kajo test`; through a serving
+   target (`kajo run --protocol` and `kajo test --target`), where an
+   error that nobody handles stops its task for a debugger; and with
+   two workers, as the one Swift test that runs the whole kernel does.
+   The builder, the review and the main session ran one and eight
+   workers under `kajo test`, and the fast gate was red twice on what
+   the other two ways show (decision 168).
+ - A task that a test lets fail handles its error in the task, or the
+   test's class has the stand-in for the developer
+   (`TaskGroupTest>>setUp`, `RemoteTestCase>>setUp`): in a serving
+   target the failed task waits for a developer, and so does whoever
+   waits for the task (decision 168).
+ - A wait that loops in yield is a load on the scheduler, and it met a
+   fault of the VM's with two workers. A test's wait sleeps between
+   its looks or waits on a promise or a Semaphore; it still ends when
+   the condition is true and fails with its words at the ceiling
+   (decision 168).
+ - A test that ends a Process on something shared (the local
+   connection, a class-side queue) closes it in an `ensure:`. One left
+   the shared connection behind a dead leader and the suite was green
+   only by the order of its tests (decision 168, the third reading).
