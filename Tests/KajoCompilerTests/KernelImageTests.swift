@@ -168,6 +168,14 @@ extension KernelTestParts {
         "CompilerTest>>testEveryMethodCompilesAsTheBootstrapDid",
         "LiveCompileTest>>testEveryMethodMakesAsInstalled",
         "CompilerTest>>testALongChainIsWalkedByALoop",
+        // Decision 169: under the sanitizer this test's outcome is its
+        // connection's limit and not the chain. On the interpreter there,
+        // alone and quiet, its last promise stood at 299750 of 300000 ms of
+        // the connection's clock when the error came, on the code before
+        // and after decision 169's fix alike; a tier's gate by day failed it
+        // at the limit after 3967 s and the nights passed it in 3147 and
+        // 3247 s. The plain gates run it in 36 s and 1.4 s.
+        "RemoteTest>>testAnErrorGoesDownALongChain",
     ]
 
     /// The tests this process leaves out: the set above in a tier's
