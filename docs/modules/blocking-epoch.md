@@ -346,6 +346,16 @@ Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
      `stackBase` and saved registers (`runSlice`) and nothing puts the outer
      Process's back, so `primitiveSend` would store the outer call's answer
      by another Process's registers.
+   - *As before*, and the worst of them (the review's fifth reading, shown
+     by its run on b68f4f8d): the nested `enterVM` counts the worker in
+     `active` a second time (`Workers/Safepoint.swift`), it can park once,
+     and `stopWorld` waits for the parked and the away to reach `active`: a
+     stop asked for during the nested turn never ends. A shell hook that
+     turned the main worker for at most 2 s while another thread asked for a
+     stop: the stop had not ended in 15 s, `active` 3 and `parked` 1; with
+     the same hook and no nested turn it ended. By reading, a stop asked for
+     before the nested turn enters holds that `enterVM`, while the stop waits
+     for the region: the same standstill.
  - Not run, for after the review: `just check` and every other gate, every
    sanitizer, the seeded build, Linux. By reading no seeded scenario enters a
    region, so its held seeds should stand.
@@ -579,7 +589,10 @@ the tools' in the release test build (409 tests, `runs/suites-release.txt`; the
 random programs left out; three comments changed after it);
 all passed but one (below). `just model-check`, `just arc-check`, the kernel's
 tests with two and with eight workers (501 of 501 each). Warnings on a clean
-build: 1 before, 1 after.
+build of the product: 1 before, 1 after. The tests' build has one more, in
+`ForeignResolveRootsTests.swift` (`nonisolated(unsafe)` on a constant of a
+sendable type, as two older lines of `ForeignStructureStaleTests.swift`
+have; the review's fifth reading).
 
 **Seen beside it, not changed**
 
