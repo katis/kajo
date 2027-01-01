@@ -157,6 +157,65 @@ end
 
 """
 
+/// The main worker's own nursery collected while it stands in its region.
+private let ownNurserySrc = """
+; t0: an Array with 42 in it, on this stack alone. Then Arrays of 64, each
+; the last of them (t1) with 7 in it and followed by a shell call, until the
+; call answers 42. Then 3000 more, over the half that was collected. Answers
+; 42 + 7, read after all of it.
+method UndefinedObject ownNursery temps=3
+  push_lit @Array
+  push_int 1
+  send new: 1
+  store_temp 0
+  push_temp 0
+  push_int 1
+  push_int 42
+  send at:put: 2
+  pop
+loop:
+  push_lit @Array
+  push_int 64
+  send new: 1
+  store_temp 1
+  push_temp 1
+  push_int 1
+  push_int 7
+  send at:put: 2
+  pop
+  push_nil
+  push_int 1
+  send setLabel: 1
+  push_int 42
+  identical
+  jump_if_false loop
+  push_int 0
+  store_temp 2
+more:
+  push_lit @Array
+  push_int 64
+  send new: 1
+  pop
+  push_temp 2
+  push_int 1
+  add
+  store_temp 2
+  push_temp 2
+  push_lit 3000
+  le
+  jump_if_true more
+  push_temp 0
+  push_int 1
+  send at: 1
+  push_temp 1
+  push_int 1
+  send at: 1
+  add
+  return_top
+end
+
+"""
+
 private enum RegionUser: String, CaseIterable, Sendable {
     /// Primitive 29 on the main worker, in one turn.
     case shellCall
@@ -182,7 +241,11 @@ private final class RegionGate: ImageSaver, @unchecked Sendable {
     let open = Atomic<Bool>(false)
     let entered = Atomic<Bool>(false)
     let folder: String? = nil
+    /// Run on the region's own thread before it is said to be entered. Set
+    /// before the VM starts.
+    nonisolated(unsafe) var onEntry: (() -> Void)? = nil
     func hold() {
+        onEntry?()
         entered.store(true, ordering: .releasing)
         while !open.load(ordering: .acquiring) { usleep(200) }
     }
@@ -262,11 +325,115 @@ private struct RegionSeen {
     var ended: Int { last.ended - first.ended }
 }
 
+/// The one Array of one slot on the stack of the main worker's Process, its
+/// header and its state word: read on the worker's own thread in its region,
+/// or while it stands there, with no stop (which would wait for the region).
+/// The two words lie in the entry table: no body is read.
+private struct HeldArray: CustomStringConvertible {
+    let oop: Oop
+    let young: Bool
+    let place: UInt64
+
+    init?(_ vm: VM) {
+        let om = vm.image.om
+        let s = unsafe vm.state.worker(0).pointee.interp
+        let found = (0...(unsafe s.regs.sp)).map { Oop(raw: unsafe s.stackBase[$0]) }.first {
+            $0.isObject && om.classIndex(of: $0) == WellKnown.array && om.count(of: $0) == 1
+        }
+        guard let found else { return nil }
+        self.init(vm, found)
+    }
+    init(_ vm: VM, _ o: Oop) {
+        oop = o
+        young = vm.image.om.headerWord(o.raw) & Header.youngBit != 0
+        place = vm.stateWord(of: o) & ~EntryState.relocatingBit
+    }
+    var description: String { "\(young ? "young" : "old")@\(place)" }
+}
+
+/// What the main worker saw of its own nursery's collection from inside its
+/// region.
+private final class OwnNursery: @unchecked Sendable {
+    nonisolated(unsafe) var vm: VM! = nil
+    let opened = Atomic<Bool>(false), inRegion = Atomic<Bool>(false), met = Atomic<Bool>(false)
+    /// Written on the region's thread, read after its turn has ended.
+    nonisolated(unsafe) var before: HeldArray? = nil
+    nonisolated(unsafe) var after: HeldArray? = nil
+    nonisolated(unsafe) var ended = false, stood = false
+    nonisolated(unsafe) var word: UInt64 = 0, epoch: UInt64 = 0
+
+    /// The collector, before H0 of the first collection of nursery 0: it goes
+    /// on once the owner stands in its region, so every round and the epoch
+    /// wait of that collection fall inside it.
+    func beforeH0() {
+        if opened.exchange(true, ordering: .acquiringAndReleasing) { return }
+        if !eventually(600, { inRegion.load(ordering: .acquiring) }) { Issue.record("600 s without the owner's region") }
+    }
+
+    /// The host's side of the shell call: 42 from the one region that met the
+    /// collection, which it leaves once that has ended or stands.
+    func shell() -> Int64 {
+        guard opened.load(ordering: .acquiring), !met.exchange(true, ordering: .acquiringAndReleasing) else { return 0 }
+        before = HeldArray(vm)
+        inRegion.store(true, ordering: .releasing)
+        let y = unsafe vm.state.pointee.young!
+        let seen = eventually(600) {
+            if unsafe y.pointee.done[0].load(ordering: .acquiring) { ended = true }
+            word = vm.epochWord(worker: 0)
+            epoch = vm.globalEpoch
+            stood = unsafe !ended && word != 0 && word < epoch && !y.pointee.collecting[0].load(ordering: .acquiring)
+                && !y.pointee.done[0].load(ordering: .acquiring)
+            return ended || stood
+        }
+        if !seen { Issue.record("600 s: the collection neither ended nor stands; \(vm.collectorNow)") }
+        after = before.map { HeldArray(vm, $0.oop) }
+        return 42
+    }
+}
+
+/// The main worker flips its nursery and enters a region; its own collection
+/// runs from H0 on while it stands there.
+private func ownNurseryInARegion(keepsWord: Bool) throws -> (seen: OwnNursery, value: Int64) {
+    let own = OwnNursery()
+    let rt = try Runtime(ownNurserySrc, background: 1, pollEvery: 1024, start: false, configure: { c in
+        c.nursery.bytes = 1 << 19
+        c.young.mode = .offload
+        c.marking.enabled = false
+        c.young.testSwitches.regionKeepsEpoch = keepsWord
+        c.young.testSwitches.hookContext = Unmanaged.passUnretained(own).toOpaque()
+        c.young.testSwitches.hook = { ctx, k, point in
+            if k == 0 && point == 0 { Unmanaged<OwnNursery>.fromOpaque(ctx!).takeUnretainedValue().beforeH0() }
+        }
+    })
+    #expect(rt.vm.hasYoungCollection)
+    own.vm = rt.vm
+    rt.vm.hooks = VMHooks(context: Unmanaged.passUnretained(own).toOpaque(), wakeMain: { _ in }, stuck: { _, _, _, _ in },
+                          shell: { ctx, _, _ in Unmanaged<OwnNursery>.fromOpaque(ctx!).takeUnretainedValue().shell() })
+    rt.start()
+    let p = rt.spawn("ownNursery", main: true)
+    let vm = rt.vm
+    let turn = EndingThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
+    turn.join("the main worker's turn")
+    let value = rt.result(p)
+    vm.shutdown()
+    print("blocking-epoch own nursery keepsWord=\(keepsWord) ended=\(own.ended) stood=\(own.stood) word=\(own.word == quiescentEpoch ? "quiescent" : "\(own.word)") E=\(own.epoch) held=\(own.before.map { "\($0)" } ?? "none")->\(own.after.map { "\($0)" } ?? "none") value=\(value) collections=\(vm.youngCounters.collectionsOffloaded)")
+    rt.stop(shutdown: false)
+    own.vm = nil
+    withExtendedLifetime(own) {}
+    return (own, value)
+}
+
 /// Runs the region of `user` beside a Process that allocates, until enough
 /// collections ended or the region's worker stands; then lets the region go
 /// and ends the run. Prints what it compared.
 private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Void = { _ in }) throws -> RegionSeen {
     let background = user.onMain ? 1 : 2
+#if canImport(Darwin)
+    // Made before the VM: what can throw is over when its threads start.
+    let pipe = NSTemporaryDirectory() + "kajo-region-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).dylib"
+    if user == .library { try #require(mkfifo(pipe, 0o600) == 0) }
+    defer { if user == .library { unlink(pipe) } }
+#endif
     let rt = try Runtime(regionSrc, background: background, pollEvery: 1024, start: false, configure: { c in
         c.nursery.bytes = 1 << 19
         c.young.mode = .offload
@@ -302,8 +469,6 @@ private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Voi
     case .save: call = rt.spawn("regionSave")
 #if canImport(Darwin)
     case .library:
-        let pipe = NSTemporaryDirectory() + "kajo-region-\(getpid())-\(UInt32.random(in: 0...UInt32.max)).dylib"
-        try #require(mkfifo(pipe, 0o600) == 0)
         let done = Atomic<Bool>(false)
         let refused = Mutex<[String]>([])
         side = EndingThread {
@@ -320,7 +485,6 @@ private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Voi
                 if fd >= 0 { close(fd) }
                 usleep(1000)
             }
-            unlink(pipe)
             let why = refused.withLock { $0 }
             #expect(why.count == 1 && why[0].contains("no library"), "\(why)")
         }
@@ -386,19 +550,48 @@ private enum Glue {
         #expect(seen.ended < wantedCollections && seen.last.worker == seen.first.worker)
     }
 
+    /// The region's worker's own nursery, collected from H0 to its end while
+    /// the worker stands in the region (the main worker flips, enters a view
+    /// call, and the collector thread runs beside it): what its stack alone
+    /// holds was young and is copied, by the proxy's scan, and reads the same
+    /// after 3000 more Arrays over the half that was collected.
+    @Test func itsOwnNurseryIsCollectedInsideTheRegion() throws {
+        let (seen, value) = try ownNurseryInARegion(keepsWord: false)
+        let before = try #require(seen.before), after = try #require(seen.after)
+        #expect(seen.ended && !seen.stood && seen.word == quiescentEpoch)
+        #expect(before.young && after.place != before.place, "\(before) \(after)")
+        #expect(value == 49)
+    }
+
+    /// The broken variant (`regionKeepsEpoch`): that collection stands until
+    /// the region ends; what the stack holds is whole all the same.
+    @Test func withTheWordKeptItsOwnNurserysCollectionStands() throws {
+        let (seen, value) = try ownNurseryInARegion(keepsWord: true)
+        #expect(seen.stood && !seen.ended && seen.word < seen.epoch)
+        #expect(value == 49)
+    }
+
     /// What the region's Process holds is whole after it: an object of the
     /// allocating worker's nursery that only the main Process's stack names,
     /// while that nursery is collected and its eden reused again and again.
+    /// The object is young when the region begins: that nursery's first
+    /// collection is held before H0 until then.
     @Test func whatTheRegionsStackHoldsIsWholeAfterIt() throws {
+        let gate = RegionGate(), hooks = YoungHooks()
+        hooks.set(0) { _ in
+            if !eventually(600, { gate.entered.load(ordering: .acquiring) }) { Issue.record("600 s without the region") }
+        }
         let rt = try Runtime(regionSrc, background: 1, pollEvery: 1024, start: false, configure: { c in
             c.nursery.bytes = 1 << 19
             c.young.mode = .offload
             c.marking.enabled = false
+            hooks.install(&c.young.testSwitches)
         })
         let vm = rt.vm
         #expect(vm.hasYoungCollection)
-        let gate = RegionGate()
         vm.hooks = gate.hooks
+        nonisolated(unsafe) var held: HeldArray? = nil
+        gate.onEntry = { held = HeldArray(vm) }
         rt.start()
         let hold = rt.spawn("regionHold", main: true)
         rt.spawn("regionHandOver")
@@ -407,15 +600,18 @@ private enum Glue {
         let first = RegionLook(vm)
         #expect(eventually(600) { RegionLook(vm).ended >= first.ended + wantedCollections })
         let last = RegionLook(vm)
+        let after = held.map { HeldArray(vm, $0.oop) }
         gate.open.store(true, ordering: .releasing)
         turn.join("the main worker's turn")
         vm.setGlobalNow(15, int(1))
         rt.waitAllTerminatedOnProgress("blockingEpoch.held")
         let v = rt.result(hold)
-        print("blocking-epoch held object first[\(first)] last[\(last)] value=\(v)")
+        print("blocking-epoch held object first[\(first)] last[\(last)] held=\(held.map { "\($0)" } ?? "none")->\(after.map { "\($0)" } ?? "none") value=\(v)")
+        #expect(held?.young == true && after?.place != held?.place)
         #expect(first.worker == 0 && last.worker == 0)
         #expect(v == 42)
         rt.stop()
+        withExtendedLifetime(hooks) {}
     }
 
     /// The relocator's frees look at the same words: with a worker in a

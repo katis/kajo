@@ -211,6 +211,17 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
     let old = d.layout
     let call = try d.start("length")
     nonisolated(unsafe) let vm = d.vm
+    // Whatever throws below: the threads are let go and waited for, and the
+    // VM ends.
+    var collecting = false
+    defer {
+        opening.goOn.store(true, ordering: .releasing)
+        if wait("the end of worker 1's thread", { opening.left.load(ordering: .acquiring) }),
+           !collecting || wait("the end of the collecting thread", { opening.collected.load(ordering: .acquiring) }) {
+            d.vm.release(call)
+            d.end()
+        }
+    }
     Thread {
         while vm.runOneSlice(worker: 1) {}
         opening.left.store(true, ordering: .releasing)
@@ -221,6 +232,7 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
         #expect(d.layout != old)
         // On a thread of its own: it answers when it has ended, and would
         // stand here if the region's worker kept its epoch word.
+        collecting = true
         Thread {
             vm.collectYoung(worker: 2)
             opening.collected.store(true, ordering: .releasing)
@@ -247,8 +259,6 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
         #expect(d.layoutKinds == [12, 5, 7, 13])
         r.second = try d.number("length")
     }
-    d.vm.release(call)
-    d.end()
     print("foreign resolve roots ended=\(r.ended) freed=\(r.freed) takenAt=\(r.takenAt.map { "\($0)" } ?? "-") first=\(r.first) why=\(r.why) second=\(r.second) old=\(oldLength) new=\(newLength)")
     return r
 }
@@ -291,6 +301,7 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
             #expect(after == before, "\(what)")
         }
         let d = try Driven(ForeignTestSwitches())
+        defer { d.end() }
         #expect(try d.number("prepare") == 0)
         try refused("no function", d, "missing", "no function 'kajo_no_such_function'")
         try refused("no library", d, "nowhere", "no library '/kajo/no/such/library.dylib'")
@@ -312,25 +323,24 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
         #expect(d.roots == (before.all + 3, before.table + 3))
         #expect(try d.number("length") == oldLength)
         #expect(d.roots == (before.all + 3, before.table + 3))
-        d.end()
 
         let t = try Driven(ForeignTestSwitches(), libraries: ["": ["other": 1]])
+        defer { t.end() }
         #expect(try t.number("prepare") == 0)
         try refused("not in the host's table", t, "length", "no function 'strnlen'")
-        t.end()
 
         // A sealed image looks in its host's table and nowhere else.
         let s = try Driven(ForeignTestSwitches(), libraries: ["another": ["other": 1]])
+        defer { s.end() }
         #expect(try s.number("prepare") == 0)
         s.img.seal()
         try refused("not in a release image's table", s, "length", "the function 'strnlen' is not in this app's table")
-        s.end()
 
         let real = KajoForeign.engine
         let none = ForeignEngine(prepare: { _, _, _ in nil }, release: real.release, call: real.call)
         let p = try Driven(ForeignTestSwitches(), engine: none)
+        defer { p.end() }
         #expect(try p.number("prepare") == 0)
         try refused("no signature", p, "length", "could not be prepared")
-        p.end()
     }
 }

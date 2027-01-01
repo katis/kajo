@@ -435,10 +435,28 @@ lines of these two models keep their states and transitions
  - `aRegionsEndStoresEpochZeroFirst` (`regionBackSkipsZero`), both modes: held
    between the load of E and the store, the worker's offset points into the
    block being evacuated. It stays; in the variant it is freed.
+ - `itsOwnNurseryIsCollectedInsideTheRegion` (asked for by the review's third
+   reading, whose probe it is made from): the main worker flips, enters a
+   region, and the collector, held before H0 until then, runs its collection to
+   the end while it stands there; before this module the epoch wait stood until
+   the region ended. What its stack alone names was young, moved, and reads the
+   same after 3000 more Arrays over the collected half.
+   `withTheWordKeptItsOwnNurserysCollectionStands` is the variant.
  - `whatTheRegionsStackHoldsIsWholeAfterIt`: an object of the allocating
    worker's nursery that the region's stack alone names reads 42 after three
-   collections. A safety test of the proxy's scan, not of the new rule: in a
-   scratch copy with `handshakeStackScan` off it fails.
+   collections. Since the third reading that nursery's first collection is held
+   before H0 until the region is entered, and the test reads the object's young
+   bit there and that it moved: until then the object could have been old by
+   the time the region began, and the test have shown nothing.
+ - Both are safety tests of the proxy's scan, not of the new rule. The variant
+   that shows it drops that scan alone (one line of `runRound`, in a scratch
+   copy: a region's stack is not scanned by proxy, a worker's own
+   acknowledgements are as ever). The third reader's run of it on the test
+   before its correction: red 10 of 10 in a release build
+   (`review3/held-noproxyscan.txt`). Mine on both tests as they are: red 5 of 5
+   in a debug build, the value lost (`runs/noproxyscan.txt`). What stood here
+   before, `handshakeStackScan` off, is weaker evidence: it turns off every
+   stack scan, the workers' own too.
  - A scratch copy in which 39 says `holdsBody: false` fails
    `edenIsReusedOnlyAfterEveryWorkersEpoch` (`runs/scratch-variants.txt`).
 
@@ -447,7 +465,9 @@ busy loops, on the code after the review's first reading, with
 `ForeignResolveRootsTests` beside them (`runs/debug-alone.txt`,
 `debug-loaded.txt`, `release-alone.txt`, `release-loaded.txt`; `ps` showed no
 loop left after any of them): in all 80 runs each variant showed its fault and
-each fixed arm passed. Once under the native engine.
+each fixed arm passed. Once under the native engine. Again 20 of 20 alone in
+each build after the third reading, with the tests it added and changed
+(`runs/debug-alone-3.txt`, `runs/release-alone-3.txt`).
 
 The sets before it, kept as `*-1.txt`, and what stood beside each. The script
 `runs/twenty.sh`, asked for no loops, started two (`seq 1 0` counts down on the

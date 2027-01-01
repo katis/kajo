@@ -207,7 +207,7 @@ seq_cst loads and frees each pending block whose s is below all of them
 top of the pool at once). The marker worker is not a participant (it is the
 one freeing). A block frees when every worker has passed a poll slow path
 (every `pollEvery` = 1024 polls), parked, begun a slice, entered a blocking
-region, or left the VM since its switch;
+region that holds no body pointer, or left the VM since its switch;
 the sweeper's apply stop frees the rest.
 
 ## The model and the code
