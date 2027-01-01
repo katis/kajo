@@ -398,8 +398,9 @@ RemoteTest >> testAGroupWaitsForItsCalls [
 
 { #category : #'tests - ends' }
 RemoteTest >> testAnErrorGoesDownALongChain [
-	"3000 messages, each to the answer of the one before; the first fails when all have come."
+	"3000 messages, each to the answer of the one before; the first fails when all have come. The chain is what is shown and not the limit, so its limit is one it does not mean to reach, an hour, and what the last promise used of it is printed: on the sanitizer's build, interpreted, the chain needed 520 of the other tests' 300 seconds of the connection's clock, and the limit ended it (decisions 169 and 170)."
 	| probe r p |
+	self connectWithLimit: 3600 seconds.
 	probe := RemoteProbe new.
 	r := self api: probe.
 	r <- wait.
@@ -408,6 +409,7 @@ RemoteTest >> testAnErrorGoesDownALongChain [
 	3000 timesRepeat: [p := p <- child].
 	probe gate signal.
 	self check: (self errorOf: [p value]) messageText is: 'Error: no'.
+	Transcript showLine: testSelector , ': the connection''s clock ' , (self clockOf: p) printString , ' of ' , p limit printString , ' ms'.
 	self idle
 ]
 

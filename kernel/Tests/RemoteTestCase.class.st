@@ -40,6 +40,12 @@ RemoteTestCase >> check: actual is: expected [
 ]
 
 { #category : #private }
+RemoteTestCase >> clockOf: aPromise [
+	"What the connection's clock has counted for a call, in milliseconds: nil when no turn of it looked at the call. Read for a test's print; the promise tells nobody."
+	^ aPromise instVarAt: (RemotePromise allInstVarNames indexOf: #age)
+]
+
+{ #category : #private }
 RemoteTestCase >> collectUntil: aBlock [
 	"At most 60 full collections; whether aBlock came true. The Delay lets the finalization Process run, whose priority is lower than a test's."
 	1 to: 60 do: [:i |

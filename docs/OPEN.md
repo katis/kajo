@@ -10,18 +10,7 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The remote calls' clock under a slow build (168, 169), before the
-   weekly run of 2027-01-04, which runs
-   `RemoteTest>>testAnErrorGoesDownALongChain` under the sanitizer: a
-   turn of `RemoteConnection>>sweep` walks every standing call inside
-   the connection's lock, and with 3000 calls standing on a slow build
-   a turn took 1.0 to 1.6 s where its wait is 0.25 s (by the count of
-   turns; whether it holds the lock or waits for it that long is not
-   read), and the limit ends the chain. The entry under "Thin or
-   unexplained" has the numbers. What a turn should cost, and what the
-   test should ask for.
-
-2. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
+1. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
    classes are kernel classes and the arrow takes every receiver
    inside one image (168). To be briefed, in this order, each from the
    owner's answers of 2026-12-30: one line per object for all its
@@ -34,7 +23,7 @@ Nothing here blocks work.
    module: 33.4 microseconds with one worker on a8e71041 and not since
    (the 20 is no condition; the owner, 2026-12-29).
 
-3. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
+2. The loaded sanitizer gate's time (163): `tsan-load` took 10584 s on
    2026-12-29, 5878 s four nights before, and its bound was raised
    from 10800 to 14400 so that a night does not end red on a clock.
    Its length is the calling-C suites, which run one at a time. Tried
@@ -278,24 +267,24 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
- - The remote calls' clock under a slow build (168, found by 169). A
-   connection's limit is counted in turns of its clock, and a turn
-   (`RemoteConnection>>sweep`) walks every standing call inside the
-   connection's lock. With 3000 calls standing, under the sanitizer on
-   the interpreter, a turn of 250 ms took 1.6 s, and
-   `RemoteTest>>testAnErrorGoesDownALongChain` ended with its last
-   promise at 299750 ms of 300000 on the code before 169 and after it
-   alike: the older promises reach the limit, are failed and cancelled,
-   and the last, seen a turn later, gets the real error; seen with them
-   it fails (a tier's sanitizer gate by day, 3967 s). With the limit doubled the chain ended by itself at 520250 ms of 600000 after 2183 s, so its own need there is above the limit. The
-   test is left to the weekly run under the sanitizer
-   (`KernelTestParts.weeklyUnderSanitizer`) and the weekly of
-   2027-01-04 will run it there, by the same chance. Not decided: what
-   a turn should cost with many calls standing, whether a limit should
-   stretch with a slow turn, and what the test should ask for. The two
-   failures after it in that gate (`testAnObjectOfThisImage`,
+ - The remote calls' clock under a slow build (168, found by 169;
+   171). A connection's limit is counted in turns of its clock, and a
+   turn (`RemoteConnection>>sweep`) walks every standing call inside
+   the connection's lock. With 3000 calls standing, under the sanitizer
+   on the interpreter, a turn of 250 ms took 1.0 to 1.6 s (by the count
+   of turns; whether it holds the lock or waits for it that long is
+   not read), so a limit of 300 s of the clock lasted 1907 and 2017 s,
+   and `RemoteTest>>testAnErrorGoesDownALongChain` ended at it. The
+   test asks for an hour now (171) and ends by itself there, alone and
+   quiet: 520000 ms of its clock, 2182 s. It stays with the weekly run
+   under the sanitizer for its length; the weekly of 2027-01-04 is its
+   first whole run there. Not decided: what a turn should cost with
+   many calls standing (a turn that looks only when a limit can have
+   been reached is the lead), and whether a limit should stretch with
+   a slow turn. The two failures after it in the day's gate of
+   2027-01-01 (`testAnObjectOfThisImage`,
    `testCancelsAnywhereLeaveNothing`, each at a wait for the collector)
-   are read as what 3000 cancelled calls left in the image, and were
+   were read as what 3000 cancelled calls left in the image, and were
    not forced.
  - The kernel tests in the loaded sanitizer gate (169's reading of kept
    runs): their summed time by day is about four times the night's
@@ -753,6 +742,8 @@ Numbers with no cause:
 
 ## Not verified, said once
 
+The long chain's own limit (171): the fast gate ran it, and the
+sanitizer's build the one test alone; no night, no weekly run.
 A blocking region lets the epoch pass (170): the fast gate, the seeded
 gate with the whole search and `soak` ran it on dc82c5f8 (`test-release`
 was red by day on the watcher's test, on the commit before too), and

@@ -175,6 +175,9 @@ extension KernelTestParts {
         // and after decision 169's fix alike; a tier's gate by day failed it
         // at the limit after 3967 s and the nights passed it in 3147 and
         // 3247 s. The plain gates run it in 36 s and 1.4 s.
+        // Decision 171: it asks for a limit of an hour now and ends by
+        // itself there (520000 ms of its clock, 2182 s alone and quiet);
+        // it stays here for its length.
         "RemoteTest>>testAnErrorGoesDownALongChain",
     ]
 
