@@ -373,7 +373,12 @@ Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
    (`filePrimitive`, `ObjectModel/LiveClasses.swift`).
    Primitive 152 calls the host's `release` with no region too; the app's
    callback only queues a block for the main thread (`KajoApp/ShellRuntime.swift`),
-   so it does not block today, and another host's could.
+   so it does not block today, and another host's could. Of the same kind is
+   `hooks.wakeMain`, which a worker calls inside the VM when a main-affine
+   Process becomes ready (`wake`, `Processes/Scheduling.swift`) or a signal
+   from outside finds no worker to drain it (`Processes/External.swift`):
+   today's hosts queue a block for the main thread (`KajoApp/ShellRuntime.swift`)
+   or signal a semaphore (`KajoDev/Target.swift`), and neither waits.
 
 **The fix.** `blockingBegin` makes the worker's word quiescent, in the mutex
 hold that marks it blocking and after the last owed round (a round's service
@@ -460,16 +465,31 @@ lines of these two models keep their states and transitions
  - A scratch copy in which 39 says `holdsBody: false` fails
    `edenIsReusedOnlyAfterEveryWorkersEpoch` (`runs/scratch-variants.txt`).
 
-20 of 20 in a debug build and in a release build, alone and beside twelve
-busy loops, on the code after the review's first reading, with
-`ForeignResolveRootsTests` beside them (`runs/debug-alone.txt`,
-`debug-loaded.txt`, `release-alone.txt`, `release-loaded.txt`; `ps` showed no
-loop left after any of them): in all 80 runs each variant showed its fault and
-each fixed arm passed. Once under the native engine. Again 20 of 20 alone in
-each build after the third reading, with the tests it added and changed
-(`runs/debug-alone-3.txt`, `runs/release-alone-3.txt`).
+20 of 20 in a debug build and in a release build, alone and beside twelve busy
+loops, both suites as they are after the review's fourth reading, the two
+own-nursery tests and the held object's corrected test among them
+(`runs/debug-alone-4.txt`, `debug-loaded-4.txt`, `release-alone-4.txt`,
+`release-loaded-4.txt`; no loop was left after any set): in all 80 runs each
+variant showed its fault and each fixed arm passed.
 
-The sets before it, kept as `*-1.txt`, and what stood beside each. The script
+The sets before them, and which tests stood beside what. After the first
+reading, alone and loaded in both builds (`runs/debug-alone.txt` and its three
+sisters): without the own-nursery tests, and with the held object's test in its
+old form. After the third (`debug-alone-3.txt`, `release-alone-3.txt`): with
+them, alone only, and with an order in them that could stand for 600 s on
+correct code. The owner took its region by a word the collector's thread sets;
+had that thread woken later than the owner takes to fill its other half, about
+377 short turns, each would have waited for the other. The fourth reading found
+it with a 3 ms sleep after the collector's wake. The owner now goes by its own
+flip. In a scratch copy with that sleep the corrected tests pass 3 of 3 and
+those of 5407db20 wait their ceiling out 3 of 3 (`runs/late-collector-fixed.txt`,
+`runs/late-collector-5407db20.txt`; the ceiling cut to 15 s there). Those
+runs failed and named no test, the ceilings being said on the VM's threads;
+they are said on the test's now, and name it
+(`runs/late-collector-ceiling-named.txt`). The region
+suite ran once under the native engine, before the third reading.
+
+The sets older still, kept as `*-1.txt`, and what stood beside each. The script
 `runs/twenty.sh`, asked for no loops, started two (`seq 1 0` counts down on the
 Mac) and left them: its first release set "alone"
 (`release-beside-two-loops.txt`) had those two beside it, and the release set

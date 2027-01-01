@@ -351,10 +351,24 @@ private struct HeldArray: CustomStringConvertible {
     var description: String { "\(young ? "young" : "old")@\(place)" }
 }
 
+/// The ceilings of waits on the VM's own threads, said by the test's thread:
+/// an issue recorded on another thread fails the run and names no test.
+private final class RanOut: @unchecked Sendable {
+    private let waits = Mutex<[String]>([])
+    func wait(_ what: String, _ cond: () -> Bool) {
+        if !eventually(600, cond) { waits.withLock { $0.append("600 s without \(what)") } }
+    }
+    func expectNone() {
+        let w = waits.withLock { $0 }
+        #expect(w.isEmpty, "\(w)")
+    }
+}
+
 /// What the main worker saw of its own nursery's collection from inside its
 /// region.
 private final class OwnNursery: @unchecked Sendable {
     nonisolated(unsafe) var vm: VM! = nil
+    let ranOut = RanOut()
     let opened = Atomic<Bool>(false), inRegion = Atomic<Bool>(false), met = Atomic<Bool>(false)
     /// Written on the region's thread, read after its turn has ended.
     nonisolated(unsafe) var before: HeldArray? = nil
@@ -367,17 +381,24 @@ private final class OwnNursery: @unchecked Sendable {
     /// wait of that collection fall inside it.
     func beforeH0() {
         if opened.exchange(true, ordering: .acquiringAndReleasing) { return }
-        if !eventually(600, { inRegion.load(ordering: .acquiring) }) { Issue.record("600 s without the owner's region") }
+        ranOut.wait("the owner's region") { inRegion.load(ordering: .acquiring) }
     }
 
     /// The host's side of the shell call: 42 from the one region that met the
     /// collection, which it leaves once that has ended or stands.
+    ///
+    /// The region is the first call after the owner's own flip, which stores
+    /// `done[0]` false on this thread; the loop makes one Array between two
+    /// calls, so no second flip lies between. Never by a word of the
+    /// collector's: an owner that waited for one would fill its other half
+    /// while the collector thread is late to wake, and then wait for the
+    /// collection, which waits for the region (the review's fourth reading).
     func shell() -> Int64 {
-        guard opened.load(ordering: .acquiring), !met.exchange(true, ordering: .acquiringAndReleasing) else { return 0 }
+        guard unsafe !vm.state.pointee.young!.pointee.done[0].load(ordering: .acquiring), !met.exchange(true, ordering: .acquiringAndReleasing) else { return 0 }
         before = HeldArray(vm)
         inRegion.store(true, ordering: .releasing)
         let y = unsafe vm.state.pointee.young!
-        let seen = eventually(600) {
+        ranOut.wait("the collection's end or stand") {
             if unsafe y.pointee.done[0].load(ordering: .acquiring) { ended = true }
             word = vm.epochWord(worker: 0)
             epoch = vm.globalEpoch
@@ -385,7 +406,6 @@ private final class OwnNursery: @unchecked Sendable {
                 && !y.pointee.done[0].load(ordering: .acquiring)
             return ended || stood
         }
-        if !seen { Issue.record("600 s: the collection neither ended nor stands; \(vm.collectorNow)") }
         after = before.map { HeldArray(vm, $0.oop) }
         return 42
     }
@@ -418,6 +438,7 @@ private func ownNurseryInARegion(keepsWord: Bool) throws -> (seen: OwnNursery, v
     vm.shutdown()
     print("blocking-epoch own nursery keepsWord=\(keepsWord) ended=\(own.ended) stood=\(own.stood) word=\(own.word == quiescentEpoch ? "quiescent" : "\(own.word)") E=\(own.epoch) held=\(own.before.map { "\($0)" } ?? "none")->\(own.after.map { "\($0)" } ?? "none") value=\(value) collections=\(vm.youngCounters.collectionsOffloaded)")
     rt.stop(shutdown: false)
+    own.ranOut.expectNone()
     own.vm = nil
     withExtendedLifetime(own) {}
     return (own, value)
@@ -577,10 +598,8 @@ private enum Glue {
     /// The object is young when the region begins: that nursery's first
     /// collection is held before H0 until then.
     @Test func whatTheRegionsStackHoldsIsWholeAfterIt() throws {
-        let gate = RegionGate(), hooks = YoungHooks()
-        hooks.set(0) { _ in
-            if !eventually(600, { gate.entered.load(ordering: .acquiring) }) { Issue.record("600 s without the region") }
-        }
+        let gate = RegionGate(), hooks = YoungHooks(), ranOut = RanOut()
+        hooks.set(0) { _ in ranOut.wait("the region") { gate.entered.load(ordering: .acquiring) } }
         let rt = try Runtime(regionSrc, background: 1, pollEvery: 1024, start: false, configure: { c in
             c.nursery.bytes = 1 << 19
             c.young.mode = .offload
@@ -607,6 +626,7 @@ private enum Glue {
         rt.waitAllTerminatedOnProgress("blockingEpoch.held")
         let v = rt.result(hold)
         print("blocking-epoch held object first[\(first)] last[\(last)] held=\(held.map { "\($0)" } ?? "none")->\(after.map { "\($0)" } ?? "none") value=\(v)")
+        ranOut.expectNone()
         #expect(held?.young == true && after?.place != held?.place)
         #expect(first.worker == 0 && last.worker == 0)
         #expect(v == 42)

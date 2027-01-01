@@ -136,8 +136,8 @@ private func stackOnly(_ scan: Bool) throws -> (UInt64, Int64?) {
 
 // MARK: - the epoch rule before eden reuse
 
-/// A thread acting as worker 2 runs `slowPeek:` on Y (nursery 1): it takes
-/// Y's body address, enters a blocking region and waits at the test's
+/// A thread acting as worker 2 runs `slowPeek:` on Y (nursery 1): it enters
+/// a blocking region, takes Y's body address inside it and waits at the test's
 /// gate. Worker 1 collects (Y is copied; worker 2 is acknowledged by proxy)
 /// and then churns over its eden. The primitive then reads through its
 /// address. With the rule the collection cannot finish while the primitive

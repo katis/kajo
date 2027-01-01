@@ -1043,13 +1043,14 @@ here (`through` is nil), not a result; it is read from the code
 (`blocking-epoch.md`). Nor can it see an oop that a user holds where no scan
 reaches, in a Swift array for instance: the model's Q is always named by M's
 stack, which the proxy scans. `foreignResolve` held such oops, and the
-review's first reading found it, not the model. And what a quiescent region that holds nothing may
-not do afterwards is not shown by claim 4 in these forms: with `epochRule`
-off they hold as well, since after the region the rounds order M's loads
+review's first reading found it, not the model. And what a quiescent region
+that holds nothing may not do afterwards is not shown by claim 4 in these
+forms: with `epochRule` off they hold as well, since after the region the
+rounds order M's loads
 (`~/kajo-scratch/blocking-epoch/model/each-rule-off.txt`, every form with
 each rule off; the forms that hold nothing see the proxy's scan, the region's
-own word and, in the offload ones, `waitersAreQuiescent`, and are blind to
-the barrier, termination and new-half rules, which the older configurations
+own word and, in all the offload ones but "main region, returns after nursery
+0's collection", `waitersAreQuiescent`, and are blind to the barrier, termination and new-half rules, which the older configurations
 hold). Not modelled: what the host does in the call (one that comes back
 into the VM on the same worker), and `--young stw`, where a region has no
 mutex step and no rounds and only the relocator reads the word.
