@@ -10,22 +10,18 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. The young collection's wait with two workers (168): with exactly two
-   workers and the default young collector, a Process that loops in
-   `ProcessorScheduler yield` keeps the young collection of a Process
-   on the other worker from ending (its wait for the epoch lasts as
-   long as the loop). Older than 168: shown by a ten-line probe on the
-   kernel of af7bdb2b. Not with `--young stw`, and not with one, three,
-   four or eight workers. By reading and a second probe (a loop with
-   no yield does not do it): a worker moves its epoch word at a slow
-   poll or a wait, a slice's start sets the poll's countdown anew, and
-   a worker that yields and takes the same Process again reaches
-   neither. If so, any worker that switches Processes often does the
-   same while the others are busy; not shown. Briefed
-   (`docs/modules/epoch-progress.md`), not built: a failing test
-   first, and the change starts in the model. The tests of 168 step
-   around it; older waits that loop in yield
-   (`TaskGroupTest>>await:`) pass.
+1. A blocking region keeps the epoch word (169): a worker inside one
+   (`blockingBegin`: primitives 150, 164 and 29, the image saver's
+   write, the opening of a C library) keeps its epoch word. Its rounds
+   are acknowledged by proxy and the epoch wait has no proxy, so a
+   host call that lasts keeps every other worker's young collection
+   from ending, and every stop behind it, for as long as it lasts
+   (the review's run of 169: a 2 s host call on the main worker, the
+   longest epoch wait 2012 ms). Older than 169; calls to C were cured
+   of the same by going away. Briefed
+   (`docs/modules/blocking-epoch.md`), not built: a failing test
+   first, in the form of 169's tests, and the change starts in the
+   model.
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
    classes are kernel classes and the arrow takes every receiver
@@ -284,6 +280,58 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - The remote calls' clock under a slow build (168, found by 169). A
+   connection's limit is counted in turns of its clock, and a turn
+   (`RemoteConnection>>sweep`) walks every standing call inside the
+   connection's lock. With 3000 calls standing, under the sanitizer on
+   the interpreter, a turn of 250 ms took 1.6 s, and
+   `RemoteTest>>testAnErrorGoesDownALongChain` ended with its last
+   promise at 299750 ms of 300000 on the code before 169 and after it
+   alike: the older promises reach the limit, are failed and cancelled,
+   and the last, seen a turn later, gets the real error; seen with them
+   it fails (a tier's sanitizer gate by day, 3967 s). With the limit doubled the chain ended by itself at 520250 ms of 600000 after 2183 s, so its own need there is above the limit. The
+   test is left to the weekly run under the sanitizer
+   (`KernelTestParts.weeklyUnderSanitizer`) and the weekly of
+   2027-01-04 will run it there, by the same chance. Not decided: what
+   a turn should cost with many calls standing, whether a limit should
+   stretch with a slow turn, and what the test should ask for. The two
+   failures after it in that gate (`testAnObjectOfThisImage`,
+   `testCancelsAnywhereLeaveNothing`, each at a wait for the collector)
+   are read as what 3000 cancelled calls left in the image, and were
+   not forced.
+ - The kernel tests in the loaded sanitizer gate (169's reading of kept
+   runs): their summed time by day is about four times the night's
+   (7537 to 9075 s on seven runs of 12-27 to 12-29, 18318 and 19256 s
+   with 498 tests; 1984 to 2498 s at night, 9784 s with 498), not
+   explained. `testAConnectionEndsWithALongLine` takes 3129 to 5034 s
+   there and the long chain took 3147 to 4188 s; neither is in
+   `KernelTestParts.measuredSeconds`, so the parts are balanced as if
+   each took 0.32 s. `startOverBound.end` read 0.640 s of 0.500 under
+   the loaded sanitizer in the night of 2027-01-01 (1.01 the night
+   before).
+ - A worker's epoch word (169): a long byte primitive moves it between
+   chunks only while the flag word is set (`byteWorkPoll`); what a
+   budget check alone does (outside signals inside a main turn, the
+   JIT's ticks and its cache flush after a publication) a worker with
+   only short slices reaches late, and what the late flush costs is
+   not measured; the tests' fixed arm passes with the fault in one
+   order, which needs another worker out of the VM for 17 s or more;
+   one cost row read 1.021 against 1.02 once and 1.012 at five runs;
+   the epoch wait does not say whom it waits for. Three held seeds of
+   the seeded gate moved with it.
+ - A cancel of a task that runs (169): the ask is read at the worker's
+   next budget check, up to `pollEvery` polls later, and at a return
+   from C; a task that ends meanwhile ends with its value. A kernel
+   test asserted "cancelled" there and was red once under the loaded
+   sanitizer (6 of 30 runs alone, 2 of 30 on the commit before 169);
+   its assert is narrower now. Whether an ask should make the next
+   poll the budget check was not asked. A gate's log does not say
+   which assert of a kernel test failed.
+ - Two tests were red by chance for nights without a red night (169):
+   the cancel in a C call (one run in five alone under the loaded
+   sanitizer) and the planted `kept` word (three runs in a hundred
+   beside a load). What other tests fail at such rates is not known;
+   no gate runs a test more than once.
  - The watcher's window test (167): that its one red came by the way
    found is inferred from the line the forced run repeats; a
    collector's stop inside the window would still make its hook's wait
@@ -585,7 +633,18 @@ Tests that can fail a gate with no fault in the change:
  - `DevelopmentAnswersTests`: `session.open` gets no reply on a target
    with a stop standing, under the loaded sanitizer (102, 114, 136).
  - `ForeignAwayTests.aStopDuringAHeldCallReturnsAtOnce` in
-   `swift-test-load`: the hold never seen (128, 129).
+   `swift-test-load`: the hold never seen (128, 129). Once more in the
+   fast gate's plain `swift-test` on 2027-01-01 (169), the final mark
+   under the start's rule: the wait for C to hold the call ran its
+   120 s out where it takes 0.02 s in every kept run, and no kept run
+   reads between. The Process then reached C: the failure line's own
+   reads are a stop, which under the start's rule waits for the call,
+   and the call left by its bound of 600 s (the case took 720 s). With
+   the three entries above, four waits for a worker to be held in C
+   that never came, each in a case under the start's rule and each in
+   a whole bundle. Not explained. A lead: a wait of that suite that
+   passes half its bound runs `sample` on its own process once, so the
+   next one says where each thread stood.
  - `protocol.describe` under the loaded sanitizer got no reply within
    60 s three times, the request's Process running with no frames:
    `TypeCheckerTests.aTargetWithoutTheCheckerRefusesTheRequest` in 133
@@ -653,6 +712,7 @@ Numbers with no cause:
 
 ## Not verified, said once
 
+A slice's start moves the epoch word (169): one green night has run it (2027-01-01, on 4eb96856, every gate, the loaded sanitizer, the seeded gate and Linux with the VM's tests in it); no weekly run, no plain `tsan`, no device. No sanitizer gate has run since the long chain's remote test left a tier's (aa159e01): the parts' own test under the sanitizer lists it, and the night of 2027-01-02 is the first whole run.
 No dmg signed with the Developer ID or notarized since the lowering and
 the compiler went into the products. Calling C on the iPhone is five
 launches of one small app on the iPhone 13 Pro and none on the iPad

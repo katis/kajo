@@ -892,3 +892,39 @@ the next person does.
    connection, a class-side queue) closes it in an `ensure:`. One left
    the shared connection behind a dead leader and the suite was green
    only by the order of its tests (decision 168, the third reading).
+ - A fixed amount of work in a test is a clock at the build's speed: a
+   count of yields, of allocations, of rounds. It is none only when
+   each event needs the other side's progress. The tests of a
+   collection that stands took three forms with one in each (a million
+   yields are 0.09 s in a release build; 100 000 allocations fit in
+   one slice when the other worker wakes late; the fixed arm ended
+   before the first collection that had to wait), each found by a
+   reading of the review and none by a run (decision 169).
+ - A test of a fault of timing reads the fault's own definition from
+   the VM, with no stop: there the epoch, the worker's word and the
+   worker's own rounds ("the word stood below the epoch over 10 240 of
+   its rounds"). A look that stops the world hangs behind a collection
+   that stands (decision 169).
+ - Whether a test can pass with the fault, or fail without it, is
+   shown by one sleep at the point of the window, not by load: 3 ms
+   after an idle worker's wake showed both in five runs (decision 169).
+ - An assert about an ask that lands later (a cancel, a terminate, an
+   interrupt) holds for the state the test read after the ask, and no
+   other. A test cancelled a task in a C call, set its stop flag and
+   asserted "cancelled" in every try; where the task was no longer in
+   C the ask is read at its next budget check, and it had ended with
+   its value in 6 of 30 runs under the loaded sanitizer (decision 169).
+ - A test with several asserts prints each value before it asserts it
+   (`check:is:`): a gate's log keeps "Assertion failed" and the test's
+   name, and which assert took a probe copy and 30 runs (decision 169).
+ - A test that writes a worker's state by hand owns the time between
+   the write and its undo, and "idle" is not a state it holds: a spawn
+   wakes every idle worker, and the one that finds nothing is still on
+   its way back for a while. A word planted in "the idle worker" met
+   the stop verifier at that worker's `leaveVM` in 18 of 600 runs
+   beside a load, and in none of 200 quiet ones (decision 169).
+ - A limit a test does not mean to reach is part of its outcome on a
+   build slow enough, and a limit counted by the tested code's own
+   clock hides it: the clock slows with the work. Print how much of the
+   limit was used. A chain of 3000 calls passed for nights under the
+   sanitizer at 299750 ms of 300000 (decision 169).

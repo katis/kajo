@@ -262,6 +262,13 @@ The machine and the owner's things:
   `swift-build`, `swift-test`, `swift-package`,
   `swiftpm-testing-helper`, `xcodebuild`, `KajoShell`, `Kajo`, `Sample`,
   `yes`, `fuzz-*`, `clang`, `gtimeout`).
+- A profiler is allowed, to the main session and to agents, since the
+  owner's word of 2027-01-01: `sample`, which the machine has (nothing
+  is installed for it), on a process the caller started itself, never
+  while a gate or a measurement runs (a sampler stops the threads it
+  reads), its output kept in scratch. A debugger (`lldb`), `vmmap`,
+  `footprint` and `leaks` stay out. A prompt of macOS for a password or
+  a permission is not answered: the run is reported as blocked.
 - The devices are driven only through the repository's own scripts
   (`scripts/device.sh`, `shell-matrix.sh device`, `remote-session.sh
   device`, `app-roundtrip.sh device`, `device-rows.sh`,

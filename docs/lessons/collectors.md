@@ -494,3 +494,14 @@ the next person does.
    `stopWorld(retry: false)` inside `while true`, and `basicNew` reads
    its class's slot count before it. The review's probe made instances
    with another count (decision 157).
+ - A wait that asks nobody (the epoch wait) needs every participant to
+   move its word by its own progress, whatever it does. The table of
+   "every shape" is made from the ways a worker can be inside the VM
+   without a slow poll (short slices, a blocking region, a long
+   primitive, away in C), not from the programs at hand: the brief's
+   table had the first and not the second, which the review found by
+   a run (decision 169).
+ - A model of a protocol with a wait has a search for runs that never
+   end, beside the search for bad states and deadlocks. The young
+   collection's model found nothing with the fault in it until it had
+   the slice as a step and a search for fair cycles (decision 169).

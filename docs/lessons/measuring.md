@@ -695,3 +695,25 @@ the next person does.
    one. Two more builds and their runs took five minutes; the run's
    own counters had already said the time was all inside the stops
    (decision 163).
+ - Green nights say little about a test that fails one run in five:
+   three in a row come every second time. Whether a red is new is read
+   from runs of the commit before under the gate's conditions, and a
+   rule written first says what count on each side decides; 6 of 30
+   against 2 of 30 decided "older" and no more (decision 169).
+ - Both sides of a comparison print what they ran on (the engine, the
+   build, the verify level), and the first run's whole output is read
+   before the second starts. A base built in a second working copy had
+   no lowering beside it and ran interpreted against a head on the hot
+   JIT; `kajo test` said so in its first line, read after three runs of
+   35 minutes (decision 169).
+ - A probe of a gate's test runs as the gate runs it. The gate's kernel
+   parts are interpreted (`runKernelTests` sets no JIT) and `kajo test`
+   takes the hot JIT by default: `--jit off` (decision 169).
+ - Before a run that tells a change from its base, read the nights: the
+   same gate on the commit before and on the head, under the same
+   conditions, is kept there. 3147 s against 3247 s answered what two
+   hours of probes had not (decision 169).
+ - Two runs that end on the same count are a mechanism and not a
+   margin. Two sides 110 s apart both ended at turn 1199 of 1200: the
+   limit ended the work, and "it passed with a turn to spare" was the
+   wrong reading (decision 169).

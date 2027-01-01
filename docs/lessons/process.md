@@ -423,3 +423,20 @@ the next person does.
    bothPackagesAreWrittenBackByteForByte`, 15 s): the writer sorts a
    category's methods, and a helper put where it read well made two
    tests red an hour later (decision 168).
+ - Each reading of a review is a fresh reviewer who is not given the
+   findings before. Four such readings found 6, 4, 2 and 0 things to
+   fix; the second and the third each found a clock in the form the
+   reading before had led to (decision 169).
+ - A reviewer's patch is a proposal. The builder's own form of the
+   third fix counted collections with the worker's rounds between; the
+   reviewer's sketch counted epochs alone, which count while that
+   worker is idle (decision 169).
+ - Count the failures before reading a list cut short. Two of three
+   red rows of the seeded gate were above the cut of `head`; the third
+   cost a second run (decision 169).
+ - A red gate's diagnosis begins with a rule and with the commit before
+   the module, built the same way in a second working copy (`git
+   worktree add --detach <a scratch directory> <commit>`), the one
+   test run 30 times on each side under the gate's conditions. It took
+   half an hour and said "older"; then a copy of the test that prints,
+   then a copy of the VM that prints its order (decision 169).

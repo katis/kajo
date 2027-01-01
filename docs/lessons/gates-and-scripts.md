@@ -184,3 +184,7 @@ the next person does.
    kernel's tests through a serving target or with two workers, and it
    says "no reply" after 1800 s without the standing test's name
    (decision 168).
+ - A new scheduling point in the VM moves which interleaving a seed
+   names. After one, the whole search is run (`KAJO_SEEDED_SEARCH=all`,
+   25 s) and every held row compared, before the seeded gate: three
+   rows moved with one line in `runSlice` (decision 169).
