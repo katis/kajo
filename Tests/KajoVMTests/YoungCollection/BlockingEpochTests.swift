@@ -201,6 +201,27 @@ private final class RegionGate: ImageSaver, @unchecked Sendable {
     }
 }
 
+/// A thread the test ends with, whose end is waited for with a ceiling: one
+/// that never comes is a failure that says so, not a hang.
+private final class EndingThread: @unchecked Sendable {
+    private let over = Atomic<Bool>(false)
+    private var thread: TestThread? = nil
+    init(_ body: @escaping () -> Void) {
+        thread = TestThread { [self] in
+            body()
+            over.store(true, ordering: .releasing)
+        }
+    }
+    var ended: Bool { over.load(ordering: .acquiring) }
+    func join(_ what: String) {
+        guard eventually(600, { ended }) else {
+            Issue.record("600 s without the end of \(what)")
+            return
+        }
+        thread?.join()
+    }
+}
+
 /// One look at the VM under the safepoint mutex, where a region begins and
 /// ends and a collection ends; the words are atomics.
 private struct RegionLook: CustomStringConvertible {
@@ -270,13 +291,13 @@ private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Voi
     rt.start()
     rt.spawn("regionAllocate")
     var call: Oop = .none
-    var side: TestThread? = nil
+    var side: EndingThread? = nil
     var letGo: () -> Void = { gate.open.store(true, ordering: .releasing) }
     switch user {
     case .shellCall, .viewCall:
         call = rt.spawn(user == .shellCall ? "regionShell" : "regionView", main: true)
         // One turn with no deadline a test reaches: it ends with its Process.
-        side = TestThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
+        side = EndingThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
     case .clientCall: call = rt.spawn("regionClient")
     case .save: call = rt.spawn("regionSave")
 #if canImport(Darwin)
@@ -285,7 +306,7 @@ private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Voi
         try #require(mkfifo(pipe, 0o600) == 0)
         let done = Atomic<Bool>(false)
         let refused = Mutex<[String]>([])
-        side = TestThread {
+        side = EndingThread {
             let why = vm.resolveForeignForTest(className: "RegionBinding", selectors: ["nothing"], library: pipe, addressClass: "RegionAddress")
             refused.withLock { $0 = why }
             done.store(true, ordering: .releasing)
@@ -293,7 +314,8 @@ private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Voi
         letGo = {
             // The opening returns once a writer opened the pipe; refused
             // here (ENXIO) while no reader waits.
-            while !done.load(ordering: .acquiring) {
+            let end = now() + 600_000_000_000
+            while !done.load(ordering: .acquiring) && now() < end {
                 let fd = Glue.openForWriting(pipe)
                 if fd >= 0 { close(fd) }
                 usleep(1000)
@@ -329,7 +351,7 @@ private func holdRegion(_ user: RegionUser, _ configure: (inout VMConfig) -> Voi
     #expect(eventually(600) { RegionLook(vm).ended > atEnd })
     vm.setGlobalNow(15, int(1))
     rt.waitAllTerminatedOnProgress("blockingEpoch.\(user.rawValue)")
-    side?.join()
+    side?.join("\(user)'s own thread")
     if call != .none { #expect(rt.result(call) == 42) }
     vm.shutdown()
     let wait = vm.youngLog.map(\.epochWaitNs).max() ?? 0
@@ -380,13 +402,13 @@ private enum Glue {
         rt.start()
         let hold = rt.spawn("regionHold", main: true)
         rt.spawn("regionHandOver")
-        let turn = TestThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
+        let turn = EndingThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
         #expect(eventually(600) { gate.entered.load(ordering: .acquiring) })
         let first = RegionLook(vm)
         #expect(eventually(600) { RegionLook(vm).ended >= first.ended + wantedCollections })
         let last = RegionLook(vm)
         gate.open.store(true, ordering: .releasing)
-        turn.join()
+        turn.join("the main worker's turn")
         vm.setGlobalNow(15, int(1))
         rt.waitAllTerminatedOnProgress("blockingEpoch.held")
         let v = rt.result(hold)
@@ -451,9 +473,10 @@ private func blockFreedInTheWayBack(_ mode: YoungMode, skipsZero: Bool) throws -
         while !b.goOn.load(ordering: .acquiring) { usleep(100) }
     }, context: Unmanaged.passUnretained(back).toOpaque())
     let call = rt.spawn("regionShell", main: true)
-    let turn = TestThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
+    let turn = EndingThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
     // Armed inside the region: the turn's own entry has passed the hook.
-    while !gate.entered.load(ordering: .acquiring) { usleep(200) }
+    let entered = eventually(600) { gate.entered.load(ordering: .acquiring) }
+    #expect(entered, "no region was entered in 600 s: \(vm.collectorNow)")
     back.armed.store(true, ordering: .releasing)
     gate.open.store(true, ordering: .releasing)
     let there = eventually(600) { back.inWindow.load(ordering: .acquiring) }
@@ -463,7 +486,7 @@ private func blockFreedInTheWayBack(_ mode: YoungMode, skipsZero: Bool) throws -
     let freed = !vm.isBlockInUseNow(block)
     let word = back.word.load(ordering: .relaxed)
     back.goOn.store(true, ordering: .releasing)
-    turn.join()
+    turn.join("the main worker's turn")
     print("blocking-epoch way back young=\(mode) skipsZero=\(skipsZero) word=\(word == quiescentEpoch ? "quiescent" : "\(word)") freedUnderTheOffset=\(freed)")
     #expect(BlockHeap.block(ofOffset: back.offset.load(ordering: .relaxed)) == block && vm.block(of: back.object) != block)
     vm.setEnterWindow(nil, context: nil)
@@ -498,15 +521,16 @@ private func blocksLeftBesideARegion(_ mode: YoungMode, _ configure: (inout VMCo
     let gate = RegionGate()
     vm.hooks = gate.hooks
     let call = rt.spawn("regionShell", main: true)
-    let turn = TestThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
-    while !gate.entered.load(ordering: .acquiring) { usleep(200) }
+    let turn = EndingThread { _ = vm.runMain(budgetNs: 3_600_000_000_000) }
+    let entered = eventually(600) { gate.entered.load(ordering: .acquiring) }
+    #expect(entered, "no region was entered in 600 s: \(vm.collectorNow)")
     let before = vm.relocationCountersNow.freedByEpoch
     vm.relocate()
     let evacuated = vm.pendingBlocksNow.count + Int(vm.relocationCountersNow.freedByEpoch - before)
     vm.freePendingNow()
     let left = vm.pendingBlocksNow.count, word = vm.epochWord(worker: 0)
     gate.open.store(true, ordering: .releasing)
-    turn.join()
+    turn.join("the main worker's turn")
     #expect(rt.result(call) == 42)
     #expect(rt.keptSum == sparseSum)
     rt.stop()

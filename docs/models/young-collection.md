@@ -1032,7 +1032,7 @@ have the same steps.)
 |---|---|---|
 | `regionsLetTheEpochPass` off: the code at 58b7f830 | each form whose call returns after a collection | deadlock: the collector's epoch wait needs M's word, M's call waits for the collection |
 | `regionsPassUnderAPointer` on, never the code: quiescent while it holds a pointer | each form that holds one | claim 4: the eden is reused, M reads Q through its old body |
-| `regionScannedByProxy` off | every form | claim 1: Q, on M's stack alone, is freed |
+| `regionScannedByProxy` off | every form | claim 3: marking stops with Q, on M's stack alone, unmarked. With `terminationCheck` off as well, which lets the run go on, claim 1: Q is freed (`withoutTheProxysScanTheRegionsStackIsLost` sets both) |
 | `regionZeroBeforeE` off | every form | holds (probe): the rounds order the return, as for a call of C. The rule is the relocator's: `aRegionsReturnNeedsTheZero` in `RelocationModelTests`, where a region is M1 between `leaveVM` and `enterVM` in a run with no pause |
 | none: a region that holds a pointer and returns after the collection | local | deadlock: such a region still holds collections up |
 | none: a region that returns after a stop | beside a stop | deadlock: a stop waits for a region. The code's too, and not changed |

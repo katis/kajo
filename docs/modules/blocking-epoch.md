@@ -315,8 +315,11 @@ Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
    stop asked for, and the relocator's frees. The model says the same: a
    region that returns only after a stop is a deadlock (`aStopWaitsForARegion`).
    How often a long host call meets a stop in a program is not measured.
- - That no product user holds a body pointer is by reading ("As measured"),
-   not by a check. `holdsBody:` has no default, so a new user has to say.
+ - That no product user holds a body pointer, or an oop it uses afterwards
+   that no root names, is by reading ("As measured"), not by a check, and my
+   first reading missed one user of five under the second half (the
+   correction there). `holdsBody:` has no default, so a new user has to say;
+   it does not ask about oops.
  - The library's opening is tested with the Mac's loader only, and through
    the tests' caller of `foreignResolve` on the host's worker, not through
    primitive 174 from a Process.
@@ -329,6 +332,20 @@ Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
  - **`just arc-check` was red once on this module's change**: the table in
    `scripts/check-hot-path-arc.sh` names `blockingBegin` by its arguments, and
    they changed. The name is corrected; green after.
+
+ - **Places that may block and have no region** (read by the review's first
+   reading and by me after it, not run; older than this module, not
+   changed). While one of these blocks, its worker polls nothing, is
+   acknowledged for by nobody and keeps its word, so rounds and the epoch
+   wait both stand behind it:
+   the kernel's event primitive (140), which calls the host's sink on any
+   worker (`ObjectModel/KernelPrimitives.swift`): in a generated app that
+   writes to standard output (`appTranscriptSink`, `KajoApp/Application.swift`),
+   which blocks when a pipe nobody reads is full;
+   primitive 161, a line of the development protocol to `callbacks.events`
+   (`Shell/ShellPrimitives.swift`);
+   primitive 148 and the file read beside it, whole files written and read
+   (`filePrimitive`, `ObjectModel/LiveClasses.swift`).
 
 **The fix.** `blockingBegin` makes the worker's word quiescent, in the mutex
 hold that marks it blocking and after the last owed round (a round's service
@@ -398,12 +415,24 @@ lines of these two models keep their states and transitions
    `edenIsReusedOnlyAfterEveryWorkersEpoch` (`runs/scratch-variants.txt`).
 
 20 of 20 in a debug build and in a release build, alone and beside twelve
-busy loops (`runs/debug-alone.txt`, `-loaded`, `release-alone.txt`, `-loaded`):
-in all 80 runs the variant stood for every user and the product ended three
-collections. Once under the native engine (`runs/native.txt`). With 20 ms after
-an idle worker's wake, 15 ms at a collection's start, 10 ms between E and its
-wait and 5 ms in `blockingBegin`, in a scratch copy, 5 of 5
-(`runs/sleeps.txt`).
+busy loops, on the code after the review's first reading, with
+`ForeignResolveRootsTests` beside them (`runs/debug-alone.txt`,
+`debug-loaded.txt`, `release-alone.txt`, `release-loaded.txt`; `ps` showed no
+loop left after any of them): in all 80 runs each variant showed its fault and
+each fixed arm passed. Once under the native engine.
+
+The sets before it, kept as `*-1.txt`, and what stood beside each. The script
+`runs/twenty.sh`, asked for no loops, started two (`seq 1 0` counts down on the
+Mac) and left them: its first release set "alone"
+(`release-beside-two-loops.txt`) had those two beside it, and the release set
+after it fourteen. `release-alone-1.txt` is the repeat after the script was
+corrected. `debug-alone-1.txt` is older than the script and was made without
+it; the two loops that were found had started with the release set, nine
+minutes later. It was repeated all the same.
+
+With 20 ms after an idle worker's wake, 15 ms at a collection's start, 10 ms
+between E and its wait and 5 ms in `blockingBegin`, in a scratch copy, 5 of 5
+(`runs/sleeps.txt`, before the reading).
 
 **The cost** (rule 6; `cost/rule.txt`, written before the builds;
 `cost/bench.txt`): a host whose call does nothing, aligned builds, the base
@@ -423,8 +452,13 @@ instructions more; the barest call shows it, a view call does not. That row's
 base is 37 ns, so its 1.041 is near the bound by size and not by spread (its
 runs agree within 0.3 percent). `interpret` starts at 32 mod 64 in the head
 and at 0 in the base, the place that has read slower here before, so the
-placement does not flatter the head. A first set of readings stood beside two
-busy loops that a script of mine had left running; it is kept as void
+placement does not flatter the head. The rule's own check, that every call
+reached the host by its printed count, is met for 29 and 150 and **not for the
+two rows of 164**: the bench's callback for the client counted nothing, so
+they print `hostCalls=0`; that each call entered its region is shown by
+`regions=`, and that the callback ran by the code alone. A first set of
+readings stood beside two busy loops that a script of mine had left running; it
+is kept as void
 (`cost/void-beside-two-loops.txt`: 1.041, 0.998, 1.023, 0.997).
 
 **After the first reading of the review** (2027-01-01; the findings are in
@@ -448,6 +482,13 @@ busy loops that a script of mine had left running; it is kept as void
    the second reads 4. The broken variant is `resolveRootsLate`.
    `aRefusedBindingLeavesNoRoot` counts the pending roots before and after
    each refusal.
+ - Two waits of `BlockingEpochTests` for a region to be entered had no end;
+   they have a ceiling of 600 s that says so now, and so have the joins of the
+   test's own threads and the letting go of the pipe.
+ - Run again after it: calling C's suites with the young collection's and
+   relocation's in the release test build (272 tests, all passed; the watcher's
+   test below left out), `just model-check`, `just arc-check`, the kernel's
+   tests with two workers (501 of 501).
  - Nothing was added to a view call's or a client's call's path: the roots
    are `foreignResolve`'s, which runs once a binding, and the regions' code
    did not change. So no new cost run.

@@ -230,7 +230,8 @@ public struct Configuration: Sendable {
     /// at 58b7f830. Deadlock with a call that waits for the collection.
     public var regionsLetTheEpochPass = true
     /// A round acknowledges a worker in such a region by proxy with its
-    /// stack scanned. Off: with no scan. Claim 1.
+    /// stack scanned. Off: with no scan. Claim 3 at the decision to stop
+    /// marking, and claim 1 at the sweep where `terminationCheck` is off.
     public var regionScannedByProxy = true
     /// Such a region's end stores 0 (seq_cst) before it loads E.
     public var regionZeroBeforeE = true
