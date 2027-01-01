@@ -78,7 +78,7 @@ func processPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
             guard let h = unsafe vm.pointee.hooks.shell else { return c.arg0.isSmallInteger ? c.arg0 : Oop(smallInteger: 0) }
             // Module 7: the shell call may block for long without touching
             // the heap: a blocking region (acknowledged by proxy). It holds
-            // two integers.
+            // an integer: no address, and no oop used after it.
             unsafe blockingBegin(vm, w, holdsBody: false)
             let r = unsafe h(vm.pointee.hooks.context, 0, v)
             unsafe blockingEnd(vm, w, holdsBody: false)

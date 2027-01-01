@@ -222,8 +222,11 @@ scanned. Since 2027-01-01 (`docs/modules/blocking-epoch.md`) its epoch word
 is quiescent there, so a host call that lasts holds up no other worker's
 young collection, and `blockingEnd` stores it as `enterVM` does: 0
 (seq_cst), E (seq_cst), the word (release). That is sound for a user that
-holds no body pointer across its region, which each says at its call
-(`holdsBody: false`; the brief has the table of what each holds). The test
+holds across its region no body pointer **and no oop it uses afterwards that
+no root names** (collections end meanwhile, so the entry of such an oop can
+be another object by then; a Swift array is no root). Each says what it holds
+at its call (`holdsBody: false`; the brief has the table). The opening of a C
+library roots what it has read before it begins (FFI-43). The test
 primitive 39 holds one, says so and keeps its word: such a region still
 holds collections up, and it is the epoch rule's own test. A stop waits for
 any region. Users: the views call (primitive 150)

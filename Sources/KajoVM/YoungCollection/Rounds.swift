@@ -377,8 +377,14 @@ private func regionLetsEpochPass(_ vm: VMPointer, _ holdsBody: Bool) -> Bool {
 /// (docs/modules/blocking-epoch.md): a worker in a region polls nothing and
 /// begins no slice, so a word it kept held up every other worker's young
 /// collection, and the relocator's frees, as long as the region lasted. That
-/// is sound because the worker holds no address into a body. Each user says
-/// so at its call (`holdsBody: false`), with what it does hold. Above the
+/// is sound because the worker holds no address into a body, **and no oop it
+/// will use afterwards that no root names**. The second half is as strict as
+/// the first: other workers' collections run and end meanwhile, so such an
+/// oop's entry is free and may be another object's by the region's end. An
+/// oop in a Swift value (an array, a struct) is such a one: no scan reads
+/// it. On the Process's stack it is scanned by proxy; otherwise it is a
+/// pending root from before this call (a library's opening: `foreignResolve`).
+/// Each user says at its call (`holdsBody: false`) what it holds. Above the
 /// primitive, `primitiveSend` has saved the registers and derives every
 /// base again after it (`restore`); the interpreter and native code keep
 /// across it pointers into the stack, offsets and oops whose objects a root

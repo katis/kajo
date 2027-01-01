@@ -78,8 +78,10 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard c.argc == 3, let bridge, let host = bridge.callbacks.views else { return .none }
         if unsafe w.pointee.isMain {
             guard let call = decodeViewCall(m, c) else { return .none }
-            // `call` and `answer` are Swift values (`decodeViewCall` copies);
-            // no oop of `c` is read after the region.
+            // No address, and no oop used after it: `call` and `answer` are
+            // Swift values with none in them (`decodeViewCall` copies every
+            // String and number), and `c`'s oops are not read again here (the
+            // sender's stack names them).
             unsafe blockingBegin(vm, w, holdsBody: false)
             let answer = host(call)
             unsafe blockingEnd(vm, w, holdsBody: false)
@@ -196,7 +198,7 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         return encode(m, .string(m.om.isReleaseImage ? "interpreter" : bridge.engine.withLock { $0 }))
     case 164:
         guard c.argc == 3, let bridge, let host = bridge.callbacks.client, let call = decodeViewCall(m, c) else { return .none }
-        // As 150: Swift values alone.
+        // As 150: no address, and no oop used after it.
         unsafe blockingBegin(vm, w, holdsBody: false)
         let answer = host(call)
         unsafe blockingEnd(vm, w, holdsBody: false)

@@ -32,8 +32,9 @@ func storedFields(_ source: String, ofClass name: String) -> [String] {
 }
 
 /// Where each switch lies that `ForeignCall.swift` reads. A number here
-/// moves only when a switch was put before others: put it last instead.
-private var switchPlaces: [(name: String, at: Int?, expected: Int)] {
+/// moves only when a switch was put before others: put it last instead. nil:
+/// a closure, whose place `offset(of:)` does not give (the last of them all).
+private var switchPlaces: [(name: String, at: Int?, expected: Int?)] {
     typealias S = ForeignTestSwitches
     func at(_ k: PartialKeyPath<S>) -> Int? { MemoryLayout<S>.offset(of: k) }
     return [
@@ -49,6 +50,7 @@ private var switchPlaces: [(name: String, at: Int?, expected: Int)] {
         ("spanSlotsUnused", at(\S.spanSlotsUnused), 86),
         // Read when a binding is resolved, not by a call.
         ("releaseFindsByName", at(\S.releaseFindsByName), 112),
+        ("resolveRootsLate", at(\S.resolveRootsLate), 118), ("whileOpening", at(\S.whileOpening), nil),
     ]
 }
 
@@ -119,6 +121,6 @@ private var switchPlaces: [(name: String, at: Int?, expected: Int)] {
         let read = Set(text.matches(of: /(?:fs|\$0)\.switches\.(\w+)/).map { String($0.1) })
         let rows = Set(switchPlaces.map(\.name))
         #expect(read == rows, "read and with no row: \(read.subtracting(rows)); a row and not read: \(rows.subtracting(read))")
-        for p in switchPlaces { #expect(p.at == p.expected, "\(p.name) lies at \(p.at ?? -1), not \(p.expected): a new switch goes last") }
+        for p in switchPlaces { #expect(p.at == p.expected, "\(p.name) lies at \(p.at ?? -1), not \(p.expected ?? -1): a new switch goes last") }
     }
 }

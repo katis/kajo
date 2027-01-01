@@ -101,7 +101,8 @@ struct ForeignAhead {
 
 /// Whether every structure's class still has the layout the entry was made
 /// from: the class's variable names the very Array it was read from, which
-/// a root keeps (so no other Array has its oop), and the class's instances
+/// a root has kept since before the binding's library was opened (so no other
+/// Array has its oop: FFI-43), and the class's instances
 /// have as many variables, by the class's own variable and by the VM's format
 /// of it, which is sealed when the class was removed. The kernel puts a new
 /// Array there whenever a structure or one nested in it changes, so a changed
@@ -146,26 +147,36 @@ struct ForeignStructureLayouts {
     var resultBytes = 8
     var writes = false
 
-    /// The entry's own copy, its roots taken; nil, with none kept, when the
-    /// pending table is full.
-    func plan(_ vm: VMPointer, _ fs: ForeignState) -> UnsafeMutablePointer<ForeignStructurePlan>? {
-        var rooted = guards
-        for i in rooted.indices {
-            rooted[i].clsRoot = Int32(truncatingIfNeeded: unsafe fs.takeRoot(vm, Oop(raw: rooted[i].cls)))
-            rooted[i].layoutRoot = Int32(truncatingIfNeeded: unsafe fs.takeRoot(vm, Oop(raw: rooted[i].layout)))
+    /// Root every class and layout read; false when the pending table is
+    /// full (`giveBackRoots` then gives back those taken). Until then only
+    /// the heap names them: no safepoint may lie between the reading and
+    /// this.
+    mutating func takeRoots(_ vm: VMPointer, _ fs: ForeignState) -> Bool {
+        for i in guards.indices {
+            guards[i].clsRoot = Int32(truncatingIfNeeded: unsafe fs.takeRoot(vm, Oop(raw: guards[i].cls)))
+            guards[i].layoutRoot = Int32(truncatingIfNeeded: unsafe fs.takeRoot(vm, Oop(raw: guards[i].layout)))
+            if guards[i].clsRoot < 0 || guards[i].layoutRoot < 0 { return false }
         }
+        return true
+    }
+
+    /// The binding is refused: the roots taken, given back.
+    func giveBackRoots(_ vm: VMPointer, _ fs: ForeignState) {
+        for g in guards {
+            unsafe fs.giveBackRoot(vm, Int(g.clsRoot))
+            unsafe fs.giveBackRoot(vm, Int(g.layoutRoot))
+        }
+    }
+
+    /// The entry's own copy, with the roots taken.
+    func plan() -> UnsafeMutablePointer<ForeignStructurePlan> {
         func copy<T>(_ a: [T]) -> UnsafeMutableBufferPointer<T> {
             let p = UnsafeMutableBufferPointer<T>.allocate(capacity: a.count)
             unsafe _ = p.initialize(from: a)
             return unsafe p
         }
-        let p = unsafe ForeignStructurePlan(structures: copy(structures), fields: copy(fields), guards: copy(rooted), ahead: copy(ahead),
+        let p = unsafe ForeignStructurePlan(structures: copy(structures), fields: copy(fields), guards: copy(guards), ahead: copy(ahead),
                                             places: copy(places), addresses: addresses, resultBytes: resultBytes, writes: writes)
-        if rooted.contains(where: { $0.clsRoot < 0 || $0.layoutRoot < 0 }) {
-            unsafe p.giveBackRoots(vm, fs)
-            p.free()
-            return nil
-        }
         let out = UnsafeMutablePointer<ForeignStructurePlan>.allocate(capacity: 1)
         unsafe out.initialize(to: p)
         return unsafe out

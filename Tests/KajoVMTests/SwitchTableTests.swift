@@ -193,6 +193,8 @@ let switchTable: [String: SwitchRow] = [
     "ForeignTestSwitches.structureNeverStale": .test("ForeignStructureStaleTests.swift", "withNoStalenessTheOldLayoutIsUsed"),
     "ForeignTestSwitches.structureMadeAfter": .test("ForeignStructureHoldTests.swift", "atTheHeapsEndNoCallIsMadeInVain"),
     "ForeignTestSwitches.structureHeldLate": .test("ForeignStructureStaleTests.swift", "whatIsMadeAheadIsHeldFromTheStart"),
+    "ForeignTestSwitches.resolveRootsLate": .test("ForeignResolveRootsTests.swift", "withTheRootsTakenAfterTheOpeningTheOldLayoutIsUsed"),
+    "ForeignTestSwitches.whileOpening": .test("ForeignResolveRootsTests.swift", "changeWhileTheLibraryOpens"),
     "ForeignTestSwitches.structureComparedOnce": .test("ForeignStructureStaleTests.swift", "aClassThatChangesWhileTheCallMakesItsObjects"),
     // Calling C, part 4c (docs/modules/ffi-views-errno.md): a ByteSpan's
     // broken variants.

@@ -766,59 +766,75 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     // first, as written.
     let given = m.text(names) ?? (names.isObject && m.classIndex(of: names) == WellKnown.array && m.om.count(of: names) > 0
                                   ? m.text(m.om.load(names, 0)) : nil)
+    // What the entry will name of the heap is rooted here, before the library
+    // is opened: the method, and the structures' classes and their layouts,
+    // whose oops `layouts` carries in a Swift array no scan reads. The opening
+    // lets other workers' young collections run and end: an entry nothing
+    // named then would be free and given out again, and the roots taken
+    // after it would keep another object under the old one's oop
+    // (docs/modules/blocking-epoch.md, FFI-43). There is no safepoint
+    // between the reading above and this, so a round this worker
+    // acknowledges later finds the roots, and what it read after one the
+    // deletion barrier keeps. Every refusal below gives them back.
+    var handle = -1
+    func takeRoots() -> Bool {
+        if !fs.switches.keyNotRooted {
+            handle = unsafe fs.takeRoot(vm, method)
+            if handle < 0 { return false }
+        }
+        return unsafe layouts?.takeRoots(vm, fs) ?? true
+    }
+    func refuse(_ why: String) -> Result<Void, ForeignRefusal> {
+        unsafe layouts?.giveBackRoots(vm, fs)
+        unsafe fs.giveBackRoot(vm, handle)
+        return .failure(.init(reason: why))
+    }
+    let full = "the table of resolved functions is full"
+    let late = fs.switches.resolveRootsLate
+    if !late, !takeRoots() { return refuse(full) }
     let fn: UnsafeRawPointer
     if foreignTableOnly(m, fs) {
         // Calling C from apps, part 3: a release image calls the functions
         // its app's build bound and no other. No library is opened and no
         // symbol looked up, whatever names the running program made.
         guard let f = fs.config?.libraries[lib]?[b.name], let p = unsafe UnsafeRawPointer(bitPattern: f) else {
-            return .failure(.init(reason: "the function '\(b.name)'\(lib.isEmpty ? "" : " of the library '\(lib)'") is not in this app's table"))
+            return refuse("the function '\(b.name)'\(lib.isEmpty ? "" : " of the library '\(lib)'") is not in this app's table")
         }
         unsafe fn = p
     } else if let given, let table = fs.config?.libraries[given] ?? fs.config?.libraries[lib] {
         let lib = given
         guard let f = table[b.name], let p = unsafe UnsafeRawPointer(bitPattern: f) else {
-            return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
+            return refuse("no function '\(b.name)' in the library '\(lib)'")
         }
         unsafe fn = p
     } else {
         // The follow-up's item 5: a library can be slow to open, so the
         // opening is a blocking region: young rounds go on without this
-        // worker. A stop still waits for it, so `method`, held across it,
-        // names the same method after (the names are Swift strings by now).
-        // It is an oop, not an address, and a root names it: the sender's
-        // stack (174's argument), scanned by proxy meanwhile.
+        // worker. A stop still waits for it, so nothing is forwarded or
+        // reshaped meanwhile. It holds no address; the oops it holds
+        // (`method`, and the classes and layouts in `layouts`) are rooted
+        // above. `names`, `addressClass` and `spanClass` are not read after
+        // it: `lib` is a Swift string, `aci` and `sci` are class indices.
         unsafe blockingBegin(vm, w, holdsBody: false)
+        fs.switches.whileOpening?()
         let found = unsafe NativeLoading.librarySymbol(lib, b.name)
         unsafe blockingEnd(vm, w, holdsBody: false)
         switch unsafe found {
         case .success(let f): unsafe fn = f
-        case .failure(.cannotOpen(let why)): return .failure(.init(reason: "no library '\(lib)': \(why)"))
-        case .failure(.noSymbol): return .failure(.init(reason: "no function '\(b.name)' in the library '\(lib)'"))
+        case .failure(.cannotOpen(let why)): return refuse("no library '\(lib)': \(why)")
+        case .failure(.noSymbol): return refuse("no function '\(b.name)' in the library '\(lib)'")
         }
     }
     let kinds = foreignKinds(b.types, layouts)
     guard let sig = unsafe engine.prepare(kinds.arguments, kinds.result, kinds.sizes) else {
-        return .failure(.init(reason: "the C signature of \(b.name) could not be prepared"))
+        return refuse("the C signature of \(b.name) could not be prepared")
     }
-    var handle = -1
-    let full = Result<Void, ForeignRefusal>.failure(.init(reason: "the table of resolved functions is full"))
-    if !fs.switches.keyNotRooted {
-        handle = unsafe fs.takeRoot(vm, method)
-        if handle < 0 {
-            unsafe engine.release(sig)
-            return full
-        }
+    if late, !takeRoots() {
+        unsafe engine.release(sig)
+        return refuse(full)
     }
-    var plan: UnsafeMutablePointer<ForeignStructurePlan>? = nil
-    if let layouts {
-        guard let p = unsafe layouts.plan(vm, fs) else {
-            unsafe fs.giveBackRoot(vm, handle)
-            unsafe engine.release(sig)
-            return full
-        }
-        unsafe plan = p
-    }
+    // The roots are the entry's from here on.
+    let plan = unsafe layouts?.plan()
     unsafe fs.insert(vm, ForeignEntry(method: method.raw, handle: handle, function: fn, signature: sig, types: b.types,
                                       addressClass: UInt64(aci.smallIntegerValue), spanClass: sci, structures: plan, name: b.name))
     return .success(())

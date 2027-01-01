@@ -255,8 +255,18 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// The watcher's count across its sleep (docs/modules/
     /// watcher-count-across-sleep.md): the broken variant, the watcher until
     /// then: W's count of looks ends at every sleep, with the work still
-    /// waiting. (Last, in the padding: no field behind the switches moves.)
+    /// waiting.
     public var watcherCountEndsAtSleep = false
+    /// The broken variant of "what a binding is resolved from is rooted
+    /// before its library is opened" (docs/modules/blocking-epoch.md): the
+    /// method, the structures' classes and their layouts are rooted after
+    /// the opening, where a layout let go of meanwhile is another object.
+    public var resolveRootsLate = false
+    /// Tests (docs/modules/blocking-epoch.md): called on the resolving
+    /// worker's own thread inside the blocking region in which a library is
+    /// opened, before it is (a test holds the opening there). (Last: no
+    /// field behind the switches moves.)
+    public var whileOpening: (@Sendable () -> Void)? = nil
     public init() {}
     public static func == (a: ForeignTestSwitches, b: ForeignTestSwitches) -> Bool {
         unsafe a.answerFails == b.answerFails && a.answerFailsSoftly == b.answerFailsSoftly && a.keyNotRooted == b.keyNotRooted
@@ -281,6 +291,7 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.structureNeverStale == b.structureNeverStale && a.structureMadeAfter == b.structureMadeAfter
             && a.structureHeldLate == b.structureHeldLate && a.structureComparedOnce == b.structureComparedOnce
             && a.watcherCountEndsAtSleep == b.watcherCountEndsAtSleep
+            && a.resolveRootsLate == b.resolveRootsLate && (a.whileOpening == nil) == (b.whileOpening == nil)
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {

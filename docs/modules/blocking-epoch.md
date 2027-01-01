@@ -214,7 +214,7 @@ read from the code:
 | 150, 164 (`shellPrimitive`) | `m` (the state's pointer and the object memory), `bridge`, `host`, `call` and `answer` (Swift values: `decodeViewCall` copies every String and Float). After: `encode` of the answer. `c`'s oops are not read again | no |
 | 29 (`processPrimitive`) | `v`, `r` (integers), the hook | no |
 | 142 (`savePrimitive`) | `bytes` (a Swift array), `name`, `saver`, `held` (Swift objects). The stop it made is over and the scheduler released. After: false, or a new String | no |
-| the library (`foreignResolve`) | `method`, an oop, used after to root and key the binding: primitive 174's first argument, on the sender's stack; `b`, `layouts`, `lib`, `given` (Swift values), `aci`, `sci` (integers). `names`, `addressClass`, `spanClass` are not read again | no: `method` is an entry, and its stack is scanned by proxy |
+| the library (`foreignResolve`) | `method`, an oop, used after to root and key the binding: primitive 174's first argument, on the sender's stack; `b`, `layouts`, `lib`, `given` (Swift values), `aci`, `sci` (integers). `names`, `addressClass`, `spanClass` are not read again | no: `method` is an entry, and its stack is scanned by proxy. **Wrong about `layouts`: it carries the oops of the structures' classes and layouts, which no root named (the correction below)** |
 | 39 (`primSlowPeek`, tests) | the address of a slot | **yes: keeps its word** |
 
 `foreignResolve` has a second caller, the tests' seam
@@ -253,6 +253,30 @@ The frames above, for all five:
 What the word kept beside bodies: a dead entry's number is given out again
 only after its nursery's collection is done, so it held that up too. None of
 the five uses an oop after its region that no root names.
+
+**Corrected 2027-01-01: that last sentence was wrong, and so was the library's
+row.** The review's first reading found it. `foreignStructureLayouts` reads
+each structure's class and its layout Array and keeps their oops in
+`layouts.guards`, a Swift array; they were rooted only after the region. I
+had listed `layouts` among the Swift values without opening its fields. The
+oops were not rooted before this module either, so the old code could root a
+free entry; with the word quiescent the collection also ends, the entry is
+given out again inside the region, and the class's next layout can lie in it.
+The two then compare equal and every later call packs by the old layout. Shown
+by the reviewer's run (`review1/probe-quiescent5.txt`) and by
+`ForeignResolveRootsTests`; fixed by rooting before the region ("As built",
+"After the first reading").
+
+The five, read again under both halves (no address, and no oop used after
+that no root names), from the primitive's entry to its return:
+
+| user | oops read before the region | used after it |
+|---|---|---|
+| 150, 164 | `c`'s receiver and arguments, the argument Array's elements; `ViewCall` and `ShellValue` have no field that is an oop | none. `encode` makes its answer new from a Swift value, or answers nil, true or false, which are pinned for good. `goingOn` keeps a way, no oop |
+| 29 | `c.arg0`, for its integer | none: an integer is made |
+| 142 | `c.arg0`, for the name's bytes; everything `saveImageWithProcesses` held in its stop, which has returned | none: `falseObject`, or a new String. `SavedImages` holds bytes |
+| the library | `method`; the structures' classes and layouts; `names`, `addressClass`, `spanClass`, the Array of classes | `method` and the classes and layouts, **rooted before the region now**. `aci`, `sci` and a guard's `classIndex` are indices of the class table, which only a stop changes, and a stop waits for the region. `b` is Swift strings and kinds, `lib` a Swift string. Then true, or a new String |
+| the frames above | `call.receiver`, `primitiveMethod`, the sender's stack | the receiver is on the stack (read again only for an error's record). The method is old and pinned for good: an old entry is freed only by a cycle whose pauses are stops, which wait for the region. Native code's `method` is read after it by a test's hook alone |
 
 **Whether anything else waits on a region** (from the code): a stop (above),
 so a full collection, the marker's two pauses and everything a stalled
@@ -402,6 +426,31 @@ and at 0 in the base, the place that has read slower here before, so the
 placement does not flatter the head. A first set of readings stood beside two
 busy loops that a script of mine had left running; it is kept as void
 (`cost/void-beside-two-loops.txt`: 1.041, 0.998, 1.023, 0.997).
+
+**After the first reading of the review** (2027-01-01; the findings are in
+`review1-findings.md`, the file names are of the scratch directory):
+
+ - **What a binding is resolved from is rooted before the library is opened**
+   (FFI-43). `foreignResolve` takes the roots of the method and of every
+   structure's class and layout right after it has read them, for all its
+   ways (a host's table too), and every refusal after that gives them back:
+   no such library or function, no signature, a full table. There is no
+   safepoint between the reading and the roots. So a round the worker
+   acknowledges later finds them in the pending table, which a collection
+   scans after its H1, and what it reads after an acknowledgement the
+   deletion barrier keeps. The comparison of `foreignStructuresCurrent` is
+   sound again: a layout that was let go of keeps its entry, and a new one has
+   another oop.
+ - The order is made by a hook inside the region (`whileOpening`): red with
+   the hook alone added to ddb6d7d9 (`red/resolve-roots-red.txt`: the entry
+   free, taken by the second layout made, C read the old one's 9 bytes twice);
+   after the fix the entry is not free, the first call says the class changed,
+   the second reads 4. The broken variant is `resolveRootsLate`.
+   `aRefusedBindingLeavesNoRoot` counts the pending roots before and after
+   each refusal.
+ - Nothing was added to a view call's or a client's call's path: the roots
+   are `foreignResolve`'s, which runs once a binding, and the regions' code
+   did not change. So no new cost run.
 
 **What was run**: the VM's suites for the young collection, relocation, the
 workers, Processes and the nursery, calling C's, the saves', the serving's and

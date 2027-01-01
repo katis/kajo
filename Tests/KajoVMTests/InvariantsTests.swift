@@ -34,6 +34,7 @@ let switchesThatBreakNoRule: [String: String] = [
     "ForeignTestSwitches.afterAway": "a test's hook",
     "ForeignTestSwitches.watcherBeforeSleep": "a test's hook",
     "ForeignTestSwitches.awaySeam": "a test's hook",
+    "ForeignTestSwitches.whileOpening": "a test's hook",
     "ForeignTestSwitches.awayMutexWay": "comparison: the way with a lock",
     "ForeignTestSwitches.spanSlotsUnused": "comparison: ordinary pending roots",
     "NurseryTestSwitches.promotionReserveBlocks": "a smaller reserve",

@@ -1039,7 +1039,10 @@ have the same steps.)
 
 **What the check cannot see.** That a user holds no pointer is an input
 here (`through` is nil), not a result; it is read from the code
-(`blocking-epoch.md`). And what a quiescent region that holds nothing may
+(`blocking-epoch.md`). Nor can it see an oop that a user holds where no scan
+reaches, in a Swift array for instance: the model's Q is always named by M's
+stack, which the proxy scans. `foreignResolve` held such oops, and the
+review's first reading found it, not the model. And what a quiescent region that holds nothing may
 not do afterwards is not shown by claim 4 in these forms: with `epochRule`
 off they hold as well, since after the region the rounds order M's loads
 (`~/kajo-scratch/blocking-epoch/model/each-rule-off.txt`, every form with

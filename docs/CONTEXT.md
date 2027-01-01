@@ -450,8 +450,9 @@ as they are understood.
   flushed stack it scans).
 - **Blocking region**: a primitive that may block long without touching the
   heap (a host's call, a library's opening) brackets itself; inside, rounds
-  are acknowledged by proxy and the worker's epoch word is quiescent, unless
-  the region says it holds a body pointer (a test primitive): then it is
+  are acknowledged by proxy and the worker's epoch word is quiescent: its
+  user holds no address into a body and no oop it uses afterwards that no
+  root names. Unless the region says it holds a body pointer (a test primitive): then it is
   kept. A stop waits for a region.
 - **Deferred free**: a dead young entry that a remembered list may still
   name (its remembered word was nonzero at the sweep): it gets slot count 0

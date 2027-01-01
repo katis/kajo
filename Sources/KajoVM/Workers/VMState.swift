@@ -144,7 +144,9 @@ struct WorkerShared: ~Copyable {
     /// Module 6: the two hazard slots (an oop a primitive holds a body
     /// pointer of, 0 when free) and the epoch word (the global epoch as
     /// this worker last saw it at a point where it held no body pointer;
-    /// 0 while entering the VM; `quiescentEpoch` outside it).
+    /// 0 on the way in: entering the VM, back from a blocking region or a
+    /// call of C, waking from a wait; `quiescentEpoch` outside the VM and in
+    /// each of those three, but for a region that holds a body pointer).
     let hazard0 = VMWord<UInt64>(0)
     let hazard1 = VMWord<UInt64>(0)
     let epoch = VMWord<UInt64>(quiescentEpoch)
