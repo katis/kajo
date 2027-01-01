@@ -150,6 +150,13 @@ typealias YoungHook = @convention(c) (UnsafeMutableRawPointer?, Int, Int) -> Voi
     /// variant (docs/modules/epoch-progress.md): a worker whose slices are
     /// all short keeps every young collection from ending.
     var sliceKeepsEpoch = false
+    /// A blocking region keeps its worker's epoch word, the broken variant
+    /// (docs/modules/blocking-epoch.md): a host call that lasts holds up
+    /// every other worker's young collection and the relocator's frees.
+    var regionKeepsEpoch = false
+    /// A region's end stores the epoch with no 0 before it, the broken
+    /// variant (`enterVM`'s rule at a region's way back).
+    var regionBackSkipsZero = false
     var hook: YoungHook? = nil
     var hookContext: UnsafeMutableRawPointer? = nil
 

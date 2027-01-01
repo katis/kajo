@@ -260,6 +260,8 @@ let switchTable: [String: SwitchRow] = [
     "YoungTestSwitches.mainCollectsItsOwnNursery": .test("MainOffloadTests.swift", "mainCollects"),
     "YoungTestSwitches.sliceKeepsEpoch": .test("EpochProgressTests.swift",
                                                  "withTheWordKeptAcrossSlicesTheCollectionStands"),
+    "YoungTestSwitches.regionKeepsEpoch": .test("BlockingEpochTests.swift", "withTheWordKeptInARegionTheCollectionStands"),
+    "YoungTestSwitches.regionBackSkipsZero": .test("BlockingEpochTests.swift", "blockFreedInTheWayBack"),
     "YoungTestSwitches.hook": .test("YoungSupport.swift", "install"),
     "YoungTestSwitches.hookContext": .test("YoungSupport.swift", "install"),
     "VMTestSwitches.noPendingRoots": .test("ProcessTests.swift", "withoutPendingRootsTheSemaphoresAreLostToACollection"),

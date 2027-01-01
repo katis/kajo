@@ -70,8 +70,8 @@ struct AwayRules {
     /// No `noteEpoch` at the door: lookup caches and the go-on token as
     /// they were before the call.
     var noFlush = false
-    /// The epoch word kept while away (as a blocking region keeps it): a
-    /// young collection's eden waits for the call (the start's rule).
+    /// The epoch word kept while away: a young collection's eden waits for
+    /// the call (the start's rule).
     var keepsEpoch = false
     /// Calling C, part 4a: every call the mutex way (part 3's code whole);
     /// `counted` and `keepsEpoch` imply it.

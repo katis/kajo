@@ -218,7 +218,15 @@ without.
 
 `blockingBegin` services owed rounds, then marks the worker blocking (under
 the mutex); inside, rounds are acknowledged by proxy with its flushed stack
-scanned, and its epoch word is kept. Users: the views call (primitive 150)
+scanned. Since 2027-01-01 (`docs/modules/blocking-epoch.md`) its epoch word
+is quiescent there, so a host call that lasts holds up no other worker's
+young collection, and `blockingEnd` stores it as `enterVM` does: 0
+(seq_cst), E (seq_cst), the word (release). That is sound for a user that
+holds no body pointer across its region, which each says at its call
+(`holdsBody: false`; the brief has the table of what each holds). The test
+primitive 39 holds one, says so and keeps its word: such a region still
+holds collections up, and it is the epoch rule's own test. A stop waits for
+any region. Users: the views call (primitive 150)
 and the client's call (164), the shell call (29, around the hook), the image
 saver's write (`SavedProcesses.swift`), the opening of a C library
 (`ForeignCall.swift`), and the test primitive 39 `slowPeek:`. `blockingEnd`
@@ -244,10 +252,9 @@ runs only while a collection is open. It asks nobody: it ends because every
 worker's word moves by the worker's own progress, at its slow polls and,
 since 2026-12-31 (docs/modules/epoch-progress.md), at every slice's start.
 Until then workers whose slices each ended before a slow poll and that
-always had a next Process kept it waiting for as long as that went on.
-A worker in a blocking region is the exception: it keeps its word, the wait
-has no proxy for it as a round has, and a host call that lasts keeps every
-other worker's young collection from ending for as long (open).
+always had a next Process kept it waiting for as long as that went on. A
+worker in a blocking region, which does neither, is quiescent (since
+2027-01-01; "Blocking regions").
 
 ## The model and the code
 
@@ -272,7 +279,8 @@ step at once, or something the model does not have, it is under Deviations.
 | `arrayCopy ...: x.s := v (relaxed)` | `copySlots`: seq_cst (`storeSlot(atState:)`), the young deletion record; the relaxed variant only under the test switch (finding 1) |
 | `store ...: rem[x] (seq_cst)`, `fetch_or rem[x] ... rem[k] += x` | `rememberSlow` (seq_cst load, finding 4) |
 | `alloc` | `placeYoung` → `initializeObject` (relaxed atomic stores, amendment 13) |
-| `slowPeek: blockingBegin`, `blockingEnd` | `blockingBegin`, `blockingEnd`, `primSlowPeek` (39) |
+| `slowPeek: blockingBegin`, `blockingEnd` | `blockingBegin`, `blockingEnd` with `holdsBody: true`, `primSlowPeek` (39) |
+| `region: blockingBegin, epoch := quiescent`, `blockingEnd`, `epoch := 0`, `E`, `epoch := E` | `blockingBegin`, `blockingEnd` with `holdsBody: false` (`epochQuiesce`, `epochWake`) |
 | `leaveVM`, `enterVM` | `leaveVM` → `youngLeaveLocked` (owed rounds by proxy, outside, one mutex hold); `enterVM` → `youngEnterLocked` then `epochEnter` |
 | `... H1 complete; T1, carried ...` | `collectYoung`: `claimAndScanParked`, `globalRoots`, `visitRoots`, the carried loop |
 | `new half: N.s0 -> v` | `Collector.scanNewHalf` |
@@ -302,8 +310,8 @@ Findings, as built:
 4. The remembered-word load stays seq_cst (`rememberSlow`).
 5. `blockingEnd` services nothing (as the experiment's code).
 6. Drain rounds until one copies nothing; `withoutTheSecondHandshake...`.
-7. H0, H1, T1's order, termination, the epoch rule, blocking regions keeping
-   their epoch, quiescent waiters, deferred ownership: as modelled, each with
+7. H0, H1, T1's order, termination, the epoch rule, a blocking region that
+   holds a body pointer keeping its epoch, quiescent waiters, deferred ownership: as modelled, each with
    its test.
 
 ## Deviations

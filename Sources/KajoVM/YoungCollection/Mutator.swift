@@ -93,10 +93,13 @@ func youngNewRecordLocked(_ vm: VMPointer, _ ri: Int) {
 
 // MARK: - the test primitive
 
-/// Primitive 39, `obj slowPeek: i` (tests): take slot i's address in `obj`'s
-/// body with no hazard slot, enter a blocking region, wait while the
+/// Primitive 39, `obj slowPeek: i` (tests): enter a blocking region, take
+/// slot i's address in `obj`'s body with no hazard slot, wait while the
 /// test's gate is closed, read through the address, leave the region. The
-/// epoch rule is what keeps the body (the region keeps the epoch word).
+/// epoch rule is what keeps the body: this region holds a body pointer and
+/// says so (`holdsBody`), so it keeps the epoch word, the one region that
+/// does. The address is taken inside, as in the model: the rounds the
+/// region's begin services advance the word.
 ///
 /// The review fixes (item 11, interpreter.F3): it was dispatched in every
 /// build and read any slot, weak ones included, without the keep-alive
@@ -113,18 +116,18 @@ func primSlowPeek(_ m: Machine, _ c: PrimitiveCall) -> Oop {
     let i = Int(c.arg0.smallIntegerValue) - 1
     guard i >= 0, UInt64(i) < m.om.count(of: c.receiver) else { return .none }
     let om = m.om
-    let addr = unsafe atomicWord(om.heapBase + Int(truncatingIfNeeded: om.stateWord(c.receiver.raw) &+ 8)
-                                 + i &* 8)
     guard let y = unsafe vm.pointee.young else {
-        let v = Oop(raw: unsafe addr.pointee.load(ordering: .relaxed))
+        let v = om.load(c.receiver, i)
         unsafe keepAliveRead(m.state, c.receiver, i, v)
         return v
     }
-    unsafe blockingBegin(vm, w)
+    unsafe blockingBegin(vm, w, holdsBody: true)
+    let addr = unsafe atomicWord(om.heapBase + Int(truncatingIfNeeded: om.stateWord(c.receiver.raw) &+ 8)
+                                 + i &* 8)
     unsafe y.pointee.peekHeld.pointee.store(1, ordering: .releasing)
     while unsafe y.pointee.peekGate.pointee.load(ordering: .acquiring) != 0 { Sleep.microseconds(100) }
     let v = unsafe addr.pointee.load(ordering: .relaxed)
-    unsafe blockingEnd(vm, w)
+    unsafe blockingEnd(vm, w, holdsBody: true)
     // No keep-alive here: the read is through an address held across a
     // blocking region on purpose (the epoch rule's test reads a reused
     // eden in its broken variant), which a barrier on the value could not

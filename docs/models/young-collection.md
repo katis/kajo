@@ -962,7 +962,8 @@ native code. A blocking region always has its next step here
 (`blockingLoad`), so fairness ends every region: a host call that does not
 return, which in the code keeps the epoch wait waiting, shows as neither a
 livelock nor a deadlock (`call` has a form that returns only after the
-collection, `blockingLoad` has none). And the model's worker holds nothing at
+collection, `blockingLoad` has none; since 2027-01-01 `region` has one,
+below). And the model's worker holds nothing at
 `slice` by construction: what a real slice leaves in the worker is argued
 from the code (the brief's "As built"), not checked. A wait that ends, but late (a stream of short Processes), is no
 cycle. It keeps every state with its steps in memory, so it is for some
@@ -974,3 +975,83 @@ configurations keep their state counts.
 |---|---|---|
 | `slice`, `sliceMovesEpoch` | `epochAdvance` at the top of `runSlice` | `YoungTestSwitches.sliceKeepsEpoch` |
 | `epochMovesUnderAPointer` | none: never the code | |
+
+## 2027-01-01: a host call's region lets the epoch pass
+
+(`docs/modules/blocking-epoch.md`, written before the fix.) A worker in a
+blocking region kept its epoch word, and the model's one region
+(`blockingLoad`) always has its next step, so a host call that lasts showed
+as nothing.
+
+**New step.** `region(returnsAfter:through:)`, the bracket round a host's
+call:
+
+- *begins* (one mutex step, its buffer drained): owed rounds first; then
+  blocking, which means acknowledged by proxy with its stack scanned, and
+  its epoch word quiescent (`regionsLetTheEpochPass`);
+- with `through`, the region takes a pointer into the object's body once it
+  has begun, as primitive 39 does, and keeps its word;
+- *the call returns* as `call`'s does (at any time, after a stop, or only
+  once a nursery's collection is done); a region with a pointer reads
+  through it then;
+- *ends* (one mutex step), then epoch 0 (seq_cst), then E (seq_cst) and the
+  word (release): `enterVM`'s steps.
+
+Unlike a worker away in C, one in this region is counted by a stop, as in
+the code. `blockingLoad` is as it was, its stop rule too (the model counted a
+blocking worker as stopped, which the code never did), so the earlier
+configurations keep their state counts.
+
+**Configurations** (`RegionTests.swift`; the run is
+`~/kajo-scratch/blocking-epoch/model/model-check.txt`). M takes Q (young, in
+Y) from G, cuts G's slot so that only its own stack holds Q, stands in the
+region and reads Q through a body pointer after it. W collects its own
+nursery (`local`) or flips and waits while C collects it (`offload`); in
+`main region` M is the worker that flips, with a second collection, B's,
+beside it. Every claim holds in each, with no deadlock and no cycle:
+
+| configuration | states | sequentially consistent |
+|---|--:|--:|
+| region, local | 2,046 | 909 |
+| region, local, returns after the collection | 523 | 264 |
+| region, offload | 5,887 | 1,744 |
+| region, offload, returns after the collection | 1,521 | 504 |
+| main region | 272,407 | 69,017 |
+| main region, returns after nursery 0's collection | 51,382 | 15,368 |
+| main region, returns after nursery 1's collection | 54,314 | 16,940 |
+| region, local, holding a pointer (the word kept) | 1,235 | 726 |
+| region, offload, holding a pointer (the word kept) | 3,679 | 1,410 |
+| region beside a stop (snapshot and sweep) | 8,423 | 3,834 |
+
+(The offload pair's counts are `away`'s: with no stop beside them the two
+have the same steps.)
+
+**Each rule off:**
+
+| switch | configuration | what fails |
+|---|---|---|
+| `regionsLetTheEpochPass` off: the code at 58b7f830 | each form whose call returns after a collection | deadlock: the collector's epoch wait needs M's word, M's call waits for the collection |
+| `regionsPassUnderAPointer` on, never the code: quiescent while it holds a pointer | each form that holds one | claim 4: the eden is reused, M reads Q through its old body |
+| `regionScannedByProxy` off | every form | claim 1: Q, on M's stack alone, is freed |
+| `regionZeroBeforeE` off | every form | holds (probe): the rounds order the return, as for a call of C. The rule is the relocator's: `aRegionsReturnNeedsTheZero` in `RelocationModelTests`, where a region is M1 between `leaveVM` and `enterVM` in a run with no pause |
+| none: a region that holds a pointer and returns after the collection | local | deadlock: such a region still holds collections up |
+| none: a region that returns after a stop | beside a stop | deadlock: a stop waits for a region. The code's too, and not changed |
+
+**What the check cannot see.** That a user holds no pointer is an input
+here (`through` is nil), not a result; it is read from the code
+(`blocking-epoch.md`). And what a quiescent region that holds nothing may
+not do afterwards is not shown by claim 4 in these forms: with `epochRule`
+off they hold as well, since after the region the rounds order M's loads
+(`~/kajo-scratch/blocking-epoch/model/each-rule-off.txt`, every form with
+each rule off; the forms that hold nothing see the proxy's scan, the region's
+own word and, in the offload ones, `waitersAreQuiescent`, and are blind to
+the barrier, termination and new-half rules, which the older configurations
+hold). Not modelled: what the host does in the call (one that comes back
+into the VM on the same worker), and `--young stw`, where a region has no
+mutex step and no rounds and only the relocator reads the word.
+
+| model | code | broken variant |
+|---|---|---|
+| `region`, `regionsLetTheEpochPass` | `blockingBegin`, `blockingEnd` with `holdsBody: false` | `YoungTestSwitches.regionKeepsEpoch` |
+| `region` with `through` | the same with `holdsBody: true` (primitive 39) | `YoungTestSwitches.epochRule` |
+| `regionZeroBeforeE` | `epochWake` in `blockingEnd` | `YoungTestSwitches.regionBackSkipsZero` |

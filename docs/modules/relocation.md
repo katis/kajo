@@ -198,14 +198,16 @@ path (`pollSlow`), in `park` and, since 2026-12-31
 `epochQuiesce` (quiescent, release) at the
 start of `leaveVM`; `epochEnter` in `enterVM` after the worker counts as
 active and before any heap access: 0 (seq_cst), E (seq_cst), the word := E
-(release). `addPending` records the block with s = E and increments E
+(release). A blocking region's begin and end do as those two do
+(`blockingBegin`, `blockingEnd`, since 2027-01-01,
+docs/modules/blocking-epoch.md), in `--young stw` too. `addPending` records the block with s = E and increments E
 (seq_cst fetch-and-add); `tryFreePending` reads every worker's word with
 seq_cst loads and frees each pending block whose s is below all of them
 (`releaseEvacuatedBlock`: not in use, used 0, one fewer block in use, on
 top of the pool at once). The marker worker is not a participant (it is the
 one freeing). A block frees when every worker has passed a poll slow path
-(every `pollEvery` = 1024 polls), parked, begun a slice, or left the VM
-since its switch;
+(every `pollEvery` = 1024 polls), parked, begun a slice, entered a blocking
+region, or left the VM since its switch;
 the sweeper's apply stop frees the rest.
 
 ## The model and the code

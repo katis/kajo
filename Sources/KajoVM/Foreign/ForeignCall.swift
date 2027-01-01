@@ -786,9 +786,11 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
         // opening is a blocking region: young rounds go on without this
         // worker. A stop still waits for it, so `method`, held across it,
         // names the same method after (the names are Swift strings by now).
-        unsafe blockingBegin(vm, w)
+        // It is an oop, not an address, and a root names it: the sender's
+        // stack (174's argument), scanned by proxy meanwhile.
+        unsafe blockingBegin(vm, w, holdsBody: false)
         let found = unsafe NativeLoading.librarySymbol(lib, b.name)
-        unsafe blockingEnd(vm, w)
+        unsafe blockingEnd(vm, w, holdsBody: false)
         switch unsafe found {
         case .success(let f): unsafe fn = f
         case .failure(.cannotOpen(let why)): return .failure(.init(reason: "no library '\(lib)': \(why)"))

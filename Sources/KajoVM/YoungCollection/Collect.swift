@@ -280,11 +280,13 @@ func collectYoung(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ k: I
 /// Wait until every participant's epoch word passed `s` (step 6). It asks
 /// nobody: a worker that runs moves its word at its slow polls and at every
 /// slice's start (`runSlice`). A worker in a blocking region moves it at
-/// neither: this wait lasts as long as the region does. Waiting
-/// workers are quiescent (amendment 14); a participant collector keeps its
-/// own word current and services rounds meanwhile, or two collectors
-/// waiting for each other's epochs would stall. A spin with yields: it
-/// runs only inside a collection, never while idle.
+/// neither and is quiescent there (`blockingBegin`), unless the region
+/// says it holds a body pointer (the test primitive 39): then this wait
+/// lasts as long as the region does. Waiting workers are quiescent
+/// (amendment 14); a participant collector keeps its own word current and
+/// services rounds meanwhile, or two collectors waiting for each other's
+/// epochs would stall. A spin with yields: it runs only inside a collection,
+/// never while idle.
 func waitEpoch(_ vm: VMPointer, _ y: YoungPointer, _ c: WorkerPointer, _ s: UInt64) {
     unsafe epochAdvance(vm, c)
     var spins = 0

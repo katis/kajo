@@ -41,6 +41,17 @@ public enum Instruction: Hashable, Sendable {
     /// A primitive that takes a raw body pointer, enters a blocking region,
     /// and reads through the pointer at the end (`slowPeek:`).
     case blockingLoad(reg: Int, from: Ref, slot: Int)
+    /// A blocking region of a host call (docs/modules/blocking-epoch.md;
+    /// `blockingBegin`, the call, `blockingEnd`): owed rounds first, then in
+    /// one mutex step blocking (acknowledged by proxy, its stack scanned)
+    /// and its epoch word quiescent; the call, which returns as
+    /// `returnsAfter` says; then one mutex step, and the word as `enterVM`
+    /// stores it: 0 (seq_cst), E (seq_cst), the word (release). Unlike a
+    /// worker away in C it is still counted by a stop. `through`: the region
+    /// takes a pointer into the object's body once it has begun and reads
+    /// slot 0 through it when the call has returned, as `slowPeek:` does;
+    /// such a region keeps its word.
+    case region(returnsAfter: CallReturn, through: Ref?)
     /// `leaveVM` and `enterVM`.
     case leave, enter
     /// Calling C, part 3 (docs/modules/ffi-leave-vm.md): a C call that goes
@@ -214,6 +225,18 @@ public struct Configuration: Sendable {
     /// A worker in a blocking region keeps its epoch word (else it publishes
     /// quiescent, as outside the VM). Claim 4.
     public var blockingRegionsKeepEpoch = true
+    /// A host call's region (`Instruction.region`) that holds no body
+    /// pointer is quiescent for the epoch. Off: it keeps its word, the code
+    /// at 58b7f830. Deadlock with a call that waits for the collection.
+    public var regionsLetTheEpochPass = true
+    /// A round acknowledges a worker in such a region by proxy with its
+    /// stack scanned. Off: with no scan. Claim 1.
+    public var regionScannedByProxy = true
+    /// Such a region's end stores 0 (seq_cst) before it loads E.
+    public var regionZeroBeforeE = true
+    /// A control for claim 4, never a rule: a region that holds a body
+    /// pointer is quiescent too.
+    public var regionsPassUnderAPointer = false
     /// A worker waiting inside the VM is quiescent for the epoch
     /// (amendment 14). Claim 4.
     public var waitersAreQuiescent = true
@@ -509,6 +532,72 @@ extension Configuration {
                                     .slice(then: 0, whileCollecting: 0)], count: loopers))
         c.bodyPointers = true
         return c
+    }
+
+    /// A host call's blocking region beside a collection
+    /// (docs/modules/blocking-epoch.md). M takes Q (young in nursery 0, in
+    /// Y) from the global G and cuts G's slot, so that only its own stack
+    /// holds Q; it stands in the region, comes back and reads Q through a
+    /// body pointer. W collects nursery 0 itself (`local`, a background
+    /// worker's), or flips and waits while C collects it (`offload`).
+    /// `peeks`: the region holds a pointer into Q's body across the call.
+    public static func region(_ mode: Mode, returnsAfter: CallReturn = .any, peeks: Bool = false) -> Configuration {
+        var c = Configuration(
+            name: "region, \(mode)" + (peeks ? ", holding a pointer" : "") + returns(returnsAfter), mode: mode, nurseries: 1,
+            objects: [
+                ObjectSpec("G", .old, slots: [1], root: true, rememberedFor: [0]),
+                ObjectSpec("Q", .young(0), slots: [nil]),
+            ],
+            workerNames: ["W", "M"],
+            registers: [[], [nil, nil]],
+            programs: [
+                mode == .local ? [.collect] : [.flip, .waitDone],
+                [.load(reg: 0, from: .root(0), slot: 0), .store(into: .root(0), slot: 0, value: nil),
+                 .region(returnsAfter: returnsAfter, through: peeks ? .reg(0) : nil), .load(reg: 1, from: .reg(0), slot: 0)],
+            ])
+        c.bodyPointers = true
+        return c
+    }
+
+    /// The main worker in a host call's region, as the shell's and the
+    /// views' calls are: M, worker 0, flips its nursery with Q in it and
+    /// stands in the region while C collects it; B, a background worker,
+    /// collects its own nursery beside it, so two collections want M's word.
+    public static func mainRegion(returnsAfter: CallReturn = .any) -> Configuration {
+        var c = Configuration(
+            name: "main region" + returns(returnsAfter), mode: .offload, nurseries: 2,
+            objects: [
+                ObjectSpec("G", .old, slots: [1], root: true, rememberedFor: [0]),
+                ObjectSpec("Q", .young(0), slots: [nil]),
+            ],
+            workerNames: ["M", "B"],
+            registers: [[nil, nil], []],
+            programs: [
+                [.load(reg: 0, from: .root(0), slot: 0), .store(into: .root(0), slot: 0, value: nil),
+                 .flip, .region(returnsAfter: returnsAfter, through: nil), .load(reg: 1, from: .reg(0), slot: 0), .waitDone],
+                [.collect],
+            ])
+        c.bodyPointers = true
+        return c
+    }
+
+    /// A host call's region beside a stop: O takes its snapshot and sweeps
+    /// while M may stand in the region and W collects nursery 0. A region is
+    /// counted by a stop.
+    public static func regionBesideAStop(returnsAfter: CallReturn = .any) -> Configuration {
+        var c = region(.local, returnsAfter: returnsAfter)
+        c.name = "region beside a stop" + returns(returnsAfter)
+        c.oldSpace = [.snapshot, .sweep]
+        c.steppedStops = true
+        return c
+    }
+
+    private static func returns(_ r: CallReturn) -> String {
+        switch r {
+        case .any: ""
+        case .stop: ", returns after a stop"
+        case let .collectionDone(k): ", returns after nursery \(k)'s collection"
+        }
     }
 
     /// Two nurseries collected locally and overlapping, and an old-space

@@ -289,6 +289,13 @@ struct Model {
         case .collect: return "collect"
         case .waitDone: return "waitDone"
         case let .blockingLoad(r, f, s): return "slowPeek r\(r) := \(ref(f)).s\(s)"
+        case let .region(r, t):
+            let what = t.map { "region through \(ref($0))" } ?? "region"
+            switch r {
+            case .any: return what
+            case .stop: return "\(what) (returns after a stop)"
+            case let .collectionDone(k): return "\(what) (returns after nursery \(k)'s collection)"
+            }
         case .leave: return "leaveVM"
         case .enter: return "enterVM"
         case let .call(r):
@@ -751,6 +758,9 @@ struct Model {
                 emit("\(tag) blockingEnd", n, nil)
             }
 
+        case let .region(returnsAfter, through):
+            regionSteps(s, w, returnsAfter, through, tag, emit)
+
         case .leave: // under one mutex hold: owed rounds, quiesce, leave
             if let k = owedRound(s, w) {
                 serviceRound(s, w, k, tag, emit)
@@ -870,6 +880,75 @@ struct Model {
         if n.memory.load(w, layout.epoch(w), .relaxed)! == e { return "; epoch[\(workerName(w))] is E already" }
         n.memory.store(w, layout.epoch(w), e, .release)
         return "; E (acquire) -> \(e), epoch[\(workerName(w))] := \(e) (release)"
+    }
+
+    /// A host call's blocking region (`blockingBegin`, `blockingEnd`).
+    /// Steps: 0 begins; 1 takes the pointer (`through`); 2 the host's call,
+    /// which ends the region when it returns, or reads through the pointer
+    /// first; 3 the end after that read; 4 and 5 the word's way back.
+    func regionSteps(_ s: State, _ w: Int, _ r: CallReturn, _ through: Ref?, _ tag: String, _ emit: Emit) {
+        let ws = s.workers[w]
+        let L = layout
+        let who = workerName(w)
+        let quiet = config.regionsLetTheEpochPass && (through == nil || config.regionsPassUnderAPointer)
+        var n = s
+        switch ws.step {
+        case 0: // owed rounds, then blocking and the word (mutex)
+            if let k = owedRound(s, w) {
+                serviceRound(s, w, k, tag, emit)
+                return
+            }
+            guard s.memory.isDrained(w) else { return }
+            n.workers[w].blocking = true
+            n.workers[w].step = through == nil ? 2 : 1
+            if quiet { n.memory.words[L.epoch(w)] = Layout.quiescent }
+            emit("\(tag) blockingBegin, epoch[\(who)] \(quiet ? ":= quiescent" : "kept") (under the mutex)", n, nil)
+        case 1:
+            let o = resolve(s, w, through!)
+            let p = s.memory.load(w, L.offset(o), .relaxed)!
+            n.workers[w].a = p
+            n.workers[w].step = 2
+            emit("\(tag) body pointer from offset[\(name(o))] (relaxed) -> \(p == 0 ? "old body" : "copy")", n, useAfterFree(s, who, o))
+        case 2 where through != nil:
+            guard callReturns(s, r) else { return }
+            let o = resolve(s, w, through!)
+            let v = s.memory.load(w, L.slot(o, 0), .relaxed)!
+            n.workers[w].step = 3
+            var violation = useAfterFree(s, who, o)
+            if violation == nil && ws.a == 0 && s.objects[o].bodyGone {
+                violation = Violation(claim: .noPrematureReuse, message: "\(who) reads \(name(o)) through a pointer into its old body, which was reused")
+            }
+            emit("\(tag) the call returned; reads \(name(o)).s0 through the pointer -> \(name(v))", n, violation)
+        case 2, 3: // blockingEnd (mutex)
+            guard ws.step == 3 || callReturns(s, r), s.memory.isDrained(w) else { return }
+            n.workers[w].blocking = false
+            if quiet { n.workers[w].step = config.regionZeroBeforeE ? 4 : 5 } else { complete(&n, w) }
+            emit("\(tag) \(ws.step == 3 ? "" : "the call returned; ")blockingEnd (under the mutex)", n, nil)
+        case 4:
+            n.memory.store(w, L.epoch(w), 0, .seqCst)
+            n.workers[w].step = 5
+            emit("\(tag) epoch[\(who)] := 0 (seq_cst)", n, nil)
+        default:
+            guard let e = s.memory.load(w, L.globalEpoch, .seqCst) else { return }
+            n.memory.store(w, L.epoch(w), e, .release)
+            complete(&n, w)
+            emit("\(tag) E (seq_cst) -> \(e), epoch[\(who)] := \(e) (release)", n, nil)
+        }
+    }
+
+    /// The opener scans a blocking worker's stack (`regionScannedByProxy` off:
+    /// not a host call's).
+    func blockingScanned(_ s: State, _ w: Int) -> Bool {
+        s.workers[w].blocking && (config.regionScannedByProxy || !inRegion(s, w))
+    }
+
+    /// Worker `w` stands in a host call's region. A stop waits for it, as
+    /// the code's count (`active`) does; `blockingLoad`'s region keeps the
+    /// older rule of this model, which counts a blocking worker as stopped.
+    func inRegion(_ s: State, _ w: Int) -> Bool {
+        let ws = s.workers[w]
+        guard ws.blocking, ws.pc < config.programs[w].count, case .region = config.programs[w][ws.pc] else { return false }
+        return true
     }
 
     /// Calling C, part 3: when C returns.
@@ -1226,7 +1305,7 @@ struct Model {
                 if ws.inside && !ws.blocking && !away {
                     need += 1
                 } else {
-                    let did = roundWork(&n, w, k, scan: ws.blocking || away && config.awayScannedByProxy)
+                    let did = roundWork(&n, w, k, scan: blockingScanned(s, w) || away && config.awayScannedByProxy)
                     proxies.append(workerName(w) + " by proxy" + did)
                 }
             }
@@ -1251,7 +1330,7 @@ struct Model {
                 if ws.inside && !ws.blocking && !ws.away {
                     need += 1
                 } else {
-                    let did = roundWork(&n, w, k, scan: ws.blocking || ws.away && config.awayScannedByProxy)
+                    let did = roundWork(&n, w, k, scan: blockingScanned(s, w) || ws.away && config.awayScannedByProxy)
                     proxies.append(workerName(w) + " by proxy" + did)
                 }
             }
@@ -1658,6 +1737,7 @@ struct Model {
         switch config.programs[w][ws.pc] {
         case let .load(_, from, _): return ws.step == 1 && resolve(s, w, from) == o
         case let .blockingLoad(_, from, _): return (ws.step == 2 || ws.step == 4) && resolve(s, w, from) == o
+        case let .region(_, through?): return ws.step == 2 && resolve(s, w, through) == o
         default: return false
         }
     }
@@ -1672,6 +1752,7 @@ struct Model {
         for w in 0..<config.workers {
             let ws = s.workers[w]
             guard s.memory.isDrained(w) else { return false }
+            if inRegion(s, w) { return false }
             if ws.pc == config.programs[w].count || !ws.inside || ws.waiting || ws.blocking { continue }
             if ws.away && config.awayNotCounted { continue }
             if ws.step != 0 || ws.collection != nil { return false }

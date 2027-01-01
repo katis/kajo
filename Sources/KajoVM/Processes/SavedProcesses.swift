@@ -409,10 +409,11 @@ func savePrimitive(_ m: Machine, _ c: PrimitiveCall) -> Oop {
         if !held.deliver(token, bytes) { unsafe vm.count(.savesDropped) }
     } else if let name, let saver {
         // A long write touches no heap object: a blocking region for module
-        // 7's rounds.
-        unsafe blockingBegin(vm, w)
+        // 7's rounds. The bytes and the name are Swift's; the image was made
+        // in a stop that is over.
+        unsafe blockingBegin(vm, w, holdsBody: false)
         let answer = saver.save(name: name, bytes: bytes)
-        unsafe blockingEnd(vm, w)
+        unsafe blockingEnd(vm, w, holdsBody: false)
         if case .refused(let r) = answer {
             unsafe vm.count(.savesRefused)
             return m.goingOn { m.newString(Array(r.utf8)) }  // the image was made

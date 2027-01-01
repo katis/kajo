@@ -474,7 +474,8 @@ every sanitizer.
    library. The review's run (`review/probe-hostcall.txt`, a 2 s host call on
    the main worker): `epochsDuringCall=[2, 2, 2, 2] mainWord=1
    collections=18 longestEpochWaitMs=2012.348458`. A region that is quiescent
-   is a newly moved word: a module of its own, model first.
+   is a newly moved word: a module of its own, model first. Cured on
+   2027-01-01: `docs/modules/blocking-epoch.md`.
  - Two more things happen at a budget check alone, and a worker with short
    slices alone reaches none within a turn. Outside signals are drained there
    inside a main turn; the turn ends at its budget, which its loop reads

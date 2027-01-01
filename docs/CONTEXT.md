@@ -419,8 +419,9 @@ as they are understood.
   the relocator reverts and skips a hazarded object.
 - **Epoch**: a global counter the relocator increments when it evacuates a
   block, and each worker's epoch word: the epoch it last saw where it held
-  no body pointer (a poll slow path, a park, a slice's start), 0 while entering the VM,
-  quiescent outside it.
+  no body pointer (a poll slow path, a park, a slice's start), 0 while entering the VM
+  or coming back from a blocking region, quiescent outside the VM, in a wait
+  and in a blocking region that holds no body pointer.
 - **Pending block**: an evacuated block waiting until every worker's epoch
   word is past the epoch recorded with it, or the next pause, whichever is
   first; then it is freed and handed to the allocators. Every pause frees
@@ -448,8 +449,10 @@ as they are understood.
   mutex for a participant outside the VM, or in a blocking region (whose
   flushed stack it scans).
 - **Blocking region**: a primitive that may block long without touching the
-  heap (the shell call, a test primitive) brackets itself; inside, rounds
-  are acknowledged by proxy and the worker's epoch word is kept.
+  heap (a host's call, a library's opening) brackets itself; inside, rounds
+  are acknowledged by proxy and the worker's epoch word is quiescent, unless
+  the region says it holds a body pointer (a test primitive): then it is
+  kept. A stop waits for a region.
 - **Deferred free**: a dead young entry that a remembered list may still
   name (its remembered word was nonzero at the sweep): it gets slot count 0
   and the deferred header bit, and its nursery frees it after the epoch, or

@@ -361,6 +361,13 @@ not traces: the model cannot show them.
   the poll of a run in which no pause is requested. The model has it already
   and its state counts are as they were. The relocator waits for no epoch
   (`tryFreePending` looks and goes on), so it has no wait to hold up.
+- **A blocking region that lets the epoch pass is `M leaveVM` and `M
+  enterVM` with no pause between** (2027-01-01,
+  docs/modules/blocking-epoch.md): the word quiescent, then 0, E, E. A pause
+  waits for a worker in a region, so a region's runs are some of the runs
+  this model has, and every claim holds in them;
+  `aRegionsReturnNeedsTheZero` runs the standard configuration with no pause
+  and finds claim 4 broken without the 0.
 - **The relocator is not an epoch participant**: it is the one freeing, and
   holds body pointers only inside the copy of one object.
 - **Freeing takes effect at once** in global memory, without the free-list

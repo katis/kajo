@@ -360,13 +360,43 @@ func youngLeaveLocked(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe vm.pointee.safepoint.pointee.inside[i] = false
 }
 
-/// A primitive that may block for long without touching the heap (the
-/// shell call, the test primitive) brackets itself: owed rounds first;
-/// inside, the worker is acknowledged by proxy and its flushed stack is
-/// scanned by the opener; its epoch word is kept (it may hold a body
-/// pointer).
-func blockingBegin(_ vm: VMPointer, _ w: WorkerPointer) {
-    guard let y = unsafe vm.pointee.young, unsafe isRoundParticipant(vm, w) else { return }
+/// The epoch word of a region: does it let the epoch pass? Not where its
+/// user holds a body pointer (and not in the broken variant
+/// `regionKeepsEpoch`, the code before 2027-01-01).
+@inline(__always)
+private func regionLetsEpochPass(_ vm: VMPointer, _ holdsBody: Bool) -> Bool {
+    unsafe !holdsBody && !vm.pointee.config.young.testSwitches.regionKeepsEpoch
+}
+
+/// A primitive that may block for long without touching the heap (a host's
+/// call, a library's opening) brackets itself: owed rounds first; inside,
+/// the worker is acknowledged by proxy and its flushed stack is scanned by
+/// the opener. A stop still waits for it.
+///
+/// Its epoch word is quiescent from here to `blockingEnd`
+/// (docs/modules/blocking-epoch.md): a worker in a region polls nothing and
+/// begins no slice, so a word it kept held up every other worker's young
+/// collection, and the relocator's frees, as long as the region lasted. That
+/// is sound because the worker holds no address into a body. Each user says
+/// so at its call (`holdsBody: false`), with what it does hold. Above the
+/// primitive, `primitiveSend` has saved the registers and derives every
+/// base again after it (`restore`); the interpreter and native code keep
+/// across it pointers into the stack, offsets and oops whose objects a root
+/// names, as across any primitive that allocates, whose waits make the word
+/// quiescent too (`waitServicing`). No hazard slot is held. The store is a
+/// release: what the worker read or wrote through a body before it is done.
+///
+/// `holdsBody: true` (the test primitive 39 alone) keeps the word: such a
+/// region holds collections up, as it must.
+///
+/// The epoch part is the relocator's too, so it does not ask for a young
+/// collection (`--young stw`: no rounds, the same words).
+func blockingBegin(_ vm: VMPointer, _ w: WorkerPointer, holdsBody: Bool) {
+    let passes = unsafe regionLetsEpochPass(vm, holdsBody)
+    guard let y = unsafe vm.pointee.young, unsafe isRoundParticipant(vm, w) else {
+        if passes { unsafe epochQuiesce(vm, w) }
+        return
+    }
     unsafe vm.pointee.safepointLock.lock()
     while unsafe owedLocked(y, w.pointee.index) != nil {
         unsafe vm.pointee.safepointLock.unlock()
@@ -374,6 +404,8 @@ func blockingBegin(_ vm: VMPointer, _ w: WorkerPointer) {
         unsafe vm.pointee.safepointLock.lock()
     }
     unsafe vm.pointee.safepoint.pointee.blocking[w.pointee.index] = true
+    // After the last owed round, which advances the word.
+    if passes { unsafe epochQuiesce(vm, w) }
     unsafe vm.pointee.safepointLock.unlock()
     unsafe y.counters(w.pointee.index).pointee.blockingRegions &+= 1
 }
@@ -396,12 +428,25 @@ func youngAwayLocked(_ vm: VMPointer, _ w: WorkerPointer) {
 }
 
 /// The end of a blocking region. Rounds opened meanwhile were acknowledged
-/// by proxy (the model's finding 5: nothing to service here).
-func blockingEnd(_ vm: VMPointer, _ w: WorkerPointer) {
-    guard unsafe vm.pointee.young != nil, unsafe isRoundParticipant(vm, w) else { return }
-    unsafe vm.pointee.safepointLock.lock()
-    unsafe vm.pointee.safepoint.pointee.blocking[w.pointee.index] = false
-    unsafe vm.pointee.safepointLock.unlock()
+/// by proxy (the model's finding 5: nothing to service here). Then, where
+/// the region let the epoch pass, the word as `enterVM` stores it: 0
+/// (seq_cst), E (seq_cst), the word (release), before the caller reads
+/// anything of the heap. Without the 0 the relocator can read the word as
+/// still quiescent and free a block under an offset this worker has loaded
+/// (docs/models/relocation.md, finding 1; the broken variant
+/// `regionBackSkipsZero`). A collection or a block whose epoch is taken
+/// meanwhile waits for this worker as for one that entered. No stop runs
+/// here: a stop counts a worker in a region as inside, and waits until it
+/// parks.
+func blockingEnd(_ vm: VMPointer, _ w: WorkerPointer, holdsBody: Bool) {
+    if unsafe vm.pointee.young != nil, unsafe isRoundParticipant(vm, w) {
+        unsafe vm.pointee.safepointLock.lock()
+        unsafe vm.pointee.safepoint.pointee.blocking[w.pointee.index] = false
+        unsafe vm.pointee.safepointLock.unlock()
+    }
+    if unsafe regionLetsEpochPass(vm, holdsBody) {
+        unsafe epochWake(vm, w, zero: !vm.pointee.config.young.testSwitches.regionBackSkipsZero)
+    }
 }
 
 /// `stopWorld`, mutex held, before it requests the stop: no stop

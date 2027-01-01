@@ -222,6 +222,24 @@ func expectViolation(_ name: String, _ config: Configuration, _ claim: Claim) {
         expectViolation("the away call's return with no 0", c, .noPrematureFree)
     }
 
+    /// A blocking region that lets the epoch pass
+    /// (docs/modules/blocking-epoch.md) is, to the relocator, M1 between its
+    /// `leaveVM` and its `enterVM` in a run with no pause: quiescent, no body
+    /// pointer, and the same three steps back. (A pause waits for a worker
+    /// in a region, so the runs where one falls in between are not a
+    /// region's: `pauses` is 0 here.) With the 0 every claim holds; without
+    /// it a block is freed under the returning worker's pointer, which the
+    /// young-collection model cannot show.
+    @Test func aRegionsReturnNeedsTheZero() {
+        var c = Configuration.standard
+        c.pauses = 0
+        let r = explore(c)
+        print("a region's return, no pause: \(r)")
+        #expect(r.violations.isEmpty && r.finishedRuns > 0)
+        c.enterPublishesZeroFirst = false
+        expectViolation("a region's return with no 0, no pause", c, .noPrematureFree)
+    }
+
     // Found by the explorer (shortest interleaving, breadth-first):
     //
     // claim 2 no stale read violated: M0 reads uninitialised to-space at new(o0).s0

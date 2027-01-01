@@ -5,11 +5,12 @@ import Synchronization
 // `R addPending`, `R tryFreePending`). A global epoch E; each worker's
 // epoch word in its shared line holds the E it last saw at a point where
 // it held no body pointer: every poll slow path, every park and every
-// slice's start (`runSlice`) store it,
-// `leaveVM` stores quiescent, `enterVM` first 0 and then E. The relocator
-// records an evacuated block with s = E and increments E; the block is
-// freed when every worker's word is past s. Every pause frees every
-// pending block: the world stopped is every worker at such a point.
+// slice's start (`runSlice`) store it, `leaveVM` stores quiescent,
+// `enterVM` first 0 and then E, and a blocking region's begin and end do as
+// those two. The relocator records an evacuated block with s = E and
+// increments E; the block is freed when every worker's word is past s. Every
+// pause frees every pending block: the world stopped is every worker at such
+// a point.
 
 /// A thread that keeps an epoch word: a worker of the table, or module 7's
 /// young collector thread (it reads young and old bodies between its
@@ -40,8 +41,8 @@ func epochAdvance(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe line.pointee.epoch.store(e, ordering: .releasing)
 }
 
-/// `leaveVM`, and module 7's waits, before the worker blocks: quiescent
-/// (release).
+/// `leaveVM`, module 7's waits and a blocking region's begin, before the
+/// worker blocks: quiescent (release).
 @inline(__always)
 func epochQuiesce(_ vm: VMPointer, _ w: WorkerPointer) {
     guard let line = unsafe epochWord(vm, w) else { return }
@@ -65,8 +66,8 @@ func epochEnter(_ vm: VMPointer, _ w: WorkerPointer) {
     unsafe line.pointee.epoch.store(e, ordering: .releasing)
 }
 
-/// Module 7: the wake from a quiescent wait (`waitServicing`), the same
-/// three steps as `enterVM` (docs/models/young-collection.md, finding 3: an
+/// Module 7: the wake from a quiescent wait (`waitServicing`), and the end
+/// of a blocking region (`blockingEnd`), the same three steps as `enterVM` (docs/models/young-collection.md, finding 3: an
 /// unlock is only a release, so a later relaxed offset load could be
 /// satisfied before a plain epoch store is visible while a collector's
 /// scan still reads quiescent). `zero` off is the test switch's broken

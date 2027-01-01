@@ -78,9 +78,11 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         guard c.argc == 3, let bridge, let host = bridge.callbacks.views else { return .none }
         if unsafe w.pointee.isMain {
             guard let call = decodeViewCall(m, c) else { return .none }
-            unsafe blockingBegin(vm, w)
+            // `call` and `answer` are Swift values (`decodeViewCall` copies);
+            // no oop of `c` is read after the region.
+            unsafe blockingBegin(vm, w, holdsBody: false)
             let answer = host(call)
-            unsafe blockingEnd(vm, w)
+            unsafe blockingEnd(vm, w, holdsBody: false)
             unsafe vm.count(.viewCalls)
             // Module 9c: a view call can take milliseconds of the toolkit's
             // time (a window made, a table reloaded) where a send takes
@@ -194,9 +196,10 @@ func shellPrimitive(_ n: Int, _ m: Machine, _ c: PrimitiveCall) -> Oop {
         return encode(m, .string(m.om.isReleaseImage ? "interpreter" : bridge.engine.withLock { $0 }))
     case 164:
         guard c.argc == 3, let bridge, let host = bridge.callbacks.client, let call = decodeViewCall(m, c) else { return .none }
-        unsafe blockingBegin(vm, w)
+        // As 150: Swift values alone.
+        unsafe blockingBegin(vm, w, holdsBody: false)
         let answer = host(call)
-        unsafe blockingEnd(vm, w)
+        unsafe blockingEnd(vm, w, holdsBody: false)
         unsafe vm.count(.clientCalls)
         guard let answer else { return .none }
         return m.goingOn { encode(m, answer) }  // the host was called
