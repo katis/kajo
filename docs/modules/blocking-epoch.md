@@ -6,6 +6,7 @@ Brief, 2026-12-31, by the main session. Item 1 of `docs/OPEN.md`, "Next,
 in order": found by the review of decision 169 and not fixed there. A
 change to a concurrent protocol (the epochs of the young collection and
 of relocation, the blocking region): it starts in the model.
+Built 2027-01-01, parts 1 to 5 ("As built", below), before its review.
 
 ## What happened
 
@@ -275,3 +276,147 @@ Not known: a call of the toolkit that runs a modal loop or waits for another
 process, a save onto a slow or a network disk, a library read cold from
 disk or checked by the system first, and all of it on the devices. 29 has no user in the product but
 a host that installs the hook; the tests' alone do.
+
+## As built
+
+Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
+
+**What is not met, first.**
+
+ - **A stop still waits for a region**, as the brief has it ("no change to
+   what a stop waits for"). So a host call that lasts still holds up a full
+   collection, the marker's two pauses, a save and every other stop, and
+   once one of those is asked for, every other worker with it, at its next
+   poll. What is cured is the epoch wait alone: young collections with no
+   stop asked for, and the relocator's frees. The model says the same: a
+   region that returns only after a stop is a deadlock (`aStopWaitsForARegion`).
+   How often a long host call meets a stop in a program is not measured.
+ - That no product user holds a body pointer is by reading ("As measured"),
+   not by a check. `holdsBody:` has no default, so a new user has to say.
+ - The library's opening is tested with the Mac's loader only, and through
+   the tests' caller of `foreignResolve` on the host's worker, not through
+   primitive 174 from a Process.
+ - A host that comes back into the VM from inside its call, on the same
+   worker (`ShellCallbacks` forbids it; a toolkit's own modal loop that
+   turned the main worker would do it), is neither modelled nor tested.
+ - Not run, for after the review: `just check` and every other gate, every
+   sanitizer, the seeded build, Linux. By reading no seeded scenario enters a
+   region, so its held seeds should stand.
+ - **`just arc-check` was red once on this module's change**: the table in
+   `scripts/check-hot-path-arc.sh` names `blockingBegin` by its arguments, and
+   they changed. The name is corrected; green after.
+
+**The fix.** `blockingBegin` makes the worker's word quiescent, in the mutex
+hold that marks it blocking and after the last owed round (a round's service
+advances the word). `blockingEnd` clears the mark under the mutex and then
+stores the word as `enterVM` does (`epochWake`: 0, E, the word). Both take
+`holdsBody:`; with `true` the word is kept as before. Of the brief's two ways
+this is the second, the epoch rule alone. Going away would also have taken
+the worker out of a stop's count, and then a stop may forward or free what a
+primitive's own frame names, as `foreignResolve`'s method: each user would
+need what a call of C has for that (roots, a door, flushed caches). That is a
+module of its own, and the one that would end the first point above.
+
+The epoch part does not ask whether there is a young collection: with
+`--young stw` a region had no effect at all, and the relocator runs there.
+
+**Each place the word is newly quiescent or newly moves**, and what the
+worker holds there:
+
+| place | what it holds | the order |
+|---|---|---|
+| `blockingBegin`, five users | nothing the rule protects, in the primitive and in the frames above it ("As measured", the table and the list) | the word := quiescent (release): every access the worker made through a body is done before it. Under the mutex, after the owed rounds |
+| `blockingEnd`, the same | the same: nothing of the heap is read between the host's answer and the end | the mark cleared (mutex); 0 (seq_cst); E (seq_cst); the word (release); only then does the caller read the heap |
+| `primSlowPeek` (39) | an address: **keeps its word** | none. It takes the address after the begin now, as in the model, not before |
+
+What others see during the way back:
+
+ - *a round's opener*: before the mark is cleared it acknowledges by proxy;
+   after it, it counts the worker, which answers at its next poll;
+ - *a collection, or a block, that takes its epoch now*: it reads quiescent,
+   and then the worker's later load of E sees the new one (both seq_cst); or
+   it reads 0 or an older E and waits for the worker's next slow poll or
+   slice, as for one that entered;
+ - *a stop*: none runs. The worker was counted all along, and the stop
+   waits until it parks.
+
+**The models** (`docs/models/young-collection.md`, "2027-01-01";
+`docs/models/relocation.md`): a region whose call returns only after a
+collection. With the word kept it is a deadlock in every such form; quiescent,
+every claim holds; quiescent under a pointer, claim 4 breaks. Without the 0
+the young protocol holds, its rounds order the return, and the relocator's
+breaks (`aRegionsReturnNeedsTheZero`). The 198 names of the earlier result
+lines of these two models keep their states and transitions
+(`model/before.txt`, `model/model-check.txt`).
+
+**The tests** (`BlockingEpochTests.swift`; header for what ends a run):
+
+ - `collectionsEndWhileTheRegionIsHeld`, each of the five users: three
+   collections end with the region held throughout. It could pass with the
+   fault only if three collections ended past a word below their epochs: one
+   at most can. It could fail without the fault only by its 600 s ceiling,
+   which says so.
+ - `withTheWordKeptInARegionTheCollectionStands` (`regionKeepsEpoch`), the
+   same five: a collection waits with the region's worker's word below E. It
+   could pass without the fault only if a worker in a region had a word below
+   E, which is the fault.
+ - `evacuatedBlocksAreFreedWhileARegionIsHeld`, both young modes: 4 blocks
+   evacuated, none left; with the variant all 4. No thread of the VM's runs, so
+   no order is open.
+ - `aRegionsEndStoresEpochZeroFirst` (`regionBackSkipsZero`), both modes: held
+   between the load of E and the store, the worker's offset points into the
+   block being evacuated. It stays; in the variant it is freed.
+ - `whatTheRegionsStackHoldsIsWholeAfterIt`: an object of the allocating
+   worker's nursery that the region's stack alone names reads 42 after three
+   collections. A safety test of the proxy's scan, not of the new rule: in a
+   scratch copy with `handshakeStackScan` off it fails.
+ - A scratch copy in which 39 says `holdsBody: false` fails
+   `edenIsReusedOnlyAfterEveryWorkersEpoch` (`runs/scratch-variants.txt`).
+
+20 of 20 in a debug build and in a release build, alone and beside twelve
+busy loops (`runs/debug-alone.txt`, `-loaded`, `release-alone.txt`, `-loaded`):
+in all 80 runs the variant stood for every user and the product ended three
+collections. Once under the native engine (`runs/native.txt`). With 20 ms after
+an idle worker's wake, 15 ms at a collection's start, 10 ms between E and its
+wait and 5 ms in `blockingBegin`, in a scratch copy, 5 of 5
+(`runs/sleeps.txt`).
+
+**The cost** (rule 6; `cost/rule.txt`, written before the builds;
+`cost/bench.txt`): a host whose call does nothing, aligned builds, the base
+built twice, three runs an arm with the order rotated, the median, in ns a
+call.
+
+| row | base ns (fastest) | control / base | head / base | fastest head / base | instructions base, head |
+|---|--:|--:|--:|--:|--:|
+| 29, main worker | 37.24 (37.18) | 1.000 | 1.041 | 1.040 | 702, 743 |
+| 150, main worker | 144.23 (144.14) | 1.015 | 1.003 | 0.995 | 2596, 2570 |
+| 164, one worker | 134.52 (132.11) | 0.999 | 1.016 | 1.035 | 2508, 2482 |
+| 164, two workers at once | 123.41 (123.37) | 1.028 | 0.917 | 0.913 | 2534, 2499 |
+| 29 beside a worker that allocates (information) | 38.22 (38.17) | 1.002 | 1.043 | 1.043 | 1311, 1388 |
+
+Met, every row under 1.05. A region's begin and end cost about 1.5 ns and 41
+instructions more; the barest call shows it, a view call does not. That row's
+base is 37 ns, so its 1.041 is near the bound by size and not by spread (its
+runs agree within 0.3 percent). `interpret` starts at 32 mod 64 in the head
+and at 0 in the base, the place that has read slower here before, so the
+placement does not flatter the head. A first set of readings stood beside two
+busy loops that a script of mine had left running; it is kept as void
+(`cost/void-beside-two-loops.txt`: 1.041, 0.998, 1.023, 0.997).
+
+**What was run**: the VM's suites for the young collection, relocation, the
+workers, Processes and the nursery, calling C's, the saves', the serving's and
+the tools' in the release test build (409 tests, `runs/suites-release.txt`; the
+random programs left out; three comments changed after it);
+all passed but one (below). `just model-check`, `just arc-check`, the kernel's
+tests with two and with eight workers (501 of 501 each). Warnings on a clean
+build: 1 before, 1 after.
+
+**Seen beside it, not changed**
+
+ - `ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop` failed in
+   that run, both arms: the watcher took no look in 3140 stops. It enters no
+   region after its library is open. Run alone in the release build it fails
+   on 58b7f830 too: one arm of two with nothing beside it, both beside twelve
+   busy loops (`runs/watcher-base-release.txt`, `runs/watcher-loaded.txt`).
+   In a debug build it passes, and in the nights' whole release bundle too,
+   after 43 to 290 stops. Why it needs the whole bundle is not known.
