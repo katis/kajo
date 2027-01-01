@@ -188,3 +188,16 @@ the next person does.
    names. After one, the whole search is run (`KAJO_SEEDED_SEARCH=all`,
    25 s) and every held row compared, before the seeded gate: three
    rows moved with one line in `runSlice` (decision 169).
+ - A margin that rises night by night is a finding before it is a
+   red gate. The watcher's test needed 59 stops on 2026-12-26 and 276 on
+   2027-01-01, every night green, and by day it needed more than its
+   bound on the commit before a module as on its head: read the
+   margin's history when a green test is near, and the commit before
+   when it is red (decision 170).
+ - Two seed searches are compared on each variant's hits and first
+   seed, with the speeds cut away first: every line differs otherwise
+   (decision 170).
+ - A script that starts busy loops counts them up, and checks with
+   `pgrep` that none is left: `seq 1 0` counts down on the Mac, and two
+   loops stood beside a cost run and a set of "alone" runs
+   (decision 170).

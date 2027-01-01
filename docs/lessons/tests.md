@@ -928,3 +928,20 @@ the next person does.
    clock hides it: the clock slows with the work. Print how much of the
    limit was used. A chain of 3000 calls passed for nights under the
    sanitizer at 299750 ms of 300000 (decision 169).
+ - Where a test's order needs a hook on another thread to come first,
+   the thread under test must not be able to run past that point
+   meanwhile: it decides by something it wrote itself. A test of a
+   worker's own nursery gave the collector thread about 377 turns of a
+   loop to wake in and then stood 600 s with both waiting; 3 ms after
+   the collector's wake showed it (decision 170).
+ - A ceiling's failure is recorded on the test's own thread. Recorded
+   on a VM's thread the run ended with issues while each test printed
+   "passed" (decision 170).
+ - A test that needs its object in a certain state (young, unmoved,
+   still unreferenced) makes that state by order and fails when it is
+   not so; a state that is only usual lets the test pass without its
+   subject. A test of what a region's stack holds could find its object
+   promoted already (decision 170).
+ - A test that throws in the middle lets go of what it holds: a
+   `defer` opens its gates, joins its threads and ends its VM, and what
+   can fail (a pipe made) comes before the VM starts (decision 170).

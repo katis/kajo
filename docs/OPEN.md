@@ -10,18 +10,16 @@ Nothing here blocks work.
 
 ## Next, in order
 
-1. A blocking region keeps the epoch word (169): a worker inside one
-   (`blockingBegin`: primitives 150, 164 and 29, the image saver's
-   write, the opening of a C library) keeps its epoch word. Its rounds
-   are acknowledged by proxy and the epoch wait has no proxy, so a
-   host call that lasts keeps every other worker's young collection
-   from ending, and every stop behind it, for as long as it lasts
-   (the review's run of 169: a 2 s host call on the main worker, the
-   longest epoch wait 2012 ms). Older than 169; calls to C were cured
-   of the same by going away. Briefed
-   (`docs/modules/blocking-epoch.md`), not built: a failing test
-   first, in the form of 169's tests, and the change starts in the
-   model.
+1. The remote calls' clock under a slow build (168, 169), before the
+   weekly run of 2027-01-04, which runs
+   `RemoteTest>>testAnErrorGoesDownALongChain` under the sanitizer: a
+   turn of `RemoteConnection>>sweep` walks every standing call inside
+   the connection's lock, and with 3000 calls standing on a slow build
+   a turn took 1.0 to 1.6 s where its wait is 0.25 s (by the count of
+   turns; whether it holds the lock or waits for it that long is not
+   read), and the limit ends the chain. The entry under "Thin or
+   unexplained" has the numbers. What a turn should cost, and what the
+   test should ask for.
 
 2. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
    classes are kernel classes and the arrow takes every receiver
@@ -684,6 +682,49 @@ Tests that can fail a gate with no fault in the change:
  - The Linux sanitizer pieces die in the sanitizer's own check (63); a
    glibc heap abort in the Linux random shard, once (122).
 
+ - A stop still waits for a blocking region (170): a host's call that
+   lasts holds up a full collection, the marker's pauses, a save and
+   every other stop, and every worker behind one. Going away for the
+   users of a region (each rooting what its frame names) would end it;
+   not briefed. How often a long host call meets a stop is not measured.
+ - That no user of a blocking region holds an address into a body, or
+   uses an oop after it that no root named, is by reading (170): one of
+   five was read wrong twice. `holdsBody:` asks the first half of each
+   new user; nothing asks the second, and the model does not see an oop
+   held where no scan reaches. In `foreignResolve` a debug build's
+   no-stop scope holds part of it.
+ - A host that comes back into the VM on the same worker from inside
+   its call (170; older; `ShellCallbacks` forbids it and nothing stops
+   it): a stop asked for meanwhile never ends (the worker is counted
+   twice in `active` and parks once; shown by a run), rounds scan a
+   stack that runs, the stack is not scanned afterwards until the next
+   `enterVM`, the outer Process's registers are overwritten. A
+   toolkit's modal loop that turned the main worker would do it. The
+   lead: `enterVM` or `runMainTurn` stops for a worker already inside.
+ - Places that block with no region (170; read, not run; older): the
+   kernel's event primitive (140) where the host's sink writes standard
+   output or standard error (a generated app, `kajo run`, `kajo test`
+   under a lock), 161, 148 and the file read beside it; the host's
+   `wakeMain` and `release` callbacks only queue today. While one
+   blocks, its worker acknowledges no round.
+ - `ForeignParallelTests.theWatcherCountsNoCallSeenTwiceInAStop` is red
+   in the release bundle by day (170): the watcher took no look in a
+   stop in about 3100 stops, on dc82c5f8 2 of 2 and on 58b7f830 2 of 2
+   the same afternoon, and in a release build run alone. The nights
+   pass it, in more stops night by night (59 on 2026-12-26, 276 on
+   2027-01-01; the bound is about 3100). Its order is by chance: a stop
+   must come while a worker is in a call of a few nanoseconds and the
+   watcher is awake. The lead: hold a call in C when the stop is asked
+   for. Why a day's run reads twenty times fewer looks is not known (a
+   day's gate is a child of the desktop app's session, the night's of
+   launchd; not looked into), and the same may lie under the loaded
+   sanitizer gate's longer day.
+ - The cost of a region (170): on 150 and 164 the head runs 26
+   instructions a call fewer than the base where the region itself
+   costs 41 more on 29; not explained. The rule's check by the host's
+   count was not met for the two rows of 164 (the bench's callback
+   counted nothing).
+
 Numbers with no cause:
 
  - `protocol.describe` takes 15 to 40 s under the loaded sanitizer and
@@ -712,6 +753,13 @@ Numbers with no cause:
 
 ## Not verified, said once
 
+A blocking region lets the epoch pass (170): the fast gate, the seeded
+gate with the whole search and `soak` ran it on dc82c5f8 (`test-release`
+was red by day on the watcher's test, on the commit before too), and
+its suites alone under the thread sanitizer; no whole
+sanitizer gate, no night, no weekly run, no device; Linux ran the
+kernel's tests and not the VM's suites. The library's slow opening is
+tested with the Mac's loader alone.
 A slice's start moves the epoch word (169): one green night has run it (2027-01-01, on 4eb96856, every gate, the loaded sanitizer, the seeded gate and Linux with the VM's tests in it); no weekly run, no plain `tsan`, no device. No sanitizer gate has run since the long chain's remote test left a tier's (aa159e01): the parts' own test under the sanitizer lists it, and the night of 2027-01-02 is the first whole run.
 No dmg signed with the Developer ID or notarized since the lowering and
 the compiler went into the products. Calling C on the iPhone is five

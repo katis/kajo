@@ -505,3 +505,21 @@ the next person does.
    end, beside the search for bad states and deadlocks. The young
    collection's model found nothing with the fault in it until it had
    the slice as a step and a search for fair cycles (decision 169).
+ - What a worker may keep across a point where its epoch word reads
+   quiescent has two halves: no address into a body, and no oop it uses
+   afterwards that no root named the whole time. An oop in a Swift
+   value is named by nothing a collector scans, its entry can be given
+   out again, and a check that compares oops afterwards finds them
+   equal. `foreignResolve` read its structures' layouts before a
+   library's opening and rooted them after; once collections ended
+   inside the opening, C read a field by the old layout with no error
+   (decision 170).
+ - A root is taken right after the read it protects, and a debug
+   build's no-stop scope from the read to the root says so to the next
+   change. Checking again after the wait is not enough when the thing
+   compared is the name that was reused (decision 170).
+ - A change that lets collections end where they used to wait makes
+   paths common that were rare: the proxy's scan of a worker's stack,
+   and the collection of a worker's own nursery while it stands in a
+   host's call. Each such path gets its own test; the second had none
+   until a reviewer's probe (decision 170).

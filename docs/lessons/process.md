@@ -440,3 +440,18 @@ the next person does.
    test run 30 times on each side under the gate's conditions. It took
    half an hour and said "older"; then a copy of the test that prints,
    then a copy of the VM that prints its order (decision 169).
+ - A table of "what each place holds" is made by opening each function
+   it names, and checked the same way: the builder listed a value as
+   Swift's without opening the function that built it, and the main
+   session read the table. The first review reading opened it and ran
+   a probe (decision 170).
+ - A review reading is asked to read the protocol's files whole and to
+   run one probe of its own, a case the builder's tests do not make.
+   Of five readings, the three that ran a probe found what the two
+   that only read did not: the fault, a case with no test, a test that
+   waits on itself. A reading of five minutes says so itself
+   (decision 170).
+ - A reading's findings move outward, from the code to the rules'
+   words to the tests; the readings end when one finds nothing to fix
+   in the code, the model or the tests, and the last texts are the
+   main session's few edits (decision 170).
