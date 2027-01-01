@@ -33,7 +33,8 @@ func storedFields(_ source: String, ofClass name: String) -> [String] {
 
 /// Where each switch lies that `ForeignCall.swift` reads. A number here
 /// moves only when a switch was put before others: put it last instead. nil:
-/// a closure, whose place `offset(of:)` does not give (the last of them all).
+/// a closure, whose place `offset(of:)` does not give: such a row names the
+/// switch as read and checks nothing of where it lies.
 private var switchPlaces: [(name: String, at: Int?, expected: Int?)] {
     typealias S = ForeignTestSwitches
     func at(_ k: PartialKeyPath<S>) -> Int? { MemoryLayout<S>.offset(of: k) }

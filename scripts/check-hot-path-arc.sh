@@ -76,7 +76,7 @@ wanted=(
   Hazard 'hazardAcquire(_:_:_:_:)|primReplace(_:_:)|copySlots(_:_:_:_:_:_:_:_:_:_:)'
   Epoch 'epochEnter(_:_:)|tryFreePending(_:_:atPause:)|addPending(_:_:)'
   Relocator 'relocatePass(_:_:cycle:)|copyBody(_:from:to:bytes:)'
-  Rounds 'serviceRounds(_:_:)|runRound(_:_:_:_:_:)|waitServicing(_:_:_:)|youngEnterLocked(_:_:)|youngLeaveLocked(_:_:)|blockingBegin(_:_:holdsBody:)'
+  Rounds 'serviceRounds(_:_:)|runRound(_:_:_:_:_:)|waitServicing(_:_:_:)|youngEnterLocked(_:_:)|youngLeaveLocked(_:_:)|blockingBegin(_:_:holdsBody:)|blockingEnd(_:_:holdsBody:)'
   Collect 'Collector.evacuate(_:_:)|Collector.drainGrey()|Collector.scanHolder(_:)|Collector.processHanded()|Collector.sweep(_:_:)|Collector.freeDeferred(_:_:)|waitEpoch(_:_:_:_:)'
   Mutator 'youngResumeCheck(_:_:_:_:)|primSlowPeek(_:_:)'
   Special 'v1Instruction(_:_:_:_:_:)|superSend(_:_:_:_:_:_:_:_:)|extendedInstruction(_:_:_:_:_:)|activationPrimitive(_:_:_:_:_:_:_:_:_:)|primitiveFailure(_:_:_:_:_:_:_:_:_:)|spreadArray(_:_:extra:)|isSelectorOf(_:_:arity:receiver:)'

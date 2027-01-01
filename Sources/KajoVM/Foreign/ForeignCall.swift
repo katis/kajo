@@ -754,14 +754,22 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     }
     // Structures: each class's layout read, checked and copied, before any
     // library is looked up.
+    // No stop from the reading of the layouts to their rooting (below): a
+    // debug build fails at a place between that may park.
+    m.noStopBegins()
     var layouts: ForeignStructureLayouts? = nil
     if !b.types.structures.isEmpty {
         switch foreignStructureLayouts(m, b.types, structures) {
         case .success(let l): layouts = l
-        case .failure(let r): return .failure(r)
+        case .failure(let r):
+            m.noStopEnds()
+            return .failure(r)
         }
     }
-    guard let lib = foreignLibraryName(m, names) else { return .failure(.init(reason: "no library named for \(b.name)")) }
+    guard let lib = foreignLibraryName(m, names) else {
+        m.noStopEnds()
+        return .failure(.init(reason: "no library named for \(b.name)"))
+    }
     // A library the host provides is found by the name the pragma gives
     // first, as written.
     let given = m.text(names) ?? (names.isObject && m.classIndex(of: names) == WellKnown.array && m.om.count(of: names) > 0
@@ -775,7 +783,10 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     // (docs/modules/blocking-epoch.md, FFI-43). There is no safepoint
     // between the reading above and this, so a round this worker
     // acknowledges later finds the roots, and what it read after one the
-    // deletion barrier keeps. Every refusal below gives them back.
+    // deletion barrier keeps. `noStopBegins` holds the part of that a stop
+    // or an allocation's slow way would break, in a debug build; that
+    // nothing between services a round alone (`serviceRounds`, which it does
+    // not see) is by reading. Every refusal below gives the roots back.
     var handle = -1
     func takeRoots() -> Bool {
         if !fs.switches.keyNotRooted {
@@ -791,7 +802,9 @@ func foreignResolve(_ m: Machine, _ vm: VMPointer, _ w: WorkerPointer, _ fs: For
     }
     let full = "the table of resolved functions is full"
     let late = fs.switches.resolveRootsLate
-    if !late, !takeRoots() { return refuse(full) }
+    let rooted = late || takeRoots()
+    m.noStopEnds()
+    if !rooted { return refuse(full) }
     let fn: UnsafeRawPointer
     if foreignTableOnly(m, fs) {
         // Calling C from apps, part 3: a release image calls the functions

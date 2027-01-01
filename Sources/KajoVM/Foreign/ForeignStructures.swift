@@ -150,7 +150,7 @@ struct ForeignStructureLayouts {
     /// Root every class and layout read; false when the pending table is
     /// full (`giveBackRoots` then gives back those taken). Until then only
     /// the heap names them: no safepoint may lie between the reading and
-    /// this.
+    /// this (`foreignResolve` says what of that is checked).
     mutating func takeRoots(_ vm: VMPointer, _ fs: ForeignState) -> Bool {
         for i in guards.indices {
             guards[i].clsRoot = Int32(truncatingIfNeeded: unsafe fs.takeRoot(vm, Oop(raw: guards[i].cls)))

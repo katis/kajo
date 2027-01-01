@@ -265,7 +265,7 @@ public struct Configuration: Sendable {
     /// Claim 1.
     public var awayScannedByProxy = true
     /// An away worker's epoch word is quiescent. Off: it keeps the word it
-    /// had (as a blocking region does). Deadlock with a collection C waits
+    /// had (as a region that holds a body pointer does). Deadlock with a collection C waits
     /// for.
     public var awayIsQuiescent = true
     /// Coming back waits at the door while a stop runs. Claim 9.

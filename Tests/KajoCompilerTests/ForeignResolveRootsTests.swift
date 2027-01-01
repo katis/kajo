@@ -67,14 +67,36 @@ ResolveProbe class >> missing [
 ]
 
 { #category : #a }
+ResolveProbe class >> nowhere [
+\tWhy := nil.
+\t^ [ResolveNowhere length: Kept] on: ForeignError do: [:e | Why := e messageText. -1]
+]
+
+{ #category : #a }
 ResolveProbe class >> why [
 \t^ Why
 ]
 """
 
+/// The same binding of a library there is none of.
+private let nowhere = """
+Class { #name : #ResolveNowhere, #superclass : #Object, #classVars : [ 'Why' ] }
+
+{ #category : #a }
+ResolveNowhere class >> library [
+\t<library: '/kajo/no/such/library.dylib'>
+]
+
+{ #category : #a }
+ResolveNowhere class >> length: s <Pointer[SChg]> ^<UInt64> [
+\t<cfunction: 'strlen'>
+]
+"""
+
 private let image: [UInt8] = {
     let files = try! KernelBuild.sources(in: [kernelDirectory]) + structureClasses
-        + [("FS.class.st", Array(structureBindingsSource.utf8), nil), ("ResolveProbe.class.st", Array(source.utf8), nil)]
+        + [("FS.class.st", Array(structureBindingsSource.utf8), nil), ("ResolveProbe.class.st", Array(source.utf8), nil),
+           ("ResolveNowhere.class.st", Array(nowhere.utf8), nil)]
     return try! KernelBuild.build(files).image
 }()
 
@@ -136,6 +158,9 @@ private final class Driven {
     func end() {
         vm.terminateAll()
         turn(1)
+        // A debug build's look at the way from the reading to the roots
+        // (`noStopBegins`) fails as the stop verifier does.
+        #expect(vm.counters[.stopVerifierFailures] == 0, "\(img.om.verifierReports.prefix(3))")
         vm.destroy()
         img.destroy()
     }
@@ -253,8 +278,8 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
 
     /// The roots are the entry's when the binding is resolved, three here
     /// (the method, the class, its layout), and given back wherever it is
-    /// refused after they were taken: no such function, by name and in a
-    /// host's table; an engine that cannot prepare the call; a table of
+    /// refused after they were taken: no such library; no such function, by
+    /// name, in a host's table and in a release image's; an engine that cannot prepare the call; a table of
     /// pending roots with room for none, one and two.
     @Test func aRefusedBindingLeavesNoRoot() throws {
         func refused(_ what: String, _ d: Driven, _ selector: String, _ words: String) throws {
@@ -268,6 +293,7 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
         let d = try Driven(ForeignTestSwitches())
         #expect(try d.number("prepare") == 0)
         try refused("no function", d, "missing", "no function 'kajo_no_such_function'")
+        try refused("no library", d, "nowhere", "no library '/kajo/no/such/library.dylib'")
         // The pending table with `room` places left.
         var taken: [Int] = []
         while true {
@@ -292,6 +318,13 @@ private func changeWhileTheLibraryOpens(_ switches: ForeignTestSwitches = Foreig
         #expect(try t.number("prepare") == 0)
         try refused("not in the host's table", t, "length", "no function 'strnlen'")
         t.end()
+
+        // A sealed image looks in its host's table and nowhere else.
+        let s = try Driven(ForeignTestSwitches(), libraries: ["another": ["other": 1]])
+        #expect(try s.number("prepare") == 0)
+        s.img.seal()
+        try refused("not in a release image's table", s, "length", "the function 'strnlen' is not in this app's table")
+        s.end()
 
         let real = KajoForeign.engine
         let none = ForeignEngine(prepare: { _, _, _ in nil }, release: real.release, call: real.call)

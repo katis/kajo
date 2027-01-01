@@ -102,9 +102,10 @@ or an exhaustive result.
    object, since marking is the copy.
 7. Nothing questionable found in H0 (including its clearing of deletion
    records made before it), H1, T1's order, termination, the epoch rule,
-   blocking regions keeping their epoch, quiescent waiters (amendment 14),
-   or amendment 17's ownership rule: with every switch on, every
-   configuration holds with no deadlock.
+   blocking regions keeping their epoch (since 2027-01-01 only one that
+   holds a body pointer does), quiescent waiters (amendment 14), or
+   amendment 17's ownership rule: with every switch on, every configuration
+   holds with no deadlock.
 
 ## What is modelled
 
@@ -596,7 +597,7 @@ Every claim holds in each, with no deadlock.
 | switch | configuration | claim broken | how |
 |---|---|---|---|
 | `awayScannedByProxy` off (acknowledged by proxy as if outside) | away | 1 | M goes away holding Q in its stack only; C opens H0, H1 and a drain round with M by proxy and no scan; nothing copies Q; C's sweep frees Q while M's register names it. 70 steps. |
-| `awayIsQuiescent` off (the word kept, as a blocking region keeps it) | away, returns after the collection | deadlock | C's epoch wait needs M's word past the collection's epoch; M, away, keeps an older one; C returns only after the collection. The present code's "a young collection waits for the calling worker's epoch word". |
+| `awayIsQuiescent` off (the word kept, as a blocking region kept it until 2027-01-01) | away, returns after the collection | deadlock | C's epoch wait needs M's word past the collection's epoch; M, away, keeps an older one; C returns only after the collection. The present code's "a young collection waits for the calling worker's epoch word". |
 | `awayNotCounted` off (still counted as active) | away across stops | deadlock | M goes away (step 8) and no step can follow: O's stop waits for M, and C returns only after a stop. The two Processes that meet in C. |
 | `awayWaitsAtDoor` off | away across stops | 9 | O stops the world (step 9) and M comes back at once (step 10). |
 | `awayFlushesCaches` off | away across stops | 1 | M's line still names K after the full collection freed it; M sends through it. |

@@ -320,12 +320,32 @@ Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
    first reading missed one user of five under the second half (the
    correction there). `holdsBody:` has no default, so a new user has to say;
    it does not ask about oops.
- - The library's opening is tested with the Mac's loader only, and through
-   the tests' caller of `foreignResolve` on the host's worker, not through
-   primitive 174 from a Process.
- - A host that comes back into the VM from inside its call, on the same
-   worker (`ShellCallbacks` forbids it; a toolkit's own modal loop that
-   turned the main worker would do it), is neither modelled nor tested.
+ - An opening that the loader itself makes slow (the named pipe) is tested on
+   the host's worker only, through the tests' caller of `foreignResolve`, and
+   on the Mac only. From a Process on a background worker, through primitive
+   174, the region is held by a test hook and not by the loader
+   (`ForeignResolveRootsTests`, since the review's first reading).
+ - **A host that comes back into the VM from inside its call, on the same
+   worker**, is neither modelled nor tested. `ShellCallbacks.views` and
+   `client` forbid it (`Shell/Shell.swift`); nothing checks it, neither
+   `ShellVM.runTurn` nor `runMainTurn` (`Workers/Run.swift`). A toolkit's own
+   modal loop that turned the main worker would do it. By reading, it was
+   broken before this module and is in one point less so:
+   - *Before*, the nested turn's `leaveVM` left the word quiescent
+     (`epochQuiesce`) and `blockingEnd` did not touch it: the outer primitive
+     went on in the heap with a quiescent word until its next slow poll or
+     slice. Now `blockingEnd` stores 0, E, the word.
+   - *As before*, during the nested turn `blocking[i]` stays true, so an
+     opener acknowledges this worker by proxy and scans a stack that runs
+     (`runRound`, `YoungCollection/Rounds.swift`).
+   - *As before*, the nested `leaveVM` leaves `inside[i]` false
+     (`youngLeaveLocked`) and nothing sets it again when the region ends, so
+     `runRound` acknowledges this worker by proxy with no scan until its next
+     `enterVM`: an object its stack alone names can be freed.
+   - *As before*, a slice in the nested turn sets the worker's `current`,
+     `stackBase` and saved registers (`runSlice`) and nothing puts the outer
+     Process's back, so `primitiveSend` would store the outer call's answer
+     by another Process's registers.
  - Not run, for after the review: `just check` and every other gate, every
    sanitizer, the seeded build, Linux. By reading no seeded scenario enters a
    region, so its held seeds should stand.
@@ -341,11 +361,19 @@ Parts 2 to 5, 2027-01-01. Work files in `~/kajo-scratch/blocking-epoch/`.
    the kernel's event primitive (140), which calls the host's sink on any
    worker (`ObjectModel/KernelPrimitives.swift`): in a generated app that
    writes to standard output (`appTranscriptSink`, `KajoApp/Application.swift`),
-   which blocks when a pipe nobody reads is full;
+   which blocks when a pipe nobody reads is full. The command line's sinks are
+   the same: `kajo run` writes the Transcript to standard error
+   (`kajo/main.swift`) and `kajo test` every event to standard output under a
+   lock (`EventCollector`, `kajo/Test.swift`), so there a second worker with an
+   event waits at the lock too. `Headless.swift` only hands the line on
+   (`eventHook`);
    primitive 161, a line of the development protocol to `callbacks.events`
    (`Shell/ShellPrimitives.swift`);
    primitive 148 and the file read beside it, whole files written and read
    (`filePrimitive`, `ObjectModel/LiveClasses.swift`).
+   Primitive 152 calls the host's `release` with no region too; the app's
+   callback only queues a block for the main thread (`KajoApp/ShellRuntime.swift`),
+   so it does not block today, and another host's could.
 
 **The fix.** `blockingBegin` makes the worker's word quiescent, in the mutex
 hold that marks it blocking and after the last owed round (a round's service
@@ -447,9 +475,14 @@ call.
 | 164, two workers at once | 123.41 (123.37) | 1.028 | 0.917 | 0.913 | 2534, 2499 |
 | 29 beside a worker that allocates (information) | 38.22 (38.17) | 1.002 | 1.043 | 1.043 | 1311, 1388 |
 
-Met, every row under 1.05. A region's begin and end cost about 1.5 ns and 41
-instructions more; the barest call shows it, a view call does not. That row's
-base is 37 ns, so its 1.041 is near the bound by size and not by spread (its
+Met, every row under 1.05. On the barest call a region's begin and end cost
+about 1.5 ns and 41 instructions more. On the rows of 150 and 164 the head runs
+26 *fewer* instructions a call than the base, the same in every run, though
+the region's own code is the same as in the first row: some 67 instructions
+went elsewhere on that path. The cause is not known (the builds are removed;
+both rows go through `shellPrimitive`, whose code the compiler made again), so
+those rows say that a view call is not slower and not what a region costs it.
+The barest row's base is 37 ns, so its 1.041 is near the bound by size and not by spread (its
 runs agree within 0.3 percent). `interpret` starts at 32 mod 64 in the head
 and at 0 in the base, the place that has read slower here before, so the
 placement does not flatter the head. The rule's own check, that every call
@@ -475,13 +508,20 @@ is kept as void
    deletion barrier keeps. The comparison of `foreignStructuresCurrent` is
    sound again: a layout that was let go of keeps its entry, and a new one has
    another oop.
+ - That nothing between the reading and the roots may park is checked in a
+   debug build since the second reading (`noStopBegins`, `noStopEnds`): a park,
+   a chunk's poll and an allocation's slow way fail there as the stop verifier
+   does. Shown once in a scratch copy that allocates between the two
+   (`runs/nostop-scratch.txt`). It does not see an allocation that finds room
+   at once, which is no safepoint, nor a service of rounds alone.
  - The order is made by a hook inside the region (`whileOpening`): red with
    the hook alone added to ddb6d7d9 (`red/resolve-roots-red.txt`: the entry
    free, taken by the second layout made, C read the old one's 9 bytes twice);
    after the fix the entry is not free, the first call says the class changed,
    the second reads 4. The broken variant is `resolveRootsLate`.
    `aRefusedBindingLeavesNoRoot` counts the pending roots before and after
-   each refusal.
+   each refusal (since the second reading also a library that cannot be
+   opened, and a sealed image's table).
  - Two waits of `BlockingEpochTests` for a region to be entered had no end;
    they have a ceiling of 600 s that says so now, and so have the joins of the
    test's own threads and the letting go of the pipe.
