@@ -966,7 +966,7 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b; round 6 on 75c6dc95)
+## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 and 7 on 75c6dc95)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
@@ -989,14 +989,20 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
    other client stands. `start:`'s second look has the same hole, also for a
    task that dies after it. By reading, a Process that dies as it leads the
    wait of the connection's group is not got past by who waits next, so a wait
-   for the group does not find it: part 5 has to look at that.
+   for the group does not find it, and the other calls of that connection that
+   wait there are not woken either, today: part 5 has to look at that.
  - **`arrive:` needs the exit block as much as `cancel:` does.** Each message
    is to be taken whole.
- - **A call can enter a line after its connection has ended**: `arrive:` and
-   `settle:` have to read `closed` inside the lock. "As measured" has the end
+ - **A call can enter a line after its connection has ended**: `settle:` and,
+   at home, `arrive:` have to read `closed` inside the lock. "As measured" has the end
    take its waiting calls out, and these come after that. A call that waits for
    an answer at the end stays with the call that makes it, as today, and is
    over with that one.
+ - **"Each connection's own order is kept"** (rule 1 of "The rule") is not so
+   for a call sent to an answer. It takes its place when the answer is known. A
+   later call that the same connection sends straight to the object that the
+   answer turns out to be may begin before it, today too. That sentence of
+   rule 1, and CALL-7's row when part 5 writes it, must say so.
  - **"Started by its own connection"** holds for the end of a call too: a
    call that is given its turn and is not to run is settled by its own
    connection, not by that of who gave the turn.
@@ -1022,14 +1028,21 @@ page.
 
 ### Claims and rules
 
-Seven claims, the brief's and one more: a call of a connection that has ended
-stands behind nobody. They hold in 34 configurations, the largest of 791 796
-states. The five windows are each reached. Each rule taken out breaks a claim,
+Eight claims, the brief's and two more: a call of a connection that has ended
+stands behind nobody, and a call that nobody ended is answered. They hold in 41
+configurations, the largest of 791 796 states. The five windows are each reached. Each rule taken out breaks a claim,
 but for eight sentences that are not rules by themselves; the page lists them,
 with the pairs of which one is needed.
 
 ### For the later parts
 
+ - **Part 3 must keep that need is transitive.** The outermost call has to see
+   every call made for its question, however far in. A call carries the numbers
+   of every question it was sent for, and not the last only. With a number that
+   is looked up to one question only claim 1 fails: call 0 lets call 1 in, which
+   lets call 2 in; call 1 is cancelled or its connection ends; call 2 is inside
+   beside call 0, which does not know it. Only a program that ends the middle
+   call shows it (`needThatDoesNotGoOn` in the model).
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
    line's lock, a step "ready" that gives the turn, and a turn given also when
    a waiting call is taken out. A wait through a group needs more than one
@@ -1040,7 +1053,8 @@ with the pairs of which one is needed.
    once, one that has begun leaves when its task has ended, none enters after
    the end); CALL-16 (also when the connection ends, or the cancel came before
    the task was written down). New ones: a turn that was given is started or
-   given on, whoever is asked, cancelled or closed; a line is in the table
+   given on, whoever is asked, cancelled or closed; a call is ended only for its
+   own connection's end (one client's end drops no other client's call); a line is in the table
    exactly while a call uses it; the order of the locks. CALL-8 is part 3's:
    it has both halves since decision 173. That **only the innermost** lets a
    call in is a rule of its own (`onlyTheInnermostLetsIn`): part 3 writes that
