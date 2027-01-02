@@ -13,7 +13,8 @@ Class {
 		'word'
 	],
 	#classInstVars : [
-		'watch'
+		'watch',
+		'hashed'
 	]
 }
 
@@ -67,6 +68,22 @@ RemoteLineProbe >> as: aSymbol do: aBlock [
 		present addLast: aSymbol.
 		present size > seen size ifTrue: [seen := present asArray]].
 	^ aBlock ensure: [guard critical: [present remove: aSymbol]]
+]
+
+{ #category : #private }
+RemoteLineProbe >> identityHash [
+	"A connection asks it of an object that it gives out, inside its lock."
+	RemoteLineProbe hashing: self.
+	^ super identityHash
+]
+
+{ #category : #remote }
+RemoteLineProbe >> answerLater: other [
+	"Once the gate is open, with the promise of another call."
+	<remote>
+	entered signal.
+	gate wait.
+	^ other <- enter
 ]
 
 { #category : #remote }
@@ -165,6 +182,22 @@ RemoteLineProbe >> inTheBlockOfARun: other [
 RemoteLineProbe >> sendHold: aSymbol to: other [
 	<remote>
 	^ (other <- hold: aSymbol) value
+]
+
+{ #category : #holding }
+RemoteLineProbe class >> hashing: aProbe [
+	| h |
+	h := hashed.
+	(h notNil and: [(h at: 3) == aProbe]) ifTrue: [
+		hashed := nil.
+		(h at: 1) signal.
+		(h at: 2) wait]
+]
+
+{ #category : #holding }
+RemoteLineProbe class >> holdHashOf: aProbe [
+	"As holdNext:, for the next time that aProbe is asked its identityHash: a connection that is about to give it out for the first time."
+	^ hashed := {Semaphore new. Semaphore new. aProbe}
 ]
 
 { #category : #holding }
