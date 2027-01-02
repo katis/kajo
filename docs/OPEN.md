@@ -17,10 +17,14 @@ Nothing here blocks work.
    and at home (`docs/modules/line-per-object.md`: with what
    the chain of a re-entry means across connections, the stepping
    aside for an argument's promise, and a class to inherit from whose
-   calls give the line up at a wait). Its part 1 is done, tests and
-   "As measured" and nothing under `kernel/Remote/`; next is a small
-   model of the line, then the chain with its number, the waits, and
-   the line last ("Decided after part 1" there). To be briefed after
+   calls give the line up at a wait). Its parts 1 and 2 are done:
+   the tests and "As measured", and a model of the line as it is to be
+   built (`docs/models/remote-line.md`, 45 tests over 52
+   configurations, six readings; "As modelled" in the brief says what
+   each later part owes). Two mends of the kernel came out of the
+   model's readings (173, 174). Next is part 3, the chain with its
+   number, then the waits, and the line last ("Decided after part 1"
+   there). To be briefed after
    it: `fork`
    joins the group, with a root group for the app (D1);
    then the checker's one rule for the arrow, and a model of the two
@@ -200,7 +204,14 @@ Nothing here blocks work.
    programs; its design is owed with rule 4, and comes to the owner
    because it changes the order that one line promises. Until then
    that program stands until the limit with one line, and `value`
-   before the send is the way round.
+   before the send is the way round. Three more programs of that
+   family stand until the limit today, each shown by a run
+   (2027-01-02, `line-per-object.md`, "As modelled"): a block that an
+   earlier call waits for asks the answer of a later call that
+   somebody else sent; a call sent to a promise found in an answer,
+   whose maker is not let in; two waits on promises found in one
+   answer, since such a wait does not step aside at all. They go to
+   the owner as one question with part 4's design.
  - The verifier stays inside the stop of an install (157, "The
    verifier in the stop: answered"; the owner left the choice to the
    main session, 2026-12-27). Owed with it: a test that fails when the
@@ -286,6 +297,23 @@ Nothing here blocks work.
 
 ## Thin or unexplained
 
+ - Three faults of the remote calls as they are, with one connection,
+   that the readings of the line's model found (2027-01-02,
+   `docs/models/remote-line.md`). None is mended. A Process that dies
+   where it stands while it leads the wait of a group
+   (`primTerminate`, a `terminate` cut off before its `ifCurtailed:`
+   has run, a VM error in the wait) stays the leader of its
+   `SharedSignal`: the other calls that wait in that group are not
+   woken by their answers (shown by a run: the follower ends with
+   `TimedOut`, with the leader alive it answers), and by reading who
+   waits for the group does not find the dead call either. With one
+   line for an object such a call would hold it for every client, so
+   it is mended before part 5 or with it, with the task group's model
+   beside it. `RemoteConnection>>start:`'s second look cancels a task
+   and has nobody wait for it (by reading; only a hook between two
+   sends could show it). The reader's Process takes a message in no
+   exit block (`arrive:`, `cancel:`): latent, since nobody is given
+   that Process.
  - The remote calls' clock under a slow build (168, found by 169;
    171). A connection's limit is counted in turns of its clock, and a
    turn (`RemoteConnection>>sweep`) walks every standing call inside
@@ -775,6 +803,12 @@ Numbers with no cause:
 
 ## Not verified, said once
 
+The two mends of the remote calls' line (173: a call the innermost
+waits for comes in beside one that returns; 174: the call that is
+waited for itself comes in) and the model of the line: the fast gate
+by day (2027-01-02), no night, no sanitizer, no seeded build, no weekly
+run. The model's page speaks of the kernel by reading but where it
+names a run.
 A host's spawn takes no stop (172): the hang it answers was seen once (a
 fast gate by day, 2027-01-02, on a9aa4918) and is not reproduced as it
 happened; the cause is read from the gate's sample of the process it
