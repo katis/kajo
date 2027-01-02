@@ -966,7 +966,7 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95, rounds 10 to 12 on ba4009a1)
+## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95, rounds 10 to 13 on ba4009a1)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
@@ -982,30 +982,36 @@ is named.
        argument's wait" above, run in part 1: P4 stands today, and P3 will when
        an object has one line. This side does not know which calls the argument
        needs.
-    2. **An earlier call that needs a later one's answer** (part 4, decided with
-       1), which somebody else sent and which stands behind it in the same line.
-       No number says that it is needed, option B's neither. Two programs. *A
+    2. **An earlier call that needs a later one's answer** (the owner's, one
+       question with 1 and 3), which somebody else sent and which stands behind it
+       in the same line. The kernel lets in only a call that was sent for the
+       waiting one, and that the awaited promise leads to. Three programs. *A call
+       asks the value of a promise that an earlier call of the object left, and
+       the call of that promise stands behind it*: 3 launches of 3, run by the
+       main session. Here the awaited promise names the needed call, and option
+       B's number would too: only "sent for the waiting one" keeps it out. *A
        block that the earlier call waits for asks the later one's value*:
-       `TimedOut`, run once by the main session; no record of this side names
-       the later call. *The block sends to the later one's answer and waits for
-       that*: 3 launches of 3, the main session's, also with decision 174's
-       change; here this side does know, since what was sent is kept with the
-       call that makes the answer.
+       `TimedOut`, run once by the main session; no number says that it is needed,
+       option B's neither, and no record of this side names it. *The block sends
+       to the later one's answer and waits for that*: 3 launches of 3, the main
+       session's, also with decision 174's change; no number says it here either,
+       but this side does know, since what was sent is kept with the call that
+       makes the answer.
     3. **A promise found in an answer** (part 4, decided with 1). It is a plain
        `Promise`, which has two halves. *A wait for it does not step aside*, so
        the calls it needs stay out: a method that takes two promises out of an
-       answer and asks both values, 6 of 6 `TimedOut`. Stepping aside alone would
-       not mend it: a plain `Promise` has nothing that tells the line what it
-       needs. *And a call sent to it does not lead to the call that makes it*,
-       though that one was sent for the waiting call: 6 of 6. Over a pair the
-       second has another cause: the send goes by the local connection, and the
-       wait does not step aside for that; **part 3 should expect it to stay red,
-       with another text**. By reading option B mends neither, since the maker
-       carries the number of a question that is answered. This side can know the
-       maker, but for a promise that came as `#later`: the promise is the one
-       that the call making it keeps (run once by the main session). Both halves
-       by the sixth reading of the model, at home and over a pair, and again by
-       the main session.
+       answer and asks both values, 6 of 6 `TimedOut`. Stepping aside alone
+       would not mend it: a plain `Promise` has nothing that tells the line what
+       it needs. *And a call sent to it does not lead to the call that makes
+       it*, though that one was sent for the waiting call: 6 of 6. Over a pair
+       the second has another cause: the send goes by the local connection, and
+       the wait does not step aside for that; **part 3 should expect it to stay
+       red**. By reading option B mends neither, since the maker carries the
+       number of a question that is answered. This side can know the maker, but
+       for a promise that came as `#later`: the promise is the one that the call
+       making it keeps (run once by the main session). Both halves by the sixth
+       reading of the model, at home and over a pair, and again by the main
+       session.
     4. **The dead leader** (part 5, or a mend before it): a Process that dies as
        it leads the wait of its connection's group leaves the other calls of that
        connection that wait there asleep: 3 of 3 by the sixth reading, with
@@ -1079,26 +1085,37 @@ with the pairs of which one is needed.
 
 ### For the later parts
 
- - **Part 3 must keep three things.** The arriving call's **own number** counts,
+ - **Part 3 must keep four things.** The arriving call's **own number** counts,
    beside those it was sent for. A wait can tell **every call made for its
    question, however far in**: a call carries the numbers of every question it
-   was sent for, and not that of the last only. And **only the innermost** lets a
-   call in (`onlyTheInnermostLetsIn`). **The tests it owes, with its own
-   format, and the fault each is red with** are a table in
-   `docs/models/remote-line.md`, "What part 3 must keep". The call back through a
-   second object, two deep, shows a call that carries none of the numbers it was
-   sent for, and **not** one that carries the last only: for that a question has
-   to lie between (a asks b, b asks c, c asks a; or a block that the first call
-   asked sends the middle one, which has left the line). The test for the third
-   is in no class today: part 3 writes it, over one pair. **The others have every
-   call at home**, or the call that comes back takes another line and answers
-   whatever the numbers say. Not a method that takes the promise out of an
-   answer and waits for it itself: that wait does not step aside (3 above). Part
-   1's red `testAThirdSideCallsBackThroughTheSecond` is to turn green. Over two
+   was sent for, and not that of the last only. **Only the innermost** lets a
+   call in (`onlyTheInnermostLetsIn`). And **only a call sent for the waiting one
+   comes in**, as today, so that part 3 changes nothing in who comes in at home
+   and within one connection: option B's look-up of a number to its question,
+   checked against what is awaited, keeps a "sent for" test beside it until the
+   owner has answered 2 above. The main session puts that question.
+ - **The tests part 3 owes, with its own format, and the fault each is red
+   with** are a table of eight in `docs/models/remote-line.md`, "What part 3 must
+   keep". Three are in the repository in today's format, and five are to be
+   written. The call back through a second object, two deep, shows a call that
+   carries none of the numbers it was sent for, and **not** one that carries the
+   last only: for that a question has to lie between (a asks b, b asks c, c asks
+   a; or a block that the first call asked sends the middle one, which has left
+   the line). **The first six have every call at home**, or the call that comes
+   back takes another line and answers whatever the numbers say; the two deep one
+   shows its fault over one connection too. That only the innermost lets a call
+   in is shown over one pair. The eighth shows that **a wait over another
+   connection steps aside, at the call's connection**: it is red today, and no
+   other test, committed or red, fails for the lack of that step alone. Not a
+   method that takes the promise out of an answer and waits for it itself: that
+   wait does not step aside (3 above). Part 1's red
+   `testAThirdSideCallsBackThroughTheSecond` is to turn green. Over two
    connections the kernel's numbers tell nothing today, and part 3 builds it.
-   **Part 3 writes CALL-8's row again**: as it stands, "it does come in, also
-   when it is ... the maker of the answer that one was sent to" says more than
-   holds (2 and 3 above).
+ - **Part 3 writes CALL-8's row again**, for its numbers and for waits over
+   another connection: which waits let a call in, that it was sent for the
+   waiting one, that the awaited promise leads to it, and that only the innermost
+   lets in. The row's present words are the main session's to mend after this
+   round.
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
    line's lock, a step "ready" that gives the turn, and a look at the step
    between taking a waiting call out and its leaving, which gives the turn. 2 and
@@ -1106,7 +1123,9 @@ with the pairs of which one is needed.
    found in an answer steps aside is as open as that one, and the line would have
    to be told the maker too. A wait through a group needs more than one wait for
    a call, and the calls that its tasks send carry no number today. Each changes
-   the model in the same commit.
+   the model in the same commit. The class comment of `RemoteObject` names two
+   waits that let nobody in, an argument's and a group's: a promise found in an
+   answer is a third, for part 4 or the texts of part 8.
  - **Part 5 owes these rows** in `docs/INVARIANTS.md`: CALL-7 written again
    (one line for an object, for every connection and home, and the order
    there); CALL-15 (an ended connection's waiting calls leave every line at
