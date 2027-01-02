@@ -966,23 +966,44 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95, round 10 on ba4009a1)
+## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95, rounds 10 and 11 on ba4009a1)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
-`Sources/` is changed. What is said of today's code is by reading.
+`Sources/` is changed. What is said of today's code is by reading, unless a run
+is named.
 
 ### What is not known, and what did not hold
 
- - **Not known, and to be decided with the argument's wait (part 4)**: what the
-   line does when a call waits for one that was sent to an answer, and the call
-   that makes that answer stands behind it in the same line **and was not sent
-   for the one that waits** (a client sent it; a block that the waiting call
-   asked uses its answer). It is needed, and none of its numbers says so, option
-   B's neither. Claim 2 does not hold there with every rule on, and the program
-   stands until its limit today, with one connection: 3 launches of 3, the main
-   session's, also with decision 174's change. This side does know it: the
-   needed call is kept with the one that makes the answer.
+ - **Not known, or the owner's to decide.** In 2 to 4 a call stands until its
+   limit today, with one connection. None is mended, and their programs are in
+   no test of the repository.
+    1. **The wait for an argument** (part 4, the owner's): P3 and P4, "The
+       argument's wait" above, run in part 1: P4 stands today, and P3 will when
+       an object has one line. This side does not know which calls the argument
+       needs.
+    2. **An earlier call that needs a later one's answer** (part 4, decided with
+       1): a call waits for one that was sent to an answer, and the call that
+       makes the answer, which somebody else sent, stands behind it in the same
+       line. None of its numbers says that it is needed, option B's neither. 3
+       launches of 3, the main session's, also with decision 174's change. This
+       side does know it: the needed call is kept with the one that makes the
+       answer.
+    3. **A promise found in an answer** (part 4, decided with 1). It is a plain
+       `Promise`, which has two halves. *A wait for it does not step aside*, so
+       the calls it needs stay out: a method that takes two promises out of an
+       answer and asks both values, 6 of 6 `TimedOut`. *And a call sent to it
+       does not lead to the call that makes it*, though that one was sent for
+       the waiting call: 6 of 6. Here nothing keeps the two together, and by
+       reading option B does not mend it, since the maker carries the number of a
+       question that is answered. Both by the sixth reading of the model, at home
+       and over a pair, and again by the main session.
+    4. **The dead leader** (part 5, or a mend before it): a Process that dies as
+       it leads the wait of its connection's group leaves the other calls of that
+       connection that wait there asleep: 3 of 3 by the sixth reading, with
+       `primTerminate`, and again by the main session; with the leader alive the
+       other call answers. By reading, who waits for the group does not find the
+       dead one either.
  - **A method that waits for its own send to its own object stood, with one
    connection, mended since (decision 174)**, and so did one that waits for a
    call it sent to the answer of such a send. The line looked at the numbers the
@@ -1000,18 +1021,15 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
    group and nobody waits for it, so a call whose task died of a VM error is
    never over. Today its line goes with the connection; with one line every
    other client stands. `start:`'s second look has the same hole, also for a
-   task that dies after it. By reading, a Process that dies as it leads the
-   wait of the connection's group is not got past by who waits next, so a wait
-   for the group does not find it, and the other calls of that connection that
-   wait there are not woken either. That is a fault today, with one connection,
-   read and not shown: part 5, or a mend before it, has to look at it.
+   task that dies after it. A wait for the group does not find a dead leader (4
+   above).
  - **`arrive:` needs the exit block as much as `cancel:` does.** Each message
    is to be taken whole.
  - **A call can enter a line after its connection has ended**: `settle:` and,
-   at home, `arrive:` have to read `closed` inside the lock. "As measured" has the end
-   take its waiting calls out, and these come after that. A call that waits for
-   an answer at the end stays with the call that makes it, as today, and is
-   over with that one.
+   at home, `arrive:` have to read `closed` inside the lock. "As measured" has
+   the end take its waiting calls out, and these come after that. A call that
+   waits for an answer at the end stays with the call that makes it, as today,
+   and is over with that one.
  - **"Each connection's own order is kept"** (rule 1 of "The rule") is not so
    for a call sent to an answer. It takes its place when the answer is known. A
    later call that the same connection sends straight to the object that the
@@ -1061,16 +1079,20 @@ with the pairs of which one is needed.
    own object; one that waits for a call it sent to the answer of such a send;
    and a call back through a second object (call 0 of one object waits for call
    1 at another, which waits for call 2 back at the first), or one where the
-   call in the middle has left the line, by its end or with a promise, and what
-   it sent is still waited for. A test with one object where each call waits in
-   turn passes with the second fault, cancelled or not
-   (`docs/models/remote-line.md`, "What part 3 must keep").
+   call in the middle answers with a promise. A test with one object where each
+   call waits in turn passes with the second fault, cancelled or not. **Not a
+   method that takes the promise out of an answer and waits for it**: that wait
+   does not step aside (3 above), whatever the numbers say
+   (`docs/models/remote-line.md`, "What part 3 must keep"). The kernel's numbers
+   tell this within one connection only, or all at home; over two connections
+   they tell nothing today, and part 3 builds it.
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
    line's lock, a step "ready" that gives the turn, and a look at the step
-   between taking a waiting call out and its leaving, which gives the turn. The
-   wait for a call whose answer's maker somebody else sent (above) is decided
-   with it. A wait through a group needs more than one
-   wait for a call. Both change the model in the same commit.
+   between taking a waiting call out and its leaving, which gives the turn. 2 and
+   3 above are decided with it: a wait for a promise found in an answer is to
+   step aside, as one for an argument and one through a group. A wait through a
+   group needs more than one wait for a call. Each changes the model in the same
+   commit.
  - **Part 5 owes these rows** in `docs/INVARIANTS.md`: CALL-7 written again
    (one line for an object, for every connection and home, and the order
    there); CALL-15 (an ended connection's waiting calls leave every line at
