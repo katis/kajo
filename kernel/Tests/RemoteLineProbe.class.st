@@ -13,7 +13,7 @@ Class {
 		'word'
 	],
 	#classInstVars : [
-		'held'
+		'watch'
 	]
 }
 
@@ -170,16 +170,24 @@ RemoteLineProbe >> sendHold: aSymbol to: other [
 { #category : #holding }
 RemoteLineProbe class >> holdNext: aSymbol [
 	"The next call of aSymbol is held as it is checked, which is inside the lock of its connection. Answers {a Semaphore signalled when it is there. the one that lets it go}."
-	^ held := {Semaphore new. Semaphore new. aSymbol}
+	| there go |
+	there := Semaphore new.
+	go := Semaphore new.
+	self watch: [:s | s == aSymbol ifTrue: [
+		self watch: nil.
+		there signal.
+		go wait]].
+	^ {there. go}
 ]
 
 { #category : #holding }
 RemoteLineProbe class >> lookupSelector: aSymbol [
-	| h |
-	h := held.
-	(h notNil and: [(h at: 3) == aSymbol]) ifTrue: [
-		held := nil.
-		(h at: 1) signal.
-		(h at: 2) wait].
+	watch ifNotNil: [:b | b value: aSymbol].
 	^ super lookupSelector: aSymbol
+]
+
+{ #category : #holding }
+RemoteLineProbe class >> watch: aBlockOrNil [
+	"aBlock with the selector of each call that is checked, in the Process that takes it to the object's line and inside the lock of its connection."
+	watch := aBlockOrNil
 ]

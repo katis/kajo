@@ -45,6 +45,16 @@ RemoteLineTest >> stands: aPromise orIsOverIn: aConnection [
 ]
 
 { #category : #private }
+RemoteLineTest >> until: aBlock orSay: aString [
+	"As await:, where a connection's lock may be what stands: the words of a failure are given, and no lock is taken for them."
+	| end |
+	end := Smalltalk microsecondClock + (self ceiling * 1000).
+	[aBlock value] whileFalse: [
+		Smalltalk microsecondClock > end ifTrue: [^ self fail: 'waited ' , self ceiling printString , ' ms: ' , aString].
+		(Delay forMilliseconds: 1) wait]
+]
+
+{ #category : #private }
 RemoteLineTest >> valueOf: aPromise [
 	"What it answers, or the error's class and text, with what its call used of its limit."
 	| v |
@@ -150,9 +160,10 @@ RemoteLineTest >> testCalledBackThroughAGroupAtHome [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testACallEndsWhileTheOtherConnectionIsHeld [
-	"A call of the other connection stands at the object, and the one after it is held as it is checked, inside that connection's lock. The first connection's call ends and its answer comes all the same: who leaves the object waits for no other connection's lock with its own in hand."
-	| q held p second third |
+	"A call of the other connection stands at the object, and the one after it is held as it is checked, inside that connection's lock. The first connection's call ends, and that connection goes on: who leaves the object waits for no other connection's lock with its own in hand. The answer alone does not show it, since it has left before the line is left; the call to another object does."
+	| q beside held p second third fourth |
 	q := self api2: probe.
+	beside := self api: RemoteProbe new.
 	p := r <- hold: #first.
 	self waitFor: probe entered.
 	second := q <- hold: #second.
@@ -161,23 +172,28 @@ RemoteLineTest >> testACallEndsWhileTheOtherConnectionIsHeld [
 	[third := q <- echo: 3.
 	self waitFor: (held at: 1).
 	(probe gateOf: #first) signal.
-	self await: [p isSettled]] ensure: [(held at: 2) signal].
+	self until: [p isSettled] orSay: 'the first call has no answer'.
+	fourth := beside <- enter.
+	self until: [fourth isSettled] orSay: 'the first connection stands while the other is held'] ensure: [(held at: 2) signal].
 	(probe gateOf: #second) signal.
-	self check: {self valueOf: p. self valueOf: second. self valueOf: third} is: #(first second 3)
+	self check: {self valueOf: p. self valueOf: second. self valueOf: third. self valueOf: fourth} is: #(first second 3 entered)
 ]
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testAChainOfNumbersThatNameNothing [
-	"A call says that it is part of calls that there are none of: it waits like any other."
-	| p |
-	p := r <- hold: #first.
-	self waitFor: probe entered.
-	self forge: 900 to: r of: there chain: #(77 -88).
-	self check: (there lineOf: probe) waiting size is: 1.
-	(probe gateOf: #first) signal.
-	self check: (self valueOf: p) is: #first.
+	"While the object's call waits for the block, a call comes that says it is part of calls that there are none of: it waits. One that names the call and its question comes in, so the numbers are what was read."
+	| p stood |
+	p := r <- callBack: [:x |
+		self await: [(there lineOf: probe) aside notEmpty].
+		self forge: 900 to: r of: there chain: #(77 -88).
+		stood := {(there lineOf: probe) waiting size}.
+		self forge: 901 to: r of: there chain: #(1 -1).
+		self waitFor: probe cameIn.
+		stood := stood , {(there lineOf: probe) waiting size}.
+		x].
+	self check: (self valueOf: p) is: 1.
 	self waitFor: probe cameIn.
-	self check: probe seen is: #(first)
+	self check: {stood. probe seen} is: #((1 1) (asks came))
 ]
 
 { #category : #'tests - the line' }
@@ -200,18 +216,32 @@ RemoteLineTest >> testAConnectionThatEndsLetsTheOthersOn [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testCallsToAnAnswerKeepTheirOrder [
-	"Half are sent before the answer is known there and go to the object when it is, by who makes the answer; the rest go by who reads the messages."
-	| child p all |
+	"A hundred have arrived before the answer is known there, and go to the object when it is, by the task that made the answer. That is held as the first of them goes in, while a hundred more are sent; the last hundred are sent when the answer is known here. Those go in by who reads the messages. The pause only gives a fault time to let one of them pass: nothing else waits for it."
+	| child p all guard byTask first go |
 	child := RemoteLineProbe new.
 	probe child: child.
 	r <- hold: #first.
 	self waitFor: probe entered.
 	p := r <- child.
 	all := (1 to: 100) collect: [:i | p <- add: i].
-	(probe gateOf: #first) signal.
+	self await: [(there table at: 4) = 102].
+	guard := Mutex new.
+	byTask := OrderedCollection new.
+	first := Semaphore new.
+	go := Semaphore new.
+	[RemoteLineProbe watch: [:s | s == #add: ifTrue: [ | n |
+		n := guard critical: [byTask addLast: GroupTask active notNil. byTask size].
+		n = 1 ifTrue: [first signal. go wait]]].
+	[(probe gateOf: #first) signal.
+	self waitFor: first.
 	all := all , ((101 to: 200) collect: [:i | p <- add: i]).
-	self check: (self valueOf: all last) is: 200.
-	self check: ((1 to: 200) collect: [:i | self nextOf: child log]) asArray = (1 to: 200) asArray is: true
+	20 timesRepeat: [(Delay forMilliseconds: 1) wait]] ensure: [go signal].
+	p value.
+	all := all , ((201 to: 300) collect: [:i | p <- add: i]).
+	self check: (self valueOf: all last) is: 300.
+	all do: [:each | each value]] ensure: [RemoteLineProbe watch: nil].
+	self check: ((1 to: 300) collect: [:i | self nextOf: child log]) asArray = (1 to: 300) asArray is: true.
+	self check: {(byTask select: [:each | each]) size. (byTask reject: [:each | each]) size} is: #(100 200)
 ]
 
 { #category : #'tests - the line' }
@@ -230,7 +260,7 @@ RemoteLineTest >> testEachConnectionKeepsItsOrder [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testTwoClientsOfTwoObjects [
-	"Each goes to the one object and through its answer to the other, the two in opposite order, many times: whoever takes two locks in two orders stands."
+	"Each goes to the one object and through its answer to the other, the two in opposite order, many times: whoever takes two locks in two orders stands, when the two meet. That is left to chance, and with one worker they do not."
 	| b q rb qb ends |
 	b := RemoteLineProbe new.
 	probe child: b.
