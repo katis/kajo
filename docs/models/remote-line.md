@@ -39,10 +39,15 @@ What is said of today's code is by reading, unless a run is named.
    group. Two things by reading. What a dead call had passed on is cancelled
    by the group's stop, since its promise is the group's; only a receiver
    with an `eventualSend:withArguments:` of its own, that answers a promise
-   it had, is not reached, today too. And a Process that dies while it leads
-   the wait of the group (it was in a `value`) is not got past by who waits
-   next (`RemoteTest>>testACallPassedOnEndsThoughItsPasserDied` says so):
-   then neither this nor `seeOut:` finds it, and part 5 has to look at that.
+   it had, is not reached, today too. And **a dead leader**: a Process that
+   dies where it stands while it leads the wait of the group (it was in a
+   `value`) is not got past by who waits next
+   (`RemoteTest>>testACallPassedOnEndsThoughItsPasserDied` says so). Then
+   neither this nor `seeOut:` finds it, and the other served calls of that
+   connection that wait in the same group are not woken by their answers
+   either, today. It takes `primTerminate`, the bound of `terminate` before
+   the wait's exit block has run, or a VM error inside the wait; an ordinary
+   `terminate` clears the leader. Read and not shown. Part 5 has to look at it.
 3. **`start:` has the same hole.** A cancel that comes before the task is
    written down is seen by `start:`'s second look, which cancels the task and
    has nobody wait for it. If the task has died by then, or dies after that
@@ -50,12 +55,15 @@ What is said of today's code is by reading, unless a run is named.
 4. **`arrive:` is as open as `cancel:`.** The brief names `cancel:` as the
    path with no exit block round it. `arrive:` admits a call, gives the lock
    back and starts it with none either. Each message is to be taken whole.
-5. **A call can enter for a connection that has ended**, in two ways. The
-   reader looks at `closed` before the lock, and `arrive:` does not look
-   again inside it; and `settle:` of a call that runs on after the end
-   enters the calls that waited for its answer. They then stand behind
-   another client's call, after the end has taken its waiting calls out.
-   Both look inside the lock. Each look is needed by itself
+5. **A call can enter for a connection that has ended**, in two ways.
+   `settle:` of a call that runs on after the end enters the calls that waited
+   for its answer, on every connection. And the reader looks at `closed` before
+   the lock, and `arrive:` does not look again inside it: that lets a call in
+   **at home only**. Elsewhere `shut:` has emptied the tables in the step that
+   wrote `closed`, and the message finds no object; a message of the local
+   connection has the object itself (`#local`) and makes a new export. They
+   then stand behind another client's call, after the end has taken its waiting
+   calls out. Both look inside the lock. Each look is needed by itself
    (`enteringLooksAtTheEnd`, `settlingLooksAtTheEnd`).
 6. **The connection's lock is not needed to step aside, to step back or to
    leave.** The sketch keeps it there. Only the line's lock is needed: with
@@ -69,9 +77,9 @@ What is said of today's code is by reading, unless a run is named.
 ## What it models
 
 One to three connections, of which one may be home; one or two objects; up
-to four calls. Home differs in nothing but its name: an eventual send at home
-is a message of the local loop, with a reader, a lock and a group like any
-other.
+to four calls. An eventual send at home is a message of the local loop, with a
+reader, a lock and a group like any other. In the protocol home differs in
+nothing but its name; in today's code it does when it ends (finding 5).
 
 The Processes are the reader of each connection, the task of each call, a
 Process that waits for a cancelled task which may be dead, and those outside
@@ -88,10 +96,16 @@ Given, and not modelled:
  - The task group's rules (`docs/models/task-group.md`): a spawn into a
    stopped group starts nothing and tells its end at once; a task reads its
    mark at its first turn; an end is told once, as the task's last act; a
-   dead task is found by who waits for it. `group cancel` is one step.
+   dead task is found by who waits for it, which is not so after a dead
+   leader (finding 2). `group cancel` is one step.
  - **Who needs whom.** "The answer that call 0 waits for needs call 1" is a
-   fact of the configuration. When that answer is there is one too: after
-   certain calls are over, or at any time.
+   fact of the configuration. **Need is transitive**: who needs a call needs
+   what that call waits for. In the kernel the chain makes it so: a call
+   carries the numbers of every call and question it was sent for, so the
+   outermost call finds its own among them. A test reads every configuration
+   for it. Where it is lost claim 1 does not hold (see "What part 3 must
+   keep"). When that answer is there is a fact too: after certain calls are
+   over, or at any time.
 
 ## The state
 
@@ -160,8 +174,8 @@ that it leaves once. Then it leaves.
 
 **It is over**, however it ended, whole. Under its connection's lock: if it
 is not over yet, its answer goes out; the calls that waited for the answer
-enter, or are over with it when it failed or the connection has ended; its
-line is taken out of its record. Then it leaves.
+enter, in the order they arrived, or are over with it when it failed or the
+connection has ended; its line is taken out of its record. Then it leaves.
 After the locks: start whoever was given a turn by any of this, one after
 another and not one inside the other.
 
@@ -176,7 +190,9 @@ is over. One that has its turn and no task yet is left to whoever starts it.
 
 **A connection ends**, whole. Under its lock: it has ended; each of its calls
 that waits in a line is taken out. After the locks: stop the group, have a
-Process wait for it, and the calls taken out are over. A call that waits for
+Process wait for it, and the calls taken out are over. Calls of other
+connections in the same line are not touched, and a waiting call that a cancel
+has marked is that cancel's to take out. A call that waits for
 an answer is left where it is, and is over with the call that makes that
 answer, which ends because its task is stopped. A call that has begun
 is left in its line and leaves when its task has ended. One that has its turn
@@ -201,7 +217,12 @@ and no task yet is left to whoever starts it.
    will leave it, and a call that the innermost needs is let in. At every end.
 3. **Calls begin in order.** In the order they entered the line, whichever
    connection brought them, and each connection's in the order they arrived;
-   but for a call that one standing aside needs.
+   but for a call that one standing aside needs, and those that one wait needs
+   keep their order among themselves. **A call sent to an answer takes its
+   place when the answer is known**, and not when it arrives: one that the same
+   connection sends later, straight to the object that the answer turns out to
+   be, may begin before it (`anAnswerAndOneBeside`). So it is today, and its
+   sender cannot know that the two are one object.
 4. **A line is in the table exactly while a call uses it.** No call is ever
    in a line that the table does not have, so there are never two for one
    object. At every end no line is left behind, and no call that is over is
@@ -214,15 +235,20 @@ and no task yet is left to whoever starts it.
    its end.
 7. **A call of a connection that has ended stands behind nobody.** At every
    end none waits in a line. This one is added to the brief's.
+8. **A call that nobody ended is answered.** At every end: a call that arrived,
+   that nobody cancelled, that did not fail or die, and whose connection goes
+   on, has begun and its answer has left; one sent to an answer, when the same
+   is true of the call that made it. Added too: without it the others hold when
+   live calls are dropped.
 
 That no run goes on for ever is looked for apart (`FairCycles.swift`): in the
-28 configurations under 300 000 states there is no cycle at all.
+35 configurations under 300 000 states there is no cycle at all.
 
 ## Results
 
-All claims hold in the 34 configurations. The suite takes 10.7 s alone (12.3 s
-with its start, 70 s of processor time, 1.5 GB at its largest;
-`~/kajo-scratch/line-per-object/part2/round6/tests-final.txt`, as every number
+All claims hold in the 41 configurations. The suite takes 13.6 s alone (15.2 s
+with its start, 82 s of processor time, 1.6 GB at its largest;
+`~/kajo-scratch/line-per-object/part2/round7/tests-final.txt`, as every number
 here that names no other file). `model-check` as a whole is in "Run".
 
 | Configuration | What it has | States |
@@ -233,7 +259,8 @@ here that names no other file). `model-check` as a whole is in "Run".
 | `theNextsConnectionEnds` | A connection ends with its call in a line between two of another's | 36420 |
 | `theNextIsCancelled` | The same call is cancelled | 19705 |
 | `theNextStandsAndIsCancelled` | The same, and only an ask would end its method | 10456 |
-| `aReaderIsAsked` | The same, and the reader that takes the cancel is asked to end | 46945 |
+| `aReaderIsAsked` | The same, and the reader that takes the cancel is asked to end | 46874 |
+| `aReaderLosesACall` | A reader is asked with a call in hand that another waits for | 3077 |
 | `whoStepsAsideIsCancelled` | A call that waits and lets another in is cancelled; a stranger is there | 439804 |
 | `whoAnswersWithAPromiseIsCancelled` | A call that answers with a promise is cancelled | 4592 |
 | `calledBack` | Called back by another connection; a stranger at home | 72944 |
@@ -241,21 +268,27 @@ here that names no other file). `model-check` as a whole is in "Run".
 | `theConnectionOfWhoWasLetInEnds` | Called back, and the connection of the call let in ends; a stranger | 744100 |
 | `whoWasLetInIsCancelled` | The same, and the call let in is cancelled | 388900 |
 | `calledBackThroughTheOther` | Called back by way of the second object, which waits; a stranger there | 117917 |
-| `theOuterReturnsFirst` | The call let in waits too, and the outer one's answer comes first | 11333 |
-| `theOuterIsCancelledAsItReturns` | The same, and the outer one is cancelled | 60805 |
+| `theOuterReturnsFirst` | The call let in waits too, and the outer one's answer comes first | 14333 |
+| `theOuterIsCancelledAsItReturns` | The same, and the outer one is cancelled | 69211 |
 | `theOutersConnectionEnds` | The same, and the outer one's connection ends | 54146 |
+| `theMiddleOneIsCancelled` | As `theOuterReturnsFirst`, and the call let in is cancelled as it waits | 90032 |
+| `theMiddleOnesConnectionEnds` | Its connection ends; the outer one's answer waits for it | 101306 |
+| `theMiddleOneDies` | Its Process dies after its wait, and it is cancelled; the same | 56571 |
+| `theMiddleOneAnswersWithAPromise` | It answers with a promise and does not wait; the same | 5066 |
 | `onlyTheOuterNeedsIt` | The outer one needs two calls; the first waits as the second comes | 18275 |
 | `asksTwice` | Two waits with a call for each, and a stranger | 25891 |
-| `anAnswerKnownLate` | A call to an answer not yet known, one sent after it, one of another connection | 34492 |
-| `anAnswerThatIsCancelled` | A call to an answer whose call is cancelled | 38380 |
-| `anAnswerThatIsAnError` | The same with a call that fails | 7111 |
-| `anAnswerWhoseCallDies` | The same with a call whose Process dies | 14644 |
-| `aCallToAnAnswerIsCancelled` | The call to the answer is cancelled | 37122 |
-| `anAnswerKnownAfterTheEnd` | As `anAnswerKnownLate`, and the connection ends; another's call stands at the object | 41105 |
+| `anAnswerKnownLate` | A call to an answer not yet known, one sent after it, one of another connection | 45876 |
+| `anAnswerAndOneBeside` | A call to an answer not yet known, and a later one straight to the same object | 423 |
+| `anAnswerThatIsCancelled` | A call to an answer whose call is cancelled | 45590 |
+| `anAnswerThatIsAnError` | The same with a call that fails | 7525 |
+| `anAnswerWhoseCallDies` | The same with a call whose Process dies | 15833 |
+| `aCallToAnAnswerIsCancelled` | The call to the answer is cancelled | 48844 |
+| `anAnswerKnownAfterTheEnd` | As `anAnswerKnownLate`, and the connection ends; another's call stands at the object | 45976 |
 | `itsConnectionEndsWhileItRuns` | A connection ends with a call that runs and one that waits in the line | 15455 |
 | `itsConnectionEndsWhileItWaits` | It ends with a call that stands aside and has let another's in; a stranger | 791796 |
 | `itEndsWhileItWaitsForNobodyHere` | The same with nobody let in | 10049 |
 | `itEndsBehindOneThatStands` | It ends with a call behind another's that stands | 3115 |
+| `homeEndsBehindOneThatStands` | The same, and what ends is home | 3115 |
 | `aCallClosesItsConnection` | A served call closes its own connection | 3514 |
 | `whoClosesIsAsked` | Who closes is asked to end, and a second one closes | 130670 |
 | `cancelledAsItEnds` | Two end a connection at once, and its call is cancelled | 567333 |
@@ -274,7 +307,7 @@ Each is reached: the states in it are counted, and the test fails at none.
 | the same, in a reader | `aReaderIsAsked` | 1189 |
 | 2. A line is found as its last call leaves | `twoClients` | 26 |
 | 3. The needed call is there first | `calledBack` | 1680 |
-| 3, second half: an answer has come, and a call that the innermost needs arrives | `theOuterReturnsFirst` | 94 |
+| 3, second half: an answer has come, and a call that the innermost (and so the outer one) needs arrives | `theOuterReturnsFirst` | 476 |
 | the same, needed by the one that goes back | `onlyTheOuterNeedsIt` | 688 |
 | 4. A call that has its turn is cancelled | `theNextIsCancelled` | 348 |
 | 5. A connection ends with its call inside, which runs | `itsConnectionEndsWhileItRuns` | 1406 |
@@ -282,7 +315,7 @@ Each is reached: the states in it are counted, and the test fails at none.
 
 | Window | Rule off | Finds | Steps | What happens |
 |---|---|---|--:|---|
-| 1. A turn that is lost | `aTurnAtAnEndedConnectionGoesOn` (today's `start:`) | claim 2 | 22 | The call has its turn, its connection ends, `start:` returns |
+| 1. A turn that is lost | `aTurnAtAnEndedConnectionGoesOn` (today's `start:`) | claim 2 | 22 | The call has its turn, its connection ends, `start:` returns. (Off, one that is not to run is left too; today `over:` ends that one) |
 | 1, second form | `stepAsideIsWhole` | claim 2 | 34 | Who steps aside gives the turn and is asked before it starts the call |
 | | `leaveLineIsWhole` | claim 2 | 26 | The same, as a call answers with a promise |
 | | `takingIsWhole` (today's reader) | claim 2 | 17 | `arrive:` admits a call and is asked before it starts it |
@@ -309,9 +342,12 @@ Each is reached: the states in it are counted, and the test fails at none.
 | `waitedForComesIn` | claim 5 | 23 | No re-entry: called back, it stands |
 | `onlyTheWaitedForComesIn` | claim 1 | 18 | A stranger comes in beside one that waits |
 | `onlyTheInnermostLetsIn` (what any call aside needs comes in) | claim 1 | 30 | Call 0 needs calls 1 and 2. Call 1 waits in the middle of its method, and call 2 comes in beside it |
+| `theFirstNeededComesFirst` | claim 3 | 24 | Two calls that one wait needs come in, the later one first |
+| `anEndTakesItsOwnOnly` | claim 8 | 27 | One client's end takes another client's call out of the line |
+| `onlyItsOwnEndStopsAStart` | claim 8 | 27 | A call of an ended connection gives the turn to another client's, which is ended for it |
 | `whoIsOverAlwaysLeaves` | claim 4 | 13 | One that leaves only when somebody waits is left in its line |
 | `theEndTakesOutWhoWaits` | claim 7 | 19 | The ended connection's call stands behind another's |
-| `enteringLooksAtTheEnd` | claim 7 | 19 | Finding 5: it arrives after the end |
+| `enteringLooksAtTheEnd` | claim 7 | 19 | Finding 5: it arrives after the end, at home |
 | `settlingLooksAtTheEnd` | claim 7 | 34 | Finding 5: it arrived before the end, and the answer it waits for comes after |
 | `theEndSeesTheDead` | claim 2 | 20 | Finding 2 |
 | `startSeesTheDead` | claim 5 | 30 | Finding 3 |
@@ -319,9 +355,9 @@ Each is reached: the states in it are counted, and the test fails at none.
 
 ### What is not a rule
 
-Off, nothing breaks in any of the 34 configurations
-(`part2/round6/scan-off.txt`, which has every switch off over all of them;
-the tests repeat these in the 28 smaller ones). Nor does it with all of them
+Off, nothing breaks in any of the 41 configurations
+(`part2/round7/scan-off.txt`, which has every switch off over all of them;
+the tests repeat these in the 35 smaller ones). Nor does it with all of them
 off together but one of each pair, either way round.
 
 | Off | Why |
@@ -336,8 +372,8 @@ off together but one of each pair, either way round.
 `settlesOnce` and `newcomersStandBehind` are never asked with the other
 answer here. They are cheap, and a guard against what the model does not have;
 they have no test of their own that could fail. That a task reads its mark at
-its first turn is given; taken out, no claim speaks of it, since the task then begins and
-unwinds at once (`part2/round6/plants.txt`, 18).
+its first turn is given; taken out, no claim speaks of it, since the task then
+begins and unwinds at once (`part2/round7/plants.txt`, 18).
 
 ## Does not hold
 
@@ -353,6 +389,19 @@ Two tests keep these, so that a change is seen.
  - **Exit blocks with nobody beside them.** Finding 7
    (`exitBlocksAlone`). To wait for the place back first would put a wait that
    no ask ends before the exit blocks.
+
+## What part 3 must keep
+
+**That need is transitive.** Its numbers must let the outermost call see every
+call made for its question, however far in: a call carries the numbers of every
+question it was sent for, and not only the last. If a number is looked up to one
+question only, claim 1 does not hold. Call 0 waits and lets call 1 in; call 1
+waits and lets call 2 in; call 1 is cancelled, or its connection ends, and it
+leaves. Call 2 is then inside beside call 0, which does not know it
+(`needThatDoesNotGoOn`: claim 1 after 39 steps, and after 37 when its
+connection ends; with nobody cancelled all claims hold, so a test without a
+cancel does not show it). With transitive need the same programs hold
+(`theMiddleOneIsCancelled`, `theMiddleOnesConnectionEnds`).
 
 ## What part 4 would add
 
@@ -399,6 +448,12 @@ aside has to be said: the model has to change with that design.
    tables of a connection; the limit, which is a cancel here.
  - A call passed on (`passOn`): it gives the line up as one that answers with
    a promise does. That its message is sent in its place is not looked at.
+ - `hearOfEnd:`. `start:` spawns and gives the block afterwards, so a task that
+   is over by then is settled by who gave the turn and not by its own last act.
+   That one is whole and holds no lock; by reading it is the same step in
+   another Process.
+ - A call that dies in its wait: here one dies in its method, or as
+   `killedWhereItStands` has it.
  - A wait inside an exit block, and a call with more than one Process.
  - The class whose calls give the line up (rule 5 of the brief).
  - An error inside a step, and a Process that dies anywhere but in a method,
@@ -411,7 +466,7 @@ aside has to be said: the model has to change with that design.
 ## Run
 
 2027-01-02, swift.org Swift 6.4.4, `swift test` in `models/` as `model-check`
-runs it, from nothing: every suite passes, 242 tests, in 95 s, of which the
-build is 19 s (`~/kajo-scratch/line-per-object/part2/round6/all-models.txt`).
-This model's 31 tests are 10.5 s of that. The night before, without it, the
+runs it, from nothing: every suite passes, 246 tests, in 103 s, of which the
+build is 19 s (`~/kajo-scratch/line-per-object/part2/round7/all-models.txt`).
+This model's 35 tests are 13.5 s of that. The night before, without it, the
 gate took 62 s with its build made before; its bound is 3600 s.

@@ -45,6 +45,44 @@ let smaller = Configuration.all.filter {
     }
 }
 
+/// What the configurations are given is what the kernel can make: whoever needs
+/// a call needs what that call waits for, since the chain of the one sent last
+/// has the numbers of all before it.
+@Suite struct WhoNeedsWhom {
+    @Test(arguments: Configuration.all.map(\.0))
+    func isTransitive(_ name: String) {
+        let c = Configuration.all.first { $0.0 == name }!.1
+        func needed(_ k: Int) -> [[Int]] {
+            c.calls[k].program.compactMap {
+                switch $0 {
+                case .wait(let needs, let until): needs + until
+                case .promise(let until): until
+                default: nil
+                }
+            }
+        }
+        for (k, call) in c.calls.enumerated() {
+            for case .wait(let needs, let until) in call.program {
+                let all = Set(needs)
+                #expect(all.isSuperset(of: until), "\(name): the answer to call \(k) waits for \(until) and needs \(needs)")
+                for b in needs { for n in needed(b) { #expect(all.isSuperset(of: n), "\(name): call \(k) needs \(needs), and call \(b) needs \(n)") } }
+            }
+        }
+    }
+
+    /// Part 3's numbers must keep that. When they do not (a number that is
+    /// looked up to one question only), the middle call of three leaves, and
+    /// the last is inside beside the first, which does not know it.
+    @Test func elseClaim1DoesNotHold() {
+        #expect(check("need does not go on, the middle one cancelled", .needThatDoesNotGoOn).violations[.oneInside] != nil)
+        var c = Configuration.needThatDoesNotGoOn
+        c.messages[1].removeLast()
+        #expect(check("need does not go on, nobody cancelled", c).violations.isEmpty)
+        c.outside = [.close(1)]
+        #expect(check("need does not go on, the middle one's connection ends", c).violations[.oneInside] != nil)
+    }
+}
+
 /// The five windows of the brief, each with the rule that closes it.
 @Suite struct EachWindowNeedsItsRule {
     /// 1. A turn is given, and the connection of its call ends. Today's
@@ -98,6 +136,7 @@ let smaller = Configuration.all.filter {
         var c = without(\.comesInBesideOneThatReturns, in: .theOuterReturnsFirst)
         #expect(check("admit: until decision 173", c).violations[.noLostTurn] != nil)
         c.calls[1].connection = 0
+        c.window = nil
         c.messages = [[.call(0), .call(1), .call(2)]]
         #expect(check("admit: until decision 173, one connection", c).violations[.noLostTurn] != nil)
         c.comesInBesideOneThatReturns = true
@@ -170,6 +209,18 @@ let smaller = Configuration.all.filter {
         #expect(check("what any of them needs comes in", without(\.onlyTheInnermostLetsIn, in: .onlyTheOuterNeedsIt)).violations[.oneInside] != nil)
     }
 
+    @Test func whatOneWaitNeedsKeepsItsOrder() {
+        #expect(check("the last needed comes in first", without(\.theFirstNeededComesFirst, in: .onlyTheOuterNeedsIt)).violations[.inOrder] != nil)
+    }
+
+    /// One client's end is no other client's: neither when it takes calls out
+    /// of a line that both use, nor when a call of the ended connection gives
+    /// the turn to another's.
+    @Test func aCallIsEndedForItsOwnConnectionsEndOnly() {
+        #expect(check("an end takes everybody's calls out", without(\.anEndTakesItsOwnOnly, in: .itsConnectionEndsWhileItRuns)).violations[.runs] != nil)
+        #expect(check("the end of the giver's stops a start", without(\.onlyItsOwnEndStopsAStart, in: .itsConnectionEndsWhileItRuns)).violations[.runs] != nil)
+    }
+
     /// Nobody waits, so nobody would be seen to stand but by who looks.
     @Test func aCallThatIsOverLeaves() {
         let alone = Configuration([CallSpec(0, 0)], [[.call(0)]])
@@ -181,11 +232,12 @@ let smaller = Configuration.all.filter {
         #expect(check("left in the line", without(\.theEndTakesOutWhoWaits, in: .itEndsBehindOneThatStands)).violations[.endedStandsBehindNobody] != nil)
     }
 
-    /// The end is read outside the lock as a message is taken. And a call
+    /// The end is read outside the lock as a message is taken. Today that lets
+    /// a call in at home only: elsewhere the object is not found any more. And a call
     /// that arrived before the end, and waited for an answer, would enter when
     /// that comes after it: the second has every message look.
     @Test func noCallEntersForAConnectionThatHasEnded() {
-        #expect(check("arrives after the end", without(\.enteringLooksAtTheEnd, in: .itEndsBehindOneThatStands)).violations[.endedStandsBehindNobody] != nil)
+        #expect(check("arrives after the end", without(\.enteringLooksAtTheEnd, in: .homeEndsBehindOneThatStands)).violations[.endedStandsBehindNobody] != nil)
         #expect(check("its answer comes after the end", without(\.settlingLooksAtTheEnd, in: .anAnswerKnownAfterTheEnd)).violations[.endedStandsBehindNobody] != nil)
     }
 
