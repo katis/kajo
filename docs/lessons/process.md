@@ -460,3 +460,15 @@ the next person does.
    the builder a failure was of one claim on a reader's word; the next
    reader showed it was a label (one line per object, part 2; decisions
    173, 174).
+ - Readings of a page that speaks of parts not yet built do not come
+   to an end by themselves: each finds something true about what the
+   next part should do. The rule that ended them was written before
+   the last one: what is wrong in the subject, or false of the code as
+   it is, is fixed; what is about a later part goes into that part's
+   prompt and is said as not closed (one line per object, part 2: nine
+   readings, the last three with nothing to fix in the model).
+ - What a choice gives is run before it is put to the owner. "Letting
+   the awaited call in always mends five programs" was written from
+   the programs' family likeness; a run with the condition taken out
+   mends one, and the next reading said why the others stay (one line
+   per object, part 2).

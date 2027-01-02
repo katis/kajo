@@ -956,3 +956,8 @@ the next person does.
    line with one call aside and one returning), bounded by the test's
    ceiling, with words of its own when the order did not come about
    (decision 173).
+ - A rule that is two conditions has a test for each alone. With
+   either condition of the re-entry check taken out in a scratch copy,
+   all 115 committed remote tests passed: where a call was to be kept
+   out, the other condition kept it out too (one line per object,
+   part 2; the three programs that hold them are owed with part 3).

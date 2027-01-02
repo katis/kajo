@@ -1144,3 +1144,93 @@ with the pairs of which one is needed.
    (above).
  - **Part 5 owes tests** for the findings above and for window 5 with `seen`
    looked at, as "As measured" has it.
+
+## For part 3, from part 2's last reading (2027-01-02)
+
+The ninth reading of the model's page was the last (the model had
+three readings in a row with nothing to fix in it). What it found
+false of the kernel as it is was mended in the page, in this brief and
+in CALL-8's row. What it found about what part 3 should build and test
+is here, with what the main session ran for it in scratch copies of
+`kernel/` at ba4009a1. It is not closed: part 3's prompt is written
+from it, and part 3 is read on its own.
+
+### The programs that exist, and what each showed
+
+
+In `~/kajo-scratch/line-per-object/review12/RemoteLineReview12Test.class.st`
+(with `fault-nearest.txt`, `fault-any-aside.txt`):
+ - `testThreeDeepAtHome`, `testTheMiddleOneHasEnded`,
+   `testTheMiddleOneAnswersWithAPromise`: green as the kernel is; red
+   (`TimedOut`) with a call that carries its own number and the last
+   question's only. `RemoteProgramsTest>>testCalledBack` stays green
+   with that fault.
+ - `testOnlyTheInnermostLetsIn`: green; red ("Expected 1 but was 0")
+   when any call aside lets in.
+ - `testAnEarlierCallWaitsForALaterOnesValue`: green, asserting
+   `TimedOut` (a program that stands today).
+ - `testThisSideHasTheMakerOfAPromiseInAnAnswer`: green.
+
+In `~/kajo-scratch/line-per-object/review13/` (two classes):
+ - `testAwaitsWhatAnEarlierCallSent`: green 3 of 3, asserting that the
+   awaited call stands. With the first condition of
+   `waitsForItselfThrough:` taken out it errors ("the collection is
+   empty": the call was let in). It pins what the owner may change:
+   say so in its comment.
+ - `testAsksOverAnotherConnectionAndIsCalledBackByItsOwn`: red 3 of 3
+   today (`TimedOut`). Part 3 turns it green.
+
+In `~/kajo-scratch/line-per-object/review14/` (two classes, three
+faults):
+ - `testCalledBackForAQuestionThatIsAnswered`: green today. **The
+   ninth reading's first finding rests on it**: a method does
+   `((b <- begin) <- finish) value`; `begin` asks a third object to
+   call back later, keeps that promise and answers; the call back
+   comes after `begin` has answered. Today it is let in because
+   `needsAnyOf:` compares the `id` of the promise of `begin`, which
+   stays after its question is answered. By option B's words in the
+   brief ("it leaves the table with its question. An old number names
+   nothing") it would stand. **Part 3's prompt must say which reading
+   is meant**: the number is read as the call arrives and what it
+   named is kept (the question and the call that asked), and the walk
+   goes from question to call to question through objects, as "As
+   measured" has it. This test is owed, green before and after.
+ - `testAnotherQuestionsCallStaysOut`: green today; red ("Expected
+   #(1 #(#asks)) but was #(0 #(#asks #came))") with the second
+   condition taken out. A call may ask two things and wait for one;
+   who was asked first stays out. This is the reason for a number for
+   each question and not for each call.
+ - `testTheStepGoesToTheCallsConnection`: red today (`TimedOut`). With
+   `fault-step-at-the-promises.txt` in part 3's kernel it is to be
+   red where `testAsksOverAnotherConnectionAndIsCalledBackByItsOwn`
+   is green: the eighth program of the page's table does not show its
+   second fault (the step sent to the promise's connection), this one
+   does.
+
+### What no committed test holds today
+
+With the first condition of `waitsForItselfThrough:` taken out
+(`aCall chain includes: id`), and again with the second
+(`needsAnyOf:`), every committed remote test passes: `RemoteTest` 76,
+`RemoteProgramsTest` 15, `RemoteLineTest` 24, with 2 workers, one run
+each. CALL-8's row names tests that hold neither condition alone, nor
+"only the innermost lets in". The three programs above that hold them
+go into the repository with part 3.
+
+### For the prompt
+
+ - The table of owed tests on the page has eight rows; with the three
+   above it has eleven. Each names the fault it is red with.
+ - Part 3 keeps the "sent for" condition, and says in one place where
+   it is, so that the owner's answer changes one line.
+ - Three comments under `models/` give the single, older reason why a
+   needed call is kept out (on `numbersOf` and
+   `whoMakesTheAnswerStandsBehind` in `Configurations.swift`, on
+   `WhoNeedsWhom` in the tests): they follow with part 3's change
+   there.
+ - Where the table of numbers lives and where its lock stands in the
+   order: a number made with a question at home comes back over a
+   pair, so its look-up crosses connections, and nobody holds two
+   connections' locks. Neither the brief nor the page says it.
+ - The new primitive for 16 random bytes through `Platform/`, with its
+   INVARIANTS row and what a seeded build does.
