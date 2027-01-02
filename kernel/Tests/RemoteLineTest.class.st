@@ -387,19 +387,21 @@ RemoteLineTest >> testCallsToAnAnswerKeepTheirOrder [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testEachConnectionKeepsItsOrder [
-	"Two clients of one object, a connection each, and a Process each. Neither sends its second half before the first half of both is answered, so the log changes sides twice at the least. A client that fails lets the other go on, and its error is the test's."
+	"Two clients of one object, a connection each, and a Process each. Neither sends its second half before the first half of both is answered, so the log changes sides twice at the least. A client that fails lets the other go on, and its error is the test's. Each client waits for every one of its calls, so that one which fails in the middle is the test's error at once and not a log that stays one short until the ceiling."
 	| q halves group ends all changes |
 	q := self api2: probe.
 	halves := {Semaphore new. Semaphore new}.
 	group := TaskGroup independent.
 	[ends := #(1 -1) collect: [:sign |
-		group spawn: [ | client mine other |
+		group spawn: [ | client mine other second |
 			client := sign = 1 ifTrue: [r] ifFalse: [q].
 			mine := halves at: (sign = 1 ifTrue: [1] ifFalse: [2]).
 			other := halves at: (sign = 1 ifTrue: [2] ifFalse: [1]).
-			[((1 to: 150) collect: [:i | client <- add: i * sign]) last value] ensure: [mine signal].
+			[((1 to: 150) collect: [:i | client <- add: i * sign]) do: [:p | p value]] ensure: [mine signal].
 			self waitFor: other.
-			self valueOf: ((151 to: 300) collect: [:i | client <- add: i * sign]) last]].
+			second := (151 to: 300) collect: [:i | client <- add: i * sign].
+			second do: [:p | p value].
+			self valueOf: second last]].
 	self check: (ends collect: [:p | p value]) asArray is: #(300 -300)] ensure: [group cancel].
 	all := (1 to: 600) collect: [:i | self nextOf: probe log].
 	self check: (all select: [:x | x > 0]) asArray = (1 to: 300) asArray is: true.
