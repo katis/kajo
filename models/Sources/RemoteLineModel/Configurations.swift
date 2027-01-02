@@ -15,6 +15,8 @@ public enum Op: Hashable, Sendable {
     case stand
     /// Dies of a VM error where it stands.
     case die
+    /// Signals an error: the call's answer is that.
+    case fail
     /// `close` of a connection.
     case close(Int)
 }
@@ -55,6 +57,9 @@ public enum Window: Hashable, Sendable {
     case aTurnIsGivenAndItsConnectionEnds, whoGaveTheTurnIsAsked
     case foundAsItsLastCallLeaves
     case theNeededCallIsThereFirst
+    /// An answer has come, and a call that it, or the innermost, needs is
+    /// arriving.
+    case aNeededCallEntersAsOneGoesBack
     case aTurnIsGivenAndItsCallIsCancelled
     case itsConnectionEndsWhileItIsInside
     /// Not the brief's: an ask has come as its call takes its place back.
@@ -68,7 +73,8 @@ public struct Configuration: Sendable {
     public var messages: [[Message]]
     public var outside: [Outside] = []
     public var hasHome = false
-    /// Calls that are not over at the end, by the program's own doing.
+    /// Calls that are not over at the end, by the program's own doing: each
+    /// must have begun and be at its `stand`.
     public var mayStand: Set<Int> = []
     public var window: Window?
 
@@ -122,10 +128,12 @@ public struct Configuration: Sendable {
     // Who comes in.
     public var waitedForComesIn = true
     public var onlyTheWaitedForComesIn = true
+    /// What the innermost of those aside needs (off: what any of them does).
+    public var onlyTheInnermostLetsIn = true
     /// What a call waits for is written in the step in which it steps aside.
     public var saysWhatItWaitsForInTheStep = true
     /// A call that the innermost waits for comes in though one further out
-    /// wants its place back (off: today's `admit:`).
+    /// wants its place back (off: `admit:` until decision 173).
     public var comesInBesideOneThatReturns = true
     /// Who comes to a line where somebody waits stands behind them.
     public var newcomersStandBehind = true
@@ -145,8 +153,13 @@ public struct Configuration: Sendable {
     /// Who ends a connection has somebody wait for its tasks, which finds
     /// those that are dead.
     public var theEndSeesTheDead = true
-    /// Inside the lock, a call enters no line for a connection that has ended.
+    /// A message that is taken looks inside the lock whether its connection
+    /// has ended.
     public var enteringLooksAtTheEnd = true
+    /// And so does a call that is over, for those that waited for its answer.
+    public var settlingLooksAtTheEnd = true
+    /// A call that is over leaves also when nobody waits behind it.
+    public var whoIsOverAlwaysLeaves = true
 
     /// For one test: a reader takes an ask only inside a cancel.
     public var asksOnlyInACancel = false
@@ -232,7 +245,37 @@ extension Configuration {
     /// does not wait for it. (Three calls of one connection reach this too.)
     public static let theOuterReturnsFirst = Configuration(
         [CallSpec(0, 0, [.wait(needs: [1], until: [])]), CallSpec(1, 0, [.wait(needs: [2], until: [2])]), CallSpec(0, 0)],
-        [[.call(0), .call(2)], [.call(1)]])
+        [[.call(0), .call(2)], [.call(1)]]).with { $0.window = .aNeededCallEntersAsOneGoesBack }
+
+    /// The same, and the outer one is cancelled.
+    public static let theOuterIsCancelledAsItReturns = theOuterReturnsFirst.with { $0.messages[0].append(.cancel(0)) }
+
+    /// The same, and the connection of the outer one ends.
+    public static let theOutersConnectionEnds = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1], until: [])]), CallSpec(1, 0, [.wait(needs: [2], until: [2])]), CallSpec(1, 0)],
+        [[.call(0)], [.call(1), .call(2)]]).with { $0.outside = [.close(0)] }
+
+    /// The outer call needs two calls. The first waits, for nobody here, and
+    /// then the second comes: the innermost does not need it.
+    public static let onlyTheOuterNeedsIt = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2], until: [])]), CallSpec(1, 0, [.wait(needs: [], until: [])]), CallSpec(0, 0)],
+        [[.call(0), .call(2)], [.call(1)]]).with { $0.window = .aNeededCallEntersAsOneGoesBack }
+
+    /// The connection of the call that was let in ends; a stranger is there.
+    public static let theConnectionOfWhoWasLetInEnds = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1], until: [1])]), CallSpec(1, 0), CallSpec(2, 0)],
+        [[.call(0)], [.call(1)], [.call(2)]]).with { $0.outside = [.close(1)] }
+
+    /// Or that call is cancelled.
+    public static let whoWasLetInIsCancelled = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1], until: [1])]), CallSpec(1, 0), CallSpec(2, 0)],
+        [[.call(0)], [.call(1), .cancel(1)], [.call(2)]])
+
+    /// A call asks the other object, whose method calls the first one back;
+    /// each object has a stranger's call too, or one of the same connection.
+    public static let calledBackThroughTheOther = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [2], until: [1])]), CallSpec(1, 1, [.wait(needs: [], until: [2])]), CallSpec(1, 0), CallSpec(0, 1)],
+        [[.call(0), .call(3)], [.call(1), .call(2)]])
 
     /// Two waits, and a call for each.
     public static let asksTwice = Configuration(
@@ -245,7 +288,25 @@ extension Configuration {
         [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(0, 1), CallSpec(1, 1)],
         [[.call(0), .call(1), .callAfterAnswer(2, of: 0)], [.call(3)]])
 
-    /// The same, and the connection ends. The object's other call stands.
+    /// A call to an answer whose call is cancelled.
+    public static let anAnswerThatIsCancelled = Configuration(
+        [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(1, 1)], [[.call(0), .call(1), .cancel(0)], [.call(2)]])
+
+    /// The same with a call that fails by itself, before the other arrives or
+    /// after.
+    public static let anAnswerThatIsAnError = Configuration(
+        [CallSpec(0, 0, [.fail]), CallSpec(0, 1, answerOf: 0), CallSpec(1, 1)], [[.call(0), .call(1)], [.call(2)]])
+
+    /// Or whose call's Process dies.
+    public static let anAnswerWhoseCallDies = Configuration(
+        [CallSpec(0, 0, [.die]), CallSpec(0, 1, answerOf: 0), CallSpec(1, 1)], [[.call(0), .call(1), .cancel(0)], [.call(2)]])
+
+    /// A call to an answer is itself cancelled, known or not.
+    public static let aCallToAnAnswerIsCancelled = Configuration(
+        [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(1, 1)], [[.call(0), .call(1), .cancel(1)], [.call(2)]])
+
+    /// As `anAnswerKnownLate`, and the connection ends. The object's other
+    /// call stands.
     public static let anAnswerKnownAfterTheEnd = Configuration(
         [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(1, 1, [.stand])], [[.call(0), .call(1)], [.call(2)]]).with {
             $0.outside = [.close(0)]
@@ -325,6 +386,13 @@ extension Configuration {
         ("itEndsWhileItWaitsForNobodyHere", .itEndsWhileItWaitsForNobodyHere),
         ("itEndsBehindOneThatStands", .itEndsBehindOneThatStands), ("aCallClosesItsConnection", .aCallClosesItsConnection),
         ("whoClosesIsAsked", .whoClosesIsAsked), ("cancelledAsItEnds", .cancelledAsItEnds),
+        ("theOuterIsCancelledAsItReturns", .theOuterIsCancelledAsItReturns),
+        ("theOutersConnectionEnds", .theOutersConnectionEnds), ("onlyTheOuterNeedsIt", .onlyTheOuterNeedsIt),
+        ("theConnectionOfWhoWasLetInEnds", .theConnectionOfWhoWasLetInEnds),
+        ("whoWasLetInIsCancelled", .whoWasLetInIsCancelled), ("calledBackThroughTheOther", .calledBackThroughTheOther),
+        ("anAnswerThatIsCancelled", .anAnswerThatIsCancelled), ("anAnswerThatIsAnError", .anAnswerThatIsAnError),
+        ("anAnswerWhoseCallDies", .anAnswerWhoseCallDies),
+        ("aCallToAnAnswerIsCancelled", .aCallToAnAnswerIsCancelled),
         ("dies", .dies), ("diesAndItsConnectionEnds", .diesAndItsConnectionEnds),
     ]
 }

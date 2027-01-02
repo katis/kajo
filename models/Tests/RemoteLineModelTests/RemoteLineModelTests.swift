@@ -22,7 +22,8 @@ func without(_ rules: WritableKeyPath<Configuration, Bool>..., in c: Configurati
 
 /// Those with more than 300 000 states run once, with every rule on.
 let smaller = Configuration.all.filter {
-    !["threeClients", "whoStepsAsideIsCancelled", "itsConnectionEndsWhileItWaits", "cancelledAsItEnds"].contains($0.0)
+    !["threeClients", "whoStepsAsideIsCancelled", "itsConnectionEndsWhileItWaits", "cancelledAsItEnds",
+      "theConnectionOfWhoWasLetInEnds", "whoWasLetInIsCancelled"].contains($0.0)
 }
 
 @Suite struct TheLinesClaimsHold {
@@ -91,14 +92,14 @@ let smaller = Configuration.all.filter {
         #expect(check("says it a step later", without(\.saysWhatItWaitsForInTheStep, in: .calledBackPastItsOwn)).violations[.noLostTurn] != nil)
     }
 
-    /// 3, as the outer one wants its place back: today's `admit:` lets nobody
-    /// in then. Nothing in this is about two connections.
+    /// 3, as the outer one wants its place back: `admit:` let nobody in then
+    /// until decision 173. Nothing in this is about two connections.
     @Test func aNeededCallComesInThoughAnOuterOneReturns() {
         var c = without(\.comesInBesideOneThatReturns, in: .theOuterReturnsFirst)
-        #expect(check("today's admit:", c).violations[.noLostTurn] != nil)
+        #expect(check("admit: until decision 173", c).violations[.noLostTurn] != nil)
         c.calls[1].connection = 0
         c.messages = [[.call(0), .call(1), .call(2)]]
-        #expect(check("today's admit:, one connection", c).violations[.noLostTurn] != nil)
+        #expect(check("admit: until decision 173, one connection", c).violations[.noLostTurn] != nil)
         c.comesInBesideOneThatReturns = true
         #expect(check("one connection", c).violations.isEmpty)
     }
@@ -163,19 +164,35 @@ let smaller = Configuration.all.filter {
         #expect(check("anybody comes in", without(\.onlyTheWaitedForComesIn, in: .calledBack)).violations[.oneInside] != nil)
     }
 
+    /// With two aside, what only the outer one needs waits: the inner one is
+    /// in the middle of its method.
+    @Test func onlyWhatTheInnermostNeedsComesIn() {
+        #expect(check("what any of them needs comes in", without(\.onlyTheInnermostLetsIn, in: .onlyTheOuterNeedsIt)).violations[.oneInside] != nil)
+    }
+
+    /// Nobody waits, so nobody would be seen to stand but by who looks.
+    @Test func aCallThatIsOverLeaves() {
+        let alone = Configuration([CallSpec(0, 0)], [[.call(0)]])
+        #expect(check("alone", alone).violations.isEmpty)
+        #expect(check("alone, and does not leave", without(\.whoIsOverAlwaysLeaves, in: alone)).violations[.oneLine] != nil)
+    }
+
     @Test func theEndTakesOutWhoWaits() {
         #expect(check("left in the line", without(\.theEndTakesOutWhoWaits, in: .itEndsBehindOneThatStands)).violations[.endedStandsBehindNobody] != nil)
     }
 
-    /// The end is read outside the lock as a message is taken; and a call
-    /// that waited for an answer enters after it.
+    /// The end is read outside the lock as a message is taken. And a call
+    /// that arrived before the end, and waited for an answer, would enter when
+    /// that comes after it: the second has every message look.
     @Test func noCallEntersForAConnectionThatHasEnded() {
         #expect(check("arrives after the end", without(\.enteringLooksAtTheEnd, in: .itEndsBehindOneThatStands)).violations[.endedStandsBehindNobody] != nil)
-        #expect(check("its answer comes after the end", without(\.enteringLooksAtTheEnd, in: .anAnswerKnownAfterTheEnd)).violations[.endedStandsBehindNobody] != nil)
+        #expect(check("its answer comes after the end", without(\.settlingLooksAtTheEnd, in: .anAnswerKnownAfterTheEnd)).violations[.endedStandsBehindNobody] != nil)
     }
 
     /// Nobody waits for the tasks of a connection that has ended, so nobody
-    /// finds one that died: harmless while its lines end with it.
+    /// finds one that died. While its lines end with it that harms no line; a
+    /// call passed on is not in the model. A cancel that `start:` finds is the same, whether
+    /// the task has died by then or does so afterwards.
     @Test func theDeadAreLookedFor() {
         #expect(check("nobody looks at the end", without(\.theEndSeesTheDead, in: .diesAndItsConnectionEnds)).violations[.noLostTurn] != nil)
         #expect(check("start: has nobody look", without(\.startSeesTheDead, in: .dies)).violations[.nothingStands] != nil)

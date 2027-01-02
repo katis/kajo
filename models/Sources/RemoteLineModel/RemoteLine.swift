@@ -26,7 +26,7 @@
 //  3. calls begin in the order they entered the line, and each connection's
 //     in the order they arrived, but for those a waiting call needs;
 //  4. a line is in the table exactly while a call uses it: never two for one
-//     object, none left behind;
+//     object, none left behind, and no call in one after its end;
 //  5. nothing stands: when nothing can move, every call that arrived is over;
 //  6. a call begins once at the most and ends once, and never begins after
 //     its end;
@@ -224,6 +224,7 @@ struct Model: FairModel {
             case .promise: acts += whole(c.leaveLineIsWhole, [.giveUp(k), .unlock(x), .endFrame]) + [.awaitValue(k, i)]
             case .stand: acts.append(.stand)
             case .die: acts.append(.die(k))
+            case .fail: acts.append(.exitBlocks(k))
             case .close(let y): acts += whole(c.shutIsWhole, [.shut(Int8(y)), .endFrame])
             }
         }
@@ -242,7 +243,9 @@ struct Model: FairModel {
     func lets(_ s: State, _ l: Int, _ k: Int8) -> Bool {
         guard let last = s.lines[l].aside.last else { return true }
         if !c.waitedForComesIn { return false }
-        return !c.onlyTheWaitedForComesIn || needs(last, s.calls[Int(last)].asks).contains(Int(k))
+        if !c.onlyTheWaitedForComesIn { return true }
+        if !c.onlyTheInnermostLetsIn { return s.lines[l].aside.contains { needs($0, s.calls[Int($0)].asks).contains(Int(k)) } }
+        return needs(last, s.calls[Int(last)].asks).contains(Int(k))
     }
 
     /// The call whose turn it is now, which has the line from here on; or nil,
@@ -443,10 +446,9 @@ struct Model: FairModel {
             m.connections[Int(x)].closed = true
             var outs: [Act] = []
             for k in 0..<Int8(nk) where connectionOf[Int(k)] == x && s.calls[Int(k)].arrival > 0 && !s.calls[Int(k)].settled {
-                if s.calls[Int(k)].pending {
-                    m.calls[Int(k)].pending = false
-                    m.calls[Int(k)].gone = true
-                } else if s.calls[Int(k)].place >= 0 && !s.calls[Int(k)].cancelled {
+                // One that waits for an answer stays with the call that makes
+                // it, and is over with that one.
+                if s.calls[Int(k)].place >= 0 && !s.calls[Int(k)].cancelled {
                     if !c.leavesWhenItsTaskHasEnded { outs.append(.evict(k)) } else if c.theEndTakesOutWhoWaits { outs.append(.takeOut(k)) }
                 }
             }
@@ -653,7 +655,7 @@ struct Model: FairModel {
                 m.calls[Int(k)].answered = !call.failed && !call.cancelled && !closed
                 for j in 0..<Int8(nk) where s.calls[Int(j)].pending && c.calls[Int(j)].answerOf == Int(k) {
                     m.calls[Int(j)].pending = false
-                    if call.failed || closed && c.enteringLooksAtTheEnd {
+                    if call.failed || closed && c.settlingLooksAtTheEnd {
                         m.calls[Int(j)].failed = true
                         schedule(&m, p, [.start(j)])
                     } else {
@@ -664,7 +666,7 @@ struct Model: FairModel {
             var leave: [Act] = []
             if call.place >= 0 {
                 m.calls[Int(k)].place = -1
-                leave = leaving(k, call.place)
+                if c.whoIsOverAlwaysLeaves || !s.lines[Int(call.place)].waiting.isEmpty { leave = leaving(k, call.place) }
             }
             if c.leavesUnderItsConnectionsLock { now(leave) } else { schedule(&m, p, leave) }
             if c.entersUnderTheLock { now(enter) } else { schedule(&m, p, enter) }
@@ -715,6 +717,7 @@ struct Model: FairModel {
         case .exitBlocks(let k):
             m.calls[Int(k)].code = .over
             m.calls[Int(k)].failed = true
+            m.procs[p].whole = 1
             m.procs[p].todo = settling(k)
             say("the exit blocks of call \(k) have run")
 
@@ -866,13 +869,17 @@ struct Model: FairModel {
             default: return Violation(claim: .nothingStands, message: "\(name(p)) waits for a lock that never comes free")
             }
         }
-        let standing = (0..<nk).filter { s.calls[$0].arrival > 0 && !s.calls[$0].settled && !s.calls[$0].gone && !c.mayStand.contains($0) }
+        // Only a call that has begun, and stands where its program says.
+        let standing = (0..<nk).filter {
+            s.calls[$0].arrival > 0 && !s.calls[$0].settled && !s.calls[$0].gone
+                && !(c.mayStand.contains($0) && s.procs[nc + $0].todo.first == .stand)
+        }
         for k in standing where s.connections[Int(connectionOf[k])].closed && s.calls[k].started == 0 {
             if s.calls[k].place >= 0 && s.lines[Int(s.calls[k].place)].waiting.contains(Int8(k)) {
                 return Violation(claim: .endedStandsBehindNobody, message: "call \(k) waits in a line, and its connection has ended")
             }
         }
-        for line in s.lines where line.object >= 0 && !line.waiting.isEmpty && !line.waiting.allSatisfy({ c.mayStand.contains(Int($0)) }) {
+        for line in s.lines where line.object >= 0 && !line.waiting.isEmpty {
             let a = Int(line.active)
             if a < 0 && line.aside.isEmpty || a >= 0 && s.procs[task(line.active)].todo.isEmpty {
                 return Violation(claim: .noLostTurn, message: "a call waits for object \(line.object), and nobody is inside")
@@ -880,6 +887,9 @@ struct Model: FairModel {
             if a < 0, let last = line.aside.last, line.waiting.contains(where: { lets(s, s.lines.firstIndex(of: line)!, $0) }) {
                 return Violation(claim: .noLostTurn, message: "a call waits that call \(last) needs, and nobody lets it in")
             }
+        }
+        for k in 0..<nk where s.calls[k].settled && s.lines.contains(where: { $0.holds(Int8(k)) }) {
+            return Violation(claim: .oneLine, message: "call \(k) is over and is still in the line of object \(objectOf[k])")
         }
         if let k = standing.first { return Violation(claim: .nothingStands, message: "call \(k) is never over") }
         for o in s.table.indices where s.table[o] >= 0 {
@@ -903,6 +913,15 @@ struct Model: FairModel {
         case .theNeededCallIsThereFirst:
             return s.lines.contains { l in l.active >= 0 && l.waiting.contains { w in
                 c.calls[Int(l.active)].program.contains { if case .wait(let n, _) = $0 { n.contains(Int(w)) } else { false } } } }
+        case .aNeededCallEntersAsOneGoesBack:
+            return (0..<nk).contains { a in
+                guard s.calls[a].code == .waiting, s.calls[a].place >= 0,
+                      !s.procs[nc + a].todo.contains(.awaitAnswer(Int8(a), s.calls[a].wait)) else { return false }
+                let aside = s.lines[Int(s.calls[a].place)].aside
+                return (needs(Int8(a), s.calls[a].wait) + (aside.last.map { needs($0, s.calls[Int($0)].wait) } ?? [])).contains {
+                    s.calls[$0].arrival > 0 && s.calls[$0].entry == 0 && !s.calls[$0].settled
+                }
+            }
         case .askedAsItStepsBack:
             return s.procs.contains { p in p.asked && { if case .back? = p.todo.first { true } else { false } }() }
         case .itsConnectionEndsWhileItIsInside:
