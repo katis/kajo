@@ -596,7 +596,8 @@ takes the home line, and answers whatever the numbers say:
 `testCalledBackByItsOwnSend`. The last is **over one pair**, with each call
 back by the same connection. The first two were red before decision 174, in its
 runs; that the third is red with its fault is by reading. Each of the last four
-was written and run once by the main session in a scratch copy of ba4009a1:
+was written by the seventh reading and run once by the main session in a
+scratch copy of ba4009a1:
 green as the kernel is, and red with its fault; `testCalledBack` stays green
 with the last question's number only
 (`~/kajo-scratch/line-per-object/review12/RemoteLineReview12Test.class.st`,
