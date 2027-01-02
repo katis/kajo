@@ -18,6 +18,15 @@ RemoteLineTest >> api2: anObject [
 ]
 
 { #category : #private }
+RemoteLineTest >> aside: aBlock orSay: aString [
+	"aBlock in a Process of its own, and the wait for its end: what it does may need a lock that is stuck, and then the test fails with its words and does not stand there itself."
+	| done |
+	done := false.
+	[aBlock value. done := true] fork.
+	self until: [done] orSay: aString
+]
+
+{ #category : #private }
 RemoteLineTest >> assertThat: aHold holdsTheLockOf: aConnection [
 	"aHold is one of RemoteLineProbe's. Its Process owns the lock of aConnection, which is read past the two that tell nobody, as in clockOf:. Without this a call that was held outside the lock would show nothing and pass."
 	| lock |
@@ -86,7 +95,7 @@ RemoteLineTest >> valueOf: aPromise [
 
 { #category : #private }
 RemoteLineTest >> whileTheOtherIsHeld: aBlock [
-	"A call of the other connection is held as it is checked, inside that connection's lock. aBlock has a call of the first connection give up the line of probe or take it back, and answers when it has: then a call to another object over the first connection is answered, so nobody waits for the other's lock with the first's in hand. That the lock is held all the while is looked at before and after. No lock is taken for a failure's words."
+	"A call of the other connection is held as it is checked, inside that connection's lock. aBlock has a call of the first connection give up the line of probe or take it back, and answers when it has: then a call to another object over the first connection is answered, so nobody waits for the other's lock with the first's in hand. That the lock is held all the while is looked at before and after. No lock is taken for a failure's words, and none by this Process while the other is held."
 	| beside held third after |
 	beside := self api: RemoteProbe new.
 	third := self api2: probe.
@@ -95,7 +104,7 @@ RemoteLineTest >> whileTheOtherIsHeld: aBlock [
 	self waitFor: (held at: 1).
 	self assertThat: held holdsTheLockOf: there2.
 	aBlock value.
-	after := beside <- enter.
+	self aside: [after := beside <- enter] orSay: 'nothing can be sent over the first connection while the other is held'.
 	self until: [after isSettled] orSay: 'the first connection stands while the other is held'.
 	self assertThat: held holdsTheLockOf: there2] ensure: [(held at: 2) signal].
 	self check: (self valueOf: after) is: #entered.
@@ -120,6 +129,20 @@ RemoteLineTest >> tearDown [
 ]
 
 { #category : #'tests - arguments' }
+RemoteLineTest >> testABlockWaitsForTheOtherClientsAnswer [
+	"The first client's call waits for its argument. The second's has all it needs, and waits for a block that waits for the first one's answer. The pause gives a fault time to let the second begin: nothing else waits for it."
+	| later a b |
+	later := Promise new.
+	a := r <- echo: later.
+	self awaitOneIn: there.
+	b := (self api2: probe) <- callBack: [:x | a value. x].
+	self await: [(there2 table at: 4) = 1].
+	self pause.
+	later resolve: 7.
+	self check: {self valueOf: a. self valueOf: b} is: #(7 1)
+]
+
+{ #category : #'tests - arguments' }
 RemoteLineTest >> testAnAnswerIsAnArgumentOfTheOtherClients [
 	"The second client gives the object the answer of the first one's call, which waits for an argument itself. The pauses give a fault time to let the second in between: nothing else waits for them."
 	| later a b |
@@ -131,6 +154,22 @@ RemoteLineTest >> testAnAnswerIsAnArgumentOfTheOtherClients [
 	self pause.
 	later resolve: 7.
 	self check: {self valueOf: a. self valueOf: b} is: #(7 7)
+]
+
+{ #category : #'tests - arguments' }
+RemoteLineTest >> testAnArgumentMadeBesideAMethodThatHasBegun [
+	"testAnArgumentMadeOverTheOtherConnection, with the call that waits for the argument sent from a block that a method of the same object waits for."
+	| b p |
+	b := RemoteLineProbe new.
+	p := r <- callBack: [:x | | inner e |
+		inner := (self api2: b) <- askBackLater: (self api2: probe).
+		self waitFor: b entered.
+		e := r <- echo: inner.
+		self await: [(there table at: 4) = 2].
+		b gate signal.
+		e value + x].
+	self check: (self valueOf: p) is: 1.
+	self check: probe seen is: #(asks count)
 ]
 
 { #category : #'tests - arguments' }
@@ -279,6 +318,7 @@ RemoteLineTest >> testACallEndsWhileTheOtherConnectionIsHeld [
 	second := (self api2: probe) <- hold: #second.
 	self await: [(there2 table at: 4) = 1].
 	third := self whileTheOtherIsHeld: [
+		self assert: p isSettled not.
 		(probe gateOf: #first) signal.
 		self until: [p isSettled] orSay: 'the first call has no answer'].
 	(probe gateOf: #second) signal.
@@ -307,7 +347,7 @@ RemoteLineTest >> testACancelInTheLineWhileTheOtherConnectionIsHeld [
 	self waitFor: probe entered.
 	waits := r <- add: 1.
 	self await: [(there lineOf: probe) waiting size = 1].
-	third := self whileTheOtherIsHeld: [waits cancel].
+	third := self whileTheOtherIsHeld: [self aside: [waits cancel] orSay: 'the cancel cannot be sent'].
 	last := r <- echo: 4.
 	(probe gateOf: #first) signal.
 	self check: {self valueOf: p. self valueOf: third. self valueOf: last. probe log isEmpty} is: #(first 3 4 true)
@@ -413,20 +453,24 @@ RemoteLineTest >> testEachConnectionKeepsItsOrder [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testTwoClientsOfTwoObjects [
-	"Each goes to the one object and through its answer to the other, the two in opposite order, many times: whoever takes two locks in two orders stands, when the two meet. That is left to chance, and with one worker they do not."
-	| b q rb qb ends |
+	"Each goes to the one object and through its answer to the other, the two in opposite order, many times: whoever takes two locks in two orders stands, when the two meet. That is left to chance, and with one worker they do not. Each client asks for every one of its calls in their order, so that one which fails is the test's error and not the last one's wait."
+	| b q rb qb group ends |
 	b := RemoteLineProbe new.
 	probe child: b.
 	b child: probe.
 	q := self api2: probe.
 	rb := self api: b.
 	qb := self api2: b.
-	ends := {{r. rb}. {qb. q}} collect: [:each |
-		TaskGroup independent spawn: [ | calls |
+	group := TaskGroup independent.
+	[ends := {{r. rb}. {qb. q}} collect: [:each |
+		group spawn: [ | calls entered sum |
+			entered := OrderedCollection new.
 			calls := (1 to: 300) collect: [:i |
-				(each at: 2) <- enter.
+				entered addLast: (each at: 2) <- enter.
 				((each at: 1) <- child) <- echo: i].
+			sum := calls inject: 0 into: [:n :p | n + p value].
+			entered do: [:p | p value].
 			self valueOf: calls last.
-			calls inject: 0 into: [:sum :p | sum + p value]]].
-	self check: (ends collect: [:p | p value]) is: #(45150 45150)
+			sum]].
+	self check: (ends collect: [:p | p value]) is: #(45150 45150)] ensure: [group cancel]
 ]
