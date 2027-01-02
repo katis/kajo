@@ -202,23 +202,33 @@ before the first counted run. Nothing under `kernel/Remote/` or
    client calls back over another, over which this side asked nothing.
    The client has no number to name. To this side a second connection of
    one peer is the same as a third side, so this is the three-sided
-   chain's question and not one apart. `testAnArgumentMadeOverTheOtherConnection`
-   is a second such program with two sides. The position does cover a
+   chain's question and not one apart. The position does cover a
    call that comes back by the connection its question left by, whatever
    the waiting call arrived by, and every call at home.
+ - **It does not reach an argument made over another connection either**,
+   and that is a question of its own.
+   `testAnArgumentMadeOverTheOtherConnection`: the client has asked b over
+   the second connection, and gives the promise of that to `echo:` over the
+   first. b is beside the object and calls it at home. Everything happens on
+   this side, but only the client knows that the promise `echo:` waits for
+   is the answer of the call that b serves.
  - **Rule 1 alone makes programs stand that answer today.** Eight of the
    committed programs are called back; seven of them answer today only
    because the call that comes back finds another line. With part 2
    alone all seven stand. Part 3 gives two of them back, part 4 two more,
-   and three stand unless the chain goes on across sides (the table). By
-   reading. So the chain and the waits come before the line or with it,
-   or master has red tests between the parts.
+   two stand unless the chain goes on across sides, and one unless an
+   argument's promise names its call (the decision below). By reading. So the chain and the waits come before the line or with it,
+   or master has red tests between the parts. A test that stands uses its
+   whole limit, 300 s of the connection's clock: seven are 35 minutes a
+   run of the kernel's tests, each time.
  - **The order of one connection's calls does not come from its one
    reader alone.** A call sent to an answer that is not known enters its
    line in `settle:`, in the Process that ends the other call; only the
    rest enter in the reader. What orders the two today is the
    connection's lock. So a call must enter the object's line while its
-   connection's lock is held (`testCallsToAnAnswerKeepTheirOrder`).
+   connection's lock is held (`testCallsToAnAnswerKeepTheirOrder`: 100
+   calls go in by the task that made the answer and 200 by the reader, in
+   every run).
  - **Rule 4 lacks two things and not one.** The waits do not step aside,
    and a task that a served method spawned is in no call
    (`RemoteCall class>>active` reads the frames of its own Process), so
@@ -242,7 +252,9 @@ before the first counted run. Nothing under `kernel/Remote/` or
 ### The programs
 
 `RemoteLineTest` (14 tests, with `RemoteLineProbe`) is committed: what
-answers today and must go on. What is red today is
+answers today and must go on. `RemoteLineTest>>stands:orIsOverIn:` and, in
+the probe, `total`, `present`, `callBackLater:` and `sendHold:to:` are used
+by the red class only; they are there for part 2's tests. What is red today is
 `red/src/RemoteLineRedTest.class.st` (11 tests) and its output
 `red/red-w1.txt`, `red-w2.txt`, `red-w8.txt`. 20 runs in each of six
 cells (1, 2 and 8 workers, alone and beside twelve busy loops), 120 of
@@ -250,11 +262,14 @@ each program; `runs/count.txt`, from `runs/twenty/`. Each
 program had one outcome in all its 120: `RemoteLineTest` and
 `RemoteProgramsTest` passed in every run, and each red test failed in
 every run with the same words but for the calls' numbers. The five that
-stand used 1000 of their 1000 ms of the connection's clock. The other new
-ones used none of theirs: in 36 of 2280 prints the clock had turned once
-(0 of 300000), in the rest not at all (`runs/again.txt`, the class counted
-again after two of its tests were made to print this). The older tests
-print no such number, and were not changed.
+stand used 1000 of their 1000 ms of the connection's clock. Three tests of
+`RemoteLineTest` were changed after the review's first reading and the
+class was counted again, 120 of 120 (`runs/again.txt`): in 32 of its 2400
+prints the clock had turned once (0 of 300000), in the rest not at all. The
+older tests print no such number, and were not changed.
+`testAChainOfNumbersThatNameNothing` is red in every run when a line lets
+any call in beside the one that waits, and when it lets none in
+(`runs/faults.txt`, planted in scratch copies).
 
 "With the position" is what the program would do with one line and the
 brief's chain, by reading.
@@ -270,10 +285,10 @@ brief's chain, by reading.
 | Red: `testAnotherClientWhileACallWaits` | **overlaps** | a stranger's call inside beside the one that waits | waits |
 | Red: `testAChainWrittenBeforeTheQuestion` (a peer names a question it was not asked yet) | **let in** | the written call inside beside the one that waits | waits, if the number is read as it arrives |
 | Red: `testAChainWithAnotherConnectionsNumbers` | **overlaps** (by the other line, not by its chain) | the same | waits |
-| `testAChainOfNumbersThatNameNothing` | waits | one inside | waits |
+| `testAChainOfNumbersThatNameNothing` | waits; with the numbers of the call and its question it comes in | the asker, and the one with the right numbers | waits |
 | `testCalledBackByTheOtherConnection` | answers, by the other line | the asker and the call back | **stands** |
 | `testCalledBackByAThirdSide` (the three-sided chain) | answers, by the other line | the same | **stands** |
-| `testAnArgumentMadeOverTheOtherConnection` | answers, by the other line | | **stands** |
+| `testAnArgumentMadeOverTheOtherConnection` (the argument is made over the other connection; the call back is at home) | answers, by the other line | | **stands** |
 | `testCalledBackAtHome`, `testCalledBackFromAConnectionToHome` | answer, by the other line | the asker and the call back | answer |
 | `testAnArgumentWhoseMakerCallsBackAtHome`, `testCalledBackThroughAGroupAtHome` | answer, by the other line | | answer, with rule 4 |
 | `testCalledBackInARun` (`value` in the block of `run:`) | answers, by re-entry | the asker and the call back | answers |
@@ -284,9 +299,11 @@ brief's chain, by reading.
 | `testEachConnectionKeepsItsOrder`, `testCallsToAnAnswerKeepTheirOrder`, `testTwoClientsOfTwoObjects` | answer | | answer |
 | `testAConnectionThatEndsLetsTheOthersOn`, `testACallEndsWhileTheOtherConnectionIsHeld` | answer | | answer; each holds a fault that one line can bring |
 
-The two shapes of rule 4 answer when the call came over a pair and stand
-when it was sent at home: in the first case the call that comes back is
-one at home, and takes the second line.
+The two shapes of rule 4 stand when both calls come by one line, and
+answer when the one that waits came over a pair and the one that comes back
+is at home: it takes the second line. A pair alone is not enough: in
+`testAnArgumentMadeOverAnotherConnection` the call back comes through the
+client, over the connection whose line is held, and stands.
 
 ### The starting positions
 
@@ -348,14 +365,26 @@ line, then nothing.** What follows:
    leaves the line as it is. With one line every other client would stand
    behind them (`testAConnectionThatEndsLetsTheOthersOn`).
 
-**The programs that stand when the order is broken.**
-`testACallEndsWhileTheOtherConnectionIsHeld` makes the order: the second
-connection's next call is held inside that connection's lock as it is
-checked. If who leaves the line takes the next call's connection with its
-own lock or the line's in hand, the first call's answer never comes.
-`testTwoClientsOfTwoObjects` has both connections enter both objects' lines
-in opposite orders, 300 times, and leaves the meeting to chance. Neither
-has been seen to fail: there is no second lock to break yet.
+**The programs that stand when the order is broken**, each run with the
+fault planted in a scratch copy of the kernel (`runs/faults.txt`, 5 runs a
+cell; the copies are made by `part1/faults.py`):
+
+ - `testACallEndsWhileTheOtherConnectionIsHeld` makes the order. The second
+   connection's next call is held inside that connection's lock as it is
+   checked. If who leaves the line takes that lock with its own in hand, the
+   first connection stands. The first call's answer comes all the same,
+   since it leaves before the line is left; a call to another object over
+   the first connection is what never ends. Its wait takes no lock for its
+   words, or the failing test would hang. Red in every run with the fault,
+   with 1, 2 and 8 workers.
+ - `testTwoClientsOfTwoObjects` has both connections enter both objects'
+   lines in opposite orders, 300 times, and leaves the meeting to chance.
+   With a second connection's lock taken on leaving, or on entering, it is
+   red in every run with 2 and 8 workers and **green in every run with
+   one**: it says something only with two workers or more.
+ - `testCallsToAnAnswerKeepTheirOrder` is red in every run when the calls
+   that waited for an answer enter their line after the connection's lock is
+   given back.
 
 **The chain today.** A `#call` carries the numbers of all the calls it was
 sent from, as its sender writes them, and only when the sending Process is
@@ -385,63 +414,120 @@ not settled.
 
 ### The three-sided chain, for a decision
 
-The program is `testCalledBackByAThirdSide`: a client calls the object O;
-O asks B over a second connection and waits; B asks C over a third; C calls
-O over a fourth. Today it answers 0 in every run, because C's connection
-has a line of its own, and for that reason a stranger's call would have
-come in too. With one line C's call stands behind the first: nothing in it
-tells O's side that it belongs there. The same holds for
-`testCalledBackByTheOtherConnection` and
-`testAnArgumentMadeOverTheOtherConnection`. When C has only a reference
+Four programs are behind it. By reading, but for "today":
+
+| | Program | Who asks, who calls back | Today |
+|---|---|---|---|
+| P1 | `testCalledBackByTheOtherConnection` | O asks the client over one connection; the client calls O over another | answers |
+| P2 | `testCalledBackByAThirdSide` | O asks B, B asks C, C calls O, each over a connection of its own | answers |
+| P3 | `testAnArgumentMadeOverTheOtherConnection` | O asks nobody. It waits for an argument, the promise of a call that the client made to b over another connection; b is beside O and calls it at home | answers |
+| P4 | `testAnArgumentMadeOverAnotherConnection` (red) | as P3, but b has the client's reference, so its call comes through the client, over the connection of the call that waits | stands |
+
+The three that answer do so because the call back finds another line, and a
+stranger's call would have come in too. With one line each call back stands
+behind the first. In P1 and P2 nothing in it says that it belongs to a
+question of O's. P3 and P4 are another case: **there is no question of O's
+at all.** What is missing is that the promise O waits for is the answer of a
+certain call, and the client alone knows that. When C has only a reference
 that was handed on through the client, the call goes back the way the
 question came, and the brief's chain is enough.
 
-**A. Say it, and leave it to the limit.** No code. The price is a
-regression for three programs that answer today. A user waits the limit,
-30 seconds unless they gave another, and gets `TimedOut`. Meanwhile O's
-line is held for every other client of O, which is new: today only one
-connection's callers would wait. Over a pair the text does not say what
-stands (above). The way round is to mark the called method
-`<remote: #noLine>`, or the class of rule 5, and the writer has to know
-that three sides are there. Rule 2 is then to be written narrower.
+P4 alone has a cheap way, under any option: a `#call` may name, beside a
+question, a promise that its sender gave and this side waits for. Both
+numbers are of the one connection, and a peer can name only what it gave. It
+does nothing for P3, where the call back does not pass the client.
 
-**B. A number nobody can guess.** The side that has the line makes it when
-a served call first asks somebody, and keeps it in a table with that call.
-Each call sent on carries it, through every side, and a call that comes
-back with it is part of that call's chain.
+**A. Say it, and leave it to the limit.** No code.
 
- - *How long it is good*: while the call that it stands for waits. It is
-   dropped as the call ends, so an old one is no number at all.
+ - *Mends* none. P1, P2 and P3 answer today and would stand; P4 stands as
+   it does now.
+ - *Price*: a user waits the limit, 30 seconds unless they gave another,
+   and gets `TimedOut`. Meanwhile O's line is held for every other client
+   of O, which is new: today only one connection's callers would wait. Over
+   a pair the text does not say what stands (above). Rule 2 is then to be
+   written narrower.
+ - *The way round*: for P1 and P2, mark the called method
+   `<remote: #noLine>` or use the class of rule 5, and the writer has to
+   know that three sides are there. For P3 and P4 the client can also wait
+   first: `r <- echo: inner value`.
+
+**B. A number nobody can guess, for each question O asks.** The side that
+has the line makes it when a served call asks somebody, and keeps it in a
+table with that call. Each call sent on carries it, through every side, and
+a call that comes back with it is part of that call's chain.
+
+ - *Mends* P1 and P2. *Leaves* P3 and P4: `echo:` asks nobody, so there is
+   no number, and b was asked before `echo:` was sent.
+ - *How long a number is good*: while the call that it stands for waits. It
+   is dropped as the call ends, so an old one is no number at all.
  - *What a peer can do with one*: while that call waits, call O past the
    line, and hand that on to whom it likes. It gives no reference to O and
    no method that is not marked: only the place in the line. Whoever was
    asked can do that today over its own connection; new is that it can be
-   passed on, and that all sides of a chain can see that their calls
-   belong together.
- - *What it costs*: 16 bytes a call for each side above that has a line,
-   so a chain of n sides carries up to n of them; a table and its
-   clean-up at every end of a call; and random bytes, which the kernel has
-   no source of. By reading a C binding of `arc4random_buf` would do with
-   no change to the VM; not tried, nor whether every host allows it.
+   passed on, and that all sides of a chain can see that their calls belong
+   together.
+ - *Price*: 16 bytes a call for each side above that has a line, so a chain
+   of n sides carries up to n of them; a table and its clean-up at every end
+   of a call; and random bytes, which the kernel has no source of. By
+   reading a C binding of `arc4random_buf` would do with no change to the
+   VM; not tried, nor whether every host allows it.
 
-**C. Who was asked says so.** C's call stands in the line under a number
-that C made. C tells B that the call is part of B's question, B tells O's
-side the same of O's, and O's side matches the two. Nobody gets in on a
-number alone: each step is said by a peer about a question it was asked. It
-costs a message a side for each call that leaves for a stranger, sent
-before anybody knows whether the call will stand; a race between the word
-and the call, each of which may come first; and the same random number,
-since a second caller could use C's. It is the most to build, and the most
-to model.
+**B2. The same, and for every call, made by who sends it.** The number is
+the name of the call. A call carries its own and those of the calls it was
+sent from; a promise given as an argument goes with the name of the call
+that it is the answer of, and with the names of what that call was sent to
+or given. A call comes in when it carries a name that the one in the line
+waits for, be it a question's or an argument's.
+
+ - *Mends* all four. In P3 b's call carries the client's name for it, and
+   the client gave `echo:` the promise under the same name.
+ - *Leaves* an argument whose promise is no call's: one that a task of the
+   client settles has no name, and what the task asked carries none that
+   the argument could be given with.
+ - *What a peer can do*: what it can under B; and who gives an argument
+   says which calls may come in while that is waited for. It can hold that
+   wait for ever anyway by not settling the promise.
+ - *Price*: B's, but on **every** call, also of a client that is in no
+   line, since nobody knows at the send whether its promise will be given
+   to somebody later. So 16 bytes and a random number a call at the least,
+   and the calls at home pay it too.
+
+**C. Who was asked says so.** A call to O stands in the line under a number
+that its sender made. Its sender tells the side that asked it that the call
+is part of that question, that side tells the next, and O's side matches
+the word with the call. Nobody gets in on a number alone: each step is said
+by a peer about a question it was asked.
+
+ - *Mends* P1 (the client says it over the first connection) and P2 (C to
+   B, B to O's side). *Leaves* P3 and P4 as it stands, since nobody asked on
+   O's behalf. To mend them a client would also have to be let say "this
+   call is part of the promise I gave you"; and in P3 b's side would have to
+   tell the client of a call that it makes at home.
+ - *Price*: a message a side for each call that leaves for a stranger, sent
+   before anybody knows whether the call will stand; with P3, one for each
+   call at home that a served call makes. A race between the word and the
+   call, each of which may come first. And the random number all the same,
+   since a second caller could use C's. It is the most to build, and the
+   most to model.
+
+| | P1 | P2 | P3 | P4 |
+|---|---|---|---|---|
+| The brief's chain, or A | stands | stands | stands | stands; answers if a call may name a promise it gave |
+| B | answers | answers | stands | as above |
+| B2 | answers | answers | answers | answers |
+| C | answers | answers | stands | as above |
 
 Between sides of one image, as all are today, the chain could also be the
 calls themselves as objects, with nothing to guess. Then a program in one
 image answers that stands over a wire, which decision 153 turned down for
 D10. It is named and not offered.
 
-The builder's opinion, not built: A or B is the real choice, and it
-decides whether rule 2 stands as written. B's table fits beside the brief's
-chain later with no change to it, and no wire is there yet.
+The builder's opinion, not built: P1 and P2 decide whether rule 2 stands as
+written, and P3 whether rule 4 does; they can be answered apart. P4's cheap
+way is worth having under any answer. For P3 the user has a way round in one
+word (`value`), so it does not carry B2's price by itself. Between A and B
+there is no wire yet to carry a number, and B fits beside the brief's chain
+later with no change to it.
 
 ### Whether the line wants a model
 
