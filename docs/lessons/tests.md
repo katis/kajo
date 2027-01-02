@@ -951,3 +951,8 @@ the next person does.
    call. The holder is started after the calls that need not meet it, so
    the order is made; here the host call had a stop it did not need
    (decision 172).
+ - An order of two messages that a program meets by chance is made in
+   the test by reading the state that the second message must find (a
+   line with one call aside and one returning), bounded by the test's
+   ceiling, with words of its own when the order did not come about
+   (decision 173).

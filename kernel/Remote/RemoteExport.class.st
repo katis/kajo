@@ -69,9 +69,9 @@ RemoteExport >> waiting [
 
 { #category : #line }
 RemoteExport >> admit: aCall [
-	"Whether aCall starts now. One that does not waits in the line."
+	"Whether aCall starts now. One that does not waits in the line. Calls that want their place back do not keep it out: when nobody is active the innermost of aside is not among them (it would have its place), and what the innermost waits for is let in whoever returns behind it."
 	(self isLoose: aCall) ifTrue: [loose := loose + 1. ^ true].
-	(active isNil and: [returning isEmpty and: [(waiting isEmpty or: [aside notEmpty]) and: [self lets: aCall]]]) ifTrue: [active := aCall. ^ true].
+	(active isNil and: [(waiting isEmpty or: [aside notEmpty]) and: [self lets: aCall]]) ifTrue: [active := aCall. ^ true].
 	waiting addLast: aCall.
 	^ false
 ]

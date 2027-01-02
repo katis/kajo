@@ -278,6 +278,26 @@ RemoteLineTest >> testCalledBackThroughAGroupAtHome [
 		self check: probe seen is: #(asks count)]
 ]
 
+{ #category : #'tests - called back' }
+RemoteLineTest >> testCalledBackWhileAnOuterCallReturns [
+	"The first call asks a and waits. a sends the object a second call and answers without asking for its value, so the first wants its place back while the second has the line. The second asks b and waits, and b calls the object back only when the line shows both: the second stands aside and the first is among those that return. The call back is what the innermost waits for and comes in. The order is made by reading the line and no sleep decides it; when it does not come about the test says so apart."
+	| later made first a b at |
+	at := RemoteExport allInstVarNames indexOf: #returning.
+	made := false.
+	b := [:x | | line end |
+		end := Smalltalk microsecondClock + (self ceiling * 1000).
+		[made or: [Smalltalk microsecondClock > end]] whileFalse: [
+			line := there lineOf: probe.
+			made := line notNil and: [line aside size = 2 and: [(line instVarAt: at) notEmpty]].
+			made ifFalse: [(Delay forMilliseconds: 1) wait]].
+		(r <- count) value + x].
+	a := [:x | later := r <- callBack: b. 7].
+	first := self valueOf: (r <- callBack: a).
+	self assert: made description: 'the order did not come about: the second call never stood aside with the first returning'.
+	self check: first is: 7.
+	self check: (self valueOf: later) is: 1
+]
+
 { #category : #'tests - the line' }
 RemoteLineTest >> testACallAnswersWithAPromiseWhileTheOtherConnectionIsHeld [
 	"It leaves the line before it is over; a call of the other connection stands at the object too."

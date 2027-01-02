@@ -328,3 +328,8 @@ the next person does.
    test. "The plain promise of an answer never leaves the connection"
    was false in three ways, each found by a probe of ten lines
    (decision 168, the first reading).
+ - A guard that reads as caution can be the fault. "Nobody comes in
+   while a call wants its place back" kept out the one call the
+   innermost waited for, and three calls stood until a limit. The
+   model found it with the clause as a switch; no kept run of the
+   tests had met the order (decision 173).
