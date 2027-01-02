@@ -966,7 +966,7 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b)
+## As modelled (part 2, 2027-01-02, on d58dd98b; round 6 on 75c6dc95)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
@@ -974,25 +974,29 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
 
 ### What is not known, and what did not hold
 
- - **Not known**: whether a program meets the first finding below in today's
-   code (no kernel test was run or written in this part); what the locks cost;
-   whether one lock for the table and every line would be cheaper (its claims
-   hold, by reasoning); a wait with more than one Process in a call, and a wait
-   in an exit block, which the model does not have.
- - **`admit:` has a fault today, with one connection.** While an outer call
-   wants its place back (`returning` is not empty) it refuses a call that the
-   innermost waits for, and nobody looks again. Only a limit ends it. The
-   condition `returning isEmpty` has to go; nothing needs it. It can be mended
-   before part 5, with a test that fails first.
+ - **Not known**: what the locks cost; whether one lock for the table and
+   every line would be cheaper (its claims hold, by reasoning); a wait with
+   more than one Process in a call, and a wait in an exit block, which the
+   model does not have.
+ - **`admit:` had a fault, with one connection, mended since (decision 173).**
+   While an outer call wanted its place back (`returning` was not empty) it
+   refused a call that the innermost waited for, and nobody looked again. A
+   kernel test makes the order
+   (`RemoteLineTest>>testCalledBackWhileAnOuterCallReturns`).
  - **A connection that ends has to look for its dead.** `shut:` stops its
    group and nobody waits for it, so a call whose task died of a VM error is
    never over. Today its line goes with the connection; with one line every
-   other client stands. `start:`'s second look has the same hole.
+   other client stands. `start:`'s second look has the same hole, also for a
+   task that dies after it. By reading, a Process that dies as it leads the
+   wait of the connection's group is not got past by who waits next, so a wait
+   for the group does not find it: part 5 has to look at that.
  - **`arrive:` needs the exit block as much as `cancel:` does.** Each message
    is to be taken whole.
  - **A call can enter a line after its connection has ended**: `arrive:` and
    `settle:` have to read `closed` inside the lock. "As measured" has the end
-   take its waiting calls out, and these come after that.
+   take its waiting calls out, and these come after that. A call that waits for
+   an answer at the end stays with the call that makes it, as today, and is
+   over with that one.
  - **"Started by its own connection"** holds for the end of a call too: a
    call that is given its turn and is not to run is settled by its own
    connection, not by that of who gave the turn.
@@ -1019,7 +1023,7 @@ page.
 ### Claims and rules
 
 Seven claims, the brief's and one more: a call of a connection that has ended
-stands behind nobody. They hold in 24 configurations, the largest of 791 796
+stands behind nobody. They hold in 34 configurations, the largest of 791 796
 states. The five windows are each reached. Each rule taken out breaks a claim,
 but for eight sentences that are not rules by themselves; the page lists them,
 with the pairs of which one is needed.
@@ -1037,8 +1041,9 @@ with the pairs of which one is needed.
    the end); CALL-16 (also when the connection ends, or the cancel came before
    the task was written down). New ones: a turn that was given is started or
    given on, whoever is asked, cancelled or closed; a line is in the table
-   exactly while a call uses it; the order of the locks. CALL-8 is part 3's,
-   and owes that a needed call comes in though an outer one wants its place
-   back.
+   exactly while a call uses it; the order of the locks. CALL-8 is part 3's:
+   it has both halves since decision 173. That **only the innermost** lets a
+   call in is a rule of its own (`onlyTheInnermostLetsIn`): part 3 writes that
+   test again with its numbers, and a test with one call aside does not show it.
  - **Part 5 owes tests** for the findings above and for window 5 with `seen`
    looked at, as "As measured" has it.
