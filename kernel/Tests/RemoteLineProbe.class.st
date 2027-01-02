@@ -188,8 +188,9 @@ RemoteLineProbe >> sendHold: aSymbol to: other [
 RemoteLineProbe class >> hashing: aProbe [
 	| h |
 	h := hashed.
-	(h notNil and: [(h at: 3) == aProbe]) ifTrue: [
+	(h notNil and: [(h at: 4) == aProbe]) ifTrue: [
 		hashed := nil.
+		h at: 3 put: ProcessorScheduler activeProcess.
 		(h at: 1) signal.
 		(h at: 2) wait]
 ]
@@ -197,20 +198,20 @@ RemoteLineProbe class >> hashing: aProbe [
 { #category : #holding }
 RemoteLineProbe class >> holdHashOf: aProbe [
 	"As holdNext:, for the next time that aProbe is asked its identityHash: a connection that is about to give it out for the first time."
-	^ hashed := {Semaphore new. Semaphore new. aProbe}
+	^ hashed := {Semaphore new. Semaphore new. nil. aProbe}
 ]
 
 { #category : #holding }
 RemoteLineProbe class >> holdNext: aSymbol [
-	"The next call of aSymbol is held as it is checked, which is inside the lock of its connection. Answers {a Semaphore signalled when it is there. the one that lets it go}."
-	| there go |
-	there := Semaphore new.
-	go := Semaphore new.
+	"The next call of aSymbol is held as it is checked, which is inside the lock of its connection. Answers {a Semaphore signalled when it is there. the one that lets it go. the Process that is held, once it is}."
+	| h |
+	h := {Semaphore new. Semaphore new. nil}.
 	self watch: [:s | s == aSymbol ifTrue: [
 		self watch: nil.
-		there signal.
-		go wait]].
-	^ {there. go}
+		h at: 3 put: ProcessorScheduler activeProcess.
+		(h at: 1) signal.
+		(h at: 2) wait]].
+	^ h
 ]
 
 { #category : #holding }

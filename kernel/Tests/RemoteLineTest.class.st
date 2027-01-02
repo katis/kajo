@@ -18,6 +18,15 @@ RemoteLineTest >> api2: anObject [
 ]
 
 { #category : #private }
+RemoteLineTest >> assertThat: aHold holdsTheLockOf: aConnection [
+	"aHold is one of RemoteLineProbe's. Its Process owns the lock of aConnection, which is read past the two that tell nobody, as in clockOf:. Without this a call that was held outside the lock would show nothing and pass."
+	| lock |
+	lock := aConnection instVarAt: (RemoteConnection allInstVarNames indexOf: #lock).
+	self assert: (aHold at: 3) notNil.
+	self assert: (lock instVarAt: (Mutex allInstVarNames indexOf: #owner)) == (aHold at: 3) description: 'what the test holds is not inside the lock of its connection'
+]
+
+{ #category : #private }
 RemoteLineTest >> awaitOneIn: aConnection [
 	"Until a call has the line of probe there: it runs, or it has stepped aside for what it waits for."
 	| line |
@@ -77,16 +86,18 @@ RemoteLineTest >> valueOf: aPromise [
 
 { #category : #private }
 RemoteLineTest >> whileTheOtherIsHeld: aBlock [
-	"A call of the other connection is held as it is checked, inside that connection's lock. aBlock has a call of the first connection give up the line of probe or take it back, and answers when it has: then a call to another object over the first connection is answered, so nobody waits for the other's lock with the first's in hand. No lock is taken for a failure's words."
+	"A call of the other connection is held as it is checked, inside that connection's lock. aBlock has a call of the first connection give up the line of probe or take it back, and answers when it has: then a call to another object over the first connection is answered, so nobody waits for the other's lock with the first's in hand. That the lock is held all the while is looked at before and after. No lock is taken for a failure's words."
 	| beside held third after |
 	beside := self api: RemoteProbe new.
 	third := self api2: probe.
 	held := RemoteLineProbe holdNext: #echo:.
 	[third := third <- echo: 3.
 	self waitFor: (held at: 1).
+	self assertThat: held holdsTheLockOf: there2.
 	aBlock value.
 	after := beside <- enter.
-	self until: [after isSettled] orSay: 'the first connection stands while the other is held'] ensure: [(held at: 2) signal].
+	self until: [after isSettled] orSay: 'the first connection stands while the other is held'.
+	self assertThat: held holdsTheLockOf: there2] ensure: [(held at: 2) signal].
 	self check: (self valueOf: after) is: #entered.
 	^ third
 ]
@@ -106,6 +117,41 @@ RemoteLineTest >> setUp [
 { #category : #running }
 RemoteLineTest >> tearDown [
 	[others do: [:c | c first close]] ensure: [super tearDown]
+]
+
+{ #category : #'tests - arguments' }
+RemoteLineTest >> testAnAnswerIsAnArgumentOfTheOtherClients [
+	"The second client gives the object the answer of the first one's call, which waits for an argument itself. The pauses give a fault time to let the second in between: nothing else waits for them."
+	| later a b |
+	later := Promise new.
+	a := r <- echo: later.
+	self awaitOneIn: there.
+	b := (self api2: probe) <- echo: a.
+	self await: [(there2 table at: 4) = 1].
+	self pause.
+	later resolve: 7.
+	self check: {self valueOf: a. self valueOf: b} is: #(7 7)
+]
+
+{ #category : #'tests - arguments' }
+RemoteLineTest >> testOrderWhileArgumentsAreWaitedFor [
+	"The first connection's call waits for its argument, and so does one of the second; then the first sends another, which waits for nothing. It stays behind the one before it. The pauses give a fault time to let it pass: nothing else waits for them."
+	| first second a b c |
+	first := Promise new.
+	second := Promise new.
+	a := r <- add: first.
+	self awaitOneIn: there.
+	b := (self api2: probe) <- add: second.
+	self await: [(there2 table at: 4) = 1].
+	self pause.
+	c := r <- add: 2.
+	self await: [(there table at: 4) = 2].
+	self pause.
+	first resolve: 1.
+	self pause.
+	second resolve: 3.
+	self check: {self valueOf: a. self valueOf: b. self valueOf: c} is: #(1 3 2).
+	self check: (((1 to: 3) collect: [:i | self nextOf: probe log]) reject: [:x | x = 3]) asArray is: #(1 2)
 ]
 
 { #category : #'tests - called back' }
@@ -255,15 +301,16 @@ RemoteLineTest >> testACallGoesOnWhileTheOtherConnectionIsHeld [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testACancelInTheLineWhileTheOtherConnectionIsHeld [
-	"The cancel is taken before the call to the other object, which was sent after it."
-	| p waits third |
+	"The cancel is taken before the call to the other object, which was sent after it. The last call stands behind the cancelled one, so that one would have run before it."
+	| p waits third last |
 	p := r <- hold: #first.
 	self waitFor: probe entered.
 	waits := r <- add: 1.
 	self await: [(there lineOf: probe) waiting size = 1].
 	third := self whileTheOtherIsHeld: [waits cancel].
+	last := r <- echo: 4.
 	(probe gateOf: #first) signal.
-	self check: {self valueOf: p. self valueOf: third. probe log isEmpty} is: #(first 3 true)
+	self check: {self valueOf: p. self valueOf: third. self valueOf: last. probe log isEmpty} is: #(first 3 4 true)
 ]
 
 { #category : #'tests - the line' }
@@ -303,7 +350,7 @@ RemoteLineTest >> testAConnectionThatEndsLetsTheOthersOn [
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testCallsToAnAnswerKeepTheirOrder [
-	"A hundred have arrived before the answer is known there, and go to the object when it is, by the task that made the answer. That is held twice, both times inside the connection's lock: as it makes the answer, while 50 more are sent, and as the first of the hundred goes in, while 50 more are sent. The last hundred are sent when the answer is known here. All those go in by who reads the messages. The first pause lets the reader come to the lock, so that one of its calls is next when the lock is given back before the hundred are in. The second only makes the failure's words clear: a hundred that go in with no lock are red without it, but by a limit and not by the order."
+	"A hundred have arrived before the answer is known there, and go to the object when it is, by the task that made the answer. That is held twice, both times inside the connection's lock: as it makes the answer, while 50 more are sent, and as the first of the hundred goes in, while 50 more are sent. The last hundred are sent when the answer is known here. All those go in by who reads the messages. The first pause gives the reader time to come to the lock, so that one of its calls is next when the lock is given back before the hundred are in. Whether it has come is left to chance: where it has not, that fault can pass, and nothing that is right can fail. The second only makes the failure's words clear: a hundred that go in with no lock are red without it, but by a limit and not by the order."
 	| child p all guard byTask making first go |
 	child := RemoteLineProbe new.
 	probe child: child.
@@ -322,6 +369,7 @@ RemoteLineTest >> testCallsToAnAnswerKeepTheirOrder [
 		n = 1 ifTrue: [first signal. go wait]]].
 	[(probe gateOf: #first) signal.
 	self waitFor: (making at: 1).
+	self assertThat: making holdsTheLockOf: there.
 	all := all , ((101 to: 150) collect: [:i | p <- add: i]).
 	self pause] ensure: [(making at: 2) signal].
 	[self waitFor: first.
@@ -330,27 +378,29 @@ RemoteLineTest >> testCallsToAnAnswerKeepTheirOrder [
 	p value.
 	all := all , ((201 to: 300) collect: [:i | p <- add: i]).
 	self check: (self valueOf: all last) is: 300.
-	all do: [:each | each value]] ensure: [RemoteLineProbe watch: nil].
+	all do: [:each | each value]] ensure: [
+		RemoteLineProbe watch: nil.
+		go signal].
 	self check: ((1 to: 300) collect: [:i | self nextOf: child log]) asArray = (1 to: 300) asArray is: true.
 	self check: {(byTask select: [:each | each]) size. (byTask reject: [:each | each]) size} is: #(100 200)
 ]
 
 { #category : #'tests - the line' }
 RemoteLineTest >> testEachConnectionKeepsItsOrder [
-	"Two clients of one object, a connection each, and a Process each. Neither sends its second half before the first half of both is answered, so the log changes sides twice at the least."
-	| q halves ends all changes |
+	"Two clients of one object, a connection each, and a Process each. Neither sends its second half before the first half of both is answered, so the log changes sides twice at the least. A client that fails lets the other go on, and its error is the test's."
+	| q halves group ends all changes |
 	q := self api2: probe.
 	halves := {Semaphore new. Semaphore new}.
-	ends := #(1 -1) collect: [:sign |
-		TaskGroup independent spawn: [ | client mine other |
+	group := TaskGroup independent.
+	[ends := #(1 -1) collect: [:sign |
+		group spawn: [ | client mine other |
 			client := sign = 1 ifTrue: [r] ifFalse: [q].
 			mine := halves at: (sign = 1 ifTrue: [1] ifFalse: [2]).
 			other := halves at: (sign = 1 ifTrue: [2] ifFalse: [1]).
-			((1 to: 150) collect: [:i | client <- add: i * sign]) last value.
-			mine signal.
-			other wait.
+			[((1 to: 150) collect: [:i | client <- add: i * sign]) last value] ensure: [mine signal].
+			self waitFor: other.
 			self valueOf: ((151 to: 300) collect: [:i | client <- add: i * sign]) last]].
-	self check: (ends collect: [:p | p value]) asArray is: #(300 -300).
+	self check: (ends collect: [:p | p value]) asArray is: #(300 -300)] ensure: [group cancel].
 	all := (1 to: 600) collect: [:i | self nextOf: probe log].
 	self check: (all select: [:x | x > 0]) asArray = (1 to: 300) asArray is: true.
 	self check: (all select: [:x | x < 0]) asArray = ((1 to: 300) collect: [:i | i negated]) asArray is: true.
