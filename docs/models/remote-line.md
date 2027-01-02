@@ -1,0 +1,380 @@
+# Model: the line of an object
+
+One line per object, part 2 (`docs/modules/line-per-object.md`),
+2027-01-02, before any change under `kernel/Remote/`.
+`models/Sources/RemoteLineModel/` (`RemoteLine.swift` the protocol,
+`Configurations.swift` the programs and the rules' switches), tests in
+`models/Tests/RemoteLineModelTests/`, on the shared explorer (`ModelKit`).
+It runs in `just model-check`; alone:
+
+```
+cd models && swift test --filter RemoteLineModelTests
+```
+
+It is the protocol that part 5 is to build. Nothing of it is built yet:
+"today" below is the code of d58dd98b, where a line is one connection's.
+What is said of today's code is by reading, unless a run is named.
+
+## What the brief's sketch does not hold
+
+1. **Today's `admit:` can leave a needed call standing, with one
+   connection.** It lets nobody in while `returning` is not empty. Call 0
+   waits and lets call 1 in. Call 0's answer comes and it wants its place
+   back (`returning`). Call 1 now waits too, and the call that its answer
+   needs arrives: it is refused, and nobody looks again. Only a limit ends
+   it. When the needed call arrives before call 1 steps aside, all is well,
+   so a program meets it by chance. Call 0's answer has to come without
+   waiting for call 1: whoever was asked sent call 1 and answered without
+   asking for its value. The condition is not needed (when the innermost
+   wants its place back it has it at once), so the rule is to leave it out.
+   Found by the model (`theOuterReturnsFirst`, and the same over one
+   connection). Not shown by a kernel test: part 2 runs none.
+2. **A dead call of a connection that ends keeps the object for ever.** A
+   task that died of a VM error is found only by who waits for it. A cancel
+   has somebody wait (`seeOut:`); `shut:` does not, and no cancel is taken
+   after it. Today the line goes with the connection. With one line every
+   other client stands. So who ends a connection has a Process wait for its
+   group.
+3. **`start:` has the same hole.** A cancel that comes before the task is
+   written down is seen by `start:`'s second look, which cancels the task and
+   has nobody wait for it. If the task has died by then, its call stands.
+4. **`arrive:` is as open as `cancel:`.** The brief names `cancel:` as the
+   path with no exit block round it. `arrive:` admits a call, gives the lock
+   back and starts it with none either. Each message is to be taken whole.
+5. **A call can enter for a connection that has ended**, in two ways. The
+   reader looks at `closed` before the lock, and `arrive:` does not look
+   again inside it; and `settle:` of a call that runs on after the end
+   enters the calls that waited for its answer. They then stand behind
+   another client's call, after the end has taken its waiting calls out.
+   Both look inside the lock.
+6. **The connection's lock is not needed to step aside, to step back or to
+   leave.** The sketch keeps it there. Only the line's lock is needed: with
+   the connection's taken away every claim holds. To enter it is needed.
+   That is one lock less at each end of a wait.
+7. **A call that was asked to stop in its wait runs its exit blocks beside
+   the call it let in**, and a call it needed may still come in until it has
+   left. So it is today. It is "the waited chain" by the letter of rule 1;
+   see "Does not hold".
+
+## What it models
+
+Two or three connections, of which one may be home; one or two objects; up
+to four calls. Home differs in nothing but its name: an eventual send at home
+is a message of the local loop, with a reader, a lock and a group like any
+other.
+
+The Processes are the reader of each connection, the task of each call, a
+Process that waits for a cancelled task which may be dead, and those outside
+that end a connection or ask a Process to stop.
+
+All state is under a lock, so the model is one of interleavings and does not
+use `ModelKit`'s memory model. A step is one critical section of the table or
+of a line; the piece of a connection's critical section between two of those;
+one ask; or one turn of a method. Taking a connection's lock is one step with
+the first thing done under it, since nobody can see the time between.
+
+Given, and not modelled:
+
+ - The task group's rules (`docs/models/task-group.md`): a spawn into a
+   stopped group starts nothing and tells its end at once; a task reads its
+   mark at its first turn; an end is told once, as the task's last act; a
+   dead task is found by who waits for it. `group cancel` is one step.
+ - **Who needs whom.** "The answer that call 0 waits for needs call 1" is a
+   fact of the configuration. When that answer is there is one too: after
+   certain calls are over, or at any time.
+
+## The state
+
+**A line** has `active`, the call that runs or has been given its turn;
+`aside`, those that wait, the innermost last; `returning`, those of them that
+want their place back; `waiting`, in the order they entered; what each call
+of `aside` waits for. All of it is under the line's lock.
+
+**The table** of the image has, for an object, its line and the number of
+calls that use it. Both are under the table's lock.
+
+**A connection** has, under its own lock: whether it has ended; its calls;
+for each call the line it uses (`export` today), whether it was cancelled,
+whether it is over, and its task once `start:` has written that down.
+
+## The locks
+
+**Connection, then table or line, then nothing.** The brief's order holds.
+The table's lock and a line's are never held together. Inside them nothing is
+asked for: no other line, no connection, no start of a call. A connection's
+lock may be held round several of their sections, one after another. Nobody
+holds two connections' locks.
+
+## The steps
+
+"Whole" is an exit block: an ask waits for its end.
+
+**A call arrives.** By the reader, whole. Under the connection's lock: has it
+ended? (then nothing enters). The call is checked. Sent to an answer that is
+not known, it is kept with that call. Otherwise it enters.
+
+**It enters**, its connection's lock held throughout. Table: find the line or
+make one, and count the call, in one section. Line: when nobody is active,
+and nobody stands aside or the innermost needs it, it is active; otherwise it
+goes to the end of `waiting`. After the locks, if it is active: start it.
+
+**The next one is given the turn**, in the line's section in which another
+leaves or steps aside, when nobody is active. The innermost of `aside`, if it
+wants its place back, has it, and is signalled. Otherwise the first of
+`waiting` that may come in is active from that moment. Whoever gave the turn
+starts that call once every lock is given back, at the call's own connection.
+
+**It is started**, whole, as part of what gave the turn:
+
+ 1. Without a lock: has its connection ended, was it cancelled, has it
+    failed? Then it is over without a beginning, which gives the turn on.
+ 2. Spawn in the group of its own connection. In a stopped group its end is
+    told at once, and it is over as in 1.
+ 3. Under its connection's lock: write the task down and read whether it was
+    cancelled meanwhile. If so, after the lock: ask the task, and have a
+    Process wait for it.
+
+**It steps aside**, whole. Line: no longer active, last of `aside`, and what
+it waits for is written, all in one section; the next one is given the turn.
+
+**It steps back.** Line: if nobody is active and it is the innermost it is
+active; otherwise it goes to `returning` and waits for the signal. That wait
+can be asked.
+
+**It gives the line up** when it answers with a promise or was passed on,
+whole. Under its connection's lock it takes its line out of its record, so
+that it leaves once. Then it leaves.
+
+**It is over**, however it ended, whole. Under its connection's lock: if it
+is not over yet, its answer goes out; the calls that waited for the answer
+enter, or fail with it; its line is taken out of its record. Then it leaves.
+After the locks: start whoever was given a turn by any of this, one after
+another and not one inside the other.
+
+**It leaves.** Line: out of wherever it is, and the next one is given the
+turn. Then table: one user less, and with the last one the line is dropped.
+It may still have its connection's lock for this, or not.
+
+**A cancel**, by the reader, whole. Under the connection's lock: mark the
+call. Line: take it out of `waiting` if it is there. After the locks: ask its
+task and have a Process wait for it, if it has one; if it was taken out, it
+is over. One that has its turn and no task yet is left to whoever starts it.
+
+**A connection ends**, whole. Under its lock: it has ended; each of its calls
+that waits in a line is taken out. After the locks: stop the group, have a
+Process wait for it, and the calls taken out are over. A call that has begun
+is left in its line and leaves when its task has ended. One that has its turn
+and no task yet is left to whoever starts it.
+
+## The choices, and what the other one breaks
+
+| Choice | Why | The other one |
+|---|---|---|
+| The line is in a table of the image, counted by who uses it | A block has no variable for it, and `copy` of an object would share it ("As measured"). A call in a line holds its object anyway, so nothing weak is needed | In the object: not modelled |
+| The table has a lock of its own, and each line one | Two calls of two objects meet only for a moment | One lock for the table and every line: each run of it is a run of this model with steps put together, so the claims hold for it too. It takes one lock where this takes two to enter and two to leave, and every call of the image meets there. Part 7 can measure it |
+| Who gives the turn starts the call, for any connection | It is there, and in an exit block | Hand it to the reader of the call's connection: that reader takes nothing once its connection has ended, or may be asked. The turn is lost (`theGiverStarts`). A new Process for each turn would hold by reasoning; it costs a Process a turn and was not modelled |
+| The turn is given inside the line's lock, by making the call active | Nobody else can have it then, and its connection's lock is not needed | Look at the call under its connection's lock first: the line's lock is held while another is asked for, and two stand (`theLinesLockIsTheLast`) |
+| A cancel and an end take a waiting call out in the step that finds it | It is then ended by one Process only | See it there and let it leave later, as today: holds only while the mark comes before the look and a second end does nothing |
+
+## Claims
+
+1. **No two calls inside one object**, but one that a waiting call's answer
+   needs beside that call, and so on inward. In every state. A call is inside
+   from its method's beginning to the end of its exit blocks.
+2. **No turn is lost.** A line with somebody waiting has somebody inside who
+   will leave it, and a call that the innermost needs is let in. At every end.
+3. **Calls begin in order.** In the order they entered the line, whichever
+   connection brought them, and each connection's in the order they arrived;
+   but for a call that one standing aside needs.
+4. **A line is in the table exactly while a call uses it.** No call is ever
+   in a line that the table does not have, so there are never two for one
+   object; and none is left behind.
+5. **Nothing stands for ever.** When nothing can move, nobody waits for a
+   lock and every call that arrived is over, but for those the configuration
+   says stand.
+6. **A call begins once at the most and ends once**, and never begins after
+   its end.
+7. **A call of a connection that has ended stands behind nobody.** At every
+   end none waits in a line. This one is added to the brief's.
+
+That no run goes on for ever is looked for apart (`FairCycles.swift`): in the
+20 configurations under 300 000 states there is no cycle at all.
+
+## Results
+
+All claims hold in the 24 configurations. The suite takes 7.5 s alone (9.1 s
+with its start, 52 s of processor time, 1.3 GB at its largest;
+`~/kajo-scratch/line-per-object/part2/tests-2.txt`). `model-check` as a whole
+is in "Run".
+
+| Configuration | What it has | States |
+|---|---|--:|
+| `twoClients` | Two connections, a call each to one object | 864 |
+| `threeClients` | Two connections and home; one sends twice | 394216 |
+| `twoObjects` | Two connections call two objects, in opposite orders | 186134 |
+| `theNextsConnectionEnds` | A connection ends with its call in a line between two of another's | 36420 |
+| `theNextIsCancelled` | The same call is cancelled | 19705 |
+| `theNextStandsAndIsCancelled` | The same, and only an ask would end its method | 10456 |
+| `aReaderIsAsked` | The same, and the reader that takes the cancel is asked to end | 46945 |
+| `whoStepsAsideIsCancelled` | A call that waits and lets another in is cancelled; a stranger is there | 439804 |
+| `whoAnswersWithAPromiseIsCancelled` | A call that answers with a promise is cancelled | 4592 |
+| `calledBack` | Called back by another connection; a stranger at home | 72944 |
+| `calledBackPastItsOwn` | Called back by its own connection, past an earlier call of that one | 133 |
+| `theOuterReturnsFirst` | The call let in waits too, and the outer one's answer comes first | 11333 |
+| `asksTwice` | Two waits with a call for each, and a stranger | 25891 |
+| `anAnswerKnownLate` | A call to an answer not yet known, one sent after it, one of another connection | 34492 |
+| `anAnswerKnownAfterTheEnd` | The same, and the connection ends; another's call stands at the object | 39068 |
+| `itsConnectionEndsWhileItRuns` | A connection ends with a call that runs and one that waits in the line | 15455 |
+| `itsConnectionEndsWhileItWaits` | It ends with a call that stands aside and has let another's in; a stranger | 791796 |
+| `itEndsWhileItWaitsForNobodyHere` | The same with nobody let in | 10049 |
+| `itEndsBehindOneThatStands` | It ends with a call behind another's that stands | 3115 |
+| `aCallClosesItsConnection` | A served call closes its own connection | 3514 |
+| `whoClosesIsAsked` | Who closes is asked to end, and a second one closes | 130670 |
+| `cancelledAsItEnds` | Two end a connection at once, and its call is cancelled | 567333 |
+| `dies` | A call's Process dies of a VM error, and the call is cancelled | 2596 |
+| `diesAndItsConnectionEnds` | The same, and its connection ends instead | 5617 |
+
+### The five windows
+
+Each is reached: the states in it are counted, and the test fails at none.
+
+| Window | Reached in | States in it |
+|---|---|--:|
+| 1. Its connection ends | `theNextsConnectionEnds` | 1998 |
+| 1, second form: who gave the turn is asked | `whoStepsAsideIsCancelled` | 8816 |
+| the same | `whoAnswersWithAPromiseIsCancelled` | 72 |
+| the same, in a reader | `aReaderIsAsked` | 1189 |
+| 2. A line is found as its last call leaves | `twoClients` | 26 |
+| 3. The needed call is there first | `calledBack` | 1680 |
+| 4. A call that has its turn is cancelled | `theNextIsCancelled` | 348 |
+| 5. A connection ends with its call inside, which runs | `itsConnectionEndsWhileItRuns` | 1406 |
+| the same, which stands aside | `itsConnectionEndsWhileItWaits` | 141048 |
+
+| Window | Rule off | Finds | Steps | What happens |
+|---|---|---|--:|---|
+| 1. A turn that is lost | `aTurnAtAnEndedConnectionGoesOn` (today's `start:`) | claim 2 | 22 | The call has its turn, its connection ends, `start:` returns |
+| 1, second form | `stepAsideIsWhole` | claim 2 | 34 | Who steps aside gives the turn and is asked before it starts the call |
+| | `leaveLineIsWhole` | claim 2 | 26 | The same, as a call answers with a promise |
+| | `takingIsWhole` (today's reader) | claim 2 | 17 | `arrive:` admits a call and is asked before it starts it |
+| | the same, asked in `cancel:` only, the call seen in the line as today | claim 2 | 35 | The cancelled call has its turn by the time it leaves, and the reader is asked before it gives it on |
+| | the same, the call taken out | claims 5, 4 | 39 | No turn is lost, but the call is never over and its line is left behind |
+| 2. Two lines for one object | `findingCounts` | claim 4 | 16 | Found, dropped by the last to leave, entered |
+| | `theCountDropsTheLine` | claim 4 | 16 | Idle as its last call leaves, found, dropped |
+| 3. A wait as its call arrives | `saysWhatItWaitsForInTheStep` | claim 2 | 24 | The needed call is there first. It is looked at before the line knows that it is needed |
+| | `comesInBesideOneThatReturns` (today's `admit:`) | claim 2 | 34 | Finding 1 |
+| 4. A cancel of a call being given its turn | `startLooksAgain` | claim 5 | 33 | `start:` has looked, the cancel finds no task, nobody asks the task |
+| | `takesOutAndDoesNotLook` and `marksBeforeItLooks`, both | claims 6, 1 | 27 | Seen in the line, given its turn, looked at by `start:`, marked: ended by one Process and begun by another |
+| 5. A connection ends with its call inside | `leavesWhenItsTaskHasEnded` | claim 1 | 19 | The next client's call begins beside its exit blocks, whether it ran or stood aside |
+
+### The other rules, each off
+
+| Rule off | Finds | Steps | What happens |
+|---|---|--:|---|
+| `theGiverStarts` | claim 2 | 27 | See the choices |
+| `startsAtItsOwnConnection` (`self start:`, as today) | claim 5 | 30 | The task is in the giver's group. The end of its own connection does not stop it |
+| `startsAfterTheLocks` | claim 5 | 45 | Two that leave two lines each start the other's call with their own connection's lock in hand |
+| `theLinesLockIsTheLast` | claim 5 | 19 | One has the line and wants the connection, the other the reverse |
+| `tableAndLineAreApart` | claim 5 | 15 | Entering holds the table round the line, leaving the line round the table |
+| `entersUnderTheLock` | claims 3, 7 | 25 | A call sent after an answer enters before one that waited for that answer. And one enters after the end of its connection |
+| `waitedForComesIn` | claim 5 | 23 | No re-entry: called back, it stands |
+| `onlyTheWaitedForComesIn` | claim 1 | 18 | A stranger comes in beside one that waits |
+| `theEndTakesOutWhoWaits` | claim 7 | 19 | The ended connection's call stands behind another's |
+| `enteringLooksAtTheEnd` | claim 7 | 19 | Finding 5 |
+| `theEndSeesTheDead` | claim 2 | 20 | Finding 2 |
+| `startSeesTheDead` | claim 5 | 30 | Finding 3 |
+| `shutIsWhole` | claim 5 | 21 | Who closes is asked after "ended" is written and before the group is stopped. A second `close` does nothing |
+
+### What is not a rule
+
+Off, nothing breaks in any of the 24 configurations
+(`part2/scan-off.txt`, `scan-off2.txt`; the tests repeat it in the 20
+smaller ones).
+
+| Off | Why |
+|---|---|
+| `stepsHoldTheConnection`, `leavesUnderItsConnectionsLock` | Finding 6. The line's lock is enough |
+| `stepBackIsWhole` | Who is asked there is still in `aside` or active, and leaves at its end |
+| `leavingGivesTheTurn` | Leaving and the turn may be two sections, if both are in one exit block and a newcomer stands behind who waits |
+| `newcomersStandBehind` | While leaving and the turn are one section, nobody waits in a line that is free. With both off claim 3 breaks. Keep one; the model's choice is the one section |
+| `settlesOnce` | A call that is taken out is ended by nobody else. Where a cancel only sees it, two end it, and claim 6 breaks without this |
+| `takesOutAndDoesNotLook`, `marksBeforeItLooks` | Either is enough; window 4 |
+
+`settlesOnce` and `newcomersStandBehind` are never asked with the other
+answer here. They are cheap, and a guard against what the model does not have;
+they have no test of their own that could fail.
+
+## Does not hold
+
+Two tests keep these, so that a change is seen.
+
+ - **A Process that is ended where it stands while it gives a turn on, or
+   with a lock in hand** (a VM error in the connection's own code, or the
+   bound of `Process>>terminate`, about 1000 ms). The turn is lost: claims 2, 4
+   and 5 (`killedWhereItStands`). Waiting for the dead task does not help: its
+   call is over already. Today that stops one connection's calls to the
+   object; with one line it stops every client's. No way to mend it is
+   offered.
+ - **Exit blocks with nobody beside them.** Finding 7
+   (`exitBlocksAlone`). To wait for the place back first would put a wait that
+   no ask ends before the exit blocks.
+
+## What part 4 would add
+
+**A call that is in the line and has no turn yet** because an argument is not
+there. Nothing here has it: a call in `waiting` can begin when its turn
+comes. It needs:
+
+ - a mark on a call in `waiting`, "not ready", under the line's lock, and a
+   turn that passes such a call by, with whatever rule of order is chosen (a
+   second clause in who may come in, and claim 3 written again);
+ - a new step, "ready", by whoever settles the last argument. It clears the
+   mark and **gives the turn**, as leaving does: it is whole, and starts the
+   call after the locks;
+ - taking a call out of `waiting` then gives the turn too, in a cancel and in
+   an end: the one behind it may have waited for it alone. Here that step
+   gives no turn, and need not;
+ - an argument that breaks: the call is over from `waiting`, as by a cancel.
+
+**A wait through a group** needs more than one wait for a call. Here a call
+has one Process and waits for one thing (`waitsOn` is one variable). When its
+tasks wait beside it, the line has to know a set, and when the call stands
+aside has to be said: the model has to change with that design.
+
+## Notes for who builds it
+
+ - Who gives a turn can have to end a call of another connection. Both
+   `start:` and `settle:` are then that connection's: the lock, the answer
+   and the group. Today's `over:` sends both to `self`.
+ - The test "is it to run" in `over:`'s loop has to ask whether the call's
+   connection has ended as well, or `start:` and `over:` nest, a level for
+   each such call.
+ - An end may take all its waiting calls out of one line in one section: a
+   coarser step, so the claims hold. One by one, each is a search of
+   `waiting`.
+ - An export needs its own count of its connection's calls in the line, under
+   the connection's lock, for when it may be dropped (CALL-6).
+
+## Not modelled
+
+ - That the Smalltalk does what the model says.
+ - The chain and its numbers, `needsAnyOf:`, what a peer may claim.
+ - `#noLine` calls, which use no line; the counts of references; the other
+   tables of a connection; the limit, which is a cancel here.
+ - A call passed on (`passOn`): it gives the line up as one that answers with
+   a promise does. That its message is sent in its place is not looked at.
+ - A wait inside an exit block, and a call with more than one Process.
+ - The class whose calls give the line up (rule 5 of the brief).
+ - An error inside a step, and a Process that dies anywhere but in a method,
+   other than in `killedWhereItStands`.
+ - More than four calls, three connections, two objects. Two connections that
+   stand because their programs wait for each other's objects: that is the
+   program's.
+ - That something happens soon.
+
+## Run
+
+2027-01-02, swift.org Swift 6.4.4, as `model-check` runs it (`cd models &&
+swift test`): every suite passes, 240 tests, in 78 s with the build
+(`~/kajo-scratch/line-per-object/part2/all-models-1.txt`). This model's 29
+tests are 7.3 s of that. The night before, without it, the gate took 62 s;
+its bound is 3600 s.

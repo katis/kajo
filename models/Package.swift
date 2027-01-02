@@ -39,5 +39,9 @@ let package = Package(
         // (docs/models/task-group.md).
         .target(name: "TaskGroupModel", dependencies: ["ModelKit"], swiftSettings: optimized),
         .testTarget(name: "TaskGroupModelTests", dependencies: ["TaskGroupModel"]),
+        // One line per object, part 2: the line of a remote object, for all
+        // its connections (docs/models/remote-line.md).
+        .target(name: "RemoteLineModel", dependencies: ["ModelKit"], swiftSettings: optimized),
+        .testTarget(name: "RemoteLineModelTests", dependencies: ["RemoteLineModel"]),
     ]
 )
