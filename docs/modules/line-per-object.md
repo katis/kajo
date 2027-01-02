@@ -1234,3 +1234,47 @@ go into the repository with part 3.
    connections' locks. Neither the brief nor the page says it.
  - The new primitive for 16 random bytes through `Platform/`, with its
    INVARIANTS row and what a seeded build does.
+
+## Decided after part 2 (2027-01-02)
+
+By the main session, on "As modelled" and the nine readings. What the
+build agent of part 3 may overturn is marked; it says so first, with a
+reason.
+
+ - **Part 3 changes nothing in who comes in at home and within one
+   connection.** Every program that answers today answers after it,
+   and every program that stands today for a reason other than the
+   lost chain stands after it. Part 3 gives the line, across
+   connections, what the chain of integers gives it within one.
+ - **A number names its question's promise for as long as that promise
+   lives**, and not only while the question is open. This amends "it
+   leaves the table with its question. An old number names nothing" of
+   "Decided after part 1": read to the letter, that makes a program
+   stand that answers today
+   (`testCalledBackForAQuestionThatIsAnswered`, above: the awaited
+   promise has the promise of an answered question among its
+   `sources`, and the call back was sent for that question). So: the
+   number is looked up as the call arrives; what it names is the
+   promise of its question and the call that asked; the comparison is
+   today's (the awaited promise, or one that it leads to through
+   `sources`, is a named one, and the arriving call was sent for the
+   waiting one). The table holds the promise weakly, so a number is
+   gone with its promise. A number by itself lets nobody in: it counts
+   only where what a waiting call awaits leads to its promise. May be
+   overturned, with the program that shows why.
+ - **The "sent for the waiting one" condition is kept**, in one place
+   that the prompt names, until the owner has answered whether what a
+   waiting call waits for may come in whoever sent it (`docs/OPEN.md`,
+   "With the owner").
+ - **The table of numbers is the image's**, since a number made with a
+   question over one connection comes back over another. Where its
+   lock stands in the order of "As measured" (nobody holds two
+   connections' locks) is part 3's to say, first in its hand-back, and
+   the model's page follows if the order changes. May be overturned.
+ - **The tests part 3 owes** are the eight of the model's page and the
+   three of "For part 3, from part 2's last reading", eleven, each red
+   with the fault it names. The programs in scratch are material, not
+   text to copy unread.
+ - **What is not mended by part 3**, and is said so in its hand-back if
+   it meets them: the programs under "Does not hold" on the model's
+   page, the wait for a promise found in an answer, the dead leader.
