@@ -966,7 +966,7 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 and 7 on 75c6dc95)
+## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 8 on 75c6dc95)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
@@ -990,7 +990,8 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
    task that dies after it. By reading, a Process that dies as it leads the
    wait of the connection's group is not got past by who waits next, so a wait
    for the group does not find it, and the other calls of that connection that
-   wait there are not woken either, today: part 5 has to look at that.
+   wait there are not woken either. That is a fault today, with one connection,
+   read and not shown: part 5, or a mend before it, has to look at it.
  - **`arrive:` needs the exit block as much as `cancel:` does.** Each message
    is to be taken whole.
  - **A call can enter a line after its connection has ended**: `settle:` and,
@@ -1028,21 +1029,23 @@ page.
 
 ### Claims and rules
 
-Eight claims, the brief's and two more: a call of a connection that has ended
-stands behind nobody, and a call that nobody ended is answered. They hold in 41
-configurations, the largest of 791 796 states. The five windows are each reached. Each rule taken out breaks a claim,
+Eight claims, the brief's five and three more: a call begins once at the most
+and ends once; a call of a connection that has ended stands behind nobody; and
+a call that nobody ended is answered. They hold in 46 configurations, the
+largest of 791 796 states. The five windows are each reached. Each rule taken out breaks a claim,
 but for eight sentences that are not rules by themselves; the page lists them,
 with the pairs of which one is needed.
 
 ### For the later parts
 
- - **Part 3 must keep that need is transitive.** The outermost call has to see
-   every call made for its question, however far in. A call carries the numbers
-   of every question it was sent for, and not the last only. With a number that
-   is looked up to one question only claim 1 fails: call 0 lets call 1 in, which
-   lets call 2 in; call 1 is cancelled or its connection ends; call 2 is inside
-   beside call 0, which does not know it. Only a program that ends the middle
-   call shows it (`needThatDoesNotGoOn` in the model).
+ - **Part 3 must keep that a wait can tell every call made for its question,
+   however far in.** A call carries the numbers of every question it was sent
+   for, and not of the last only. Else a call back stands, with nobody
+   cancelled: call 0 of one object waits for call 1 at another, which waits for
+   call 2 back at the first. **The test it owes is that one**, or one where the
+   call in the middle answers with a promise. A test with one object where each
+   call waits in turn passes with the fault, cancelled or not
+   (`docs/models/remote-line.md`, "What part 3 must keep").
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
    line's lock, a step "ready" that gives the turn, and a turn given also when
    a waiting call is taken out. A wait through a group needs more than one
@@ -1054,7 +1057,8 @@ with the pairs of which one is needed.
    the end); CALL-16 (also when the connection ends, or the cancel came before
    the task was written down). New ones: a turn that was given is started or
    given on, whoever is asked, cancelled or closed; a call is ended only for its
-   own connection's end (one client's end drops no other client's call); a line is in the table
+   own connection's end (one client's end drops no other client's call); leaving
+   and giving the turn are one section of the line; a line is in the table
    exactly while a call uses it; the order of the locks. CALL-8 is part 3's:
    it has both halves since decision 173. That **only the innermost** lets a
    call in is a rule of its own (`onlyTheInnermostLetsIn`): part 3 writes that
