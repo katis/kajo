@@ -966,7 +966,7 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 8 on 75c6dc95)
+## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
@@ -974,6 +974,14 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
 
 ### What is not known, and what did not hold
 
+ - **Not known, and to be decided with the argument's wait (part 4)**: what the
+   line does when a call waits for one that was sent to an answer, and the call
+   that makes that answer stands behind it in the same line. That one is needed
+   and its chain does not say so, since it carries its own sender's. Claim 2
+   does not hold there with every rule on, and the program stands until its
+   limit today, with one connection: 3 launches of 3, the main session's, in a
+   scratch subclass. Option B's number does not reach it either. This side does
+   know it: the needed call is kept with the one that makes the answer.
  - **Not known**: what the locks cost; whether one lock for the table and
    every line would be cheaper (its claims hold, by reasoning); a wait with
    more than one Process in a call, and a wait in an exit block, which the
@@ -1013,7 +1021,9 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
  - **Not held by the protocol**: a Process ended where it stands as it gives
    the turn on stops every client of the object, where today it stops one
    connection's. And a call asked to stop in its wait runs its exit blocks
-   beside the call it let in, as today.
+   beside the call it let in, as today. And a call can begin after its
+   connection has ended, in the step between "ended" and the stop of the group,
+   as today; it is stopped at once.
 
 The rest of the sketch holds: the order "connection, then table or line, then
 nothing"; the count of users; entering under the connection's lock; a call
@@ -1031,9 +1041,9 @@ page.
 
 Eight claims, the brief's five and three more: a call begins once at the most
 and ends once; a call of a connection that has ended stands behind nobody; and
-a call that nobody ended is answered. They hold in 46 configurations, the
+a call that nobody ended is answered. They hold in 50 configurations, the
 largest of 791 796 states. The five windows are each reached. Each rule taken out breaks a claim,
-but for eight sentences that are not rules by themselves; the page lists them,
+but for nine sentences that are not rules by themselves; the page lists them,
 with the pairs of which one is needed.
 
 ### For the later parts
@@ -1043,18 +1053,23 @@ with the pairs of which one is needed.
    for, and not of the last only. Else a call back stands, with nobody
    cancelled: call 0 of one object waits for call 1 at another, which waits for
    call 2 back at the first. **The test it owes is that one**, or one where the
-   call in the middle answers with a promise. A test with one object where each
+   call in the middle has left the line, by its end or with a promise, and what
+   it sent is still waited for. A test with one object where each
    call waits in turn passes with the fault, cancelled or not
    (`docs/models/remote-line.md`, "What part 3 must keep").
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
-   line's lock, a step "ready" that gives the turn, and a turn given also when
-   a waiting call is taken out. A wait through a group needs more than one
+   line's lock, a step "ready" that gives the turn, and a look at the step
+   between taking a waiting call out and its leaving, which gives the turn. The
+   wait for a call whose answer's maker stands behind (above) is decided with
+   it. A wait through a group needs more than one
    wait for a call. Both change the model in the same commit.
  - **Part 5 owes these rows** in `docs/INVARIANTS.md`: CALL-7 written again
    (one line for an object, for every connection and home, and the order
    there); CALL-15 (an ended connection's waiting calls leave every line at
    once, one that has begun leaves when its task has ended, none enters after
-   the end); CALL-16 (also when the connection ends, or the cancel came before
+   the end; but "no call of a line begins" says more than holds: one that was
+   started as the connection ended may begin, and is stopped); CALL-16 (also
+   when the connection ends, or the cancel came before
    the task was written down). New ones: a turn that was given is started or
    given on, whoever is asked, cancelled or closed; a call is ended only for its
    own connection's end (one client's end drops no other client's call); leaving
