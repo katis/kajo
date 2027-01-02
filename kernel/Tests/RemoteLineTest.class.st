@@ -19,11 +19,13 @@ RemoteLineTest >> api2: anObject [
 
 { #category : #private }
 RemoteLineTest >> aside: aBlock orSay: aString [
-	"aBlock in a Process of its own, and the wait for its end: what it does may need a lock that is stuck, and then the test fails with its words and does not stand there itself."
-	| done |
+	"aBlock in a Process of its own, and the wait for its end: what it does may need a lock that is stuck, and then the test fails with its words and does not stand there itself. An error of aBlock is the test's, at once: it is not waited for to the ceiling and then said of a lock."
+	| done error |
 	done := false.
-	[aBlock value. done := true] fork.
-	self until: [done] orSay: aString
+	[[aBlock value] on: Error do: [:e | error := e].
+	done := true] fork.
+	self until: [done] orSay: aString.
+	error isNil ifFalse: [self fail: 'the block that was set aside raised ' , error printString]
 ]
 
 { #category : #private }
