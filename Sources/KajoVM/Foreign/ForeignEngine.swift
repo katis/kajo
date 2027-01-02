@@ -262,6 +262,13 @@ public struct ForeignTestSwitches: Sendable, Equatable {
     /// method, the structures' classes and their layouts are rooted after
     /// the opening, where a layout let go of meanwhile is another object.
     public var resolveRootsLate = false
+    /// The broken variant of "a host's spawn takes no stop" (`VM.id(of:)`):
+    /// `ShellVM.spawn` until 2027-01-02, which read the new Process's id
+    /// with the world stopped, after the Process was ready. A stop waits
+    /// for a worker in a blocking region, so a spawn beside a view call
+    /// lasted as long as the call, and one whose Process made a view call
+    /// that waited for the spawner never returned.
+    public var spawnStopsForItsId = false
     /// Tests (docs/modules/blocking-epoch.md): called on the resolving
     /// worker's own thread inside the blocking region in which a library is
     /// opened, before it is (a test holds the opening there). (Last: no
@@ -291,7 +298,8 @@ public struct ForeignTestSwitches: Sendable, Equatable {
             && a.structureNeverStale == b.structureNeverStale && a.structureMadeAfter == b.structureMadeAfter
             && a.structureHeldLate == b.structureHeldLate && a.structureComparedOnce == b.structureComparedOnce
             && a.watcherCountEndsAtSleep == b.watcherCountEndsAtSleep
-            && a.resolveRootsLate == b.resolveRootsLate && (a.whileOpening == nil) == (b.whileOpening == nil)
+            && a.resolveRootsLate == b.resolveRootsLate && a.spawnStopsForItsId == b.spawnStopsForItsId
+            && (a.whileOpening == nil) == (b.whileOpening == nil)
     }
     /// The away rules these switches turn off.
     var awayRules: AwayRules {

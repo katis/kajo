@@ -173,6 +173,7 @@ let switchTable: [String: SwitchRow] = [
     // The watcher's count across its sleep (docs/modules/watcher-count-across-sleep.md).
     "ForeignTestSwitches.watcherCountEndsAtSleep": .test("ForeignWaitedCountTests.swift", "theCountOutlivesTheWatchersSleep"),
     "ForeignTestSwitches.mainTurnUnbounded": .test("ForeignMainWorkerTests.swift", "aCloseWhileTheMainWorkerIsHeldInATurnGivesUpByName"),
+    "ForeignTestSwitches.spawnStopsForItsId": .test("ForeignMainWorkerTests.swift", "aSpawnWhileTheMainWorkerIsHeldInAViewCallReturns"),
     "ForeignTestSwitches.noDeadlineAfterCall": .test("ForeignMainWorkerTests.swift", "aTurnOfCallsEndsAtItsDeadline"),
     "ForeignTestSwitches.mainThreadNotChecked": .test("ForeignMainThreadTests.swift", "aMarkedBindingOffTheMainWorkerIsRefused"),
     "ForeignTestSwitches.mainThreadThreadNotChecked": .test("ForeignMainThreadTests.swift", "aMainWorkerTurnedOffTheMainThreadRefusesAMarkedCall"),

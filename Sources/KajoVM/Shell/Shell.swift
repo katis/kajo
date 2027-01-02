@@ -897,7 +897,9 @@ public final class ShellVM: @unchecked Sendable {
         guard let args = hostValues(arguments) else { return nil }
         defer { for a in args where a.isObject { vm.release(a) } }
         guard let p = vm.spawn(receiver: rcv, selector: selector, arguments: args, priority: priority, main: main) else { return nil }
-        let id = vm.inspect { $0.load(p, ProcessLayout.id).smallIntegerValue }
+        // No stop here: the Process is ready, and the main worker may be in
+        // its first view call already (`VM.id(of:)`).
+        let id = vm.id(of: p)
         heldLock.lock()
         held[id] = p
         heldLock.unlock()

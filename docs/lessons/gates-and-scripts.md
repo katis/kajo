@@ -201,3 +201,7 @@ the next person does.
    `pgrep` that none is left: `seq 1 0` counts down on the Mac, and two
    loops stood beside a cost run and a set of "alone" runs
    (decision 170).
+ - The sample a gate takes of a process it leaves behind named a hang's
+   cause in one reading: both waiting threads, each with its file and
+   line. Read it before a rerun; a rerun of a hang seen once in many runs
+   shows nothing (decision 172).

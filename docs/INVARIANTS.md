@@ -344,6 +344,7 @@ work.
 | HOST-8 | The image names a file to save, never a folder; the host decides where it lands, and no link moves the write. | AGENTS.md, image-save-path.md | `test SavePathTests.swift everyNameTheRuleRefusesIsAValueAndNothingIsWritten`, `test SavePathTests.swift aLinkPlantedDuringASaveDoesNotMoveTheWrite` |
 | HOST-9 | The file primitives reach no file outside the sources directory, through any component. | vm-teardown.md | `test LiveClassTests.swift theFilePrimitivesStayInTheirDirectory` |
 | HOST-10 | A Release app holds no transport, no compiler and no shell mode, and an iOS app never holds the compiler. | ADR 0014 | `gate new-check`, `gate apps` |
+| HOST-11 | A host's `spawn` takes no stop of the world: it returns while a worker is in a blocking region (a view call that lasts). | decision 172 | `variant ForeignTestSwitches.spawnStopsForItsId`, `test ForeignMainWorkerTests.swift aSpawnWhileTheMainWorkerIsHeldInAViewCallReturns` |
 
 ## DEV: the development protocol, trust
 

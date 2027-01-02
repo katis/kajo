@@ -333,6 +333,90 @@ extension ForeignCSuites {
             #expect(after && turnerLeft)
         }
 
+        /// `ShellVM.spawn` from another thread returns while the main worker
+        /// is held in a view call (a blocking region, which a stop waits
+        /// for): it takes no stop. The broken variant (`spawnStopsForItsId`,
+        /// the spawn until 2027-01-02) reads the new Process's id with the
+        /// world stopped and does not return while the view call lasts.
+        /// Found by a fast gate cut off at its bound: the test above spawned
+        /// a Process whose view call waits for the test, the turner ran it
+        /// before the spawn's stop, and each waited for the other.
+        ///
+        /// The first Process is spawned before there is a turner, so nothing
+        /// runs it beside its own spawn: the order is made, not met.
+        @Test(arguments: [false, true])
+        func aSpawnWhileTheMainWorkerIsHeldInAViewCallReturns(broken: Bool) throws {
+            var sw = ForeignTestSwitches()
+            sw.spawnStopsForItsId = broken
+            final class Hold: @unchecked Sendable {
+                let entered = Atomic<Bool>(false)
+                let gate = DispatchSemaphore(value: 0)
+            }
+            let hold = Hold()
+            var callbacks = TestShell().callbacks
+            callbacks.views = { _ in
+                hold.entered.store(true, ordering: .sequentiallyConsistent)
+                hold.gate.wait()
+                return .int(1)
+            }
+            var o = Headless.Options()
+            o.heapMiB = 256
+            o.workers = 2
+            o.foreign = ForeignConfig(engine: KajoForeign.engine, libraries: ["kajo-test": foreignTestLibrary], switches: sw,
+                                      mainThreadStandsIn: true)
+            let vm = try ShellVM(image: foreignImage, options: o, callbacks: callbacks)
+            vm.start()
+            // A throw in the middle lets go of what the test holds: the gate
+            // is opened, the turner stopped and the VM closed.
+            final class Ending: @unchecked Sendable { var turner: MainTurner?; var done = false }
+            let ending = Ending()
+            defer {
+                if !ending.done {
+                    hold.gate.signal()
+                    ending.turner?.stop(within: awayBound)
+                    _ = vm.close()
+                }
+            }
+            let p = try spawnExpr(vm, "View primCall: #get handle: 1 with: #(1). 0", main: true)
+            let turner = MainTurner(vm)
+            ending.turner = turner
+            let t0 = Date()
+            while !hold.entered.load(ordering: .sequentiallyConsistent) && Date().timeIntervalSince(t0) < awayBound { usleep(500) }
+            printLargestMargin("foreign.main.spawnBeside.entered", .deadline, value: Date().timeIntervalSince(t0), bound: awayBound)
+            let entered = hold.entered.load(ordering: .sequentiallyConsistent)
+            try #require(entered, "the view call was never entered")
+            final class Box: @unchecked Sendable { var second: ShellProcess? }
+            let box = Box()
+            let w = onAnotherThread { box.second = vm.spawn("evaluate:", receiver: "Compiler", arguments: [.string("3 + 4")]) }
+            let within = w.within(awayPrompt)
+            hold.gate.signal()
+            let after = within || w.after(awayBound)
+            var answer: ShellValue? = nil
+            if after, let q = box.second {
+                let t1 = Date()
+                while vm.state(of: q) != .terminated && Date().timeIntervalSince(t1) < awayBound { usleep(500) }
+                printLargestMargin("foreign.main.spawnBeside.second", .deadline, value: Date().timeIntervalSince(t1), bound: awayBound)
+                answer = vm.result(of: q)
+                vm.release(q)
+            }
+            let t2 = Date()
+            while vm.state(of: p) != .terminated && Date().timeIntervalSince(t2) < awayBound { usleep(500) }
+            printLargestMargin("foreign.main.spawnBeside.first", .deadline, value: Date().timeIntervalSince(t2), bound: awayBound)
+            let firstEnded = vm.state(of: p) == .terminated
+            vm.release(p)
+            let turnerLeft = turner.stop(within: awayBound)
+            _ = vm.close()
+            ending.done = true
+            print("foreign main-worker spawn beside a view call broken=\(broken) within=\(within) after=\(after) answer=\(String(describing: answer)) firstEnded=\(firstEnded) turnerLeft=\(turnerLeft)")
+            if broken {
+                #expect(!within, "the broken variant's spawn returned while the view call held the main worker")
+            } else {
+                #expect(within, "the spawn did not return within \(awayPrompt) s while the main worker was held in a view call")
+            }
+            #expect(after && firstEnded && turnerLeft)
+            if case .int(let n)? = answer { #expect(n == 7) } else { Issue.record("the second Process answered \(String(describing: answer))") }
+        }
+
         /// A main-affine loop of calls of 200 µs each in 1 ms turns: a turn
         /// ends at the first poll after the call that passed its deadline,
         /// so one turn makes few calls (the turn's own time bounds it).

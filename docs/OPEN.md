@@ -775,6 +775,11 @@ Numbers with no cause:
 
 ## Not verified, said once
 
+A host's spawn takes no stop (172): the hang it answers was seen once (a
+fast gate by day, 2027-01-02, on a9aa4918) and is not reproduced as it
+happened; the cause is read from the gate's sample of the process it
+left and shown by the new test's broken case. No night, no sanitizer and
+no weekly run has run the fix.
 The long chain's own limit (171): the fast gate ran it, the
 sanitizer's build the one test alone, and one green night
 (2027-01-02) with the test left out of the tier as before; no weekly

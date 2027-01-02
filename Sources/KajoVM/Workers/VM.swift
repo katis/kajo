@@ -708,6 +708,19 @@ private func flags(_ n: Int) -> UnsafeMutablePointer<Bool> {
         }
     }
 
+    /// The id of Process `p`, read inside the VM and with no stop: it is
+    /// stored once, when the Process is made. A host's spawn reads it after
+    /// the Process is ready, when a worker may already run it, so the read
+    /// must not wait for that worker. The broken variant
+    /// (`ForeignTestSwitches.spawnStopsForItsId`) reads it with the world
+    /// stopped, which waits for a worker in a blocking region.
+    func id(of p: Oop) -> Int64 {
+        if unsafe state.pointee.life.foreign.switches.spawnStopsForItsId {
+            return inspect { $0.load(p, ProcessLayout.id).smallIntegerValue }
+        }
+        return unsafe host { _ in image.om.load(p, ProcessLayout.id).smallIntegerValue }
+    }
+
     func state(of p: Oop) -> ProcessState {
         unsafe host { _ in
             unsafe schedLock(state)

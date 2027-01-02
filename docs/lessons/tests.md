@@ -945,3 +945,9 @@ the next person does.
  - A test that throws in the middle lets go of what it holds: a
    `defer` opens its gates, joins its threads and ends its VM, and what
    can fail (a pipe made) comes before the VM starts (decision 170).
+ - A test that holds a worker on a gate of its own and then calls the
+   host is calling beside what it holds. If anything in that call stops
+   the world, the call waits for the test's gate and the test for the
+   call. The holder is started after the calls that need not meet it, so
+   the order is made; here the host call had a stop it did not need
+   (decision 172).
