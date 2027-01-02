@@ -12,12 +12,13 @@ Nothing here blocks work.
 
 1. Remote messages (`docs/modules/remote-and-isolates.md`): the call's
    classes are kernel classes and the arrow takes every receiver
-   inside one image (168). To be briefed, in this order, each from the
-   owner's answers of 2026-12-30: one line per object for all its
-   connections and at home (with what the chain of a re-entry means
-   across connections, the stepping aside for an argument's promise,
-   and a class to inherit from whose calls give the line up at a
-   wait); `fork` joins the group, with a root group for the app (D1);
+   inside one image (168). In this order, each from the owner's
+   answers of 2026-12-30: one line per object for all its connections
+   and at home (briefed, `docs/modules/line-per-object.md`: with what
+   the chain of a re-entry means across connections, the stepping
+   aside for an argument's promise, and a class to inherit from whose
+   calls give the line up at a wait); to be briefed after it: `fork`
+   joins the group, with a root group for the app (D1);
    then the checker's one rule for the arrow, and a model of the two
    tables before any wire. The cost is read again with the line's
    module: 33.4 microseconds with one worker on a8e71041 and not since
