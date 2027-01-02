@@ -20,7 +20,7 @@ Nothing here blocks work.
    calls give the line up at a wait). Its parts 1 and 2 are done:
    the tests and "As measured", and a model of the line as it is to be
    built (`docs/models/remote-line.md`, 45 tests over 52
-   configurations, six readings; "As modelled" in the brief says what
+   configurations, eight readings; "As modelled" in the brief says what
    each later part owes). Two mends of the kernel came out of the
    model's readings (173, 174). Next is part 3, the chain with its
    number, then the waits, and the line last ("Decided after part 1"
@@ -63,6 +63,20 @@ Nothing here blocks work.
 
 ## With the owner
 
+ - One line per object: when a call waits for the answer of another
+   call to the same object, may that one always come in, or only when
+   it was sent for the one that waits (asked 2027-01-02, with the
+   model of the line)? Today it is the second, and five programs stand
+   until a limit for it, each shown by a run: a call waits for a
+   promise that another call made and kept; a block asks the value of
+   a later call; the call behind an argument; a maker that somebody
+   else sent; a promise found in an answer. "Always" lets them all
+   through, and nobody can forge it, since the line itself knows what
+   its waiting call waits for. Its price: a connection's calls no
+   longer begin in the order sent where somebody waits for a later
+   one. The main session's recommendation is "always". Part 3 (the
+   number) is built without the answer and keeps today's condition;
+   part 4 (the waits) needs it.
  - The start-over bound's two cost rows (163): 5000 full collections
    with four workers read 1.0303 of before against a bound of 1.02,
    and a structure answered by C about 1.05 (the row lacks its valid
@@ -204,14 +218,15 @@ Nothing here blocks work.
    programs; its design is owed with rule 4, and comes to the owner
    because it changes the order that one line promises. Until then
    that program stands until the limit with one line, and `value`
-   before the send is the way round. Three more programs of that
-   family stand until the limit today, each shown by a run
-   (2027-01-02, `line-per-object.md`, "As modelled"): a block that an
-   earlier call waits for asks the answer of a later call that
-   somebody else sent; a call sent to a promise found in an answer,
-   whose maker is not let in; two waits on promises found in one
-   answer, since such a wait does not step aside at all. They go to
-   the owner as one question with part 4's design.
+   before the send is the way round. More programs of that family
+   stand until the limit today, each shown by a run (2027-01-02,
+   `docs/models/remote-line.md`, "Does not hold"): a call waits for a
+   promise that another call of the same object made and kept; a
+   block that an earlier call waits for asks the value of a later
+   call, or the answer of one; a call sent to a promise found in an
+   answer, whose maker is not let in; two waits on promises found in
+   one answer, since such a wait does not step aside at all. The
+   question is with the owner (above).
  - The verifier stays inside the stop of an install (157, "The
    verifier in the stop: answered"; the owner left the choice to the
    main session, 2026-12-27). Owed with it: a test that fails when the
