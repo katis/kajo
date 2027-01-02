@@ -455,3 +455,8 @@ the next person does.
    words to the tests; the readings end when one finds nothing to fix
    in the code, the model or the tests, and the last texts are the
    main session's few edits (decision 170).
+ - What a reader says of the kernel by reading is run by the main
+   session before it goes into a round for the builder. One round told
+   the builder a failure was of one claim on a reader's word; the next
+   reader showed it was a label (one line per object, part 2; decisions
+   173, 174).

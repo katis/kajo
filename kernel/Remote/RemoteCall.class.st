@@ -175,8 +175,8 @@ RemoteCall >> turn [
 
 { #category : #line }
 RemoteCall >> waitsForItselfThrough: aCall [
-	"Whether the receiver waits for an answer that aCall is part of making."
-	^ waitsOn notNil and: [(aCall chain includes: id) and: [waitsOn needsAnyOf: aCall chain]]
+	"Whether the receiver waits for an answer that aCall is part of making: aCall was sent for the receiver (its chain holds the receiver's number), and what the receiver waits for is a call of that chain, or aCall itself, or a call that was sent to the answer of one of them. aCall's own number counts: a method that sends to its own object and waits is waiting for the very call that arrives. Over a connection the two sides number with opposite signs, so a number of the other side's is never one of this side's questions."
+	^ waitsOn notNil and: [(aCall chain includes: id) and: [waitsOn needsAnyOf: aCall chainForSends]]
 ]
 
 { #category : #line }

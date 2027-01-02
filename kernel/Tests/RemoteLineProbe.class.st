@@ -109,6 +109,13 @@ RemoteLineProbe >> askOther: other [
 ]
 
 { #category : #remote }
+RemoteLineProbe >> askOwnAnswer [
+	"It sends itself a call, sends a second one to that call's answer, and waits for the second."
+	<remote>
+	^ self as: #asks do: [((self <- child) <- count) value]
+]
+
+{ #category : #remote }
 RemoteLineProbe >> callBack: aBlock [
 	<remote>
 	^ self as: #asks do: [(aBlock <- value: 1) value]

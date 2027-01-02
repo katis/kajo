@@ -333,3 +333,8 @@ the next person does.
    innermost waited for, and three calls stood until a limit. The
    model found it with the clause as a switch; no kept run of the
    tests had met the order (decision 173).
+ - "The chain tells the line who needs whom" stood on a model's page
+   through four readings. The fifth put the simplest program into the
+   model with only what the kernel can tell (a call that waits for a
+   call to its own object) and it stood. A sentence under "Given" is
+   tried with the smallest program that leans on it (decision 174).

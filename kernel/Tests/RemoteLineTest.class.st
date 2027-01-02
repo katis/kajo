@@ -244,6 +244,22 @@ RemoteLineTest >> testCalledBackByAThirdSide [
 ]
 
 { #category : #'tests - called back' }
+RemoteLineTest >> testCalledBackByItsOwnSend [
+	"The method sends to its own object and waits: the call it waits for is the one that arrives. At home both are in one line. Over a connection the first is in the connection's line and the second at home, two lines until the object has one. Last, the method waits for a call that it sent to the answer of a call to its own object: the one that arrives is the maker of that answer."
+	| other |
+	self check: (self valueOf: ((probe <- askBack: probe) within: self ceiling)) is: 0.
+	self check: probe seen is: #(count).
+	probe := RemoteLineProbe new.
+	r := self api: probe.
+	self check: (self valueOf: (r <- askBack: r)) is: 0.
+	probe := RemoteLineProbe new.
+	other := RemoteLineProbe new.
+	probe child: other.
+	self check: (self valueOf: ((probe <- askOwnAnswer) within: self ceiling)) is: 0.
+	self check: other seen is: #(count)
+]
+
+{ #category : #'tests - called back' }
 RemoteLineTest >> testCalledBackByTheOtherConnection [
 	"The question goes out by the connection that the call came by, and who is asked calls back by another."
 	| q |
