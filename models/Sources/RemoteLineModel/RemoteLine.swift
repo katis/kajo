@@ -30,7 +30,7 @@
 //     object, none left behind, and no call in one after its end;
 //  5. nothing stands: when nothing can move, every call that arrived is over;
 //  6. a call begins once at the most and ends once, and never begins after
-//     its end, nor when it was sent to an answer that is an error;
+//     its end, nor when the call to whose answer it was sent gave none;
 //  7. a call of a connection that has ended stands behind nobody;
 //  8. a call that nobody cancelled, and whose connection goes on, begins and
 //     is answered.
@@ -39,8 +39,8 @@ import ModelKit
 
 public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertible {
     case oneInside, noLostTurn, inOrder, oneLine, nothingStands, onceEach, endedStandsBehindNobody, runs
-    /// Not claimed: see `Configuration.exitBlocksAlone`.
-    case exitBlocksAlone
+    /// Not claimed: see the switches of these names in `Configuration`.
+    case exitBlocksAlone, noneBeginsAfterTheEnd
     public var description: String {
         switch self {
         case .oneInside: "1 no two calls inside one object"
@@ -51,6 +51,7 @@ public enum Claim: Int, Hashable, Sendable, CaseIterable, CustomStringConvertibl
         case .onceEach: "6 a call begins once and ends once"
         case .endedStandsBehindNobody: "7 a call of an ended connection stands behind nobody"
         case .runs: "8 a call that nobody ended is answered"
+        case .noneBeginsAfterTheEnd: "(not claimed) no call begins after the end of its connection"
         case .exitBlocksAlone: "(not claimed) exit blocks run with nobody else in the object"
         }
     }
@@ -103,6 +104,9 @@ struct Call: Hashable {
     /// Sent to an answer that is not known yet.
     var pending = false
     var cancelled = false
+    /// Its cancel has come: what is so, where `cancelled` is what the protocol
+    /// has written. The claims read this.
+    var unwanted = false
     var failed = false
     var settled = false
     var answered = false
@@ -115,6 +119,8 @@ struct Call: Hashable {
     var group: Int8 = -1
     var started: UInt8 = 0
     var ended: UInt8 = 0
+    /// Its method came to its end with an answer, by itself (`finished` today).
+    var finished = false
     /// Where its method is, and in which wait.
     var code = Code.none
     var wait: Int8 = -1
@@ -232,6 +238,7 @@ struct Model: FairModel {
                 acts += step(c.stepAsideIsWhole, .aside(k, i)) + [.awaitAnswer(k, i)] + step(c.stepBackIsWhole, .back(k)) + [.awaitTurn(k)]
             case .promise: acts += whole(c.leaveLineIsWhole, [.giveUp(k), .unlock(x), .endFrame]) + [.awaitValue(k, i)]
             case .stand: acts.append(.stand)
+            case .promiseNobodySettles: acts += whole(c.leaveLineIsWhole, [.giveUp(k), .unlock(x), .endFrame]) + [.stand]
             case .die: acts.append(.die(k))
             case .fail: acts.append(.exitBlocks(k))
             case .close(let y): acts += whole(c.shutIsWhole, [.shut(Int8(y)), .endFrame])
@@ -459,6 +466,7 @@ struct Model: FairModel {
             guard acquire(&m, p, connectionOf[Int(k)]) else { return nil }
             let call = s.calls[Int(k)]
             guard call.arrival > 0 && !call.settled else { say("the cancel of call \(k) finds it over"); break }
+            m.calls[Int(k)].unwanted = true
             if c.marksBeforeItLooks { m.calls[Int(k)].cancelled = true } else { now([.mark(k)]) }
             if call.pending {
                 m.calls[Int(k)].pending = false
@@ -582,16 +590,13 @@ struct Model: FairModel {
             if l < 0 { say("call \(k) is in no line"); break }
             guard free(l) else { return nil }
             guard s.lines[l].waiting.contains(k) else { say("call \(k) does not wait in the line"); break }
-            if c.takesOutAndDoesNotLook {
-                m.lines[l].waiting.removeAll { $0 == k }
-                m.calls[Int(k)].failed = true
-            }
+            if c.takesOutAndDoesNotLook { m.lines[l].waiting.removeAll { $0 == k } }
             schedule(&m, p, settling(k))
             say(c.takesOutAndDoesNotLook ? "takes call \(k) out of the line" : "sees call \(k) wait in the line")
         case .evict(let k):
             let l = s.calls[Int(k)].place
             if l < 0 { say("call \(k) is in no line"); break }
-            if s.lines[Int(l)].waiting.contains(k) { schedule(&m, p, settling(k)); m.calls[Int(k)].failed = true }
+            if s.lines[Int(l)].waiting.contains(k) { schedule(&m, p, settling(k)) }
             m.calls[Int(k)].place = -1
             now([.leave(k, l), .uncount(l)])
             say("takes call \(k) out, wherever it is")
@@ -639,7 +644,7 @@ struct Model: FairModel {
             let x = Int(c.startsAtItsOwnConnection ? connectionOf[Int(k)] : home[p])
             let call = s.calls[Int(k)]
             let giversHasEnded = !c.onlyItsOwnEndStopsAStart && s.connections[Int(home[p])].closed
-            if s.connections[x].closed || call.cancelled || call.failed || giversHasEnded {
+            if c.startLooksBeforeItSpawns && (s.connections[x].closed || call.cancelled) || call.failed || giversHasEnded {
                 if s.connections[x].closed && !c.aTurnAtAnEndedConnectionGoesOn {
                     say("call \(k) is not started: its connection has ended")
                 } else {
@@ -687,17 +692,20 @@ struct Model: FairModel {
             let call = s.calls[Int(k)]
             let closed = s.connections[Int(connectionOf[Int(k)])].closed
             var enter: [Act] = []
+            // As `outcome` today: a call that did not finish is an error.
+            let isError = call.failed || !call.finished && c.anUnfinishedCallIsAnError
             if !call.settled || !c.settlesOnce {
                 m.calls[Int(k)].settled = true
                 m.calls[Int(k)].ended += 1
-                m.calls[Int(k)].answered = !call.failed && !call.cancelled && !closed
+                m.calls[Int(k)].failed = isError
+                m.calls[Int(k)].answered = !isError && !call.cancelled && !closed
                 let sent = (0..<Int8(nk)).filter { s.calls[Int($0)].pending && c.calls[Int($0)].answerOf == Int(k) }
                 for j in sent.sorted(by: { (s.calls[Int($0)].arrival < s.calls[Int($1)].arrival) == c.callsToAnAnswerKeepTheirOrder }) {
                     m.calls[Int(j)].pending = false
                     // Its place among its connection's calls is this.
                     m.arrivals += 1
                     m.calls[Int(j)].order = m.arrivals
-                    if call.failed && c.anErrorEndsWhatWasSentToIt || closed && c.settlingLooksAtTheEnd {
+                    if isError && c.anErrorEndsWhatWasSentToIt || closed && c.settlingLooksAtTheEnd {
                         m.calls[Int(j)].failed = true
                         schedule(&m, p, [.start(j)])
                     } else {
@@ -753,6 +761,7 @@ struct Model: FairModel {
             say("dies of a VM error, and no exit block runs")
         case .endBody(let k):
             m.calls[Int(k)].code = .over
+            m.calls[Int(k)].finished = true
             m.procs[p].whole = 1
             m.procs[p].todo = settling(k)
             say("the method of call \(k) has ended")
@@ -904,7 +913,7 @@ struct Model: FairModel {
     func isPassed(_ s: State, _ j: Int, _ k: Int) -> Bool {
         let a = s.calls[j], b = s.calls[k]
         guard connectionOf[j] == connectionOf[k], a.arrival > 0, a.code == .none, !a.spawned, !a.pending else { return false }
-        if a.settled || a.cancelled || a.failed || a.gone || s.connections[Int(connectionOf[j])].closed { return false }
+        if a.settled || a.unwanted || a.failed || a.gone || s.connections[Int(connectionOf[j])].closed { return false }
         if let x = c.calls[j].answerOf, x == c.calls[k].answerOf { return a.arrival < b.arrival }
         return a.order < b.order
     }
@@ -913,8 +922,12 @@ struct Model: FairModel {
     func begins(_ s: State, _ k: Int8) -> Violation<Claim>? {
         let k = Int(k)
         if s.calls[k].settled { return Violation(claim: .onceEach, message: "call \(k) begins after its end") }
-        if let a = c.calls[k].answerOf, s.calls[a].failed {
-            return Violation(claim: .onceEach, message: "call \(k) begins, and call \(a), to whose answer it was sent, failed")
+        // Asked of the method and not of `failed`, which the protocol sets.
+        if let a = c.calls[k].answerOf, !s.calls[a].finished {
+            return Violation(claim: .onceEach, message: "call \(k) begins, and call \(a), to whose answer it was sent, gave none")
+        }
+        if c.noneBeginsAfterTheEnd && s.connections[Int(connectionOf[k])].closed {
+            return Violation(claim: .noneBeginsAfterTheEnd, message: "call \(k) begins, and its connection has ended")
         }
         if s.calls[k].letInTooSoon {
             return Violation(claim: .inOrder, message: "call \(k) is let in before one that entered earlier and is needed as much")
@@ -922,7 +935,7 @@ struct Model: FairModel {
         if s.calls[k].letIn { return nil }
         for j in 0..<nk where j != k && objectOf[j] == objectOf[k] {
             let other = s.calls[j]
-            if other.code != .none || other.arrival == 0 || other.settled || other.cancelled || other.failed || other.gone { continue }
+            if other.code != .none || other.arrival == 0 || other.settled || other.unwanted || other.failed || other.gone { continue }
             if s.connections[Int(connectionOf[j])].closed { continue }
             if other.entry > 0 && other.entry < s.calls[k].entry {
                 return Violation(claim: .inOrder, message: "call \(k) begins before call \(j), which entered the line before it")
@@ -982,8 +995,8 @@ struct Model: FairModel {
     /// `begins`). One that fails by itself has to begin.
     func isEndedByAnother(_ s: State, _ k: Int) -> Bool {
         let call = s.calls[k]
-        return call.arrival == 0 || call.gone || call.cancelled || call.died || s.connections[Int(connectionOf[k])].closed
-            || (c.calls[k].answerOf.map { s.calls[$0].failed } ?? false)
+        return call.arrival == 0 || call.gone || call.unwanted || call.died || s.connections[Int(connectionOf[k])].closed
+            || (c.calls[k].answerOf.map { !s.calls[$0].finished } ?? false)
     }
 
     func isWitness(_ s: State) -> Bool {

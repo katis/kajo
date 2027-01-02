@@ -11,6 +11,9 @@ public enum Op: Hashable, Sendable {
     /// Answers with a promise, which is settled once these calls are over:
     /// the line is given up first.
     case promise(until: [Int])
+    /// Answers with a promise that nobody settles: only an ask ends it, and it
+    /// has given the line up.
+    case promiseNobodySettles
     /// Waits for what only an ask ends, and has the line.
     case stand
     /// Dies of a VM error where it stands.
@@ -111,6 +114,10 @@ public struct Configuration: Sendable {
     /// (off: today's `start:`).
     public var startSeesTheDead = true
 
+    /// Who starts a call looks first, with no lock, whether its connection has
+    /// ended or it was cancelled (off: only whether it is an error already).
+    public var startLooksBeforeItSpawns = true
+
     // What no ask cuts.
     public var stepAsideIsWhole = true
     public var stepBackIsWhole = true
@@ -178,6 +185,9 @@ public struct Configuration: Sendable {
     /// Calls sent to one answer enter in the order they arrived (off: the last
     /// first).
     public var callsToAnAnswerKeepTheirOrder = true
+    /// A call that did not come to its end is an error for them, whatever
+    /// ended it (off: only one that somebody has marked so).
+    public var anUnfinishedCallIsAnError = true
     /// They do not enter when the answer is an error.
     public var anErrorEndsWhatWasSentToIt = true
     /// A waiting call that is marked cancelled is its cancel's to take out
@@ -192,21 +202,30 @@ public struct Configuration: Sendable {
     /// Not claimed: a call asked to stop in its wait runs its exit blocks
     /// with nobody beside it.
     public var exitBlocksAlone = false
+    /// Not claimed either.
+    public var noneBeginsAfterTheEnd = false
 
     public init(_ calls: [CallSpec], _ messages: [[Message]]) {
         self.calls = calls
         self.messages = messages
     }
 
-    /// The same with each call that a wait needs sent for the innermost of
-    /// those that need it. `.call` lets it arrive at any time, which is more
-    /// than the kernel makes: what holds then holds here, and a rule is also
-    /// shown broken here.
+    /// The same with each call that a wait or a promise needs sent for the
+    /// innermost of those that need it. `.call` lets it arrive at any time,
+    /// which is more than the kernel makes: what holds then holds here, and a
+    /// rule is also shown broken here. "Once it has begun" is still a little
+    /// more than the kernel's "once it has asked".
     public var asSent: Configuration {
         with {
             for (b, call) in calls.enumerated() where call.answerOf == nil {
                 let whom = calls.indices.last { a in
-                    a != b && calls[a].program.contains { if case .wait(let needs, _) = $0 { needs.contains(b) } else { false } }
+                    a != b && calls[a].program.contains {
+                        switch $0 {
+                        case .wait(let needs, _): needs.contains(b)
+                        case .promise(let until): until.contains(b)
+                        default: false
+                        }
+                    }
                 }
                 guard let whom else { continue }
                 for x in $0.messages.indices { $0.messages[x] = $0.messages[x].map { $0 == .call(b) ? .callSentFor(b, whom) : $0 } }
@@ -273,6 +292,15 @@ extension Configuration {
             $0.window = .whoGaveTheTurnIsAsked
         }
 
+    /// A call has given the line up for a promise that nobody settles, and is
+    /// cancelled.
+    public static let aPromiseThatStandsIsCancelled = Configuration(
+        [CallSpec(0, 0, [.promiseNobodySettles]), CallSpec(1, 0)], [[.call(0), .cancel(0)], [.call(1)]])
+
+    /// Or its connection ends.
+    public static let itEndsWithAPromiseThatStands = Configuration(
+        [CallSpec(0, 0, [.promiseNobodySettles]), CallSpec(1, 0)], [[.call(0)], [.call(1)]]).with { $0.outside = [.close(0)] }
+
     /// Called back by another connection, beside a stranger's call at home.
     public static let calledBack = Configuration(
         [CallSpec(0, 0, [.wait(needs: [1], until: [1])]), CallSpec(1, 0), CallSpec(2, 0)],
@@ -337,6 +365,19 @@ extension Configuration {
         [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(1, 1), CallSpec(1, 0, answerOf: 1), CallSpec(0, 0)],
         [[.call(0), .call(3)], [.call(1), .call(2)]])
 
+    /// Or it has ended, and what it sent is still waited for: its answer holds
+    /// the promise of that.
+    public static let theMiddleOneHasEnded = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2], until: [1, 2])]), CallSpec(1, 0), CallSpec(0, 0)],
+        [[.call(0), .callSentFor(2, 1)], [.call(1)]])
+
+    /// Not in `all`: a call waits for one that was sent to the answer of
+    /// another, which stands behind it in the same line. The chain does not
+    /// tell the line so, and claim 2 does not hold.
+    public static let whoMakesTheAnswerStandsBehind = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(0, 0), CallSpec(0, 1, answerOf: 1)],
+        [[.call(0), .call(1), .call(2)]]).with { $0.numbersOf = [0: [2]] }
+
     /// The outer call needs two calls. The first waits, for nobody here, and
     /// then the second comes: the innermost does not need it.
     public static let onlyTheOuterNeedsIt = Configuration(
@@ -369,6 +410,11 @@ extension Configuration {
     public static let anAnswerKnownLate = Configuration(
         [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(0, 1), CallSpec(1, 1)],
         [[.call(0), .call(1), .callAfterAnswer(2, of: 0)], [.call(3)]])
+
+    /// A call is cancelled as it waits in the line, and another was sent to its
+    /// answer.
+    public static let anAnswerCancelledInTheLine = Configuration(
+        [CallSpec(0, 0), CallSpec(1, 0), CallSpec(1, 1, answerOf: 1)], [[.call(0)], [.call(1), .call(2), .cancel(1)]])
 
     /// Two calls to one answer.
     public static let twoToAnAnswer = Configuration(
@@ -504,6 +550,9 @@ extension Configuration {
         ("anAnswerAndOneBeside", .anAnswerAndOneBeside), ("homeEndsBehindOneThatStands", .homeEndsBehindOneThatStands),
         ("aReaderLosesACall", .aReaderLosesACall), ("aWaitNeedsThree", .aWaitNeedsThree), ("threeAside", .threeAside),
         ("calledBackThroughAnAnswer", .calledBackThroughAnAnswer), ("twoToAnAnswer", .twoToAnAnswer), ("bothEnd", .bothEnd),
+        ("anAnswerCancelledInTheLine", .anAnswerCancelledInTheLine),
+        ("aPromiseThatStandsIsCancelled", .aPromiseThatStandsIsCancelled),
+        ("itEndsWithAPromiseThatStands", .itEndsWithAPromiseThatStands), ("theMiddleOneHasEnded", .theMiddleOneHasEnded),
         ("dies", .dies), ("diesAndItsConnectionEnds", .diesAndItsConnectionEnds),
     ]
 }

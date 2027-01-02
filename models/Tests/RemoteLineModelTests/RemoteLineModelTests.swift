@@ -45,9 +45,11 @@ let smaller = Configuration.all.filter {
     }
 }
 
-/// What the configurations are given is what the kernel can make: whoever needs
-/// a call needs what that call waits for, since the chain of the one sent last
-/// has the numbers of all before it.
+/// What the configurations are given is what is so: whoever needs a call needs
+/// what that call waits for, and the call that makes the answer it was sent to.
+/// The first the kernel's chain tells, since the chain of the one sent last has
+/// the numbers of all before it. The second it does not
+/// (`aWaitForACallToAnAnswerThatIsMadeBehindIt`).
 @Suite struct WhoNeedsWhom {
     @Test(arguments: Configuration.all.map(\.0))
     func isTransitive(_ name: String) {
@@ -65,6 +67,11 @@ let smaller = Configuration.all.filter {
             for case .wait(let needs, let until) in call.program {
                 let all = Set(needs)
                 #expect(all.isSuperset(of: until), "\(name): the answer to call \(k) waits for \(until) and needs \(needs)")
+                for b in needs {
+                    if let maker = c.calls[b].answerOf {
+                        #expect(all.contains(maker), "\(name): call \(k) needs \(b), and not call \(maker), to whose answer that was sent")
+                    }
+                }
                 for b in needs { for n in needed(b) { #expect(all.isSuperset(of: n), "\(name): call \(k) needs \(needs), and call \(b) needs \(n)") } }
             }
         }
@@ -72,12 +79,13 @@ let smaller = Configuration.all.filter {
 
     /// Part 3's numbers must let a wait see all of it, and not only who was
     /// asked first. The call back then stands: through a second object, or when
-    /// who was asked has answered with a promise and left the line. Nobody is
+    /// who was asked has left the line, by its end or with a promise. Nobody is
     /// cancelled. With the middle call still aside at the same object nothing
     /// shows, since that one lets the last in.
     @Test func elseACallBackStands() {
         for (name, base) in [("through a second object", Configuration.calledBackThroughTheOther),
-                             ("the middle one answers with a promise", .theMiddleOneAnswersWithAPromise)] {
+                             ("the middle one answers with a promise", .theMiddleOneAnswersWithAPromise),
+                             ("the middle one has ended", .theMiddleOneHasEnded)] {
             var c = base.asSent
             #expect(check("the numbers go on, \(name)", c).violations.isEmpty)
             c.numbersOf = [0: [1]]
@@ -250,6 +258,12 @@ let smaller = Configuration.all.filter {
         #expect(check("sent to an error, and runs", without(\.anErrorEndsWhatWasSentToIt, in: .anAnswerThatIsAnError)).violations[.onceEach] != nil)
     }
 
+    /// Cancelled in the line, it never began; and its answer is an error for
+    /// what was sent to it.
+    @Test func aCallThatDidNotFinishIsAnError() {
+        #expect(check("no answer and no error", without(\.anUnfinishedCallIsAnError, in: .anAnswerCancelledInTheLine)).violations[.onceEach] != nil)
+    }
+
     @Test func whatOneWaitNeedsKeepsItsOrder() {
         #expect(check("the last needed comes in first", without(\.theFirstNeededComesFirst, in: .onlyTheOuterNeedsIt)).violations[.inOrder] != nil)
     }
@@ -330,6 +344,16 @@ let smaller = Configuration.all.filter {
         #expect(both.violations[.inOrder] != nil)
     }
 
+    /// The stopped group, and the look under the lock, do without it, where a
+    /// call that is ended is out of the line. Where it is only seen there, it
+    /// can be given its turn after its end, and this look is what stops it.
+    @Test func thatAStartLooksBeforeItSpawns() {
+        holds("start: does not look first", [\.startLooksBeforeItSpawns])
+        let both = check("seen in the line, and start: does not look first",
+                         without(\.startLooksBeforeItSpawns, \.takesOutAndDoesNotLook, in: .theNextIsCancelled))
+        #expect(both.violations[.onceEach] != nil)
+    }
+
     /// A cancel takes its call out in the section that marks it.
     @Test func thatAnEndLeavesTheCancelled() { holds("an end takes the cancelled too", [\.anEndLeavesTheCancelled]) }
 
@@ -349,6 +373,24 @@ let smaller = Configuration.all.filter {
         let r = check("killed where it stands", .killedWhereItStands)
         #expect(r.violations[.noLostTurn] != nil)
         #expect(r.violations[.nothingStands] != nil)
+    }
+
+    /// A wait for a call that was sent to an answer, where the call that makes
+    /// the answer stands behind the one that waits. Every rule is on; the chain
+    /// does not tell the line that it needs that one (a kernel program stands
+    /// so too, until its limit). It would hold if the line were told.
+    @Test func aWaitForACallToAnAnswerThatIsMadeBehindIt() {
+        var c = Configuration.whoMakesTheAnswerStandsBehind
+        #expect(check("who makes the answer stands behind", c).violations[.noLostTurn] != nil)
+        c.numbersOf = [:]
+        #expect(check("who makes the answer stands behind, and the line is told", c).violations.isEmpty)
+    }
+
+    /// "Ended" is written, and the tasks are stopped a step later.
+    @Test func aCallBeginsAfterTheEndOfItsConnection() {
+        var c = Configuration.bothEnd
+        c.noneBeginsAfterTheEnd = true
+        #expect(check("none begins after the end", c).violations[.noneBeginsAfterTheEnd] != nil)
     }
 
     /// A call asked to stop in its wait runs its exit blocks beside the call

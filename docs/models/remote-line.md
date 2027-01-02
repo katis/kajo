@@ -87,15 +87,18 @@ The Processes are the reader of each connection, the task of each call, a
 Process that waits for a cancelled task which may be dead, and those outside
 that end a connection or ask a Process to stop.
 
-All state is written under a lock, and read under it but once: `start:` looks
-without one whether a call is to run. A late answer there is safe. What it
-reads only goes from no to yes; an end that it misses stops the group, so the
-spawn starts nothing or the task is asked; and a cancel that it misses is
-seen by the look under the lock that follows. So the model is one of
-interleavings and does not use `ModelKit`'s memory model. A step is one critical section of the table or
-of a line; the piece of a connection's critical section between two of those;
-one ask; or one turn of a method. Taking a connection's lock is one step with
-the first thing done under it, since nobody can see the time between.
+All state is written under a lock, and read under it but twice. The reader
+looks without one whether its connection has ended, as it takes a message:
+`arrive:` looks again inside it, and a cancel after the end does no harm. And
+`start:` looks without one whether a call is to run: an end that it misses
+stops the group, so the spawn starts nothing or the task is asked, and a
+cancel that it misses is seen by the look under the lock that follows. What
+both read only goes from no to yes. So the model is one of interleavings and
+does not use `ModelKit`'s memory model. A step is one critical section of the
+table or of a line; the piece of a connection's critical section between two
+of those; one ask; or one turn of a method. Taking a connection's lock is one
+step with the first thing done under it, since nobody can see the time
+between.
 
 Given, and not modelled:
 
@@ -106,19 +109,24 @@ Given, and not modelled:
    leader (finding 2). `group cancel` is one step.
  - **Who needs whom.** "The answer that call 0 waits for needs call 1" is a
    fact of the configuration. **Need is transitive**: who needs a call needs
-   what that call waits for. In the kernel the chain makes it so: a call
-   carries the numbers of every call and question it was sent for, so the
-   outermost call finds its own among them. A test reads every configuration
-   for it. What is so (`needs`, which the claims read) is kept apart from what
-   the line can tell (`numbersOf`, which the protocol reads): the two are the
-   same in every configuration, and differ in the test of what part 3 must
-   keep. When that answer is there is a fact too: after certain calls are
-   over, or at any time.
+   what that call waits for, and, when that one was sent to an answer, the
+   call that makes the answer. The kernel's chain tells the line the first: a
+   call carries the numbers of every call and question it was sent for, so the
+   outermost call finds its own among them. **It does not tell the second**:
+   the call that makes the answer carries its own sender's chain ("Does not
+   hold"). A test reads every configuration for both. What is so (`needs`, which
+   the claims read) is kept apart from what the line can tell (`numbersOf`,
+   which the protocol reads): the two are the same in the 50 configurations,
+   and differ in the tests of what part 3 must keep and of what does not hold.
+   When that answer is there is a fact too: after certain calls are over, or at
+   any time.
  - **When a call comes.** A call that a wait needs may arrive here before the
    call it is sent for has begun, which the kernel does not make. What holds
    with more runs holds with fewer. All configurations were also run with each
    such call sent after the other has begun (`asSent`), and the rules about who
-   comes in are shown broken that way too.
+   comes in are shown broken that way too. In the kernel it is sent once the
+   other has asked, a little later than "has begun"; the model has no step for
+   the asking, so `asSent` allows a little more still.
 
 ## The state
 
@@ -186,9 +194,11 @@ whole. Under its connection's lock it takes its line out of its record, so
 that it leaves once. Then it leaves.
 
 **It is over**, however it ended, whole. Under its connection's lock: if it
-is not over yet, its answer goes out; the calls that waited for the answer
-enter, in the order they arrived, or are over with it when it failed or the
-connection has ended; its line is taken out of its record. Then it leaves.
+is not over yet, its answer goes out, which is an error for every call whose
+method did not come to its end, whatever ended it; the calls that waited for
+the answer enter, in the order they arrived, or are over with it when it
+failed or the connection has ended; its line is taken out of its record.
+Then it leaves.
 After the locks: start whoever was given a turn by any of this, one after
 another and not one inside the other.
 
@@ -199,7 +209,9 @@ It may still have its connection's lock for this, or not.
 **A cancel**, by the reader, whole. Under the connection's lock: mark the
 call. Line: take it out of `waiting` if it is there. After the locks: ask its
 task and have a Process wait for it, if it has one; if it was taken out, it
-is over. One that has its turn and no task yet is left to whoever starts it.
+is over, **with an error**: it never came to an end of its own, so what was sent
+to its answer is over with it and does not enter. One that has its turn and no
+task yet is left to whoever starts it.
 
 **A connection ends**, whole. Under its lock: it has ended; each of its calls
 that waits in a line is taken out. After the locks: stop the group, have a
@@ -248,7 +260,8 @@ and no task yet is left to whoever starts it.
    configuration says stands: that one has begun, and is where its program
    stands.
 6. **A call begins once at the most and ends once**, and never begins after
-   its end, nor when it was sent to an answer that is an error.
+   its end, nor when the call to whose answer it was sent gave none (which is
+   read from that call's method, and not from what the protocol has written).
 7. **A call of a connection that has ended stands behind nobody.** At every
    end none waits in a line. This one is added to the brief's.
 8. **A call that nobody ended is answered.** At every end: a call that arrived,
@@ -258,13 +271,13 @@ and no task yet is left to whoever starts it.
    dropped.
 
 That no run goes on for ever is looked for apart (`FairCycles.swift`): in the
-39 configurations under 300 000 states there is no cycle at all.
+43 configurations under 300 000 states there is no cycle at all.
 
 ## Results
 
-All claims hold in the 46 configurations. The suite takes 9.3 s alone (10.9 s
-with its start, 88 s of processor time, 1.5 GB at its largest;
-`~/kajo-scratch/line-per-object/part2/round8/tests-final.txt`, as every number
+All claims hold in the 50 configurations. The suite takes 10.0 s alone (11.6 s
+with its start, 103 s of processor time, 1.7 GB at its largest;
+`~/kajo-scratch/line-per-object/part2/round9/tests-final.txt`, as every number
 here that names no other file). `model-check` as a whole is in "Run".
 
 | Configuration | What it has | States |
@@ -279,6 +292,8 @@ here that names no other file). `model-check` as a whole is in "Run".
 | `aReaderLosesACall` | A reader is asked with a call in hand that another waits for | 3077 |
 | `whoStepsAsideIsCancelled` | A call that waits and lets another in is cancelled; a stranger is there | 439804 |
 | `whoAnswersWithAPromiseIsCancelled` | A call that answers with a promise is cancelled | 4592 |
+| `aPromiseThatStandsIsCancelled` | The same with a promise that nobody settles | 3712 |
+| `itEndsWithAPromiseThatStands` | The same, and its connection ends instead | 6989 |
 | `calledBack` | Called back by another connection; a stranger at home | 72944 |
 | `calledBackPastItsOwn` | Called back by its own connection, past an earlier call of that one | 133 |
 | `theConnectionOfWhoWasLetInEnds` | Called back, and the connection of the call let in ends; a stranger | 744100 |
@@ -291,6 +306,7 @@ here that names no other file). `model-check` as a whole is in "Run".
 | `theMiddleOnesConnectionEnds` | Its connection ends; the outer one's answer waits for it | 101306 |
 | `theMiddleOneDies` | Its Process dies after its wait, and it is cancelled; the same | 56571 |
 | `theMiddleOneAnswersWithAPromise` | It answers with a promise and does not wait; the same | 5066 |
+| `theMiddleOneHasEnded` | It ends, and what it sent is still waited for | 2846 |
 | `onlyTheOuterNeedsIt` | The outer one needs two calls; the first waits as the second comes | 18275 |
 | `asksTwice` | Two waits with a call for each, and a stranger | 25891 |
 | `aWaitNeedsThree` | One wait needs three calls, two of its own connection and one of another | 18626 |
@@ -303,6 +319,7 @@ here that names no other file). `model-check` as a whole is in "Run".
 | `anAnswerThatIsAnError` | The same with a call that fails | 7525 |
 | `anAnswerWhoseCallDies` | The same with a call whose Process dies | 15833 |
 | `aCallToAnAnswerIsCancelled` | The call to the answer is cancelled | 48844 |
+| `anAnswerCancelledInTheLine` | A call is cancelled as it waits in the line, and another was sent to its answer | 34817 |
 | `anAnswerKnownAfterTheEnd` | As `anAnswerKnownLate`, and the connection ends; another's call stands at the object | 45976 |
 | `itsConnectionEndsWhileItRuns` | A connection ends with a call that runs and one that waits in the line | 15455 |
 | `itsConnectionEndsWhileItWaits` | It ends with a call that stands aside and has let another's in; a stranger | 791796 |
@@ -366,6 +383,7 @@ Each is reached: the states in it are counted, and the test fails at none.
 | `onlyTheInnermostLetsIn` (what any call aside needs comes in) | claim 1 | 30 | Call 0 needs calls 1 and 2. Call 1 waits in the middle of its method, and call 2 comes in beside it |
 | `theFirstNeededComesFirst` | claim 3 | 24 | Two calls that one wait needs come in, the later one first |
 | `callsToAnAnswerKeepTheirOrder` | claim 3 | 27 | Two calls to one answer enter the last first |
+| `anUnfinishedCallIsAnError` | claim 6 | 25 | A call is cancelled as it waits in the line. Nobody has marked it as an error, and what was sent to its answer runs |
 | `anErrorEndsWhatWasSentToIt` | claim 6 | 22 | A call sent to an answer that is an error runs |
 | `anEndTakesItsOwnOnly` | claim 8 | 27 | One client's end takes another client's call out of the line |
 | `onlyItsOwnEndStopsAStart` | claim 8 | 27 | A call of an ended connection gives the turn to another client's, which is ended for it |
@@ -379,31 +397,49 @@ Each is reached: the states in it are counted, and the test fails at none.
 
 ### What is not a rule
 
-Off, nothing breaks in any of the 46 configurations
-(`part2/round8/scan-off.txt`, which has every switch off over all of them;
-the tests repeat these in the 39 smaller ones). Nor does it with all of them
-off together but `takesOutAndDoesNotLook`, or all but `marksBeforeItLooks` and
-`settlesOnce`.
+Off, nothing breaks in any of the 50 configurations
+(`part2/round9/scan-off.txt` and `scan-off2.txt`, which have every switch off
+over all of them; the tests repeat these in the 43 smaller ones). Nor does it
+with all of them off together but `takesOutAndDoesNotLook`, or all but
+`marksBeforeItLooks`, `settlesOnce` and `startLooksBeforeItSpawns`.
 
 | Off | Why |
 |---|---|
 | `stepsHoldTheConnection`, `leavesUnderItsConnectionsLock` | Finding 6. The line's lock is enough |
 | `stepBackIsWhole` | Who is asked there is still in `aside` or active, and leaves at its end |
 | `newcomersStandBehind` | Leaving and the turn are one section, so nobody waits in a line that is free with nobody aside |
+| `startLooksBeforeItSpawns` | The first look of `start:`, with no lock. Without it a call of an ended connection finds the group stopped, or is asked by the stop; a cancelled one is seen by the look under the lock. It spares a task. **With `takesOutAndDoesNotLook` off, as today, it is needed**: a call that was only seen in the line can be given its turn after its end, and this look stops it (claim 6) |
 | `anEndLeavesTheCancelled` | The section that marks a call takes it out of the line too, so an end finds no marked one there |
 | `settlesOnce` | A call that is taken out is ended by nobody else. Where a cancel only sees it, two end it, and claim 6 breaks without this |
-| `takesOutAndDoesNotLook`, `marksBeforeItLooks` | Either is enough; window 4 |
+| `takesOutAndDoesNotLook`, `marksBeforeItLooks` | Either is enough, also when something was sent to the cancelled call's answer (`anAnswerCancelledInTheLine`); window 4 |
 
 `settlesOnce` and `newcomersStandBehind` are never asked with the other
 answer here. They are cheap, and a guard against what the model does not have;
 they have no test of their own that could fail. That a task reads its mark at
 its first turn is given; taken out, no claim speaks of it, since the task then
-begins and unwinds at once (`part2/round8/scan-off.txt`, `theFirstTurnReadsNoMark`).
+begins and unwinds at once (`part2/round9/scan-off.txt`, `theFirstTurnReadsNoMark`).
 
 ## Does not hold
 
-Two tests keep these, so that a change is seen.
+Four tests keep these, so that a change is seen. Every rule is on in them.
 
+ - **A wait for a call that was sent to an answer, where the call that makes
+   the answer stands behind the one that waits.** Call 0 waits for call 2, which
+   was sent to the answer of call 1, and call 1 is in the line of call 0's
+   object. Call 1 is needed, and its chain does not say so: it carries its own
+   sender's. Nobody lets it in, and **claim 2 does not hold**
+   (`whoMakesTheAnswerStandsBehind`, 21 steps). If the line were told, all
+   claims would hold. It is so today, with one connection: a kernel program of
+   it stood until its limit in 3 launches of 3 (the main session's, in a scratch
+   subclass, on 15ecd15c; not in the repository). This side does know: the
+   needed call is kept with the one that makes the answer. Whether the line is
+   to let that one in is not decided; see part 4.
+ - **A call can begin after its connection has ended** (`bothEnd` with
+   `noneBeginsAfterTheEnd`, 9 steps). `start:` has looked and spawned,
+   "ended" is written, the method begins, and only then is the group stopped. It
+   is asked at once, and nobody waits for its answer. So it is today. What holds
+   is that none stands in a line (claim 7), and that one which begins is
+   stopped. CALL-15's "no call of a line begins" says more than that.
  - **A Process that is ended where it stands while it gives a turn on, or
    with a lock in hand** (a VM error in the connection's own code, or the
    bound of `Process>>terminate`, about 1000 ms). The turn is lost: claims 2, 4
@@ -426,16 +462,22 @@ last. Where call 0 can tell call 1 alone, which was asked first, and not call
    another, which waits for call 2 back at the first. Claim 2 does not hold
    (35 steps): call 2 waits in the line and nobody lets it in, until a limit.
    Nobody is cancelled.
- - **Call 1 is at the same object and answers with a promise** that needs call
-   2. It has left the line, and call 2 stands in the same way (31 steps).
+ - **Call 1 is at the same object and has left the line**, and call 0 still
+   waits for call 2: call 1 answered with a promise that needs it
+   (31 steps), or has simply ended, its answer holding the promise of call 2
+   (32 steps). Call 2 stands in the same way.
  - **Call 1 is at the same object and waits there.** Nothing shows, also when it
    is cancelled or its connection ends: call 1 is the innermost and lets call 2
    in itself.
 
 So **the test that part 3 owes is a call back through a second object of this
-side**, or past a call that answered with a promise. One with a single object
-where each call waits in turn passes with the fault
-(`elseACallBackStands` has all five).
+side**, or one where the call in the middle has left and what it sent is still
+waited for. One with a single object where each call waits in turn passes with
+the fault (`elseACallBackStands` has all six).
+
+No number tells the line of a call that makes an answer ("Does not hold"). That
+is not part 3's to mend: such a program stands as it does today, and no test of
+part 3 should wait for a call sent to an answer whose maker is behind it.
 
 ## What part 4 would add
 
@@ -449,10 +491,19 @@ comes. It needs:
  - a new step, "ready", by whoever settles the last argument. It clears the
    mark and **gives the turn**, as leaving does: it is whole, and starts the
    call after the locks;
- - taking a call out of `waiting` then gives the turn too, in a cancel and in
-   an end: the one behind it may have waited for it alone. Here that step
-   gives no turn, and need not;
+ - a look at the step between taking a call out of `waiting` and its leaving.
+   The one behind it may then have waited for it alone. The turn is given
+   already, a step later: who was taken out is over, and its leaving gives the
+   turn. To decide is whether somebody may see the line between the two;
  - an argument that breaks: the call is over from `waiting`, as by a cancel.
+
+**A wait for a call whose answer's maker stands behind** ("Does not hold") is of
+the same family as a wait for an argument: the line does not know what the
+awaited thing needs. Here this side can know it, since a call that waits for an
+answer is kept with the call that makes it. Whether that lets the maker in, how
+the line reads it (the record is the connection's, and not the line's), and
+what it changes in claims 1 and 3 is to be decided with the argument's wait, and
+not before. The model has the program, with and without the line being told.
 
 **A wait through a group** needs more than one wait for a call. Here a call
 has one Process and waits for one thing (`waitsOn` is one variable). When its
@@ -500,7 +551,7 @@ aside has to be said: the model has to change with that design.
 ## Run
 
 2027-01-02, swift.org Swift 6.4.4, `swift test` in `models/` as `model-check`
-runs it, from nothing: every suite passes, 251 tests, in 101 s, of which the
-build is 19 s (`~/kajo-scratch/line-per-object/part2/round8/all-models.txt`).
-This model's 40 tests are 12.4 s of that. The night before, without it, the
+runs it, from nothing: every suite passes, 255 tests, in 99 s, of which the
+build is 19 s (`~/kajo-scratch/line-per-object/part2/round9/all-models.txt`).
+This model's 44 tests are 10.7 s of that. The night before, without it, the
 gate took 62 s with its build made before; its bound is 3600 s.
