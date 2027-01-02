@@ -966,7 +966,7 @@ ceiling and not 1000 ms.
 from the asking side. What it can say without a new message is decided
 with the texts, said first if it is less than rule 6 asks.
 
-## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95)
+## As modelled (part 2, 2027-01-02, on d58dd98b; rounds 6 to 9 on 75c6dc95, round 10 on ba4009a1)
 
 The protocol, its model and the results are `docs/models/remote-line.md`;
 the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
@@ -976,12 +976,17 @@ the model is `models/Sources/RemoteLineModel/`. Nothing under `kernel/` or
 
  - **Not known, and to be decided with the argument's wait (part 4)**: what the
    line does when a call waits for one that was sent to an answer, and the call
-   that makes that answer stands behind it in the same line. That one is needed
-   and its chain does not say so, since it carries its own sender's. Claim 2
-   does not hold there with every rule on, and the program stands until its
-   limit today, with one connection: 3 launches of 3, the main session's, in a
-   scratch subclass. Option B's number does not reach it either. This side does
-   know it: the needed call is kept with the one that makes the answer.
+   that makes that answer stands behind it in the same line **and was not sent
+   for the one that waits** (a client sent it; a block that the waiting call
+   asked uses its answer). It is needed, and none of its numbers says so, option
+   B's neither. Claim 2 does not hold there with every rule on, and the program
+   stands until its limit today, with one connection: 3 launches of 3, the main
+   session's, also with decision 174's change. This side does know it: the
+   needed call is kept with the one that makes the answer.
+ - **A method that waits for its own send to its own object stood, with one
+   connection, mended since (decision 174)**, and so did one that waits for a
+   call it sent to the answer of such a send. The line looked at the numbers the
+   arriving call was sent for, and not at its own.
  - **Not known**: what the locks cost; whether one lock for the table and
    every line would be cheaper (its claims hold, by reasoning); a wait with
    more than one Process in a call, and a wait in an exit block, which the
@@ -1041,27 +1046,30 @@ page.
 
 Eight claims, the brief's five and three more: a call begins once at the most
 and ends once; a call of a connection that has ended stands behind nobody; and
-a call that nobody ended is answered. They hold in 50 configurations, the
+a call that nobody ended is answered. They hold in 52 configurations, the
 largest of 791 796 states. The five windows are each reached. Each rule taken out breaks a claim,
 but for nine sentences that are not rules by themselves; the page lists them,
 with the pairs of which one is needed.
 
 ### For the later parts
 
- - **Part 3 must keep that a wait can tell every call made for its question,
-   however far in.** A call carries the numbers of every question it was sent
-   for, and not of the last only. Else a call back stands, with nobody
-   cancelled: call 0 of one object waits for call 1 at another, which waits for
-   call 2 back at the first. **The test it owes is that one**, or one where the
+ - **Part 3 must keep two things that the numbers tell the line.** The arriving
+   call's **own number** counts, beside those it was sent for. And a wait can
+   tell **every call made for its question, however far in**: a call carries the
+   numbers of every question it was sent for, and not of the last only. **The
+   tests it owes with its own format**: a method that waits for its send to its
+   own object; one that waits for a call it sent to the answer of such a send;
+   and a call back through a second object (call 0 of one object waits for call
+   1 at another, which waits for call 2 back at the first), or one where the
    call in the middle has left the line, by its end or with a promise, and what
-   it sent is still waited for. A test with one object where each
-   call waits in turn passes with the fault, cancelled or not
+   it sent is still waited for. A test with one object where each call waits in
+   turn passes with the second fault, cancelled or not
    (`docs/models/remote-line.md`, "What part 3 must keep").
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
    line's lock, a step "ready" that gives the turn, and a look at the step
    between taking a waiting call out and its leaving, which gives the turn. The
-   wait for a call whose answer's maker stands behind (above) is decided with
-   it. A wait through a group needs more than one
+   wait for a call whose answer's maker somebody else sent (above) is decided
+   with it. A wait through a group needs more than one
    wait for a call. Both change the model in the same commit.
  - **Part 5 owes these rows** in `docs/INVARIANTS.md`: CALL-7 written again
    (one line for an object, for every connection and home, and the order
