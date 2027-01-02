@@ -135,9 +135,11 @@ Given, and not modelled:
       an answer, yes, when the waiting call sent to that answer by the promise it
       had from its own send; a call back through a second object, yes;
     - **all over one connection**: a call back that comes by the connection that
-      the waiting call came by, yes. A method's send to its own object is never
-      such a one: it goes by the local connection, whatever brought the method's
-      call, which is the last case below;
+      the waiting call came by, yes. A method's plain send to its own object is
+      not such a one: it goes by the local connection, whatever brought the
+      method's call, which is the last case below. (One sent to the promise of
+      an answer that turns out to be the object goes by the connection that the
+      call came by, and comes in.);
     - a call that the awaited promise does not lead to, no, **whoever sent it**;
       and a call that somebody else sent, no, **also when it is the awaited one
       itself** ("Does not hold");
@@ -499,8 +501,11 @@ Four tests keep these, so that a change is seen. Every rule is on in them.
       plainest: a block that call 0 waits for asks the value of a call that the
       client sent later to the same object. Here call 0 needs call 1 itself (in
       the model, `itsOwnSend` with `numbersOf` [0: []]). `TimedOut` (the seventh
-      reading's program, run once by the main session). No record of this side
-      names call 1.
+      reading's program, run once by the main session). Over a pair, as it was
+      run, no record of this side names call 1. At home the connection serves
+      the block's call too, and that call's `waitsOn` is the later call's
+      promise, so the way from the awaited call to call 1 can be walked (by
+      reading).
     - **Call 1 was sent for call 0, and its promise came in an answer.** Call 0
       asks another object, which sends `slow` and `kid` to call 0's object and
       answers with both promises; call 0 takes the promise of `kid` out of the
@@ -593,7 +598,8 @@ who comes in at home and within one connection. A look-up of the arriving call's
 number alone, checked against what is awaited, would drop it: then the awaited
 call comes in whoever sent it, which is the first program of "Does not hold".
 Whether it may is one question with the other programs there. It is the owner's,
-and the main session puts it to them; until it is answered, option B's look-up
+and is with them since 2027-01-02 (`docs/OPEN.md`); until it is answered, option
+B's look-up
 keeps a "sent for" test. (`fault-nearest.txt`, below, drops the condition too, so
 a run with it says nothing of it.)
 
@@ -676,8 +682,10 @@ has in its record differs:
    (`pending`);
  - a maker whose promise came in an answer as `#answer`: that promise is its
    `value`, so it can be found among `answers` by identity;
- - a later call whose value a block asks, and a promise that came as `#later`:
-   nothing.
+ - a later call whose value a block asks: over a pair nothing; at home the
+   block's call is this side's too, and its `waitsOn` names the later call (by
+   reading). The same at home for an argument whose maker asks back;
+ - a promise that came as `#later`: nothing.
 
 Whether the line lets such a call in, how it would read the record (it is the
 connection's, and not the line's), and what that changes in claims 1 and 3 is to

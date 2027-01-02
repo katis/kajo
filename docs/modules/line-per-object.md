@@ -992,7 +992,9 @@ is named.
        B's number would too: only "sent for the waiting one" keeps it out. *A
        block that the earlier call waits for asks the later one's value*:
        `TimedOut`, run once by the main session; no number says that it is needed,
-       option B's neither, and no record of this side names it. *The block sends
+       option B's neither, and over a pair, as it was run, no record of this
+       side names it (at home the block's call is this side's, and its `waitsOn`
+       names the later one: by reading). *The block sends
        to the later one's answer and waits for that*: 3 launches of 3, the main
        session's, also with decision 174's change; no number says it here either,
        but this side does know, since what was sent is kept with the call that
@@ -1093,7 +1095,8 @@ with the pairs of which one is needed.
    comes in**, as today, so that part 3 changes nothing in who comes in at home
    and within one connection: option B's look-up of a number to its question,
    checked against what is awaited, keeps a "sent for" test beside it until the
-   owner has answered 2 above. The main session puts that question.
+   owner has answered 2 above. That question is with the owner since
+   2027-01-02 (`docs/OPEN.md`).
  - **The tests part 3 owes, with its own format, and the fault each is red
    with** are a table of eight in `docs/models/remote-line.md`, "What part 3 must
    keep". Three are in the repository in today's format, and five are to be
@@ -1114,8 +1117,8 @@ with the pairs of which one is needed.
  - **Part 3 writes CALL-8's row again**, for its numbers and for waits over
    another connection: which waits let a call in, that it was sent for the
    waiting one, that the awaited promise leads to it, and that only the innermost
-   lets in. The row's present words are the main session's to mend after this
-   round.
+   lets in. The row's present words are the main session's of 2027-01-02
+   (4d31f55a), for the kernel as it is.
  - **Part 4**: a call in the line that has no turn yet needs a mark under the
    line's lock, a step "ready" that gives the turn, and a look at the step
    between taking a waiting call out and its leaving, which gives the turn. 2 and

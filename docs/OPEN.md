@@ -20,7 +20,7 @@ Nothing here blocks work.
    calls give the line up at a wait). Its parts 1 and 2 are done:
    the tests and "As measured", and a model of the line as it is to be
    built (`docs/models/remote-line.md`, 45 tests over 52
-   configurations, eight readings; "As modelled" in the brief says what
+   configurations, nine readings; "As modelled" in the brief says what
    each later part owes). Two mends of the kernel came out of the
    model's readings (173, 174). Next is part 3, the chain with its
    number, then the waits, and the line last ("Decided after part 1"
@@ -66,15 +66,24 @@ Nothing here blocks work.
  - One line per object: when a call waits for the answer of another
    call to the same object, may that one always come in, or only when
    it was sent for the one that waits (asked 2027-01-02, with the
-   model of the line)? Today it is the second, and five programs stand
-   until a limit for it, each shown by a run: a call waits for a
-   promise that another call made and kept; a block asks the value of
-   a later call; the call behind an argument; a maker that somebody
-   else sent; a promise found in an answer. "Always" lets them all
-   through, and nobody can forge it, since the line itself knows what
-   its waiting call waits for. Its price: a connection's calls no
-   longer begin in the order sent where somebody waits for a later
-   one. The main session's recommendation is "always". Part 3 (the
+   model of the line)? Today it is the second. The answer by itself
+   mends one program that stands until a limit today (a call waits
+   for a promise that another call of the object made and kept: with
+   the condition taken out in a scratch copy that call is let in, and
+   the 115 committed remote tests pass). It does not by itself mend
+   the others of the family, each shown by a run: a maker that
+   somebody else sent (the line would also read what is kept with a
+   call); a promise found in an answer (its wait would also have to
+   step aside, and its maker be found); a block that asks the value
+   of a later call, and the call behind an argument, where over a
+   connection this side does not know what the other side waits for.
+   Nobody can forge it, since the line itself knows what its waiting
+   call waits for. Its price: a connection's calls no longer begin in
+   the order sent where somebody waits for a later one. The main
+   session's recommendation is "always", as the rule that the further
+   mends would build on. (A first wording of this entry and of the
+   message to the owner said "always" lets all five through; that was
+   wrong, by the ninth reading of the model's page.) Part 3 (the
    number) is built without the answer and keeps today's condition;
    part 4 (the waits) needs it.
  - The start-over bound's two cost rows (163): 5000 full collections
