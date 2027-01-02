@@ -23,7 +23,7 @@ func without(_ rules: WritableKeyPath<Configuration, Bool>..., in c: Configurati
 /// Those with more than 300 000 states run once, with every rule on.
 let smaller = Configuration.all.filter {
     !["threeClients", "whoStepsAsideIsCancelled", "itsConnectionEndsWhileItWaits", "cancelledAsItEnds",
-      "theConnectionOfWhoWasLetInEnds", "whoWasLetInIsCancelled"].contains($0.0)
+      "theConnectionOfWhoWasLetInEnds", "whoWasLetInIsCancelled", "threeAside"].contains($0.0)
 }
 
 @Suite struct TheLinesClaimsHold {
@@ -70,16 +70,25 @@ let smaller = Configuration.all.filter {
         }
     }
 
-    /// Part 3's numbers must keep that. When they do not (a number that is
-    /// looked up to one question only), the middle call of three leaves, and
-    /// the last is inside beside the first, which does not know it.
-    @Test func elseClaim1DoesNotHold() {
-        #expect(check("need does not go on, the middle one cancelled", .needThatDoesNotGoOn).violations[.oneInside] != nil)
-        var c = Configuration.needThatDoesNotGoOn
-        c.messages[1].removeLast()
-        #expect(check("need does not go on, nobody cancelled", c).violations.isEmpty)
-        c.outside = [.close(1)]
-        #expect(check("need does not go on, the middle one's connection ends", c).violations[.oneInside] != nil)
+    /// Part 3's numbers must let a wait see all of it, and not only who was
+    /// asked first. The call back then stands: through a second object, or when
+    /// who was asked has answered with a promise and left the line. Nobody is
+    /// cancelled. With the middle call still aside at the same object nothing
+    /// shows, since that one lets the last in.
+    @Test func elseACallBackStands() {
+        for (name, base) in [("through a second object", Configuration.calledBackThroughTheOther),
+                             ("the middle one answers with a promise", .theMiddleOneAnswersWithAPromise)] {
+            var c = base.asSent
+            #expect(check("the numbers go on, \(name)", c).violations.isEmpty)
+            c.numbersOf = [0: [1]]
+            #expect(check("the numbers do not go on, \(name)", c).violations[.noLostTurn] != nil)
+        }
+        for (name, base) in [("the middle one aside", Configuration.theOuterReturnsFirst),
+                             ("the middle one cancelled", .theMiddleOneIsCancelled), ("its connection ends", .theMiddleOnesConnectionEnds)] {
+            var c = base.asSent
+            c.numbersOf = [0: [1]]
+            #expect(check("the numbers do not go on, \(name)", c).violations.isEmpty)
+        }
     }
 }
 
@@ -199,7 +208,7 @@ let smaller = Configuration.all.filter {
     }
 
     @Test func aCallThatIsWaitedForComesIn() {
-        #expect(check("nobody comes in", without(\.waitedForComesIn, in: .calledBackPastItsOwn)).violations[.nothingStands] != nil)
+        #expect(check("nobody comes in", without(\.waitedForComesIn, in: .calledBackPastItsOwn)).violations[.noLostTurn] != nil)
         #expect(check("anybody comes in", without(\.onlyTheWaitedForComesIn, in: .calledBack)).violations[.oneInside] != nil)
     }
 
@@ -207,6 +216,38 @@ let smaller = Configuration.all.filter {
     /// in the middle of its method.
     @Test func onlyWhatTheInnermostNeedsComesIn() {
         #expect(check("what any of them needs comes in", without(\.onlyTheInnermostLetsIn, in: .onlyTheOuterNeedsIt)).violations[.oneInside] != nil)
+    }
+
+    /// A newcomer does not look who waits while somebody stands aside, so the
+    /// line must not be seen free with one waiting that may come in.
+    @Test func leavingAndTheTurnAreOneStep() {
+        #expect(check("the turn a step later, three needed", without(\.leavingGivesTheTurn, in: .aWaitNeedsThree)).violations[.inOrder] != nil)
+    }
+
+    /// The rules about who comes in, with no call before the one it is sent for.
+    @Test func whoComesInMattersAsTheCallsAreSent() {
+        let rules: [(String, WritableKeyPath<Configuration, Bool>, Configuration, Claim)] = [
+            ("nobody comes in", \.waitedForComesIn, .calledBackPastItsOwn, .noLostTurn),
+            ("anybody comes in", \.onlyTheWaitedForComesIn, .calledBack, .oneInside),
+            ("what any of them needs comes in", \.onlyTheInnermostLetsIn, .onlyTheOuterNeedsIt, .oneInside),
+            ("the last needed comes in first", \.theFirstNeededComesFirst, .onlyTheOuterNeedsIt, .inOrder),
+            ("says it a step later", \.saysWhatItWaitsForInTheStep, .calledBackPastItsOwn, .noLostTurn),
+            ("admit: until decision 173", \.comesInBesideOneThatReturns, .theOuterReturnsFirst, .noLostTurn),
+            ("the turn a step later, three needed", \.leavingGivesTheTurn, .aWaitNeedsThree, .inOrder),
+        ]
+        for (name, rule, c, claim) in rules {
+            #expect(check("as sent, \(name)", without(rule, in: c.asSent)).violations[claim] != nil)
+            #expect(check("as sent, with the rule on which off is: \(name)", c.asSent).violations.isEmpty)
+        }
+    }
+
+    @Test func callsToOneAnswerKeepTheirOrder() {
+        #expect(check("the last to an answer enters first", without(\.callsToAnAnswerKeepTheirOrder, in: .twoToAnAnswer)).violations[.inOrder] != nil)
+    }
+
+    /// Known as the call arrives, or later.
+    @Test func aCallToAnErrorDoesNotBegin() {
+        #expect(check("sent to an error, and runs", without(\.anErrorEndsWhatWasSentToIt, in: .anAnswerThatIsAnError)).violations[.onceEach] != nil)
     }
 
     @Test func whatOneWaitNeedsKeepsItsOrder() {
@@ -282,12 +323,15 @@ let smaller = Configuration.all.filter {
         #expect(r.witnesses > 0 && r.violations.isEmpty, "\(r)")
     }
 
-    @Test func thatLeavingAndTheTurnAreOneStep() {
-        holds("the turn a step later", [\.leavingGivesTheTurn])
+    /// While leaving and the turn are one step.
+    @Test func thatANewcomerStandsBehind() {
         holds("a newcomer does not look who waits", [\.newcomersStandBehind])
         let both = check("both", without(\.leavingGivesTheTurn, \.newcomersStandBehind, in: .theNextIsCancelled))
         #expect(both.violations[.inOrder] != nil)
     }
+
+    /// A cancel takes its call out in the section that marks it.
+    @Test func thatAnEndLeavesTheCancelled() { holds("an end takes the cancelled too", [\.anEndLeavesTheCancelled]) }
 
     /// Who is taken out is ended by nobody else; who is only seen there is.
     @Test func thatACallIsSettledOnce() {

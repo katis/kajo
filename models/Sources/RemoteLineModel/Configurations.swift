@@ -40,6 +40,9 @@ public enum Message: Hashable, Sendable {
     case call(Int), cancel(Int)
     /// A call that the other side sends when it has the answer of another.
     case callAfterAnswer(Int, of: Int)
+    /// A call that is sent for another, so not before that one has begun; never
+    /// when it does not begin.
+    case callSentFor(Int, Int)
 }
 
 public enum Outside: Hashable, Sendable {
@@ -80,6 +83,9 @@ public struct Configuration: Sendable {
     /// must have begun and be at its `stand`.
     public var mayStand: Set<Int> = []
     public var window: Window?
+    /// What a call's waits know of what they need, where that is less: the
+    /// numbers that part 3 compares. Empty in every configuration of `all`.
+    public var numbersOf: [Int: [Int]] = [:]
 
     // The turn.
     /// Who leaves the line, or steps aside, gives the turn in the same step.
@@ -169,6 +175,14 @@ public struct Configuration: Sendable {
     public var enteringLooksAtTheEnd = true
     /// And so does a call that is over, for those that waited for its answer.
     public var settlingLooksAtTheEnd = true
+    /// Calls sent to one answer enter in the order they arrived (off: the last
+    /// first).
+    public var callsToAnAnswerKeepTheirOrder = true
+    /// They do not enter when the answer is an error.
+    public var anErrorEndsWhatWasSentToIt = true
+    /// A waiting call that is marked cancelled is its cancel's to take out
+    /// (off: the end of its connection takes it too).
+    public var anEndLeavesTheCancelled = true
     /// A call that is over leaves also when nobody waits behind it.
     public var whoIsOverAlwaysLeaves = true
 
@@ -182,6 +196,22 @@ public struct Configuration: Sendable {
     public init(_ calls: [CallSpec], _ messages: [[Message]]) {
         self.calls = calls
         self.messages = messages
+    }
+
+    /// The same with each call that a wait needs sent for the innermost of
+    /// those that need it. `.call` lets it arrive at any time, which is more
+    /// than the kernel makes: what holds then holds here, and a rule is also
+    /// shown broken here.
+    public var asSent: Configuration {
+        with {
+            for (b, call) in calls.enumerated() where call.answerOf == nil {
+                let whom = calls.indices.last { a in
+                    a != b && calls[a].program.contains { if case .wait(let needs, _) = $0 { needs.contains(b) } else { false } }
+                }
+                guard let whom else { continue }
+                for x in $0.messages.indices { $0.messages[x] = $0.messages[x].map { $0 == .call(b) ? .callSentFor(b, whom) : $0 } }
+            }
+        }
     }
 
     func connectionName(_ x: Int) -> String { hasHome && x == messages.count - 1 ? "home" : "connection \(x)" }
@@ -291,12 +321,21 @@ extension Configuration {
         $0.window = nil
     }
 
-    /// Not in `all`, and nothing the kernel makes: the first does not know that
-    /// it needs the third. Claim 1 does not hold.
-    public static let needThatDoesNotGoOn = theMiddleOneIsCancelled.with {
-        $0.calls[0].program = [.wait(needs: [1], until: [1])]
-        $0.window = nil
-    }
+    /// A wait needs three calls at once, one of another connection.
+    public static let aWaitNeedsThree = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2, 3], until: [1, 2, 3])]), CallSpec(0, 0), CallSpec(0, 0), CallSpec(1, 0)],
+        [[.call(0), .call(1), .call(2)], [.call(3)]])
+
+    /// Three stand aside, each let in by the one before.
+    public static let threeAside = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2, 3], until: [])]), CallSpec(1, 0, [.wait(needs: [2, 3], until: [])]),
+         CallSpec(0, 0, [.wait(needs: [3], until: [])]), CallSpec(1, 0)],
+        [[.call(0), .call(2)], [.call(1), .call(3)]])
+
+    /// A wait needs a call that was sent to an answer.
+    public static let calledBackThroughAnAnswer = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(1, 1), CallSpec(1, 0, answerOf: 1), CallSpec(0, 0)],
+        [[.call(0), .call(3)], [.call(1), .call(2)]])
 
     /// The outer call needs two calls. The first waits, for nobody here, and
     /// then the second comes: the innermost does not need it.
@@ -330,6 +369,11 @@ extension Configuration {
     public static let anAnswerKnownLate = Configuration(
         [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(0, 1), CallSpec(1, 1)],
         [[.call(0), .call(1), .callAfterAnswer(2, of: 0)], [.call(3)]])
+
+    /// Two calls to one answer.
+    public static let twoToAnAnswer = Configuration(
+        [CallSpec(0, 0), CallSpec(0, 1, answerOf: 0), CallSpec(0, 1, answerOf: 0), CallSpec(1, 1)],
+        [[.call(0), .call(1), .call(2)], [.call(3)]])
 
     /// A call to an answer, and one sent straight to the same object before
     /// the answer is known: that one may begin first.
@@ -410,6 +454,11 @@ extension Configuration {
             $0.outside = [.close(0), .askOutside(0), .close(0)]
         }
 
+    /// Two connections end, with a call each at one object.
+    public static let bothEnd = Configuration([CallSpec(0, 0), CallSpec(1, 0)], [[.call(0)], [.call(1)]]).with {
+        $0.outside = [.close(0), .close(1)]
+    }
+
     /// Two end it at once, and a call is cancelled.
     public static let cancelledAsItEnds = Configuration(
         [CallSpec(0, 0), CallSpec(1, 0), CallSpec(0, 0)], [[.call(0), .call(2)], [.call(1), .cancel(1)]]).with {
@@ -453,7 +502,8 @@ extension Configuration {
         ("theMiddleOneIsCancelled", .theMiddleOneIsCancelled), ("theMiddleOnesConnectionEnds", .theMiddleOnesConnectionEnds),
         ("theMiddleOneDies", .theMiddleOneDies), ("theMiddleOneAnswersWithAPromise", .theMiddleOneAnswersWithAPromise),
         ("anAnswerAndOneBeside", .anAnswerAndOneBeside), ("homeEndsBehindOneThatStands", .homeEndsBehindOneThatStands),
-        ("aReaderLosesACall", .aReaderLosesACall),
+        ("aReaderLosesACall", .aReaderLosesACall), ("aWaitNeedsThree", .aWaitNeedsThree), ("threeAside", .threeAside),
+        ("calledBackThroughAnAnswer", .calledBackThroughAnAnswer), ("twoToAnAnswer", .twoToAnAnswer), ("bothEnd", .bothEnd),
         ("dies", .dies), ("diesAndItsConnectionEnds", .diesAndItsConnectionEnds),
     ]
 }
