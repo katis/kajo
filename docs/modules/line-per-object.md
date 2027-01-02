@@ -294,8 +294,9 @@ sanitizer's build decides them.
 
 `testAChainOfNumbersThatNameNothing` is red in every run when a line lets
 any call in beside the one that waits, and when it lets none in. With the
-call back taken out of the probe the five tests that use it are red in every
-run. With a wait for an argument that steps aside, the plainest form of rule
+call back taken out of the probe the five tests that used it then are red in
+every run; a sixth uses it since, `testAnArgumentMadeBesideAMethodThatHasBegun`,
+and the fifth reading saw all six red with 1, 2 and 8 workers. With a wait for an argument that steps aside, the plainest form of rule
 4, the 18 that there were are green: the tests that open a gate when a call has the line look
 for it beside the line too (`runs/faults.txt`, planted in scratch copies, 5
 runs a cell).
@@ -443,7 +444,14 @@ Each of the first five is red with 1, 2 and 8 workers. With the fault in
 `settle:` the tests whose call ends or is cancelled in the held time are red
 too (`...GoesOn...`, `...ACancelInTheLine...`), and so is
 `testTwoClientsOfTwoObjects` with 2 and 8 workers. Every other of the six was
-green. Without a fault all are green.
+green. Without a fault all are green. The table's last two rows rest on
+`runs/faults.txt`, which is older than the last changes to
+`testTwoClientsOfTwoObjects` and `whileTheOtherIsHeld:`. On the tests as
+they are the fifth reading ran them again, two runs a cell:
+`testTwoClientsOfTwoObjects` green with 1 worker and red with 2 and 8 under
+both faults, and `testACallEndsWhileTheOtherConnectionIsHeld` red under
+`arrive:` with 1, 2 and 8. The other four held tests under `arrive:` were
+not run again.
 
  - `testTwoClientsOfTwoObjects` has both connections enter both objects'
    lines in opposite orders, 300 times, and leaves the meeting to chance. It
@@ -555,7 +563,8 @@ It does nothing for P3, where the call back does not pass the client.
  - *The way round*: for P1 and P2, mark the called method
    `<remote: #noLine>` or use the class of rule 5, and the writer has to
    know that three sides are there. For P3 and P4 the client can also wait
-   first: `r <- echo: inner value`.
+   first: `r <- echo: inner value`, where no method of the object has begun
+   (see D's first paragraph).
 
 **B. A number nobody can guess, for each question O asks.** The side that
 has the line makes it when a served call asks somebody, and keeps it in a
@@ -642,7 +651,13 @@ answers. What every form so far lacks is that this side does not know which
 calls the awaited thing needs when that thing is not a question it asked: an
 argument, or what a block waits for by itself. The argument's case is part
 4's to design, with the model. Until then P3 stands, and `value` is the way
-round. What follows is what is known, so that nobody has to find it again.
+round where no method of the object has begun. Where one has
+(`testAnArgumentMadeBesideAMethodThatHasBegun` with `value` first, run by the
+fifth reading in the copy with one line: it stands with 1, 2 and 8 workers)
+the call back comes from home with nothing that says it belongs to the
+method's question, which is P1's and P2's kind and not an argument's: by
+reading B mends it, and nothing of part 4's does. What follows is what is
+known, so that nobody has to find it again.
 
 No number and nothing said by a peer. The wait for an argument comes before the method
 begins (`RemoteCall>>run`), and the idea was that a call which comes in there
@@ -761,9 +776,13 @@ of a few sends that two connections under load meet by chance or never:
     the call, before it is started. If nobody passes the turn on, the
     object stands for every client, and no limit mends it: the call it
     waits for is gone. Its second form: the Process that *took* the turn
-    for the other ends before it starts it. An ask cannot do that today, since
-    those steps are exit blocks; a Process that dies where it stands can
-    (`seeOut:` is there for such deaths).
+    for the other ends before it starts it. An ask cannot do that today in
+    `leaveLine:`, `step:asideFor:` or an `over:` heard through `hearOfEnd:`,
+    since those steps are exit blocks. `RemoteConnection>>cancel:` is not
+    one: it sends `over:` for what it starts in the reader's Process with no
+    exit block round it, and is safe today only because nobody is given the
+    reader's Process to ask. The model names that path. A Process that dies
+    where it stands can do it anywhere (`seeOut:` is there for such deaths).
  2. **Two lines for one object.** The last call leaves and drops the line as
     another connection finds it. Two calls overlap once, silently.
  3. **A wait that begins as its call arrives.** The call that comes back
@@ -830,3 +849,119 @@ workers (`runs/all-w1.txt`, `all-w2.txt`, `all-w8.txt`). Through a serving targe
 two workers `RemoteLineTest` passes, 22 of 22 (`runs/serve-w2.txt`). The canonical
 form: `scripts/canonical-tonel.sh --check` lists nothing. Not run: `just
 check`, any gate, any sanitizer, any seeded build.
+
+After that, by the main session (03ba5ebe and the commit of this
+section): `testEachConnectionKeepsItsOrder` waits for every one of its
+calls, and `aside:orSay:` makes an error of its block the test's at once.
+Five review readings were made (step 4a); the fifth found nothing that
+must be fixed.
+
+## Decided after part 1 (2027-01-02)
+
+By the main session, on "As measured" and the five readings. What the
+build agent may overturn is marked; it says so first, with a reason.
+
+### The chain: option B
+
+The owner, to the three-sided chain's question (should a call that
+comes back by way of a third party carry a secret number that lets it
+in, or wait until the limit): "secret token sounds good, just make sure
+it uses proper crypto for generation". So option B of "The three-sided
+chain, for a decision", as written there, with these:
+
+ - **The number is 16 bytes from the operating system's cryptographic
+   generator**, the one the development protocol's token is made from
+   (`arc4random_buf`; `Sources/KajoDev/Server.swift`,
+   `Sources/KajoVM/Platform/Files.swift`, `LinuxFiles.swift`). Not a
+   counter, not a hash of anything, not a generator written in
+   Smalltalk or seeded in the image.
+ - **It is reached by a primitive, through `Sources/KajoVM/Platform/`**,
+   and not by a C binding: remote calls must work where calling C is
+   off and in a release image, whose table of C functions is fixed.
+   This amends "Nothing in the VM changes": it is the one change in
+   the VM the module has (bytes into a new ByteArray), it is said first
+   in the hand-back, and it owes what every new primitive owes (a test
+   that fails without its rule, its row in `docs/INVARIANTS.md`). What
+   a seeded build does there is read and said: the seeded platform
+   replays a run, and a number from the system would not replay.
+ - **One number for each question, made by the side that has the line**
+   when its served call asks. It is looked up to its question, and the
+   question is checked against what the call in the line awaits, every
+   time; it leaves the table with its question. An old number names
+   nothing. A number is never made twice.
+ - **A number is compared whole** and found by a table, not by a walk
+   that ends early. One that names nothing makes its call wait like any
+   other, with no word to the peer that it was wrong.
+ - **It is in no text**: not in a `TimedOut`'s words, a transcript, a
+   printString, a log or a test's print. A test that needs one reads
+   it from the object.
+ - **A saved image** holds none that is good after it is resumed, or
+   the part says what it holds and why that is safe.
+ - **B2 is not built.** It is against rule 3, and it lets any caller
+   back into an object at every wait of its own call, asked or not.
+ - Rule 3 then reads: what a peer can claim is what this side gave it,
+   and the number is what this side gave. Every call that an asked
+   side sends on carries the number while the question is awaited;
+   that is said in the class's comment and in CALL-8's words.
+ - A wait for an answer over another connection steps aside, which it
+   does not today (`RemotePromise>>whileWaiting:`); the step goes to
+   the call's connection.
+
+### The argument's wait: not decided, and not built unasked
+
+P3 and P4 are not reached by a number. Option D is closed: both its
+forms were broken by programs. What every form lacks is the same: when
+a call waits for something that is no question of its own (an
+argument, what a block waits for by itself), this side does not know
+which calls that thing needs. The part for rule 4 designs it first,
+with the model and before any code, and hands the design back with its
+programs for the main session and the owner: it changes what rules 1
+and 4 promise, so it is not built on a recommendation. Until then rule
+4 is built for what this side can know (a wait through a group, whose
+calls this side sent), P3 and P4 stand until the limit and say so, and
+`value` before the send is the user's way round where no method of the
+object has begun. The cheap way for P4 (a `#call` may name a promise
+its sender gave and this side awaits) is part of that design and is
+not built before it.
+
+### The model comes first
+
+A small model of the line is owed before any change under
+`kernel/Remote/`, as "Whether the line wants a model" has it:
+`ModelKit`, by interleavings, two or three connections, two objects,
+four calls; the claims and the five windows named there (the first
+with its second form and `cancel:`'s path), and each rule taken out
+must break a claim. It lives in `models/` with its page in
+`docs/models/`, and it changes in the commit that changes the protocol
+it models.
+
+### The order of the parts
+
+Rule 1 alone makes eight committed programs stand that answer today,
+so the line does not come first. The parts are now:
+
+ 2. The model of the line. Stop for the main session.
+ 3. The chain made by this side, with the number (rules 2 and 3), on
+    the lines as they are. The tests that write or read a chain as an
+    array are written again with its format ("Later parts move
+    these").
+ 4. The waits that stand aside (rule 4), as far as decided above, and
+    the design for the argument's wait. Stop for the main session.
+ 5. The line per object (rule 1), entering under the connection's lock
+    also for a call to an answer not yet known; a connection that ends
+    takes its waiting calls out of every line, and one that is inside
+    leaves when its task has ended. The lock order as "As measured"
+    has it: connection, then table or line, then nothing.
+ 6. The class whose calls give the line up (rule 5).
+ 7. The cost. 8. The texts.
+
+The builder may order 3 to 5 otherwise, with a reason. What binds: no
+commit leaves a committed test red, and the red class's tests move
+into `RemoteLineTest` as their rules are built, with the tests'
+ceiling and not 1000 ms.
+
+### Rule 6's text
+
+"As measured" found that the limit's text cannot name who has the line
+from the asking side. What it can say without a new message is decided
+with the texts, said first if it is less than rule 6 asks.

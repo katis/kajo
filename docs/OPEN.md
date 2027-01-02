@@ -14,10 +14,14 @@ Nothing here blocks work.
    classes are kernel classes and the arrow takes every receiver
    inside one image (168). In this order, each from the owner's
    answers of 2026-12-30: one line per object for all its connections
-   and at home (briefed, `docs/modules/line-per-object.md`: with what
+   and at home (`docs/modules/line-per-object.md`: with what
    the chain of a re-entry means across connections, the stepping
    aside for an argument's promise, and a class to inherit from whose
-   calls give the line up at a wait); to be briefed after it: `fork`
+   calls give the line up at a wait). Its part 1 is done, tests and
+   "As measured" and nothing under `kernel/Remote/`; next is a small
+   model of the line, then the chain with its number, the waits, and
+   the line last ("Decided after part 1" there). To be briefed after
+   it: `fork`
    joins the group, with a root group for the app (D1);
    then the checker's one rule for the arrow, and a model of the two
    tables before any wire. The cost is read again with the line's
@@ -183,6 +187,20 @@ Nothing here blocks work.
    wait, with re-entry for the waited chain (153). `fork` joins the
    group (D1, the owner's yes the same day): a call sent by a Process
    in no group belongs to nobody until then. Both in "Next, in order".
+ - A call that comes back into a waiting object by way of a third
+   side, or by another connection, carries a number nobody can guess
+   (the owner, 2027-01-02: "secret token sounds good, just make sure
+   it uses proper crypto for generation"): one for each question,
+   made by the side that has the line, 16 bytes from the system's
+   cryptographic generator through a new primitive, in no text, gone
+   with its question (`line-per-object.md`, "Decided after part 1").
+   Not decided there, and not built before it is: what lets a call in
+   while another waits for an argument (`a <- echo: (b <- askBack: a)`
+   over two connections). Both forms tried on paper were broken by
+   programs; its design is owed with rule 4, and comes to the owner
+   because it changes the order that one line promises. Until then
+   that program stands until the limit with one line, and `value`
+   before the send is the way round.
  - The verifier stays inside the stop of an install (157, "The
    verifier in the stop: answered"; the owner left the choice to the
    main session, 2026-12-27). Owed with it: a test that fails when the
