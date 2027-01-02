@@ -215,12 +215,15 @@ before the first counted run. Nothing under `kernel/Remote/` or
  - **Rule 1 alone makes programs stand that answer today.** Eight of the
    committed programs are called back; seven of them answer today only
    because the call that comes back finds another line. With part 2
-   alone all seven stand. Part 3 gives two of them back, part 4 two more,
-   two stand unless the chain goes on across sides, and one unless an
-   argument's promise names its call (the decision below). By reading. So the chain and the waits come before the line or with it,
-   or master has red tests between the parts. A test that stands uses its
-   whole limit, 300 s of the connection's clock: seven are 35 minutes a
-   run of the kernel's tests, each time.
+   alone all seven stand: run, in a scratch copy where every export of an
+   object uses one line and the chain is the old one (`one-line`, below).
+   By reading, part 3 gives two of them back, part 4 two more, two stand
+   unless the chain goes on across sides, and one unless an argument's wait
+   is open or its promise names its call (the decision below). So the chain
+   and the waits come before the line or with it, or master has red tests
+   between the parts. A test that stands uses its whole limit, 300 s of the
+   connection's clock: seven are 35 minutes a run of the kernel's tests,
+   each time.
  - **The order of one connection's calls does not come from its one
    reader alone.** A call sent to an answer that is not known enters its
    line in `settle:`, in the Process that ends the other call; only the
@@ -244,17 +247,16 @@ before the first counted run. Nothing under `kernel/Remote/` or
    there is none of today. Not in the brief; to decide.
  - **Not known**: the native text's size with the new tests (`native-cc`
    is a gate and was not run; decision 168's last reading was 93 KB under
-   the ceiling); what the line's lock costs; whether any older test but those
-   above leans on two lines; whether a saved image needs anything for a
-   table of lines (by reading it is class-side state like `local` and is
-   saved with it); how often a user's program has three sides.
+   the ceiling); what the line's lock costs; whether a saved
+   image needs anything for a table of lines (by reading it is class-side
+   state like `local` and is saved with it); how often a user's program has three sides.
 
 ### The programs
 
-`RemoteLineTest` (14 tests, with `RemoteLineProbe`) is committed: what
+`RemoteLineTest` (18 tests, with `RemoteLineProbe`) is committed: what
 answers today and must go on. `RemoteLineTest>>stands:orIsOverIn:` and, in
-the probe, `total`, `present`, `callBackLater:` and `sendHold:to:` are used
-by the red class only; they are there for part 2's tests. What is red today is
+the probe, `total`, `present` and `sendHold:to:` are used by the red class
+only; they are there for part 2's tests. What is red today is
 `red/src/RemoteLineRedTest.class.st` (11 tests) and its output
 `red/red-w1.txt`, `red-w2.txt`, `red-w8.txt`. 20 runs in each of six
 cells (1, 2 and 8 workers, alone and beside twelve busy loops), 120 of
@@ -262,14 +264,22 @@ each program; `runs/count.txt`, from `runs/twenty/`. Each
 program had one outcome in all its 120: `RemoteLineTest` and
 `RemoteProgramsTest` passed in every run, and each red test failed in
 every run with the same words but for the calls' numbers. The five that
-stand used 1000 of their 1000 ms of the connection's clock. Three tests of
-`RemoteLineTest` were changed after the review's first reading and the
-class was counted again, 120 of 120 (`runs/again.txt`): in 32 of its 2400
-prints the clock had turned once (0 of 300000), in the rest not at all. The
-older tests print no such number, and were not changed.
+stand used 1000 of their 1000 ms of the connection's clock. After the
+review's second reading `RemoteLineTest` was counted again as it is now,
+18 of 18 in 120 of 120 runs (`runs/again.txt`): in 36 of 3960 prints the
+clock had turned once (0 of 300000), in the rest not at all. In
+`testEachConnectionKeepsItsOrder` the log changed sides 158 to 598 times;
+twice is what the test makes sure of and asserts. The older tests print no such number, and were not changed. A
+call made at home has the local connection's limit of 30 s: the tests'
+own such calls are given 300, but the calls that the probes make of each
+other at home keep the 30, and what they used of it is not printed.
 `testAChainOfNumbersThatNameNothing` is red in every run when a line lets
-any call in beside the one that waits, and when it lets none in
-(`runs/faults.txt`, planted in scratch copies).
+any call in beside the one that waits, and when it lets none in. With the
+call back taken out of the probe the five tests that use it are red in every
+run. With a wait for an argument that steps aside, the plainest form of rule
+4, all 18 are green: the tests that open a gate when a call has the line look
+for it beside the line too (`runs/faults.txt`, planted in scratch copies, 5
+runs a cell).
 
 "With the position" is what the program would do with one line and the
 brief's chain, by reading.
@@ -288,16 +298,18 @@ brief's chain, by reading.
 | `testAChainOfNumbersThatNameNothing` | waits; with the numbers of the call and its question it comes in | the asker, and the one with the right numbers | waits |
 | `testCalledBackByTheOtherConnection` | answers, by the other line | the asker and the call back | **stands** |
 | `testCalledBackByAThirdSide` (the three-sided chain) | answers, by the other line | the same | **stands** |
-| `testAnArgumentMadeOverTheOtherConnection` (the argument is made over the other connection; the call back is at home) | answers, by the other line | | **stands** |
+| `testAnArgumentMadeOverTheOtherConnection` (the argument is made over the other connection; the call back is at home) | answers, by the other line | the call back; `echo:` has not begun | **stands** |
 | `testCalledBackAtHome`, `testCalledBackFromAConnectionToHome` | answer, by the other line | the asker and the call back | answer |
-| `testAnArgumentWhoseMakerCallsBackAtHome`, `testCalledBackThroughAGroupAtHome` | answer, by the other line | | answer, with rule 4 |
+| `testAnArgumentWhoseMakerCallsBackAtHome` | answers, by the other line | the call back; `echo:` has not begun | answers, with rule 4 |
+| `testCalledBackThroughAGroupAtHome` (`run:`, and a task) | answers, by the other line | the asker and the call back, for each | answers, with rule 4 |
 | `testCalledBackInARun` (`value` in the block of `run:`) | answers, by re-entry | the asker and the call back | answers |
 | Red: `testAThirdSideCallsBackThroughTheSecond` (the client gave its reference on) | **stands**, 1000 of 1000 ms | | answers: each side reads its own record on the way back |
 | Red: `testAnArgumentWhoseMakerCallsBack` (rule 4) | **stands**, 1000 of 1000 ms | | answers, with rule 4 |
 | Red: `testAWaitForACallOfARun`, `testAWaitForATaskThatAsks` (rule 4) | **stand**, 1000 of 1000 ms | | answer, with rule 4 |
 | Red: `testAnArgumentMadeOverAnotherConnection` | **stands**, 1000 of 1000 ms | | **stands**, unless a `#call` may also name a promise that the peer gave and this side waits for |
 | `testEachConnectionKeepsItsOrder`, `testCallsToAnAnswerKeepTheirOrder`, `testTwoClientsOfTwoObjects` | answer | | answer |
-| `testAConnectionThatEndsLetsTheOthersOn`, `testACallEndsWhileTheOtherConnectionIsHeld` | answer | | answer; each holds a fault that one line can bring |
+| `testAConnectionThatEndsLetsTheOthersOn` | answers, and would without the end: each connection has its line. It says something from part 2 on | | answers; stands in `one-line` |
+| The five `...WhileTheOtherConnectionIsHeld` | answer | | answer |
 
 The two shapes of rule 4 stand when both calls come by one line, and
 answer when the one that waits came over a pair and the one that comes back
@@ -332,7 +344,7 @@ Three things to know, by reading:
 | Held | Taken inside it | Where |
 |---|---|---|
 | a connection's | the lock of its outgoing queue | `put:`, from everywhere |
-| a connection's | the image's registry lock | `import:` and `resolved:with:`, through `Ephemeron key:value:finalizer:` |
+| a connection's | the image's registry lock | `import:` and `resolved:with:`, through `Ephemeron key:value:finalizer:`; `mourn:`, when the `Remote` came again (`watch:`) |
 | a connection's | the lock of a new promise that nobody has yet | `RemoteCall>>value` |
 | the registry's | none of these | `RemoteConnection class>>local` makes a loop inside it and takes no lock there |
 | a queue's, a promise's or a group's | none of these | the blocks of `hearOfEnd:` run after the lock (`SharedSignal>>changeInExit:`) |
@@ -360,31 +372,53 @@ line, then nothing.** What follows:
  - What a wait asks (`waitsOn`, set by `step:asideFor:` and `stepBack:`)
    is read by calls of other connections, so it is written under the
    line's lock.
+ - What `lets:` walks (`needsAnyOf:`) is then `id` and `sources` of promises
+   of another connection, read without that connection's lock.
+   `RemotePromise`'s comment allows a late read of `sources` and `limit`
+   only. By reading `id` is safe too: it is written once, before the message
+   leaves, and a call waits for the promise after that, under the line's
+   lock. The comment has to say so when it becomes true.
  - **A connection that ends takes its calls out of every line.** Today its
    lines end with it, and `start:` of a closed connection returns and
    leaves the line as it is. With one line every other client would stand
    behind them (`testAConnectionThatEndsLetsTheOthersOn`).
 
-**The programs that stand when the order is broken**, each run with the
-fault planted in a scratch copy of the kernel (`runs/faults.txt`, 5 runs a
-cell; the copies are made by `part1/faults.py`):
+**The programs that stand when the order is broken.** Each way to enter a
+line, to leave it or to give it up was given the fault in a scratch copy of
+the kernel: with its own connection's lock in hand it takes the other's
+(`runs/faults.txt`, 5 runs a cell with 1, 2 and 8 workers; the copies are
+made by `part1/faults.py`). In five tests a call of the second connection is
+held inside that connection's lock as it is checked; the first connection's
+call then does the one thing, and a call to another object over the first
+connection has to be answered.
 
- - `testACallEndsWhileTheOtherConnectionIsHeld` makes the order. The second
-   connection's next call is held inside that connection's lock as it is
-   checked. If who leaves the line takes that lock with its own in hand, the
-   first connection stands. The first call's answer comes all the same,
-   since it leaves before the line is left; a call to another object over
-   the first connection is what never ends. Its wait takes no lock for its
-   words, or the failing test would hang. Red in every run with the fault,
-   with 1, 2 and 8 workers.
+| Where the fault is | Red in every run |
+|---|---|
+| `settle:`, a call ends | `testACallEndsWhileTheOtherConnectionIsHeld` |
+| `leaveLine:`, a call answers with a promise or is passed on | `testACallAnswersWithAPromiseWhileTheOtherConnectionIsHeld` |
+| `step:asideFor:` | `testACallBeginsToWaitWhileTheOtherConnectionIsHeld` |
+| `stepBack:` | `testACallGoesOnWhileTheOtherConnectionIsHeld` |
+| `cancel:` of a call in the line | `testACancelInTheLineWhileTheOtherConnectionIsHeld` |
+| `settle:`, the calls that waited for the answer enter | `testTwoClientsOfTwoObjects`, with 2 and 8 workers |
+| `arrive:`, a call enters by the reader | the five `...WhileTheOtherConnectionIsHeld`, and `testTwoClientsOfTwoObjects` with 2 and 8 workers |
+
+Each of the first five is red with 1, 2 and 8 workers. With the fault in
+`settle:` the tests whose call ends or is cancelled in the held time are red
+too (`...GoesOn...`, `...ACancelInTheLine...`), and so is
+`testTwoClientsOfTwoObjects` with 2 and 8 workers. Every other of the six was
+green. Without a fault all are green.
+
  - `testTwoClientsOfTwoObjects` has both connections enter both objects'
-   lines in opposite orders, 300 times, and leaves the meeting to chance.
-   With a second connection's lock taken on leaving, or on entering, it is
-   red in every run with 2 and 8 workers and **green in every run with
-   one**: it says something only with two workers or more.
- - `testCallsToAnAnswerKeepTheirOrder` is red in every run when the calls
-   that waited for an answer enter their line after the connection's lock is
-   given back.
+   lines in opposite orders, 300 times, and leaves the meeting to chance. It
+   is **green in every run with one worker**: it says something only with two
+   or more, and it alone holds the calls that enter in `settle:`.
+ - **The end of a connection** has no such test. Today it touches no line;
+   that it takes its calls out of every one is part 2's, and the test with it.
+ - `testCallsToAnAnswerKeepTheirOrder` is red in every run when the calls that
+   waited for an answer enter their line after the connection's lock is given
+   back, both when they enter with no lock and when the lock is taken again
+   for them. In the second case one of the reader's calls is next at the lock
+   as the answer is made.
 
 **The chain today.** A `#call` carries the numbers of all the calls it was
 sent from, as its sender writes them, and only when the sending Process is
@@ -403,6 +437,18 @@ connection names the nearest call above it that this side serves for that
 connection; that call's number is the peer's question. A chain is then walked from question to call to question
 through objects of this image, and `sources` go on as today. A task needs
 the call it was spawned from.
+
+**What leans on two lines today.** In the copy `one-line` all connections
+share one lock and every export of an object uses the line of its first.
+Six tests that hold a connection's lock cannot be read there. Of the other
+twelve of `RemoteLineTest` eight stand: the seven above, and
+`testAConnectionThatEndsLetsTheOthersOn`, since nobody takes the ended
+connection's calls out. Five of the six red ones that overlap are green; the
+sixth, a chain written before its question, is the chain's. Of the 91 of
+`RemoteTest` and `RemoteProgramsTest` 89 are green, and the two that are not
+(`testAForgottenRemoteIsReleased`, `testAReleasedObjectIsCollected`) are red
+because the copy never drops a line: **no older test leans on two lines**
+(`runs/one-line.txt`, one run with each of 1, 2 and 8 workers).
 
 **The order between connections** holds as the position says, with the
 reason above. **At home** and **counts** hold. **The task group's rows**:
@@ -434,8 +480,11 @@ question came, and the brief's chain is enough.
 
 P4 alone has a cheap way, under any option: a `#call` may name, beside a
 question, a promise that its sender gave and this side waits for. Both
-numbers are of the one connection, and a peer can name only what it gave. It
-does nothing for P3, where the call back does not pass the client.
+numbers are of the one connection. By its letter it is against rule 3,
+"what a peer can claim is what this side gave it": the promise's number is
+the peer's own. What it lets in is only a call of the peer that this side is
+waiting for, while it waits for that promise. Rule 3 would have to say so.
+It does nothing for P3, where the call back does not pass the client.
 
 **A. Say it, and leave it to the limit.** No code.
 
@@ -453,27 +502,45 @@ does nothing for P3, where the call back does not pass the client.
 
 **B. A number nobody can guess, for each question O asks.** The side that
 has the line makes it when a served call asks somebody, and keeps it in a
-table with that call. Each call sent on carries it, through every side, and
+table with that question. Each call sent on carries it, through every side, and
 a call that comes back with it is part of that call's chain.
 
  - *Mends* P1 and P2. *Leaves* P3 and P4: `echo:` asks nobody, so there is
    no number, and b was asked before `echo:` was sent.
- - *How long a number is good*: while the call that it stands for waits. It
-   is dropped as the call ends, so an old one is no number at all.
- - *What a peer can do with one*: while that call waits, call O past the
-   line, and hand that on to whom it likes. It gives no reference to O and
+ - *How long a number is good*: rule 2 lets a call in "when the awaited
+   answer needs it, and only then". A call may ask two things and wait for
+   one, and may ask again when the first is answered. So a number for the
+   whole call is too much: whoever was asked first could come in while the
+   call waits for somebody else. It is **one number for each question**, and
+   two things hold together. The number is looked up to the question, and the
+   question is checked against what is awaited, as `needsAnyOf:` does today;
+   that check is what holds rule 2, and it is needed even if the number ends
+   early, since two questions can be out at once. And the number leaves the
+   table with its question (`takeQuestion:`, under the connection's lock
+   already), so that an old one names nothing and the table does not grow.
+   The check costs what it costs today, a walk of the awaited promise's
+   sources. Ending with the question costs one removal. A number for each
+   question and not for each call costs one more random number for each
+   further question of a call.
+ - *What a peer can do with one*: while its question is awaited, call O past
+   the line, and hand that on to whom it likes. It gives no reference to O and
    no method that is not marked: only the place in the line. Whoever was
-   asked can do that today over its own connection; new is that it can be
-   passed on, and that all sides of a chain can see that their calls belong
-   together.
+   asked can do that today over its own connection, also for somebody else
+   by passing the call on; new is that the other can come by itself, and
+   that all sides of a chain can see that their calls belong together.
  - *Price*: 16 bytes a call for each side above that has a line, so a chain
    of n sides carries up to n of them; a table and its clean-up at every end
-   of a call; and random bytes, which the kernel has no source of. By
-   reading a C binding of `arc4random_buf` would do with no change to the
-   VM; not tried, nor whether every host allows it.
+   of a question; and random bytes, which the kernel has no source of. They
+   have to come from the system's cryptographic generator and from nothing
+   written in Smalltalk. `arc4random_buf` is that, and the VM's own code calls
+   it on both systems (`Platform/Files.swift`, `LinuxFiles.swift`; the pairing
+   token in `KajoDev/Server.swift`). By reading a C binding of it would do
+   with no change to the VM; not tried, nor whether every host allows it.
 
 **B2. The same, and for every call, made by who sends it.** The number is
-the name of the call. A call carries its own and those of the calls it was
+the name of the call. **It is against rule 3**: the client makes the name
+that lets calls in, where rule 3 lets a peer claim only what this side gave
+it. A call carries its own and those of the calls it was
 sent from; a promise given as an argument goes with the name of the call
 that it is the answer of, and with the names of what that call was sent to
 or given. A call comes in when it carries a name that the one in the line
@@ -490,13 +557,15 @@ waits for, be it a question's or an argument's.
  - *Price*: B's, but on **every** call, also of a client that is in no
    line, since nobody knows at the send whether its promise will be given
    to somebody later. So 16 bytes and a random number a call at the least,
-   and the calls at home pay it too.
+   and the calls at home pay it too. And rule 3 rewritten.
 
 **C. Who was asked says so.** A call to O stands in the line under a number
 that its sender made. Its sender tells the side that asked it that the call
 is part of that question, that side tells the next, and O's side matches
 the word with the call. Nobody gets in on a number alone: each step is said
-by a peer about a question it was asked.
+by a peer about a question it was asked. **The place in the line can be
+passed on here too**: whoever was asked can vouch for any call, a
+stranger's as well, and O's side cannot tell.
 
  - *Mends* P1 (the client says it over the first connection) and P2 (C to
    B, B to O's side). *Leaves* P3 and P4 as it stands, since nobody asked on
@@ -510,12 +579,40 @@ by a peer about a question it was asked.
    since a second caller could use C's. It is the most to build, and the
    most to model.
 
-| | P1 | P2 | P3 | P4 |
-|---|---|---|---|---|
-| The brief's chain, or A | stands | stands | stands | stands; answers if a call may name a promise it gave |
-| B | answers | answers | stands | as above |
-| B2 | answers | answers | answers | answers |
-| C | answers | answers | stands | as above |
+**D. While a call waits for an argument, others come in.** The wait for an
+argument comes before the method begins (`RemoteCall>>run`), so a call that
+comes in there finds no half-changed state. Only the order is at stake.
+While the first call waits for its arguments, calls of other connections and
+of home come in, and those of its own connection stay behind it, so that
+each connection's order is kept. No number and nothing said by a peer.
+
+ - *Mends* P3. *Leaves* P1 and P2, where the method has begun, and P4, whose
+   call comes over the same connection: the cheap way is for that.
+ - *Shown* with a plain change in a scratch copy with one line for an object
+   (`one-line-argument-open`, `runs/one-line.txt`, one run with each of 1, 2
+   and 8 workers): P3 answers, and so does
+   `testAnArgumentWhoseMakerCallsBackAtHome`; beside the same copy without the
+   change nothing else moved in `RemoteLineTest`, the red class, `RemoteTest`
+   and `RemoteProgramsTest`.
+ - *Price*: an exception to rule 2's "only then", and to rule 1's "in the
+   order they reach the object": who came later over another connection can
+   run first. By reading, the call that waited then stands behind what came
+   in, also when that waits in its turn, so others can make it late. An
+   argument that nobody settles no longer stops the other clients of the
+   object, which under rule 1 it does until the limit.
+ - It goes with any of the others. B and D and the cheap way mend all four,
+   with only the cheap way against rule 3's letter.
+
+| | P1 | P2 | P3 | P4 | Can a peer get in that was never asked? |
+|---|---|---|---|---|---|
+| The brief's chain, or A | stands | stands | stands | stands; answers by the cheap way | no; who was asked can pass its call on, as today |
+| B | answers | answers | stands | as above | yes, when somebody who was asked hands it the number, while the question is awaited |
+| B2 | answers | answers | answers | answers | yes, as under B; and when the one who gave an argument hands it the name |
+| C | answers | answers | stands | as above | yes, when somebody who was asked vouches for it |
+| D | stands | stands | answers | as above | yes, anybody who has the object, but only before the method has begun |
+
+None of these gives a reference or opens a method that is not marked. What
+is got is the place in the line.
 
 Between sides of one image, as all are today, the chain could also be the
 calls themselves as objects, with nothing to guess. Then a program in one
@@ -524,8 +621,8 @@ D10. It is named and not offered.
 
 The builder's opinion, not built: P1 and P2 decide whether rule 2 stands as
 written, and P3 whether rule 4 does; they can be answered apart. P4's cheap
-way is worth having under any answer. For P3 the user has a way round in one
-word (`value`), so it does not carry B2's price by itself. Between A and B
+way is worth having under any answer. For P3 D is enough, and does not carry
+B2's price. Between A and B
 there is no wire yet to carry a number, and B fits beside the brief's chain
 later with no change to it.
 
@@ -560,15 +657,15 @@ connection, or the group.
 
 ### Expected results that move
 
-The kernel's count of tests: 501 to 515. No table of tests names them (a
+The kernel's count of tests: 501 to 519. No table of tests names them (a
 test missing from `KernelTestParts.measuredSeconds` is weighed as the mean).
 The ceilings of `scripts/native-check.sh` are not touched; the text grows by
 two test classes and was not read.
 
 ### Run
 
-The whole kernel, 515 of 515, with 1, 2 and 8 workers
+The whole kernel, 519 of 519, with 1, 2 and 8 workers
 (`runs/all-w1.txt`, `all-w2.txt`, `all-w8.txt`). Through a serving target with
-two workers `RemoteLineTest` passes, 14 of 14 (`runs/serve-w2.txt`). The canonical
+two workers `RemoteLineTest` passes, 18 of 18 (`runs/serve-w2.txt`). The canonical
 form: `scripts/canonical-tonel.sh --check` lists nothing. Not run: `just
 check`, any gate, any sanitizer, any seeded build.
