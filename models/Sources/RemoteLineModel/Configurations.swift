@@ -86,8 +86,10 @@ public struct Configuration: Sendable {
     /// must have begun and be at its `stand`.
     public var mayStand: Set<Int> = []
     public var window: Window?
-    /// What a call's waits know of what they need, where that is less: the
-    /// numbers that part 3 compares. Empty in every configuration of `all`.
+    /// What a call's waits know of what they need, where that is less: what
+    /// the numbers of a call tell as it arrives. Empty, which is all they
+    /// need, says the kernel since decision 174 when each needed call was sent
+    /// for the waiting one; a needed call that somebody else sent is left out.
     public var numbersOf: [Int: [Int]] = [:]
 
     // The turn.
@@ -301,6 +303,17 @@ extension Configuration {
     public static let itEndsWithAPromiseThatStands = Configuration(
         [CallSpec(0, 0, [.promiseNobodySettles]), CallSpec(1, 0)], [[.call(0)], [.call(1)]]).with { $0.outside = [.close(0)] }
 
+    /// A method sends to its own object and waits: what it waits for is the call
+    /// itself that arrives. At home.
+    public static let itsOwnSend = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1], until: [1])]), CallSpec(0, 0)], [[.call(0), .callSentFor(1, 0)]]).with { $0.hasHome = true }
+
+    /// It sends one to the answer of a call to its own object, and waits for
+    /// that one. A stranger's call is there.
+    public static let itsOwnSendToAnAnswer = Configuration(
+        [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(0, 0), CallSpec(0, 1, answerOf: 1), CallSpec(1, 0)],
+        [[.call(0), .callSentFor(1, 0), .callSentFor(2, 0)], [.call(3)]])
+
     /// Called back by another connection, beside a stranger's call at home.
     public static let calledBack = Configuration(
         [CallSpec(0, 0, [.wait(needs: [1], until: [1])]), CallSpec(1, 0), CallSpec(2, 0)],
@@ -371,12 +384,13 @@ extension Configuration {
         [CallSpec(0, 0, [.wait(needs: [1, 2], until: [1, 2])]), CallSpec(1, 0), CallSpec(0, 0)],
         [[.call(0), .callSentFor(2, 1)], [.call(1)]])
 
-    /// Not in `all`: a call waits for one that was sent to the answer of
-    /// another, which stands behind it in the same line. The chain does not
-    /// tell the line so, and claim 2 does not hold.
+    /// Not in `all`: a call waits for one that was sent for it to the answer of
+    /// another, and that other one, which somebody else sent, stands behind it
+    /// in the same line. Its numbers do not tell the line so, and claim 2 does
+    /// not hold.
     public static let whoMakesTheAnswerStandsBehind = Configuration(
         [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(0, 0), CallSpec(0, 1, answerOf: 1)],
-        [[.call(0), .call(1), .call(2)]]).with { $0.numbersOf = [0: [2]] }
+        [[.call(0), .call(1), .callSentFor(2, 0)]]).with { $0.numbersOf = [0: [2]] }
 
     /// The outer call needs two calls. The first waits, for nobody here, and
     /// then the second comes: the innermost does not need it.
@@ -553,6 +567,7 @@ extension Configuration {
         ("anAnswerCancelledInTheLine", .anAnswerCancelledInTheLine),
         ("aPromiseThatStandsIsCancelled", .aPromiseThatStandsIsCancelled),
         ("itEndsWithAPromiseThatStands", .itEndsWithAPromiseThatStands), ("theMiddleOneHasEnded", .theMiddleOneHasEnded),
+        ("itsOwnSend", .itsOwnSend), ("itsOwnSendToAnAnswer", .itsOwnSendToAnAnswer),
         ("dies", .dies), ("diesAndItsConnectionEnds", .diesAndItsConnectionEnds),
     ]
 }

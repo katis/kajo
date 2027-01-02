@@ -47,9 +47,10 @@ let smaller = Configuration.all.filter {
 
 /// What the configurations are given is what is so: whoever needs a call needs
 /// what that call waits for, and the call that makes the answer it was sent to.
-/// The first the kernel's chain tells, since the chain of the one sent last has
-/// the numbers of all before it. The second it does not
-/// (`aWaitForACallToAnAnswerThatIsMadeBehindIt`).
+/// The line is told that by the numbers of the call that arrives: its own, and
+/// those of every call it was sent for. They tell it of each needed call that
+/// was sent for the one that waits, and not of a maker that somebody else sent
+/// (`aWaitForACallToAnAnswerThatAnotherMakes`).
 @Suite struct WhoNeedsWhom {
     @Test(arguments: Configuration.all.map(\.0))
     func isTransitive(_ name: String) {
@@ -74,6 +75,18 @@ let smaller = Configuration.all.filter {
                 }
                 for b in needs { for n in needed(b) { #expect(all.isSuperset(of: n), "\(name): call \(k) needs \(needs), and call \(b) needs \(n)") } }
             }
+        }
+    }
+
+    /// The number of the arriving call itself counts. Without it, as the kernel
+    /// was until decision 174, a method that waits for a call to its own object
+    /// stands.
+    @Test func theArrivingCallsOwnNumberCounts() {
+        for (name, base) in [("its own send", Configuration.itsOwnSend), ("its own send to an answer", .itsOwnSendToAnAnswer)] {
+            var c = base
+            #expect(check("with the call's own number, \(name)", c).violations.isEmpty)
+            c.numbersOf = [0: []]
+            #expect(check("without the call's own number, \(name)", c).violations[.noLostTurn] != nil)
         }
     }
 
@@ -283,7 +296,9 @@ let smaller = Configuration.all.filter {
         #expect(check("alone, and does not leave", without(\.whoIsOverAlwaysLeaves, in: alone)).violations[.oneLine] != nil)
     }
 
+    /// Also where whoever it stands behind goes on later.
     @Test func theEndTakesOutWhoWaits() {
+        #expect(check("left in the line behind one aside", without(\.theEndTakesOutWhoWaits, in: .theOutersConnectionEnds)).violations[.endedStandsBehindNobody] != nil)
         #expect(check("left in the line", without(\.theEndTakesOutWhoWaits, in: .itEndsBehindOneThatStands)).violations[.endedStandsBehindNobody] != nil)
     }
 
@@ -376,10 +391,11 @@ let smaller = Configuration.all.filter {
     }
 
     /// A wait for a call that was sent to an answer, where the call that makes
-    /// the answer stands behind the one that waits. Every rule is on; the chain
-    /// does not tell the line that it needs that one (a kernel program stands
-    /// so too, until its limit). It would hold if the line were told.
-    @Test func aWaitForACallToAnAnswerThatIsMadeBehindIt() {
+    /// the answer stands behind the one that waits, and was not sent for it.
+    /// Every rule is on; no number tells the line that it needs that one (a
+    /// kernel program stands so too, until its limit). It would hold if the
+    /// line were told.
+    @Test func aWaitForACallToAnAnswerThatAnotherMakes() {
         var c = Configuration.whoMakesTheAnswerStandsBehind
         #expect(check("who makes the answer stands behind", c).violations[.noLostTurn] != nil)
         c.numbersOf = [:]

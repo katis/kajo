@@ -747,7 +747,10 @@ struct Model: FairModel {
             guard acquire(&m, p, connectionOf[Int(k)]) else { return nil }
             m.calls[Int(k)].code = .over
             m.calls[Int(k)].place = -1
-            if s.calls[Int(k)].place >= 0 { now(leaving(k, s.calls[Int(k)].place)) }
+            if s.calls[Int(k)].place >= 0 {
+                let leave = leaving(k, s.calls[Int(k)].place)
+                if c.leavesUnderItsConnectionsLock { now(leave) } else { schedule(&m, p, leave) }
+            }
             say("call \(k) answers with a promise, and gives the line up")
         case .awaitValue(let k, let i):
             if case .promise(let until) = c.calls[Int(k)].program[Int(i)], !isOver(s, until) { return nil }
@@ -905,7 +908,45 @@ struct Model: FairModel {
             if call.started > 1 { return Violation(claim: .onceEach, message: "call \(k) has begun twice") }
             if call.ended > 1 { return Violation(claim: .onceEach, message: "call \(k) has ended twice") }
         }
+        for l in s.lines.indices where s.lines[l].object >= 0 {
+            if let v = turn(s, l) { return v }
+            for k in s.lines[l].waiting where s.connections[Int(connectionOf[Int(k)])].closed && !isInHand(s, k) {
+                return Violation(claim: .endedStandsBehindNobody, message: "call \(k) waits in a line, and its connection has ended")
+            }
+        }
         return nil
+    }
+
+    /// Claim 2 in every state: nobody who may have the turn of line `l` is
+    /// without it, unless the step that gives it is still to come (a rule off).
+    func turn(_ s: State, _ l: Int) -> Violation<Claim>? {
+        let line = s.lines[l]
+        func lost(_ m: String) -> Violation<Claim> { Violation(claim: .noLostTurn, message: m) }
+        if line.active >= 0 {
+            let call = s.calls[Int(line.active)]
+            if call.spawned || call.settled || isInHand(s, line.active) { return nil }
+            return lost("call \(line.active) has the turn, and nobody is to start it")
+        }
+        if line.waiting.isEmpty && line.returning.isEmpty || s.procs.contains(where: { $0.todo.contains(.passTurn(Int8(l))) }) { return nil }
+        guard let last = line.aside.last else { return lost("a call waits for object \(line.object), and nobody is inside") }
+        if line.returning.contains(last) { return lost("call \(last) wants its place back, and nobody has it") }
+        // What the line can tell; what is so is asked at the end, since a call
+        // needed for one that was cancelled is so no more.
+        let needed = known(last, s.calls[Int(last)].wait)
+        if line.waiting.contains(where: { needed.contains(Int($0)) }) { return lost("a call waits that call \(last) needs, and nobody lets it in") }
+        return nil
+    }
+
+    /// Whether somebody is to start call `k`, to take it out or to end it.
+    func isInHand(_ s: State, _ k: Int8) -> Bool {
+        s.connections[Int(connectionOf[Int(k)])].inbox.contains(k) || s.procs.contains {
+            $0.todo.contains {
+                switch $0 {
+                case .start(k), .spawn(k), .takeOut(k), .evict(k), .settle(k), .leave(k, _): true
+                default: false
+                }
+            }
+        }
     }
 
     /// Whether `j` came before `k` by the same connection, still wants its
@@ -959,17 +1000,13 @@ struct Model: FairModel {
             s.calls[$0].arrival > 0 && !s.calls[$0].settled && !s.calls[$0].gone
                 && !(c.mayStand.contains($0) && s.procs[nc + $0].todo.first == .stand)
         }
-        for k in standing where s.connections[Int(connectionOf[k])].closed && s.calls[k].started == 0 {
-            if s.calls[k].place >= 0 && s.lines[Int(s.calls[k].place)].waiting.contains(Int8(k)) {
-                return Violation(claim: .endedStandsBehindNobody, message: "call \(k) waits in a line, and its connection has ended")
-            }
+        for line in s.lines where line.object >= 0 && !line.waiting.isEmpty && line.active >= 0 && s.procs[task(line.active)].todo.isEmpty {
+            return Violation(claim: .noLostTurn, message: "a call waits for object \(line.object), and nobody is inside")
         }
-        for line in s.lines where line.object >= 0 && !line.waiting.isEmpty {
-            let a = Int(line.active)
-            if a < 0 && line.aside.isEmpty || a >= 0 && s.procs[task(line.active)].todo.isEmpty {
-                return Violation(claim: .noLostTurn, message: "a call waits for object \(line.object), and nobody is inside")
-            }
-            if a < 0, let last = line.aside.last, line.waiting.contains(where: { needs(last, s.calls[Int(last)].wait).contains(Int($0)) }) {
+        for line in s.lines where line.object >= 0 && line.active < 0 {
+            guard let last = line.aside.last else { continue }
+            let needed = needs(last, s.calls[Int(last)].wait)
+            if line.waiting.contains(where: { needed.contains(Int($0)) }) {
                 return Violation(claim: .noLostTurn, message: "a call waits that call \(last) needs, and nobody lets it in")
             }
         }
