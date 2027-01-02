@@ -65,13 +65,24 @@ word.
    the base where a region costs 41 more on 29: not explained.
  - **A test of the new suites whose VM thread is truly stuck hangs in
    the VM's shutdown after its 600 s ceiling has reported.**
- - **No whole sanitizer gate has run it.** The loaded sanitizer gate
-   (`tsan-load`) is left to the night of 2027-01-02 on this head, with
-   the other night gates; by day the two new suites and 169's ran under
-   the thread sanitizer alone (below). No weekly run, no plain `tsan`,
-   no device. Linux ran the fast gate's `linux` piece, which builds and
-   runs the kernel's tests and not the VM's suites. Not pushed until the
-   night is read.
+ - **The loaded sanitizer gate was red once by day, on one test, not
+   explained.** `tsan-load` by day on 3b7a6336 (2027-01-01, 11424 s):
+   one issue in about 1430 tests and no sanitizer report,
+   `CloseWaitTests.aCloseWithAProcessForkingMainAffineProcessesReturns`:
+   its wait for more than 5 Processes alive ran out of 150 s with the
+   forker alone alive, and the close after it ended in 0.5 s. The wait
+   itself takes 0.4 s alone under the sanitizer, on this head and on
+   58b7f830 the same (medians 0.394 and 0.374 s quiet, 0.410 and 0.430
+   beside twelve loops; forty runs, all green), so the module did not
+   slow it; the whole test was 58 times its time alone in that gate and
+   the wait about 375 times, so load in proportion does not explain it.
+   The test enters no blocking region. Not shown to be the module's and
+   not shown not to be (`docs/OPEN.md`).
+ - **One night has run it**: 2027-01-02 on 3b7a6336, green, every gate
+   (the loaded sanitizer in 9487 s with that test passing, the release
+   bundle with the watcher's test in 249 stops, the seeded gate, `soak`,
+   Linux with the VM's suites). Pushed after it. No weekly run, no plain
+   `tsan`, no device.
 
 ## Expected results that moved
 

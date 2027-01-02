@@ -15,7 +15,8 @@ files: `~/kajo-scratch/remote-clock/` (`rule.txt`, written first).
  - **No whole run under the sanitizer.** The test stays in
    `KernelTestParts.weeklyUnderSanitizer` for its length (2182 s alone);
    the weekly run of 2027-01-04 is the first to run it there, beside
-   the other tests and a load. No night has run the change.
+   the other tests and a load. One night has run the change, green
+   (2027-01-02, the tier's table leaving the test out as before).
  - **No review reading**: two test files and a print.
 
 ## Expected results that moved

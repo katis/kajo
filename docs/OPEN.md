@@ -701,13 +701,27 @@ Tests that can fail a gate with no fault in the change:
    stop in about 3100 stops, on dc82c5f8 2 of 2 and on 58b7f830 2 of 2
    the same afternoon, and in a release build run alone. The nights
    pass it, in more stops night by night (59 on 2026-12-26, 276 on
-   2027-01-01; the bound is about 3100). Its order is by chance: a stop
+   2027-01-01, 249 on 2027-01-02; the bound is about 3100). Its order is by chance: a stop
    must come while a worker is in a call of a few nanoseconds and the
    watcher is awake. The lead: hold a call in C when the stop is asked
    for. Why a day's run reads twenty times fewer looks is not known (a
    day's gate is a child of the desktop app's session, the night's of
    launchd; not looked into), and the same may lie under the loaded
    sanitizer gate's longer day.
+ - `CloseWaitTests.aCloseWithAProcessForkingMainAffineProcessesReturns`
+   failed once in the loaded sanitizer gate by day (2027-01-01, on
+   3b7a6336): its wait for more than 5 Processes alive ran out of 150 s
+   with the forker alone alive; the close after it took 0.5 s. Alone
+   under the sanitizer the wait takes 0.4 s, the same on 58b7f830
+   (170), and the whole test 42 s, 41 of them opening the shell. In the
+   gate the test is 25 to 50 times its time alone at night and 58 times
+   by day; the wait was about 375 times. Not explained: something kept
+   the forker from getting 6 ahead of the turns for 150 s. Six nights
+   before and the night after passed it. The wait prints no margin, so
+   how near it comes each night is not seen. The lead: a margin on the
+   wait, and when it runs out, where the forker stood (its state, its
+   worker, a collection in progress), as 44cbfa84 did for the fast
+   way's waits.
  - The cost of a region (170): on 150 and 164 the head runs 26
    instructions a call fewer than the base where the region itself
    costs 41 more on 29; not explained. The rule's check by the host's
@@ -742,16 +756,17 @@ Numbers with no cause:
 
 ## Not verified, said once
 
-The long chain's own limit (171): the fast gate ran it, and the
-sanitizer's build the one test alone; no night, no weekly run.
-A blocking region lets the epoch pass (170): the fast gate, the seeded
-gate with the whole search and `soak` ran it on dc82c5f8 (`test-release`
-was red by day on the watcher's test, on the commit before too), and
-its suites alone under the thread sanitizer; no whole
-sanitizer gate, no night, no weekly run, no device; Linux ran the
-kernel's tests and not the VM's suites. The library's slow opening is
-tested with the Mac's loader alone.
-A slice's start moves the epoch word (169): one green night has run it (2027-01-01, on 4eb96856, every gate, the loaded sanitizer, the seeded gate and Linux with the VM's tests in it); no weekly run, no plain `tsan`, no device. No sanitizer gate has run since the long chain's remote test left a tier's (aa159e01): the parts' own test under the sanitizer lists it, and the night of 2027-01-02 is the first whole run.
+The long chain's own limit (171): the fast gate ran it, the
+sanitizer's build the one test alone, and one green night
+(2027-01-02) with the test left out of the tier as before; no weekly
+run, which is the first to run the test itself beside a load.
+A blocking region lets the epoch pass (170): one green night has run it
+(2027-01-02, on 3b7a6336, every gate); by day the loaded sanitizer gate
+was red once on a close's test (above, thin) and `test-release` on the
+watcher's test, on the commit before too. No weekly run, no plain
+`tsan`, no device. The library's slow opening is tested with the Mac's
+loader alone.
+A slice's start moves the epoch word (169): one green night has run it (2027-01-01, on 4eb96856, every gate, the loaded sanitizer, the seeded gate and Linux with the VM's tests in it); no weekly run, no plain `tsan`, no device. The sanitizer gate of the night of 2027-01-02 is the first since the long chain's remote test left a tier's (aa159e01): green, 497 kernel tests run and 4 left out.
 No dmg signed with the Developer ID or notarized since the lowering and
 the compiler went into the products. Calling C on the iPhone is five
 launches of one small app on the iPhone 13 Pro and none on the iPad
