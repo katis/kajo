@@ -9,7 +9,8 @@ public enum Op: Hashable, Sendable {
     /// come at any time).
     case wait(needs: [Int], until: [Int])
     /// Answers with a promise, which is settled once these calls are over:
-    /// the line is given up first.
+    /// the line is given up first. The last of a program: what stood after it
+    /// would be run as if it were inside the object.
     case promise(until: [Int])
     /// Answers with a promise that nobody settles: only an ask ends it, and it
     /// has given the line up.
@@ -87,9 +88,11 @@ public struct Configuration: Sendable {
     public var mayStand: Set<Int> = []
     public var window: Window?
     /// What a call's waits know of what they need, where that is less: what
-    /// the numbers of a call tell as it arrives. Empty, which is all they
-    /// need, says the kernel since decision 174 when each needed call was sent
-    /// for the waiting one; a needed call that somebody else sent is left out.
+    /// the numbers of a call tell as it arrives. Empty means all they need.
+    /// That is what part 3 is to build. The kernel since decision 174 tells it
+    /// within one connection (or all at home) when the awaited promise leads to
+    /// the needed call; over two connections it tells nothing. A needed call
+    /// that the awaited promise does not lead to is left out, whoever sent it.
     public var numbersOf: [Int: [Int]] = [:]
 
     // The turn.
@@ -378,16 +381,20 @@ extension Configuration {
         [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(1, 1), CallSpec(1, 0, answerOf: 1), CallSpec(0, 0)],
         [[.call(0), .call(3)], [.call(1), .call(2)]])
 
-    /// Or it has ended, and what it sent is still waited for: its answer holds
-    /// the promise of that.
+    /// Or it has ended, and what it sent is still waited for, in the same wait:
+    /// whoever the first one asked has the middle one's answer, which holds the
+    /// promise of that, and waits for it. (A method that takes the promise out
+    /// of an answer and waits itself is another program: that wait does not step
+    /// aside today.)
     public static let theMiddleOneHasEnded = Configuration(
         [CallSpec(0, 0, [.wait(needs: [1, 2], until: [1, 2])]), CallSpec(1, 0), CallSpec(0, 0)],
         [[.call(0), .callSentFor(2, 1)], [.call(1)]])
 
     /// Not in `all`: a call waits for one that was sent for it to the answer of
-    /// another, and that other one, which somebody else sent, stands behind it
-    /// in the same line. Its numbers do not tell the line so, and claim 2 does
-    /// not hold.
+    /// another, and that other one stands behind it in the same line. The
+    /// awaited promise does not lead to it: somebody else sent it, or its own
+    /// promise came in an answer. So the line cannot tell, and claim 2 does not
+    /// hold.
     public static let whoMakesTheAnswerStandsBehind = Configuration(
         [CallSpec(0, 0, [.wait(needs: [1, 2], until: [2])]), CallSpec(0, 0), CallSpec(0, 1, answerOf: 1)],
         [[.call(0), .call(1), .callSentFor(2, 0)]]).with { $0.numbersOf = [0: [2]] }

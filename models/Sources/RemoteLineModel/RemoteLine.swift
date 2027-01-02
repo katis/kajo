@@ -33,7 +33,7 @@
 //     its end, nor when the call to whose answer it was sent gave none;
 //  7. a call of a connection that has ended stands behind nobody;
 //  8. a call that nobody cancelled, and whose connection goes on, begins and
-//     is answered.
+//     is answered; and none is answered whose method did not come to its end.
 
 import ModelKit
 
@@ -906,6 +906,7 @@ struct Model: FairModel {
         for k in 0..<nk {
             let call = s.calls[k]
             if call.started > 1 { return Violation(claim: .onceEach, message: "call \(k) has begun twice") }
+            if call.answered && !call.finished { return Violation(claim: .runs, message: "call \(k) is answered, and did not come to its end") }
             if call.ended > 1 { return Violation(claim: .onceEach, message: "call \(k) has ended twice") }
         }
         for l in s.lines.indices where s.lines[l].object >= 0 {

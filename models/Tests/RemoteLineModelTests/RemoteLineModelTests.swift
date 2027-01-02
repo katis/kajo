@@ -47,9 +47,9 @@ let smaller = Configuration.all.filter {
 
 /// What the configurations are given is what is so: whoever needs a call needs
 /// what that call waits for, and the call that makes the answer it was sent to.
-/// The line is told that by the numbers of the call that arrives: its own, and
-/// those of every call it was sent for. They tell it of each needed call that
-/// was sent for the one that waits, and not of a maker that somebody else sent
+/// The line is told that by the numbers of the call that arrives (its own, and
+/// those of every call it was sent for) and by what the awaited promise leads
+/// to. They do not tell it of a maker that this promise does not lead to
 /// (`aWaitForACallToAnAnswerThatAnotherMakes`).
 @Suite struct WhoNeedsWhom {
     @Test(arguments: Configuration.all.map(\.0))
@@ -391,10 +391,11 @@ let smaller = Configuration.all.filter {
     }
 
     /// A wait for a call that was sent to an answer, where the call that makes
-    /// the answer stands behind the one that waits, and was not sent for it.
-    /// Every rule is on; no number tells the line that it needs that one (a
-    /// kernel program stands so too, until its limit). It would hold if the
-    /// line were told.
+    /// the answer stands behind the one that waits, and the awaited promise does
+    /// not lead to it: another sent it, or its promise came in an answer. Every
+    /// rule is on, and nothing tells the line that it needs that one (kernel
+    /// programs of both stand, until their limit). It would hold if the line
+    /// were told.
     @Test func aWaitForACallToAnAnswerThatAnotherMakes() {
         var c = Configuration.whoMakesTheAnswerStandsBehind
         #expect(check("who makes the answer stands behind", c).violations[.noLostTurn] != nil)
